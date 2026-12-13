@@ -15,10 +15,12 @@
 
     @since 2.145.0 *)
 
-(** The two agent-session states a turn sets. *)
+(** The agent-session states a turn can set. *)
 type session_status = Slack_chat_stream.session_status =
   | Session_processing
   | Session_active
+  | Session_suspended
+  | Session_closed
 
 type error =
   | Network of string
@@ -72,6 +74,7 @@ val adapter_loop :
   channel:string ->
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
+  ?initial_session_title:string ->
   keeper_name:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
@@ -156,6 +159,16 @@ module For_testing : sig
     content:string -> event_blocks:Yojson.Safe.t list -> Yojson.Safe.t list
   (** Merge text-derived blocks with explicitly emitted rich event blocks in
       final delivery order. *)
+
+  val build_session_status_body :
+    channel:string ->
+    thread_ts:string ->
+    ?title:string ->
+    status:session_status ->
+    unit ->
+    string
+  (** Pure agents.sessions.setStatus JSON builder used to prove session status
+      and optional initial session title encoding. *)
 
   val build_message_body :
     channel:string ->

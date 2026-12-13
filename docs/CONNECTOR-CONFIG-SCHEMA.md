@@ -373,30 +373,42 @@ Slack-specific setup (`features.agent_view`):
 5. **Interactivity & Shortcuts** → enable. Over Socket Mode no request URL is needed. Feedback button clicks arrive as `interactive` envelopes.
 
 A Slack turn marks its reply's agent session `processing` with
-`agents.sessions.setStatus` (scope `chat:write`) when it starts and `active`
-when it ends. The session exists only for an app with `features.agent_view`
-in its manifest. Slack shows a stop button while the session is
-`processing`; pressing it sends `agent_session_stopped`
-(`lib/server/server_slack_session_stop.ml`). The gateway finds the
-Keeper the way it finds a message's (the channel row, else the workspace's
-direct-messages row), interrupts that Keeper's running work for the thread and
-cancels its queued work for the thread, queued work first so the Owner does
-not claim it in between. An interrupted turn still sets the session `active`
-on its way out. Only work whose Slack message was
-posted before the stop's `event_ts` stops, so a stop Slack delivers late does
-not reach a message posted after it. The Keeper itself is not paused.
+`agents.sessions.setStatus` (scope `chat:write`) when it starts, `suspended`
+while paused for operator tool approval (`Tool_approval_requested`, returning
+to `processing` on `Tool_approval_settled`), and `active` when it finishes,
+errors, or is interrupted. On a newly opened root DM thread, the initial
+`agents.sessions.setStatus` (`processing`) call also includes an optional
+`title` derived from the opening prompt (at most 80 UTF-8 codepoints) so the
+session is created and titled atomically without overwriting later user edits.
+Observational `agent_view` events (`app_home_opened`, `app_context_changed`,
+`agent_session_title_changed`) are recorded in gateway metrics and acknowledged
+without starting turns; viewing-context entities (`context.entities[]` /
+`app_context.entities[]`) carried on `message.im` are persisted into the
+operation's `surface_context` (`[Co-view context]`) so the Keeper receives
+what the user was viewing in Slack. The session exists
+only for an app with `features.agent_view` in its manifest. Slack shows a stop
+button while the session is `processing`; pressing it sends
+`agent_session_stopped` (`lib/server/server_slack_session_stop.ml`). The
+gateway finds the Keeper the way it finds a message's (the channel row, else
+the workspace's direct-messages row), interrupts that Keeper's running work for
+the thread and cancels its queued work for the thread, queued work first so the
+Owner does not claim it in between. An interrupted turn still sets the session
+`active` on its way out. Only work whose Slack message was posted before the
+stop's `event_ts` stops, so a stop Slack delivers late does not reach a message
+posted after it. The Keeper itself is not paused.
 
 A Slack reply is one stream message (`chat.startStream`, `chat.appendStream`,
-`chat.stopStream`; scope `chat:write`, no new event). Each tool call is a task
-card that starts `in_progress` and ends `complete` or `error`; the reply goes
-in when the run ends, and the text a provider wrote before a tool call never
-does. A reply past 12,000 markdown characters goes on in messages of its own
-in the thread. Past 50 cards, or once Slack ends the stream 10 minutes after
-it started, a new stream message carries the open cards on. A turn without an
-answer deletes its stream. A channel stream names its recipient (the user and
-workspace of the message the turn answers); a reply with no thread or no
-recipient is a plain `chat.postMessage` (`lib/gate/slack_chat_stream.ml`,
-`lib/keeper/keeper_chat_slack_cards.ml`).
+`chat.stopStream`; scope `chat:write`, no new event). Streams that start with
+tool calls use `task_display_mode: "plan"` so task cards render inside Slack's
+collapsible plan block; each tool call starts `in_progress` and ends `complete`
+or `error`, the reply goes in when the run ends, and text a provider wrote
+before a tool call never does. A reply past 12,000 markdown characters goes on
+in messages of its own in the thread. Past 50 cards, or once Slack ends the
+stream 10 minutes after it started, a new stream message carries the open cards
+on. A turn without an answer deletes its stream. A channel stream names its
+recipient (the user and workspace of the message the turn answers); a reply
+with no thread or no recipient is a plain `chat.postMessage`
+(`lib/gate/slack_chat_stream.ml`, `lib/keeper/keeper_chat_slack_cards.ml`).
 
 The answer carries feedback buttons (`context_actions` with
 `feedback_buttons`) under its last piece. Each button's `value` names the

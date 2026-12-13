@@ -153,7 +153,7 @@ let test_resolve_event_identity_maps_author_names () =
       ; mentioned_user_ids = [ "U09L0RHPW7P" ]
       ; mentions_bot = true
       ; bot_id = None
-      ; files = []; conversation = None; team_id = None
+      ; files = []; conversation = None; team_id = None; context_entities = []
       }
   in
   (match G.For_testing.resolve_event_identity ~user_directory:directory event with

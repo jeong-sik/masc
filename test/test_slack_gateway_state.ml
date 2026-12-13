@@ -62,7 +62,7 @@ let mk_event_message ?(channel = "C1") ?(ts = "1700000000.000100")
     ; mentioned_user_ids = []
     ; mentions_bot = mentions
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None
+    ; files = []; conversation = None; team_id = None; context_entities = []
     }
 
 (* ---------------------------------------------------------------- *)
@@ -265,7 +265,7 @@ let test_bot_message_is_not_ambient () =
       ; mentioned_user_ids = []
       ; mentions_bot = false
       ; bot_id = Some "B1"
-      ; files = []; conversation = None; team_id = None
+      ; files = []; conversation = None; team_id = None; context_entities = []
       }
   in
   let env = env_events_api ~envelope_id:"EA3" ev in
@@ -1173,6 +1173,84 @@ let test_keeper_app_problems_name_each_keeper () =
   Apps.set_keeper_apps ~folder_problems:[] [];
   Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" }) S.Disconnected
 
+let test_decode_agent_view_events_and_context_entities () =
+  let payload_context =
+    `Assoc
+      [ "channel", `String "D123"
+      ; "channel_type", `String "im"
+      ; "user", `String "U123"
+      ; "text", `String "이 채널 요약해줘"
+      ; "ts", `String "1710000001.000100"
+      ; ( "context"
+        , `Assoc
+            [ ( "entities"
+              , `List
+                  [ `Assoc
+                      [ "type", `String "slack#/types/channel_id"
+                      ; "value", `String "C999"
+                      ; "team_id", `String "T123"
+                      ]
+                  ; `Assoc
+                      [ "type", `String "slack#/types/message_context"
+                      ; ( "value"
+                        , `Assoc
+                            [ "channel_id", `String "C999"
+                            ; "message_ts", `String "1710000000.000001"
+                            ] )
+                      ; "team_id", `String "T123"
+                      ]
+                  ] )
+            ] )
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"message" ~payload:payload_context with
+   | Ok (S.Message_create { context_entities; _ }) ->
+     check (list string) "message.im decodes context.entities"
+       [ "channel:C999(team:T123)"; "message:C999@1710000000.000001(team:T123)" ]
+       (List.map S.format_app_context_entity context_entities)
+   | Ok _ | Error _ -> fail "expected Message_create with context_entities");
+  let payload_app_context =
+    `Assoc
+      [ "type", `String "app_context_changed"
+      ; ( "app_context"
+        , `Assoc
+            [ ( "entities"
+              , `List
+                  [ `Assoc
+                      [ "type", `String "slack#/types/channel_id"
+                      ; "value", `String "C777"
+                      ]
+                  ] )
+            ] )
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_context_changed" ~payload:payload_app_context with
+   | Ok (S.App_context_changed { context_entities; _ }) ->
+     check (list string) "app_context_changed decodes app_context fallback"
+       [ "channel:C777" ]
+       (List.map S.format_app_context_entity context_entities)
+   | Ok _ | Error _ -> fail "expected App_context_changed");
+  let payload_home =
+    `Assoc
+      [ "channel", `String "D123"
+      ; "user", `String "U123"
+      ; "tab", `String "messages"
+      ]
+  in
+  (match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"app_home_opened" ~payload:payload_home with
+   | Ok (S.App_home_opened { channel_id = "D123"; user_id = "U123"; tab = "messages"; _ }) -> ()
+   | Ok _ | Error _ -> fail "expected App_home_opened");
+  let payload_title =
+    `Assoc
+      [ "channel", `String "D123"
+      ; "thread_ts", `String "1710000001.000100"
+      ; "title", `String "배포 점검"
+      ]
+  in
+  match S.decode_event ~bot_user_id:None ~team_id:(Some "T123") ~event_type:"agent_session_title_changed" ~payload:payload_title with
+  | Ok (S.Agent_session_title_changed { channel_id = "D123"; thread_ts = "1710000001.000100"; title = "배포 점검"; _ }) -> ()
+  | Ok _ | Error _ -> fail "expected Agent_session_title_changed"
+
 let () =
   run "Slack_gateway_state"
     [ "trigger_policy"
@@ -1289,6 +1367,8 @@ let () =
             test_decode_event_reaction_missing_item_rejected
         ; test_case "decode unknown -> Ignored_event" `Quick
             test_decode_event_unknown_is_ignored_event
+        ; test_case "decode agent_view events and context entities" `Quick
+            test_decode_agent_view_events_and_context_entities
         ]
     ; ( "same phase"
       , [ test_case "a new retry reason is the same phase" `Quick

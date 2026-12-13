@@ -12,9 +12,22 @@
 
 (** The agent-session state a call leaves the thread in
     ([agents.sessions.setStatus], [chat.stopStream]'s [session_status]). *)
-type session_status = Session_processing | Session_active
+type session_status =
+  | Session_processing
+  | Session_active
+  | Session_suspended
+  | Session_closed
 
 val session_status_wire : session_status -> string
+
+(** How [chat.startStream] displays [task_update] chunks: interleaved
+    individual cards ([Task_display_timeline]) or grouped inside a collapsible
+    plan block ([Task_display_plan]). *)
+type task_display_mode =
+  | Task_display_timeline
+  | Task_display_plan
+
+val task_display_mode_wire : task_display_mode -> string
 
 (** A task card's state. Slack's [pending] is left out: the default
     [timeline] display does not show a pending card. *)
@@ -28,6 +41,9 @@ type task = { id : string; title : string; status : task_status }
 type chunk =
   | Markdown_text of string
   | Task_update of task
+  | Plan_update of { title : string }
+      (** Updates the title of the collapsible plan block when
+          [task_display_mode] is [Task_display_plan]. *)
 
 (** Who a stream answers. A stream into a channel names that person
     ([recipient_user_id], [recipient_team_id]); Slack refuses one without
@@ -79,6 +95,7 @@ val start :
   channel_id:string ->
   thread_ts:string ->
   recipient:recipient ->
+  ?task_display_mode:task_display_mode ->
   chunks:chunk list ->
   unit ->
   (string, error) result
@@ -113,3 +130,35 @@ val stop :
 (** [chat.stopStream]: [chunks] are the stream's last content, [blocks] (at
     most 50) render under it, and the thread's agent session becomes
     [session_status]. *)
+
+val rename_session :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  wait:rate_limit_wait ->
+  token:string ->
+  channel_id:string ->
+  thread_ts:string ->
+  title:string ->
+  unit ->
+  (unit, error) result
+(** [agents.sessions.rename] (scope [chat:write]): set the recall title for
+    an agent session thread. *)
+
+val session_title_of_prompt : string -> string option
+(** Derive a compact single-line agent session title (at most 80 UTF-8
+    codepoints) from an opening user message. [None] when the message has no
+    non-whitespace text. *)
+
+val build_start_body :
+  channel_id:string ->
+  thread_ts:string ->
+  recipient:recipient ->
+  ?task_display_mode:task_display_mode ->
+  chunks:chunk list ->
+  unit ->
+  Yojson.Safe.t
+(** Pure [chat.startStream] JSON payload builder, exposed for unit tests. *)
+
+val build_rename_session_body :
+  channel_id:string -> thread_ts:string -> title:string -> Yojson.Safe.t
+(** Pure [agents.sessions.rename] JSON payload builder, exposed for unit tests. *)

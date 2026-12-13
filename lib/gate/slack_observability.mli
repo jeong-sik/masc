@@ -20,6 +20,11 @@ type gateway_event =
   | Message_create
   | App_mention
   | Reaction_added
+  | Agent_session_stopped
+  | Agent_session_title_changed
+  | App_home_opened
+  | App_context_changed
+  | Feedback_given
   | Ignored
 
 val gateway_event_label : gateway_event -> string

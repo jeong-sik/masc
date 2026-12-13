@@ -1,10 +1,24 @@
 (* See slack_chat_stream.mli. *)
 
-type session_status = Session_processing | Session_active
+type session_status =
+  | Session_processing
+  | Session_active
+  | Session_suspended
+  | Session_closed
 
 let session_status_wire = function
   | Session_processing -> "processing"
   | Session_active -> "active"
+  | Session_suspended -> "suspended"
+  | Session_closed -> "closed"
+
+type task_display_mode =
+  | Task_display_timeline
+  | Task_display_plan
+
+let task_display_mode_wire = function
+  | Task_display_timeline -> "timeline"
+  | Task_display_plan -> "plan"
 
 type task_status = Task_in_progress | Task_complete | Task_error
 
@@ -13,6 +27,7 @@ type task = { id : string; title : string; status : task_status }
 type chunk =
   | Markdown_text of string
   | Task_update of task
+  | Plan_update of { title : string }
 
 type recipient =
   | Direct_message
@@ -58,6 +73,8 @@ let chunk_json = function
       ; "title", `String title
       ; "status", `String (task_status_wire status)
       ]
+  | Plan_update { title } ->
+    `Assoc [ "type", `String "plan_update"; "title", `String title ]
 
 let chunks_field = function
   | [] -> []
@@ -141,12 +158,27 @@ let call ?clock ?(timeout_sec = Slack_rest_client.default_http_timeout_sec) ~wai
         | Not_in_streaming_state | Stopped_by_user | Streaming_mode_mismatch
         | Server_error _ | Rejected _ | Transport _ ) ) as result -> result
 
-let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient ~chunks
-    () =
+let task_display_mode_field = function
+  | None -> []
+  | Some mode -> [ "task_display_mode", `String (task_display_mode_wire mode) ]
+
+let build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode
+    ~chunks () =
+  `Assoc
+    ([ "channel", `String channel_id; "thread_ts", `String thread_ts ]
+     @ recipient_fields recipient
+     @ task_display_mode_field task_display_mode
+     @ chunks_field chunks)
+
+let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
+    ?task_display_mode ~chunks () =
   let fields =
-    [ "channel", `String channel_id; "thread_ts", `String thread_ts ]
-    @ recipient_fields recipient
-    @ chunks_field chunks
+    match
+      build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode
+        ~chunks ()
+    with
+    | `Assoc fields -> fields
+    | _ -> []
   in
   match call ?clock ?timeout_sec ~wait ~token ~meth:"chat.startStream" fields with
   | Error _ as error -> error
@@ -181,3 +213,60 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
   in
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.stopStream" fields)
+
+let build_rename_session_body ~channel_id ~thread_ts ~title =
+  `Assoc
+    [ "channel_id", `String channel_id
+    ; "thread_ts", `String thread_ts
+    ; "title", `String title
+    ]
+
+let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
+    ~title () =
+  let fields =
+    [ "channel_id", `String channel_id
+    ; "thread_ts", `String thread_ts
+    ; "title", `String title
+    ]
+  in
+  Result.map ignore
+    (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.rename" fields)
+
+let session_title_max_codepoints = 80
+
+let truncate_utf8_codepoints text max_codepoints =
+  let len = String.length text in
+  let rec scan byte_idx count =
+    if byte_idx >= len then text
+    else if count >= max_codepoints then String.sub text 0 byte_idx
+    else
+      let dec = String.get_utf_8_uchar text byte_idx in
+      let step = max 1 (Uchar.utf_decode_length dec) in
+      scan (byte_idx + step) (count + 1)
+  in
+  scan 0 0
+
+let session_title_of_prompt text =
+  let buf = Buffer.create (min (String.length text) 128) in
+  let in_space = ref true in
+  String.iter
+    (fun ch ->
+       match ch with
+       | ' ' | '\t' | '\n' | '\r' ->
+         if not !in_space then (
+           Buffer.add_char buf ' ';
+           in_space := true)
+       | _ ->
+         Buffer.add_char buf ch;
+         in_space := false)
+    text;
+  let normalized = String.trim (Buffer.contents buf) in
+  if String.equal normalized "" then None
+  else
+    let title = truncate_utf8_codepoints normalized session_title_max_codepoints in
+    if String.length title < String.length normalized then
+      let prefix =
+        truncate_utf8_codepoints normalized (session_title_max_codepoints - 1)
+      in
+      Some (String.trim prefix ^ "…")
+    else Some title

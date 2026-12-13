@@ -228,6 +228,22 @@ let extra_mentions_for_metadata ~keeper_name metadata =
     Option.to_list (Keeper_identity.Keeper_id.of_string keeper_name)
   | Some _ | None -> []
 
+let surface_context_for_metadata ~channel metadata =
+  match metadata_value "viewing_context" metadata with
+  | None -> None
+  | Some viewing_context ->
+    let label =
+      match non_empty_opt channel with
+      | Some lane -> lane
+      | None -> "connector"
+    in
+    Some
+      (`Assoc
+         [ "label", `String label
+         ; "scene", `String "viewing_context"
+         ; "fields", `Assoc [ "viewing_context", `String viewing_context ]
+         ])
+
 let operation_request_status = function
   | Keeper_chat_operation.Queued -> Gate_protocol.Queued
   | Running _ -> Gate_protocol.Running
@@ -316,7 +332,7 @@ let accept_connector ~delivery ~clock:_ ~config ~channel ~channel_user_id
               ~message:content
               ~user_blocks:[]
               ~turn_instructions:None
-              ~surface_context:None
+              ~surface_context:(surface_context_for_metadata ~channel metadata)
               ~attachments:[]
           in
           (* Slack and Discord already recorded the original event at their

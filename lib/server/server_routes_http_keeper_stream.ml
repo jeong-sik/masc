@@ -3285,6 +3285,16 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                in
                (match Slack_apps.await_delivery_token ~keeper_name ~shared_target with
                 | Ok token ->
+                  let initial_session_title =
+                    match
+                      direct_messages_team_id,
+                      thread_ts,
+                      operation_payload.source.external_message_id
+                    with
+                    | Some _, Some t_ts, Some msg_ts when String.equal t_ts msg_ts ->
+                      Slack_chat_stream.session_title_of_prompt payload.message
+                    | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+                  in
                   fork_adapter (fun () ->
                     Keeper_chat_slack.adapter_loop
                       ~on_visible_reply:(observe_reply Slack)
@@ -3295,6 +3305,7 @@ let operation_executor ~state ~clock : Keeper_owner.operation_executor =
                       ?recipient:
                         (Keeper_chat_slack.stream_recipient ~direct_messages_team_id
                            ~team_id ~user_id)
+                      ?initial_session_title
                       ~keeper_name
                       ~events
                       ~on_send_result:(fun result ->

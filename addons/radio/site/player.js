@@ -121,6 +121,7 @@
   let scPlaying = false;
 
   let meterRaf = null;
+  let lastMeterFrame = -Infinity;
   let peakLevel = 0;
   let smoothedLevel = 0;
 
@@ -490,6 +491,7 @@
         voiceSource.disconnect();
       } catch (_) {}
       voiceSource = null;
+      refreshVisibleMeter();
     }
   }
 
@@ -502,6 +504,7 @@
   }
 
   function stopDirectAudio() {
+    const wasActive = directAudioActive;
     refreshInterval = null;
     directAudioActive = false;
     directAnnounced = null;
@@ -524,6 +527,7 @@
         if (typeof directAudio.load === "function") directAudio.load();
       } catch (_) {}
     }
+    if (wasActive) refreshVisibleMeter();
   }
 
   function stopYouTube() {
@@ -1771,6 +1775,7 @@
       if (voiceSource === src) {
         completedVoiceSeq = mySeq;
         voiceSource = null;
+        refreshVisibleMeter();
         if (finishHandoff(turn)) return;
         voiceSpeechEndsAt = null;
         voiceChannelId = null;
@@ -1787,6 +1792,7 @@
     else src.start(at, startOffset);
     voiceSource = src;
     voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
+    refreshVisibleMeter();
   }
 
   function playDirectAudio(url, clock, mySeq, route) {
@@ -2107,6 +2113,7 @@
 
   function renderMeterFrame() {
     if (!drawMeter()) return;
+    lastMeterFrame = performance.now();
     if (tuned || peakLevel > 0.001 || smoothedLevel > 0.001) {
       meterRaf = window.requestAnimationFrame(renderMeterFrame);
     } else {
@@ -2199,6 +2206,10 @@
   restoreListening(false);
 
   window.RadioPlayer = {
+    refreshStalledMeter() {
+      // Reuse the receiver's one-second progress tick for speech and embeds.
+      if (tuned && performance.now() - lastMeterFrame >= 1000) refreshVisibleMeter();
+    },
     isTuned() {
       return tuned;
     },

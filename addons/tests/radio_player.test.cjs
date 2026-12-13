@@ -2040,6 +2040,37 @@ test("a visible time update reads real levels and a paused or hidden deck stays 
   assert.equal(hidden.elements["vu-mode"].textContent, initial);
 });
 
+test("a stalled frame cannot leave stale levels at the interval cut or across a voice", async t => {
+  const timers = new Map();
+  const { radio, audio, elements, decodes, starts, advance, readMeter } = receiver({
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  }, { visibility: "visible" });
+  t.after(() => radio.stop());
+  audio.readyState = 4;
+  radio.sync(announcedSong(15));
+  await flush();
+  assert.equal(readMeter(0.25).mode, "VU LIVE");
+  advance(15);
+  [...timers].find(([, ms]) => ms === 15000)[0]();
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  radio.sync({ state: "live", playing: voice(32, 0) });
+  await flush();
+  decodes.shift()(speech(32));
+  await flush();
+  assert.equal(elements["vu-db"].textContent, "-12 dBFS");
+  readMeter(0.5);
+  elements["vu-db"].textContent = "previous";
+  radio.refreshStalledMeter();
+  assert.equal(elements["vu-db"].textContent, "previous");
+  advance(1);
+  radio.refreshStalledMeter();
+  assert.equal(elements["vu-db"].textContent, "-6 dBFS");
+  starts[0].source.onended();
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  assert.equal(elements["vu-db"].textContent, "—");
+});
+
 test("waiting for the local play promise cannot light the meter or claim the next stage", async () => {
   const { radio, audio, readMeter } = receiver();
   let ready;

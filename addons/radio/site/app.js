@@ -605,6 +605,7 @@
   }
 
   function updateProgress() {
+    window.RadioPlayer?.refreshStalledMeter?.();
     if (!lastOnAir || lastOnAir.state !== "live" || (!lastOnAir.playing && !lastOnAir.stage)) {
       $("progress-fill").style.width = "0%";
       $("time-elapsed").textContent = "0:00";

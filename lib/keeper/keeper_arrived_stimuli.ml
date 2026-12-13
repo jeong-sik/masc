@@ -15,10 +15,22 @@ let inbound_mode_rank = function
   | Coalesce -> 2
 ;;
 
+let steering_receipt (stimulus : Keeper_event_queue.stimulus) =
+  match Keeper_event_queue.scheduled_wake stimulus with
+  | Some { patchbay = Some receipt; occurrence_id; _ }
+    when String.equal occurrence_id stimulus.post_id ->
+      Option.map (fun output -> output, receipt.event.event_id)
+        (Patchbay_engine.steering_output receipt)
+  | Some _ | None -> None
+;;
+
 let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
   : inbound_queue_mode
   =
   match Keeper_stimulus_wake_policy.effective_urgency stimulus, stimulus.payload with
+  | ( Keeper_event_queue.Immediate
+    , Keeper_event_queue.Schedule_due _ )
+    when Option.is_some (steering_receipt stimulus) -> Steer
   | ( Keeper_event_queue.Immediate
     , ( Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Connector_attention _
@@ -90,12 +102,38 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Task_outcome _ -> None
 ;;
 
+let cue_for_preview stimulus =
+  match Keeper_stimulus_wake_policy.effective_urgency stimulus with
+  | Immediate -> steering_receipt stimulus
+  | Normal | Low -> None
+;;
+
+let preview_arrival (selection : Keeper_event_queue_state.pending_selection) =
+  (* A scheduler tick can predate this run even when the row reached the
+     queue during it. Only the diagnostic preview uses the observed time.
+     Keep the source, dispatch priority, selection fence and ACK untouched. *)
+  match selection.first_admitted_at with
+  | Some observed when Option.is_some (cue_for_preview selection.source) -> observed
+  | Some _ | None -> selection.source.arrived_at
+;;
+
+let preview (stimulus : Keeper_event_queue.stimulus) =
+  let line = Keeper_reaction_ledger.stimulus_payload_preview stimulus.payload in
+  match cue_for_preview stimulus with
+  | None -> line
+  | Some ((installation, output), event_id) ->
+      let evidence = if Patchbay_signal.is_webhook_event_id event_id
+        then " webhook_event_id=" ^ event_id else "" in
+      Printf.sprintf "%s add-on=%S output=%S%s. Check the current state before acting."
+        line installation output evidence
+;;
+
 let row_of_selection (selection : Keeper_event_queue_state.pending_selection) =
   { arrival = selection.arrival
   ; urgency = Keeper_stimulus_wake_policy.effective_urgency selection.source
   ; mode = inbound_mode_of_stimulus selection.source
-  ; arrived_at = selection.source.arrived_at
-  ; preview = Keeper_reaction_ledger.stimulus_payload_preview selection.source.payload
+  ; arrived_at = preview_arrival selection
+  ; preview = preview selection.source
   ; receipt_id = receipt_id_of_payload selection.source.payload
   }
 ;;
@@ -121,7 +159,7 @@ let next_round ~run_started_at ~shown selections =
   let unseen =
     selections
     |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-      selection.source.arrived_at > run_started_at
+      preview_arrival selection > run_started_at
       && not (List.exists (Int64.equal selection.arrival) shown))
     |> List.map row_of_selection
     |> List.sort compare_arrival

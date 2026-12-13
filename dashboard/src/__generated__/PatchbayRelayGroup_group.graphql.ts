@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<3b37350d84f7a85b12ac2420728582ff>>
+ * @generated SignedSource<<7599aed969d0613ab40b8802c9b342d1>>
  * @lightSyntaxTransform
  */
 
@@ -9,7 +9,7 @@
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
 export type PatchbayMemberStatus = "BUSY" | "IDLE" | "%future added value";
-export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "%future added value";
+export type PatchbayWakeMode = "AT_TICK" | "CARRY" | "NOW" | "STEER" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
 export type PatchbayRelayGroup_group$data = {
   readonly description: string;

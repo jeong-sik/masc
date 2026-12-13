@@ -840,7 +840,7 @@ cursor:
 
 추출 판정표의 입력은 네 가지다.
 
-- `wake`: 케이블의 `now`·`at_tick`·`carry` 다.
+- `wake`는 `now`·`at_tick`·`carry` 중 하나다. 애드온의 개별 출력을 Keeper 수신함에 직결한 `steer`도 이 판정에는 `now`로 들어간다. [진행 중인 턴에 표시하는 단계](../guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification)는 예약을 받은 뒤에 일어난다.
 - 대상 종류: 턴 있는 대상(`Mod_keeper`·`Mod_group`)과 턴 없는 대상(`Mod_addon`·`Mod_fusion`)이다.
 - `pending`: 이 저장 칸으로 깨우기를 보낸 뒤, 깨운 Keeper 의 턴이 아직 시작되지 않았다는 표시다. 열쇠는 저장 칸과 같은 `(patch_id, cable_id, subject_key)` 다.
 - 저장 값과 견준 결과: 저장 값이 없거나, 이번 비교 값과 같거나, 다르다. 같으면 알렸는지 표시도 본다.

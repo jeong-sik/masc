@@ -27,13 +27,7 @@ let string s = `String s
 let nullable = function None -> `Null | Some s -> string s
 let hash fields = digest (Yojson.Safe.to_string (`List fields))
 
-let is_event_id value =
-  let prefix = "webhook:" in
-  if not (String.starts_with ~prefix value) then false else
-  let hex = String.sub value (String.length prefix) (String.length value - String.length prefix) in
-  match Agent_core_sha256.consistent_of_hex_opt hex with
-  | Some digest -> String.equal (Agent_core_sha256.to_hex digest) hex
-  | None -> false
+let is_event_id = Patchbay_signal.is_webhook_event_id
 
 let protocol_name = Lane_webhook_config.protocol_to_string
 let decode_protocol value =

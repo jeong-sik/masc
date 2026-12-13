@@ -691,7 +691,7 @@ function mapLayout(layout: NonNullable<PatchbayRelayPatch_patch$data['layout']>)
 }
 
 function mapWakeMode(raw: string): PatchbayWakeMode {
-  if (raw === 'NOW' || raw === 'AT_TICK' || raw === 'CARRY') return raw
+  if (raw === 'NOW' || raw === 'STEER' || raw === 'AT_TICK' || raw === 'CARRY') return raw
   throw new Error(`Unknown PatchbayWakeMode: ${raw}`)
 }
 

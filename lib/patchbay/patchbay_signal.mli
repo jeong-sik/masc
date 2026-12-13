@@ -105,6 +105,9 @@ type trigger_envelope = {
       upstream cause was observed. Business payload references stay separate. *)
 }
 
+val is_webhook_event_id : string -> bool
+(** Recognize a canonical webhook event identifier. Evidence access still requires its own grant. *)
+
 val is_addon_action_terminal : trigger_envelope -> bool
 val is_fusion_terminal : trigger_envelope -> bool
 
@@ -244,6 +247,7 @@ val patch_edges :
 type validation_error =
   | Empty_cable_id
   | Duplicate_cable_id of string
+  | Invalid_steer_route of string
   | Duplicate_utility_id of string
   | Invalid_join_slots of { utility_id : string; reason : string }
   | Invalid_switch_branches of { utility_id : string; reason : string }

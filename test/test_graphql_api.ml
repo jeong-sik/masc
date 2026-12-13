@@ -297,7 +297,7 @@ let test_enum_exhaustiveness () =
     ; ( "PatchbayUtilityKind"
       , [ "JOIN"; "GATE"; "SWITCH"; "FUSION_INPUT"; "FUSION_PANEL"; "FUSION_JUDGE"; "FUSION_FINAL"; "FUSION_OUTPUT" ] )
     ; ( "PatchbayWakeMode"
-      , [ "NOW"; "AT_TICK"; "CARRY" ] )
+      , [ "STEER"; "NOW"; "AT_TICK"; "CARRY" ] )
     ; ( "RuntimeStorePartialReason"
       , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
     ; ( "RuntimeStoreUnavailableReason"

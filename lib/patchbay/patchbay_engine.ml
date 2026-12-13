@@ -27,6 +27,7 @@ type act_authority =
 type cable_ref = { ref_patch_id : string; ref_cable_id : string }
 
 type wake_receipt = {
+  steer : bool;
   primary : cable_ref;
   also_via : cable_ref list;
   active_via : cable_ref list;
@@ -48,7 +49,21 @@ let cable_of_wake (wake : keeper_wake) =
   { ref_patch_id = wake.patch_id; ref_cable_id = wake.cable_id }
 
 let receipt_of_wake (wake : keeper_wake) =
-  { primary = cable_of_wake wake; also_via = wake.also_via; active_via = wake.active_via; event = wake.envelope }
+  { steer = Patchbay_first_class.equal_wake_mode wake.wake Wake_steer;
+    primary = cable_of_wake wake; also_via = wake.also_via; active_via = wake.active_via; event = wake.envelope }
+
+let addon_output (event : Patchbay_signal.trigger_envelope) =
+  match event.fact with
+  | Addon_output_committed { output_id } ->
+      Option.map (fun installation_id -> installation_id, output_id)
+        (Patchbay_first_class.addon_installation_id event.source)
+  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
+  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
+  | Goal_criterion_reviewed | Verification_verdict _ | Addon_action_completed _
+  | Fusion_finished _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> None
+
+let steering_output (receipt : wake_receipt) =
+  if receipt.steer then addon_output receipt.event else None
 
 let roots_of_event (event : Patchbay_signal.trigger_envelope) =
   match event.causes with
@@ -1138,6 +1153,7 @@ let heard_at ~rosters (envelope : Patchbay_signal.trigger_envelope) =
     envelope
 
 let wake_urgency = function
+  | Patchbay_first_class.Wake_steer -> 3
   | Patchbay_first_class.Wake_now -> 2
   | Patchbay_first_class.Wake_at_tick -> 1
   | Patchbay_first_class.Wake_carry -> 0
@@ -1184,7 +1200,7 @@ let merge_wake_effects (effects : dispatched_effect list) =
                   active_via =
                     (match other.wake with
                      | Patchbay_first_class.Wake_carry -> other.active_via
-                     | Wake_now | Wake_at_tick -> cable_of_wake other :: other.active_via)
+                     | Wake_steer | Wake_now | Wake_at_tick -> cable_of_wake other :: other.active_via)
                     @ primary.active_via;
                   also_via =
                     cable_of_wake other
@@ -1412,15 +1428,17 @@ let wake_target_kind = function
 
 let wake_mode_of_cable (cable : Patchbay_signal.cable) =
   match cable.wake with
-  | Patchbay_first_class.Wake_now -> Patchbay_wake_laws.Wake_now
+  (* Steering changes mid-turn presentation only. Causal holds and cycle
+     protection are identical to an ordinary immediate delivery. *)
+  | Patchbay_first_class.Wake_steer | Patchbay_first_class.Wake_now -> Patchbay_wake_laws.Wake_now
   | Patchbay_first_class.Wake_at_tick -> Patchbay_wake_laws.Wake_at_tick
   | Patchbay_first_class.Wake_carry -> Patchbay_wake_laws.Wake_carry
 
 let hold_scope (cable : Patchbay_signal.cable) (env : Patchbay_signal.trigger_envelope) =
   let target = cable.to_jack.target in
   match wake_target_kind target, cable.wake, env.causes with
-  | Turn_bearing, (Wake_now | Wake_at_tick), _ :: _ -> Active_roots target
-  | Turn_bearing, (Wake_now | Wake_at_tick), []
+  | Turn_bearing, (Wake_steer | Wake_now | Wake_at_tick), _ :: _ -> Active_roots target
+  | Turn_bearing, (Wake_steer | Wake_now | Wake_at_tick), []
   | Turn_bearing, Wake_carry, _
   | Turnless, _, _ -> Subject_revision
 
@@ -2884,18 +2902,28 @@ let schedule_wake_of_yojson json =
 
 let wake_receipt_to_yojson (receipt : wake_receipt) =
   `Assoc ([ "cables", wake_cables_to_yojson receipt;
-            "event", envelope_to_yojson receipt.event ] @ active_via_fields receipt.active_via)
+            "event", envelope_to_yojson receipt.event ]
+          @ active_via_fields receipt.active_via
+          @ (if receipt.steer then [ "steer", `Bool true ] else []))
 
 let wake_receipt_of_yojson json =
   let ctx = "patchbay wake receipt" in
   let* fields = expect_json_assoc ~ctx json in
-  let* () = check_allowed_fields ~ctx ~allowed:[ "cables"; "active_via"; "event" ] fields in
+  let* () = check_allowed_fields ~ctx ~allowed:[ "cables"; "active_via"; "event"; "steer" ] fields in
   let* rows = require_field ~ctx fields "cables" in
   let* primary, also_via = wake_cables_of_yojson ~ctx rows in
   let* raw = require_field ~ctx fields "event" in
   let* event = envelope_of_yojson ~ctx:(ctx ^ ".event") raw in
+  let* steer =
+    match List.assoc_opt "steer" fields with
+    | None | Some (`Bool false) -> Ok false
+    | Some (`Bool true) ->
+        if Option.is_some (addon_output event) then Ok true
+        else Error (ctx ^ ": only a committed add-on output may steer")
+    | Some _ -> Error (ctx ^ ": steer must be a boolean")
+  in
   let+ active_via = read_active_via ~ctx fields also_via in
-  { primary; also_via; active_via; event }
+  { steer; primary; also_via; active_via; event }
 
 let endpoint_fields = function
   | None -> []
@@ -2992,6 +3020,8 @@ let inbox_item_of_yojson ~ctx ~expected_group_id j =
   let* wake_raw = require_string ~ctx fields "wake" in
   let* wake =
     match Patchbay_first_class.wake_mode_of_string wake_raw with
+    | Some w when Patchbay_first_class.equal_wake_mode w Wake_steer ->
+        Error (ctx ^ ": group inbox items cannot steer")
     | Some w -> Ok w
     | None -> Error (Printf.sprintf "%s.wake: unknown wake '%s'" ctx wake_raw)
   in
@@ -3308,6 +3338,17 @@ let delivery_of_json index json =
         let* name = text "name" in
         let* wake = text "wake" in
         let* wake = Option.to_result ~none:(ctx ^ ": unknown wake mode") (Patchbay_first_class.wake_mode_of_string wake) in
+        let* () =
+          let open Patchbay_first_class in
+          if not (equal_wake_mode wake Wake_steer) then Ok ()
+          else match endpoints, addon_output event with
+            | Some (source, target), Some (_, output_id)
+              when allows_steer source target
+                   && equal_module_addr source.owner event.source
+                   && equal_out_port source.port (Out_addon_output output_id) -> Ok ()
+            | (Some _ | None), (Some _ | None) ->
+                Error (ctx ^ ": steer needs its original matching direct output and Keeper inbox")
+        in
         let* raw = require_list ~ctx t "also_via" in
         let* also_via = map_result_indexed (fun n -> cable_ref_of_yojson ~ctx:(Printf.sprintf "%s.also_via[%d]" ctx n)) raw in
         let* active_via = read_active_via ~ctx t also_via in
@@ -3317,8 +3358,8 @@ let delivery_of_json index json =
         let* due_at = require_float_opt ~ctx t "due_at" in
         (match wake, due_at with
          | Patchbay_first_class.Wake_carry, None -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
-         | (Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
-         | (Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
+         | (Wake_steer | Wake_now | Wake_at_tick), Some t when Float.is_finite t -> Ok (Keeper { name; wake; also_via; active_via; due_at; evidence_recipient })
+         | (Wake_steer | Wake_now | Wake_at_tick | Wake_carry), _ -> Error (ctx ^ ": due_at does not match the wake mode"))
     | "addon_refresh" ->
         let* () = exact [ "run_id"; "installation_id" ] in
         let* run_id = text "run_id" in

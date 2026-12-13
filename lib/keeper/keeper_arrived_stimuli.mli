@@ -9,8 +9,9 @@
     this one ends as before. *)
 
 (** Inbound queue handling mode for a stimulus arriving while a turn runs.
-    - [Steer]: urgent human/connector/interrupt stimulus surfaced at the next
-      tool boundary ahead of non-steering rows so the Keeper can pivot mid-turn.
+    - [Steer]: an urgent human, connector, interrupt or explicitly routed add-on
+      signal shown at the next tool boundary, ahead of non-steering rows.
+      Schedule priority alone does not confer steering authority.
     - [FollowUp]: own-async completion or due work queued to run immediately
       after the active turn finishes.
     - [Coalesce]: ambient/low-urgency stimulus batched into the next staggered
@@ -33,8 +34,11 @@ type row =
     (** Typed queue mode classifying mid-turn steer vs post-turn follow-up vs
         coalesced batching. *)
   ; arrived_at : float
+    (** In the running turn's preview, use the observed arrival of an active
+        add-on cue when available. A scheduler tick may predate the run. *)
   ; preview : string
-    (** The one-line description the reaction ledger writes for the row. *)
+    (** The ledger description plus the output and evidence identifier of a
+        verified add-on cue. The signed body stays in the evidence store. *)
   ; receipt_id : string option
     (** The identity of the retained tool result the row points at, for a
         [Tool_result_ready] row. [None] for every other row. *)

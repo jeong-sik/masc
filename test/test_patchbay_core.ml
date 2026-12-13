@@ -2540,6 +2540,83 @@ slots = ["result"]
 ;;
 
 
+let test_direct_addon_cue () =
+  let module E = Patchbay_engine in
+  let module FC = Patchbay_first_class in
+  let cable id source target wake =
+    Printf.sprintf "[[cables]]\nid=%S\nfrom=%S\nto=%S\nwake=%S\n" id source target wake
+  in
+  let input = "addon:show/live.out.return" and inbox = "keeper:host.in.inbox" in
+  let header = "[patch]\nname=\"Show\"\n" in
+  let reject source target =
+    let doc = header ^ cable "direct" source target "steer" in
+    match Patchbay_toml.parse_toml ~id:"show" doc with
+    | Error (Patchbay_toml.Invalid_graph errors) ->
+        Alcotest.(check bool) "steering needs a named output and one Keeper" true
+          (List.mem (Patchbay_signal.Invalid_steer_route "direct") errors)
+    | Error err -> Alcotest.fail (Patchbay_toml.parse_error_to_string err)
+    | Ok _ -> Alcotest.fail "unexpected steering route"
+  in
+  reject "addon:show/live.out.all" inbox;
+  reject "addon:show/live.out.action_completed:send" inbox;
+  reject "schedule:alarm.out.tick" inbox;
+  reject input "group:hosts.in.dispatch_one";
+  let cue = cable "return" input inbox "steer" in
+  let ordinary = cable "now" input inbox "now" in
+  let envelope = Patchbay_producer.envelope (Addon_output_committed {
+    event_id = "cue-1"; run_id = "show"; installation_id = "live";
+    parents = None; output_id = "return";
+    output_ref = { FC.kind = Addon_output_ref; id = "show/live:return"; revision_digest = "break-1" } }) in
+  let deliver cables =
+    let patch = must_parse_patch ~id:"show" (header ^ cables) in
+    let _, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+        ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
+    match effects with
+    | [E.Wake_keeper wake] ->
+        let json = E.wake_receipt_to_yojson (E.receipt_of_wake wake) in
+        (match E.wake_receipt_of_yojson json with
+         | Ok receipt -> receipt
+         | Error err -> Alcotest.fail err)
+    | _ -> Alcotest.fail "one cue should create exactly one wake"
+  in
+  List.iter (fun cables ->
+      let receipt = deliver cables in
+      Alcotest.(check bool) "explicit cue survives durable replay" true receipt.steer;
+      Alcotest.(check string) "cue wins independently of cable order" "return" receipt.primary.ref_cable_id;
+      Alcotest.(check int) "normal delivery keeps its causal visit" 1 (List.length receipt.active_via))
+    [cue ^ ordinary; ordinary ^ cue];
+  let persisted target wake =
+    let patch = must_parse_patch ~id:"show" (header ^ cable "signal" input target wake) in
+    let rosters : E.group_roster list =
+      [{group_id = must_id "hosts"; members = ["host", E.Member_busy]}] in
+    let st, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
+        ~rosters ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
+    let staged, _ = E.stage_deliveries ~now:1. ~due_for:(fun _ -> Some 1.) st effects in
+    E.state_to_yojson staged
+  in
+  let rec replace field value (json : Yojson.Safe.t) =
+    match json with
+    | `List xs -> `List (List.map (replace field value) xs)
+    | `Assoc fields -> `Assoc (List.map (fun (name, v) ->
+        name, if String.equal name field then `String value else replace field value v) fields)
+    | _ -> json
+  in
+  let staged = persisted inbox "steer" in
+  Alcotest.(check bool) "original output is recoverable" true (Result.is_ok (E.state_of_yojson staged));
+  let refuses description json =
+    Alcotest.(check bool) description true (Result.is_error (E.state_of_yojson json)) in
+  refuses "a new sender cannot claim a saved cue" (replace "from_jack" "addon:show/live.out.other" staged);
+  refuses "an indirect route cannot claim a saved cue" (replace "to_jack" "group:hosts.in.dispatch_one" staged);
+  let group = persisted "group:hosts.in.dispatch_one" "now" in
+  Alcotest.(check bool) "group wait recovers" true (Result.is_ok (E.state_of_yojson group));
+  refuses "a waiting group member cannot acquire a steer" (replace "wake" "steer" group);
+  let normal = deliver ordinary in
+  Alcotest.(check bool) "v1 receipt remains ordinary" false normal.steer;
+  let invalid = { normal with steer = true; event = close_event "host" "done" [] } in
+  Alcotest.(check bool) "a turn-close cannot steer from a persisted marker" true
+    (Result.is_error (E.wake_receipt_of_yojson (E.wake_receipt_to_yojson invalid)))
+;;
+
 let test_scheduled_inbox_keeps_one_routing_decision () =
   let module E = Patchbay_engine in
   let get = function Ok value -> value | Error why -> Alcotest.fail why in
@@ -2567,7 +2644,7 @@ wake="at_tick"
   let state, effects = E.step_trigger ~patches:[patch] ~eval_gate:(fun _ -> true)
       ~rosters:[] ~owner_of_subject:(fun ~subject_key:_ -> None) E.empty_state envelope in
   let due_for (wake : E.keeper_wake) = match wake.wake with
-    | Wake_now -> Some 5. | Wake_at_tick -> Some 10. | Wake_carry -> None in
+    | Wake_steer | Wake_now -> Some 5. | Wake_at_tick -> Some 10. | Wake_carry -> None in
   let select = E.scheduled_inbox ~due_for ~needs_reply:true in
   Alcotest.(check bool) "another Keeper cannot claim the routed result" true
     (Result.is_error (select ~keeper_name:"other" effects));
@@ -4863,7 +4940,7 @@ let test_wake_decision_table_matches_extraction () =
           ~to_port:FC.In_keeper_inbox ~wake () in
       Alcotest.(check string) "the engine classifies the actual cable wake"
         (label_wake expected) (label_wake (Patchbay_engine.wake_mode_of_cable cable)))
-    [FC.Wake_now, W.Wake_now; FC.Wake_at_tick, W.Wake_at_tick; FC.Wake_carry, W.Wake_carry];
+    [FC.Wake_steer, W.Wake_now; FC.Wake_now, W.Wake_now; FC.Wake_at_tick, W.Wake_at_tick; FC.Wake_carry, W.Wake_carry];
   List.iter (fun (label, target, expected) ->
       Alcotest.(check string) label (label_kind expected)
         (label_kind (Patchbay_engine.wake_target_kind target)))
@@ -6219,6 +6296,7 @@ let () =
             `Quick test_engine_carry_repeat_is_quiet;
           Alcotest.test_case "a Join correlates committed business identities across producers"
             `Quick test_join_business_identity;
+          Alcotest.test_case "only direct add-on output cues steer and survive replay" `Quick test_direct_addon_cue;
           Alcotest.test_case "a scheduled Keeper retains its cables across a retry" `Quick
             test_scheduled_inbox_keeps_one_routing_decision;
           Alcotest.test_case "simultaneous webhooks join only their own answer across restart"

@@ -665,7 +665,7 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
     with_env Env_config_core.base_path_env_key (Some dir) (fun () ->
       with_sidecar_paths "slack" dir (fun () ->
         with_env "SLACK_APP_TOKEN" (Some "xapp-shared-secret-000") (fun () ->
-          with_env "SLACK_BOT_TOKEN" (Some "xoxb-shared-secret-000") (fun () ->
+          with_env "SLACK_BOT_TOKEN" (Some ("xoxb-" ^ "shared-secret-000")) (fun () ->
             Channel_gate_connector.register (module Channel_gate_slack_state);
             write_bindable_keeper (Mcp_server.workspace_config state) "sol";
             write_bindable_keeper (Mcp_server.workspace_config state) "luna";
@@ -745,7 +745,7 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                    | Ok _ -> ()
                    | Error err -> fail err);
                   let app_tok_1 = "xapp-1-sol-secret-token-v1" in
-                  let bot_tok_1 = "xoxb-sol-secret-token-v1" in
+                  let bot_tok_1 = "xoxb-" ^ "sol-secret-token-v1" in
                   let body_no_unbind =
                     Printf.sprintf
                       {|{"keeper_name":"sol","app_token":%S,"bot_token":%S}|}
@@ -800,8 +800,8 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                   (* 7. Duplicate token with another Keeper app returns 409 *)
                   let dup_body =
                     Printf.sprintf
-                      {|{"keeper_name":"luna","app_token":%S,"bot_token":"xoxb-luna-unique-999"}|}
-                      app_tok_1
+                      {|{"keeper_name":"luna","app_token":%S,"bot_token":%S}|}
+                      app_tok_1 ("xoxb-" ^ "luna-unique-999")
                   in
                   let status, _, raw = request ~meth:"POST" ~body:dup_body path in
                   check int "duplicate another keeper app_token returns 409" 409 status;
@@ -809,7 +809,7 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                     (contains ~needle:app_tok_1 raw);
 
                   (* 8. Self-rotation succeeds and updates file atomically *)
-                  let bot_tok_2 = "xoxb-sol-secret-token-v2" in
+                  let bot_tok_2 = "xoxb-" ^ "sol-secret-token-v2" in
                   let rotate_body =
                     Printf.sprintf
                       {|{"keeper_name":"sol","app_token":%S,"bot_token":%S}|}

@@ -19,4 +19,5 @@ Extraction "keeper_memory_budget_laws.ml"
   hard_limit classify
   Routing.select
   Publication.finish Publication.publish
-  Notices.remember Notices.deliver.
+  Notices.remember Notices.deliver
+  Binding.pick Binding.stable.

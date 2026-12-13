@@ -32,3 +32,12 @@ Print Assumptions Notices.every_reserved.
 Print Assumptions Notices.single_stays_bare.
 Print Assumptions Notices.both_survive.
 Print Assumptions Notices.combined.
+Print Assumptions Binding.paired.
+Print Assumptions Binding.offline_only.
+Print Assumptions Binding.pinned.
+Print Assumptions Binding.stable_exact.
+Print Assumptions Binding.checked_path.
+Print Assumptions Binding.mandate_persists.
+Print Assumptions Binding.installed_after_read.
+Print Assumptions Binding.changed_directory.
+Print Assumptions Binding.replacement_unchanged_path.

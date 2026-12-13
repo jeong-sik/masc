@@ -34,3 +34,8 @@ val with_durable_lock : t -> (unit -> 'a) -> 'a
     protected, and pending cancellation is deliberately not re-raised at this
     boundary. This lets the caller receive a committed result before
     cancellation propagates at the next cancellation point. *)
+
+val try_with_durable_lock : t -> (unit -> 'a) -> 'a option
+(** Same transaction and release guarantees as {!with_durable_lock} when
+    acquired. Return [None] without waiting or running the callback if busy.
+    A scanner can then hand the wait back to its cancellable fiber. *)

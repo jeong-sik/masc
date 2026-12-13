@@ -238,6 +238,14 @@ val load_selections_with_errors :
     [Keeper_event_queue_state.pending_selections]; each entry keeps its
     [admitted_revision]. *)
 
+val load_selections_for_keepers :
+  base_path:string -> string list -> selections_with_errors list
+(** One {!load_selections_with_errors} result per input name, in order,
+    including duplicate and invalid names. Each read takes only its own
+    owner lock. This is not an atomic snapshot of the fleet. A busy owner
+    is awaited on the calling fiber, where cancellation remains possible.
+    Once acquired, a queue's transaction finishes before cancellation. *)
+
 val observe_state_result :
   base_path:string ->
   keeper_name:string ->
@@ -308,6 +316,12 @@ module For_testing : sig
       The writer is used for the first publication and for same-source
       retries until one of its writes is confirmed; a retry after that writes
       nothing. *)
+
+  val load_selections_with_contention :
+    on_contention:(string -> unit) ->
+    base_path:string -> string list -> selections_with_errors list
+  (** Notify the calling fiber when a worker handed it a contested name,
+      before the cancellable wait. No owner lock is held by the reader. *)
 
   val load_state_with_read_interleave
     : after_read:(unit -> unit)

@@ -109,11 +109,29 @@ let fact_ids facts =
    payload: its ID is then in both snapshot lists with no stock change. *)
 let changed (c : Row.commit) = not (same_digest c.basis c.after)
 
-let agrees_with_change (snapshot : Keeper_memory_os_current.t) newest =
-  match List.find_opt changed newest with
-  | None -> true
-  | Some c ->
-    Float.equal snapshot.updated_at c.at && Librarian_snapshot_change.agrees snapshot (movement c)
+(* Selecting a narrow window does not change which rewrite produced the
+   current image. Search the retained chain, including the folded boundary.
+   A checkpoint or a repeated adoption leaves that evidence intact. A
+   different adopted image has its own clock and starts a new history. *)
+let agrees_with_change (snapshot : Keeper_memory_os_current.t) sha rows =
+  let points_here revision digest =
+    revision = snapshot.revision && String.equal (digest : Row.Digest.digest :> string) sha
+  in
+  let rec last = function
+    | [] -> true
+    | Row.Started start :: _ -> points_here start.revision start.snapshot
+    | Row.Committed c :: rest ->
+      points_here c.revision c.after &&
+      if not (changed c) then
+        List.is_empty c.added && List.is_empty c.removed && List.is_empty c.touched && last rest
+      else
+        match c.action with
+        | Adopt -> true
+        | Skip | Checkpoint -> false
+        | Direct | Read _ | Make_room _ | Synthesize _ ->
+          Float.equal snapshot.updated_at c.at && Librarian_snapshot_change.agrees snapshot (movement c)
+  in
+  last (List.rev rows)
 ;;
 
 (* A current snapshot independently names the immediately preceding stock
@@ -206,7 +224,7 @@ let keeper ~snapshot ~range ~history ~(diff : Librarian_history_diff.t) ~formati
     let state : Window.state =
       { head = tail.seq; ceiling = current.revision; count = List.length current.facts } in
     let* result = Window.end_total Int.max_int anchored complete state future selected in
-    let* () = require (agrees_with_change current newest) in
+    let* () = require (agrees_with_change current sha rows) in
     let ids = fact_ids current.facts in
     let* () = require (Ids.cardinal ids = state.count) in
     let* opening = rewind ids newest in

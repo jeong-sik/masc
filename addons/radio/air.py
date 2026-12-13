@@ -61,6 +61,7 @@ from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from station_breaks import StationBreaks
+from news_wire import PublisherPreviews
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
 
@@ -296,6 +297,7 @@ class AirEngine:
         self.breaks_error = store.station_reel_required()
         self.calendar_preview: Preview | None = None
         self.calendar_mode: PlaybackMode | None = None
+        self.publisher_previews = PublisherPreviews()
         self.news_updates: dict[str, dict] = {}
         self.news_feeds: dict[str, tuple[str, ...]] | None = None
         self.news_config_error = False
@@ -746,6 +748,7 @@ class AirEngine:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._fallback_tasks.clear()
+        await self.publisher_previews.close()
         await self.local.stop_async()
 
     def _schedule_fallback_bg(self, channel: str, track: dict):
@@ -1029,6 +1032,7 @@ class AirEngine:
             return ("stop", None)
         if ts - self._last_news_check >= 10.0:
             self._last_news_check = ts
+            self.publisher_previews.retire(ts)
             self.store.retire_news(ts)
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts

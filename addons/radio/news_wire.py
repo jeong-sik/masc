@@ -117,17 +117,38 @@ class _ArticleHead(HTMLParser):
 
     def __init__(self):
         super().__init__()
-        self.head = False
+        self.phase = "before"
+        self.nested = None
         self.meta = {}
 
+    def handle_data(self, data):
+        if not self.nested and data.strip():
+            self.phase = "done"
+
     def handle_endtag(self, tag):
-        if tag == "head":
-            self.head = False
+        if tag in ("head", "body", "html"):
+            self.phase = "done"
+        elif tag == self.nested:
+            self.nested = None
 
     def handle_starttag(self, tag, attrs):
-        if tag == "head":
-            self.head = True
-        elif self.head and tag == "meta":
+        if self.phase == "done":
+            return
+        if self.phase == "before":
+            if tag == "head":
+                self.phase = "head"
+            elif tag != "html":
+                self.phase = "done"
+            return
+        # HTML permits an implicit end of the head. Never resume from a body
+        # or accept metadata inside an embedded template or script.
+        if tag not in ("title", "script", "style", "meta", "link", "base", "noscript", "template"):
+            self.phase = "done"
+        elif self.nested:
+            return
+        elif tag in ("title", "script", "style", "noscript", "template"):
+            self.nested = tag
+        elif tag == "meta":
             fields = dict(attrs)
             key = fields.get("property")
             if key in ("og:title", "og:url", "og:description"):
@@ -155,6 +176,56 @@ async def read_summary(item: dict) -> str:
         raise ValueError("No supported publisher for this article")
     raw = await _publisher_bytes(url)
     return await asyncio.to_thread(article_summary, raw, item["title"], url)
+
+
+class PublisherPreviews:
+    """The single MCP reader never waits for a news site. Share checks by edition."""
+
+    def __init__(self):
+        self.jobs: dict[str, tuple[float, asyncio.Task]] = {}
+        self.closed = False
+
+    @staticmethod
+    async def _fetch(item):
+        try:
+            return await read_summary(item)
+        except Exception as exc:
+            LOG.warning("Publisher summary unavailable (%s)", type(exc).__name__)
+            return None
+
+    def retire(self, now):
+        for key, (until, task) in list(self.jobs.items()):
+            if now >= until:
+                if not task.done():
+                    task.cancel()
+                del self.jobs[key]
+
+    def lookup(self, item: dict, now: float) -> tuple[bool, str | None]:
+        """Return (finished, summary). Failures are cached only until the next refresh."""
+        if self.closed:
+            return True, None
+        self.retire(now)
+        source = item["source"]
+        key = identity(item["id"], item["title"], source)
+        if key not in self.jobs:
+            # Match the worker's existing background lookup concurrency.
+            # A busy desk returns checking without accumulating more jobs.
+            if sum(not job.done() for _, job in self.jobs.values()) >= 4:
+                return False, None
+            until = min(source["expires_at"], now + REFRESH_SECONDS)
+            self.jobs[key] = until, asyncio.create_task(self._fetch(item))
+        task = self.jobs[key][1]
+        if task.cancelled():
+            return True, None
+        return (True, task.result()) if task.done() else (False, None)
+
+    async def close(self):
+        self.closed = True
+        jobs = [task for _, task in self.jobs.values()]
+        self.jobs.clear()
+        for task in jobs:
+            task.cancel()
+        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 def sync_feeds(air, home) -> dict[str, tuple[str, ...]]:

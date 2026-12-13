@@ -455,6 +455,13 @@ metadata is returned. The summary is untrusted and can be incomplete or
 out of date. Check publication and event dates separately. Leave out claims
 that the publisher has not confirmed and skip a story when in doubt.
 
+The first call returns `state="checking"` immediately. Continue the live
+programme and call again in a few seconds. `state="ready"` includes the
+publisher summary. Concurrent readers share one background request. Results
+remain in memory for at most fifteen minutes and expire with the story.
+Every call checks the reader's current role and the configured source.
+A slow response cannot occupy the station's shared tool connection.
+
 Reading a preview leaves the lead in the queue and grants no permission to
 air it. Use your own language and attribute the original source on air.
 

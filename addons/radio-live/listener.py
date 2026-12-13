@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 from aiohttp import web
 
+from catalogue import Busy, Catalogue, SearchUnavailable
 from exchange import assignment, roster, token
 from radio_plan import exact, slot
 
@@ -98,6 +99,7 @@ def application(radio, origin):
     if radio.engine is not None and radio.engine.mode != radio.journal.mode:
         raise ValueError("The engine and listener must share the same mode")
     intake = Intake()
+    catalogue = Catalogue(radio.library)
     assets = {path: ((SITE / name).read_bytes(), kind) for path, (name, kind) in FILES.items()}
 
     @web.middleware
@@ -147,6 +149,16 @@ def application(radio, origin):
         q = request.query.get("q", "").strip()
         return web.json_response({"songs": radio.library.find(q) if q else []})
 
+    async def discover(request):
+        form = exact(json.loads(await request.read()), ("query",))
+        try:
+            songs = await catalogue.discover(form["query"])
+        except Busy:
+            raise web.HTTPTooManyRequests()
+        except SearchUnavailable:
+            raise web.HTTPServiceUnavailable()
+        return web.json_response({"songs": songs})
+
     async def playlist(request):
         cursor = request.query.get("before")
         if cursor is not None:
@@ -156,7 +168,13 @@ def application(radio, origin):
         return web.json_response(radio.playlist(cursor))
 
     async def choose(request):
-        form = exact(json.loads(await request.read()), ("id", "start", "video"))
+        form = json.loads(await request.read())
+        if isinstance(form, dict) and "ref" in form:
+            exact(form, ("id", "start", "ref"))
+            ref = token(form["ref"])
+            radio.journal.propose(radio.clock(), form["id"], form["start"], ref, catalogue.proposal(ref))
+            return web.json_response({"status": "verification_pending", "start": form["start"]})
+        exact(form, ("id", "start", "video"))
         now = radio.clock()
         if form["video"] not in radio.library.songs:
             raise ValueError("Choose a known track")
@@ -184,5 +202,5 @@ def application(radio, origin):
         app.router.add_get(path, asset)
     app.add_routes([web.get("/station", programmes), web.get("/on-air", air), web.get("/songs", songs),
                     web.get("/playlist", playlist), web.get("/voice/{id}.mp3", speech),
-                    web.post("/request", choose), web.post("/signal", feedback), web.post("/played", played)])
+                    web.post("/discover", discover), web.post("/request", choose), web.post("/signal", feedback), web.post("/played", played)])
     return app

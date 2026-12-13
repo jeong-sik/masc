@@ -43,6 +43,11 @@ class Journal:
             id TEXT PRIMARY KEY, start INTEGER NOT NULL, at REAL NOT NULL, selection TEXT NOT NULL,
             taken_by TEXT REFERENCES music(ticket));
           CREATE INDEX IF NOT EXISTS by_request ON choices(start,at);
+          CREATE TABLE IF NOT EXISTS requests_to_verify(
+            id TEXT PRIMARY KEY,start INTEGER NOT NULL,at REAL NOT NULL,
+            reference TEXT NOT NULL,artist TEXT NOT NULL,title TEXT NOT NULL,provider TEXT NOT NULL,
+            link TEXT NOT NULL,matched TEXT);
+          CREATE INDEX IF NOT EXISTS by_open_request ON requests_to_verify(start) WHERE matched IS NULL;
           CREATE TABLE IF NOT EXISTS feedback(
             id TEXT PRIMARY KEY, start INTEGER NOT NULL, at REAL NOT NULL, vote TEXT NOT NULL);
           CREATE INDEX IF NOT EXISTS by_vote ON feedback(start,vote);
@@ -203,12 +208,51 @@ class Journal:
         if not slot(now) <= start < slot(now) + DAY:
             raise ValueError("Choose a programme from the current grid")
         with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            if self.db.execute("SELECT 1 FROM requests_to_verify WHERE id=?", (token(key),)).fetchone():
+                raise ValueError("Request identifier already used")
             prior = self.db.execute("SELECT start,selection FROM choices WHERE id=?", (token(key),)).fetchone()
             if prior:
                 if tuple(prior) != (start, video):
                     raise ValueError("Request identifier already used")
                 return
             self.db.execute("INSERT INTO choices VALUES(?,?,?,?,NULL)", (key, start, now, video))
+
+    def propose(self, now, key, start, ref, song):
+        number(start)
+        token(key)
+        token(ref)
+        with self.db:
+            self.db.execute("BEGIN IMMEDIATE")
+            known = self.db.execute("SELECT start,reference FROM requests_to_verify WHERE id=?", (key,)).fetchone()
+            if known:
+                if tuple(known) != (start, ref):
+                    raise ValueError("Request identifier already used")
+                return
+            if not song or song.get("ref") != ref or not slot(now) <= start < slot(now) + DAY:
+                raise ValueError("Repeat the music search or select an upcoming show")
+            if self.db.execute("SELECT 1 FROM choices WHERE id=?", (key,)).fetchone():
+                raise ValueError("Request identifier already used")
+            self.db.execute("INSERT INTO requests_to_verify VALUES(?,?,?,?,?,?,?,?,NULL)",
+                            (key, start, now, ref, song["artist"], song["title"], song["channel"], song["store"]))
+
+    def resolve(self, now, library):
+        """Only records verified in the independent on-air library can enter a play offer."""
+        from selection import video_id
+        start = slot(now)
+        with self.db:
+            for row in self.db.execute("""SELECT * FROM requests_to_verify WHERE matched IS NULL
+                              AND start<=? AND (? - start) % ? = 0 AND at<=?""", (start, start, DAY, now)).fetchall():
+                song = (library.songs.get(video_id(row["link"])) if row["provider"] == "YouTube"
+                        else library.exact_match(row["artist"], row["title"]))
+                if not song:
+                    continue
+                self.db.execute("INSERT INTO choices VALUES(?,?,?,?,NULL)",
+                                (row["id"], row["start"], row["at"], song.video))
+                self.db.execute("UPDATE requests_to_verify SET matched=? WHERE id=?", (song.video, row["id"]))
+        return [dict(row) for row in self.db.execute("""SELECT artist,title,count(*) AS requests
+            FROM requests_to_verify WHERE matched IS NULL AND start<=? AND (? - start) % ? = 0 AND at<=?
+            GROUP BY artist,title ORDER BY requests DESC,max(at) DESC LIMIT 8""", (start, start, DAY, now))]
 
     def vote(self, now, key, choice):
         if choice not in VOTES:
@@ -281,5 +325,7 @@ class Journal:
                 "breaks": [{**dict(r), "programme": json.loads(r["programme"])} for r in self.db.execute(
                     "SELECT * FROM breaks WHERE start=? ORDER BY issued", (start,))],
                 "songs": [dict(r) for r in self.db.execute("SELECT * FROM music WHERE start=? ORDER BY placed", (start,))],
+                "catalogue_requests": [dict(r) for r in self.db.execute(
+                    "SELECT * FROM requests_to_verify WHERE start=? ORDER BY at", (start,))],
                 "decisions": [dict(r) for r in self.db.execute(
                     "SELECT at,action,ticket FROM transitions WHERE start=? ORDER BY seq", (start,))]}

@@ -200,3 +200,11 @@ footer p {max-width:53rem;font-size:.83rem;line-height:1.8}
 .compact #art .face {width:9rem}
 .compact #art .label strong {font-size:2rem}
 .compact #words {font-size:.94rem}
+
+.discovery {display:flex;align-items:center;flex-wrap:wrap;gap:.55rem .85rem;margin:.9rem 0 1rem}
+.discovery button,#matches a {color:var(--blue);font-weight:650;font-size:.88rem}
+.discovery button {padding:.42rem .68rem;border:1px solid var(--line);background:transparent}
+.discovery span {color:var(--soft);font-size:.83rem}
+#matches {max-height:31rem;overflow:auto;scrollbar-color:#484f56 transparent}
+#matches div {overflow-wrap:anywhere}
+#matches li button {white-space:nowrap;flex:none}

@@ -80,12 +80,20 @@ const requests=new Map()
 function option(song) {
   const row=node('li'), label=node('div',song.title), choose=node('button','신청')
   label.append(node('span',song.artist+' · '+song.channel))
-  if (!requests.has(song.video)) requests.set(song.video,{issued:new Map(),saved:new Set(),pending:new Set()})
-  const {issued,saved,pending}=requests.get(song.video)
+  const ref=song.video || song.ref
+  if (song.store) {
+    const link=node('a',(song.channel==='YouTube' ? 'YouTube' : 'Apple Music')+'에서 열기 ↗')
+    link.href=song.store
+    link.rel='noopener noreferrer'
+    link.target='_blank'
+    label.append(link)
+  }
+  if (!requests.has(ref)) requests.set(ref,{issued:new Map(),saved:new Set(),pending:new Set()})
+  const {issued,saved,pending}=requests.get(ref)
   choose.refresh=()=>{
     const start=Number($('programme').value)
     choose.disabled=saved.has(start) || pending.has(start)
-    choose.textContent=saved.has(start) ? '접수됨' : pending.has(start) ? '접수 중' : '신청'
+    choose.textContent=saved.has(start) ? '접수됨' : pending.has(start) ? '접수 중' : song.video ? '신청' : '확인 요청'
   }
   choose.type='button'
   choose.refresh()
@@ -98,8 +106,10 @@ function option(song) {
     pending.add(start)
     choose.refresh()
     try {
-      await access('/request',{ id:ticket, start, video:song.video })
-      message('result',show.title+'에 '+song.artist+' 〈'+song.title+'〉 신청을 받았어요.')
+      const selection=song.video ? {video:song.video} : {ref:song.ref}
+      const result=await access('/request',{ id:ticket, start, ...selection })
+      const state=result.status==='verification_pending' ? ' 공식 영상 확인 요청을 보냈습니다.' : ' 신청을 받았어요.'
+      message('result',show.title+'에 '+song.artist+' 〈'+song.title+'〉'+state)
       saved.add(start)
     } catch {
       message('result','신청을 확인하지 못했습니다. 프로그램 시간을 보고 다시 시도해 주세요.')
@@ -121,10 +131,41 @@ $('search').addEventListener('submit',async e=>{
     const { songs }=await access('/songs?q='+encodeURIComponent(word))
     if (version!==searchVersion) return
     $('matches').replaceChildren(...songs.map(option))
-    message('result',songs.length ? '듣고 싶은 곡을 선택해 주세요.' : '아직 목록에 없는 곡입니다. 가수나 장르로도 찾아보세요.')
+    message('result',songs.length ? '듣고 싶은 곡을 선택해 주세요.' : '방송국 목록에 없어요. 위의 ‘더 찾기’로 확인 요청을 남길 수 있어요.')
   } catch {
     if (version===searchVersion) message('result','검색을 마치지 못했습니다. 잠시 후 다시 시도해 주세요.')
   }
+})
+
+function discoveryLabel() {
+  const word=$('query').value.trim()
+  const link=/^(?:https:\/\/(?:youtu\.be\/|(?:(?:music|www|m)\.)?youtube\.com\/watch\?)|[a-zA-Z0-9_-]{11}$)/i.test(word)
+  message('discover',link ? 'YouTube에서 더 찾기 ↗' : 'Apple Music에서 더 찾기 ↗')
+  message('scope',link ? '누르면 영상 번호를 YouTube에 보냅니다.' : '누르면 검색어를 Apple에 보냅니다.')
+}
+$('query').addEventListener('input',()=>{
+  ++searchVersion
+  $('matches').replaceChildren()
+  message('result','')
+  discoveryLabel()
+})
+$('discover').addEventListener('click',async()=>{
+  const word=$('query').value.trim()
+  if (!word || !current) { $('query').focus(); return }
+  const version=++searchVersion
+  message('result','외부 목록을 찾고 있습니다.')
+  $('discover').disabled=true
+  try {
+    const {songs}=await access('/discover',{query:word})
+    if (version!==searchVersion) return
+    $('matches').replaceChildren(...songs.map(option))
+    message('result',songs.length ? '‘확인 요청’은 방송 가능한 영상을 찾은 뒤 선곡에 반영됩니다.' : '다른 곡명이나 가수 이름으로 찾아보세요.')
+  } catch (e) {
+    if (version!==searchVersion) return
+    message('result',e.message==='429' ? '외부 검색이 붐빕니다. 잠시 뒤에 다시 시도해 주세요.'
+       : e.message==='400' ? '곡명, 가수 이름이나 YouTube 영상 주소만 입력해 주세요.'
+       : '외부 검색에 연결되지 않았어요. 방송국 목록은 검색할 수 있습니다.')
+  } finally { $('discover').disabled=false }
 })
 
 function track(item) {

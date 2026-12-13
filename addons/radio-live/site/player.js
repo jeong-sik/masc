@@ -55,6 +55,12 @@ export class Receiver {
     window.addEventListener('scroll',this.pin,{passive:true})
     window.addEventListener('resize',this.pin)
     $('hear').addEventListener('click',()=>this.manual())
+    $('external').addEventListener('click',event=>{
+      if (!this.valid() || this.current?.kind!=='song') { event.preventDefault(); return }
+      const url=new URL(this.current.song.url)
+      url.searchParams.set('t',Math.floor(this.elapsed())+'s')
+      $('external').href=url.href
+    })
     this.observer=new IntersectionObserver(entries=>{
       const entry=entries.at(-1)
       if (!this.ready || entry.target!==this.player?.getIframe()) return
@@ -103,11 +109,13 @@ export class Receiver {
     this.armed=false
     this.firstPlay=true
     const id=this.current.song.video
-    if (videoId(p)!==id) {
+    const state=p.getPlayerState()
+    if (videoId(p)!==id || state===-1 || state===5 || state===0) {
       p.loadVideoById({videoId:id,startSeconds:this.elapsed()})
-    } else {
-      if (p.getPlayerState()===1) p.seekTo(this.elapsed(),true)
-      else p.playVideo()
+    } else if (state===1) p.seekTo(this.elapsed(),true)
+    else {
+      this.pausedAt=playbackTime(p)
+      p.playVideo()
     }
     if (p.isMuted?.()) p.unMute()
     if (p.getVolume?.()===0) p.setVolume(60)
@@ -131,10 +139,19 @@ export class Receiver {
   }
   watchStart() {
     clearTimeout(this.guard)
+    // Unstarted and buffering are not autoplay decisions. Don't reset a
+    // player that is still loading, including on a slow connection.
+    const n=this.sequence
     this.guard=setTimeout(()=>{
-      if (this.current?.kind!=='song' || this.player?.getPlayerState?.()===1) return
-      this.readyToPlay()
-    },3500)
+      if (!this.active(n) || this.current?.kind!=='song') return
+      const state=this.player?.getPlayerState?.()
+      if (state===1 || state===2 || state===0) return
+      const waiting=state===3 || !this.ready
+      $('soundBar').hidden=false
+      $('sound').textContent=waiting ? 'YouTube 연결을 기다리고 있어요.' : '아직 소리가 시작되지 않았어요.'
+      this.hint(waiting ? '영상을 불러오고 있습니다. 오래 걸리면 지금 시점부터 다시 연결해 주세요.'
+        : '소리 켜고 듣기를 누르거나 YouTube에서 지금 시점부터 열어 주세요. 다음 멘트는 자동으로 이어집니다.')
+    },5000)
   }
   toggle() {
     if (this.running) { this.stop(); return }
@@ -480,7 +497,8 @@ export class Receiver {
               this.hint('공식 플레이어에서 방송곡을 확인할 수 없습니다.')
               return
             }
-            this.hint('이 곡은 여기에서 재생할 수 없어요. YouTube 링크를 확인해 주세요.')
+            $('sound').textContent='여기에서는 재생할 수 없는 곡입니다.'
+            this.hint('YouTube에서 지금 시점부터 열 수 있습니다. 다음 DJ 멘트는 자동으로 이어집니다.')
             this.report(n,'unavailable')
           }
         }

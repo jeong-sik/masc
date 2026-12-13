@@ -7,12 +7,13 @@ import runpy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import Mock, patch
 
 from addons.tests.test_live_selection import START
-from exchange import directory
+from exchange import directory, sync_folder
 from journal import Journal
 from radio_plan import DAY, identity
-from retention import KEEP, collect, previous
+from retention import KEEP, collect, previous, verified
 
 
 class RetentionTests(unittest.TestCase):
@@ -100,7 +101,11 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(collect(self.root, "live", self.end+KEEP), {"retired": 0, "missing": 1, "blocked": 4})
         for path in (sym, hard, changed, exposed, other):
             self.assertTrue(path.exists())
-        self.assertEqual(collect(self.root, "live", self.end+KEEP)["missing"], 0)
+        self.assertEqual(collect(self.root, "live", self.end+KEEP)["missing"], 1)
+        missing.write_bytes(self.audio)
+        missing.chmod(0o600)
+        self.assertEqual(collect(self.root, "live", self.end+KEEP)["retired"], 1)
+        self.assertFalse(missing.exists())
 
     def test_earlier_panel_and_ident_are_retired_and_station_compositions_survive(self):
         master = self.root / "master.mp3"
@@ -125,3 +130,122 @@ class RetentionTests(unittest.TestCase):
         self.assertEqual(self.db.execute("SELECT words FROM appearances").fetchone()[0], "spoken")
         self.assertEqual(self.db.execute("SELECT track FROM intervals").fetchone()[0], master.name)
         self.assertEqual(collect(self.root, "rehearsal", self.end+KEEP)["retired"], 0)
+
+    def test_interrupted_transfer_can_resume_after_the_first_file_expires(self):
+        module = Path(__file__).resolve().parents[2] / "scripts/archive-radio-recordings.py"
+        ingest = runpy.run_path(str(module))["ingest"]
+        home, source = self.root / "independent", directory(self.root / "closed")
+        journal = self.enterContext(closing(Journal(directory(directory(home) / "records"), "live")))
+        files = []
+        for name in ("first.mp3", "second.wav", "third.pcm"):
+            path = source / name
+            path.write_bytes(self.audio)
+            path.chmod(0o600)
+            files.append({"name": name, "sha256": self.digest, "size": len(self.audio), "ended": self.end})
+        inventory = {"archive": "prior", "files": files}
+
+        def interrupt(folder):
+            if not (source / "second.wav").exists():
+                raise OSError("storage sync interrupted")
+            sync_folder(folder)
+
+        with patch.dict(ingest.__globals__, sync_folder=interrupt), self.assertRaises(OSError):
+            ingest(home, source, inventory, move=True, now=self.end)
+        self.assertEqual([p.name for p in source.iterdir()], ["third.pcm"])
+        now = self.end + KEEP
+        self.assertEqual(collect(home / "records", "live", now)["retired"], 1)
+        for changed in ({"ended": self.end - 1}, {"size": 1}):
+            bad = dict(inventory, files=[dict(files[0], **changed), *files[1:]])
+            with self.assertRaises(ValueError):
+                ingest(home, source, bad, move=True, now=now)
+        self.assertEqual(ingest(home, source, inventory, now=now)["files"], 3)
+        self.assertTrue((source / "third.pcm").exists())
+        synced = Mock(wraps=sync_folder)
+        with patch.dict(ingest.__globals__, sync_folder=synced):
+            ingest(home, source, inventory, move=True, now=now)
+        self.assertEqual([call.args[0] for call in synced.call_args_list],
+                         [journal.root / "earlier-audio", source] * 2)
+        self.assertEqual(list(source.iterdir()), [])
+        self.assertEqual(tuple(journal.db.execute("SELECT count(*),count(retired) FROM earlier_audio").fetchone()),
+                         (3, 1))
+        self.assertEqual(collect(home / "records", "live", now)["retired"], 2)
+        ingest(home, source, inventory, move=True, now=now)
+        self.assertFalse(list((journal.root / "earlier-audio").iterdir()))
+        reappeared = source / files[0]["name"]
+        reappeared.write_bytes(self.audio)
+        reappeared.chmod(0o600)
+        with self.assertRaises(ValueError):
+            ingest(home, source, inventory, move=True, now=now)
+        self.assertEqual(reappeared.read_bytes(), self.audio)
+
+    def test_missing_speech_directory_is_not_recreated_or_marked_retired(self):
+        path = self.recording("offline")
+        backup = self.root / "offline"
+        self.j.audio.rename(backup)
+        for _ in range(2):
+            self.assertEqual(collect(self.root, "live", self.end + KEEP)["missing"], 1)
+            self.assertFalse(self.j.audio.exists())
+            self.assertIsNone(self.db.execute("SELECT retired FROM breaks").fetchone()[0])
+        backup.rename(self.j.audio)
+        self.assertEqual(collect(self.root, "live", self.end + KEEP)["retired"], 1)
+        self.assertFalse(path.exists())
+
+    def test_eligibility_rechecked_after_verifying_a_recording(self):
+        path = self.recording("edited")
+
+        def revise(*args):
+            verified(*args)
+            with self.db:
+                self.db.execute("UPDATE breaks SET until=until+10")
+
+        with patch("retention.verified", revise):
+            self.assertEqual(collect(self.root, "live", self.end + KEEP)["retired"], 0)
+        self.assertTrue(path.exists())
+        self.assertEqual(collect(self.root, "live", self.end + KEEP + 10)["retired"], 1)
+
+    def test_replacement_during_rename_is_restored_and_never_retired(self):
+        path = self.recording("swapped")
+        other = self.root / "replacement"
+        other.write_bytes(b"not a broadcast")
+        rename = Path.rename
+
+        def replace(src, dest):
+            other.replace(src)
+            return rename(src, dest)
+
+        with patch.object(Path, "rename", replace):
+            self.assertEqual(collect(self.root, "live", self.end + KEEP)["blocked"], 1)
+        self.assertEqual(path.read_bytes(), b"not a broadcast")
+        self.assertIsNone(self.db.execute("SELECT retired FROM breaks").fetchone()[0])
+
+    def test_new_file_at_the_original_path_survives_staging(self):
+        path = self.recording("replacement")
+        with patch("retention.sync_folder", side_effect=lambda _: path.write_bytes(b"new")):
+            self.assertEqual(collect(self.root, "live", self.end + KEEP)["blocked"], 1)
+        self.assertEqual(path.read_bytes(), b"new")
+        self.assertEqual(collect(self.root, "live", self.end + KEEP)["blocked"], 1)
+        self.assertEqual(path.read_bytes(), b"new")
+        path.rename(self.root / "recovered")
+        self.assertEqual(collect(self.root, "live", self.end + KEEP)["retired"], 1)
+
+    def test_restart_rechecks_private_staging_before_deleting(self):
+        path = self.recording("interrupted")
+        with patch("retention.sync_folder", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            collect(self.root, "live", self.end + KEEP)
+        self.assertFalse(path.exists())
+        staged, = self.j.audio.iterdir()
+        staged.write_bytes(b"x" * len(self.audio))
+        self.assertEqual(collect(self.root, "live", self.end + KEEP)["blocked"], 1)
+        self.assertTrue(staged.exists())
+        staged.write_bytes(self.audio)
+        self.assertEqual(collect(self.root, "live", self.end + KEEP)["retired"], 1)
+        self.assertFalse(staged.exists())
+
+    def test_directory_instead_of_a_recording_is_never_moved(self):
+        path = self.recording("wrong-type")
+        path.unlink()
+        path.mkdir()
+        (path / "keep").write_bytes(self.audio)
+        self.assertEqual(collect(self.root, "live", self.end + KEEP)["blocked"], 1)
+        self.assertEqual((path / "keep").read_bytes(), self.audio)
+        self.assertIsNone(self.db.execute("SELECT retired FROM breaks").fetchone()[0])

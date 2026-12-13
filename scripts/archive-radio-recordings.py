@@ -22,6 +22,24 @@ from radio_plan import exact, identity, plain, slot
 from retention import LEGACY_TYPES, previous, verified
 
 
+def receipt(db, src, dest, row):
+    if src.is_symlink() or dest.is_symlink() or (src.exists() and dest.exists()):
+        raise ValueError("Conflicting recording locations")
+    if db is None:
+        return None
+    entry = db.execute("""SELECT ticket,suffix,recording,size,ended,retired
+                          FROM earlier_audio WHERE ticket=?""", (row[0],)).fetchone()
+    if entry:
+        if entry[:-1] != row:
+            raise ValueError("An existing receipt disagrees with this inventory")
+        if entry[-1] is not None:
+            if src.exists() or dest.exists():
+                raise ValueError("An expired recording has reappeared")
+        elif not dest.exists():
+            raise ValueError("An earlier receipt is already missing its file")
+    return entry
+
+
 def ingest(home, source, inventory, *, move=False, now=None):
     now = time.time() if now is None else now
     slot(now)
@@ -41,33 +59,36 @@ def ingest(home, source, inventory, *, move=False, now=None):
         name, digest, size, end = raw["name"], token(raw["sha256"]), raw["size"], raw["ended"]
         extension = Path(name).suffix
         if (Path(name).name != name or extension not in LEGACY_TYPES or name in records
+                or type(size) is not int or size <= 0
                 or type(end) not in (float, int) or not 0 < end <= now):
             raise ValueError("Check the recording inventory")
         if len(Path(name).stem) == 64 and Path(name).stem != digest:
             raise ValueError("The content name does not match its recording")
         key = identity("closed-station", label, name, digest)
         path, dest = source / name, storage / (key + extension)
-        if dest.is_symlink() or path.is_symlink() or (path.exists() and dest.exists()):
-            raise ValueError("Conflicting recording locations")
-        verified(path if path.exists() else dest, digest, size)
         records[name] = (path, dest, (key, extension, digest, size, end))
-    if move:
-        with closing(sqlite3.connect(db_path.as_uri() + "?mode=rw", uri=True)) as db:
+    mode = "rw" if move else "ro"
+    with closing(sqlite3.connect(db_path.as_uri() + "?mode=" + mode, uri=True)) as db:
+        receipts = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='earlier_audio'").fetchone()
+        for src, dest, row in records.values():
+            entry = receipt(db if receipts else None, src, dest, row)
+            if not entry or entry[-1] is None:
+                verified(src if src.exists() else dest, row[2], row[3])
+        if move:
             previous(db)
             for src, dest, row in records.values():
                 with db:
                     db.execute("BEGIN IMMEDIATE")
-                    entry = db.execute("SELECT * FROM earlier_audio WHERE ticket=?", (row[0],)).fetchone()
-                    if entry and entry != (*row, None):
-                        raise ValueError("An existing receipt disagrees with this inventory")
+                    entry = receipt(db, src, dest, row)
+                    if entry and entry[-1] is not None:
+                        continue
                     if not dest.exists():
-                        if entry:
-                            raise ValueError("An earlier receipt is already missing its file")
                         verified(src, row[2], row[3])
                         src.rename(dest)
+                    # A previous rename may have succeeded before either directory was synced.
+                    if not entry:
                         sync_folder(storage)
                         sync_folder(source)
-                    # A retained inventory can recover an interrupted move before DB commit.
                     verified(dest, row[2], row[3])
                     db.execute("INSERT OR IGNORE INTO earlier_audio VALUES(?,?,?,?,?,NULL)", row)
     return {"archive": label, "files": len(records), "bytes": sum(row[3] for _, _, row in records.values()),

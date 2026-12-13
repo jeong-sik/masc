@@ -1678,13 +1678,8 @@ type inventory_snapshot =
       ((Schedule_store.state * Schedule_store.read_source), Schedule_store.read_error) result
   }
 
-let read_inventory_snapshot ?keeper_name ~read_pending config =
-  let now = Time_compat.now () in
-  let keeper_names, keeper_name_read_error_rows =
-    match keeper_name with
-    | Some name -> [ name ], []
-    | None -> keeper_names_or_error_rows config
-  in
+let read_inventory_for_census ?keeper_name ~now ~keeper_names
+    ~keeper_name_read_error_rows ~read_pending config =
   let pending_approvals, pending_approval_state, pending_approval_read_error_rows =
     match read_pending ~base_path:config.Workspace.base_path with
     | Ok (entries, pending_approval_store_read_errors) ->
@@ -1746,6 +1741,17 @@ let read_inventory_snapshot ?keeper_name ~read_pending config =
   }
 ;;
 
+let read_inventory_snapshot ?keeper_name ~read_pending config =
+  let now = Time_compat.now () in
+  let keeper_names, keeper_name_read_error_rows =
+    match keeper_name with
+    | Some name -> [ name ], []
+    | None -> keeper_names_or_error_rows config
+  in
+  read_inventory_for_census ?keeper_name ~now ~keeper_names
+    ~keeper_name_read_error_rows ~read_pending config
+;;
+
 let inventory_rows snapshot =
   List.concat_map (fun (_name, _busy, _queue_residence, rows) -> rows) snapshot.per_keeper
   @ snapshot.global_rows
@@ -1804,12 +1810,14 @@ let keeper_turns_json keeper_name ~busy rows =
     ]
 ;;
 
-let keeper_turns_json_by_name config =
-  let snapshot =
-    read_inventory_snapshot
-      ~read_pending:Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
-      config
-  in
+type turns_waiting =
+  | Waiting_by_name of (string * Yojson.Safe.t) list
+  | Waiting_unavailable of
+      { keeper_names : string list
+      ; errors : Yojson.Safe.t list
+      }
+
+let turns_waiting_of_snapshot snapshot =
   let fleet_read_errors =
     List.filter
       (fun row -> row.source = Read_error || row.source = Observation_unavailable)
@@ -1829,12 +1837,32 @@ let keeper_turns_json_by_name config =
   in
   match fleet_read_errors @ recovery_errors with
   | [] ->
-    Ok
+    Waiting_by_name
       (List.map
          (fun (keeper_name, busy, _queue_residence, rows) ->
            keeper_name, keeper_turns_json keeper_name ~busy rows)
          snapshot.per_keeper)
-  | errors -> Error (List.map waiting_row_json errors)
+  | errors ->
+    Waiting_unavailable
+      { keeper_names = snapshot.keeper_names; errors = List.map waiting_row_json errors }
+;;
+
+(* The same ordered census supplies both the membership of the response
+   and every waiting row. A failed census cannot establish membership,
+   even when the other sources can be read. *)
+let keeper_turns_json_by_name config =
+  match Keeper_meta_store.keeper_names_result config with
+  | Error _ as error -> error
+  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
+  | exception exn -> Error (Printexc.to_string exn)
+  | Ok keeper_names ->
+    let snapshot =
+      read_inventory_for_census ~now:(Time_compat.now ()) ~keeper_names
+        ~keeper_name_read_error_rows:[]
+        ~read_pending:Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
+        config
+    in
+    Ok (turns_waiting_of_snapshot snapshot)
 ;;
 
 (* What the dashboard read and the typed read both report from one snapshot:

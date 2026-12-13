@@ -25,10 +25,17 @@ val dashboard_json_for_keeper :
 (** The same typed projection narrowed to one keeper for latency-sensitive
     detail surfaces. It does not overwrite fleet-wide waiting metrics. *)
 
-val keeper_turns_json_by_name :
-  Workspace.config -> ((string * Yojson.Safe.t) list, Yojson.Safe.t list) result
-(** One fleet snapshot's per-Keeper waiting for [GET /api/v1/keepers/turns],
-    keyed by Keeper name. A row carries [keeper_name], [state], [waiting_count]
+type turns_waiting =
+  | Waiting_by_name of (string * Yojson.Safe.t) list
+  | Waiting_unavailable of
+      { keeper_names : string list
+      ; errors : Yojson.Safe.t list
+      }
+
+val keeper_turns_json_by_name : Workspace.config -> (turns_waiting, string) result
+(** Use one name census for [GET /api/v1/keepers/turns]. Both cases keep
+    [String.compare] order. [Error] means membership could not be read.
+    [Waiting_by_name] carries [keeper_name], [state], [waiting_count]
     (all rows), [state_holding_count] (rows that contribute to Keeper state),
     [sources] (rows per source), [since], [due_at] and
     [waiting_heads]: the first row of each (source, wake producer) pair in
@@ -37,8 +44,8 @@ val keeper_turns_json_by_name :
     [dashboard_json] keeps every row and its detail.
     If a fleet-scoped source is unreadable, its deadline observer is
     unavailable, or the schedule ledger is observed only through its recovery
-    mirror, return public error rows instead of reporting an incomplete
-    snapshot as healthy. Per-Keeper errors remain in the affected projection. *)
+    mirror, [Waiting_unavailable] keeps the same names alongside public
+    error rows. Per-Keeper errors remain in the affected projection. *)
 
 type waiting_source =
   | Event_queue_pending

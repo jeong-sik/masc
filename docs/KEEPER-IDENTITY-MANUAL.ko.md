@@ -17,8 +17,8 @@ Keeper 하나에 Jira 나 Notion 같은 서비스를 붙이면, 그 서비스의
 
 | | 서비스 | 준비 |
 |---|---|---|
-| **바로 됨** | 69개 — Atlassian, Linear, Notion, Sentry, Stripe, Algolia, CircleCI, DeepL, Postman, Sanity … | 없음 |
-| **앱을 먼저** | Slack, Figma, Google 8개, Zendesk 등 | 각 서비스에서 앱 하나 |
+| **바로 됨** | 71개 — Atlassian, Linear, Notion, Sentry, Stripe, Algolia, CircleCI, DeepL, Postman, Sanity … | 없음 |
+| **앱을 먼저** | Slack, Figma, Google 8개, Asana, Zendesk 등 | 각 서비스에서 앱 하나 |
 
 갈리는 이유는 하나입니다. 앞쪽은 masc 가 필요할 때 스스로 클라이언트를 등록할 수
 있고, 뒤쪽은 그 창구를 안 열어 둡니다. masc 는 로그인할 때마다 그때 서버가 받는
@@ -117,6 +117,14 @@ Google 과 Figma 는 http 로컬 주소를 받는지 문서에 안 나옵니다.
    Sheets 에 넣든 여덟 개가 다 읽습니다.
 5. 쓰고 싶은 제품을 하나씩 눌러 연결합니다. 앱은 하나지만 **동의는 제품마다 한 번**
    입니다 — 각 제품이 자기 권한을 따로 요구합니다.
+
+**4. Asana**
+
+1. Asana Developer Console(`app.asana.com/0/my-apps`)에서 일반 API 앱이 아닌 **MCP app**을 만듭니다.
+2. OAuth Redirect URLs에 `앱 설정` 창이 보여 주는 콜백 주소(로컬 loopback 또는 공개 `https://`)를 넣습니다.
+3. **Manage distribution**에서 Keeper가 접근할 Asana 워크스페이스를 허용합니다.
+4. Asana 줄의 `앱 설정`에 Client ID와 필수 항목인 Client Secret을 모두 넣고 저장합니다. OAuth Scopes는 비워 두세요(masc가 Asana의 `default` 스코프를 보내며, 세부 스코프를 직접 넣으면 MCP app에서 거절됩니다).
+5. Asana를 눌러 연결합니다. 이전에 Asana v1으로 연결했던 Keeper도 v2 앱 저장 후 다시 연결해야 합니다.
 
 ## 붙고 나면
 

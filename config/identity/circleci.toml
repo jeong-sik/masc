@@ -4,14 +4,14 @@
 # a client has to be registered by hand come from the two well-known documents
 # it serves, so none of that can go stale here.
 #
-# Measured 2026-09-05: unauthenticated requests answer 401 with WWW-Authenticate
-# naming https://mcp.circleci.com/.well-known/oauth-protected-resource/mcp,
+# Measured 2026-12-13: unauthenticated requests to /v1/mcp answer 401 with
+# WWW-Authenticate naming https://mcp.circleci.com/.well-known/oauth-protected-resource/v1/mcp;
 # authorization server (https://app.circleci.com) offers S256 PKCE and dynamic
-# client registration (HTTP 201).
+# client registration for the loopback redirect URI (HTTP 201).
 
 id = "circleci"
 label = "CircleCI"
-mcp_url = "https://mcp.circleci.com/mcp"
+mcp_url = "https://mcp.circleci.com/v1/mcp"
 
 # Measured 2026-11-02: registration refuses a redirect URI on a public https
 # host and accepts the RFC 8252 loopback form,

@@ -18,8 +18,8 @@ screen, so it is not repeated here.
 
 | | Services | Setup |
 |---|---|---|
-| **Just works** | 69 -- Atlassian, Linear, Notion, Sentry, Stripe, Algolia, CircleCI, DeepL, Postman, Sanity … | none |
-| **App first** | Slack, Figma, Google's eight, Zendesk, and others | one app per service |
+| **Just works** | 71 -- Atlassian, Linear, Notion, Sentry, Stripe, Algolia, CircleCI, DeepL, Postman, Sanity … | none |
+| **App first** | Slack, Figma, Google's eight, Asana, Zendesk, and others | one app per service |
 
 What separates them: the first group lets masc register a client when it
 needs one. masc registers a fresh one on every login, naming the callback the
@@ -120,6 +120,14 @@ the current one, and fall back to the same https address if refused.
    against Gmail or Sheets, all eight read it.
 5. Press each product you want. One app, but **one consent per product** --
    each asks for its own scopes.
+
+**4. Asana**
+
+1. Open the Asana Developer Console at `app.asana.com/0/my-apps` and create an **MCP app** (not a standard API app).
+2. Add the callback URL shown in the `앱 설정` drawer (local loopback or public `https://`) under OAuth Redirect URLs.
+3. Under **Manage distribution**, allow the Asana workspace(s) the Keeper will use.
+4. Enter both the Client ID and the required Client Secret in `앱 설정` on the Asana row, leaving OAuth Scopes blank (so masc requests Asana's published `default` scope; granular scopes are rejected on MCP apps).
+5. Press Asana to connect. Keepers previously attached to Asana v1 must connect again after saving the v2 app.
 
 ## Once attached
 

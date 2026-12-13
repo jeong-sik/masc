@@ -386,6 +386,25 @@ class SkippedTypeCheck(unittest.TestCase):
                 self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
                 self.assertEqual(github.mutations, [])
 
+    def test_a_refold_that_also_changes_a_build_input_is_held_and_names_it(self):
+        # The folded changelog is not a source, so the skip is held on the
+        # other file of the scope and the hold names that file: the project
+        # file, a binary source and a script the build embeds.
+        for label, path in {
+            'project file': 'dune-project',
+            'binary source': 'bin/main_eio.ml',
+            'embedded script': 'scripts/embed-setup.py',
+        }.items():
+            with self.subTest(label), FakeGitHub() as github, redirect_stdout(io.StringIO()):
+                github.type_checks[sha(101)] = [type_check(1, sha(101))]
+                github.compared[sha(101)] = ['CHANGELOG.md', 'changelog.d/101.md', path]
+                with self.assertRaises(MERGE.Hold) as held:
+                    MERGE.prepare(REPO, 101)
+                self.assertIn(f'type-check was skipped but the scope changes {path}',
+                              str(held.exception))
+                self.assertIsNone(MERGE.auto_merge_default(REPO, 101))
+                self.assertEqual(github.mutations, [])
+
     def test_an_earlier_reservation_is_dropped_when_the_skip_is_unproven(self):
         with FakeGitHub() as github:
             github.pulls[101]['auto_merge'] = {'merge_method': 'squash'}

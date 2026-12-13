@@ -5555,7 +5555,7 @@ let test_save_atomic_refuses_inserts_until_they_run () =
            (In_channel.with_open_bin (path config_root) In_channel.input_all)))
 
 (* #58026: save_atomic refuses cables whose source jack has no runtime
-   producer (tool:*.out.called, board:*.out.*) with a typed
+   producer (tool:<name>.out.called, board:<slug>.out.<port>) with a typed
    Save_unproduced_cables error, while scan_dir/parse_toml still load
    pre-existing files on disk and produced/engine/utility jacks still save. *)
 let test_save_atomic_refuses_unproduced_cables () =

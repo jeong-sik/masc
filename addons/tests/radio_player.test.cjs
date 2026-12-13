@@ -1100,10 +1100,11 @@ test("a late Apple authorization leaves the live Spotify controller alone", asyn
   assert.deepEqual(events, [["play", "spotify:track:" + "A".repeat(22)]]);
 });
 
-async function appleWithVideo(overrides = {}) {
-  let grant;
+async function appleWithVideo(overrides = {}, browser = {}) {
+  let grant, video;
   const events = [];
   const state = receiver({
+    ...browser,
     location: { origin: "http://localhost" },
     fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
     MusicKit: { configure: () => new Promise(resolve => { grant = authorized => resolve({
@@ -1115,7 +1116,7 @@ async function appleWithVideo(overrides = {}) {
       ...overrides,
     }); }) },
     YT: { Player: class {
-      constructor(el, options) { setImmediate(() => options.events.onReady()); }
+      constructor(el, options) { video = options.events; setImmediate(() => video.onReady()); }
       loadVideoById({ videoId }) { events.push(videoId); }
       playVideo() {}
       stopVideo() { events.push("stop video"); }
@@ -1127,7 +1128,7 @@ async function appleWithVideo(overrides = {}) {
   await flush();
   assert.deepEqual(events, ["a".repeat(11)]);
   assert.ok(grant);
-  return { ...state, events, grant };
+  return { ...state, events, grant, video };
 }
 
 test("an existing Apple grant takes over from the same video at live time without a poll", async () => {
@@ -1214,11 +1215,78 @@ test("a fallback error after airtime retains the sealed next intro for its sched
   radio.stop();
 });
 
+test("Connect completing after video failure only restores the same Apple handoff", async () => {
+  for (const retune of [false, true]) {
+    let approve;
+    const { radio, grant, video, events, embed, advance } = await appleWithVideo({
+      async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
+    });
+    grant(false);
+    await flush();
+    const connecting = radio.connectAppleMusic();
+    await flush();
+    video.onError({ data: 150 });
+    await flush();
+    assert.match(embed.children[0].src, /song\/111/);
+    if (retune) {
+      radio.toggleTune();
+      radio.toggleTune();
+      radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+    }
+    advance(3);
+    approve();
+    await connecting;
+    await flush();
+    assert.equal(events.includes("111"), !retune);
+    if (!retune) {
+      assert.equal(embed.children.length, 0);
+      assert.deepEqual(events.slice(-3), ["111", "play", 5]);
+    }
+    radio.stop();
+  }
+});
+
+test("an Apple playback timeout restores video and never stops a newer Apple song", async () => {
+  for (const newer of [false, true]) {
+    let finish, current, timeout;
+    const { radio, grant, events, advance } = await appleWithVideo({
+      setQueue({ song }) { current = song; },
+      play() { if (current === "111") return new Promise(resolve => { finish = resolve; }); },
+      stop() { current = null; },
+    }, {
+      setTimeout(fn) { timeout = fn; return fn; },
+      clearTimeout(fn) { if (timeout === fn) timeout = null; },
+    });
+    grant(true);
+    await flush();
+    assert.equal(current, "111");
+    assert.ok(timeout);
+    advance(8);
+    timeout();
+    await flush();
+    assert.equal(current, null);
+    assert.equal(events.at(-1), "a".repeat(11));
+    if (newer) {
+      radio.sync(apple("222"));
+      await flush();
+    } else {
+      current = "111";
+    }
+    finish();
+    await flush();
+    assert.equal(current, newer ? "222" : null);
+    radio.stop();
+  }
+});
+
 test("an unavailable authorized Apple recording resumes its video once, then allows Connect to retry", async () => {
-  for (const method of ["setQueue", "play"]) {
+  for (const method of ["setQueue", "play", "seekToTime"]) {
     let calls = 0;
     const { radio, events, grant } = await appleWithVideo({
-      async [method]() { if (++calls === 1) throw Error("unavailable"); },
+      async [method](arg) {
+        if (++calls === 1) throw Error("unavailable");
+        if (method === "seekToTime") events.push(arg);
+      },
     });
     grant(true);
     await flush();

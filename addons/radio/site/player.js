@@ -214,6 +214,12 @@
     }
     markFallbackVideoFailed(fallback.videoId);
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+    // An explicit Connect may still be awaiting consent for this exact song.
+    // Link only this handoff, never a later tune-in to the same segment.
+    if (fallback.appleSong && activeSource === "apple_music" && activeSegId === fallback.segId
+        && seg.track?.apple_song === fallback.appleSong) {
+      fallback.appleSeq = seq;
+    }
   }
 
   function flushPendingAfterVoice(expectedSeq) {
@@ -1005,11 +1011,19 @@
         await providerReady(change);
         if (superseded()) return;
         applyVolume();
-        await mkInstance.play();
+        const playing = Promise.resolve(mkInstance.play());
+        try {
+          await providerReady(playing);
+        } catch (err) {
+          // A timed-out SDK can still start after the video has resumed.
+          // Leave a later Apple selection alone.
+          playing.then(() => { if (mkOwner === null) stopAppleMusic(); }, () => {});
+          throw err;
+        }
         if (superseded()) return;
         const offsetSec = clock.position();
         if (offsetSec > 1 && typeof mkInstance.seekToTime === "function") {
-          try { await mkInstance.seekToTime(Math.floor(offsetSec)); } catch (_) {}
+          await providerReady(mkInstance.seekToTime(Math.floor(offsetSec)));
           if (superseded()) return;
         }
         mkPlaying = true;
@@ -1630,10 +1644,12 @@
     },
     async connectAppleMusic() {
       const mySeq = seq;
+      const fallback = activeFallbackMeta;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      if (mySeq === seq && inst.isAuthorized) failedAppleSegId = null;
-      resumeAuthorizedApple(mySeq);
+      const target = fallback?.appleSeq ?? mySeq;
+      if (target === seq && inst.isAuthorized) failedAppleSegId = null;
+      resumeAuthorizedApple(target);
       return Boolean(inst.isAuthorized);
     },
     toggleTune() {

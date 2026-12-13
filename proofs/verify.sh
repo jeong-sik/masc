@@ -4,6 +4,7 @@
 #
 # Usage:
 #   bash proofs/verify.sh          # check proofs, axioms, Obj.magic, warnings, and diff
+#   bash proofs/verify.sh --json   # emit a receipt to stdout after a successful check
 #   bash proofs/verify.sh --bless  # re-verify and overwrite committed lib/ extractions
 #
 # Execution environment:
@@ -17,11 +18,13 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BLESS=0
+JSON=0
 for arg in "$@"; do
   case "$arg" in
     --bless) BLESS=1 ;;
+    --json) JSON=1 ;;
     -h|--help)
-      sed -n '2,15p' "$0"
+      sed -n '2,16p' "$0"
       exit 0
       ;;
     *)
@@ -31,6 +34,11 @@ for arg in "$@"; do
   esac
 done
 
+if [[ "$BLESS" == 1 && "$JSON" == 1 ]]; then
+  echo "verify.sh: a receipt requires a separate byte comparison after --bless" >&2
+  exit 2
+fi
+
 BASE_IMAGE="python:3.12-slim@sha256:191083cdf6c7bda8c76158983163ead5d5cf7b77cf3033e805bb0f5296f51b4b"
 VERIFIER_IMAGE="masc-rocq-verifier:debian-trixie-coq-8.20"
 
@@ -38,7 +46,7 @@ if [[ "${MASC_ROCQ_DIRECT:-0}" != "1" ]]; then
   if command -v docker >/dev/null 2>&1; then
     if ! docker image inspect "$VERIFIER_IMAGE" >/dev/null 2>&1; then
       echo "Building pinned Rocq verifier image ($VERIFIER_IMAGE)..." >&2
-      docker build -q -t "$VERIFIER_IMAGE" - <<EOF
+      docker build -q -t "$VERIFIER_IMAGE" - >&2 <<EOF
 FROM ${BASE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends coq ocaml-nox diffutils grep \\
     && rm -rf /var/lib/apt/lists/*
@@ -57,41 +65,11 @@ EOF
   fi
 fi
 
-# Suite registry: "<proof_dir>|<coq_logical_name>|<main_v>|<extracted_base>|<target_dir>|<expected_theorems>"
-SUITES=(
-  "proofs/goal_phase|MascGoalPhase|GoalPhaseLaws.v|goal_phase_laws|lib/goal|12"
-  "proofs/sandbox_profile|MascSandboxProfile|SandboxProfileLaws.v|keeper_sandbox_profile_laws|lib/keeper_types_profile_sandbox|19"
-  "proofs/task_lifecycle|MascTaskLifecycle|TaskLifecycleLaws.v|workspace_task_lifecycle_laws|lib/workspace|36"
-  "proofs/turn_fsm|MascTurnFsm|TurnFsmLaws.v|turn_fsm_laws|lib/turn_fsm|15"
-  "proofs/receipt_wait_state|MascReceiptWaitState|ReceiptWaitStateLaws.v|keeper_receipt_wait_state_laws|lib/keeper_chat_operations|42"
-  "proofs/keeper_state_machine|MascKeeperStateMachine|KeeperStateMachineLaws.v|keeper_state_machine_laws|lib/keeper_registry|13"
-  "proofs/turn_log|MascTurnLog|TurnLogLaws.v|keeper_turn_log_laws|lib/keeper|105"
-  "proofs/turn_phase|MascTurnPhase|TurnPhaseLaws.v|keeper_turn_phase_laws|lib/keeper_registry|15"
-  "proofs/chat_operation_reducer|MascChatOperationReducer|ChatOperationReducerLaws.v|keeper_chat_operation_reducer_laws|lib/keeper_chat_operations|17"
-  "proofs/keeper_heartbeat|MascKeeperHeartbeat|KeeperHeartbeatLaws.v|keeper_heartbeat_laws|lib/keeper_heartbeat_laws|19"
-  "proofs/server_state_product|MascServerStateProduct|ServerStateProductLaws.v|server_state_product_laws|lib/server_state_product_laws|23"
-  "proofs/tool_dispatch|MascToolDispatch|ToolDispatchLaws.v|tool_dispatch_laws|lib/tool_dispatch_laws|15"
-  "proofs/runtime_concurrency|MascRuntimeConcurrency|RuntimeConcurrencyLaws.v|runtime_concurrency_laws|lib/runtime_concurrency_laws|35"
-  "proofs/keeper_scheduling|MascKeeperScheduling|KeeperSchedulingLaws.v|keeper_scheduling_laws|lib/keeper_scheduling_laws|24"
-  "proofs/writer_questions|MascWriterQuestion|WriterQuestionLaws.v|librarian_question_laws|lib/librarian|58"
-  "proofs/writer_registry|MascWriterRegistry|WriterRegistryLaws.v|librarian_registry_laws|lib/librarian|42"
-  "proofs/patchbay_wake|MascPatchbayWake|PatchbayWakeLaws.v|patchbay_wake_laws|lib/patchbay|21"
-  "proofs/patchbay_heard_at|MascPatchbayHeardAt|PatchbayHeardAtLaws.v|patchbay_heard_at_laws|lib/patchbay_heard_at_laws|8"
-  "proofs/librarian_bottom|MascLibrarianBottom|LibrarianBottomLaws.v|librarian_bottom_laws|lib/librarian|96"
-  "proofs/board_attention|MascBoardAttention|BoardAttentionLaws.v|keeper_board_attention_laws|lib/keeper_board_attention_laws|21"
-  "proofs/event_queue_transition|MascEventQueueTransition|EventQueueTransitionLaws.v|keeper_event_queue_transition_laws|lib/keeper_event_queue_transition_laws|19"
-  "proofs/patchbay_join|MascPatchbayJoin|PatchbayJoinLaws.v|patchbay_join_laws|lib/patchbay_join_laws|11"
-  "proofs/writer_observation|MascWriterObservation|WriterObservationLaws.v|librarian_observation_laws|lib/librarian|101"
-  "proofs/row_facts|MascRowFacts|RowFactsLaws.v|fact_cell_laws|lib/core|52"
-  "proofs/curator_narrowing|MascCuratorNarrowing|CuratorNarrowingLaws.v|workspace_memory_narrowing_laws|lib/workspace_memory|77"
-  "proofs/turn_reader|MascTurnReader|TurnReaderLaws.v|librarian_reader_laws|lib/librarian|56"
-  "proofs/librarian_width|MascLibrarianWidth|LibrarianWidthLaws.v|librarian_width_laws|lib/librarian|50"
-  "proofs/turn_delivery|MascTurnDelivery|TurnDeliveryLaws.v|librarian_delivery_laws|lib/librarian|130"
-  "proofs/writer_recovery|MascWriterRecovery|WriterRecoveryLaws.v|librarian_recovery_laws|lib/librarian|99"
-  "proofs/writer_progress|MascWriterProgress|WriterProgressLaws.v|librarian_progress_laws|lib/librarian|127"
-  "proofs/runtime_standing|MascRuntimeStanding|RuntimeStandingLaws.v|runtime_standing_laws|lib/runtime_standing_laws|13"
-  "proofs/writer_budget|MascWriterBudget|WriterBudgetLaws.v|keeper_memory_budget_laws|lib/keeper|65"
-)
+# Directory, logical namespace, entry point, extraction, target, listed proofs.
+SUITES=()
+while IFS= read -r row || [[ -n "$row" ]]; do
+  SUITES+=("${row//$'\t'/|}")
+done < "$ROOT/proofs/suites.tsv"
 
 INVENTORY="$ROOT/proofs/proof_inventory.py"
 if [[ "$BLESS" -eq 1 ]]; then
@@ -102,6 +80,16 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
+
+SOURCE="$ROOT"
+if [[ "$JSON" == 1 ]]; then
+  exec 3>&1 1>&2
+  # Isolate the bytes being proved from edits in a concurrent checkout.
+  SOURCE="$WORK/source"
+  python3 "$ROOT/proofs/verification_report.py" snapshot "$WORK" "${SUITES[@]}"
+  INVENTORY="$SOURCE/proofs/proof_inventory.py"
+  python3 "$INVENTORY" registry "${SUITES[@]}"
+fi
 
 coqc --version
 ocamlopt -version
@@ -116,7 +104,7 @@ verify_suite() {
   # The registry preflight also checks every proof source for assumptions.
   local stage="$WORK/$base"
   mkdir -p "$stage"
-  cp "$ROOT/$proof_dir"/*.v "$stage/"
+  cp "$SOURCE/$proof_dir"/*.v "$stage/"
 
   (
     cd "$stage"
@@ -167,7 +155,7 @@ verify_suite() {
   # 5. Either bless or verify byte-for-byte parity with committed lib/ files.
   for ext in mli ml; do
     local gen="${stage}/${base}.${ext}"
-    local committed="${ROOT}/${target_dir}/${base}.${ext}"
+    local committed="${SOURCE}/${target_dir}/${base}.${ext}"
     if [[ "$BLESS" -eq 1 ]]; then
       cp "$gen" "$committed"
       echo "Blessed ${target_dir}/${base}.${ext}"
@@ -188,3 +176,7 @@ verify_suite() {
 for spec in "${SUITES[@]}"; do
   verify_suite "$spec"
 done
+
+if [[ "$JSON" == 1 ]]; then
+  python3 "$SOURCE/proofs/verification_report.py" report "$WORK" "${SUITES[@]}" >&3
+fi

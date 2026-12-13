@@ -554,6 +554,39 @@ CAS to a removal and losing it to a second writer have different witnesses.
 The byte-level tests exercise listing failure, rotation with a fragment,
 and refusal of raw line breaks before the commit callback.
 
+## Recording a verification run
+
+`proofs/suites.tsv` is the ordered registry shared by verification and its
+readers. Each tab-separated line gives the proof directory, Rocq namespace,
+decision file, extraction basename, destination directory and number of
+curated checks. Composition units may use earlier entries.
+
+A read-only run can emit `masc.rocq.verification.v1` JSON on stdout. Diagnostic
+output goes to stderr. Publish only after the command succeeds. For example,
+run these commands from the checkout root.
+
+```sh
+mkdir -p artifacts/rocq
+receipt=$(mktemp artifacts/rocq/run.XXXXXXXX)
+bash proofs/verify.sh --json >"$receipt" &&
+  mv "$receipt" artifacts/rocq/verified.json
+```
+
+The verifier takes a private copy of the inputs, checks the entire registry
+and compares all extraction bytes. The report records the tool versions, UTC
+completion time in Unix seconds, counts per suite and the SHA-256 of the input
+manifest. Each line of the manifest consists of a repository-relative path,
+a tab, the lowercase hex SHA-256 of that file and a newline. Paths are sorted
+by byte order. They include the registry, verifier scripts, each suite's
+decision, optional composition, assumptions and extraction directives, and
+the two destination files. A change to any of them invalidates a match.
+
+Keep the report in a trusted location. A matching digest detects different
+inputs. It provides no signature, deployment identity, or evidence of service
+behavior outside the extracted decisions. A concurrent checkout edit can
+make the result historical immediately. Run `--bless` separately before
+collecting evidence for changed extractions.
+
 ## Regenerating After a Proof Edit
 
 ```sh

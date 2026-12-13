@@ -90,6 +90,15 @@ class ProofInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "extraction directive"):
             inventory.complete(self.stage, "Sample", "Rules.v", 3, "example_laws")
         self.index("Extract", "")
+        output = self.stage / "example_laws.mli"
+        output.unlink()
+        with self.assertRaisesRegex(ValueError, "extracted pair"):
+            inventory.complete(self.stage, "Sample", "Rules.v", 3, "example_laws")
+        output.symlink_to(self.stage / "example_laws.ml")
+        with self.assertRaisesRegex(ValueError, "extracted pair"):
+            inventory.complete(self.stage, "Sample", "Rules.v", 3, "example_laws")
+        output.unlink()
+        output.touch()
         (self.stage / "sub").mkdir()
         (self.stage / "sub/other.ml").touch()
         with self.assertRaisesRegex(ValueError, "extracted pair"):

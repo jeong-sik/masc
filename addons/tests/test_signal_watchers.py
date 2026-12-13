@@ -315,18 +315,23 @@ class SignalWatchersTest(unittest.TestCase):
         def follow(req, **_kwargs):
             self.assertTrue(closed)
             self.assertEqual(req.full_url, "http://fixture.local/current")
+            self.assertEqual(req.get_method(), "GET")
             return "ok"
 
         handler.parent.open.side_effect = follow
-        body = UnusedBody()
-        with patch("watchers.socket.getaddrinfo", return_value=[]):
-            self.assertEqual(handler.http_error_302(request, body, 302, "Found", {"location": "/current"}), "ok")
-        self.assertTrue(body.closed)
+        for code in (301, 302, 303, 307, 308):
+            with self.subTest(code=code), patch("watchers.socket.getaddrinfo", return_value=[]):
+                closed.clear()
+                body = UnusedBody()
+                redirect = getattr(handler, f"http_error_{code}")
+                self.assertEqual(redirect(request, body, code, "Found", {"location": "/current"}), "ok")
+                self.assertTrue(body.closed)
+        handler.parent.open.reset_mock()
         refused = UnusedBody()
         with self.assertRaises(URLError):
             handler.http_error_307(request, refused, 307, "Rejected", {"location": "invalid:bad"})
         self.assertTrue(refused.closed)
-        handler.parent.open.assert_called_once()
+        handler.parent.open.assert_not_called()
 
     def test_stdin_pipe_regex_and_bounded_line_length(self) -> None:
         huge_line = "ERROR: " + ("x" * 200) + "\n"

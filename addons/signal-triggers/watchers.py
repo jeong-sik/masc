@@ -371,8 +371,6 @@ class _SafeHttpRedirectHandler(HTTPRedirectHandler):
         if target == req.full_url or target in visited or len(visited) >= self.max_redirections:
             raise URLError("HTTP redirect loop or redirection limit reached")
         next_req = self.redirect_request(req, fp, code, msg, headers, target)
-        if next_req is None:
-            raise URLError("Unsupported HTTP redirect")
         next_req.redirect_dict = {**visited, req.full_url: 1}
         return self.parent.open(next_req, timeout=req.timeout)
 
@@ -405,15 +403,15 @@ class _SafeHttpRedirectHandler(HTTPRedirectHandler):
                 and _host_resolves_non_public(new_origin[1], new_origin[2])):
             raise URLError("Refused redirect from public host to local/private address")
 
-        new_req = super().redirect_request(req, fp, code, msg, headers, newurl)
-        if new_req is not None and orig_origin != new_origin:
-            # Never leak Authorization headers across origins on redirect.
-            for key in list(new_req.headers.keys()):
-                if key.lower() == "authorization":
-                    del new_req.headers[key]
-            for key in list(new_req.unredirected_hdrs.keys()):
-                if key.lower() == "authorization":
-                    del new_req.unredirected_hdrs[key]
+        # The poller only issues GETs. Construct that request explicitly for
+        # all supported responses, including 308 on older urllib releases.
+        if req.get_method() != "GET":
+            raise URLError("A poll redirect requires GET")
+        new_req = Request(newurl.replace(" ", "%20"), method="GET",
+                          origin_req_host=req.origin_req_host, unverifiable=True)
+        for key, value in req.headers.items():
+            if key.lower() == "user-agent" or (orig_origin == new_origin and key.lower() == "authorization"):
+                new_req.add_header(key, value)
         return new_req
 
 

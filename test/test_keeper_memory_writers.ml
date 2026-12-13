@@ -360,7 +360,7 @@ let test_source_notifies_only_its_workspace () =
 (* The source read of ordinary memory precedes its rename. Force an
    ordinary commit in that gap. Neither proposal exceeds 500 bytes on
    its own. The last visible pair must still wake the registered writer. *)
-let test_overlapping_publications () =
+let test_overlapping_publications ~cancel () =
   with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
   let ordinary = String.make 180 'o' in
   let load keepers_dir =
@@ -371,6 +371,7 @@ let test_overlapping_publications () =
   in
   let captured = ref false in
   let ordinary_facts ~keepers_dir =
+    Eio.Fiber.check ();
     let prior = load keepers_dir in
     if not !captured then (
       captured := true;
@@ -379,8 +380,27 @@ let test_overlapping_publications () =
         "written" (write left keeper_id ordinary));
     Ok prior
   in
-  let source = must_save (save ~ordinary_facts left 180) in
   let dir = (Host.binding ~base_path:left.base_path).keepers_dir in
+  let source =
+    if not cancel then must_save (save ~ordinary_facts left 180)
+    else (
+      let module Events = Masc.Keeper_memory_commit_notifications in
+      check_raises "the original cancellation reaches the caller" (Eio.Cancel.Cancelled Exit)
+        (fun () ->
+           Eio.Cancel.sub @@ fun cc ->
+           let stop = Events.subscribe (fun event ->
+             if event.store = Source_bound && String.equal event.keeper_id keeper_id then (
+               Eio.Cancel.cancel cc Exit;
+               Eio.Fiber.check ()))
+           in
+           Fun.protect ~finally:stop (fun () -> ignore (save ~ordinary_facts left 180)));
+      match Source.read_for_keepers_dir ~keepers_dir:dir ~keeper_id with
+      | Ok (Some snapshot) ->
+        check int "exactly one source publication" 1 snapshot.revision;
+        snapshot
+      | Ok None -> fail "the interrupted notification lost the source"
+      | Error detail -> fail detail)
+  in
   let bytes = Masc.Keeper_memory_os_render.facts_payload_bytes
       ~ordinary_facts:(load dir) ~source_lines:(Source.budget_lines (Some source)) in
   check bool "visible pair exceeds the threshold" true (bytes > 500);
@@ -392,6 +412,38 @@ let test_overlapping_publications () =
   check (option (pair int int)) "crossing retained even when both first samples fit"
     (Some (bytes, 500))
     (Option.map (fun (g : Masc.Pending_molt_lattice.growth) -> g.current_bytes, g.threshold_bytes) held)
+;;
+
+(* A blocking FIFO open would also prevent the original cancellation from
+   escaping the cleanup. Run this case under the child process watchdog. *)
+module Fresh = Masc_test_deps.Fresh_process
+
+let recheck_pipe =
+  let run () =
+    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped:_ ~save ->
+    let module Events = Masc.Keeper_memory_commit_notifications in
+    let dir = (Host.binding ~base_path:left.base_path).keepers_dir in
+    let path = Current.path_for_keepers_dir ~keepers_dir:dir ~keeper_id in
+    let stop = Events.subscribe (fun event ->
+      if event.store = Source_bound && String.equal event.keeper_id keeper_id then
+        Unix.mkfifo path 0o600)
+    in
+    Fun.protect ~finally:stop @@ fun () ->
+    let failed = ref false in
+    let ordinary_facts ~keepers_dir =
+      let result = Current.read_for_keepers_dir ~keepers_dir ~keeper_id in
+      failed := Result.is_error result;
+      Result.map (function None -> [] | Some (row : Current.t) -> row.facts) result
+    in
+    let saved = must_save (save ~ordinary_facts left 180) in
+    check int "save succeeded" 1 saved.revision;
+    check bool "new pipe refused by post-save read" true !failed;
+    check bool "no fictitious growth" true (List.is_empty (Writers.statuses active));
+    match Current.read_classified ~keepers_dir:dir ~keeper_id with
+    | Io_unreadable _ -> ()
+    | No_snapshot | Undecodable _ | Readable _ -> fail "expected an I/O error"
+  in
+  { Fresh.all = [ () ]; name = (fun () -> "source-recheck-fifo"); run }
 ;;
 
 let test_after_save_recheck () =
@@ -1177,13 +1229,20 @@ let test_context_status_writer_change_outcomes () =
 ;;
 
 let () =
+  Fresh.run_requested_case recheck_pipe;
   run "keeper_memory_writers"
     [ ( "table"
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
         ; test_case "replace during source verification" `Quick test_replacement_during_verification
         ; test_case "context status writer change outcomes" `Quick
             test_context_status_writer_change_outcomes
-        ; test_case "overlapping ordinary and source writes" `Quick test_overlapping_publications
+        ; test_case "overlapping ordinary and source writes" `Quick
+            (test_overlapping_publications ~cancel:false)
+        ; test_case "cancel after overlapping publications" `Quick
+            (test_overlapping_publications ~cancel:true)
+        ; test_case "FIFO replacing ordinary snapshot after source publication" `Quick (fun () ->
+            Fresh.check recheck_pipe () ~within_s:5.0
+              ~contract:"a source recheck must not wait on a pipe or reverse the save")
         ; test_case "recheck after the confirmed save" `Quick test_after_save_recheck
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
         ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure

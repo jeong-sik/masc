@@ -185,11 +185,10 @@ let memory_os_current_store =
 let memory_source_current_store =
   { store = "memory-source current claims"
   ; on_refusal =
-      "every Memory commit for that keeper refuses, keeper_memory_write, supersede \
-       and Librarian admission included, and so does memory search over current \
-       or all sources; no writer repairs the file because each reads it first; \
-       recall logs a warning, counts the read error, and tells the keeper that \
-       source-bound memory is unavailable"
+      "source-bound writes and searches requiring current source claims fail. \
+       Recall reports source-bound memory unavailable. Ordinary commits can still \
+       proceed using ordinary bytes as a lower bound and leave the source file \
+       untouched. Preserve and repair the source snapshot before retrying."
   ; scan =
       (fun ~base_path ->
          let keepers_dir =

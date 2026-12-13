@@ -60,8 +60,10 @@ class Radio:
             show["credit"] = host["credit"] if show["host"] else None
             show["booking_status"] = "accepted" if show["host"] else "unconfirmed"
             show["accepted_at"] = host["accepted"] if show["host"] else None
+        last = self.journal.interludes(limit=1)["tracks"]
         return {"name": self.plan.name, "motto": self.plan.motto, "timezone": self.plan.timezone,
-                "now": now, "mode": self.mode, "shows": shows}
+                "now": now, "mode": self.mode, "shows": shows,
+                "last_interlude": last[0]["placed"] if last else None}
 
     def air(self, now):
         play = self.engine.public(now) if self.engine is not None else {"kind": "off"}
@@ -165,6 +167,11 @@ def application(radio, origin):
             cursor = float(cursor)
             if not math.isfinite(cursor) or cursor < 0:
                 raise ValueError("Invalid cursor")
+        kind = request.query.get("kind", "songs")
+        if kind == "intervals":
+            return web.json_response(radio.journal.interludes(cursor))
+        if kind != "songs":
+            raise ValueError("Unknown playlist")
         return web.json_response(radio.playlist(cursor))
 
     async def choose(request):

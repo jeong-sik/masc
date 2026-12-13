@@ -12,7 +12,7 @@ mode = "persistent"
 [world.tools]
 invocation = "host_context"
 export = [
-  "live_radio_grid", "live_radio_booking", "live_radio_invite", "live_radio_rsvp",
+  "live_radio_grid", "live_radio_booking", "live_radio_guests", "live_radio_invite", "live_radio_rsvp",
   "live_radio_revoke", "live_radio_focus", "live_radio_desk", "live_radio_speak",
   "keeper_peer_ask", "keeper_peer_answer", "keeper_peer_inbox", "keeper_peer_status", "keeper_peer_withdraw",
 ]

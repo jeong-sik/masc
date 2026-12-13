@@ -13,6 +13,13 @@ from panel_link import panel_grant
 from radio_plan import SLOT, identity, slot
 
 LEASE = 10
+IDENT_LEAD = 5
+# The recording's measured duration still has to fit at publication.
+SHORT_IDENT = 5
+INTERVAL_TICK = .4
+# Allow the beginning of an announced original to be heard, then yield to the DJ.
+MUSIC_OPENING = 5
+SWITCH_MARGIN = 2 * INTERVAL_TICK
 
 
 class Gap(NamedTuple):
@@ -61,7 +68,10 @@ class Link:
         if closing:
             if packet(self.folder / "microphone.json") is not None:
                 return None
-            ticket, deadline = None, start + SLOT
+            # A change to the next booking invalidates an in-flight show announcement.
+            following = assignment(bookings, start + SLOT)
+            ticket = following["invitation"] if following and following["accepted"] <= now else None
+            deadline = start + SLOT
         else:
             call = current_call(self.folder, self.plan, now, bookings)
             if not call or call["mode"] != self.mode or call["start"] != start:
@@ -69,28 +79,44 @@ class Link:
             ticket, deadline = call["ticket"], call["deadline"]
         return (start, host["host"], host["invitation"], closing, deadline, ticket)
 
-    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None):
+    def send(self, now, item, *, stopped=False, closing=False, transfer_end=None, prepare=False,
+             before_replace=None):
         record = {"updated": now, "format": self.plan.revision, "item": item}
         if transfer_end is not None:
             if not item or item["kind"] != "song" or not now < transfer_end <= now + LEASE:
                 raise ValueError("Only running songs can cross a short handover")
             record["transfer_end"] = transfer_end
+        elif self.last and "transfer_end" in self.last and self.last["item"] == item:
+            record["transfer_limit"] = self.last["transfer_end"]
         primary = self.path == self.journal.root / "current.json"
-        if primary and item is None and not stopped:
+        # A song awaiting its next microphone or a sign-off can grant preparation.
+        # The original cue remains the sole route until it has actually completed.
+        standby = (prepare and transfer_end is None and item
+                   and ((not closing and item["kind"] == "song")
+                        or (closing and item["kind"] == "voice" and item.get("sign_off") is True
+                            and not item.get("appearance") and not item["song"]))
+                   and 0 < item["until"] - now <= IDENT_LEAD)
+        if primary and (item is None or standby) and not stopped:
             source = self.source(now, closing)
-            if source and (not closing or self.journal.closed_show(source[0])):
-                record.update(scope=identity(self.mode, source), closing=closing)
+            if source and (not closing or standby or self.journal.closed_show(source[0])):
+                if not standby or (item["host"] == source[1] and item["invitation"] == source[2]
+                                   and item["start"] == source[0] and item["until"] + SHORT_IDENT < source[4]):
+                    record.update(scope=identity(self.mode, source), closing=closing)
         same = (self.last and item == self.last["item"] and record.get("scope") == self.last.get("scope")
                 and self.last.get("transfer_end") == transfer_end
                 and 0 <= now - self.last["updated"] < LEASE)
         if same and now - self.last["updated"] < LEASE / 3:
             return
         if "scope" in record:
-            record["generation"] = self.last["generation"] if same else secrets.token_hex(32)
+            handoff = (item is None and self.last and self.last.get("scope") == record["scope"]
+                       and self.last["item"] and self.last.get("closing") == closing
+                       and now >= self.last["item"]["until"] and 0 <= now - self.last["updated"] < LEASE
+                       and packet(self.path) == self.last)
+            record["generation"] = self.last["generation"] if same or handoff else secrets.token_hex(32)
         # A stopped clock must also turn off receivers that predate gap grants.
         inactive = primary and item is None and "scope" not in record
         try:
-            publish(self.path, None if inactive else record)
+            publish(self.path, None if inactive else record, before_replace=before_replace)
         except OSError:
             self.last = None
             if inactive:
@@ -98,23 +124,62 @@ class Link:
             raise
         self.last = record
 
-    def gap(self, now, *, worker=False):
+    def gap(self, now, *, worker=False, preparing=False, retaining=False):
         """Only an unbroken studio lease for this exact microphone can cover a gap."""
         path = self.journal.root / "current.json"
         doc = packet(path)
-        if (not doc or doc["format"] != self.plan.revision or doc["item"] is not None
-                or not doc.get("generation") or not 0 <= now - doc["updated"] < LEASE):
+        if (not doc or doc["format"] != self.plan.revision or not doc.get("generation")
+                or not 0 <= now - doc["updated"] < LEASE):
             return None
+        item = doc["item"]
+        if item is not None:
+            if "transfer_end" in doc:
+                return None
+            if doc["closing"]:
+                if (item["kind"] != "voice" or item.get("sign_off") is not True
+                        or item.get("appearance") or item["song"]):
+                    return None
+            elif item["kind"] != "song":
+                return None
+            remaining = item["until"] - now
+            # A completed recording may wait one studio tick for the actual
+            # yield. This never extends permission to synthesize or broadcast.
+            if preparing:
+                if not 0 < remaining <= IDENT_LEAD:
+                    return None
+            elif not (retaining and not worker and -.25 <= remaining <= 0):
+                return None
         source = self.source(now, doc["closing"])
         if not source or doc["scope"] != identity(self.mode, source):
             return None
-        # Provider threads read the studio's completed sign-off grant, never its SQLite handle.
-        if doc["closing"] and not worker and not self.journal.closed_show(source[0]):
+        # Preparation can overlap the sign-off. Playout requires a completed close.
+        # Provider threads only check the studio grant, never its SQLite handle.
+        if doc["closing"] and item is None and not worker and not self.journal.closed_show(source[0]):
             return None
         latest = packet(path)
         if not isinstance(latest, dict) or latest.get("generation") != doc["generation"]:
             return None
         return Gap(*source[:-1], token(doc["generation"]))
+
+    def interlude_until(self, now):
+        """Protect only the current announcement and its first bars, never a stale grant."""
+        gap = self.gap(now)
+        if not gap or gap.closing:
+            return now
+        doc = packet(self.journal.root / "interval.json")
+        if not doc or doc["format"] != self.plan.revision or not 0 <= now - doc["updated"] < LEASE:
+            return now
+        item = doc["item"]
+        if not item or item.get("generation") != gap.generation or item["started"] > now:
+            return now
+        if item.get("interval") == "notice":
+            # The studio can tick first at the instant the notice ends. Give
+            # the interval process a chance to replace the notice with music.
+            if now < item["until"] + SWITCH_MARGIN:
+                return min(gap.deadline, item["until"] + SWITCH_MARGIN + MUSIC_OPENING)
+        elif item.get("interval") == "music" and self.read(now):
+            return min(gap.deadline, item["until"], item["started"] + MUSIC_OPENING)
+        return now
 
     def read(self, now):
         try:
@@ -133,7 +198,12 @@ class Link:
                     return None
             if not item or item["kind"] not in ("voice", "song"):
                 return None
-            host = assignment(roster(self.folder, self.plan), slot(now))
+            bookings = roster(self.folder, self.plan)
+            host = assignment(bookings, slot(now))
+            if "next_invitation" in item:
+                following = assignment(bookings, slot(now) + SLOT)
+                if not following or following["accepted"] > now or following["invitation"] != item["next_invitation"]:
+                    return None
             if (not host or host["invitation"] != item["invitation"] or host["host"] != item["host"]
                     or item["mode"] != self.mode or item["start"] != slot(now)
                     or not item["started"] <= now < item["until"]
@@ -157,12 +227,35 @@ class Link:
                     return None
             elif not interval and item["speaker"] != item["host"]:
                 return None
-            if item["kind"] == "song" and item["song"] not in self.library.songs:
-                return None
+            if item["kind"] == "song":
+                if item["song"] not in self.library.songs:
+                    return None
+                # A bounded transfer bridges two studios while the old placement
+                # is retired. Ordinary clocks require the committed active row.
+                if "transfer_end" not in doc:
+                    db = self.journal.db
+                    if db.in_transaction:
+                        return None
+                    row = db.execute("""SELECT until FROM active_music JOIN music USING(ticket)
+                            WHERE ticket=? AND start=? AND placed=? AND video=?""",
+                            (item["ticket"], item["start"], item["started"], item["song"])).fetchone()
+                    if not row:
+                        return None
+                    if row[0] != item["until"]:
+                        # While confirmation is in progress only the old grant survives.
+                        if row[0] != doc.get("transfer_limit") or not now < row[0] <= doc["updated"] + LEASE:
+                            return None
+                        valid = min(valid, row[0])
             if interval:
                 gap = self.gap(now)
                 if not gap or item.get("generation") != gap.generation:
                     return None
+                if item["interval"] == "music":
+                    db = self.journal.db
+                    if db.in_transaction or not db.execute("""SELECT 1 FROM intervals
+                            WHERE ticket=? AND start=? AND host=? AND track=? AND played=? AND ended IS NULL""",
+                            (item["ticket"], item["start"], item["host"], item["digest"], item["started"])).fetchone():
+                        return None
                 valid = min(valid, secondary["updated"] + LEASE, gap.deadline)
             elif item.get("interval"):
                 return None

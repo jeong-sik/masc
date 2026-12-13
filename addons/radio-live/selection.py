@@ -25,10 +25,11 @@ def video_id(value):
         return None
     if url.scheme != "https":
         return None
-    if url.netloc == "youtu.be":
+    host = url.netloc.lower()
+    if host == "youtu.be":
         video = url.path[1:]
-    elif url.netloc in ("www.youtube.com", "music.youtube.com", "youtube.com", "m.youtube.com") and url.path == "/watch":
-        values = parse_qs(url.query).get("v", [])
+    elif host in ("www.youtube.com", "music.youtube.com", "youtube.com", "m.youtube.com") and url.path == "/watch":
+        values = parse_qs(url.query, keep_blank_values=True).get("v", [])
         if len(values) != 1:
             return None
         video = values[0]
@@ -38,21 +39,30 @@ def video_id(value):
 
 
 # Match common Korean forms without changing what the presenter announces.
-NAMES = (
-    ("아이유", "IU"), ("밤편지", "Through the Night"), ("좋은 날", "Good Day"),
-    ("금요일에 만나요", "Friday"), ("블루밍", "Blueming"), ("러브 포엠", "Love Poem"),
-    ("뉴진스", "NewJeans"), ("디토", "Ditto"), ("싸이", "PSY"), ("강남스타일", "Gangnam Style"),
+ARTISTS = (
+    ("아이유", "IU"), ("뉴진스", "NewJeans"), ("싸이", "PSY"),
     ("데이식스", "DAY6"), ("악뮤", "악동뮤지션", "AKMU"), ("트와이스", "TWICE"),
-    ("방탄소년단", "BTS"), ("다이너마이트", "Dynamite"), ("빅뱅", "BIGBANG"),
+    ("방탄소년단", "BTS"), ("빅뱅", "BIGBANG"),
     ("십센치", "10CM", "십센티"), ("잔나비", "Jannabi"), ("검정치마", "The Black Skirts"),
     ("자우림", "Jaurim"), ("볼빨간사춘기", "BOL4"), ("새소년", "Se So Neon"),
-    ("혁오", "Hyukoh"), ("멜로망스", "MeloMance"), ("비비", "BIBI"), ("밤양갱", "Bam Yang Gang"),
+    ("혁오", "Hyukoh"), ("멜로망스", "MeloMance"), ("비비", "BIBI"),
     ("치즈", "Cheeze"), ("스텔라장", "Stella Jang"), ("슬로우다이브", "Slowdive"),
     ("멘 아이 트러스트", "Men I Trust"), ("시가렛 애프터 섹스", "Cigarettes After Sex"),
-    ("아포칼립스", "Apocalypse"), ("본 이베어", "Bon Iver", "본 이버"), ("홀로신", "Holocene"),
-    ("드뷔시 달빛", "Clair de Lune"), ("쇼팽 녹턴 작품 9의 2번", "Chopin Nocturne Op. 9 No. 2"),
-    ("쇼팽", "Chopin"), ("드뷔시", "Debussy"), ("녹턴", "Nocturne"), ("이하이", "Lee Hi"),
-    ("오혁", "Oh Hyuk"), ("제이팝", "Jpop"), ("재즈", "jazz"), ("어쿠스틱", "acoustic"),
+    ("본 이베어", "Bon Iver", "본 이버"), ("쇼팽", "Chopin"), ("드뷔시", "Debussy"),
+    ("이하이", "Lee Hi"), ("오혁", "Oh Hyuk"),
+)
+# A translated title identifies a song only for its own artist.
+TITLES = (
+    ("아이유", ("밤편지", "Through the Night")), ("아이유", ("좋은 날", "Good Day")),
+    ("아이유", ("금요일에 만나요", "Friday")), ("아이유", ("블루밍", "Blueming")),
+    ("아이유", ("러브 포엠", "Love Poem")), ("뉴진스", ("디토", "Ditto")),
+    ("싸이", ("강남스타일", "Gangnam Style")), ("방탄소년단", ("다이너마이트", "Dynamite")),
+    ("비비", ("밤양갱", "Bam Yang Gang")), ("Cigarettes After Sex", ("아포칼립스", "Apocalypse")),
+    ("Bon Iver", ("홀로신", "Holocene")), ("Kassia", ("드뷔시 달빛", "Clair de Lune")),
+    ("Rousseau", ("쇼팽 녹턴 작품 9의 2번", "Chopin Nocturne Op. 9 No. 2")),
+)
+SEARCH_ONLY = (
+    ("녹턴", "Nocturne"), ("제이팝", "Jpop"), ("재즈", "jazz"), ("어쿠스틱", "acoustic"),
     ("클래식", "classical"), ("인디", "indie"), ("드림팝", "dream pop"),
 )
 
@@ -61,7 +71,23 @@ def normalize(text):
     return "".join(c for c in text.casefold() if c.isalnum())
 
 
+NAMES = ARTISTS + tuple(names for _, names in TITLES) + SEARCH_ONLY
 ALIASES = {normalize(n): tuple(normalize(a) for a in names) for names in NAMES for n in names}
+ARTIST_KEYS = {normalize(name): normalize(group[0]) for group in ARTISTS for name in group}
+
+
+def artist_key(artist):
+    name = normalize(artist)
+    return ARTIST_KEYS.get(name, name)
+
+
+TITLE_KEYS = {(artist_key(artist), normalize(name)): normalize(group[0])
+              for artist, group in TITLES for name in group}
+
+
+def song_key(artist, title):
+    name, track = artist_key(artist), normalize(title)
+    return name, TITLE_KEYS.get((name, track), track)
 
 
 def aliases(text):
@@ -110,14 +136,14 @@ class Library:
         if not isinstance(rows, list) or not rows:
             raise ValueError("Add at least one verified official music video")
         self.songs = {}
-        seen = set()
+        self.by_song = {}
         for row in rows:
             track = Song.read(row)
-            key = (normalize(track.artist), normalize(track.title))
-            if track.video in self.songs or key in seen:
+            key = song_key(track.artist, track.title)
+            if track.video in self.songs or key in self.by_song:
                 raise ValueError("Duplicate title or video")
             self.songs[track.video] = track
-            seen.add(key)
+            self.by_song[key] = track
 
     def find(self, query, limit=12):
         query = plain(query, 160)
@@ -137,22 +163,29 @@ class Library:
         return [row.public() for _, _, row in matches[:limit]]
 
     def exact_match(self, artist, title):
-        return next((s for s in self.songs.values() if normalize(artist) in aliases(s.artist)
-                     and normalize(title) in aliases(s.title)), None)
+        return self.by_song.get(song_key(artist, title))
 
-    def choices(self, *, previous, requests, blocked, remaining, randomizer=None):
+    def choices(self, *, previous, requests, blocked, remaining, sound='', randomizer=None):
         """Offer current requests and a fresh sample. Only the booked DJ selects a record."""
+        previous = list(previous)
         played = set(previous)
         available = [track for track in self.songs.values()
                      if track.video not in played and track.video not in blocked
                      and track.seconds <= remaining]
         rng = randomizer or secrets.SystemRandom()
         rng.shuffle(available)
-        # Include requests first. The order of equally popular choices is independent of airtime.
-        available.sort(key=lambda t: requests.get(t.video, 0), reverse=True)
+        # Keep the programme's sound represented without reserving a song or preselecting a queue.
+        styles = {normalize(style) for style in sound.split("·")} - {""}
+
+        def rank(track):
+            requested = requests.get(track.video, 0)
+            matches = any(normalize(tag).endswith(style) for tag in track.tags for style in styles)
+            return requested, matches if not requested else False
+
+        available.sort(key=rank, reverse=True)
         # A specific request can justify an encore. Keep other offers broad
         # when the same artist has just been on, even with a different song.
-        recent = {self.songs[key].artist for key in list(previous)[:4] if key in self.songs}
-        fresh = [track for track in available if requests.get(track.video) or track.artist not in recent]
+        recent = {artist_key(self.songs[key].artist) for key in previous[:4] if key in self.songs}
+        fresh = [track for track in available if requests.get(track.video) or artist_key(track.artist) not in recent]
         pool = (fresh or available)[:24]
         return [song.candidate(requests.get(song.video, 0)) for song in pool]

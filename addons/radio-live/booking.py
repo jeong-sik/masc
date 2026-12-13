@@ -6,7 +6,8 @@ import json
 import sqlite3
 import time
 
-from exchange import APPROVAL, BOOKINGS, assignment, directory, handle, packet, publish, slots, suspend, token
+from exchange import (APPROVAL, BOOKINGS, assignment, directory, handle, packet, publish,
+                      publishing_committed_change, slots, suspend, token)
 from radio_plan import Plan, identity, plain, slot
 
 CALENDAR = "fm-calendar"
@@ -104,9 +105,10 @@ class Office:
                 self.block_pending()
             except (OSError, ValueError) as error:
                 failure = error
-        if failure is not None:
-            raise failure
-        self.export()
+        with publishing_committed_change():
+            if failure is not None:
+                raise failure
+            self.export()
 
     def bookings(self):
         rows = self.db.execute("""SELECT n,host,since,answered,i.ticket FROM shifts s JOIN invitations i USING(ticket)
@@ -205,7 +207,8 @@ class Office:
                     self.db.executemany("INSERT INTO shifts VALUES(?,?)", [(n, ticket) for n in indexes])
                 self.db.execute("UPDATE invitations SET decision=?,reason=?,answered=? WHERE ticket=?",
                                 (decision, reason, now, ticket))
-        self.export()
+        with publishing_committed_change():
+            self.export()
         return self.receipt(ticket)
 
     def revoke(self, actor, ticket, now):

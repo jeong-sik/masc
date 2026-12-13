@@ -156,7 +156,7 @@ class Journal:
             if not row.rowcount:
                 raise ValueError("No current submitted break")
 
-    def finish(self, key, now, song=None):
+    def finish(self, key, now, song=None, *, publish_song=None):
         """A record can go on air only after its own introduction has finished."""
         start = slot(now)
         selected = self.selection(key)
@@ -181,6 +181,9 @@ class Journal:
                 self.db.execute("""UPDATE choices SET taken_by=? WHERE start<=? AND (? - start) % ? = 0
                                    AND selection=? AND taken_by IS NULL AND at<=?""",
                                 (key, start, start, DAY, song.video, now))
+                # A failed first clock must roll back both the placement and its requests.
+                if publish_song is not None:
+                    publish_song()
 
     def end_music(self, key, now):
         """Retire the current placement so a later rollback cannot truncate it."""
@@ -315,17 +318,53 @@ class Journal:
                        FROM breaks b LEFT JOIN music m ON b.ticket=m.ticket
                        WHERE b.start=? AND b.status='finished' ORDER BY b.voiced DESC LIMIT 2""", (slot(now),))]
 
+    def interludes(self, before=None, limit=12):
+        """Published original music only. A spoken ident by itself does not count."""
+        if not has_table(self.db, "intervals"):
+            return {"tracks": [], "before": None}
+        rows = self.db.execute("""SELECT start,played AS placed,title FROM intervals
+                                WHERE played IS NOT NULL AND played<? ORDER BY played DESC LIMIT ?""",
+                               (before if before is not None else float("inf"), limit + 1)).fetchall()
+        return {"tracks": [dict(r) for r in rows[:limit]], "before": rows[limit-1]["placed"] if len(rows)>limit else None}
+
     def archive(self, start):
-        panels = self.db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='appearances'").fetchone()
-        return {"panels": [dict(r) for r in self.db.execute(
-                    "SELECT * FROM appearances WHERE start=? ORDER BY voiced", (start,))] if panels else [],
-                "votes": dict(self.db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
-                "requests": [dict(r) for r in self.db.execute(
-                    "SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at", (start,))],
-                "breaks": [{**dict(r), "programme": json.loads(r["programme"])} for r in self.db.execute(
-                    "SELECT * FROM breaks WHERE start=? ORDER BY issued", (start,))],
-                "songs": [dict(r) for r in self.db.execute("SELECT * FROM music WHERE start=? ORDER BY placed", (start,))],
-                "catalogue_requests": [dict(r) for r in self.db.execute(
-                    "SELECT * FROM requests_to_verify WHERE start=? ORDER BY at", (start,))],
-                "decisions": [dict(r) for r in self.db.execute(
-                    "SELECT at,action,ticket FROM transitions WHERE start=? ORDER BY seq", (start,))]}
+        return episode(self.db, start)
+
+
+def has_table(db, name):
+    return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def episode(db, start):
+    """Read one broadcast from an existing connection, including its unfinished turns."""
+    number(start)
+
+    def rows(query):
+        return [dict(row) for row in db.execute(query, (start,))]
+
+    breaks = rows("SELECT * FROM breaks WHERE start=? ORDER BY issued")
+    for turn in breaks:
+        turn["programme"] = json.loads(turn["programme"])
+    intervals = rows("SELECT * FROM intervals WHERE start=? ORDER BY announced") if has_table(db, "intervals") else []
+    for row in intervals:
+        played, ended = row.get("played"), row.get("ended")
+        row["music_seconds"] = max(0, ended - played) if played is not None and ended is not None else None
+    ending = next((b for b in reversed(breaks) if b["kind"] == "close" and b["status"] == "finished"), None)
+    return {
+        "start": start,
+        "closing_words": ending["words"] if ending else None,
+        "panels": rows("SELECT * FROM appearances WHERE start=? ORDER BY voiced") if has_table(db, "appearances") else [],
+        "intervals": intervals,
+        "votes": dict(db.execute("SELECT vote,count(*) FROM feedback WHERE start=? GROUP BY vote", (start,))),
+        # Intake and event time can fall outside the shift that owns the ticket.
+        "fulfilled_requests": rows("""SELECT c.start,c.at,c.selection,c.taken_by FROM choices c
+                                      JOIN music m ON m.ticket=c.taken_by WHERE m.start=? ORDER BY c.at"""),
+        "ticket_decisions": rows("""SELECT t.start,t.at,t.action,t.ticket FROM transitions t
+                                    JOIN breaks b ON b.ticket=t.ticket WHERE b.start=? ORDER BY t.seq"""),
+        "requests": rows("SELECT at,selection,taken_by FROM choices WHERE start=? ORDER BY at"),
+        "breaks": breaks,
+        "songs": rows("SELECT * FROM music WHERE start=? ORDER BY placed"),
+        "catalogue_requests": rows("SELECT * FROM requests_to_verify WHERE start=? ORDER BY at")
+                              if has_table(db, "requests_to_verify") else [],
+        "decisions": rows("SELECT at,action,ticket FROM transitions WHERE start=? ORDER BY seq"),
+    }

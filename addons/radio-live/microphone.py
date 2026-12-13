@@ -3,7 +3,7 @@
 import json
 import re
 
-from exchange import current_call, packet, publish, response_path, token
+from exchange import current_call, packet, publish, publishing_committed_change, response_path, token
 from radio_plan import canonical, exact, plain
 
 PRIVATE = re.compile(r"(?i)(?:https?://|www\.|@|://|/Users/|/home/|(?:\d[ -]?){8}|[A-Za-z0-9_-]{40})")
@@ -181,7 +181,8 @@ class Microphone:
             raise ValueError("Microphone closed or assigned to another presenter")
         if canonical(normalized(content)) != canonical(json.loads(saved["content"])):
             raise ValueError("Different answer on a closed microphone")
-        state = "submitted" if self.forward(saved, now) else "recorded"
+        with publishing_committed_change():
+            state = "submitted" if self.forward(saved, now) else "recorded"
         return {"ticket": key, "state": state, "submitted": saved["submitted"]}
 
     def forward(self, row, now):

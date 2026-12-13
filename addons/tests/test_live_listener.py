@@ -4,6 +4,8 @@ from contextlib import closing
 import json
 from pathlib import Path
 import runpy
+import subprocess
+import sys
 import unittest
 
 from addons.tests.test_live_selection import Harness, HOST, START
@@ -30,6 +32,26 @@ class ListenerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.client = TestClient(TestServer(application(self.radio, self.origin)))
         self.addAsyncCleanup(self.client.close)
         await self.client.start_server()
+
+    async def test_announced_originals_are_separate_from_dj_music(self):
+        request = self.client.get
+        response = await request("/playlist?kind=intervals", headers=self.host)
+        self.assertEqual(await response.json(), {"tracks": [], "before": None})
+        from intervals import Intervals
+        Intervals(self.public, self.share, self.office.plan, self.root, None)
+        with self.public.db:
+            self.public.db.executemany("""INSERT INTO intervals
+                    (ticket,start,host,words,title,track,announced,recording,size,played)
+                    VALUES(?,?,?,?,?,?,?,?,?,?)""", [
+                (identity(i), START, HOST, "private", str(i), identity("music"), self.now+i,
+                 identity("voice"), 1234, self.now+i+1 if i else None) for i in range(14)])
+        self.assertEqual((await (await request("/station", headers=self.host)).json())["last_interlude"], self.now+14)
+        page = await (await request("/playlist?kind=intervals", headers=self.host)).json()
+        self.assertEqual(page["tracks"][0], {"title": "13", "placed": self.now+14, "start": START})
+        more = await request("/playlist?kind=intervals&before="+str(page["before"]), headers=self.host)
+        self.assertEqual((await more.json())["tracks"], [{"title": "1", "placed": self.now+2, "start": START}])
+        self.assertFalse((await (await request("/playlist", headers=self.host)).json())["tracks"])
+        self.assertEqual((await request("/playlist?kind=private", headers=self.host)).status, 400)
 
     async def test_held_origin_host_and_public_schedule(self):
         res = await self.client.get("/station", headers=self.host)
@@ -77,3 +99,20 @@ class ListenerTests(Harness, unittest.IsolatedAsyncioTestCase):
         (release.parent / "radio_plan.py").write_text("changed")
         with self.assertRaises(ValueError):
             stage(self.root)
+
+
+@unittest.skipIf(TestClient is None, "the listener requires aiohttp")
+class ReleaseTests(unittest.TestCase):
+    def test_packaged_programs_can_start_without_the_desk_or_source_tree(self):
+        import tempfile
+        scripts = Path(__file__).resolve().parents[2] / "scripts"
+        stage = runpy.run_path(str(scripts / "stage-live-listener.py"))["stage"]
+        with tempfile.TemporaryDirectory() as scratch:
+            release = stage(Path(scratch)).parent
+            for name in ("station", "intervals", "studio", "handover"):
+                with self.subTest(name=name):
+                    # Each process starts with no test runner modules or PYTHONPATH.
+                    mode = "-E" if name == "handover" else "-I"
+                    result = subprocess.run([sys.executable, mode, "-B", release / (name + ".py"), "--help"],
+                                            cwd=scratch, capture_output=True, text=True, timeout=15)
+                    self.assertEqual(result.returncode, 0, result.stderr)

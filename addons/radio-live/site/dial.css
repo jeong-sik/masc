@@ -92,6 +92,10 @@ li {display:flex;justify-content:space-between;gap:.8rem;align-items:center;bord
 li button {min-width:4.6rem;font-size:.92rem;padding:.45rem .8rem}
 li span {display:block;color:var(--soft);font-size:.82rem}
 li time {flex:none;color:var(--blue);white-space:pre-line}
+.trackKind {display:flex;gap:.6rem;flex-wrap:wrap;margin-top:1rem}
+.trackKind button {font-size:.85rem;padding:.5rem .85rem}
+.trackKind [aria-pressed=false] {color:var(--soft);background:transparent;border-color:var(--line)}
+.trackKind [aria-pressed=true] {color:var(--ink);background:var(--mint);border-color:var(--mint)}
 #tracks {max-height:23rem;overflow-y:auto;scrollbar-color:#484f56 transparent;padding-right:.35rem}
 #tracks li {justify-content:flex-start}
 #tracks a {color:var(--paper)}
@@ -170,7 +174,8 @@ footer p {max-width:53rem;font-size:.83rem;line-height:1.8}
 }
 
 #soundBar {display:flex;align-items:center;justify-content:space-between;color:var(--paper);background:#24292e;gap:.7rem;padding:.75rem;font-size:.9rem}
-#hear {flex:none;background:var(--mint);color:var(--ink);border:0;min-height:2.75rem;line-height:1.3;padding:.65rem .8rem}
+#hear,#direct {flex:none;background:var(--mint);color:var(--ink);border:0;min-height:2.75rem;line-height:1.3;padding:.65rem .8rem}
+#direct {display:inline-flex;align-items:center;border-radius:.8rem;text-decoration:none;font-weight:700}
 #dock.floating {position:fixed;bottom:max(1rem,env(safe-area-inset-bottom));right:1rem;z-index:4;width:clamp(240px,30vw,440px);box-shadow:0 18px 50px #0009}
 .monitor:has(#dock.floating) {min-height:230px}
 @media(max-width:700px){

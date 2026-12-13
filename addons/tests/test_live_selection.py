@@ -98,6 +98,18 @@ class SelectionTests(Harness, unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertFalse(self.library.choices(**dict(kwargs, remaining=0)))
 
+    def test_programme_sound_surfaces_relevant_records_but_does_not_displace_requests(self):
+        args = dict(previous=[], requests={}, blocked=set(), remaining=SLOT)
+        pick = self.library.choices(**args, sound="소울 · 재즈", randomizer=random.Random(2))
+        jazz = {s.video for s in self.library.songs.values() if any(tag.endswith(("소울", "재즈")) for tag in s.tags)}
+        self.assertTrue(jazz)
+        self.assertEqual({song["id"] for song in pick[:len(jazz)]}, jazz)
+        self.assertNotIn(self.track.video, jazz)
+        args["requests"] = {self.track.video: 1}
+        with_request = self.library.choices(**args, sound="소울 · 재즈", randomizer=random.Random(3))
+        self.assertEqual(with_request[0], self.track.candidate(1))
+        self.assertNotEqual(pick[1:], with_request[1:])
+
     def test_distinct_title_duplicates_are_detected_even_when_the_id_changed(self):
         data = json.loads((LIVE / "library.json").read_bytes())
         path = self.root / "shelf.json"
@@ -256,6 +268,37 @@ class SelectionTests(Harness, unittest.TestCase):
         self.journal.submit(self.stage.receive())
         self.stage.close()
         return call["ticket"]
+
+    def test_archive_links_a_previous_days_request_to_the_actual_placement(self):
+        j = self.journal
+        yesterday, today = self.now - DAY, self.now
+        j.request(yesterday, identity("held"), self.track.video)
+        j.request(yesterday + 1, identity("waiting"), self.other.video)
+        j.request(today, identity("current"), self.track.video)
+        key = self.submitted()
+        j.announce(key, self.now, 4, identity("voice"), 128)
+        j.finish(key, self.now + 4, self.track)
+        prior, current = j.archive(START - DAY), j.archive(START)
+        self.assertEqual([r["at"] for r in prior["requests"]], [yesterday, yesterday + 1])
+        self.assertEqual(current["requests"], [{"at": today, "selection": self.track.video, "taken_by": key}])
+        self.assertEqual(prior["fulfilled_requests"], [])
+        self.assertEqual(current["fulfilled_requests"], [
+            {"start": START - DAY, "at": yesterday, "selection": self.track.video, "taken_by": key},
+            {"start": START, "at": today, "selection": self.track.video, "taken_by": key}])
+
+    def test_archive_keeps_boundary_decisions_on_the_clock_and_with_their_microphone(self):
+        j = self.journal
+        key = self.submitted()
+        j.note(self.now, "submitted", key)
+        j.note(self.now, "studio_open")
+        j.cancel(key, START + SLOT, "programme_change")
+        prior, following = j.archive(START), j.archive(START + SLOT)
+        self.assertEqual([d["action"] for d in prior["decisions"]], ["submitted", "studio_open"])
+        self.assertEqual(following["decisions"], [{"at": START + SLOT, "action": "programme_change", "ticket": key}])
+        self.assertEqual(prior["ticket_decisions"], [
+            {"start": START, "at": self.now, "action": "submitted", "ticket": key},
+            {"start": START + SLOT, "at": START + SLOT, "action": "programme_change", "ticket": key}])
+        self.assertEqual(following["ticket_decisions"], [])
 
     def test_late_introduction_or_delayed_song_cannot_cross_the_handover(self):
         journal = self.journal

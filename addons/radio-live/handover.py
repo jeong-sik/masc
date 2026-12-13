@@ -82,7 +82,9 @@ def resume(link, now, *, clock=None):
         if (restored != item or clock is not None and not now <= clock() < handoff["expires"]
                 or assignment(roster(link.folder, link.plan), slot(now)) != host):
             return None
-        journal.db.execute("UPDATE music SET until=? WHERE ticket=?", (item["until"], key))
+        # Keep the old limit visible to independent readers throughout the first
+        # ordinary clock replacement. A file rename alone cannot extend this grant.
+        journal.db.execute("UPDATE music SET until=? WHERE ticket=?", (handoff["expires"], key))
         journal.db.execute("INSERT INTO active_music VALUES(1,?)", (key,))
         journal.db.execute("INSERT INTO transitions(at,start,ticket,action) VALUES(?,?,?,'studio_transferred')",
                            (now, item["start"], key))
@@ -99,6 +101,19 @@ def resume(link, now, *, clock=None):
             link.send(after, None, stopped=True)
             return None
     return item
+
+
+def confirm(link, item, now, deadline, clock):
+    """Release the first ordinary clock only after its replacement succeeded in time."""
+    db = link.journal.db
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        changed = db.execute("""UPDATE music SET until=? WHERE ticket=? AND until=?
+                             AND ticket IN (SELECT ticket FROM active_music)""",
+                             (item["until"], item["ticket"], deadline))
+        if (changed.rowcount != 1 or not link.last or link.last.get("transfer_limit") != deadline
+                or packet(link.path) != link.last or not now <= clock() < deadline):
+            raise TimeoutError("Song transfer expired")
 
 
 if __name__ == "__main__":

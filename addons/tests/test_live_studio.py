@@ -12,7 +12,7 @@ from unittest.mock import Mock, patch
 
 from addons.tests.test_live_selection import Harness, HOST, START
 from air_link import LEASE
-from exchange import packet, publish, response_path
+from exchange import APPROVAL, BOOKINGS, packet, publish, response_path
 from journal import Journal
 from radio_plan import SLOT, identity
 from speech_service import Voices
@@ -35,6 +35,236 @@ class StudioTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.room = Studio(self.stage, self.journal, self.library, self.voices)
         self.link = self.room.link
         self.room.begin(self.now)
+
+    async def test_abandon_impossible_playlist_in_time_for_a_live_signoff(self):
+        self.advance(START + SLOT - 245 - self.now)
+        self.room.tick()
+        play = self.stage.call
+        self.assertEqual(play["context"]["allow"], ["play"])
+        shortest = min(row["seconds"] for row in play["context"]["songs"])
+        self.advance(START + SLOT - shortest - self.now)
+        self.room.tick()
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+        self.assertNotEqual(self.stage.call["ticket"], play["ticket"])
+        self.assertFalse(self.journal.archive(START)["songs"])
+        self.assertEqual(self.journal.archive(START)["breaks"][0]["status"], "cancelled")
+        with self.assertRaises(ValueError):
+            self.reply(play)
+
+    async def test_last_turn_announces_only_a_confirmed_next_show(self):
+        self.advance(START + SLOT - 180 - self.now)
+        self.room.tick()
+        context = self.stage.call["context"]
+        following = self.office.plan.brief(START + SLOT)
+        self.assertEqual(context["allow"], ["close"])
+        self.assertEqual(context["next_show"], {"title": following["title"], "start": START + SLOT, "kst": "02시"})
+        self.assertFalse(context["songs"])
+        self.room.cut("closed")
+        self.office.revoke(None, self.invite, self.now)
+        ticket = self.office.invite(None, HOST, [0], START, "this-show-only", self.now)["ticket"]
+        self.office.respond(HOST, ticket, "accept", "진행합니다.", self.now)
+        self.room.tick()
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    def book(self, index, request):
+        ticket = self.office.invite(None, HOST, [index], START, request, self.now)["ticket"]
+        self.office.respond(HOST, ticket, "accept", "진행합니다.", self.now)
+        return ticket
+
+    def closing_question(self):
+        self.office.revoke(None, self.invite, self.now)
+        self.invite = self.book(0, "this")
+        following = self.book(1, "next")
+        self.advance(START + SLOT - 180 - self.now)
+        self.room.tick()
+        call = self.stage.call
+        self.assertEqual(call["context"]["next_invitation"], following)
+        return following, call
+
+    def queue_close(self):
+        following, call = self.closing_question()
+        words = "잠시 뒤 " + call["context"]["next_show"]["title"] + "에서 만나요."
+        self.mic.answer(HOST, call["ticket"], {"kind": "close", "story": words, "consent": True}, self.now)
+        self.room.tick()
+        return following, call["ticket"], words
+
+    async def test_withdrawn_next_show_requires_new_words_before_synthesis(self):
+        following, ticket, words = self.queue_close()
+        self.office.revoke(None, following, self.now)
+        await self.room.render
+        self.room.tick()
+        self.assertFalse(self.produced)
+        original = next(b for b in self.journal.archive(START)["breaks"] if b["ticket"] == ticket)
+        self.assertEqual((original["words"], original["status"]), (words, "cancelled"))
+        fresh = self.stage.call
+        self.assertNotEqual(fresh["ticket"], ticket)
+        self.assertEqual(fresh["context"]["allow"], ["close"])
+        self.assertNotIn("next_show", fresh["context"])
+        new_words = "오늘은 여기서 인사드릴게요."
+        self.mic.answer(HOST, fresh["ticket"], {"kind": "close", "story": new_words, "consent": True}, self.now)
+        self.room.tick()
+        await self.room.render
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["words"], new_words)
+        self.advance(self.voice_seconds)
+        self.room.tick()
+        self.assertTrue(self.journal.closed_show(START))
+
+    async def test_rebooking_same_next_host_does_not_authorize_a_saved_close(self):
+        following, ticket, _ = self.queue_close()
+        await self.room.render
+        self.office.revoke(None, following, self.now)
+        replacement = self.book(1, "replacement")
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertNotEqual(self.stage.call["ticket"], ticket)
+        self.assertEqual(self.stage.call["context"]["next_invitation"], replacement)
+        self.assertFalse((self.journal.audio / (ticket + ".mp3")).exists())
+
+    async def test_next_booking_withdrawal_cuts_a_live_signoff_before_the_next_tick(self):
+        following, ticket, words = self.queue_close()
+        await self.room.render
+        self.room.tick()
+        item = self.link.public(self.now)
+        self.assertEqual(item["words"], words)
+        self.assertNotIn("next_invitation", item)
+        self.advance(1)
+        self.office.revoke(None, following, self.now)
+        self.assertEqual(self.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(self.link.speech(item["id"], self.now))
+        self.room.tick()
+        self.assertFalse(self.journal.closed_show(START))
+        self.assertNotEqual(self.stage.call["ticket"], ticket)
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    async def test_withdrawal_after_complete_signoff_does_not_reopen_the_show(self):
+        following, ticket, words = self.queue_close()
+        await self.room.render
+        self.room.tick()
+        self.advance(self.voice_seconds + .1)
+        self.office.revoke(None, following, self.now)
+        self.room.tick()
+        self.assertIsNone(self.stage.call)
+        self.assertTrue(self.room.signed_off)
+        archive = self.journal.archive(START)
+        turn, = archive["breaks"]
+        self.assertEqual((turn["ticket"], turn["status"]), (ticket, "finished"))
+        self.assertEqual(archive["closing_words"], words)
+
+    async def test_late_withdrawal_does_not_complete_an_interrupted_signoff(self):
+        self.voice_seconds = 2 * LEASE
+        following, ticket, _ = self.queue_close()
+        await self.room.render
+        self.room.tick()
+        self.advance(self.voice_seconds + .1)
+        self.office.revoke(None, following, self.now)
+        self.room.tick()
+        self.assertIsNone(self.journal.archive(START)["closing_words"])
+        self.assertNotEqual(self.stage.call["ticket"], ticket)
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    def test_failed_close_publication_retries_before_replacing_the_question(self):
+        following, call = self.closing_question()
+        self.office.revoke(None, following, self.now)
+        attempts = []
+
+        def transient(path, data):
+            if data is None:
+                attempts.append(path)
+                if len(attempts) == 1:
+                    raise OSError("temporary write failure")
+            publish(path, data)
+
+        with patch("stage.publish", transient):
+            self.room.tick()
+        self.assertEqual(attempts, [self.stage.mic, self.stage.mic])
+        self.assertEqual(packet(self.stage.mic), self.stage.call)
+        self.assertNotEqual(self.stage.call["ticket"], call["ticket"])
+        self.assertNotIn("next_show", self.stage.call["context"])
+
+    def test_uncleared_withdrawn_question_is_unavailable_even_to_the_desk(self):
+        following, call = self.closing_question()
+        self.assertIsNotNone(self.mic.desk(HOST, self.now)["microphone"])
+        self.office.revoke(None, following, self.now)
+        with (patch("stage.publish", side_effect=OSError("offline")),
+              patch.object(Path, "unlink", side_effect=OSError("offline")), self.assertRaises(OSError)):
+            self.room.tick()
+        self.assertEqual(packet(self.stage.mic), call)
+        self.assertIsNone(self.mic.peek(self.now))
+        self.assertIsNone(self.mic.desk(HOST, self.now)["microphone"])
+        self.assertFalse(list(self.mic.pages(self.now)))
+        with self.assertRaises(ValueError):
+            self.mic.answer(HOST, call["ticket"], {"kind": "close", "story": "다음에 또 만나요.",
+                                                   "consent": True}, self.now)
+        self.assertIsNone(self.mic.answered(call["ticket"]))
+        self.room.tick()
+        self.assertNotEqual(self.stage.call["ticket"], call["ticket"])
+
+    def test_retry_does_not_forward_saved_words_for_a_withdrawn_next_show(self):
+        following, call = self.closing_question()
+        form = {"kind": "close", "story": "다음 방송에서 만나요.", "consent": True}
+        self.assertEqual(self.mic.answer(HOST, call["ticket"], form, self.now)["state"], "submitted")
+        path = response_path(self.share, call["ticket"])
+        path.unlink()
+        self.office.revoke(None, following, self.now)
+        self.assertEqual(self.mic.answer(HOST, call["ticket"], form, self.now)["state"], "recorded")
+        self.assertFalse(path.exists())
+
+    def test_old_booking_snapshot_cannot_restore_a_withdrawn_closing_question(self):
+        following, call = self.closing_question()
+        prior = {name: packet(self.share / name) for name in (BOOKINGS, APPROVAL)}
+        self.office.revoke(None, following, self.now)
+        for name, value in prior.items():
+            publish(self.share / name, value)
+        self.assertIsNone(self.mic.active(self.now))
+        self.assertIsNone(self.mic.desk(HOST, self.now)["microphone"])
+        self.assertEqual(packet(self.stage.mic), call)
+
+    def test_persistent_publish_failure_removes_the_old_microphone(self):
+        self.closing_question()
+        with patch("stage.publish", side_effect=OSError("full disk")):
+            self.stage.close()
+        self.assertIsNone(packet(self.stage.mic))
+        self.assertIsNone(self.mic.peek(self.now))
+
+    def late_selection(self, *, longer, queued=False):
+        self.advance(START + SLOT - 245 - self.now)
+        self.room.tick()
+        call = self.stage.call
+        tracks = sorted(call["context"]["songs"], key=lambda row: row["seconds"])
+        self.assertLess(tracks[0]["seconds"], 173)
+        self.assertGreater(tracks[-1]["seconds"], 173)
+        song = self.library.songs[tracks[-1 if longer else 0]["id"]]
+        if not queued:
+            self.advance(72)
+        self.reply(call, song)
+        self.room.tick()
+        return call, song
+
+    async def test_impossible_requested_record_is_replaced_by_a_closing_question(self):
+        call, song = self.late_selection(longer=True)
+        await asyncio.sleep(0)
+        self.assertFalse(self.produced)
+        self.assertNotEqual(call["ticket"], self.stage.call["ticket"])
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+        original = self.journal.archive(START)["breaks"][0]
+        self.assertEqual((original["next_song"], original["status"]), (song.video, "cancelled"))
+
+    async def test_time_can_run_out_before_a_queued_introduction_starts(self):
+        self.late_selection(longer=True, queued=True)
+        self.advance(72)
+        await self.room.render
+        self.assertFalse(self.produced)
+        self.room.tick()
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+
+    async def test_shorter_selected_record_still_fits(self):
+        _, song = self.late_selection(longer=False)
+        await self.room.render
+        self.room.tick()
+        self.advance(self.voice_seconds)
+        self.room.tick()
+        self.assertEqual(self.link.public(self.now)["song"]["video"], song.video)
 
     def answer(self):
         self.journal.request(self.now, identity("listener"), self.track.video)

@@ -47,6 +47,7 @@
           <div id="soundBar" hidden>
             <span id="sound" role="status"></span>
             <button type="button" id="hear">소리 켜고 듣기</button>
+            <a id="direct" target="_blank" rel="noreferrer noopener" hidden>YouTube로 듣기 ↗</a>
           </div>
         </div>
         <div class="monitor-foot"><span id="concept">주파수 24</span><span id="genre"></span></div>
@@ -87,6 +88,10 @@
       <section id="played" aria-labelledby="historyHeading">
         <h2 id="historyHeading">선곡표 <small>TRACKLIST</small></h2>
         <p id="historyNotice">방송에 나간 곡을 최근 순으로 보여 드려요.</p>
+        <div class="trackKind" role="group" aria-label="선곡표 구분">
+          <button type="button" id="records" aria-pressed="true">DJ 선곡</button>
+          <button type="button" id="originals" aria-pressed="false">방송 사이 자작곡</button>
+        </div>
         <ol id="tracks"></ol>
         <button id="more" type="button" hidden>이전 곡 더 보기</button>
       </section>

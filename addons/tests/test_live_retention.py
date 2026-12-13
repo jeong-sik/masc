@@ -22,7 +22,7 @@ class RetentionTests(unittest.TestCase):
         self.j = self.enterContext(closing(Journal(self.root, "live")))
         self.db = self.j.db
         self.db.executescript("""
-          CREATE TABLE intervals(ticket TEXT,announced REAL,ended REAL,track TEXT,words TEXT,
+          CREATE TABLE intervals(ticket TEXT,start INTEGER,announced REAL,ended REAL,track TEXT,words TEXT,
                                 recording TEXT,size INTEGER,retired INTEGER);
           CREATE TABLE appearances(ticket TEXT,start INTEGER,ended REAL,status TEXT,words TEXT,
                                   recording TEXT,size INTEGER,retired INTEGER,voiced REAL);
@@ -125,10 +125,14 @@ class RetentionTests(unittest.TestCase):
                     self.db.execute(f"INSERT INTO {kind}({fields}) VALUES(?,?,?,?,?,?,?)",
                                     (key, self.end - 1, self.end, "cut" if kind == "appearances" else master.name,
                                      "spoken", self.digest, len(self.audio)))
+                    if kind == "intervals":
+                        self.db.execute("UPDATE intervals SET start=? WHERE ticket=?", (START, key))
         self.assertEqual(collect(self.root, "live", self.end + 7*DAY)["retired"], 3)
         self.assertEqual(master.read_bytes(), self.audio)
         self.assertEqual(self.db.execute("SELECT words FROM appearances").fetchone()[0], "spoken")
-        self.assertEqual(self.db.execute("SELECT track FROM intervals").fetchone()[0], master.name)
+        original, = self.j.archive(START)["intervals"]
+        self.assertEqual((original["track"], original["words"]), (master.name, "spoken"))
+        self.assertIsNotNone(original["retired"])
         self.assertEqual(collect(self.root, "rehearsal", self.end+KEEP)["retired"], 0)
 
     def test_interrupted_transfer_can_resume_after_the_first_file_expires(self):
@@ -153,6 +157,14 @@ class RetentionTests(unittest.TestCase):
             ingest(home, source, inventory, move=True, now=self.end)
         self.assertEqual([p.name for p in source.iterdir()], ["third.pcm"])
         now = self.end + KEEP
+
+        def interrupt_retirement(folder):
+            sync_folder(folder)
+            if not any(p.suffix == ".retiring" for p in folder.iterdir()):
+                raise OSError("interrupted after removing the archived recording")
+
+        with patch("retention.sync_folder", interrupt_retirement):
+            self.assertEqual(collect(home / "records", "live", now)["blocked"], 1)
         self.assertEqual(collect(home / "records", "live", now)["retired"], 1)
         for changed in ({"ended": self.end - 1}, {"size": 1}):
             bad = dict(inventory, files=[dict(files[0], **changed), *files[1:]])
@@ -177,6 +189,44 @@ class RetentionTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             ingest(home, source, inventory, move=True, now=now)
         self.assertEqual(reappeared.read_bytes(), self.audio)
+
+    def test_interrupted_removal_only_completes_a_verified_recording(self):
+        removed = self.recording("removed")
+        missing = self.recording("missing")
+        missing.unlink()
+        now = self.end + KEEP
+
+        def stop_after_removal(folder):
+            sync_folder(folder)
+            if not any(folder.iterdir()):
+                raise KeyboardInterrupt
+
+        with patch("retention.sync_folder", stop_after_removal), self.assertRaises(KeyboardInterrupt):
+            collect(self.root, "live", now)
+        self.assertFalse(removed.exists())
+        self.assertIsNone(self.db.execute("SELECT retired FROM breaks WHERE ticket=?", (removed.stem,)).fetchone()[0])
+        self.assertEqual(collect(self.root, "live", now), {"retired": 1, "missing": 1, "blocked": 0})
+        self.assertEqual(collect(self.root, "live", now), {"retired": 0, "missing": 1, "blocked": 0})
+        self.assertIsNone(self.db.execute("SELECT retired FROM breaks WHERE ticket=?", (missing.stem,)).fetchone()[0])
+
+    def test_a_copy_reappearing_after_unlink_is_not_deleted_on_retry(self):
+        path = self.recording("return")
+        now = self.end + KEEP
+
+        def fail_after_removal(folder):
+            if not any(folder.iterdir()):
+                raise OSError("directory sync interrupted")
+            sync_folder(folder)
+
+        with patch("retention.sync_folder", fail_after_removal):
+            self.assertEqual(collect(self.root, "live", now)["blocked"], 1)
+        self.assertFalse(path.exists())
+        path.write_bytes(self.audio)
+        path.chmod(0o600)
+        self.assertEqual(collect(self.root, "live", now)["blocked"], 1)
+        self.assertEqual(path.read_bytes(), self.audio)
+        path.rename(self.root / "recovered")
+        self.assertEqual(collect(self.root, "live", now)["retired"], 1)
 
     def test_missing_speech_directory_is_not_recreated_or_marked_retired(self):
         path = self.recording("offline")

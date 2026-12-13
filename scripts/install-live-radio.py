@@ -18,7 +18,7 @@ sys.path[:0] = [str(HERE), str(DJ), str(ADDONS)]
 
 from booking import MANAGERS
 from peer import read_peers
-from exchange import directory, handle
+from exchange import directory, handle, workspace_root
 from patchbay_signal import signing_key
 from radio_plan import Plan, plain
 from worker import NAME, binding, ledger_binding
@@ -35,16 +35,22 @@ def routes(guests, peers=()):
     if peers:
         deliveries += [(name, ledger_binding(name), "carry") for name in guests]
     for name, key, wake in deliveries:
-        outputs += f'\n[world.outputs.{key}]\nlanes = ["live/{key}"]\n'
+        # A generic Patchbay webhook notice names its output. The add-on's
+        # actual inbox belongs in that name, with zero listener payload.
+        output = key + "-keeper_peer_inbox" if name in peers else key
+        outputs += f'\n[world.outputs.{output}]\nlanes = ["live/{output}"]\n'
         hooks += (f'\n[[webhooks]]\nid = "{key}"\ndirection = "inbound"\nprotocol = "masc_v1"\n'
-                  f'identity = {{ kind = "installation" }}\noutput_id = "{key}"\nsecret_name = "signing"\n')
-        patch += (f'\n[[cables]]\nid = "{key}"\nfrom = "addon:{NAME}/{NAME}.out.{key}"\n'
+                  f'identity = {{ kind = "installation" }}\noutput_id = "{output}"\nsecret_name = "signing"\n')
+        patch += (f'\n[[cables]]\nid = "{key}"\nfrom = "addon:{NAME}/{NAME}.out.{output}"\n'
                   f'to = "keeper:{name}.in.inbox"\nwake = "{wake}"\nwhen = "any"\nexclude_actor = false\n')
     return outputs, hooks, patch
 
 
 def prepare(base, port, exchange, *, source=HERE, panel=None):
-    workspace = base / ".masc"
+    return _prepare(base, workspace_root(base), port, exchange, source=source, panel=panel)
+
+
+def _prepare(base, workspace, port, exchange, *, source=HERE, panel=None):
     if not (workspace / "config").is_dir() or not 0 < port <= 65535:
         raise ValueError("Check the MASC workspace and port")
     folder = directory(exchange)
@@ -112,16 +118,22 @@ def provision(workspace, guests, peers=()):
 
 def install(args):
     base = args.base_path.resolve(strict=True)
-    guests, declaration, patch = prepare(base, args.masc_port, args.exchange.expanduser().absolute(), panel=args.peers)
-    workspace = base / ".masc"
+    workspace = workspace_root(base)
+    guests, declaration, patch = _prepare(base, workspace, args.masc_port,
+                                          args.exchange.expanduser().absolute(), panel=args.peers)
     config = base / Path(os.environ.get("MASC_CONFIG_DIR") or workspace / "config").expanduser()
     files = {config / kind / f"{NAME}.toml": body for kind, body in
              (("patches", patch), ("lane-addons", declaration))}
+    # Use the reviewed package even if an operator edits the source list concurrently.
+    staged = Path(tomllib.loads(declaration)["manifest_path"]).with_name("peers.toml")
+    if args.provision_only:
+        provision(workspace, guests, read_peers(staged)[1])
+        return
     if args.write:
         for path, text in files.items():
             if path.is_symlink() or (path.exists() and path.read_text() != text):
                 raise ValueError(f"Existing declaration differs. Review with the operator editor at {path}")
-        provision(workspace, guests, read_peers(args.peers)[1])
+        provision(workspace, guests, read_peers(staged)[1])
         for path, body in files.items():
             path.parent.mkdir(parents=True, exist_ok=True)
             if not path.exists():
@@ -140,7 +152,10 @@ if __name__ == "__main__":
     parser.add_argument("--masc-port", type=int, required=True)
     parser.add_argument("--exchange", type=Path, required=True)
     parser.add_argument("--peers", type=Path, help="Optional invited panelists and agreed KST slots")
-    parser.add_argument("--write", action="store_true", help="Provision fresh keys and declarations")
+    change = parser.add_mutually_exclusive_group()
+    change.add_argument("--write", action="store_true", help="Provision keys and install fresh declarations")
+    change.add_argument("--provision-only", action="store_true",
+                        help="Provision missing webhook keys without changing existing bindings or declarations")
     os.umask(0o077)
     try:
         install(parser.parse_args())

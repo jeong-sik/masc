@@ -4,6 +4,7 @@ import asyncio
 from contextlib import closing
 from pathlib import Path
 import runpy
+import sqlite3
 import tomllib
 import unittest
 from unittest.mock import patch
@@ -11,16 +12,18 @@ from unittest.mock import patch
 
 from addons.tests.test_live_microphone import ROOT, Worker
 from addons.tests.test_live_selection import Harness, HOST, START
+from air_link import Link
+from air_link import Link
 from exchange import packet, publish
 from journal import Journal
 from handover import request, resume
 from panel_link import (PANEL_LEASE, PANEL_REFRESH, START_REPLY, START_REQUEST, START_WINDOW,
                         appearance_id, confirmation, current_panel, panel_path, result_path)
-from radio_plan import SLOT
+from radio_plan import SLOT, identity
 from stage import Stage
 from studio import Studio
 from voice_output import Recording
-from worker import refresh_panels
+from worker import page, refresh_panels
 
 GUEST = "guest"
 QUESTION = "동네 극장 지원에 세금을 쓰면 어떨까요?"
@@ -130,6 +133,54 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "accepted")
         return ask, key
 
+    async def test_impossible_dj_song_does_not_cut_or_replay_a_speaking_panel(self):
+        self.studio.cut("new_turn")
+        self.advance(START + SLOT - 245 - 3 - self.track.seconds - self.now)
+        self.live.request(self.now, identity("listener"), self.track.video)
+        self.studio.tick()
+        self.offer = self.call(HOST, "live_radio_desk")["microphone"]
+        self.form.update(ticket=self.offer["ticket"], track=self.track.video)
+        ask = await self.invite_panel()
+        agreement = self.answer(ask)
+        self.advance(self.studio.on["until"] - self.now - 70)
+        self.sync()
+        self.studio.tick()
+        mic = self.call(HOST, "live_radio_desk")["microphone"]
+        selected = max(mic["context"]["songs"], key=lambda s: s["seconds"])
+        self.assertGreater(selected["seconds"], 173)
+
+        async def panel_voice(actor, words, *, panel=False, live=None):
+            self.assertTrue(panel and live())
+            self.voiced.append((actor, words, panel))
+            return Recording(b"g" * (72 * 8000), 72)
+
+        with patch.object(self, "produce", panel_voice):
+            self.advance(55)
+            self.sync()
+            self.studio.tick()
+            await asyncio.sleep(0)
+            self.advance(15)
+            self.sync()
+            self.studio.tick()
+            self.sync()
+            self.studio.tick()
+        self.assertEqual(self.studio.on["ticket"], agreement)
+        self.call(HOST, "live_radio_speak", **dict(self.form, ticket=mic["ticket"], track=selected["id"],
+                  story="말씀 잘 들었습니다. 신청하신 {song} 함께 듣죠."))
+        self.studio.tick()
+        self.assertIsNone(self.studio.pending)
+        self.assertEqual(self.studio.on["ticket"], agreement)
+        for _ in range(18):
+            self.advance(4)
+            self.sync()
+            self.studio.tick()
+        self.sync()
+        self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "performed")
+        self.assertEqual(self.stage.call["context"]["allow"], ["close"])
+        self.assertNotIn("panel_reply", self.stage.call["context"])
+        self.assertEqual([actor for actor, _, _ in self.voiced], [HOST, GUEST])
+        self.assertEqual(len(self.live.archive(START)["panels"]), 1)
+
     async def test_live_question_consent_voice_host_and_history(self):
         ask, key = await self.guest_live()
         self.advance(3)
@@ -146,6 +197,11 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.live.archive(START)["panels"][0]["status"], "finished")
         self.assertIsNone(self.studio.panel.available(self.now, self.now))
         self.assertNotIn("words", self.call(None, "keeper_peer_status", id=ask))
+        self.call(GUEST, "live_radio_guests", denied=True)
+        summary = self.call("fm-calendar", "live_radio_guests")
+        self.assertEqual(summary, self.call(None, "live_radio_guests", start=START))
+        self.assertEqual(summary["appearances"][0]["state"], "performed")
+        self.assertNotIn("words", summary["appearances"][0])
         self.call(GUEST, "keeper_peer_withdraw", id=ask, denied=True)
 
     async def test_host_ready_before_short_guest_and_no_dead_air_or_spurious_ident(self):
@@ -204,6 +260,69 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["opened"], self.now)
         self.advance(61)
         self.assertEqual(list(self.worker.peers.pages(self.now)), [])
+
+    async def test_peer_and_agreement_receipts_remain_distinct_in_both_views(self):
+        ask = self.submit()
+
+        def status():
+            host = self.call(HOST, "keeper_peer_status", id=ask)
+            guest = self.call(GUEST, "keeper_peer_status", id=ask)
+            producer, = self.call("fm-chief", "live_radio_guests")["appearances"]
+            self.assertEqual(producer, self.call(None, "keeper_peer_status", id=ask))
+            self.assertNotIn(QUESTION, str(producer))
+            self.assertNotIn(WORDS, str(producer))
+            for view in (guest, producer):
+                self.assertEqual(view["notifications"], host["notifications"])
+            return host
+
+        async def deliver_one(notice, receipt):
+            submitted = asyncio.Event()
+            attempts = []
+
+            async def send(workspace, port, station, binding, delivery_id, kind):
+                attempts.append((delivery_id, status()["notifications"][-1]))
+                submitted.set()
+                return receipt
+
+            with patch("worker.deliver", send):
+                task = asyncio.create_task(page(self.worker, None, None))
+                try:
+                    await asyncio.wait_for(submitted.wait(), 1)
+                finally:
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+            sent = {"kind": notice["kind"], "issued": notice["issued"], "tried": self.now,
+                    "state": "submitted", "receipt": None}
+            self.assertEqual(attempts, [(notice["id"], sent)])
+            self.assertEqual(status()["notifications"][-1], dict(sent, state="acknowledged", receipt=receipt))
+
+        self.assertEqual(status()["notifications"], [])
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.advance(3)
+        self.studio.tick()
+        for kind, receipt in (("peer", "first"), ("peer_reminder", "followup")):
+            notice, = list(self.worker.peers.pages(self.now))
+            self.assertEqual(status()["notifications"][-1], {"kind": kind, "issued": self.now,
+                             "tried": None, "state": "issued", "receipt": None})
+            await deliver_one(notice, receipt)
+            self.advance(61)
+        prior = status()
+        self.assertIsNone(prior["opened"])
+        self.assertEqual(prior["state"], "asked")
+        self.assertEqual(prior["delivery"], "first")
+        self.assertEqual(prior["patchbay"], [])
+        question, = self.call(GUEST, "keeper_peer_inbox")["questions"]
+        self.assertEqual(question["notifications"], prior["notifications"])
+        self.call(GUEST, "keeper_peer_answer", id=ask, decision="accept", words=WORDS, consent=True)
+        agreement, = list(self.worker.peers.pages(self.now))
+        await deliver_one(agreement, "agreement")
+        after = status()
+        self.assertEqual(after["notifications"][:-1], prior["notifications"])
+        self.assertEqual(after["patchbay"], [{"kind": "agreement_accepted", "receipt": "agreement"}])
+        self.assertEqual(after["delivery"], "first")
+        self.assertIsNone(after["finished"])
 
     async def test_explicit_attach_and_rollback_on_invalid_question(self):
         for guest, question in ((HOST, QUESTION), (GUEST, "다른 질문?")):
@@ -404,6 +523,17 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertTrue(repeated("상수 님, 새벽에 작업할 때 손을 멈추게 하는 소리가 뭔가요?", earlier))
         self.assertFalse(repeated("상수 님, 야간 작업 수당은 누가 부담해야 할까요?", earlier))
 
+    def test_question_identity_preserves_roles_subjects_and_negation(self):
+        from peer import repeated
+        earlier = [{"question": "상수 님, 새벽에 작업할 때 어떤 소리가 손을 멈추게 하나요?"}]
+        self.assertTrue(repeated("상수님, 새벽에 작업할 때 손을 멈추게 하는 소리가 무엇인가요?", earlier))
+        self.assertFalse(repeated("상수님, 새벽에 작업할 때 손을 멈추게 하는 향기가 무엇인가요?", earlier))
+        self.assertFalse(repeated("상수 님, 새벽에 작업할 때 어떤 소리가 손을 안 멈추게 하나요?", earlier))
+        costs = [{"question": "동네 극장 지원 비용은 관객들이 부담하는 게 맞을까요?"}]
+        self.assertFalse(repeated("동네 극장 지원 비용은 시민들이 부담하는 게 맞을까요?", costs))
+        order = [{"question": "공연 전에는 관객, 공연 후에는 배우가 말해야 할까요?"}]
+        self.assertFalse(repeated("공연 후에는 관객, 공연 전에는 배우가 말해야 할까요?", order))
+
     async def test_no_panel_at_uninvited_hour_or_after_expiry(self):
         ask = await self.invite_panel()
         self.advance(901)
@@ -452,6 +582,73 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.studio.link.public(self.now)["host"], HOST)
         self.assertFalse(self.live.archive(START)["panels"])
 
+    async def ready_for_requested_song(self):
+        self.live.request(self.now, identity("listener"), self.track_id)
+        ask = self.submit()
+        self.studio.tick()
+        await asyncio.sleep(0)
+        self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["kind"], "voice")
+        self.advance(3)
+        return ask
+
+    def assert_unplaced_on_restart(self, ask):
+        with closing(Journal(self.root, "live")) as journal:
+            replacement = Studio(self.stage, journal, self.library, self)
+            replacement.begin(self.now)
+            self.assertEqual(replacement.link.public(self.now)["kind"], "waiting")
+            self.assertEqual(journal.requests(self.now), {self.track_id: 1})
+            self.assertEqual(journal.recent(self.now), [])
+            self.assertEqual(journal.archive(START)["fulfilled_requests"], [])
+            self.assertEqual(self.sync(), [])
+            self.assertEqual(self.call(HOST, "keeper_peer_status", id=ask)["state"], "proposed")
+
+    async def test_failed_first_song_does_not_notify_guest_or_consume_request(self):
+        ask = await self.ready_for_requested_song()
+        with patch("air_link.publish", side_effect=OSError("clock unavailable")), self.assertRaises(OSError):
+            self.studio.tick()
+        self.assertEqual(self.studio.link.public(self.now)["kind"], "waiting")
+        self.studio.cut("studio_closed")
+        self.assert_unplaced_on_restart(ask)
+
+    async def test_uncommitted_song_is_hidden_from_both_connections(self):
+        await self.ready_for_requested_song()
+        reader = self.enterContext(closing(Journal(self.root, "live")))
+        listener = Link(reader, self.stage.plan, self.share, self.library)
+
+        def observe(path, data, **kwargs):
+            publish(path, data, **kwargs)
+            self.assertEqual(packet(listener.path)["item"]["kind"], "song")
+            self.assertIsNone(listener.read(self.now))
+            self.assertIsNone(self.studio.link.read(self.now))
+            self.assertEqual(reader.requests(self.now), {self.track_id: 1})
+            self.assertEqual(self.sync(), [])
+
+        with patch("air_link.publish", observe):
+            self.studio.tick()
+        self.assertEqual(listener.public(self.now)["kind"], "song")
+        self.assertEqual(reader.requests(self.now), {})
+        self.assertEqual(len(reader.archive(START)["fulfilled_requests"]), 1)
+        self.assertEqual(len(self.sync()), 1)
+
+    async def test_song_marker_left_by_a_failed_commit_cannot_authorize_playback(self):
+        ask = await self.ready_for_requested_song()
+
+        def reject_commit(action, operation, *unused):
+            if action == sqlite3.SQLITE_TRANSACTION and operation == "COMMIT":
+                return sqlite3.SQLITE_DENY
+            return sqlite3.SQLITE_OK
+
+        self.live.db.set_authorizer(reject_commit)
+        try:
+            with self.assertRaises(sqlite3.DatabaseError):
+                self.studio.tick()
+        finally:
+            self.live.db.set_authorizer(None)
+        self.assertEqual(packet(self.studio.link.path)["item"]["kind"], "song")
+        self.assertIsNone(self.studio.link.read(self.now))
+        self.assert_unplaced_on_restart(ask)
+
     async def test_missing_placement_retries_without_blocking_music(self):
         self.submit()
         self.studio.tick()
@@ -485,6 +682,105 @@ class PeerTests(Harness, unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(resume(replacement.link, self.now))
         self.assertEqual(len(self.live.playlist()["tracks"]), 1)
         replacement.cut("stop")
+
+    async def transfer_before_first_tick(self):
+        await self.invite_panel()
+        deadline = self.studio.link.public(self.now)["valid_until"]
+        request(self.studio.link, self.now)
+        self.studio.cut("studio_closed")
+        self.advance(1)
+        replacement = Studio(self.stage, self.live, self.library, self)
+        self.addCleanup(replacement.cut, "exit")
+        replacement.begin(self.now)
+        self.assertEqual(replacement.link.public(self.now)["valid_until"], deadline)
+        return replacement, deadline
+
+    def assert_transfer_expired(self, replacement):
+        self.assertEqual(replacement.link.public(self.now)["kind"], "waiting")
+        self.assertIsNone(replacement.on)
+        self.assertIsNotNone(replacement.pending)
+        self.assertEqual(self.live.archive(START)["ticket_decisions"][-1]["action"], "transfer_expired")
+        self.assertIsNone(self.live.db.execute("SELECT 1 FROM active_music").fetchone())
+
+    async def test_transfer_cannot_revive_after_startup_delay(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        self.advance(deadline - self.now)
+        self.assertIsNone(replacement.link.read(self.now))
+        replacement.tick()
+        self.assert_transfer_expired(replacement)
+
+    async def test_first_regular_publication_must_finish_within_the_transfer(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        send = replacement.link.send
+
+        def delayed(at, item, **kwargs):
+            if item:
+                self.advance(deadline - self.now)
+            try:
+                send(at, item, **kwargs)
+            finally:
+                # No listener may see a fresh song before the studio cleans up.
+                self.assertIsNone(replacement.link.read(self.now))
+
+        with patch.object(replacement.link, "send", delayed):
+            replacement.tick()
+        self.assert_transfer_expired(replacement)
+
+    async def test_late_replace_cannot_expose_an_expired_song_even_briefly(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        reader = self.enterContext(closing(Journal(self.root, "live")))
+        listener = Link(reader, self.office.plan, self.share, self.library)
+        self.advance(deadline - self.now - .125)
+        replace, observed = Path.replace, []
+
+        def delayed(path, target):
+            if target == replacement.link.path and not observed:
+                self.advance(.25)
+                observed.append(listener.read(self.now))
+                result = replace(path, target)
+                observed.append(listener.read(self.now))
+                return result
+            return replace(path, target)
+
+        with patch.object(Path, "replace", delayed):
+            replacement.tick()
+        self.assertEqual(observed, [None, None])
+        self.assert_transfer_expired(replacement)
+
+    async def test_independent_reader_keeps_original_limit_until_confirmation(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+        reader = self.enterContext(closing(Journal(self.root, "live")))
+        listener = Link(reader, self.office.plan, self.share, self.library)
+        send = replacement.link.send
+        before = listener.read(self.now)
+
+        def observe(at, item, **kwargs):
+            send(at, item, **kwargs)
+            self.assertEqual(listener.read(self.now), before)
+            self.assertIsNone(listener.read(deadline))
+
+        with patch.object(replacement.link, "send", observe):
+            replacement.tick()
+        after = listener.read(self.now)
+        self.assertEqual(after["id"], before["id"])
+        self.assertGreater(after["valid_until"], deadline)
+        self.assertEqual(listener.read(deadline)["id"], before["id"])
+
+    async def test_failed_first_renewal_cannot_retry_as_an_ordinary_song(self):
+        replacement, deadline = await self.transfer_before_first_tick()
+
+        def fail_song(path, data, **kwargs):
+            if data and data["item"]:
+                raise OSError("clock unavailable")
+            publish(path, data, **kwargs)
+
+        with patch("air_link.publish", fail_song), self.assertRaises(OSError):
+            replacement.tick()
+        self.advance(deadline - self.now)
+        replacement.tick()
+        self.assertIsNone(replacement.link.read(self.now))
+        self.assertIsNone(replacement.on)
+        self.assertIsNotNone(replacement.pending)
 
     async def test_renewal_after_transfer_request_does_not_extend_its_grant(self):
         await self.invite_panel()

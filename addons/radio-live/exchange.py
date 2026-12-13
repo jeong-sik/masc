@@ -1,5 +1,6 @@
 """Versioned, private directory shared by a booking desk and an independent station."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -14,6 +15,16 @@ BOOKINGS = "bookings.json"
 APPROVAL = "bookings-approval.json"
 
 
+def workspace_root(base):
+    # MASC may store .masc on another volume. Resolve only that boundary;
+    # webhook children are opened relative to this root with O_NOFOLLOW.
+    root = (base / ".masc").resolve(strict=True)
+    info = root.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise ValueError("The MASC workspace must be an owner-controlled directory")
+    return root
+
+
 def directory(root):
     root = Path(root)
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -23,7 +34,17 @@ def directory(root):
     return root
 
 
-def publish(path, data):
+@contextmanager
+def publishing_committed_change():
+    """A rejected exchange file does not undo the committed desk record."""
+    try:
+        yield
+    except ValueError as exc:
+        # The adapter reserves ValueError for requests refused before a write.
+        raise OSError("Recorded at the desk, publication unconfirmed") from exc
+
+
+def publish(path, data, *, before_replace=None):
     raw = canonical({"version": VERSION, "value": data})
     if len(raw) > MAX_PACKET:
         raise ValueError("Exchange packet too large")
@@ -34,6 +55,8 @@ def publish(path, data):
             stream.write(raw)
             stream.flush()
             os.fsync(stream.fileno())
+        if before_replace is not None:
+            before_replace()
         temp.replace(path)
         sync_folder(path.parent)
 
@@ -131,15 +154,24 @@ def current_call(folder, plan, now, bookings):
     if token(call["ticket"]) != identity("live-mic-v1", {k: v for k, v in call.items() if k != "ticket"}):
         return None
     host = assignment(bookings, call["start"])
-    if (not host or host != assignment(roster(folder, plan), call["start"])
+    published = roster(folder, plan)
+    if (not host or host != assignment(published, call["start"])
             or host["host"] != call["host"] or host["invitation"] != call["invitation"]
             or call["mode"] not in ("rehearsal", "live") or call["format"] != plan.revision
             or type(call["issued"]) is not int or type(call["deadline"]) is not int
             or call["issued"] < host["accepted"]
             or not call["start"] <= call["issued"] <= now < call["deadline"] <= call["start"] + SLOT):
         return None
-    if not isinstance(call["context"], dict):
+    context = call["context"]
+    if not isinstance(context, dict):
         raise ValueError("Invalid microphone context")
+    if "next_invitation" in context or "next_show" in context:
+        start = call["start"] + SLOT
+        following = assignment(bookings, start)
+        if (not following or following != assignment(published, start)
+                or following["invitation"] != context.get("next_invitation")
+                or following["accepted"] > call["issued"]):
+            return None
     return call
 
 

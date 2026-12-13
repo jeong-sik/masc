@@ -46,6 +46,87 @@ class StationSearchTests(Harness, unittest.TestCase):
         self.assertNotIn(recent, [r["id"] for r in songs])
 
 
+    def test_artist_and_title_aliases_share_one_recording_identity(self):
+        rows = json.loads((LIVE / "library.json").read_bytes())
+        path = self.root / "songs.json"
+        duplicate = dict(rows[1], artist="IU", title="Through the Night")
+        for songs in ([rows[0], duplicate], [duplicate, rows[0]]):
+            path.write_text(json.dumps(songs))
+            with self.assertRaises(ValueError):
+                Library(path)
+        other = dict(rows[1], artist="IU", title="Good Day")
+        path.write_text(json.dumps([rows[0], other, rows[2]]))
+        library = Library(path)
+        self.assertEqual(library.exact_match("아이유", "좋은 날").video, other["video"])
+        args = dict(previous=[rows[0]["video"]], blocked=set(), remaining=SLOT)
+        self.assertEqual([s["id"] for s in library.choices(**args, requests={})], [rows[2]["video"]])
+        self.assertEqual(library.choices(**args, requests={other["video"]: 1})[0]["id"], other["video"])
+
+    def test_genre_aliases_are_search_terms_only(self):
+        rows = json.loads((LIVE / "library.json").read_bytes())
+        path = self.root / "songs.json"
+        songs = [dict(row, artist=artist, title=title) for row, (artist, title) in zip(rows, (
+            ("Artist", "Jazz"), ("Artist", "재즈"), ("Jazz", "Track"), ("재즈", "Track"),
+            ("Artist", "금요일에 만나요"), ("Artist", "Friday")))]
+        path.write_text(json.dumps(songs))
+        library = Library(path)
+        for song in songs:
+            self.assertEqual(library.exact_match(song["artist"], song["title"]).video, song["video"])
+        self.assertIn(songs[0]["video"], [row["video"] for row in library.find("재즈")])
+
+
+@unittest.skipIf(TestClient is None, "Run in the station's aiohttp environment")
+class DiscoveryTests(Harness, unittest.IsolatedAsyncioTestCase):
+    async def test_youtube_credits_cannot_authorize_a_different_video(self):
+        fetch = AsyncMock(return_value={"provider_name": "YouTube", "type": "video",
+                                        "author_name": "IU", "title": "Through the Night"})
+        catalogue = Catalogue(self.library, fetch=fetch)
+        video = "UnknownSong"
+        row, = await catalogue.discover("https://youtu.be/" + video + "?t=17")
+        self.assertNotIn("video", row)
+        self.assertEqual(row["provider"], "YouTube")
+        self.assertEqual(row["store"], "https://www.youtube.com/watch?v=" + video)
+        request = urlsplit(fetch.await_args.args[0])
+        self.assertEqual(request.hostname, "www.youtube.com")
+        self.assertEqual(parse_qs(request.query)["url"], [row["store"]])
+        ref = row["ref"]
+        self.journal.propose(self.now, identity("request"), START, ref, catalogue.proposal(ref))
+        self.assertTrue(self.journal.resolve(self.now, self.library))
+        self.assertFalse(self.journal.requests(self.now))
+        pending, = self.journal.archive(START)["catalogue_requests"]
+        self.assertEqual((pending["provider"], pending["link"]), ("YouTube", row["store"]))
+        song = json.loads((LIVE / "library.json").read_bytes())[0]
+        path = self.root / "verified.json"
+        path.write_text(json.dumps([dict(song, video=video)]))
+        self.assertFalse(self.journal.resolve(self.now, Library(path)))
+        self.assertEqual(self.journal.requests(self.now), {video: 1})
+
+    async def test_eleven_character_words_use_apple_and_registered_ids_stay_local(self):
+        fetch = AsyncMock(return_value={"results": [apple(1, "Through the Night", "IU")]})
+        catalogue = Catalogue(self.library, fetch=fetch)
+        for word in ("Radioactive", "TaylorSwift"):
+            row, = await catalogue.discover(word)
+            url = urlsplit(fetch.await_args.args[0])
+            self.assertEqual((url.hostname, parse_qs(url.query)["term"]), ("itunes.apple.com", [word]))
+            self.assertEqual(row["provider"], "Apple Music")
+            self.assertEqual(row["channel"], self.track.channel)
+            self.assertEqual(row["video"], self.track.video)
+        for word in (self.track.video, self.track.public()["url"]):
+            row, = await catalogue.discover(word)
+            self.assertEqual((row["provider"], row["store"]), ("YouTube", self.track.public()["url"]))
+        self.assertEqual(fetch.await_count, 2)
+
+    async def test_unsupported_addresses_never_become_search_terms(self):
+        fetch = AsyncMock()
+        catalogue = Catalogue(self.library, fetch=fetch)
+        for word in ("https://other.invalid/song", "other.invalid/song", "//youtube.com/watch?v=UnknownSong",
+                     "youtu.be/UnknownSong", "http://youtu.be/UnknownSong", "https://youtu.be/short",
+                     "https://www.youtube.com/watch?v=UnknownSong&v="):
+            with self.subTest(word=word), self.assertRaises(ValueError):
+                await catalogue.discover(word)
+        fetch.assert_not_awaited()
+
+
 @unittest.skipIf(TestClient is None, "Run in the station's aiohttp environment")
 class CatalogueTests(Harness, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):

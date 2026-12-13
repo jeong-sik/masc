@@ -3,6 +3,7 @@
 import asyncio
 from collections import OrderedDict, deque
 import json
+import re
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -10,7 +11,11 @@ import aiohttp
 
 from microphone import spoken
 from radio_plan import identity, plain
-from selection import normalize, video_id
+from selection import normalize, song_key, video_id
+
+
+# Unsupported links must never become third-party search terms.
+ADDRESS = re.compile(r"(?:\b[a-z][a-z0-9+.-]*:\S|//|(?:[\w-]+\.)+[\w-]{2,}(?:[/?#:\s]|$))", re.I)
 
 
 class Busy(Exception):
@@ -45,11 +50,12 @@ def result(source, item, artist, title, url, library):
     artist, title = spoken(artist, 86), spoken(title, 96)
     if not normalize(artist) or not normalize(title) or any(c in artist + title for c in "{}"):
         raise ValueError("Missing song information")
-    match = library.exact_match(artist, title)
+    # A video request names a specific recording. Its oEmbed credits are not proof of identity.
+    match = library.songs.get(item) if source == "YouTube" else library.exact_match(artist, title)
     if match:
-        return {**match.public(), "store": url}
+        return {**match.public(), "provider": source, "store": url}
     return {"ref": identity("song-request", source, item, artist, title), "artist": artist, "title": title,
-            "channel": source, "store": url}
+            "channel": source, "provider": source, "store": url}
 
 
 def apple_songs(data, library):
@@ -65,7 +71,7 @@ def apple_songs(data, library):
                 continue
             row = result("Apple Music", key, song["artistName"], song["trackName"],
                          "https://music.apple.com/us/song/" + str(key), library)
-            label = (normalize(row["artist"]), normalize(row["title"]))
+            label = song_key(row["artist"], row["title"])
             if label not in seen:
                 yield row
                 seen.add(label)
@@ -99,11 +105,16 @@ class Catalogue:
         text = plain(query, 160)
         video = video_id(text)
         if video in self.library.songs:
-            return [self.library.songs[video].public()]
+            song = self.library.songs[video].public()
+            return [{**song, "provider": "YouTube", "store": song["url"]}]
+        if video == text:
+            video = None  # An unknown eleven-character string is an ordinary search.
         if video:
             link = "https://www.youtube.com/watch?v=" + video
             url = "https://www.youtube.com/oembed?" + urlencode({"url": link, "format": "json"})
         else:
+            if ADDRESS.search(text):
+                raise ValueError("Use a YouTube video link or a song search")
             text = spoken(text, 100)
             if not normalize(text):
                 return []

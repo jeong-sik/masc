@@ -6,7 +6,7 @@ import os
 import secrets
 import time
 
-from exchange import assignment, current_call, directory, packet, publish, response_path, roster
+from exchange import assignment, current_call, directory, packet, publish, response_path, roster, sync_folder
 from microphone import as_heard
 from radio_plan import SLOT, exact, identity, slot
 
@@ -63,7 +63,7 @@ class Stage:
         except OSError:
             # The rename may have succeeded before a directory sync failed.
             with contextlib.suppress(OSError):
-                publish(self.mic, None)
+                self.close()
             raise
         self.end, self.latest, self.call = end, now, data
         return data
@@ -117,4 +117,12 @@ class Stage:
 
     def close(self):
         self.call = None
-        publish(self.mic, None)
+        for _ in range(2):
+            try:
+                publish(self.mic, None)
+                return
+            except OSError:
+                pass
+        # A full disk may prevent even an empty replacement packet.
+        self.mic.unlink(missing_ok=True)
+        sync_folder(self.folder)

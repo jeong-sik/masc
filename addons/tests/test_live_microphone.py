@@ -1,13 +1,16 @@
 """Use the real Lane frames, roles, offline state, timed prompts and confirmations."""
 
+import asyncio
 from contextlib import closing
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
 import sys
 import tempfile
 import tomllib
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -18,7 +21,7 @@ from booking import Office, connect
 from exchange import packet, publish, response_path
 from microphone import as_heard
 from radio_plan import identity, SLOT
-from worker import Worker
+from worker import Worker, serve
 
 START = 1797087600
 ACTOR = "radio-dj"
@@ -54,6 +57,42 @@ class LiveTests(unittest.TestCase):
         self.assertFalse(result["isError"])
         self.now = START + 12
         publish(self.folder / "microphone.json", self.request)
+
+    def test_accepted_invitation_with_unpublished_roster_is_not_a_refusal(self):
+        self.folder.chmod(0o755)
+        try:
+            result = self.invoke(ACTOR, "rsvp", ticket=self.ticket, decision="accept", reason="yes")
+        finally:
+            self.folder.chmod(0o700)
+        self.assertEqual(self.office.receipt(self.ticket)["status"], "accept")
+        self.assertEqual(result["_meta"]["io.github.jeong-sik/masc.lane.failure"],
+                         {"class": "runtime_failure", "effect": "effect_outcome_unknown"})
+        self.office.export()
+        self.assertEqual(self.office.bookings()[0]["invitation"], self.ticket)
+
+    def test_pending_withdrawal_is_not_a_pre_effect_failure(self):
+        self.open()
+        self.folder.chmod(0o755)
+        try:
+            result = self.invoke(None, "revoke", ticket=self.ticket)
+        finally:
+            self.folder.chmod(0o700)
+        self.assertEqual(self.office.receipt(self.ticket)["status"], "revoking")
+        self.assertEqual(result["structuredContent"]["status"], "outcome_unknown")
+        self.office.export()
+        self.assertEqual(self.office.receipt(self.ticket)["status"], "revoked")
+        self.assertFalse(self.office.bookings())
+
+    def test_recorded_words_with_a_failed_publication_can_be_retried(self):
+        self.open()
+        ticket = self.request["ticket"]
+        with patch("microphone.publish", side_effect=ValueError("invalid exchange directory")):
+            result = self.invoke(ACTOR, "speak", ticket=ticket, **self.story)
+        self.assertIsNotNone(self.worker.mic.answered(ticket))
+        self.assertEqual(result["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"],
+                         "effect_outcome_unknown")
+        self.assertEqual(self.invoke(ACTOR, "speak", ticket=ticket, **self.story)["structuredContent"]["state"],
+                         "submitted")
 
     def test_only_rsvp_appears_on_an_invite(self):
         pages = list(self.worker.mic.pages(self.now))
@@ -265,6 +304,81 @@ class LiveTests(unittest.TestCase):
         self.assertEqual(retry, receipt)
         self.assertEqual(self.invoke("fm-calendar", "booking", request="late-retry")["structuredContent"], receipt)
         self.assertTrue(self.invoke(ACTOR, "booking", request="late-retry")["isError"])
+
+    def test_inviting_a_panelist_does_not_overwrite_the_operator_setup(self):
+        config = self.base / ".masc/config"
+        config.mkdir(parents=True)
+        args = [sys.executable, "-B", str(ROOT / "scripts/install-live-radio.py"), "--base-path", str(self.base),
+                "--masc-port", "8935", "--exchange", str(self.folder)]
+        subprocess.run(args + ["--write"], check=True, capture_output=True)
+        files = [config / kind / "radio-live.toml" for kind in ("lane-addons", "patches")]
+        before = [p.read_bytes() for p in files]
+        hook_root = self.base / ".masc/secrets/lane-webhooks/radio-live"
+        primary = (hook_root / "live-desk-radio-dj/signing").stat()
+        panel = self.base / "panel.toml"
+        panel.write_text('outlet="https://radio.example.org"\n[peers.guest]\ncredit="패널"\nindexes=[0]\n')
+        revision = args + ["--peers", str(panel)]
+        self.assertNotEqual(subprocess.run(revision + ["--write"], capture_output=True).returncode, 0)
+        for _ in range(2):
+            result = subprocess.run(revision + ["--provision-only"], check=True, capture_output=True)
+            self.assertFalse(result.stdout)
+        self.assertEqual([p.read_bytes() for p in files], before)
+        self.assertEqual((hook_root / "live-desk-radio-dj/signing").stat().st_ino, primary.st_ino)
+        self.assertTrue((hook_root / "peer-guest/signing").is_file())
+        self.assertTrue((hook_root / "agreements-radio-dj/signing").is_file())
+
+    def test_storage_volume_redirect_is_shared_by_installer_and_desk_only_at_root(self):
+        storage = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        storage.chmod(0o755)
+        config = storage / "config"
+        config.mkdir()
+        (self.base / ".masc").symlink_to(storage, target_is_directory=True)
+
+        def install(*flags, check=True):
+            args = [sys.executable, "-B", str(ROOT / "scripts/install-live-radio.py"), "--base-path", str(self.base),
+                    "--masc-port", "8935", "--exchange", str(self.folder), *flags]
+            return subprocess.run(args, env={"PATH": os.defpath, "HOME": str(self.base)}, umask=0o022,
+                                  capture_output=True, text=True, check=check)
+
+        preview = install()
+        install("--write")
+        files = [config / kind / "radio-live.toml" for kind in ("lane-addons", "patches")]
+        before = [path.read_text() for path in files]
+        manifest = Path(tomllib.loads(before[0])["manifest_path"])
+        self.assertTrue(manifest.is_relative_to(storage / "packages"))
+        self.assertIn(str(manifest), preview.stdout)
+        hooks = storage / "secrets/lane-webhooks/radio-live"
+        primary = hooks / "live-desk-radio-dj/signing"
+        original = primary.stat()
+        panel = self.base / "panel.toml"
+        panel.write_text('outlet="radio.example.org"\n[peers.guest]\ncredit="패널"\nindexes=[0]\n')
+        install("--peers", str(panel), "--provision-only")
+        self.assertTrue((hooks / "peer-guest/signing").is_file())
+        self.assertEqual(primary.stat().st_ino, original.st_ino)
+        self.assertEqual([path.read_text() for path in files], before)
+
+        async def desk():
+            state = self.base / "fresh"
+            state.mkdir()
+            args = SimpleNamespace(base_path=self.base, masc_port=8935, state_dir=state,
+                                   exchange=self.base / "fresh-exchange", max_reply_bytes=524288)
+            with (patch.object(asyncio.get_running_loop(), "add_signal_handler"),
+                  patch("worker.page") as page, patch("worker.requests")):
+                await serve(args)
+                self.assertEqual(page.call_args.args[1], storage)
+
+        asyncio.run(desk())
+        # A matching owner does not authorize a second redirect under .masc.
+        external = self.base / "other"
+        external.mkdir()
+        (storage / "secrets").rename(storage / "saved")
+        (storage / "secrets").symlink_to(external, target_is_directory=True)
+        for flag in ("--write", "--provision-only"):
+            self.assertNotEqual(install(flag, check=False).returncode, 0)
+        self.assertFalse(list(external.iterdir()))
+        self.assertEqual([path.read_text() for path in files], before)
+        storage.chmod(0o775)
+        self.assertNotEqual(install(check=False).returncode, 0)
 
     def test_install_without_importing_the_parent_repo(self):
         (self.base / ".masc/config").mkdir(parents=True)

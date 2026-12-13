@@ -202,7 +202,8 @@ class StageDirector:
 
     def has_audio(self, channel_id: str, now: float) -> bool:
         cue = self.active_cue(channel_id, now=now)
-        return bool(cue and any(cue.get(k) for k in ("audio_asset", "video_url", "apple_music", "spotify_uri")))
+        return bool(cue and (cue.get("audio_asset") or cue.get("apple_music") or cue.get("spotify_uri")
+                             or (cue.get("video_url") and cue.get("show_video"))))
 
     def count_active(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else float(now)

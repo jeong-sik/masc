@@ -1869,6 +1869,28 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(song["duration"], 2)
         self.assertEqual(self.store.previous_show_handover("main", self.now)["last_track"], song["title"])
 
+    async def test_paused_intro_cannot_authorize_song_and_old_continuous_queue_retires(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
+        self.config.reload_strict()
+        await self.air.speak(actor="host-a", text="Listen to this", track_id=self.track["id"], consent=True)
+        self.now += 0.1
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now += 8
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertFalse(self.store.playlist("main", now=self.now))
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.speak(actor="host-a", text="A line for tonight only", consent=True)
+        seg, = self.store.queued_segments()
+        path = self.store.audio_dir / seg["audio_file"]
+        os.utime(path, (self.now, self.now))
+        await self.air.control(actor=None, command=ControlCommand.PAUSE)
+        self.now += 8 * 86400
+        await self.air.tick(self.now)
+        self.assertFalse(path.exists())
+        self.assertFalse(self.store.queued_segments())
+        await self.air.control(actor=None, command=ControlCommand.RESUME)
+        self.assertEqual(self.store.get_segment(seg["id"])["status"], "cancelled")
+
     async def test_paused_station_still_retires_old_speech_without_playing_or_waking(self):
         self._add_breaks()
         await self.air.speak(actor="host-a", text="A closing thought", consent=True)
@@ -1913,6 +1935,8 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.current_segment("main")["speaker"], "station")
         result = await self._call_keeper("host-a", "radio_cue", {**args, "video_url": self.track["id"]})
         self.assertTrue(result["isError"])
+        self.assertFalse(self.air.stage_active_fn("main", self.now))
+        self.worker.hub.stage.cue("operator", {**args, "video_url": self.track["id"], "show_video": False})
         self.assertFalse(self.air.stage_active_fn("main", self.now))
 
     async def test_panel_duty_change_closes_question_and_wakes_original_host(self):

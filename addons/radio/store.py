@@ -553,13 +553,14 @@ class RadioStore:
         with self.transaction():
             self.set_meta("mode", mode.value)
             if mode != PlaybackMode.LIVE:
-                # A station break must never resume halfway through an intro or ad.
+                # A presenter introduction, guest reply or ad cannot resume halfway through.
                 ts = time.time() if now is None else now
                 self.reconcile_orphaned_playing(ts)
                 self.db.execute(
                     """UPDATE segments SET status=?, ends_at=?
-                       WHERE kind=? AND speaker='station' AND status=?""",
-                    (SegmentStatus.SKIPPED.value, ts, SegmentKind.SPOT.value, SegmentStatus.PLAYING.value),
+                       WHERE kind IN (?, ?) AND status=?""",
+                    (SegmentStatus.SKIPPED.value, ts, SegmentKind.SPOT.value, SegmentKind.VOICE.value,
+                     SegmentStatus.PLAYING.value),
                 )
 
     # ---- Dynamic Pop-up Channels ----
@@ -2699,7 +2700,16 @@ class RadioStore:
                     (attempts, now + backoff, signal_id),
                 )
 
-    def retire_expired_audio(self, max_age_seconds: int = 7 * 24 * 3600, now: float | None = None,
+    AUDIO_RETENTION_SECONDS = 7 * 24 * 3600
+
+    def expire_old_queue(self, now: float):
+        # Continuous channels have no schedule transition to invalidate an abandoned queue.
+        self.db.execute(
+            """UPDATE segments SET status=? WHERE status=? AND created_at < ?""",
+            (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value, now - self.AUDIO_RETENTION_SECONDS),
+        )
+
+    def retire_expired_audio(self, max_age_seconds: int = AUDIO_RETENTION_SECONDS, now: float | None = None,
                              *, protected: set[str] | None = None, library: set[str] | None = None) -> int:
         ts = time.time() if now is None else now
         active_rows = self.db.execute(

@@ -34,6 +34,76 @@ let with_temp_db f =
     (fun () -> f path)
 ;;
 
+(* Build a realistic Apple NSArchiver/typedstream BLOB for [attributedBody],
+   matching the macOS Ventura/Sonoma/Sequoia/Tahoe wire layout. *)
+let encode_typedstream_length ?(force_u32 = false) len =
+  if (not force_u32) && len < 0x80 then String.make 1 (Char.chr len)
+  else if (not force_u32) && len <= 0x7fff then
+    let b = Bytes.create 3 in
+    Bytes.set b 0 '\x81';
+    Bytes.set b 1 (Char.chr (len land 0xff));
+    Bytes.set b 2 (Char.chr ((len lsr 8) land 0xff));
+    Bytes.to_string b
+  else
+    let b = Bytes.create 5 in
+    Bytes.set b 0 '\x82';
+    Bytes.set b 1 (Char.chr (len land 0xff));
+    Bytes.set b 2 (Char.chr ((len lsr 8) land 0xff));
+    Bytes.set b 3 (Char.chr ((len lsr 16) land 0xff));
+    Bytes.set b 4 (Char.chr ((len lsr 24) land 0xff));
+    Bytes.to_string b
+;;
+
+let encode_attributed_body ?(force_u32 = false) ?trailing_attr_key text =
+  let header =
+    "\x04\x0bstreamtyped\x81\xe8\x03\x84\x01@\x84\x84\x84\x12\
+     NSAttributedString\x00\x84\x84\x08NSObject\x00\x85\x92\x84\x84\x84\x08\
+     NSString\x01\x94\x84\x01+"
+  in
+  let body = encode_typedstream_length ~force_u32 (String.length text) ^ text ^ "\x86" in
+  let trailer =
+    match trailing_attr_key with
+    | None -> "\x84\x02iI\x01\x05\x92\x86"
+    | Some key ->
+      "\x84\x02iI\x01\x05\x92\x84\x84\x84\x0cNSDictionary\x00\x94\x84\x01+\
+       " ^ encode_typedstream_length (String.length key) ^ key ^ "\x86\x86"
+  in
+  header ^ body ^ trailer
+;;
+
+let insert_attributed_row db ~rowid ~blob ~date ~chat_id ~handle_id
+    ?(associated_message_type = 0) () =
+  let stmt =
+    Sqlite3.prepare db
+      "INSERT INTO message (ROWID, text, attributedBody, date, is_from_me, \
+       service, handle_id, associated_message_type) VALUES (?, NULL, ?, ?, 0, \
+       'iMessage', ?, ?)"
+  in
+  let check_rc label rc =
+    if not (Sqlite3.Rc.is_success rc) then
+      failf "%s failed: %s (%s)" label (Sqlite3.Rc.to_string rc)
+        (Sqlite3.errmsg db)
+  in
+  check_rc "bind rowid" (Sqlite3.bind stmt 1 (Sqlite3.Data.INT (Int64.of_int rowid)));
+  check_rc "bind blob" (Sqlite3.bind stmt 2 (Sqlite3.Data.BLOB blob));
+  check_rc "bind date" (Sqlite3.bind stmt 3 (Sqlite3.Data.INT date));
+  check_rc "bind handle" (Sqlite3.bind stmt 4 (Sqlite3.Data.INT (Int64.of_int handle_id)));
+  check_rc "bind assoc"
+    (Sqlite3.bind stmt 5 (Sqlite3.Data.INT (Int64.of_int associated_message_type)));
+  let step_rc = Sqlite3.step stmt in
+  let fin_rc = Sqlite3.finalize stmt in
+  if step_rc <> Sqlite3.Rc.DONE then
+    failf "insert attributed row step failed: %s" (Sqlite3.Rc.to_string step_rc);
+  check_rc "finalize insert" fin_rc;
+  let join_rc =
+    Sqlite3.exec db
+      (Printf.sprintf
+         "INSERT INTO chat_message_join (chat_id, message_id) VALUES (%d, %d)"
+         chat_id rowid)
+  in
+  check_rc "join attributed row" join_rc
+;;
+
 (* The columns the two queries actually read, with Apple's names. A fixture
    rather than a captured chat.db: the real one is 240MB of personal
    correspondence and cannot go in a repository. *)
@@ -50,8 +120,9 @@ let create_fixture path =
     "CREATE TABLE chat (ROWID INTEGER PRIMARY KEY, guid TEXT, chat_identifier \
      TEXT, display_name TEXT, service_name TEXT, account_login TEXT)";
   exec
-    "CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, date INTEGER, \
-     is_from_me INTEGER, service TEXT, handle_id INTEGER)";
+    "CREATE TABLE message (ROWID INTEGER PRIMARY KEY, text TEXT, \
+     attributedBody BLOB, date INTEGER, is_from_me INTEGER, service TEXT, \
+     handle_id INTEGER, associated_message_type INTEGER)";
   exec "CREATE TABLE chat_message_join (chat_id INTEGER, message_id INTEGER)";
   exec
     "INSERT INTO handle (ROWID, id, service) VALUES \
@@ -65,19 +136,37 @@ let create_fixture path =
      'E:me@example.com'), \
      (3, 'iMessage;-;me@example.com', 'me@example.com', '', 'iMessage', \
      'E:me@example.com')";
-  (* 1 inbound; 2 outbound; 3 empty; 4 NULL text; 5 SMS; 6 inbound, group. *)
+  (* 1 inbound; 2 outbound; 3 empty; 4 NULL text & NULL attributedBody; 5 SMS;
+     6 inbound, group; 7 Tapback add (Liked 2001); 8 Tapback remove (3000);
+     9 Tapback emoji (2006); 10 Sticker (1000). *)
   exec
-    "INSERT INTO message (ROWID, text, date, is_from_me, service, handle_id) \
-     VALUES \
-     (1, 'hello', 1000000000, 0, 'iMessage', 1), \
-     (2, 'my own reply', 2000000000, 1, 'iMessage', 1), \
-     (3, '', 3000000000, 0, 'iMessage', 1), \
-     (4, NULL, 4000000000, 0, 'iMessage', 1), \
-     (5, 'texted not imessaged', 5000000000, 0, 'SMS', 2), \
-     (6, 'second one', 6000000000, 0, 'iMessage', 2)";
+    "INSERT INTO message (ROWID, text, attributedBody, date, is_from_me, \
+     service, handle_id, associated_message_type) VALUES \
+     (1, 'hello', NULL, 1000000000, 0, 'iMessage', 1, 0), \
+     (2, 'my own reply', NULL, 2000000000, 1, 'iMessage', 1, 0), \
+     (3, '', NULL, 3000000000, 0, 'iMessage', 1, 0), \
+     (4, NULL, NULL, 4000000000, 0, 'iMessage', 1, 0), \
+     (5, 'texted not imessaged', NULL, 5000000000, 0, 'SMS', 2, 0), \
+     (6, 'second one', NULL, 6000000000, 0, 'iMessage', 2, NULL), \
+     (7, 'Liked \"hello\"', NULL, 7000000000, 0, 'iMessage', 1, 2001), \
+     (8, 'Removed a heart from \"hello\"', NULL, 8000000000, 0, 'iMessage', 1, 3000), \
+     (9, 'Reacted 🎉 to \"hello\"', NULL, 9000000000, 0, 'iMessage', 1, 2006), \
+     (10, 'sticker', NULL, 10000000000, 0, 'iMessage', 1, 1000)";
   exec
     "INSERT INTO chat_message_join (chat_id, message_id) VALUES \
-     (1, 1), (1, 2), (1, 3), (1, 4), (2, 5), (2, 6)";
+     (1, 1), (1, 2), (1, 3), (1, 4), (2, 5), (2, 6), (1, 7), (1, 8), (1, 9), (1, 10)";
+  (* 11 attachment-only attributedBody (U+FFFC with trailing attr key);
+     12 attributedBody-only Korean UTF-8 message (macOS Ventura+ format);
+     13 Tapback stored in attributedBody (must also be excluded). *)
+  insert_attributed_row db ~rowid:11
+    ~blob:(encode_attributed_body ~trailing_attr_key:"__kIMMessagePartAttributeName" "\xef\xbf\xbc")
+    ~date:11_000_000_000L ~chat_id:1 ~handle_id:1 ();
+  insert_attributed_row db ~rowid:12
+    ~blob:(encode_attributed_body "\xef\xbf\xbc 안녕하세요 Keeper 🚀")
+    ~date:12_000_000_000L ~chat_id:1 ~handle_id:1 ();
+  insert_attributed_row db ~rowid:13
+    ~blob:(encode_attributed_body "Loved \"hello\"")
+    ~date:13_000_000_000L ~chat_id:1 ~handle_id:1 ~associated_message_type:2000 ();
   if not (Sqlite3.db_close db) then failf "fixture db did not close"
 ;;
 
@@ -148,17 +237,76 @@ let test_access_verdict_matches_the_os () =
         failf "expected Access_denied, got %s" (Db.error_to_string other))
 ;;
 
+let test_attributed_body_decoder () =
+  (* 1-byte length (< 0x80) including multibyte UTF-8. *)
+  let short_utf8 = "안녕 MASC 🤖" in
+  check (option string) "decodes short UTF-8 attributedBody" (Some short_utf8)
+    (Db.extract_attributed_body_text (encode_attributed_body short_utf8));
+  (* 2-byte little-endian length (0x81 tag, >= 128 bytes). *)
+  let medium = String.make 260 'a' ^ " 끝" in
+  check (option string) "decodes 0x81 u16 length attributedBody" (Some medium)
+    (Db.extract_attributed_body_text (encode_attributed_body medium));
+  (* 4-byte little-endian length (0x82 tag). *)
+  let u32_body = "explicit 32-bit length body" in
+  check (option string) "decodes 0x82 u32 length attributedBody" (Some u32_body)
+    (Db.extract_attributed_body_text
+       (encode_attributed_body ~force_u32:true u32_body));
+  (* Inline attachment placeholder U+FFFC is stripped while preserving text. *)
+  check (option string) "strips U+FFFC around text" (Some "check this photo")
+    (Db.extract_attributed_body_text
+       (encode_attributed_body "\xef\xbf\xbc check this photo"));
+  (* Attachment-only U+FFFC must NOT fall through to trailing NSDictionary keys. *)
+  check (option string) "attachment-only returns None without leaking attr keys"
+    None
+    (Db.extract_attributed_body_text
+       (encode_attributed_body
+          ~trailing_attr_key:"__kIMFileTransferGUIDAttributeName" "\xef\xbf\xbc"));
+  (* Malformed / truncated / wrong magic / invalid UTF-8 blobs return None. *)
+  check (option string) "wrong magic rejected" None
+    (Db.extract_attributed_body_text "not-streamtyped NSString\x84\x01+\x02hi\x86");
+  check (option string) "missing 0x86 terminator rejected" None
+    (Db.extract_attributed_body_text
+       "\x04\x0bstreamtyped\x00NSString\x01\x94\x84\x01+\x05hello\x00");
+  check (option string) "truncated length rejected" None
+    (Db.extract_attributed_body_text
+       "\x04\x0bstreamtyped\x00NSString\x01\x94\x84\x01+\x81\x10");
+  check (option string) "invalid UTF-8 rejected" None
+    (Db.extract_attributed_body_text (encode_attributed_body "\xff\xfe\xfd"));
+  List.iter
+    (fun len ->
+       let text = String.make len 'x' in
+       check bool "preserves the body across compact length boundaries" true
+         (Db.extract_attributed_body_text (encode_attributed_body text) = Some text))
+    [ 127; 128; 32767; 32768 ];
+  let with_key = encode_attributed_body ~trailing_attr_key:"__kIMMessagePartAttributeName" in
+  let damaged offset byte =
+    let body = Bytes.of_string (with_key "hi") in
+    let stop = Bytes.index body '\x86' in
+    Bytes.set body (stop - offset) byte;
+    Bytes.to_string body
+  in
+  List.iter
+    (fun (label, body) -> check (option string) label None (Db.extract_attributed_body_text body))
+    [ "invalid UTF-8 before an attribute", with_key "\xff\xfe"
+    ; "missing terminator before an attribute", damaged 0 '\000'
+    ; "unknown length tag before an attribute", damaged 3 '\x83'
+    ; "missing prefix before an attribute", damaged 4 '\000'
+    ]
+;;
+
 let test_poll_selects_only_inbound_imessages () =
   with_temp_db @@ fun path ->
   create_fixture path;
   match Db.read_new ~db_path:path ~after_rowid:0 with
   | Error e -> failf "read_new failed: %s" (Db.error_to_string e)
   | Ok rows ->
-    check (list int) "own replies, empty bodies, NULL text and SMS are excluded"
-      [ 1; 6 ]
+    check (list int)
+      "own replies, empty bodies, NULL text, SMS, Tapbacks, stickers and \
+       attachment-only blobs are excluded; attributedBody rows are decoded"
+      [ 1; 6; 12 ]
       (List.map (fun (r : Db.inbound_row) -> r.rowid) rows);
     (match rows with
-     | [ first; second ] ->
+     | [ first; second; third ] ->
        check string "sender comes from the handle" "friend@example.com"
          first.sender;
        check string "chat identifier is the binding key" "friend@example.com"
@@ -168,8 +316,10 @@ let test_poll_selects_only_inbound_imessages () =
        check string "one-to-one chats have no display name" "" first.display_name;
        check string "group chats do" "Lunch crew" second.display_name;
        check (float 0.000001) "date is converted, not passed through"
-         (978307200. +. 1.) first.sent_at_unix
-     | _ -> fail "expected exactly two rows")
+         (978307200. +. 1.) first.sent_at_unix;
+       check string "attributedBody row decodes UTF-8 and strips U+FFFC"
+         "안녕하세요 Keeper 🚀" third.text
+     | _ -> fail "expected exactly three rows")
 ;;
 
 let test_cursor_excludes_what_was_delivered () =
@@ -178,13 +328,84 @@ let test_cursor_excludes_what_was_delivered () =
   match Db.read_new ~db_path:path ~after_rowid:1 with
   | Error e -> failf "read_new failed: %s" (Db.error_to_string e)
   | Ok rows ->
-    check (list int) "rows at or below the cursor are gone" [ 6 ]
+    check (list int) "rows at or below the cursor are gone" [ 6; 12 ]
       (List.map (fun (r : Db.inbound_row) -> r.rowid) rows);
-    (match Db.read_new ~db_path:path ~after_rowid:6 with
+    (match Db.read_new ~db_path:path ~after_rowid:12 with
      | Ok [] -> ()
      | Ok rows ->
        failf "expected nothing past the last row, got %d" (List.length rows)
      | Error e -> failf "read_new failed: %s" (Db.error_to_string e))
+;;
+
+let test_poll_scans_past_over_100_attachment_only_rows () =
+  with_temp_db @@ fun path ->
+  create_fixture path;
+  let db = Sqlite3.db_open path in
+  let photo_only_blob =
+    encode_attributed_body ~trailing_attr_key:"__kIMFileTransferGUIDAttributeName"
+      "\xef\xbf\xbc"
+  in
+  for rowid = 100 to 204 do
+    insert_attributed_row db ~rowid ~blob:photo_only_blob
+      ~date:(Int64.mul (Int64.of_int rowid) 1_000_000_000L)
+      ~chat_id:1 ~handle_id:1 ()
+  done;
+  insert_attributed_row db ~rowid:205
+    ~blob:(encode_attributed_body "after 105 photos")
+    ~date:205_000_000_000L ~chat_id:1 ~handle_id:1 ();
+  if not (Sqlite3.db_close db) then failf "fixture db did not close";
+  match Db.read_new ~db_path:path ~after_rowid:12 with
+  | Error e -> failf "read_new failed: %s" (Db.error_to_string e)
+  | Ok rows ->
+    check (list int) "scans past full 100-row page of attachment-only blobs"
+      [ 205 ]
+      (List.map (fun (r : Db.inbound_row) -> r.rowid) rows);
+    (match rows with
+     | [ row ] -> check string "decoded text after gap" "after 105 photos" row.text
+     | _ -> fail "expected one row after photo gap")
+;;
+
+let test_poll_cursor_preserves_retry_and_skips_the_completed_tail () =
+  with_temp_db @@ fun path ->
+  create_fixture path;
+  let db = Sqlite3.db_open path in
+  let add rowid text =
+    insert_attributed_row db ~rowid ~blob:(encode_attributed_body text)
+      ~date:1_000_000_000L ~chat_id:1 ~handle_id:1 ()
+  in
+  add 14 "first";
+  add 15 "retry";
+  for id = 16 to 220 do add id "\xef\xbf\xbc" done;
+  if not (Sqlite3.db_close db) then fail "fixture db did not close";
+  let read after_rowid =
+    match Db.read_new_batch ~db_path:path ~after_rowid with
+    | Ok batch -> batch
+    | Error e -> fail (Db.error_to_string e)
+  in
+  let writes = ref [] in
+  let persist id = writes := id :: !writes; Ok () in
+  let process cursor handle persist =
+    Db.process_batch ~cursor ~handle ~persist (read cursor)
+  in
+  let handle (row : Db.inbound_row) =
+    if row.rowid = 15 then Error "later" else Ok ()
+  in
+  let result = pair int (option string) in
+  check result "retry blocks the scan position" (14, Some "later") (process 12 handle persist);
+  check (list int) "only committed the first row" [ 14 ] !writes;
+  let retry (row : Db.inbound_row) =
+    check int "the second row is redelivered" 15 row.rowid;
+    Ok ()
+  in
+  check result "failed persistence leaves the row owed" (14, Some "cursor write failed: disk")
+    (process 14 retry (fun _ -> Error "disk"));
+  check result "success commits the row then its skipped suffix" (114, None)
+    (process 14 retry persist);
+  check result "an attachment-only scan advances once" (220, None)
+    (process 114 (fun _ -> fail "unexpected delivery") persist);
+  check result "an idle poll leaves the cursor alone" (220, None)
+    (process 220 (fun _ -> fail "unexpected delivery") persist);
+  check (list int) "successful writes in scan order" [ 14; 15; 114; 220 ] (List.rev !writes)
 ;;
 
 let test_self_chat_resolution () =
@@ -429,10 +650,16 @@ let () =
             test_missing_database_is_not_a_denial
         ; test_case "the access verdict matches the OS" `Quick
             test_access_verdict_matches_the_os
+        ; test_case "attributedBody typedstream decoder" `Quick
+            test_attributed_body_decoder
         ; test_case "the poll selects only inbound iMessages" `Quick
             test_poll_selects_only_inbound_imessages
         ; test_case "the cursor excludes what was delivered" `Quick
             test_cursor_excludes_what_was_delivered
+        ; test_case "poll scans past over 100 attachment-only rows" `Quick
+            test_poll_scans_past_over_100_attachment_only_rows
+        ; test_case "poll commits a skipped tail only after delivery" `Quick
+            test_poll_cursor_preserves_retry_and_skips_the_completed_tail
         ; test_case "self-chat resolution" `Quick test_self_chat_resolution
         ] )
     ; ( "applescript"

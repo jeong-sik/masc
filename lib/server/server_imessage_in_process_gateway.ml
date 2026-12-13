@@ -212,26 +212,6 @@ let handle_row ~dispatch_for_delivery ~(row : Db.inbound_row) =
             ~dispatch:(dispatch_for_delivery delivery) message))
 ;;
 
-(* Rows arrive in ROWID order and are delivered in it, so the first row that
-   cannot be accepted stops the batch: skipping past it would reorder the
-   conversation and advancing over it would lose the message. *)
-let rec process_rows ~dispatch_for_delivery ~cursor = function
-  | [] -> cursor, None
-  | (row : Db.inbound_row) :: rest ->
-    (match handle_row ~dispatch_for_delivery ~row with
-     | Retry reason -> cursor, Some reason
-     | Consume ->
-       (match write_cursor row.rowid with
-        | Error detail ->
-          (* The turn was accepted but the cursor did not move. Stopping here
-             means the next poll redelivers it, which the gate's idempotency
-             key collapses. Continuing would risk losing every later row on a
-             restart. *)
-          cursor, Some ("cursor write failed: " ^ detail)
-        | Ok () ->
-          process_rows ~dispatch_for_delivery ~cursor:row.rowid rest))
-;;
-
 let refresh_self_chat_guid ~db_path =
   match Env_config_imessage.self_chat_guid_opt () with
   | Some guid -> State.record_self_chat_guid guid
@@ -285,14 +265,19 @@ let start ~sw ~env ~state =
               refresh_self_chat_guid ~db_path;
               match
                 Eio_guard.run_in_systhread ~label:"imessage-chat-db-poll" (fun () ->
-                  Db.read_new ~db_path ~after_rowid:cursor)
+                  Db.read_new_batch ~db_path ~after_rowid:cursor)
               with
               | Error read_error ->
                 State.record_poll_error (Db.error_to_string read_error);
                 loop cursor
-              | Ok rows ->
+              | Ok batch ->
                 let cursor, stopped =
-                  process_rows ~dispatch_for_delivery ~cursor rows
+                  Db.process_batch ~cursor ~persist:write_cursor
+                    ~handle:(fun row ->
+                      match handle_row ~dispatch_for_delivery ~row with
+                      | Consume -> Ok ()
+                      | Retry reason -> Error reason)
+                    batch
                 in
                 (match stopped with
                  | None -> State.record_poll_ok ~cursor_rowid:cursor

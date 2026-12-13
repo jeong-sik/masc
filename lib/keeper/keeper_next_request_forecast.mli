@@ -208,6 +208,9 @@ type range_reads =
         (** {!Keeper_turn_driver_try_provider.read_keeper_continuity}; its
             note is not logged. *)
   ; turn_start : Keeper_carried_front.turn_start
+  ; continues : Keeper_turn_log_store.continuation
+        (** {!Keeper_turn_driver_try_provider.turn_starts.continues}: whether
+            the last unit on this trace ended with a rolled-over turn. *)
   ; this_turn_start : int option
         (** Where the next turn begins: after every atom of the history
             before the wake line. *)

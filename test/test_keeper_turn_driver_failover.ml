@@ -10460,8 +10460,8 @@ let test_message_op_rolls_over_and_continues_on_non_rejecting_provider () =
   with_non_rejecting_400k_provider (fun ~sw ~net ~root ~requests ~steps ->
     let module Checkpoints = Masc.Keeper_turn_checkpoint in
     let session_id = "keeper-msg-limit-rollover" in
-    let workspace = Workspace.default_config root in
-    let keepers_dir = Workspace.keepers_runtime_dir workspace in
+    let workspace = Masc.Workspace.default_config root in
+    let keepers_dir = Masc.Workspace.keepers_runtime_dir workspace in
     Fs_compat.mkdir_p keepers_dir;
     let trace_id =
       match Keeper_id.Trace_id.of_string session_id with

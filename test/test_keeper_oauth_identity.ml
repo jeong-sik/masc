@@ -22,7 +22,7 @@ let atlassian_toml =
   {|
 id = "atlassian"
 label = "Atlassian"
-mcp_url = "https://mcp.atlassian.com/v1/mcp/authv2"
+mcp_url = "https://mcp.atlassian.com/v2/mcp"
 access_token_env = "ATLASSIAN_ACCESS_TOKEN"
 expires_at_env = "ATLASSIAN_ACCESS_TOKEN_EXPIRES_AT"
 refresh_token_file = "/home/keeper/.atlassian/refresh_token"
@@ -121,7 +121,7 @@ let test_reads_the_shipped_declaration () =
   check str "access token env" "ATLASSIAN_ACCESS_TOKEN"
     provider.Keeper_oauth_provider.access_token_env;
   check str "only the server is named"
-    "https://mcp.atlassian.com/v1/mcp/authv2"
+    "https://mcp.atlassian.com/v2/mcp"
     provider.Keeper_oauth_provider.mcp_url;
   (* Atlassian wants this on the authorize call and the specs do not define
      it. A branch that knew that would be the thing this design avoids. *)
@@ -151,9 +151,10 @@ let test_rejects_a_missing_field () =
 
 (* ── discovery ──────────────────────────────────────────────────────── *)
 
-(* The two answers as the live servers gave them on 2026-08-26. Recorded, not
-   fetched: what these pin is our reading of the shapes, and a test that
-   needs the network cannot say when a shape changed. *)
+(* The two answers as the live servers gave them (protected-resource from
+   /v2/mcp on 2026-12-13; authorization-server identical since 2026-08-26).
+   Recorded, not fetched: what these pin is our reading of the shapes, and a
+   test that needs the network cannot say when a shape changed. *)
 (* Same shape [test_keeper_toml.ml] uses: DUNE_SOURCEROOT when dune sets it,
    otherwise walk up until the tree looks like this repo. Reading the file
    rather than pasting it here keeps one copy of what the servers actually
@@ -183,7 +184,7 @@ let fixture name =
         In_channel.with_open_bin path In_channel.input_all
       else Alcotest.failf "recorded answer %s is missing" path
 
-let atlassian_mcp_url = "https://mcp.atlassian.com/v1/mcp/authv2"
+let atlassian_mcp_url = "https://mcp.atlassian.com/v2/mcp"
 
 let recorded_get ~expect_first ~expect_second =
   let asked = ref [] in
@@ -203,7 +204,7 @@ let recorded_get ~expect_first ~expect_second =
 let no_header ~url:_ = None
 
 let protected_resource_url =
-  "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v1/mcp/authv2"
+  "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp"
 
 let authorization_server_url =
   "https://auth.atlassian.com/.well-known/oauth-authorization-server/VCeDsk8ZHncYF1g234fKtc4lNipbBhu3"
@@ -267,7 +268,7 @@ let test_authorize_url_proves_the_verifier () =
     (param query "state");
   (* RFC 8707: a token minted for this MCP server cannot be presented to
      another one. *)
-  check str "the resource is named" "https://mcp.atlassian.com/v1/mcp/authv2"
+  check str "the resource is named" "https://mcp.atlassian.com/v2/mcp"
     (param query "resource");
   check str "the server's own parameter rides along" "api.atlassian.com"
     (param query "audience");
@@ -298,7 +299,7 @@ let test_a_server_that_names_no_scopes_is_asked_for_none () =
     (List.mem_assoc "scope" query);
   (* Everything else still rides along, so this is an omission rather than a
      shorter URL. *)
-  check str "the resource is still named" "https://mcp.atlassian.com/v1/mcp/authv2"
+  check str "the resource is still named" "https://mcp.atlassian.com/v2/mcp"
     (param query "resource")
 
 let test_recorded_scopes_replace_the_published_ones () =
@@ -406,7 +407,7 @@ let complete_with _provider pending ~state ~answer =
 let ok_answer =
   Ok
     ( 200,
-      {|{"access_token":"at-1","refresh_token":"rt-1","expires_in":3600,"scope":"read:jira-work"}|}
+      {|{"access_token":"at-1","refresh_token":"rt-1","expires_in":3600,"scope":"read:jira:agent-interface"}|}
     )
 
 let test_completion_sends_the_verifier_and_dates_the_expiry () =
@@ -1167,7 +1168,7 @@ let test_discovery_reads_both_hops () =
         (found.Keeper_oauth_discovery.registration_url <> None);
       Alcotest.(check Alcotest.bool)
         "Jira scopes are published" true
-        (List.mem "write:jira-work" found.Keeper_oauth_discovery.scopes_supported)
+        (List.mem "write:jira:agent-interface" found.Keeper_oauth_discovery.scopes_supported)
 
 (* ── where the metadata is ───────────────────────────────────────────── *)
 

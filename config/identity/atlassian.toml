@@ -1,4 +1,4 @@
-# Atlassian's remote MCP server (Jira, Confluence, Compass, Bitbucket).
+# Atlassian's remote MCP server (Jira, Confluence, JSM, Bitbucket, Loom, etc.).
 #
 # Only the server is named. Its endpoints, the scopes it publishes and
 # whether a client has to be registered by hand all come from the two
@@ -8,7 +8,7 @@
 
 id = "atlassian"
 label = "Atlassian"
-mcp_url = "https://mcp.atlassian.com/v1/mcp/authv2"
+mcp_url = "https://mcp.atlassian.com/v2/mcp"
 
 # Seen 2026-11-03: an organization's Atlassian admin keeps the list of
 # redirect domains the MCP server accepts for OAuth 2.1 clients. The list

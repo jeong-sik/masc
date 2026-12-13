@@ -147,7 +147,7 @@ let test_a_refused_token_carries_where_to_get_one () =
      worth acting on. *)
   let post, _, _ = recording () in
   let challenge =
-    {|Bearer resource_metadata="https://mcp.atlassian.com/.well-known/oauth-protected-resource/v1/mcp/authv2", error="invalid_token"|}
+    {|Bearer resource_metadata="https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp", error="invalid_token"|}
   in
   let refusing ~url:_ ~headers:_ ~body:_ =
     Ok
@@ -159,14 +159,14 @@ let test_a_refused_token_carries_where_to_get_one () =
   in
   ignore post;
   match
-    Mcp_client.connect ~post:(bounded refusing) ~url:"https://mcp.atlassian.com/v1/mcp/authv2"
+    Mcp_client.connect ~post:(bounded refusing) ~url:"https://mcp.atlassian.com/v2/mcp"
       ~access_token:"stale" ()
   with
   | Ok _ -> Alcotest.fail "accepted a refused token"
   | Error (Mcp_client.Unauthorized { resource_metadata }) ->
       check (Alcotest.option str) "the pointer is kept"
         (Some
-           "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v1/mcp/authv2")
+           "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp")
         resource_metadata
   | Error err ->
       Alcotest.failf "read a 401 as something else: %s"
@@ -187,7 +187,7 @@ let test_a_pointer_inside_another_parameter_is_not_one () =
          {|{"error":"invalid_token"}|})
   in
   match
-    Mcp_client.connect ~post:(bounded refusing) ~url:"https://mcp.atlassian.com/v1/mcp/authv2"
+    Mcp_client.connect ~post:(bounded refusing) ~url:"https://mcp.atlassian.com/v2/mcp"
       ~access_token:"stale" ()
   with
   | Ok _ -> Alcotest.fail "accepted a refused token"

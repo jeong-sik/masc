@@ -396,7 +396,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
      Client_store.save_app ~identity_dir ~provider
        { Client_store.App.client_id = "shared-install-app"
        ; client_secret = Some "shared-install-secret"
-       ; scopes = [ "read:jira-work" ]
+       ; scopes = [ "read:jira:agent-interface" ]
        }
    with
    | Ok () -> ()

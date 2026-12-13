@@ -12,7 +12,7 @@ let declaration =
   {|
 id = "atlassian"
 label = "Atlassian"
-mcp_url = "https://mcp.atlassian.com/v1/mcp/authv2"
+mcp_url = "https://mcp.atlassian.com/v2/mcp"
 access_token_env = "ATLASSIAN_ACCESS_TOKEN"
 expires_at_env = "ATLASSIAN_ACCESS_TOKEN_EXPIRES_AT"
 refresh_token_file = "/home/keeper/.atlassian/refresh_token"

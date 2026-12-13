@@ -26,6 +26,44 @@ let write_catalog path =
   Out_channel.with_open_text path (fun out -> output_string out "{\"tools\":[]}");
   Ok ()
 
+let test_old_listing_cannot_replace_a_newer_refresh () =
+  List.iter (fun finish_first ->
+    let table = Pending.create ~base_path:"catalog-order-fixture" () in
+    let attachment = Pending.capture_attachment table ~keeper ~provider_id in
+    let written = ref [] in
+    let save ticket version =
+      match Pending.publish_catalog ticket ~write:(fun () -> written := version :: !written; Ok ()) with
+      | Pending.Published () -> ()
+      | Pending.Publication_superseded -> Alcotest.fail "newer refresh lost its publication"
+      | Pending.Publication_failed detail -> Alcotest.fail detail
+    in
+    (* Pause the first tools/list while the second refresh starts. Resume
+       the first listing on either side of the newer refresh's write. *)
+    let older = Pending.observe_catalog attachment in
+    let newer = match Pending.begin_catalog attachment with
+      | Some ticket -> ticket
+      | None -> Alcotest.fail "newer refresh could not start" in
+    if finish_first then save newer "v2";
+    Option.iter (fun ticket -> save ticket "v1") (Pending.begin_catalog_if_unchanged older);
+    if not finish_first then save newer "v2";
+    Alcotest.(check (list string)) "only the newer list was written" ["v2"] !written)
+    [false; true]
+
+let test_catalog_observation_is_passive_and_scoped () =
+  let table, active = table_and_publication () in
+  let attachment = Pending.capture_attachment table ~keeper ~provider_id in
+  let observed = Pending.observe_catalog attachment in
+  (match Pending.publish_catalog active ~write:(fun () -> Ok ()) with
+   | Pending.Published () -> ()
+   | Pending.Publication_superseded -> Alcotest.fail "an ordinary read displaced the active refresh"
+   | Pending.Publication_failed detail -> Alcotest.fail detail);
+  let other = Pending.capture_attachment table ~keeper ~provider_id:"other" in
+  ignore (Pending.begin_catalog other);
+  Alcotest.(check bool) "an unrelated refresh leaves the observation current" true
+    (Option.is_some (Pending.begin_catalog_if_unchanged observed));
+  Alcotest.(check bool) "a consumed observation is stale" true
+    (Option.is_none (Pending.begin_catalog_if_unchanged observed))
+
 let test_domain_publication_precedes_eio_disconnect () =
   with_catalog_file @@ fun path ->
   Eio_main.run @@ fun env ->
@@ -157,7 +195,12 @@ let test_cancelled_publication_releases_non_eio_caller () =
 
 let () =
   Alcotest.run "keeper-oauth-pending-cross-context"
-    [ "publication and disconnect",
+    [ "catalog ordering",
+      [ Alcotest.test_case "older listings cannot replace a later refresh" `Quick
+          test_old_listing_cannot_replace_a_newer_refresh;
+        Alcotest.test_case "observations are passive and scoped" `Quick
+          test_catalog_observation_is_passive_and_scoped ];
+      "publication and disconnect",
       [ Alcotest.test_case "raw Domain publication excludes Eio disconnect" `Quick
           test_domain_publication_precedes_eio_disconnect;
         Alcotest.test_case "suspended Eio publication excludes system thread" `Quick

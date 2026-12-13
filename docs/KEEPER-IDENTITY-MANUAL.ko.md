@@ -252,7 +252,7 @@ Playwright·ego-lite·ADB·VS Code·Xcode 등은 탭, 캡처, 기기, 테스트 
 
 | 실행 이름 | 예시 응답 | 화면에서 보이는 내용 |
 | --- | --- | --- |
-| `atlassian_searchConfluenceUsingCql` | `{"results":[{"content":{"id":"42","title":"Release notes"}}]}` | 문서 제목이 있는 카드 |
+| `atlassian_searchConfluence` | `{"results":[{"content":{"id":"42","title":"Release notes"}}]}` | 문서 제목이 있는 카드 |
 | `slack_search_messages` | `{"messages":{"matches":[],"pagination":{"page":1,"page_count":2}}}` | 현재 페이지가 비었고 다음 페이지가 있다는 안내 |
 | `datadog_search_logs` | `{"logs":[{"content":{"service":"api","message":"Slow request"}}],"nextLogId":"more"}` | 로그 본문과 다음 페이지 안내 |
 | `datadog_search_logs` | `{"data":[{"attributes":{"service":"api","message":"Ready","status":"info"}}]}` | 서비스 이름과 로그 본문, 등급 |

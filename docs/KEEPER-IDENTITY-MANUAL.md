@@ -270,7 +270,7 @@ shapes and produce different views.
 
 | Tool name | Example response | What you see |
 | --- | --- | --- |
-| `atlassian_searchConfluenceUsingCql` | `{"results":[{"content":{"id":"42","title":"Release notes"}}]}` | Document card with its title |
+| `atlassian_searchConfluence` | `{"results":[{"content":{"id":"42","title":"Release notes"}}]}` | Document card with its title |
 | `slack_search_messages` | `{"messages":{"matches":[],"pagination":{"page":1,"page_count":2}}}` | Empty page with a notice that another page exists |
 | `datadog_search_logs` | `{"logs":[{"content":{"service":"api","message":"Slow request"}}],"nextLogId":"more"}` | Log message and next page notice |
 | `datadog_search_logs` | `{"data":[{"attributes":{"service":"api","message":"Ready","status":"info"}}]}` | Service name, log message and level |

@@ -32,7 +32,7 @@ let declaration =
   {|
 id = "atlassian"
 label = "Atlassian"
-mcp_url = "https://mcp.atlassian.com/v1/mcp/authv2"
+mcp_url = "https://mcp.atlassian.com/v2/mcp"
 access_token_env = "ATLASSIAN_ACCESS_TOKEN"
 expires_at_env = "ATLASSIAN_ACCESS_TOKEN_EXPIRES_AT"
 refresh_token_file = "/home/keeper/.atlassian/refresh_token"
@@ -703,7 +703,7 @@ let test_approved_replay_checks_catalog_and_sends_once ~modern () =
     member "method" (Yojson.Safe.from_string body) = Some (`String "tools/call")) in
   (match tool_post with
    | Some (url, headers, _) ->
-     check str "approved provider endpoint" "https://mcp.atlassian.com/v1/mcp/authv2" url;
+     check str "approved provider endpoint" "https://mcp.atlassian.com/v2/mcp" url;
      check (Alcotest.option str) "Keeper's credential is used" (Some "Bearer the-keepers-token")
        (List.assoc_opt "Authorization" headers);
      if modern then
@@ -754,7 +754,7 @@ let test_approved_replay_rejects_changed_catalog () =
 let test_approved_replay_rejects_changed_provider_before_grant () =
   let base_path = temp_base () in
   let changed_declaration = Str.global_replace
-    (Str.regexp_string "https://mcp.atlassian.com/v1/mcp/authv2")
+    (Str.regexp_string "https://mcp.atlassian.com/v2/mcp")
     "https://different.example/mcp" declaration in
   let changed_provider = match Provider.load ~file_name:"atlassian" ~contents:changed_declaration with
     | Ok provider -> provider | Error error -> Alcotest.fail (Provider.error_to_string error) in
@@ -878,7 +878,7 @@ let test_replay_requires_same_provider_authority () =
     (fun (label, provider) ->
        check Alcotest.bool label true
          (Result.is_error (Gate.validate_replay_provider ~provider call)))
-    [ "changed endpoint", changed "https://mcp.atlassian.com/v1/mcp/authv2" "https://different.example/mcp"
+    [ "changed endpoint", changed "https://mcp.atlassian.com/v2/mcp" "https://different.example/mcp"
     ; "changed token location", changed "ATLASSIAN_ACCESS_TOKEN\"" "OTHER_ACCESS_TOKEN\""
     ; "changed client group", changed "label = \"Atlassian\"" "client_group = \"another\"\nlabel = \"Atlassian\""
     ; "changed credential source", changed "label = \"Atlassian\""

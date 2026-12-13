@@ -708,6 +708,13 @@
     if (hearBtn) hearBtn.hidden = true;
   }
 
+  function retireExpiredTrack(onAir) {
+    // A user gesture can wake the tab before the interval's timer fires.
+    const pendingCut = intervalTimer !== null;
+    retireAudio(awaitingHandoff(onAir, true));
+    if (pendingCut) onTrackEndedCb?.();
+  }
+
   function stopAll(keepBuffer = false) {
     pausedInterval = null;
     // Stop can be followed by Tune In before the return poll finishes.
@@ -1801,8 +1808,24 @@
       if (directStartup) window.clearTimeout(directStartup);
       directStartup = null;
     }
+    function finishInterval() {
+      if (mySeq !== seq || !tuned || !directAudioActive) return;
+      stopDirectAudio();
+      activeDeckKey = null;
+      if (gestureSeq === mySeq) {
+        gestureSeq = null;
+        if (hearBtn) hearBtn.hidden = true;
+      }
+      onTrackEndedCb?.();
+    }
+    function missedNotice() {
+      // A gesture cannot make the notice fit. Try another source or refresh
+      // the schedule so an extension can start this recording anew.
+      if (!retryPlayer(mySeq)) finishInterval();
+    }
     function failed(error) {
-      if (mySeq !== seq || !tuned) return;
+      if (mySeq !== seq || !tuned || !directAudioActive) return;
+      if (repeat && clock.position() >= clock.end) return finishInterval();
       clearStartup();
       directAudioPlaying = false;
       // Autoplay permission says nothing about the recording. Keep it for the next gesture.
@@ -1817,12 +1840,10 @@
       refreshInterval = updated => {
         clock = updated;
         if (intervalTimer) window.clearTimeout(intervalTimer);
+        intervalTimer = null;
         if (!Number.isFinite(clock.end)) return;
         const timer = window.setTimeout(() => {
-          if (timer !== intervalTimer || !tuned || mySeq !== seq) return;
-          stopDirectAudio();
-          activeDeckKey = null;
-          if (onTrackEndedCb) onTrackEndedCb();
+          if (timer === intervalTimer) finishInterval();
         }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
         intervalTimer = timer;
       };
@@ -1839,14 +1860,13 @@
         if (mySeq !== seq || !tuned || !directAudioActive) return;
         if (ctx.state !== "running") requestGesture();
       }
+      if (repeat && clock.position() >= clock.end) return finishInterval();
       // An announced interlude belongs to this listener. Always start with
       // the disclosure, even if a failed provider used up part of the song.
       if (directAnnounced) {
         const start = directAnnounced.at >= directAudio.duration ? musicAfter : directAnnounced.at;
-        if (clock.end - clock.position() <= Math.max(0, musicAfter - start) || directAudio.duration <= musicAfter) {
-          failed();
-          return;
-        }
+        if (clock.end - clock.position() <= Math.max(0, musicAfter - start)) return missedNotice();
+        if (directAudio.duration <= musicAfter) return failed();
         try { directAudio.currentTime = start; } catch (error) { failed(error); return; }
       } else if (!seekLive(directAudio, clock, repeat)) {
         if (clock.position() < clock.end) failed();
@@ -1856,15 +1876,12 @@
         await directAudio.play();
         if (mySeq !== seq || !tuned || !directAudioActive) return;
         clearStartup();
+        const remaining = clock.end - clock.position();
+        if (repeat && remaining <= 0) return finishInterval();
         if (directAudio.paused || directAudio.ended) return;
         // play() may have been held for the entire time the tab was hidden.
         if (directAnnounced) {
-          const remaining = clock.end - clock.position();
-          if (remaining <= Math.max(0, musicAfter - directAudio.currentTime)) {
-            stopDirectAudio();
-            if (remaining > 0) failed();
-            return;
-          }
+          if (remaining <= Math.max(0, musicAfter - directAudio.currentTime)) return missedNotice();
         } else if (!catchUpMedia(directAudio, clock, repeat)) {
           stopDirectAudio();
           return;
@@ -1876,19 +1893,23 @@
     };
     directAudio.onended = () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
+      const remaining = clock.end - clock.position();
+      if (repeat && remaining <= 0) return finishInterval();
       directAudioPlaying = false;
       clearStartup();
       // A long slot may need another pass, but the spoken notice belongs
       // only at the start. A truncated file must not trigger a tight loop.
       if (directAnnounced && directAudio.currentTime >= directAudio.duration - 0.1
-          && directAudio.duration > musicAfter + 1 && clock.position() < clock.end) {
+          && directAudio.duration > musicAfter + 1) {
         directAnnounced.at = musicAfter;
         startPlay();
         return;
       }
       // Catalog duration is rounded to whole seconds. Ordinary EOF refreshes
       // the live timeline, a short or truncated rendition tries another route.
-      if (clock.position() + 1 < clock.end && retryPlayer(mySeq)) return;
+      if (remaining > 1 && retryPlayer(mySeq)) return;
+      // An early EOF does not move the scheduled cut or notify it twice.
+      if (repeat && Number.isFinite(clock.end)) return;
       if (typeof onTrackEndedCb === "function") {
         try { onTrackEndedCb(); } catch (_) {}
       }
@@ -2307,7 +2328,7 @@
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {
-          retireAudio(awaitingHandoff(lastSyncOnAir, true));
+          retireExpiredTrack(lastSyncOnAir);
           return;
         }
         if (activeStageVideo && vaultVideo && vaultVideo.paused) {
@@ -2432,7 +2453,9 @@
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
-      const tr = seg && seg.kind === "track" ? route?.track || seg.track : null;
+      // Keep legacy tracks without a selector match, but never revive an
+      // already failed original just because its substitute no longer fits.
+      const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;
       listening?.render(seg);
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
       const fallbackYt = route ? null : fallbackVideo(tr);
@@ -2568,7 +2591,7 @@
           && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
       if (expiredTrack(seg, lastSyncExtraDrift)) {
         // A forced resync may use a stale response while the next poll is pending.
-        retireAudio(awaitingHandoff(onAir, true));
+        retireExpiredTrack(onAir);
         return;
       }
 

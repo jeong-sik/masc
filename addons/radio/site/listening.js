@@ -315,8 +315,10 @@
     if (selected) {
       const backups = choices.filter(c => c.key !== selected.key);
       selected.hasNext = backups.length > 0;
+      // Switching to another recording discards the interval's resume point.
+      // A later fallback must have time to start the notice from zero.
       selected.required = backups.reduce((seconds, c) =>
-        Math.min(seconds, c.substitute ? Math.max(0, (c.track.music_after || 0) - c.resume) : 0), Infinity);
+        Math.min(seconds, c.substitute ? (c.track.music_after ?? 0) : 0), Infinity);
     }
     return selected;
   }
@@ -384,5 +386,8 @@
   }
 
   configure(window.navigator?.language || document.documentElement?.lang, false);
-  window.RadioListening = { slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel };
+  window.RadioListening = {
+    slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    get exhausted() { return !selected && unavailable.size > 0; },
+  };
 })();

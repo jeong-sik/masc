@@ -5,6 +5,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_realtime_ops import FakeClock, FakeVoice, STATION_TOML
@@ -180,6 +181,51 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         playing = self.air.public_on_air("main")["playing"]
         self.assertEqual(playing["title"], "Seoul")
         self.assertEqual(playing["source"]["expires_at"], self.clock() + 592)
+
+    async def news_with_change_after_headlines(self, change):
+        read_leads = self.store.unreported_leads
+
+        def after_headlines(*args, **kwargs):
+            leads = read_leads(*args, **kwargs)
+            change()
+            return leads
+
+        with patch.object(self.store, "unreported_leads", after_headlines):
+            return await self.news()
+
+    async def test_headlines_and_recommendation_share_the_feed_selection_for_one_status(self):
+        self.cross_post()
+        self.assertFalse((await self.call())["isError"])
+        news = await self.news_with_change_after_headlines(
+            lambda: self.feeds.write_text('{"version":1,"channels":{"main":["seoul"]}}'))
+        lead, = news["leads"]
+        self.assertEqual(lead["publisher"], "Seoul culture")
+        self.assertEqual(news["editor_pick"]["source"]["publisher"], lead["publisher"])
+        self.assertEqual(news["editor_pick"]["recommend_until"], lead["expires_at"])
+        updated = await self.news()
+        self.assertEqual(updated["editor_pick"]["source"]["publisher"], "Seoul")
+        self.assertEqual(updated["editor_pick"]["recommend_until"], self.clock() + 600)
+
+    async def test_a_recommendation_expiring_during_status_uses_the_headline_clock(self):
+        self.assertFalse((await self.call())["isError"])
+        self.clock.advance(599)
+        news = await self.news_with_change_after_headlines(lambda: self.clock.advance(1))
+        self.assertEqual(news["leads"][0]["expires_at"], self.clock())
+        self.assertIsNotNone(news["editor_pick"])
+        self.assertEqual(news["editor_pick"]["item_id"], self.item)
+        self.assertTrue((await self.call())["isError"])
+        updated = await self.news()
+        self.assertFalse(updated["leads"])
+        self.assertIsNone(updated["editor_pick"])
+
+    async def test_recovery_during_status_restores_the_pick_on_the_next_read(self):
+        self.assertFalse((await self.call())["isError"])
+        valid = self.feeds.read_bytes()
+        self.feeds.write_text("{")
+        news = await self.news_with_change_after_headlines(lambda: self.feeds.write_bytes(valid))
+        self.assertTrue(news["config_error"])
+        self.assertIsNone(news["editor_pick"])
+        self.assertEqual((await self.news())["editor_pick"]["item_id"], self.item)
 
     async def test_approval_and_queue_use_the_same_publication_and_deadline_as_the_booth(self):
         self.cross_post()

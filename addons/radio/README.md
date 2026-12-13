@@ -618,10 +618,13 @@ Rehearsal holds the alert. The worker checks for changes in the live roster
 and feed selection every 15 seconds. Removing a feed withdraws its pending
 and queued items while preserving source and script history. A network error
 keeps existing leads until their original deadlines. If the feed configuration
-is unreadable or invalid, intake, alerts and new source checks pause. The
-editor's pick reappears after recovery if still eligible. Existing scripts
-and queued bulletins keep their stored source and original deadline. To
-withdraw all feeds, set `channels` to an empty object or remove the file.
+is unreadable or invalid, intake, alerts and new source checks pause. Saved
+headlines remain visible for reference. Each status response uses one feed
+selection and one time for the pending count, headlines and recommendation.
+The next request reads the settings again. The editor's pick reappears
+after recovery if still eligible. Existing scripts and queued bulletins
+keep their stored source and original deadline. To withdraw all feeds,
+set `channels` to an empty object or remove the file.
 Only alerts still awaiting delivery move to a replacement host.
 An operator reading an edited item uses the station voice. Original author
 credit stays in the newsroom.

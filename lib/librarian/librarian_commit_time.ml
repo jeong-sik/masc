@@ -44,17 +44,19 @@ let inherited ~at ~(cause : Librarian_log.cause) ~(effects : Librarian_effects.t
           && String.equal old (Types.memory_id source)
         | Dropped _ | Merged_into _ | Revised_into _ | Retracted _ | Support_lost _
         | Molted _ -> false)
-    | Read _ | Make_room _ | Molt_and_synthesize _ ->
+    | Read { shown = With_memory; _ } | Make_room _ | Molt_and_synthesize _ ->
       let evidence = List.exists (fun (target, offsets) ->
           String.equal target id && not (List.is_empty offsets)) effects.sources in
       evidence, matching (fun _ -> function
         | Merged_into target | Revised_into target -> String.equal target id
         | Dropped _ | Superseded_by _ | Retracted _ | Support_lost _ | Molted _ -> false)
     | Direct { write = (Remember _ | Supersede _ | Retract _); _ }
-    | Skip _ | Checkpoint _ | Adopt _ -> true, []
+    | Read { shown = Item_alone _; _ } | Skip _ | Checkpoint _ | Adopt _ -> true, []
   in
   let confirmed source =
-    match By_id.find_opt (Types.memory_id source) (Lazy.force held) with
+    let old = Types.memory_id source in
+    not (String.equal old id) &&
+    match By_id.find_opt old (Lazy.force held) with
     | Some prior -> prior = source
     | None -> false
   in

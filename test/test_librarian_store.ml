@@ -1628,6 +1628,13 @@ let test_supersede_inherits_only_from_snapshot () =
     added = [ { successor with first_seen = -15. } ]
   ; removed = [ { original with first_seen = -15. }, why ] };
   refused { effects with removed = [original, Superseded_by old] };
+  let same = Direct.Supersede
+      { old; claim = original.claim; category = Constraint; basis = Observed Transcript } in
+  (match commit store ~at same
+           { effects with added = [{ successor with claim = original.claim }]
+           ; removed = [original, Superseded_by old] } with
+   | Not_a_snapshot (Not_encodable _) -> ()
+   | _ -> fail "an observation was inherited from the successor itself");
   check string "no journal side effect" before (file_bytes (log_path place));
   let _, line = committed store ~at write in
   let successor = List.hd line.effects.added in
@@ -1665,6 +1672,17 @@ let test_answer_inherits_the_right_span () =
     reject { plan.effects with added = [{ added with first_seen = -30. }] };
     reject { plan.effects with added = [{ added with last_seen = -45. }];
       sources = [ Types.memory_id added, [ reach.line ] ] };
+    let alone = { question with shown = Item_alone { units = ["u1", reach.line] } } in
+    (match Store.commit_read store ~at ~question:alone ~slot:fast plan with
+     | Not_a_snapshot (Facts_inconsistent _) -> ()
+     | _ -> fail "the read hid memory but the plan saw it");
+    let alone_plan = { plan with working_state = Alone Untouched } in
+    (match Store.commit_read store ~at ~question ~slot:fast alone_plan with
+     | Not_a_snapshot (Facts_inconsistent _) -> ()
+     | _ -> fail "the read showed memory but the plan hid it");
+    (match Store.commit_read store ~at ~question:alone ~slot:fast alone_plan with
+     | Not_a_snapshot (Not_encodable _) -> ()
+     | _ -> fail "an item alone cannot inherit a hidden observation");
     check string "no move for an unproven time" before (file_bytes (log_path place));
     match try_effects plan.effects with
     | Committed { line; _ } ->

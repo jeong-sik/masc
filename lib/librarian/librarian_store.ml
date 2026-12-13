@@ -546,10 +546,15 @@ let commit_read t ~at ~(question : Librarian_read_result.question) ~slot (plan :
   =
   (* The plan read what the question showed, and keeps a working state the
      question did not show. *)
-  let shown : Log.shown =
-    match plan.working_state with
-    | Kept | Replaced (_ : string) -> With_memory
-    | Alone state -> Item_alone state
+  let ( let* ) result next =
+    match result with Ok shown -> next shown | Error reason -> Not_a_snapshot reason
+  in
+  let* shown =
+    match question.shown, plan.working_state with
+    | Range _, (Kept | Replaced _) -> Ok Log.With_memory
+    | Item_alone _, Alone state -> Ok (Log.Item_alone state)
+    | Range _, Alone _ | Item_alone _, (Kept | Replaced _) ->
+      Error (Envelope.Facts_inconsistent "the plan and question disagree on memory visibility")
   in
   let cause =
     Log.Read

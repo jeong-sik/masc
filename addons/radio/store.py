@@ -145,6 +145,7 @@ CREATE TABLE IF NOT EXISTS segments (
     ends_at REAL
 );
 CREATE INDEX IF NOT EXISTS idx_segments_channel_status ON segments(channel, status, created_at, id);
+CREATE INDEX IF NOT EXISTS idx_segments_queue ON segments(channel, status);
 CREATE INDEX IF NOT EXISTS idx_segments_channel_kind_started
     ON segments(channel, kind, started_at DESC, id DESC)
     WHERE started_at IS NOT NULL AND TRIM(COALESCE(text, '')) != '';
@@ -1484,7 +1485,7 @@ class RadioStore:
         rows = self.db.execute(
             """
             SELECT * FROM segments WHERE thread_id = ?
-            ORDER BY created_at DESC LIMIT ?
+            ORDER BY rowid DESC LIMIT ?
             """,
             (thread_id, max(1, min(int(limit), 30))),
         ).fetchall()

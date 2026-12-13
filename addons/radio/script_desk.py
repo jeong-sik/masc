@@ -106,16 +106,25 @@ class ScriptDesk:
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
-    def host_call_key(self, channel: str, host: str, key: str) -> str:
-        """A fresh review ends the old host turn, even within the same track or minute."""
-        row = self.db.execute(
-            """SELECT v.review_event_id FROM radio_scripts s
+    def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
+        """Ignore bulletins for host calls. A requested rewrite still blocks later drafts."""
+        return self.db.execute(
+            """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
-               WHERE s.channel=? AND s.author=? AND v.review_event_id IS NOT NULL
-                 AND json_type(v.copy_json, '$.newsroom') IS NULL
-               ORDER BY s.rowid DESC LIMIT 1""", (channel, host),
+               WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
+                 AND (? IS NULL OR s.programme=?) AND (? IS NULL OR s.author=?)
+               ORDER BY s.rowid LIMIT 1""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
         ).fetchone()
-        return f"{key}:{row['review_event_id']}" if row else key
+
+    def host_call_key(self, channel: str, host: str, key: str) -> str:
+        """A submission can end a host call before the editor receives it."""
+        row = self._first_host_copy(channel, host=host) or self.db.execute(
+            """SELECT s.script_id, s.revision FROM radio_scripts s
+               JOIN radio_script_versions v USING(script_id, revision)
+               WHERE s.channel=? AND s.author=? AND json_type(v.copy_json, '$.newsroom') IS NULL
+               ORDER BY v.rowid DESC LIMIT 1""", (channel, host),
+        ).fetchone()
+        return f"{key}:{row['script_id']}:{row['revision']}" if row else key
 
     def _waiting_host(self, row: dict | Row | None, now: float) -> str | None:
         """Only the first live revision can be waiting for the editor."""
@@ -145,15 +154,20 @@ class ScriptDesk:
                 "UPDATE radio_script_versions SET review_event_id=? WHERE script_id=? AND revision=?",
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
-            if host := self._waiting_host(row, now):
-                self.store.retire_host_calls(row["channel"], host, now)
+
+    def _retire_calls(self, row: dict | Row | None, now: float):
+        if host := self._waiting_host(row, now):
+            self.store.retire_host_calls(row["channel"], host, now)
 
     def _wake_next(self, programme: str, now: float):
         first = self._first(programme)
         if first:
             row = self._get(first)
-            if row["state"] == State.REVIEW and self._current(row, now):
+            if not self._current(row, now):
+                return
+            if row["state"] == State.REVIEW:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            self._retire_calls(self._first_host_copy(row["channel"], programme=programme), now)
 
     def _current(self, row: dict, now: float) -> bool:
         try:
@@ -347,8 +361,12 @@ class ScriptDesk:
             row = self._get(script_id)
             if self._first(programme) == script_id:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
+            first = self._first_host_copy(channel, programme=programme) if "newsroom" not in copy else None
+            host_response = first is not None and first["script_id"] == script_id
+            if host_response:
+                self._retire_calls(row, now)
             result = self._summary(row)
-        if result["next_for_review"] and "newsroom" not in copy:
+        if host_response:
             self.air.host_copy_submitted(channel, author, now)
         return result
 
@@ -381,6 +399,7 @@ class ScriptDesk:
                             (State.REVIEW, revision + 1, script_id))
             updated = self._get(script_id)
             self._signal(updated, SignalKind.SCRIPT_REVIEW, now)
+            self._retire_calls(updated, now)
             result = self._summary(updated)
         if "newsroom" not in copy:
             self.air.host_copy_submitted(row["channel"], row["author"], now)
@@ -436,9 +455,10 @@ class ScriptDesk:
         stale = []
         first = None
         for row in rows:
-            if reason := self._stale_reason(row, json.loads(row["copy_json"]), now):
+            copy = json.loads(row["copy_json"])
+            if reason := self._stale_reason(row, copy, now):
                 stale.append((row, reason))
-            elif first is None:
+            elif first is None and "newsroom" not in copy:
                 first = row
         if stale:
             with self.store.transaction():

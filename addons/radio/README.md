@@ -394,8 +394,10 @@ authorize a review. No editor name or group membership belongs in station data.
    when the track starts. Only the first pending script in a
    programme is assigned, so a later approval cannot overtake a rewrite.
    A pending introduction reserves its track against Auto DJ and direct plays.
-   While the editor has the active host's first script, station fill continues
-   without idle or pre-break reminders, missed breaks or standby offers.
+   When the active host submits the first script for review, station fill
+   continues without idle or pre-break reminders, missed breaks or standby
+   offers. A bulletin ahead of the script keeps its place in the review
+   queue. A bulletin alone never counts as a host response.
    This grace period runs from the revision's submission for the longer of
    `pre_break_seconds` and `standby_failover_seconds`. A restart or another
    queued draft does not extend it. A request for changes returns the turn

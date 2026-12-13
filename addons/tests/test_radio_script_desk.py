@@ -514,6 +514,103 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.cfg_live.reload_strict()
         self.air.wired_outputs.update({"script-producer", "script-writer"})
 
+    async def first_bulletin(self):
+        self.enable_newsroom()
+        item = await self.call("writer", "radio_newsroom", action="submit", kind="bulletin", title="편성",
+                               body="내일 한 시간 일찍 만나요.", channel="main", air_now=True, consent=True,
+                               delivery="scripted")
+        return {"script_id": item["script_id"], "revision": 1}
+
+    async def test_newsroom_does_not_answer_the_host_call_but_a_draft_behind_it_does(self):
+        bulletin = await self.first_bulletin()
+        await self.advance_failover()
+        offer, = self.store.open_standby_offers(channel="main", active_at=self.now)
+        host = await self.call("host-a", "radio_speak", **self.speech)
+        self.assertFalse(host["next_for_review"])
+        self.assertIsNone(self.event(host))
+        self.assertIsNotNone(self.event(bulletin))
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
+        self.assertEqual(self.main_wakes(), [])
+        self.assertIn("host-a", self.air._last_host_latency)
+        await self.advance_failover()
+        self.assertFalse(self.store.open_standby_offers(channel="main", active_at=self.now))
+        self.assertEqual(self.main_wakes(), [])
+        await self.review(EDITOR, **bulletin, decision="approve")
+        self.assertIsNotNone(self.event(host))
+        self.assertEqual([author for author, _ in self.voice.calls if author != "station"], ["writer"])
+
+    async def test_wait_behind_newsroom_expires_from_first_submission_even_after_restart(self):
+        bulletin = await self.first_bulletin()
+        submitted = self.now
+        first = await self.draft()
+        await self.advance_failover()
+        self.assertEqual(self.main_wakes(), [])
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+        second = await self.draft(text="Following.", track_id=None)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.wired_outputs.update({"script-producer", "script-writer"})
+        self.air.reconcile_on_boot()
+        station = self.cfg_live.station
+        self.now = submitted + max(station.pre_break_seconds, station.standby_failover_seconds) - 1
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+        self.now += 1
+        await self.air.tick()
+        self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
+        await self.call("writer", "radio_script_cancel", **bulletin)
+        self.assertIsNotNone(self.event(first))
+        self.assertIsNone(self.event(second))
+        self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
+        await self.advance_failover()
+        self.assertTrue(self.store.open_standby_offers(channel="main", active_at=self.now))
+
+    async def test_withdrawal_behind_newsroom_can_recall_the_host_in_the_same_minute(self):
+        bulletin = await self.first_bulletin()
+        await self.air.tick()
+        self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
+        ref = await self.draft()
+        self.assertEqual(self.main_wakes(), [])
+        self.now += 1
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
+        self.assertIsNotNone(self.event(bulletin))
+
+    async def test_cancelling_expired_copy_promotes_the_next_wait_behind_newsroom(self):
+        bulletin = await self.first_bulletin()
+        first = await self.draft()
+        self.now += self.cfg_live.station.pre_break_seconds
+        await self.advance_failover()
+        offer, = self.store.open_standby_offers(channel="main", active_at=self.now)
+        second = await self.draft(text="Following.", track_id=None)
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
+        self.now += 5
+        await self.call("host-a", "radio_script_cancel", **first)
+        self.assertIsNotNone(self.event(bulletin))
+        self.assertIsNone(self.event(second))
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_late_second_draft_cannot_duplicate_a_delivered_idle_call_on_restart(self):
+        await self.first_bulletin()
+        await self.draft()
+        self.now += self.cfg_live.station.pre_break_seconds
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
+        wake, = [r for r in self.store.due_signals(self.now) if r["kind"] == SignalKind.BREAK_DUE
+                 and json.loads(r["payload_json"]).get("channel") == "main"]
+        self.store.mark_signal_delivered(wake["id"], "accepted", self.now)
+        self.now += 2
+        await self.draft(text="Following.", track_id=None)
+        self.assertEqual(self.main_wakes(), [])
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.wired_outputs.update({"script-producer", "script-writer"})
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+
     async def test_bulletin_copy_returns_to_its_speaker_and_airs_only_at_the_front(self):
         self.enable_newsroom()
         await self.call("host-a", "radio_play", track_id=self.track["id"])

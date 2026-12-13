@@ -1,3 +1,4 @@
+import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
 import { buildMemoryRecoveryPayload } from '../../lib/memory-recovery'
 /**
  * Entity Tab 2: `Memory` (`/keepers/:name/memory`)
@@ -314,7 +315,8 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
   const visibleActivityEvents = useMemo(() => {
     const events = journal?.activity?.events ?? []
     if (!brushRange) return events
-    return events.filter((ev) => ev.recordedAt >= brushRange.fromSec && ev.recordedAt <= brushRange.toSec)
+    return events.filter((ev) => memoryInstant(ev.recordedAt) !== null
+      && ev.recordedAt >= brushRange.fromSec && ev.recordedAt <= brushRange.toSec)
   }, [journal, brushRange])
 
   const filteredOrdinary = useMemo<readonly RichOrdinaryMemoryFact[]>(() => {
@@ -409,7 +411,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.last_seen} firstSeenAt=${r.first_seen} />`,
       sortable: true,
-      sortValue: (r) => r.last_seen,
+      sortValue: (r) => memoryDateKey(r.last_seen),
     },
     { id: 'memory_id', header: 'ID', width: '6rem', cell: (r) => html`<${FactDigest} digest=${r.memory_id} />` },
     {
@@ -450,7 +452,7 @@ function KeeperMemoryView(props: KeeperMemoryTabProps & { readonly postcardId?: 
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.first_seen} />`,
       sortable: true,
-      sortValue: (r) => r.first_seen,
+      sortValue: (r) => memoryDateKey(r.first_seen),
     },
     { id: 'sha', header: 'SHA256', width: '6rem', cell: (r) => html`<${FactDigest} digest=${r.sha256} />` },
   ], [openClaims, toggleClaim])

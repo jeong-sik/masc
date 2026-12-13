@@ -85,6 +85,20 @@ const BASE_EVENTS: readonly KeeperGraphEvent[] = [
 ]
 
 describe('memory-graph-model', () => {
+  it('keeps dated ticks and undated identities separate', () => {
+    const events = [
+      { ...BASE_EVENTS[0]!, recordedAt: 253402300799.75 },
+      { ...BASE_EVENTS[1]!, recordedAt: 1e18 },
+    ]
+    expect(buildKeeperMergeVelocityData(events)[0]).toEqual([253402300799.75])
+    const graph = buildKeeperMergePipelineLayout({ keeper: 'atlas', events })
+    const event = graph.nodes.find(n => n.kind === 'event' && n.revision === 46)
+    expect(event?.recordedAt).toBeNull()
+    const facts = [{ ...BASE_FACTS[0]!, lastSeen: 253402300800 }]
+    const category = buildKeeperCategoryGraphLayout({ keeper: 'atlas', facts, revision: 46 })
+    expect(category.nodes.find(n => n.rawId === facts[0]!.memoryId)?.recordedAt).toBeNull()
+  })
+
   it('strictly parses closed event and world edge kinds without silent defaults', () => {
     expect(parseActivityEventKind('absorbed')).toBe('absorbed')
     expect(parseActivityEventKind('relation_unavailable')).toBe('relation_unavailable')

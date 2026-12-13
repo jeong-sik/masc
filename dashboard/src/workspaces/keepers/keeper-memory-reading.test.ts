@@ -14,6 +14,24 @@ const b = 'sha256:' + 'b'.repeat(64)
 
 afterEach(() => { cleanup(); resetAuthStateForTests(); vi.unstubAllGlobals() })
 
+it('keeps a claim available without ranking an out-of-range date as recent', () => {
+  const facts = decodeKeeperMemoryFactsGraph({ keeper: 'test', ordinary: { present: true, facts: [
+    { memory_id: a, claim: 'Undated', last_seen: 1e18, events: { retrieved_count: 9 } },
+    { memory_id: b, claim: 'Known', last_seen: 1720000000, events: { retrieved_count: 1 } },
+  ] } }, 'test')
+  const dive = vi.fn()
+  const view = render(html`<${KeeperMemoryReading} keeper="test" facts=${facts}
+    journal=${null} captures=${null} query="" canReadChat=${false} dive=${dive} />`)
+  const names = () => Array.from(view.container.querySelectorAll('.km-claim'), button => button.textContent)
+  expect(names()).toEqual(['Known', 'Undated'])
+  expect(view.container.textContent).not.toContain('Invalid Date')
+  fireEvent.click(view.getByText('Undated'))
+  expect(dive).toHaveBeenCalledWith(a)
+  fireEvent.click(view.getByText('자주 찾은 기억'))
+  expect(names()).toEqual(['Undated', 'Known'])
+  expect(facts.ordinary.state === 'present' && facts.ordinary.facts[0]?.last_seen).toBe(1e18)
+})
+
 it('updates the stored fact date when the reader language changes', async () => {
   const previous = userPrefs.peek().language
   const disposePrefs = initUserPrefs()

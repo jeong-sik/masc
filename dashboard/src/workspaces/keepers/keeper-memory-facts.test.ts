@@ -149,10 +149,16 @@ describe('Keeper memory fact tables', () => {
 
     const seen = render(html`<${FactSeen} seenAt=${1_795_000_000} />`)
     expect(seen.container.textContent).toBe('2시간 전')
+    const date = seen.container.firstElementChild?.getAttribute('title')
+    expect(date).toBeTruthy()
     seen.unmount()
 
     const unknown = render(html`<${FactSeen} seenAt=${0} />`)
     expect(unknown.container.textContent).toBe('없음')
+    const outOfRange = render(html`<${FactSeen} seenAt=${253402300800} />`)
+    expect(outOfRange.container.textContent).toBe(unknown.container.textContent)
+    const old = render(html`<${FactSeen} seenAt=${1_795_000_000} firstSeenAt=${1e18} />`)
+    expect(old.container.firstElementChild?.getAttribute('title')).toBe(date)
   })
 
   it('marks the row picked for retraction', async () => {

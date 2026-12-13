@@ -1,3 +1,4 @@
+import { memoryDateKey, memoryInstant } from '../knowledge/memory-time'
 import { html } from '../../lib/html'
 import {
   createContext,
@@ -113,10 +114,15 @@ function TurnScene({ keeper, turn, canReadChat }: { keeper: string; turn: Prompt
   </section>`
 }
 
+function memoryDate(seconds: number): string {
+  const instant = memoryInstant(seconds)
+  return instant === null ? '시각 미상' : new Date(instant * 1000).toLocaleString(currentUiLang())
+}
+
 function ChangeEvidence({ event }: { event: KeeperGraphEvent }) {
   return html`<div className="km-scene">
     <span className="kp-roster-sub">${labelForActivityKind(event.kind)} · 개정 ${event.revision}
-      ${event.recordedAt > 0 && ` · ${new Date(event.recordedAt * 1000).toLocaleString(currentUiLang())}`}</span>
+      ${memoryInstant(event.recordedAt) !== null && ` · ${memoryDate(event.recordedAt)}`}</span>
     ${event.before.map(ref => ref.claim && html`<div className="km-line" key=${ref.memoryId}><span>이전</span><p>${ref.claim}</p></div>`)}
     ${event.after.map(ref => ref.claim && html`<div className="km-line" key=${ref.memoryId}><span>이후</span><p>${ref.claim}</p></div>`)}
     ${event.reason && html`<p>${event.reason}</p>`}
@@ -133,7 +139,7 @@ function FallbackTurnBrowser({ keeper, turns, canReadChat }: {
       <select aria-label="기억별 연결 없이 볼 턴" value=${turn.turn_ref}
         onChange=${(e: SyntheticEvent) => setRef((e.currentTarget as HTMLSelectElement).value)}>
         ${turns.map(t => html`<option key=${t.turn_ref} value=${t.turn_ref}>
-          ${t.absolute_turn}턴 · ${new Date(t.captured_at * 1000).toLocaleString(currentUiLang())}
+          ${t.absolute_turn}턴 · ${memoryDate(t.captured_at)}
         </option>`)}
       </select></label>
     <${TurnScene} key=${turn.turn_ref} keeper=${keeper} turn=${turn} canReadChat=${canReadChat} />`
@@ -236,7 +242,7 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
     const term = query.trim().toLocaleLowerCase()
     return facts.ordinary.facts.filter(fact => fact.claim && (order === 'search' ? fact.retrieved_count > 0 : fact.last_seen > 0)
       && (!term || [fact.claim, fact.category, fact.memory_id].some(text => text.toLocaleLowerCase().includes(term))))
-      .sort((a, b) => (order === 'search' ? b.retrieved_count - a.retrieved_count : b.last_seen - a.last_seen)
+      .sort((a, b) => (order === 'search' ? b.retrieved_count - a.retrieved_count : memoryDateKey(b.last_seen) - memoryDateKey(a.last_seen))
         || a.memory_id.localeCompare(b.memory_id)).slice(0, PAGE_SIZE)
   }, [visible.length, facts, order, query])
   const views = [['recent', '최근 대화'], ['search', '자주 찾은 기억'], ['changes', '바뀐 기억']] as const
@@ -270,7 +276,7 @@ export function KeeperMemoryReading({ keeper, facts, journal, captures, query, c
           ${storedFallback.map(fact => html`<div className="km-item" key=${fact.memory_id}>
             <button type="button" className="km-claim" onClick=${() => dive(fact.memory_id)}>${fact.claim}</button>
             <div className="kp-roster-sub">${order === 'search' ? `누적 조회 ${fact.retrieved_count}회`
-              : `${new Date(fact.last_seen * 1000).toLocaleString(currentUiLang())} · 사실 저장소`}</div>
+              : `${memoryDate(fact.last_seen)} · 사실 저장소`}</div>
           </div>`)}`}
         ${order === 'recent' && turns.length > 0 && !query.trim() && html`
           <${FallbackTurnBrowser} keeper=${keeper} turns=${turns} canReadChat=${canReadChat} />`}`}

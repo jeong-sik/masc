@@ -9,6 +9,7 @@
  * page load a remote image or link.
  */
 
+import { memoryDateKey } from '../knowledge/memory-time'
 import { signal, type Signal } from '@preact/signals-react'
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
@@ -323,7 +324,7 @@ function PersonalMemoryList({ keeperName, initialPostcardId, selection, retracti
       width: '6.5rem',
       cell: (r) => html`<${FactSeen} seenAt=${r.last_seen} firstSeenAt=${r.first_seen} />`,
       sortable: true,
-      sortValue: (r) => r.last_seen,
+      sortValue: (r) => memoryDateKey(r.last_seen),
     },
     { id: 'memory_id', header: 'ID', width: '6rem', cell: (r) => html`<${FactDigest} digest=${r.memory_id} />` },
     {

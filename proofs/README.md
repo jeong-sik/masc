@@ -79,6 +79,19 @@ module paths are excluded from the run.
 | `runtime_standing` | `proofs/runtime_standing/RuntimeStandingLaws.v` | `lib/runtime_standing_laws/runtime_standing_laws.{ml,mli}` | `lib/runtime/runtime_standing.ml`, `lib/runtime/runtime_candidate_backpressure_state.ml`, `lib/runtime/runtime_candidate_standing.ml`, `lib/graphql_api.ml` | 13 |
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 72 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml` | 33 |
+| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml` | 9 |
+
+### Verification reports
+
+The extracted `review` in `verification_report` aligns the ordered
+registry and report without exposing a partial result. Its acceptance
+theorem gives both directions, including exact count order, natural
+bounds and equality of the two observations of the published bytes.
+The OCaml reader supplies string equality, a nonnegative count decoder,
+JSON and clock checks, and the result of hashing and rechecking files.
+The proof describes those observations. Authenticity of an unsigned
+report and atomic snapshots of multiple files remain outside its scope.
+See [the operator guide](../docs/guides/ROCQ-VERIFICATION.md).
 
 ### Turn log
 

@@ -126,6 +126,87 @@ let malformed_report () =
     [ []; [`Assoc entry; `Assoc entry]; [`Assoc (change "namespace" (`String "Other") entry)] ]
 ;;
 
+let full_registry () =
+  fixture @@ fun file publish read ->
+  let second = "proofs/two\tOther\tDemo.v\tother_laws\tlib/demo\t1\n" in
+  Fs_compat.save_file (file "proofs/suites.tsv") (registry ^ second);
+  Unix.mkdir (file "proofs/two") 0o700;
+  List.iter (fun n -> Fs_compat.save_file (file n) n)
+    [ "proofs/two/Assumptions.v"; "proofs/two/Demo.v"; "proofs/two/Extract.v"
+    ; "lib/demo/other_laws.ml"; "lib/demo/other_laws.mli" ];
+  let second_entry =
+    [ "suite", `String "two"; "namespace", `String "Other"; "proof", `String "proofs/two/Demo.v"
+    ; "extraction", `String "lib/demo/other_laws"; "listed", `Int 1; "closed", `Int 7 ] in
+  let report entries =
+    let hash = "09818897b991edf01c37d2f536bd8e00eb36f88930b1175a0afe06b83260bf45" in
+    receipt |> change "inputs_sha256" (`String hash)
+            |> change "suites" (`List (List.map (fun row -> `Assoc row) entries))
+            |> publish
+  in
+  report [entry; second_entry];
+  (match read () with
+   | R.Verified { results; _ } ->
+      check (list (pair string int)) "counts stay with their registered suites"
+        ["demo", 3; "two", 7] (List.map (fun ((s : R.suite), n) -> s.name, n) results)
+   | _ -> fail "complete receipt");
+  let reject code entries =
+    report entries;
+    let after_hash () = fail "rejected report must not scan the source tree" in
+    match R.For_testing.read ~root:(file "") ~report:(file "report.json") ~after_hash ~now:101. with
+    | R.Stale ([_; _], reason) -> check string "no partial successes" code (R.problem_code reason)
+    | _ -> fail "stale report expected"
+  in
+  List.iter (reject "inventory_changed")
+    [ [entry]; [entry; second_entry; entry]; [second_entry; entry]; [entry; entry] ];
+  List.iter (fun field ->
+    reject "inventory_changed" [entry; change field (List.assoc field entry) second_entry])
+    ["suite"; "namespace"; "proof"; "extraction"; "listed"];
+  List.iter (fun count ->
+    reject "invalid_report" [entry; change "closed" (`Int count) second_entry])
+    [-1; 0; 2_147_483_648];
+  report [entry; change "closed" (`Int 2_147_483_647) second_entry];
+  match read () with
+  | R.Verified { results = [_; _, 2_147_483_647]; _ } -> ()
+  | _ -> fail "GraphQL Int upper bound"
+;;
+
+let invalid_clock () =
+  fixture @@ fun file publish _ ->
+  Fs_compat.save_file (file "proofs/suites.tsv") registry;
+  publish receipt;
+  let read now = R.read ~now ~root:(file "") ~report:(file "report.json") in
+  (match read 100. with R.Verified _ -> () | _ -> fail "receipt at the boundary");
+  List.iter (fun now -> require_problem "invalid_report" (read now))
+    [99.999; Float.nan; Float.neg_infinity; Float.infinity]
+;;
+
+let replaced_report () =
+  fixture @@ fun file publish read ->
+  let report = file "report.json" in
+  Fs_compat.save_file (file "proofs/suites.tsv") registry;
+  let replace fields =
+    let tmp = file "next.json" in
+    Fs_compat.save_file tmp (Yojson.Safe.to_string (`Assoc fields));
+    Unix.rename tmp report
+  in
+  let race after_hash =
+    publish receipt;
+    R.For_testing.read ~root:(file "") ~report ~now:101. ~after_hash
+  in
+  require_problem "invalid_report" (race (fun () ->
+    replace (change "suites" (`List [`Assoc (change "closed" (`Int 4) entry)]) receipt)));
+  (match read () with
+   | R.Verified { results = [_, 4]; _ } -> ()
+   | _ -> fail "new request reads a coherent replacement");
+  require_problem "invalid_report" (race (fun () -> Unix.unlink report));
+  require_problem "invalid_report" (race (fun () ->
+    Unix.unlink report;
+    Unix.mkfifo report 0o600));
+  Unix.unlink report;
+  match race (fun () -> replace receipt) with
+  | R.Verified _ -> () | _ -> fail "republishing identical bytes is harmless"
+;;
+
 let changed () =
   fixture @@ fun file publish read ->
   Fs_compat.save_file (file "proofs/suites.tsv") registry;
@@ -186,6 +267,9 @@ let () =
              ; test_case "deleted launch directory" `Quick deleted_directory
              ; test_case "registry shape and unique paths" `Quick malformed_registry
              ; test_case "incomplete results cannot grant a verdict" `Quick malformed_report
+             ; test_case "ordered complete registry" `Quick full_registry
+             ; test_case "finite verification clock" `Quick invalid_clock
+             ; test_case "report replacement during source checks" `Quick replaced_report
              ; test_case "both directions of the manifest" `Quick changed
              ; test_case "bounded regular files only" `Quick non_regular] ]
 ;;

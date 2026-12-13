@@ -315,7 +315,9 @@
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 256;
       analyser.smoothingTimeConstant = 0.65;
-      voiceData = new Uint8Array(analyser.fftSize);
+      if (typeof analyser.getFloatTimeDomainData === "function") {
+        voiceData = new Float32Array(analyser.fftSize);
+      }
       gainNode.gain.value = muted ? 0 : volume;
       gainNode.connect(analyser);
       analyser.connect(audioCtx.destination);
@@ -1384,8 +1386,8 @@
         }
       }
     };
-    voiceSource = src;
     src.start(at, startOffset);
+    voiceSource = src;
   }
 
   function playDirectAudio(url, clock, mySeq) {
@@ -1413,23 +1415,26 @@
         }
       }
       if (!seekLive(directAudio, clock)) return;
-      const pr = directAudio.play();
-      directAudioPlaying = true;
-      if (pr && typeof pr.catch === "function") {
-        pr.catch(() => {
-          if (mySeq !== seq) return;
-          directAudioPlaying = false;
-          if (tuned && hearBtn) hearBtn.hidden = false;
-        });
+      try {
+        await directAudio.play();
+        if (mySeq === seq && tuned && !directAudio.paused && !directAudio.ended) {
+          directAudioPlaying = true;
+        }
+      } catch (_) {
+        if (mySeq !== seq) return;
+        directAudioPlaying = false;
+        if (tuned && hearBtn) hearBtn.hidden = false;
       }
     };
     directAudio.onended = () => {
+      if (mySeq !== seq) return;
       directAudioPlaying = false;
       if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
         try { onTrackEndedCb(); } catch (_) {}
       }
     };
     directAudio.onerror = () => {
+      if (mySeq !== seq) return;
       directAudioPlaying = false;
       if (mySeq === seq) {
         activeSegId = null;
@@ -1524,50 +1529,38 @@
     const ctx2d = canvas.getContext("2d");
     if (!ctx2d) return;
 
-    let level = 0;
-    let modeText = "VU OFF";
-    if (tuned && (voiceSource || (directAudioPlaying && directAudioConnected)) && analyser && voiceData) {
-      analyser.getByteTimeDomainData(voiceData);
+    let rms = null;
+    const direct = directAudioPlaying && directAudio && !directAudio.paused && !directAudio.ended
+      && directAudio.readyState >= 2;
+    const measured = tuned && audioCtx && audioCtx.state === "running"
+      && (voiceSource || (direct && directAudioConnected)) && analyser && voiceData;
+    if (measured) {
+      analyser.getFloatTimeDomainData(voiceData);
       let sumSq = 0;
-      for (let i = 0; i < voiceData.length; i += 1) {
-        const norm = (voiceData[i] - 128) / 128;
-        sumSq += norm * norm;
-      }
-      const rms = Math.sqrt(sumSq / voiceData.length);
-      level = Math.min(1, rms * 2.8);
-      modeText = "VU LIVE";
-    } else if (tuned && directAudioPlaying) {
-      modeText = "SIG AUDIO";
-      level = (muted || volume <= 0) ? 0 : Math.max(0.08, volume * 0.72);
-    } else if (tuned && activeSource === "youtube" && ytPlaying) {
-      modeText = "SIG YT";
-      level = (muted || volume <= 0) ? 0 : Math.max(0.08, volume * 0.72);
-    } else if (tuned && activeSource === "spotify" && spPlaying) {
-      modeText = "SIG SP";
-      level = (muted || volume <= 0) ? 0 : Math.max(0.08, volume * 0.72);
-    } else if (tuned && activeSource === "apple_music" && mkPlaying) {
-      modeText = "SIG AM";
-      level = (muted || volume <= 0) ? 0 : Math.max(0.08, volume * 0.72);
-    } else if (tuned && activeSource === "soundcloud" && scPlaying) {
-      modeText = "SIG SC";
-      level = (muted || volume <= 0) ? 0 : Math.max(0.08, volume * 0.72);
-    } else {
-      modeText = tuned ? "VU IDLE" : "VU OFF";
-      level = 0;
+      for (const sample of voiceData) sumSq += sample * sample;
+      rms = Math.sqrt(sumSq / voiceData.length);
     }
 
-    smoothedLevel = smoothedLevel * 0.65 + level * 0.35;
-    peakLevel = Math.max(smoothedLevel, peakLevel - 0.014);
+    // An embed owns its output. The listener's volume slider says nothing
+    // about decoded audio, preview availability or provider playback.
+    const source = ({
+      youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
+      apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
+    })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
+      || (activeStageVideoId && vaultVideo && !vaultVideo.muted ? "Video" : null);
+    const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
+      : source || (voiceSource || direct ? "Audio" : "VU IDLE");
+    const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
+    const dbText = rms === null ? (tuned && source ? "EXTERNAL" : "—")
+      : Number.isFinite(db) ? Math.round(db) + " dBFS" : "−∞ dBFS";
+    const level = Math.max(0, Math.min(1, (db + 48) / 48));
+    smoothedLevel = measured ? smoothedLevel * 0.65 + level * 0.35 : 0;
+    peakLevel = measured ? Math.max(smoothedLevel, peakLevel - 0.014) : 0;
     if (peakLevel < 0.001) peakLevel = 0;
     if (smoothedLevel < 0.001) smoothedLevel = 0;
 
     if (vuModeEl && vuModeEl.textContent !== modeText) vuModeEl.textContent = modeText;
-    if (vuDbEl) {
-      const dbText = smoothedLevel < 0.005
-        ? "-inf dB"
-        : `${Math.max(-48, Math.round(20 * Math.log10(smoothedLevel)))} dB`;
-      if (vuDbEl.textContent !== dbText) vuDbEl.textContent = dbText;
-    }
+    if (vuDbEl && vuDbEl.textContent !== dbText) vuDbEl.textContent = dbText;
 
     const w = canvas.width;
     const h = canvas.height;

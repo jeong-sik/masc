@@ -836,6 +836,48 @@ let test_rejoin_during_retirement ~with_write () =
     (List.map (fun (line : Log_line.commit) -> line.seq) (commits fixture))
 ;;
 
+(* The resumed owner issues the saved epoch, then an observer adds a
+   smaller one and interrupts the writer. Replaying the old one would
+   mask the newly accepted reason. *)
+let test_handoff_after_dispatch () =
+  with_fixture ~reply:echo @@ fun fixture ->
+  Eio.Time.with_timeout_exn fixture.clock wait_s @@ fun () ->
+  let starts = Atomic.make 0 in
+  let start_turn_log () =
+    if Atomic.fetch_and_add starts 1 = 0 then Error "unavailable at first boot" else Ok ()
+  in
+  let dispatched, entered = Eio.Promise.create () in
+  let ask_room (_ : Ask.room_input) =
+    Eio.Promise.resolve entered ();
+    Eio.Fiber.await_cancel ()
+  in
+  let lane = declared () in
+  let owner =
+    Writer.create ~now:Unix.gettimeofday ~registered:(fun () -> true)
+      ~declared:(fun () -> Some lane) ~stores:fixture.stores
+      ~ask:Masc_test_deps.never_asks ~ask_room ~start_turn_log fixture.place
+  in
+  let ended, finish = Eio.Promise.create () in
+  let unsubscribe = Keeper_memory_commit_notifications.subscribe (fun event ->
+    if event.store = Ordinary && String.equal event.keeper_id keeper_id then (
+      Eio.Promise.await dispatched;
+      Writer.compaction_epoch_advanced owner ~epoch_id:7;
+      raise Sys.Break))
+  in
+  Fun.protect ~finally:unsubscribe @@ fun () ->
+  Eio.Fiber.fork ~sw:fixture.sw (fun () ->
+    match Writer.run owner with
+    | () -> fail "the observer interruption was swallowed"
+    | exception Sys.Break -> Eio.Promise.resolve finish ());
+  Writer.compaction_epoch_advanced owner ~epoch_id:12;
+  (match Writer.resume owner with
+   | Answered Done -> ()
+   | _ -> fail "resume was acknowledged incorrectly");
+  Eio.Promise.await ended;
+  check (option int) "an issued epoch is absent, the later epoch survives" (Some 7)
+    (Writer.handoff owner).compaction_epoch
+;;
+
 (* §12.4: an operator's skip of the head is read from the disk while a call
    is out. A target that is not the head is refused, the refusal names the
    head now, and the call goes on. That name passes the head: the call is
@@ -1134,6 +1176,7 @@ let () =
             (test_rejoin_during_retirement ~with_write:true)
         ; test_case "rejoin with an unissued request and no other wake" `Quick
             (test_rejoin_during_retirement ~with_write:false)
+        ; test_case "interruption after structural dispatch" `Quick test_handoff_after_dispatch
         ; test_case "a skip during the call passes the head" `Quick
             test_a_skip_during_the_call_passes_the_head
         ; test_case "a skip at the bottom forgets the last read" `Quick

@@ -386,6 +386,9 @@ let live t ~sw =
       | Send result -> Some result
       | Interrupt (exn, trace) -> Printexc.raise_with_backtrace exn trace
     in
+    (* A cancelled switch silently skips the fork. Keep the wake on the
+       unissued side of the boundary if shutdown already won. *)
+    Eio.Switch.check sw;
     Eio.Fiber.fork_daemon ~sw (fun () ->
       (match
          Eio.Fiber.first
@@ -436,10 +439,14 @@ let live t ~sw =
   (* One event. The caller has its answer before anyone is told to read
      Memory. All synchronous store/turn-log I/O runs off the main Eio domain
      via [Domain_pool_ref.submit_io_or_inline]. *)
-  let step (state : Machine.t) event ~taken =
-    let settle next reply answer =
+  let step (state : Machine.t) event ~taken ~phase =
+    let dispatch next =
       publish t ~was:state next;
       follow ~before:state ~after:next;
+      phase := Pending_molt_lattice.Followed
+    in
+    let settle next reply answer =
+      dispatch next;
       Eio.Promise.resolve reply answer;
       announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
       Next next
@@ -451,8 +458,7 @@ let live t ~sw =
           Domain_pool_ref.submit_io_or_inline ~name:"librarian_writer.decide" (fun () ->
             Machine.decide t.place state ~at:(t.now ()) event))
       in
-      publish t ~was:state next;
-      follow ~before:state ~after:next;
+      dispatch next;
       announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
       Next next
     in
@@ -474,11 +480,7 @@ let live t ~sw =
       settle next reply answer
     | Resume reply ->
       let next, answer = Machine.resume ~declared:t.declared t.place ~boot state ~at:(t.now ()) in
-      Atomic.set t.held (Held next);
-      follow ~before:state ~after:next;
-      Eio.Promise.resolve reply answer;
-      announce t ~was:(revision state) ~was_promo_seq:(tail_promo_seq state) next;
-      Next next
+      settle next reply answer
     | Adopt { by; observed; reply } ->
       let next, answer =
         Eio.Cancel.protect (fun () ->
@@ -526,7 +528,9 @@ let live t ~sw =
        original exception must propagate out of this switch. *)
     if Llm_provider.Reserved_exn.contains_reserved exn
     then (
-      answer (Store.Raised { detail = "writer interrupted during event" });
+      let stop = Store.Raised { detail = "writer interrupted during event" } in
+      Atomic.set t.held (Held (stopped stop));
+      answer stop;
       Printexc.raise_with_backtrace exn backtrace);
     let raised : Store.raised = { detail = Printexc.to_string exn } in
     let next : Machine.t = stopped (Store.Raised raised) in
@@ -556,7 +560,8 @@ let live t ~sw =
       | Adopt _ | Restart_reading _ | Skip_item _ | Skip_line _ | Retire _ ->
         Pending_molt_lattice.bottom
     in
-    match step state event ~taken with
+    let phase = ref Pending_molt_lattice.Before_follow in
+    match step state event ~taken ~phase with
     | Next next -> loop next
     | Retiring reply -> reply
     | exception exn ->
@@ -568,7 +573,7 @@ let live t ~sw =
                | Held latest -> latest
                | Held_booting | Held_retired -> state
              in
-             Machine.interrupted ~before:state ~taken ~published stop)
+             Machine.interrupted !phase ~before:state ~taken ~published stop)
            ~answer:(answer_stopped event))
   in
   (* A writer boots with no lane value, so the boot does not ask. The

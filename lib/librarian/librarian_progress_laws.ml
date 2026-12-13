@@ -483,3 +483,18 @@ module Handoff =
   let seed h =
     ((Receiving h), (negb (Molt.vacant h)))
  end
+
+module Dispatch =
+ struct
+  type phase =
+  | Before_follow
+  | Followed
+
+  (** val pending :
+      phase -> Molt.held -> Molt.held -> Molt.held -> Molt.held **)
+
+  let pending phase0 before taken published =
+    match phase0 with
+    | Before_follow -> Molt.recover before taken published
+    | Followed -> published
+ end

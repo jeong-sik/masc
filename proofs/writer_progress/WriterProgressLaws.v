@@ -1352,3 +1352,49 @@ Theorem forgotten_offer_mutant :
   ~ includes bottom handed /\ ~ includes pending handed.
 Proof. repeat split; discriminate || reflexivity. Qed.
 End Handoff.
+
+(** Publication of a proposed state precedes the fiber change. A wake
+    taken before the change still belongs to the owner. Once the change
+    has run, a failing observer cannot resurrect reasons already spent. *)
+Module Dispatch.
+Import Molt.
+
+Inductive phase := Before_follow | Followed.
+
+Definition pending phase before taken published :=
+  match phase with
+  | Before_follow => recover before taken published
+  | Followed => published
+  end.
+
+Theorem interrupted_before before taken published fresh :
+  let h := Handoff.carry (Handoff.seal (pending Before_follow before taken published)
+                            (Handoff.Receiving fresh)) in
+  includes h before /\ includes h taken /\ includes h published /\ includes h fresh.
+Proof.
+  change (let h := join (recover before taken published) fresh in
+          includes h before /\ includes h taken /\ includes h published /\ includes h fresh).
+  destruct (recovers_pending before taken published) as [A [B C]].
+  destruct (unite (recover before taken published) fresh) as [R F].
+  repeat split; eauto using inherits.
+Qed.
+
+Theorem interrupted_after before taken published fresh :
+  Handoff.carry (Handoff.seal (pending Followed before taken published)
+                    (Handoff.Receiving fresh)) = join published fresh.
+Proof. reflexivity. Qed.
+
+Theorem sent_never_resurrects old batch later :
+  Handoff.carry (Handoff.seal (pending Followed old batch bottom)
+                    (Handoff.Receiving later)) = later.
+Proof. apply unit_left. Qed.
+
+Theorem stale_retry_mutant :
+  let sent := Held (Some 12) None in
+  let later := Held (Some 7) None in
+  let handover phase := Handoff.carry (Handoff.seal
+    (pending phase sent bottom bottom) (Handoff.Receiving later)) in
+  handover Followed = later /\ handover Before_follow = sent /\
+  handover Followed <> handover Before_follow.
+Proof. repeat split; reflexivity || discriminate. Qed.
+End Dispatch.

@@ -44,9 +44,11 @@ val join : t -> t -> t
     a wake. A failing compare-and-set discards both and recomputes. *)
 val offer : t -> Librarian_lifecycle.molt_trigger -> t * bool
 
-(** Preserve work held before a failed event, any mailbox payload taken
-    for it and pending work in its most recently published state. *)
-val recover : before:t -> taken:t -> published:t -> t
+type dispatch = Before_follow | Followed
+
+(** Before the fiber change, recover all three sources of unissued
+    work. Afterwards the published state alone owns the remaining work. *)
+val recover : dispatch -> before:t -> taken:t -> published:t -> t
 
 (** [latch held trigger] is [join held (of_trigger trigger)]. *)
 val latch : t -> Librarian_lifecycle.molt_trigger -> t

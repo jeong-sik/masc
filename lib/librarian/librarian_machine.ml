@@ -421,9 +421,9 @@ let stopped ~lane ~last_ask stop =
   stopped_with_pending ~lane ~last_ask ~pending_molt:Pending_molt_lattice.bottom stop
 ;;
 
-let interrupted ~before ~taken ~published stop =
+let interrupted phase ~before ~taken ~published stop =
   let pending_molt =
-    Pending_molt_lattice.recover ~before:before.pending_molt ~taken
+    Pending_molt_lattice.recover phase ~before:before.pending_molt ~taken
       ~published:published.pending_molt
   in
   stopped_with_pending ~lane:published.lane ~last_ask:published.last_ask ~pending_molt stop

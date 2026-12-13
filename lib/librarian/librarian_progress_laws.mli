@@ -202,3 +202,12 @@ module Handoff :
 
   val seed : Molt.held -> slot * bool
  end
+
+module Dispatch :
+ sig
+  type phase =
+  | Before_follow
+  | Followed
+
+  val pending : phase -> Molt.held -> Molt.held -> Molt.held -> Molt.held
+ end

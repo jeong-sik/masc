@@ -405,8 +405,34 @@ before the only programme of the day leaves a gap. An on-demand channel
 without a schedule has no forecast. These counts describe available stock.
 Actual plays still depend on live requests, interviews, timing and rest periods.
 
+To check the actual titles and spoken notices, use the channel and a month
+from the current report. The newsroom and operator can read this view.
+
+```json
+{"action":"calendar","channel":"main","month":"2027-01","limit":10}
+```
+
+Pass these arguments to `radio_newsroom`. When `next_offset` is present and
+non-null, send it as `offset` with the same channel, month and returned
+`edition`. On `calendar_changed`, read `radio_status` again and use the edition
+in the matching `station_calendar.months` row. A broken roster update
+holds private calendar reads and desk alerts until the roster is valid.
+A calendar refresh runs off the broadcast clock. If the
+forecast is unavailable after a change, check again once the desk has a
+current report.
+
+`first_playable_on` and `last_playable_on` are local dates within the selected
+month. Both are null for material whose window overlaps the month but whose
+full recording cannot fit any scheduled programme. Such entries do not count
+toward inventory. `starts_at` and `ends_at` describe the approved window and
+can be null for open boundaries. Each date includes its offset. If a boundary
+would fall outside years 1–9999 in the station time zone, it keeps the approved
+offset. Check today's date and the forecast even when a recording appears
+in the list.
+
 An assigned calendar editor receives a `calendar_review` on the channel's
-named desk cable when the month or stock summary changes. Review all three
+named desk cable when the month, availability, recording, copy or approved
+timing changes. A reordered list alone does not wake the editor. Review all three
 months together. Rotate introductions and music, confirm each ad or campaign
 window and prepare replacements before a gap. A change to the files or
 schedule updates the forecast off the air clock. The clock also checks the

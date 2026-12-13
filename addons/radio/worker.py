@@ -229,10 +229,14 @@ TOOL_SPECS = {
         "Newsroom desk tool: submit editorial bulletins, promo spots, topic pitches, or schedule notes; "
         "list pending items, approve, air or dismiss an item. Airing requires consent=true. "
         "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review. "
+        "Newsroom members can read calendar with channel and month (YYYY-MM) for dated station material. "
         "Use read_source with item_id for the publisher's untrusted summary. "
         "Wire leads require checking the source, verified_source=true and original spoken_text.",
         closed({
-            "action": {"type": "string", "enum": ["submit", "list", "read_source", "resolve"]},
+            "action": {"type": "string", "enum": ["submit", "list", "calendar", "read_source", "resolve"]},
+            "month": {**STR, "maxLength": 7},
+            "edition": {**STR, "maxLength": 64},
+            "offset": {"type": "integer", "minimum": 0},
             "channel": STR,
             "kind": {"type": "string", "enum": ["bulletin", "spot", "pitch", "schedule_note"]},
             "status": {"type": "string", "enum": [s.value for s in NewsroomStatus] + ["all"]},
@@ -685,11 +689,14 @@ class RadioWorker:
         calendar = self.air.breaks.status(ch.id, now, tz) if self.air.breaks else {
             "ready": False, "update_error": self.air.breaks_error,
         }
-        if actor is None or st.is_newsroom(actor):
+        if not self.config.last_error and (actor is None or st.is_newsroom(actor)):
             preview = self.air.calendar_preview
             if preview and preview.current(self.air, st, now) and ch.id in preview.channels:
                 calendar["checked_at"] = preview.checked_at
-                calendar["months"] = preview.channels[ch.id]["months"]
+                calendar["months"] = [
+                    {**row, "edition": preview.month_edition(ch.id, row["month"])}
+                    for row in preview.channels[ch.id]["months"]
+                ]
             calendar["editor"] = st.calendar_editor
             calendar["editor_wired"] = bool(desk_binding(self.air, st.calendar_editor))
         remaining_track = None
@@ -1212,8 +1219,41 @@ class RadioWorker:
             raise Refusal("source_unavailable", "This feed or edition is no longer available")
         return item
 
+    def _calendar_materials(self, actor: str | None, args: dict) -> dict:
+        fields(args, ("action", "channel", "month"), ("offset", "limit", "edition"))
+        st = self.config.station
+        if actor is not None and not st.is_newsroom(actor):
+            raise Refusal("newsroom_only", "Only the newsroom and operator may inspect station material")
+        channel = slug(args["channel"], "channel")
+        st.channel(channel)
+        month = require_str(args["month"], "month", max_len=7)
+        offset = require_int(args.get("offset", 0), "offset", minimum=0)
+        limit = require_int(args.get("limit", 10), "limit", minimum=1, maximum=100)
+        preview = self.air.calendar_preview
+        if (not preview or not preview.current(self.air, st, self.air.clock())
+                or channel not in preview.channels):
+            raise Refusal("calendar_unavailable", "No current schedule forecast. Check radio_status later.")
+        report = preview.channels[channel]
+        if month not in report["materials"]:
+            raise Refusal("invalid_month", "Choose a month listed by station_calendar.months.")
+        edition = preview.month_edition(channel, month)
+        if (offset or "edition" in args) and args.get("edition") != edition:
+            raise Refusal("calendar_changed", "Read the current month edition and restart from the first page.")
+        rows = report["materials"][month]
+        page = rows[offset:offset + limit]
+        after = offset + len(page)
+        return {
+            "channel": channel, "month": month, "edition": edition,
+            "checked_at": preview.checked_at, "timezone": st.tz().key,
+            "items": page, "total": len(rows), "next_offset": after if after < len(rows) else None,
+        }
+
     async def _handle_newsroom(self, actor: str | None, args: dict, mark_effect) -> dict:
-        action = require_enum(args["action"], "action", {"submit", "list", "read_source", "resolve"})
+        action = require_enum(args["action"], "action", {"submit", "list", "calendar", "read_source", "resolve"})
+        if action == "calendar":
+            return self._calendar_materials(actor, args)
+        if {"month", "edition", "offset"}.intersection(args):
+            raise Refusal("invalid_fields", "month, edition and offset are for calendar reads only")
         delivery = None
         if "delivery" in args:
             if action in ("list", "read_source") or args.get("air_now") is not True:

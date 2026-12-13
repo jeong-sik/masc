@@ -2187,6 +2187,146 @@ id = "lounge"''',
         self.assertFalse(await self._pump_news())
         self.assertFalse(self.voice.calls)
 
+    async def test_calendar_notifies_replacements_without_changing_counts_or_other_channels(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        await self._pump_news()
+        await self._pump_news()
+        clips = list(self.air.breaks.by_filename.values())
+        ad = next(c for c in clips if c.rotation.kind == "ad")
+        previous = self.air.calendar_preview.channels["main"]["months"]
+
+        async def publish(replacement):
+            rows = [replacement if c == ad else c for c in reversed(clips)]
+            self.air.breaks = StationBreaks(self.store.audio_dir, rows)
+            await refresh_calendar(self.air)
+            self.assertEqual(self.air.calendar_preview.channels["main"]["months"], previous)
+            return await self._pump_news()
+
+        self.assertFalse(await publish(ad))
+        new_file = "station-revised.mp3"
+        (self.store.audio_dir / new_file).write_bytes(b"ID3" + bytes(692))
+        revised = replace(ad, filename=new_file)
+        self.assertEqual(await publish(revised), ["desk-news-cal"])
+        self.assertFalse(await publish(revised))
+        corrected = replace(revised, notice="Updated station disclosure.", title="New campaign sponsor")
+        self.assertEqual(await publish(corrected), ["desk-news-cal"])
+        shorter = replace(corrected, rotation=replace(corrected.rotation, end=ad.rotation.end - 2))
+        self.assertEqual(await publish(shorter), ["desk-news-cal"])
+        self.assertFalse(await self._pump_news())
+        self.assertEqual(await publish(ad), ["desk-news-cal"])
+        self.assertFalse(self.voice.calls)
+
+    async def test_invalid_desk_reload_withholds_existing_and_replaced_material_until_repaired(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        args = {"action": "calendar", "channel": "main", "month": "2026-12"}
+        self.assertFalse((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        bad = (self.data_dir / "station.toml").read_text().replace(
+            'newsroom = ["news-cal", "news-ed"]', 'newsroom = ["news-ed"]',
+        )
+        self._write_station(bad)
+        self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        self.assertTrue(self.config.last_error)
+        self.assertFalse(await self._pump_news())
+        clips = [replace(c, notice="Pending approval") for c in self.air.breaks.by_filename.values()]
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        await refresh_calendar(self.air)
+        self.clock.advance(20)
+        self.assertFalse(await self._pump_news())
+        self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        self._write_station(bad.replace('calendar_editor = "news-cal"', 'calendar_editor = "news-ed"'))
+        await refresh_calendar(self.air)
+        self.clock.advance(20)
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.assertFalse(await self._pump_news())
+        self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
+        self.assertFalse((await self._keeper("news-ed", "radio_newsroom", args))["isError"])
+
+    async def test_calendar_keeps_campaign_limits_outside_the_station_calendar_range(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import Rotation, StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        clips = list(self.air.breaks.by_filename.values())
+        for end in ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59-07:00"):
+            rule = Rotation.parse({
+                "kind": "ad", "minute": 30, "channels": ["main"],
+                "starts_at": "2026-12-01T00:00:00+09:00", "ends_at": end,
+            }, rendered=True)
+            self.air.breaks = StationBreaks(self.store.audio_dir, [
+                replace(c, rotation=rule) if c.rotation.kind == "ad" else c for c in clips
+            ])
+            await refresh_calendar(self.air)
+            self.assertIn("lounge", self.air.calendar_preview.channels)
+            page = await self._keeper("news-cal", "radio_newsroom", {
+                "action": "calendar", "channel": "main", "month": "2027-01",
+            })
+            ad = next(item for item in page["structuredContent"]["items"] if item["kind"] == "ad")
+            self.assertEqual(datetime.fromisoformat(ad["ends_at"]).timestamp(), rule.end)
+            self.assertEqual(ad["starts_at"], "2026-12-01T00:00:00+09:00")
+            self.assertIsNotNone(ad["first_playable_on"])
+
+    async def test_calendar_details_are_private_paged_by_edition_and_expire_on_change(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        args = {"action": "calendar", "channel": "main", "month": "2027-01", "limit": 2}
+        async def read(actor="news-cal", **extra):
+            return await self._keeper(actor, "radio_newsroom", {**args, **extra})
+
+        self.assertTrue((await read())["isError"])
+        await refresh_calendar(self.air)
+        brief = (await self._keeper("news-cal", "radio_status", {"channel": "main"}))["structuredContent"]
+        calendar = brief["channel"]["station_calendar"]
+        self.assertNotIn("Station notice", json.dumps(calendar))
+        self.assertTrue((await read("host-a"))["isError"])
+        self.assertTrue((await read(month="2027-04"))["isError"])
+        self.assertTrue((await read(offset=2))["isError"])
+        self.assertTrue((await read(air_now=True))["isError"])
+        first = (await read())["structuredContent"]
+        self.assertTrue((await read(month="2026-12", offset=first["next_offset"],
+                                    edition=first["edition"]))["isError"])
+        self.assertEqual(first["edition"], calendar["months"][1]["edition"])
+        self.assertEqual(first["next_offset"], 2)
+        next_page = {**args, "offset": first["next_offset"], "edition": first["edition"]}
+        other = await self._operator("radio_newsroom", next_page)
+        page = other["structuredContent"]["result"]
+        self.assertIsNone(page["next_offset"])
+        rows = first["items"] + page["items"]
+        self.assertEqual(len(set(r["recording_id"] for r in rows)), 4)
+        ad = next(r for r in rows if r["kind"] == "ad")
+        self.assertEqual((ad["title"], ad["notice"], ad["minute"]), ("ad", "Station notice", 30))
+        self.assertEqual((ad["first_playable_on"], ad["last_playable_on"]), ("2027-01-01", "2027-01-14"))
+        self.assertFalse(ad["new"])
+        self.assertTrue(ad["ends_at"].endswith("+09:00"))
+        missed = next(r for r in rows if r["kind"] == "campaign")
+        self.assertIsNone(missed["first_playable_on"])
+        self.assertIsNone(missed["last_playable_on"])
+        self.assertNotIn(".mp3", json.dumps(rows))
+        self.assertNotIn("ad", [r["kind"] for r in (await read("news-ed", channel="lounge",
+                                                                limit=10))["structuredContent"]["items"]])
+        clips = [replace(c, title="New ad") if c.rotation.kind == "ad" else c
+                 for c in self.air.breaks.by_filename.values()]
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+        self.assertTrue((await read())["isError"])
+        await refresh_calendar(self.air)
+        self.assertTrue((await read(**next_page))["isError"])
+        self.assertNotEqual((await read())["structuredContent"]["edition"], first["edition"])
+        self.assertFalse(self.voice.calls)
+
     async def test_earlier_first_shortage_renews_the_calendar_brief(self):
         from dataclasses import replace
         from editorial import refresh_calendar

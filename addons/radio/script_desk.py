@@ -71,12 +71,15 @@ class ScriptDesk:
         show, start, end = ch.current_show(now, station.tz())
         if ch.shows and show is None:
             raise ValueError("The channel is outside its programme")
-        actual, _, _, _ = self.air.effective_host(ch, now, station.tz())
+        actual, shift, _, _ = self.air.effective_host(ch, now, station.tz())
         if not via_desk and actual is not None and actual != host:
             raise ValueError("The script belongs to a different host")
         context = show.to_public(start, end, station.credits) if show else {"title": ch.name}
         context["language"] = station.language
-        return identity("radio-programme", channel, actual, context), context
+        programme = identity("radio-programme", channel, actual, context)
+        if shift and shift["programme_booking_id"]:
+            programme = identity(programme, shift["programme_booking_id"])
+        return programme, context
 
     def _get(self, script_id: str) -> dict:
         row = self.db.execute(
@@ -566,9 +569,8 @@ class ScriptDesk:
                 reason = reason or "previous_song_changed"
         if voice and row["track_segment_id"] and not self._fits_intro(row, seg, now):
             reason = reason or "intro_too_late"
-        if voice and guest and ((not station.is_panelist(guest) and not station.allow_open_hosting)
-                                or guest in station.busy_hosts(now, exclude_channel=channel)
-                                or guest in self.store.active_shift_hosts(now, exclude_channel=channel)):
+        if voice and guest and (not station.panel_allowed(station.channel(channel), now, guest)
+                                or guest in self.air.busy_hosts(station, now, channel)):
             reason = reason or "guest_unavailable"
         if reason:
             self.db.execute(

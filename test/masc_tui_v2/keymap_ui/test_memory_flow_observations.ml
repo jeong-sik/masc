@@ -13,10 +13,36 @@ let test_missing_change () =
     (count Net_total [first; broken]);
   check int "unplaced intermediate change" 0 (count Net_total [first; broken; third]);
   check int "dated changes stay observable" 2 (count Flow_io [first; broken; third]);
-  check int "complete trajectory" 3 (count Net_total [first; tick 2 200.; third])
+  check int "complete trajectory" 3 (count Net_total [first; tick 2 200.; third]);
+  let projected total_now revisions =
+    let input = { (state revisions) with total_now } in
+    (Flow.build ~now_unix:400. ~mode:Net_total input).observed_count
+  in
+  let remove at_unix = { (tick 2 at_unix) with added = 0; removed = 1 } in
+  check int "clock rollback cannot reverse a withdrawal" 0
+    (projected 0 [tick 1 300.; remove 100.]);
+  check int "time ties respect revision order" 2 (projected 0 [remove 100.; first]);
+  check int "a total cannot predate an addition below zero" 0 (projected 0 [first]);
+  check int "a withdrawal cannot overflow the reconstructed count" 0
+    (projected Int.max_int [remove 100.])
+;;
+
+let test_balance () =
+  let module Balance = Memory_balance_laws in
+  let tick revision added removed : Balance.change =
+    { revision; placed = true; added; removed }
+  in
+  let result = option (pair int (list int)) in
+  check result "all post-change counts in original order" (Some (2, [4; 1; 3]))
+    (Balance.reconstruct Int.max_int 3 [tick 3 2 0; tick 2 0 3; tick 1 2 0]);
+  check result "an exact maximum is legal" (Some (Int.max_int, [0; Int.max_int]))
+    (Balance.reconstruct Int.max_int Int.max_int [tick 2 Int.max_int 0; tick 1 0 Int.max_int]);
+  check result "cannot add repeatedly past the limit" None
+    (Balance.reconstruct Int.max_int 0 [tick 2 0 Int.max_int; tick 1 0 1])
 ;;
 
 let () =
   run "memory_flow_observations"
-    ["net", [test_case "unplaced changes" `Quick test_missing_change]]
+    ["net", [test_case "unplaced changes" `Quick test_missing_change
+           ; test_case "bounded balances" `Quick test_balance]]
 ;;

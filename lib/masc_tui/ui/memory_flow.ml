@@ -105,42 +105,54 @@ let stats_of_array (arr : int array) =
   let n = Array.length arr in
   if n = 0 then (Observed.absent, Observed.absent, Observed.absent)
   else
-    let sum = ref 0 in
+    let sum = ref 0. in
     let peak = ref 0 in
     for i = 0 to n - 1 do
       let v = arr.(i) in
-      sum := !sum + v;
+      sum := !sum +. Float.of_int v;
       if v > !peak then peak := v
     done;
     let cur = float_of_int arr.(n - 1) in
     let pk = float_of_int !peak in
-    let avg = float_of_int !sum /. float_of_int n in
+    let avg = !sum /. float_of_int n in
     ( Observed.known ~observed_at:Clock.Mono.zero cur
     , Observed.known ~observed_at:Clock.Mono.zero pk
     , Observed.known ~observed_at:Clock.Mono.zero avg )
 
+let balances total rows =
+  let module Balance = Memory_balance_laws in
+  let nonnegative (r : revision_tick) = r.rev >= 0 && r.added >= 0 && r.removed >= 0 in
+  if total < 0 || not (List.for_all nonnegative rows) then None
+  else
+    let newest_first = List.rev_map (fun (r : revision_tick) ->
+      { Balance.revision = r.rev; placed = finite_pos r.at_unix;
+        added = r.added; removed = r.removed }) rows in
+    Balance.reconstruct Int.max_int total newest_first
+
 let build ~now_unix ~mode (inp : input) =
-  let valid =
-    inp.revisions
-    |> List.filter (fun (r : revision_tick) -> finite_pos r.at_unix)
-    |> List.sort (fun (a : revision_tick) (b : revision_tick) ->
-           let tc = Float.compare a.at_unix b.at_unix in
-           if tc <> 0 then tc else Int.compare a.rev b.rev)
+  let ordered =
+    List.stable_sort (fun (a : revision_tick) (b : revision_tick) ->
+      let tc = Float.compare a.at_unix b.at_unix in
+      if tc <> 0 then tc else Int.compare a.rev b.rev) inp.revisions
   in
-  (* The current total already reflects undated changes. Subtracting
-     only the dated rows would assign that balance to the wrong revision. *)
-  let incomplete = match mode with
-    | Flow_io -> false
-    | Net_total -> List.compare_lengths valid inp.revisions <> 0
+  (* Individual dated changes survive an incomplete timeline. The total
+     needs every change in order, even when just one point can be dated. *)
+  let valid, balance, incomplete =
+    match mode with
+    | Flow_io ->
+      List.filter (fun (r : revision_tick) -> finite_pos r.at_unix) ordered, None, false
+    | Net_total ->
+      match balances inp.total_now ordered with
+      | Some _ as series -> ordered, series, false
+      | None -> [], None, true
   in
-  let valid = if incomplete then [] else valid in
   let observed_count = List.length valid in
   let window = time_window_of_kind inp.window in
   let subtitle =
     match valid with
     | [] when incomplete ->
-        Some (Say.make ~ko:"시각을 확인할 수 없는 변경이 있어 총량을 계산할 수 없습니다."
-                ~en:"The total is unavailable because a change has no usable time.")
+        Some (Say.make ~ko:"시각과 증감 기록으로 총량을 확인할 수 없습니다."
+                ~en:"The dates and changes do not support a total.")
     | [] ->
         Some
           (Say.make
@@ -210,92 +222,28 @@ let build ~now_unix ~mode (inp : input) =
         subtitle;
         observed_count = 0;
       }
-  | 1 -> (
-      let single = List.hd valid in
-      let kind =
-        match mode with
-        | Flow_io ->
-            let up_arr = [| Int.max 0 single.added |] in
-            let dn_arr = [| Int.max 0 single.removed |] in
-            let up_cur, up_pk, up_avg = stats_of_array up_arr in
-            let dn_cur, dn_pk, dn_avg = stats_of_array dn_arr in
-            Chart.Spec.Dual_inverted
-              {
-                upper =
-                  {
-                    label = Say.make ~ko:"+추가" ~en:"+Added";
-                    unit = Format_val.Count;
-                    gradient = Chart.Gradient.Efficiency;
-                    samples = [| sample_of_int up_arr.(0) |];
-                    current = up_cur;
-                    peak = up_pk;
-                    avg = up_avg;
-                    delta_pct = None;
-                  };
-                lower =
-                  {
-                    label = Say.make ~ko:"-제거" ~en:"-Removed";
-                    unit = Format_val.Count;
-                    gradient = Chart.Gradient.Warm_flow;
-                    samples = [| sample_of_int dn_arr.(0) |];
-                    current = dn_cur;
-                    peak = dn_pk;
-                    avg = dn_avg;
-                    delta_pct = None;
-                  };
-                scale = Chart.Scale.Synced_pair;
-                window;
-              }
-        | Net_total ->
-            let tot = Int.max 0 inp.total_now in
-            let tot_arr = [| tot |] in
-            let cur, pk, avg = stats_of_array tot_arr in
-            Chart.Spec.Time_series
-              {
-                series =
-                  {
-                    label = Say.make ~ko:"총량" ~en:"Total";
-                    unit = Format_val.Count;
-                    gradient = Chart.Gradient.Ai_flow;
-                    samples = [| sample_of_int tot |];
-                    current = cur;
-                    peak = pk;
-                    avg;
-                    delta_pct = None;
-                  };
-                scale = Chart.Scale.Auto_ceil { floor = 0.0; nice_step = true };
-                window;
-              }
-      in
-      {
-        spec = { Chart.Spec.title; kind; hotkey_hint };
-        subtitle;
-        observed_count = 1;
-      })
   | _ ->
-      let n_buckets = bucket_count_for ~rev_count:observed_count inp.window in
+      let n_buckets = if observed_count = 1 then 1
+        else bucket_count_for ~rev_count:observed_count inp.window in
       let t_start, t_end = resolve_time_bounds ~now_unix inp valid in
       let span = t_end -. t_start in
-      let added_b = Array.make n_buckets 0 in
-      let removed_b = Array.make n_buckets 0 in
-      List.iteri
-        (fun idx (r : revision_tick) ->
-          let bi =
-            if span > 0.0 then
-              let ratio = (r.at_unix -. t_start) /. span in
-              let clamped = Float.max 0.0 (Float.min 1.0 ratio) in
-              let raw = int_of_float (Float.floor (clamped *. float_of_int n_buckets)) in
-              Int.max 0 (Int.min (n_buckets - 1) raw)
-            else
-              let raw = idx * n_buckets / Int.max 1 observed_count in
-              Int.max 0 (Int.min (n_buckets - 1) raw)
-          in
-          added_b.(bi) <- added_b.(bi) + Int.max 0 r.added;
-          removed_b.(bi) <- removed_b.(bi) + Int.max 0 r.removed)
-        valid;
+      let bucket idx (r : revision_tick) =
+        if span > 0.0 then
+          let ratio = (r.at_unix -. t_start) /. span in
+          let clamped = Float.max 0.0 (Float.min 1.0 ratio) in
+          let raw = int_of_float (Float.floor (clamped *. float_of_int n_buckets)) in
+          Int.max 0 (Int.min (n_buckets - 1) raw)
+        else idx * n_buckets / observed_count
+      in
       let kind =
-        match mode with
-        | Flow_io ->
+        match balance with
+        | None ->
+            let added_b = Array.make n_buckets 0 in
+            let removed_b = Array.make n_buckets 0 in
+            List.iteri (fun idx r ->
+              let i = bucket idx r in
+              added_b.(i) <- added_b.(i) + Int.max 0 r.added;
+              removed_b.(i) <- removed_b.(i) + Int.max 0 r.removed) valid;
             let up_cur, up_pk, up_avg = stats_of_array added_b in
             let dn_cur, dn_pk, dn_avg = stats_of_array removed_b in
             Chart.Spec.Dual_inverted
@@ -325,25 +273,22 @@ let build ~now_unix ~mode (inp : input) =
                 scale = Chart.Scale.Synced_pair;
                 window;
               }
-        | Net_total ->
-            let net_window_delta =
-              let acc = ref 0 in
-              for i = 0 to n_buckets - 1 do
-                acc := !acc + added_b.(i) - removed_b.(i)
-              done;
-              !acc
-            in
-            let running = ref (Int.max 0 (inp.total_now - net_window_delta)) in
-            let stock =
-              Array.init n_buckets (fun i ->
-                  running := Int.max 0 (!running + added_b.(i) - removed_b.(i));
-                  !running)
-            in
+        | Some (opening, posts) ->
+            (* The proof gives one count per change in time order. A
+               bucket closes on its last change. Empty buckets carry
+               the preceding balance without repeating the arithmetic. *)
+            let placed = Array.make n_buckets None in
+            let posts = Array.of_list posts in
+            List.iteri (fun i row -> placed.(bucket i row) <- Some posts.(i)) valid;
+            let running = ref opening in
+            let stock = Array.map (fun value ->
+              running := Option.value ~default:!running value;
+              !running) placed in
             let cur, pk, avg = stats_of_array stock in
             let delta_pct =
               let first = stock.(0) in
               let last = stock.(n_buckets - 1) in
-              if first > 0 then
+              if n_buckets > 1 && first > 0 then
                 Some (100.0 *. float_of_int (last - first) /. float_of_int first)
               else None
             in
@@ -366,7 +311,7 @@ let build ~now_unix ~mode (inp : input) =
       in
       {
         spec = { Chart.Spec.title; kind; hotkey_hint };
-        subtitle = None;
+        subtitle;
         observed_count;
       }
 

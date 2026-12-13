@@ -1,0 +1,6 @@
+(include_subdirs no)
+
+(library
+ (name masc_memory_balance_laws)
+ (public_name masc.memory_balance_laws)
+ (wrapped false))

@@ -18,4 +18,4 @@
 (test
  (name test_memory_flow_observations)
  (modules test_memory_flow_observations)
- (libraries masc_tui_core masc_tui_term masc_tui_ui alcotest))
+ (libraries masc.memory_balance_laws masc_tui_core masc_tui_term masc_tui_ui alcotest))

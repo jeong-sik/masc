@@ -1811,7 +1811,6 @@ class RadioStore:
                 clean_host, status.value, slot_end, clean_title, clean_note, roster_managed,
             ):
                 return prior
-            shift_id = identity("radio-shift-v2", cid, slot_start, clean_host, os.urandom(16).hex())
             if status in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
                 conflict = self.db.execute(
                     """
@@ -1827,6 +1826,17 @@ class RadioStore:
                     raise ValueError(
                         f"Host '{clean_host}' already has an overlapping shift commitment on channel '{conflict['channel']}'"
                     )
+                if (prior and prior["status"] in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+                        and (prior["host"], prior["slot_end"], prior["show_title"]) == (clean_host, slot_end, clean_title)):
+                    # Confirmation and note edits are not handovers. Keep the
+                    # original programme, decision handle and airtime counters.
+                    self.db.execute(
+                        """UPDATE shifts SET status = ?, note = ?, roster_managed = ?, updated_at = ?
+                           WHERE id = ?""",
+                        (status.value, clean_note, roster_managed, ts, prior["id"]),
+                    )
+                    return self.get_shift_by_id(prior["id"])
+            shift_id = identity("radio-shift-v2", cid, slot_start, clean_host, os.urandom(16).hex())
             self.db.execute(
                 """
                 INSERT INTO shifts(
@@ -1869,6 +1879,34 @@ class RadioStore:
             (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, ShiftStatus.INVITED.value),
         )
         return [dict(row) for row in rows]
+
+    def pending_work_channels(self) -> set[str]:
+        rows = self.db.execute(
+            """SELECT channel FROM segments WHERE status = ?
+               UNION SELECT channel FROM panel_asks WHERE state = ?""",
+            (SegmentStatus.QUEUED.value, AskState.OPEN.value),
+        )
+        return {row["channel"] for row in rows}
+
+    def shift_released(self, row: dict, host: str) -> bool:
+        """A pending or declined replacement does not undo the original release."""
+        if row["status"] == ShiftStatus.RELEASED and row["host"] == host:
+            return True
+        if row["status"] not in (ShiftStatus.INVITED, ShiftStatus.DECLINED, ShiftStatus.RELEASED):
+            return False
+        # A later assignment of this presenter or a replaced programme clears
+        # the old release. Invitations alone do not change the assignment.
+        prior = self.db.execute(
+            """SELECT status FROM shift_history
+               WHERE channel = ? AND slot_start = ?
+                 AND (status = ? OR (slot_end = ? AND show_title = ? AND host = ?
+                                      AND status IN (?, ?, ?)))
+               ORDER BY seq DESC LIMIT 1""",
+            (row["channel"], row["slot_start"], ShiftStatus.SUPERSEDED.value,
+             row["slot_end"], row["show_title"], host, ShiftStatus.RELEASED.value,
+             ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
+        ).fetchone()
+        return prior is not None and prior["status"] == ShiftStatus.RELEASED
 
     def active_shift_for_host(self, host: str, now: float) -> dict | None:
         clean_host = handle(host)

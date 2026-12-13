@@ -752,9 +752,8 @@ class RadioWorker:
 
         extra_busy = self.air.busy_hosts(st, now, ch.id)
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
-        open_asks = self.store.open_panel_asks(
-            channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds,
-        )
+        open_asks = [a for a in self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
+                     if self.air.question_live(a, now)]
         raw_callout = (
             self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
             if (active_host and not open_asks) else None
@@ -869,6 +868,8 @@ class RadioWorker:
         )
         items = []
         for ask in asks:
+            if not self.air.question_live(ask, now):
+                continue
             try:
                 ch = st.channel(ask["channel"])
                 show, s_ts, e_ts = ch.current_show(now, tz)
@@ -1010,7 +1011,10 @@ class RadioWorker:
                 raise Refusal("past_slot", "Cannot book a shift that has already ended")
             note = require_str(args["note"], "note", max_len=200) if "note" in args else ""
             # Guard against hijacking another host's already-committed/on-air 2-hour shift on this channel
-            _, existing_slot, _, _ = self.air.effective_host(ch, s_ts, tz)
+            present_host, existing_slot, _, _ = self.air.effective_host(ch, s_ts, tz)
+            if (actor is not None and actor == target_host and existing_slot
+                    and self.store.shift_released(existing_slot, actor)):
+                raise Refusal("shift_occupied", "A released presenter requires a new assignment")
             if (
                 actor is not None
                 and existing_slot is not None
@@ -1046,6 +1050,8 @@ class RadioWorker:
                         "shift_conflict",
                         f"Host '{target_host}' already has an overlapping shift commitment on channel '{conflict}'",
                     )
+                if actor is not None and present_host is not None and present_host != actor:
+                    raise Refusal("shift_occupied", f"Slot is scheduled for '{present_host}' on channel '{ch.id}'")
             mark_effect()
             saved = self.store.upsert_shift(
                 channel=ch.id,

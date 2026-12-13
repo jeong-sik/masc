@@ -697,11 +697,16 @@ class AirEngine:
                     or (row["roster_managed"] and row["status"] == ShiftStatus.ON_AIR
                         and row["host"] != scheduled)):
             row = None
+        if (row and row["status"] in (ShiftStatus.INVITED, ShiftStatus.COMMITTED, ShiftStatus.ON_AIR)
+                and not self.config.station.can_host_shift(row["host"])):
+            # Match the next reconciliation without changing the database on read.
+            # Only the cover has gone. Earlier releases still belong to this slot.
+            row = {**row, "status": ShiftStatus.RELEASED.value, "note": "presenter_removed"}
         if row:
             state = ShiftStatus(row["status"])
             if state in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
-                if self.config.station.can_host_shift(row["host"]):
-                    return row["host"], row, start, end
+                return row["host"], row, start, end
+            if scheduled and self.store.shift_released(row, scheduled):
                 return None, row, start, end
             if state in (ShiftStatus.DECLINED, ShiftStatus.RELEASED):
                 if row["host"] == scheduled:
@@ -729,16 +734,22 @@ class AirEngine:
         enabled = {c.id: c for c in st.channels if c.enabled}
         for row in self.store.outstanding_shifts(now):
             ch = enabled.get(row["channel"])
-            if ch is not None and st.can_host_shift(row["host"]):
+            if ch is not None:
                 show, start, end = ch.current_show(row["slot_start"], st.tz())
                 matches_host = not row["roster_managed"] or ch.active_host(start, st.tz()) == row["host"]
                 if (matches_host and (show or not ch.shows) and (start, end, show.title if show else ch.name)
                         == (row["slot_start"], row["slot_end"], row["show_title"])):
+                    if not st.can_host_shift(row["host"]):
+                        self.store.transition_shift(
+                            row["id"], ShiftStatus.RELEASED, now=now, note="presenter_removed",
+                        )
                     continue
             self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=now, note="programme_removed")
-            if row["slot_start"] <= now:
-                self.store.close_channel_asks(row["channel"], reason="programme_removed", now=now)
-                self.store.cancel_queued(row["channel"])
+        # A paused channel may have an intro and a question before its first shift.
+        # Keep enabled channels' work for the normal programme-key check.
+        for channel in self.store.pending_work_channels() - enabled.keys():
+            self.store.close_channel_asks(channel, reason="programme_removed", now=now)
+            self.store.cancel_queued(channel)
 
     def shift_conflict(self, host: str, channel: str, start: int, end: int) -> str | None:
         """Include recurring programmes that have no database row yet."""
@@ -798,10 +809,25 @@ class AirEngine:
 
     def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float):
         host, _, start, _ = self.effective_host(ch, now, st.tz())
-        if ch.shows and (host != ask["host"] or ask["created_at"] < start):
+        if not st.allow_open_hosting and not st.is_panelist(ask["guest"]):
+            raise ValueError("The guest is no longer on the panel roster")
+        if ((ch.shows and ask["created_at"] < start) or (host and host != ask["host"])
+                or (ch.shows and not host)):
             raise ValueError("The inviting host's programme has ended")
         if ask["guest"] in self.busy_hosts(st, now, ch.id):
             raise ValueError("The guest is now hosting another channel")
+
+    def question_live(self, ask: dict, now: float) -> bool:
+        st = self.config.station
+        if (ask["state"] != AskState.OPEN
+                or ask["created_at"] + st.panel_ask_timeout_seconds <= now):
+            return False
+        try:
+            ch = st.channel(ask["channel"])
+            self._check_guest_duty(st, ch, ask, now)
+        except ValueError:
+            return False
+        return ch.enabled
 
     async def tick(self, now: float | None = None):
         t0 = time.monotonic()
@@ -816,7 +842,7 @@ class AirEngine:
         ts = float(self.clock()) if now is None else now
         self._next_boundary = None
         self._fallback_channels.clear()
-        if self._shutting_down or self.store.mode() != PlaybackMode.LIVE:
+        if self._shutting_down:
             self._retire_fallbacks()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
@@ -845,6 +871,10 @@ class AirEngine:
                     pending_action = ("stop", None)
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
             pending_action = ("stop", None)
+        if self.store.mode() != PlaybackMode.LIVE:
+            self._retire_fallbacks()
+            await self._discard_standby(list(self._standby))
+            return ("stop", None)
         for ch in st.channels:
             if not ch.enabled:
                 self._clear_channel_wakes(ch.id)
@@ -1033,6 +1063,9 @@ class AirEngine:
                     )
 
         panel_cutoff = now - st.panel_ask_timeout_seconds
+        def belongs_to_presenter(ask: dict) -> bool:
+            return ask["host"] == active_host and (not ch.shows or ask["created_at"] >= slot_start)
+
         withdrawn = []
         for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
             try:
@@ -1041,10 +1074,12 @@ class AirEngine:
                 if self.store.resolve_panel_ask(
                     ask["id"], AskState.WITHDRAWN, decline_reason="programme_changed", now=now,
                 ):
-                    withdrawn.append(ask)
+                    if belongs_to_presenter(ask):
+                        withdrawn.append(ask)
         expired_asks = self.store.expire_stale_panel_asks(
             ch.id, now - st.panel_ask_timeout_seconds, now=now,
         )
+        expired_asks = [ask for ask in expired_asks if belongs_to_presenter(ask)]
         self.store.expire_stale_standby_offers(ch.id, now)
         slot_state = (active_host, slot_start)
         prev_slot_state = self._active_slot_state.get(ch.id)
@@ -1779,6 +1814,8 @@ class AirEngine:
             raise ValueError("Live panel replies cannot be recorded in rehearsal")
         if not self.store.panel_reply_allowed(aid, ts - st.panel_ask_timeout_seconds):
             raise ValueError("Panel ask expired")
+        if not self.question_live(ask, ts):
+            raise ValueError("Panel question is no longer live")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -2036,6 +2073,9 @@ class AirEngine:
             await self._discard_standby([channel_id])
             self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
+            for row in self.store.outstanding_shifts(ts):
+                if row["channel"] == channel_id:
+                    self.store.transition_shift(row["id"], ShiftStatus.SUPERSEDED, now=ts, note="channel_closed")
             self.store.stop_handoff(channel_id)
             cancelled = self.scripts.cancel_channel_queue(channel_id)
             closed_asks = self.store.close_channel_asks(channel_id, now=ts)

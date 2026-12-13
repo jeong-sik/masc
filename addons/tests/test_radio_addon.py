@@ -747,6 +747,18 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.cfg_path.write_text(schedule)
         self.config.reload_strict()
 
+    async def test_future_self_booking_respects_an_unmaterialized_timetable(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        slot = {"action": "book", "channel": "cinema", "slot_index": 0}
+        conflict = await self._call_keeper("host-a", "radio_shifts", slot)
+        self.assertEqual(conflict["structuredContent"].get("code"), "shift_conflict")
+        occupied = await self._call_keeper("guest-c", "radio_shifts", slot)
+        self.assertEqual(occupied["structuredContent"].get("code"), "shift_occupied")
+        self.assertIsNone(self.store.get_shift("cinema", _kst_ts(16, 0)))
+        booked = await self._call_keeper("host-b", "radio_shifts", slot)
+        self.assertEqual(booked["structuredContent"]["shift"]["status"], "committed")
+
     async def test_booking_checks_the_other_timetable_before_first_tick(self):
         self.now = _kst_ts(13)
         # Explicit shifts have not been created yet. The interval intersects
@@ -834,6 +846,88 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(attempt["isError"])
         self.assertIsNone(self.store.active_shift_for_host("host-b", self.now))
 
+    async def _release_future_cinema(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        book = {"action": "book", "channel": "cinema", "slot_index": 0, "host": "host-b"}
+        original = (await self._call_op("radio_shifts", book))["structuredContent"]["result"]["shift"]
+        result = await self._call_op("radio_shifts", {"action": "release", "shift_id": original["id"]})
+        self.assertEqual(result["structuredContent"]["result"]["shift"]["status"], "released")
+        return book
+
+    async def test_released_presenter_stays_off_during_cover_decisions(self):
+        book = await self._release_future_cinema()
+        invitation = {**book, "host": "guest-c"}
+        st = self.config.station
+        ch = st.channel("cinema")
+        start = _kst_ts(16, 0)
+        first = (await self._call_keeper("host-a", "radio_shifts", invitation))["structuredContent"]["shift"]
+        self.assertIsNone(self.air.effective_host(ch, start, st.tz())[0])
+        await self._call_keeper("guest-c", "radio_shifts", {"action": "decline", "shift_id": first["id"]})
+        self.assertIsNone(self.air.effective_host(ch, start, st.tz())[0])
+        second = (await self._call_keeper("host-a", "radio_shifts", invitation))["structuredContent"]["shift"]
+        self.now = start
+        await self.air.tick(self.now)
+        self.assertIsNone(self.air.active_shift("host-b", self.now))
+        self.assertEqual(self.store.get_shift_by_id(second["id"])["status"], "invited")
+        accepted = await self._call_keeper("guest-c", "radio_shifts", {"action": "accept", "shift_id": second["id"]})
+        self.assertEqual(accepted["structuredContent"]["shift"]["status"], "on_air")
+        self.assertEqual(self.air.effective_host(ch, start, st.tz())[0], "guest-c")
+
+    async def test_losing_a_cover_invitation_does_not_restore_a_released_presenter(self):
+        book = await self._release_future_cinema()
+        invitation = {**book, "host": "guest-c"}
+        pending = (await self._call_keeper("host-a", "radio_shifts", invitation))["structuredContent"]["shift"]
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML)
+        self.config.reload_strict()
+        st = self.config.station
+        start = _kst_ts(16)
+        for phase in ("before tick", "after tick", "reinvited"):
+            with self.subTest(phase=phase):
+                if phase == "after tick":
+                    await self.air.tick(self.now)
+                    self.assertEqual(self.store.get_shift_by_id(pending["id"])["status"], "released")
+                if phase == "reinvited":
+                    self._add_substitute()
+                    st = self.config.station
+                    again = (await self._call_keeper("host-a", "radio_shifts", invitation))["structuredContent"]["shift"]
+                    self.assertNotEqual(again["id"], pending["id"])
+                self.assertIsNone(self.air.effective_host(st.channel("cinema"), start, st.tz())[0])
+                self.assertTrue((await self._call_keeper("host-b", "radio_shifts", book))["isError"])
+        accepted = await self._call_keeper("guest-c", "radio_shifts", {"action": "accept", "shift_id": again["id"]})
+        self.assertFalse(accepted["isError"], accepted)
+        self.assertEqual(self.air.effective_host(st.channel("cinema"), start, st.tz())[0], "guest-c")
+
+    async def test_future_self_booking_cannot_undo_a_release(self):
+        book = await self._release_future_cinema()
+        for invite in (False, True):
+            if invite:
+                await self._call_keeper("host-a", "radio_shifts", {**book, "host": "guest-c"})
+            attempt = await self._call_keeper("host-b", "radio_shifts", book)
+            self.assertEqual(attempt["structuredContent"].get("code"), "shift_occupied")
+        restored = await self._call_op("radio_shifts", book)
+        self.assertEqual(restored["structuredContent"]["result"]["shift"]["status"], "committed")
+        cover = await self._call_op("radio_shifts", {**book, "host": "guest-c"})
+        await self._call_op("radio_shifts", {
+            "action": "release", "shift_id": cover["structuredContent"]["result"]["shift"]["id"],
+        })
+        st = self.config.station
+        self.assertEqual(self.air.effective_host(st.channel("cinema"), _kst_ts(16), st.tz())[0], "host-b")
+
+    async def test_superseded_programme_does_not_inherit_a_release(self):
+        book = await self._release_future_cinema()
+        invite = {**book, "host": "guest-c"}
+        first = (await self._call_keeper("host-a", "radio_shifts", invite))["structuredContent"]["shift"]
+        self.cfg_path.write_text(self.cfg_path.read_text().replace("Afternoon Cinema", "Festival"))
+        self.config.reload_strict()
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_shift_by_id(first["id"])["status"], "superseded")
+        self._add_substitute()
+        await self._call_keeper("host-a", "radio_shifts", invite)
+        st = self.config.station
+        owner, row, _, _ = self.air.effective_host(st.channel("cinema"), _kst_ts(16), st.tz())
+        self.assertEqual((owner, row["status"]), ("host-b", "invited"))
+
     async def test_reinvitation_requires_a_new_decision_and_webhook(self):
         self._add_substitute()
         self.now = _kst_ts(14)
@@ -853,6 +947,86 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.get_shift_by_id(second)["status"], "invited")
         signals = self.store.due_signals(self.now)
         self.assertTrue(any(json.loads(s["payload_json"]).get("shift_id") == second for s in signals))
+
+    async def test_reconfirm_and_edit_do_not_restart_the_shift_or_erase_airtime(self):
+        await self.air.tick(self.now)
+        start = _kst_ts(16, 0)
+        self.store.record_shift_break("cinema", start, self.now)
+        self.store.record_shift_miss("cinema", start, self.now)
+        original = self.store.get_shift("cinema", start)
+        self.assertTrue(original["roster_managed"])
+        self.assertEqual((original["breaks_delivered"], original["missed_breaks"]), (1, 1))
+
+        def starts():
+            return [sig["id"] for sig in self.store.due_signals(self.now)
+                    if sig["kind"] == SignalKind.SHIFT_START and sig["binding"] == "mic-host-b"]
+
+        first = starts()
+        self.assertEqual(len(first), 1)
+        for memo in ("Confirmed", "Updated production notes"):
+            self.now += 1
+            result = await self._call_op("radio_shifts", {
+                "action": "book", "channel": "cinema", "slot_index": 0, "host": "host-b", "note": memo,
+            })
+            self.assertFalse(result["isError"])
+            await self.air.tick(self.now)
+            saved = self.store.get_shift("cinema", start)
+            self.assertFalse(saved["roster_managed"])
+            self.assertEqual(saved["note"], memo)
+            for attr in ("id", "created_at", "status", "breaks_delivered", "missed_breaks", "last_checkin_at"):
+                self.assertEqual(saved[attr], original[attr], attr)
+            self.assertEqual(starts(), first)
+
+    async def test_closing_popup_frees_presenter_without_waiting_for_tick(self):
+        self._add_substitute()
+        opened = await self._call_op("radio_configure", {
+            "action": "open_channel", "channel_id": "pop", "name": "Pop",
+            "host": "guest-c", "start_hour": 15, "end_hour": 20,
+        })
+        self.assertEqual(opened["structuredContent"]["status"], "confirmed")
+        await self.air.tick(self.now)
+        shift = self.air.active_shift("guest-c", self.now)
+        closed = await self._call_op("radio_configure", {"action": "close_channel", "channel_id": "pop"})
+        self.assertEqual(closed["structuredContent"]["status"], "confirmed")
+        self.assertEqual(self.store.get_shift_by_id(shift["id"])["status"], "superseded")
+        replacement = await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "slot_index": 0, "host": "guest-c",
+        })
+        self.assertEqual(replacement["structuredContent"]["status"], "confirmed")
+
+    async def test_paused_reload_retires_future_bookings_and_unassigned_work(self):
+        self.store.set_mode(PlaybackMode.OFF)
+        book = {"action": "book", "channel": "cinema", "slot_index": 0, "host": "host-b", "date": "2026-06-16"}
+        tomorrow = (await self._call_op("radio_shifts", book))["structuredContent"]["result"]["shift"]
+        await self.air.tick(self.now)
+        for channel in ("main", "cinema", "retired"):
+            self.store.enqueue_segment(channel=channel, kind=SegmentKind.VOICE, duration=5, now=self.now)
+            self.store.create_panel_ask(channel=channel, host="host-b", guest="guest-c", prompt="Hello?", now=self.now)
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace('id = "cinema"', 'id = "cinema"\nenabled = false'))
+        self.config.reload_strict()
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_shift_by_id(tomorrow["id"])["status"], "superseded")
+        self.assertTrue(self.store.next_queued("main"))
+        self.assertTrue(self.store.open_panel_asks(channel="main"))
+        for channel in ("cinema", "retired"):
+            self.assertIsNone(self.store.next_queued(channel))
+            self.assertFalse(self.store.open_panel_asks(channel=channel))
+        booked = await self._call_op("radio_shifts", {**book, "channel": "main"})
+        self.assertEqual(booked["structuredContent"]["status"], "confirmed")
+
+    async def test_removed_substitute_no_longer_occupies_slot_before_tick(self):
+        self._add_substitute()
+        self.now = _kst_ts(14)
+        book = {"action": "book", "channel": "cinema", "slot_index": 0}
+        await self._call_op("radio_shifts", {**book, "host": "guest-c"})
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML)
+        self.config.reload_strict()
+        listing = await self._call_keeper("host-b", "radio_shifts", {"action": "list", "channel": "cinema"})
+        row, = listing["structuredContent"]["shifts"]
+        self.assertEqual((row["host"], row["status"], row["shift_id"]), ("host-b", "scheduled", None))
+        saved = (await self._call_keeper("host-b", "radio_shifts", book))["structuredContent"]["shift"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_shift_by_id(saved["id"])["status"], "committed")
 
     async def test_disabled_booth_releases_host_and_open_questions(self):
         self._add_substitute()
@@ -967,6 +1141,48 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertTrue(any(sig["binding"] == "mic-host-a" and sig["kind"] == SignalKind.BREAK_DUE
                             for sig in self.store.due_signals(self.now)))
+
+    async def test_continuous_channel_panel_ask_does_not_survive_new_presenter(self):
+        self.now = _kst_ts(14, 59) + 55
+        config = MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]
+        self.cfg_path.write_text(config)
+        self.config.reload_strict()
+        result = await self.air.speak(actor="host-a", text="Your view?", consent=True, ask_guest="guest-c")
+        self.now += 6
+        await self.air.tick(self.now)
+        self.assertTrue(self.store.open_panel_asks(channel="main"))
+        self.cfg_path.write_text(config.replace('default_host = "host-a"', 'default_host = "host-b"'))
+        self.config.reload_strict()
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": result["panel_ask"]["ask_id"], "decision": "decline",
+        })
+        self.assertTrue(reply["isError"])
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_REPLY for s in self.store.due_signals(self.now)))
+        await self.air.tick(self.now)
+        ask = self.store.get_panel_ask(result["panel_ask"]["ask_id"])
+        self.assertEqual(ask["state"], "withdrawn")
+        self.assertFalse(any("panel_missed" in json.loads(s["payload_json"])
+                             for s in self.store.due_signals(self.now)))
+
+    async def test_status_and_inbox_hide_timed_out_questions_before_next_tick(self):
+        line = await self.air.speak(actor="host-a", text="A question", consent=True, ask_guest="guest-c")
+        ask_id = line["panel_ask"]["ask_id"]
+
+        async def questions():
+            status = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            inbox = await self._call_keeper("guest-c", "radio_inbox", {"channel": "main"})
+            return ([a["ask_id"] for a in status["structuredContent"]["channel"]["open_panel_asks"]],
+                    [a["ask_id"] for a in inbox["structuredContent"]["questions"]])
+
+        self.assertEqual(await questions(), ([ask_id], [ask_id]))
+        self.now += self.config.station.panel_ask_timeout_seconds
+        self.assertEqual(await questions(), ([], []))
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {"ask_id": ask_id, "decision": "decline"})
+        self.assertTrue(result["isError"])
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_REPLY for s in self.store.due_signals(self.now)))
+        await self.air.tick(self.now)
+        self.assertTrue(any(json.loads(s["payload_json"]).get("reason") == "panel_timeout"
+                            for s in self.store.due_signals(self.now)))
 
     async def test_released_cover_does_not_double_book_the_recurring_host(self):
         self._add_substitute()

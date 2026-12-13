@@ -1962,7 +1962,7 @@
     if (tuned) startMeterLoop();
     const tune = document.getElementById("tune");
     if (tune && tuned) {
-      tune.textContent = "Stop";
+      tune.textContent = listening?.tuneLabel(true) || "Stop";
       tune.classList.add("is-tuned");
     }
     const slider = document.getElementById("volume");
@@ -2401,8 +2401,14 @@
         : stageYtKey ? `stage-yt:${stageYtKey}`
         : null;
 
+      // MusicKit authorization can finish inside the first play request.
+      // The next poll then has a connected route for the song already playing.
+      const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId
-          && desiredDeckKey === activeDeckKey && activeRoute === (route?.key || null)) return;
+          && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
+        activeRoute = route?.key || null;
+        return;
+      }
       activeRoute = route?.key || null;
       const panelHandoff = seg.is_panel === true && ["voice", "track", "spot"].includes(activeKind)
         && activeSegId !== null && seg.id !== activeSegId;

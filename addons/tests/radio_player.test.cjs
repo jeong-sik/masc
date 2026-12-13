@@ -1860,7 +1860,11 @@ test("a late YouTube unlock cannot undo Mute or play an expired selection", asyn
     YT: {
       PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
       Player: class {
-        constructor(el, opts) { events = opts.events; }
+        constructor(el, opts) {
+          events = opts.events;
+          // Each new iframe signals readiness, including a return after a pause.
+          queueMicrotask(events.onReady);
+        }
         loadVideoById({ startSeconds }) { calls.push(startSeconds); }
         stopVideo() {}
         unMute() { calls.push("unmute"); }
@@ -1871,8 +1875,6 @@ test("a late YouTube unlock cannot undo Mute or play an expired selection", asyn
   });
   const video = track("yt", { video: "b".repeat(11) });
   r.radio.sync(video);
-  await flush();
-  events.onReady();
   await flush();
   events.onStateChange({ data: 1 });
   events.onStateChange({ data: 2 });
@@ -2142,7 +2144,11 @@ test("late YouTube playback and end events stay with the previous video", async 
     YT: {
       PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
       Player: class {
-        constructor(el, opts) { events = opts.events; }
+        constructor(el, opts) {
+          events = opts.events;
+          // Each new iframe signals readiness, including a return after a pause.
+          queueMicrotask(events.onReady);
+        }
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() {} unMute() {} playVideo() {}
       },
@@ -2153,8 +2159,6 @@ test("late YouTube playback and end events stay with the previous video", async 
   const clip = id => track(id, { video: id.repeat(11) });
   const event = (id, data) => ({ target: { getVideoData: () => ({ video_id: id.repeat(11) }) }, data });
   r.radio.sync(clip("A"));
-  await flush();
-  events.onReady();
   await flush();
   const latest = clip("B");
   r.radio.sync(latest);
@@ -2992,5 +2996,65 @@ test("a MusicKit grant revoked while queueing cannot start playback", async () =
   await flush();
   assert.equal(plays, 0);
   assert.equal(audio.src, original.audio_url);
+  radio.stop();
+});
+
+test("a looping station recording stays live beyond its first cycle after focus", async () => {
+  const { radio, listening, audio } = receiver();
+  listening.select("station");
+  audio.readyState = 3;
+  audio.paused = false;
+  const at = elapsed => {
+    const data = withOriginal(apple("222"));
+    Object.assign(data.playing, { elapsed, remaining: 300 - elapsed, duration: 300 });
+    return data;
+  };
+  radio.sync(at(182));
+  await flush();
+  assert.equal(audio.loop, true);
+  assert.equal(audio.currentTime, 2);
+  radio.onVisible();
+  radio.sync(at(197));
+  assert.equal(audio.loop, true);
+  assert.equal(audio.currentTime, 17);
+  assert.deepEqual(audio.plays, [2]);
+  radio.stop();
+});
+
+test("the selected player and mute survive a cached return", async () => {
+  const events = {};
+  const history = { state: {}, replaceState(s) { this.state = s; } };
+  const { radio, listening: choices, audio, embed } = receiver({
+    history, addEventListener(name, fn) { events[name] = fn; },
+  });
+  choices.select("station");
+  radio.sync(withOriginal(apple("222")));
+  radio.toggleMute();
+  await flush();
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  const snap = withOriginal(apple("222"));
+  snap.playing.elapsed = 27;
+  radio.sync(snap);
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 27]);
+  assert.equal(embed.children.length, 0);
+  assert.equal(radio.toggleMute(), false);
+  assert.deepEqual(audio.plays, [2, 27]);
+  radio.stop();
+});
+
+test("the restored tune button keeps the guide language", () => {
+  const events = {};
+  const tune = { classList: { add() {}, remove() {} } };
+  const { radio, listening } = receiver({
+    document: { getElementById: id => id === "tune" ? tune : null, createElement: mount },
+    addEventListener(name, fn) { events[name] = fn; },
+  });
+  listening.configure("ko-KR");
+  events.pagehide({ persisted: true });
+  events.pageshow({ persisted: true });
+  assert.equal(tune.textContent, listening.tuneLabel(true));
   radio.stop();
 });

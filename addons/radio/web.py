@@ -1445,7 +1445,7 @@ def build_app(
     app.router.add_get("/on-air", handle_on_air)
     app.router.add_get("/stage", handle_stage)
     app.router.add_get("/health", handle_health)
-    app.router.add_get("/events", handle_events)
+    app.router.add_get("/events", handle_events, allow_head=False)
     app.router.add_get("/playlist", handle_playlist)
     app.router.add_get("/scripts", handle_scripts)
     app.router.add_get("/songs", handle_songs)

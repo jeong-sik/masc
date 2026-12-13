@@ -1554,8 +1554,11 @@ class RadioWorker:
             case "radio_cue":
                 ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel")
                 now = float(self.air.clock())
-                self.air._check_host_authority(st, st.channel(ch_id), actor, now)
+                ch_obj = st.channel(ch_id)
+                self.air._check_host_authority(st, ch_obj, actor, now)
                 cue = self.hub.stage.cue(actor or "operator", args, vault=self.hub.vault, mark_effect=mark_effect)
+                _, cue_slot_start, _ = ch_obj.current_show(now, st.tz())
+                self.air.note_host_stage_cue(ch_id, actor, now, slot_start=cue_slot_start)
                 self.air.notify_change(ch_id, "stage_cue")
                 return {"cue": cue}
 
@@ -1745,7 +1748,7 @@ SIGNAL_POLL_SECONDS = 0.15
 
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict
-) -> None:
+) -> bool:
     try:
         receipt, terminal = await deliver(
             workspace, port, installation, sig["binding"], sig["id"], sig["kind"]
@@ -1756,9 +1759,10 @@ async def _deliver_one_signal(
         LOG.warning("Patchbay signal %s delivery error (%s)", sig["id"][:12], type(exc).__name__)
         try:
             store.fail_signal(sig["id"], time.time())
+            return True
         except Exception as db_exc:
             LOG.warning("Patchbay signal %s fail_signal DB error (%s)", sig["id"][:12], type(db_exc).__name__)
-        return
+            return False
 
     try:
         if receipt:
@@ -1767,8 +1771,10 @@ async def _deliver_one_signal(
             store.fail_signal(sig["id"], time.time(), terminal="rejected_or_unconfigured")
         else:
             store.fail_signal(sig["id"], time.time())
+        return True
     except Exception as db_exc:
         LOG.warning("Patchbay signal %s state update error (%s)", sig["id"][:12], type(db_exc).__name__)
+        return False
 
 
 async def pump_signals_once(
@@ -1797,11 +1803,13 @@ async def pump_signals_once(
             first_per_binding[sig["binding"]] = sig
     sem = asyncio.Semaphore(max(1, max_concurrency))
 
-    async def _run_one(item: dict) -> None:
+    async def _run_one(item: dict) -> bool:
         async with sem:
-            await _deliver_one_signal(store, workspace, port, installation, item)
+            return await _deliver_one_signal(store, workspace, port, installation, item)
 
-    await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
+    results = await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
+    if any(r is not True for r in results):
+        return 0
     return len(first_per_binding)
 
 

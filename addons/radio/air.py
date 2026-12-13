@@ -313,6 +313,20 @@ class AirEngine:
         for key in [k for k in self._pending_wake_at if k[0] == channel_id]:
             self._pending_wake_at.pop(key, None)
 
+    def note_host_stage_cue(
+        self,
+        channel_id: str,
+        host: str | None,
+        now: float,
+        *,
+        slot_start: int | None = None,
+    ) -> None:
+        self.record_host_response(channel_id, host, now, slot_start=slot_start)
+        self._idle_since.pop(channel_id, None)
+        self._pre_break_sent.pop(channel_id, None)
+        self._host_silent_since.pop(channel_id, None)
+        self.store.cancel_open_standby_offers(channel_id, reason="primary_returned", now=now)
+
     def record_host_response(
         self,
         channel_id: str,
@@ -645,13 +659,23 @@ class AirEngine:
         if prev_slot_state is not None and prev_slot_state != slot_state:
             self.store.cancel_open_standby_offers(ch.id, reason="slot_changed", now=now)
             self._host_silent_since.pop(ch.id, None)
+            self._idle_since.pop(ch.id, None)
+            self._last_break_key.pop(ch.id, None)
+            self._pre_break_sent.pop(ch.id, None)
+            self._reminder_sent_key.pop(ch.id, None)
+            self._last_idle_key.pop(ch.id, None)
             self._clear_channel_wakes(ch.id)
         self._active_slot_state[ch.id] = slot_state
         silent_rec = self._host_silent_since.get(ch.id)
         if silent_rec is not None and (silent_rec[0] != active_host or silent_rec[1] != slot_start):
             self._host_silent_since.pop(ch.id, None)
+        if expired_asks:
+            self._idle_since.pop(ch.id, None)
+            self._host_silent_since.pop(ch.id, None)
         if expired_asks and active_host:
             last_exp = expired_asks[-1]
+            self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
+            self._host_silent_since[ch.id] = (active_host, slot_start, now)
             self.store.enqueue_signal(
                 binding=self._host_binding(active_host),
                 kind=SignalKind.BREAK_DUE,
@@ -734,74 +758,77 @@ class AirEngine:
         if cur is None and not has_queued:
             if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
                 self._idle_since.pop(ch.id, None)
+                self._host_silent_since.pop(ch.id, None)
+                self._pre_break_sent.pop(ch.id, None)
                 return local_action
-            idle_start = self._idle_since.setdefault(ch.id, now)
-            if active_host and not has_open_panel:
-                bucket = int(now // 60)
-                ikey = f"idle:{ch.id}:{active_host}:{bucket}"
-                if self._last_idle_key.get(ch.id) != ikey:
-                    self._last_idle_key[ch.id] = ikey
-                    self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
+            if not on_schedule or has_open_panel:
+                self._idle_since.pop(ch.id, None)
+                self._host_silent_since.pop(ch.id, None)
+            else:
+                idle_start = self._idle_since.setdefault(ch.id, now)
+                if active_host:
                     self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
-                    if now - idle_start >= st.idle_spot_delay_seconds:
-                        self.store.record_shift_miss(ch.id, slot_start, now)
-                    self.store.enqueue_signal(
-                        binding=self._host_binding(active_host),
-                        kind=SignalKind.BREAK_DUE,
-                        payload={
-                            "channel": ch.id,
-                            "host": active_host,
-                            "reason": "idle",
-                            "shift_remaining_minutes": shift_remaining_min,
-                            "duty_mode": "committed_shift",
-                            "tools": ["radio_status", "radio_search", "radio_speak"],
-                        },
-                        dedup_key=ikey,
-                        coalesce_key=f"idle:{ch.id}:{active_host}",
-                        now=now,
+                    bucket = int(now // 60)
+                    ikey = f"idle:{ch.id}:{active_host}:{bucket}"
+                    if self._last_idle_key.get(ch.id) != ikey:
+                        self._last_idle_key[ch.id] = ikey
+                        self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
+                        if now - idle_start >= st.idle_spot_delay_seconds:
+                            self.store.record_shift_miss(ch.id, slot_start, now)
+                        self.store.enqueue_signal(
+                            binding=self._host_binding(active_host),
+                            kind=SignalKind.BREAK_DUE,
+                            payload={
+                                "channel": ch.id,
+                                "host": active_host,
+                                "reason": "idle",
+                                "shift_remaining_minutes": shift_remaining_min,
+                                "duty_mode": "committed_shift",
+                                "tools": ["radio_status", "radio_search", "radio_speak"],
+                            },
+                            dedup_key=ikey,
+                            coalesce_key=f"idle:{ch.id}:{active_host}",
+                            now=now,
+                        )
+                if now - idle_start >= st.idle_spot_delay_seconds:
+                    streak = self._spot_streak.get(ch.id, 0)
+                    spots_ready = (
+                        bool(self.config.spots)
+                        and now >= self._spot_backoff_until.get(ch.id, 0.0)
+                        and streak < st.max_consecutive_spots
                     )
-            if on_schedule and not has_open_panel and now - idle_start >= st.idle_spot_delay_seconds:
-                streak = self._spot_streak.get(ch.id, 0)
-                spots_ready = (
-                    bool(self.config.spots)
-                    and now >= self._spot_backoff_until.get(ch.id, 0.0)
-                    and streak < st.max_consecutive_spots
-                )
-                # Alternate 1 bumper spot -> 1 multi-source Auto-DJ song whenever host is delayed/rate-limited
-                if spots_ready and (streak < 1 or not st.auto_dj_enabled or active_host is None):
-                    existing = self._spot_tasks.get(ch.id)
-                    if existing is None or existing.done():
-                        self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
-                elif st.auto_dj_enabled and active_host is not None:
-                    started_auto = self._start_auto_dj_track(ch.id, st, now)
-                    if started_auto is not None:
-                        cur = started_auto
-                        self._idle_since.pop(ch.id, None)
-                        self._spot_streak[ch.id] = 0
-                        self.notify_change(ch.id, "segment_start")
-                        if ch.id == self.local_channel:
-                            local_action = ("play", started_auto)
+                    # Alternate 1 bumper spot -> 1 multi-source Auto-DJ song whenever host is delayed/rate-limited
+                    if spots_ready and (streak < 1 or not st.auto_dj_enabled or active_host is None):
+                        existing = self._spot_tasks.get(ch.id)
+                        if existing is None or existing.done():
+                            self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                    elif st.auto_dj_enabled and active_host is not None:
+                        started_auto = self._start_auto_dj_track(ch.id, st, now)
+                        if started_auto is not None:
+                            cur = started_auto
+                            self._idle_since.pop(ch.id, None)
+                            self._spot_streak[ch.id] = 0
+                            self.notify_change(ch.id, "segment_start")
+                            if ch.id == self.local_channel:
+                                local_action = ("play", started_auto)
+                        elif spots_ready:
+                            existing = self._spot_tasks.get(ch.id)
+                            if existing is None or existing.done():
+                                self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
                     elif spots_ready:
                         existing = self._spot_tasks.get(ch.id)
                         if existing is None or existing.done():
                             self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
-                elif spots_ready:
-                    existing = self._spot_tasks.get(ch.id)
-                    if existing is None or existing.done():
-                        self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         if (on_schedule and active_host and not has_queued and not has_open_panel
                 and st.standby_failover_seconds > 0):
             silent_info = self._host_silent_since.get(ch.id)
-            idle_at = self._idle_since.get(ch.id)
             silent_elapsed = (now - silent_info[2]) if silent_info is not None else 0.0
             dead_air_due = (
                 (cur is None or cur["kind"] == SegmentKind.SPOT)
-                and (
-                    (silent_info is not None and silent_elapsed >= st.standby_failover_seconds)
-                    or (cur is None and idle_at is not None and (now - idle_at) >= st.standby_failover_seconds)
-                )
+                and silent_info is not None
+                and silent_elapsed >= st.standby_failover_seconds
             )
             auto_dj_due = (
                 cur is not None
@@ -813,7 +840,7 @@ class AirEngine:
                 and silent_elapsed >= st.standby_failover_seconds
             )
             if (dead_air_due or auto_dj_due) and not self.store.open_standby_offers(channel=ch.id, active_at=now, limit=1):
-                since_ts = silent_info[2] if silent_info is not None else (idle_at or now)
+                since_ts = silent_info[2] if silent_info is not None else now
                 cooldown_since = max(since_ts, now - 600.0)
                 excluded = (
                     {active_host}

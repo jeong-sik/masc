@@ -773,6 +773,167 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("desk-news-ed", out)
         self.assertIn("mic-relief-e", out)
 
+    def _ts(self, hour: int, minute: int, second: int = 0) -> float:
+        return datetime(2026, 12, 13, hour, minute, second, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+
+    async def test_legacy_db_migrates_callout_guest_column(self):
+        with tempfile.TemporaryDirectory() as td:
+            legacy_dir = Path(td)
+            db_path = legacy_dir / "radio.sqlite3"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute("""
+                CREATE TABLE panel_asks (
+                    id TEXT PRIMARY KEY,
+                    channel TEXT NOT NULL DEFAULT 'main',
+                    thread_id TEXT NOT NULL,
+                    host TEXT NOT NULL,
+                    guest TEXT NOT NULL,
+                    prompt TEXT NOT NULL,
+                    turn_index INTEGER NOT NULL DEFAULT 1,
+                    ask_segment_id TEXT,
+                    reply_segment_id TEXT,
+                    state TEXT NOT NULL DEFAULT 'open',
+                    decline_reason TEXT,
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                )
+            """)
+            conn.commit()
+            conn.close()
+            migrated = RadioStore(legacy_dir)
+            try:
+                cols = {r["name"] for r in migrated.db.execute("PRAGMA table_info(panel_asks)").fetchall()}
+                self.assertIn("callout_guest", cols)
+                self.assertIsNone(migrated.latest_panel_callout("main"))
+                ask = migrated.create_panel_ask(
+                    channel="main", host="host-a", guest="guest-c",
+                    prompt="What do you think?", now=100.0,
+                )
+                resolved = migrated.resolve_panel_ask(
+                    ask["id"], AskState.ANSWERED, now=110.0, callout_guest="guest-d",
+                )
+                self.assertTrue(resolved)
+                callout = migrated.latest_panel_callout("main")
+                self.assertIsNotNone(callout)
+                self.assertEqual(callout["callout_guest"], "guest-d")
+            finally:
+                migrated.close()
+
+    async def test_no_false_standby_on_panel_timeout_off_schedule_start_or_slot_rollover(self):
+        # 1. Off-schedule -> show start must not trigger instant STANDBY_OFFER at t=0s
+        self.clock.now = self._ts(17, 50)
+        await self.air.tick(self.clock())
+        self.assertNotIn("main", self.air._idle_since)
+        self.clock.now = self._ts(18, 0)
+        await self.air.tick(self.clock())
+        self.assertEqual(self.store.open_standby_offers(channel="main", active_at=self.clock()), [])
+
+        # 2. Panel ask timeout (default 120s > standby_failover 90s) must not fire immediate STANDBY_OFFER
+        speak_res = await self._keeper("host-a", "radio_speak", {
+            "channel": "main",
+            "text": "Calling panelist Charlie.",
+            "consent": True,
+            "ask_guest": "guest-c",
+            "question": "How is the film score?",
+        })
+        self.assertFalse(speak_res.get("isError", False), speak_res)
+        self.clock.advance(10.0)
+        await self.air.tick(self.clock())
+        self.assertNotIn("main", self.air._idle_since)
+        self.clock.advance(125.0)
+        await self.air.tick(self.clock())
+        self.assertEqual(self.store.open_standby_offers(channel="main", active_at=self.clock()), [])
+        # Standby fires only after full 90s silence AFTER panel_timeout
+        self.clock.advance(91.0)
+        await self.air.tick(self.clock())
+        self.assertEqual(len(self.store.open_standby_offers(channel="main", active_at=self.clock())), 1)
+
+        # 3. Host responds via radio_cue -> cancels open standby offer & clears silence timer
+        cue_res = await self._keeper("host-a", "radio_cue", {
+            "channel": "main",
+            "mode": "talk_show",
+            "title": "Live Studio Segment",
+            "duration": 30,
+        })
+        self.assertFalse(cue_res.get("isError", False), cue_res)
+        self.assertEqual(self.store.open_standby_offers(channel="main", active_at=self.clock()), [])
+        self.assertNotIn("main", self.air._host_silent_since)
+
+    async def test_slot_rollover_resets_break_and_reminder_state_and_preserves_custom_credit(self):
+        # Swap host-a and host-b cleanly at 19:00 without cross-channel overlap
+        self._write_station(
+            STATION_TOML.replace(
+                'hosts = ["host-a", "host-b"]',
+                'hosts = ["host-a", "host-b", "host-c"]',
+            )
+        )
+        res = await self._operator("radio_configure", {
+            "action": "set_schedule",
+            "channel_id": "main",
+            "slots": [
+                {"index": 0, "start_hour": 18, "end_hour": 19, "title": "Slot One", "host": "host-a", "credit": "DJ Evening"},
+                {"index": 1, "start_hour": 19, "end_hour": 20, "title": "Slot Two", "host": "host-c", "credit": "DJ Night"},
+            ],
+        })
+        self.assertEqual(res["structuredContent"]["status"], "confirmed", res)
+
+        self.clock.now = self._ts(18, 58, 30)
+        await self.air.tick(self.clock())
+        sched = self.air.public_channel_schedule(self.config.station.channel("main"), self.clock())
+        slot0 = next(r for r in sched if r["start_hour"] == 18)
+        self.assertEqual(slot0["credit"], "DJ Evening")
+
+        seg = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.TRACK, speaker="host-a",
+            title=self.track["title"], track_id=self.track["id"], duration=210.0, now=self.clock(),
+        )
+        self.store.start_segment(seg["id"], self.clock())
+        self.store.db.execute("UPDATE segments SET ends_at = ? WHERE id = ?", (self._ts(19, 1, 30), seg["id"]))
+        self.clock.now = self._ts(18, 59, 45)
+        await self.air.tick(self.clock())
+        self.assertIn("main", self.air._last_break_key)
+        self.assertIn("main", self.air._pre_break_sent)
+
+        self.clock.now = self._ts(19, 0, 5)
+        await self.air.tick(self.clock())
+        sigs = self.store.due_signals(self.clock() + 100.0, limit=50)
+        host_c_prebreaks = [
+            s for s in sigs
+            if s["kind"] == SignalKind.BREAK_DUE.value
+            and json.loads(s["payload_json"]).get("host") == "host-c"
+        ]
+        host_c_reminders = [
+            s for s in sigs
+            if s["kind"] == SignalKind.BREAK_REMINDER.value
+            and json.loads(s["payload_json"]).get("host") == "host-c"
+        ]
+        self.assertTrue(host_c_prebreaks)
+        self.assertEqual(host_c_reminders, [])
+
+    async def test_set_schedule_missing_required_key_is_refused_not_outcome_unknown(self):
+        res = await self._operator("radio_configure", {
+            "action": "set_schedule",
+            "channel_id": "main",
+            "slots": [{"start_hour": 18, "end_hour": 20}],
+        })
+        sc = res["structuredContent"]
+        self.assertEqual(sc["status"], "failed_before_effect")
+        self.assertEqual(sc["result"]["code"], "refused")
+
+    async def test_pump_signals_once_backs_off_on_db_update_error(self):
+        self.store.enqueue_signal(
+            binding="hosts", kind=SignalKind.BREAK_DUE,
+            payload={"channel": "main", "host": "host-a"},
+            dedup_key="db-err-1", now=self.clock(),
+        )
+        async def fake_deliver(*_a, **_kw):
+            return "rcpt-1", False
+
+        with patch("worker.deliver", side_effect=fake_deliver), \
+             patch.object(self.store, "mark_signal_delivered", side_effect=sqlite3.OperationalError("database is locked")):
+            progressed = await pump_signals_once(self.store, self.root, 8935, "radio", now=self.clock())
+        self.assertEqual(progressed, 0)
+
 
 @unittest.skipUnless(HAS_AIOHTTP, "aiohttp not installed")
 class RadioRealtimeHttpTests(unittest.IsolatedAsyncioTestCase):
@@ -1164,6 +1325,10 @@ run().then(() => console.log("SSE_APP_JS_OK")).catch((e) => { console.error(e); 
             capture_output=True, text=True, check=True,
         )
         self.assertIn("SSE_APP_JS_OK", proc.stdout)
+
+    async def test_head_events_rejected_without_streaming(self):
+        resp = await self.client.head("/events?ch=main", headers={"Host": "127.0.0.1"})
+        self.assertEqual(resp.status, 405)
 
 
 if __name__ == "__main__":

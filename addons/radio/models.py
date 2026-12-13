@@ -591,7 +591,8 @@ class ChannelConfig:
             row = show.to_keeper(st_ts, en_ts, credits) if for_keeper else show.to_public(st_ts, en_ts, credits)
             if shift_hosts and st_ts in shift_hosts:
                 override_host = shift_hosts[st_ts]
-                row["credit"] = credits.get(override_host, override_host)
+                if override_host != show.host:
+                    row["credit"] = credits.get(override_host, override_host)
                 if for_keeper:
                     row["host"] = override_host
             row["is_current"] = bool(st_ts <= now < en_ts)
@@ -801,6 +802,9 @@ class StationConfig:
             if not isinstance(entry, dict):
                 raise ValueError("Each show entry must be a table")
             _strict_keys(entry, allowed_show_keys, f"shows[{idx}]")
+            for req_key in ("start_hour", "end_hour", "title"):
+                if req_key not in entry:
+                    raise ValueError(f"shows[{idx}]: missing required key '{req_key}'")
             sh = _strict_int(entry["start_hour"], "start_hour", minimum=0, maximum=23)
             eh = _strict_int(entry["end_hour"], "end_hour", minimum=1, maximum=24)
             if sh >= eh:

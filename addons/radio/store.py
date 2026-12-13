@@ -295,6 +295,12 @@ class RadioStore:
         except OSError:
             pass
         self.db.executescript(SCHEMA)
+        panel_cols = {
+            row["name"]
+            for row in self.db.execute("PRAGMA table_info(panel_asks)").fetchall()
+        }
+        if "callout_guest" not in panel_cols:
+            self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
         with self.transaction():
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",

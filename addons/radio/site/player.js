@@ -121,6 +121,7 @@
   let scPlaying = false;
 
   let meterRaf = null;
+  let lastMeterFrame = -Infinity;
   let peakLevel = 0;
   let smoothedLevel = 0;
 
@@ -490,6 +491,7 @@
         voiceSource.disconnect();
       } catch (_) {}
       voiceSource = null;
+      refreshVisibleMeter();
     }
   }
 
@@ -502,6 +504,7 @@
   }
 
   function stopDirectAudio() {
+    const wasActive = directAudioActive;
     refreshInterval = null;
     directAudioActive = false;
     directAnnounced = null;
@@ -524,6 +527,7 @@
         if (typeof directAudio.load === "function") directAudio.load();
       } catch (_) {}
     }
+    if (wasActive) refreshVisibleMeter();
   }
 
   function stopYouTube() {
@@ -721,6 +725,7 @@
     // Keep rejecting the old card until sync receives its replacement.
     retireAudio(keepBuffer);
     stopVaultVideo();
+    refreshVisibleMeter();
   }
 
   function loadYouTubeAPI() {
@@ -1770,6 +1775,7 @@
       if (voiceSource === src) {
         completedVoiceSeq = mySeq;
         voiceSource = null;
+        refreshVisibleMeter();
         if (finishHandoff(turn)) return;
         voiceSpeechEndsAt = null;
         voiceChannelId = null;
@@ -1786,6 +1792,7 @@
     else src.start(at, startOffset);
     voiceSource = src;
     voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
+    refreshVisibleMeter();
   }
 
   function playDirectAudio(url, clock, mySeq, route) {
@@ -1889,7 +1896,9 @@
         directAudioPlaying = true;
       } catch (error) {
         if (directAudioActive) failed(error);
+        return;
       }
+      refreshVisibleMeter();
     };
     directAudio.onended = () => {
       if (mySeq !== seq || !tuned || !directAudioActive) return;
@@ -2025,6 +2034,7 @@
         attempt.blocked = true;
         if (!vaultVideoMuteOverride && hearBtn) hearBtn.hidden = outputSilent();
       }
+      refreshVisibleMeter();
     };
     if (vaultVideo.readyState >= 1) {
       startPlay();
@@ -2034,14 +2044,18 @@
     }
   }
 
-  function renderMeterFrame() {
+  // A fulfilled play() can still be waiting for the next frame.
+  function meterActive(media, playing) {
+    return playing && media && !media.paused && !media.ended && media.readyState >= media.HAVE_FUTURE_DATA;
+  }
+
+  function drawMeter() {
     if (!canvas) return;
     const ctx2d = canvas.getContext("2d");
     if (!ctx2d) return;
 
     let rms = null;
-    const direct = directAudioPlaying && directAudio && !directAudio.paused && !directAudio.ended
-      && directAudio.readyState >= 2;
+    const direct = meterActive(directAudio, directAudioPlaying);
     const measured = tuned && audioCtx && audioCtx.state === "running"
       && (voiceSource || (direct && directAudioConnected)) && analyser && voiceData;
     if (measured) {
@@ -2057,7 +2071,7 @@
       youtube: ytPlaying && "YouTube", spotify: spPlaying && "Spotify",
       apple_music: mkPlaying && "Apple Music", soundcloud: scPlaying && "SoundCloud",
     })[activeSource] || (direct && !directAudioConnected ? "Audio" : null)
-      || (activeStageVideo?.id && vaultVideo && !vaultVideo.muted ? "Video" : null);
+      || (meterActive(vaultVideo, vaultPlaying) && !vaultVideo.muted && !outputSilent() ? "Video" : null);
     const modeText = !tuned ? "VU OFF" : measured ? "VU LIVE"
       : source || (voiceSource || direct ? "Audio" : "VU IDLE");
     const db = rms > 0 ? 20 * Math.log10(rms) : -Infinity;
@@ -2091,6 +2105,20 @@
       ctx2d.fillRect(x, 3, Math.max(2, ledW), h - 6);
     }
 
+    return true;
+  }
+
+  // A restored window may get a single frame while the deck is still
+  // paused. Media events can repaint without starting another frame loop.
+  function refreshVisibleMeter() {
+    if (document.visibilityState === "visible") drawMeter();
+  }
+
+  directAudio?.addEventListener?.("timeupdate", refreshVisibleMeter);
+
+  function renderMeterFrame() {
+    if (!drawMeter()) return;
+    lastMeterFrame = performance.now();
     if (tuned || peakLevel > 0.001 || smoothedLevel > 0.001) {
       meterRaf = window.requestAnimationFrame(renderMeterFrame);
     } else {
@@ -2183,6 +2211,10 @@
   restoreListening(false);
 
   window.RadioPlayer = {
+    refreshStalledMeter() {
+      // Reuse the receiver's one-second progress tick for speech and embeds.
+      if (tuned && performance.now() - lastMeterFrame >= 1000) refreshVisibleMeter();
+    },
     isTuned() {
       return tuned;
     },

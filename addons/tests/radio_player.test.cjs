@@ -11,7 +11,7 @@ const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function media() {
   return {
-    readyState: 1, duration: 180, currentTime: 0, plays: [],
+    HAVE_FUTURE_DATA: 3, readyState: 1, duration: 180, currentTime: 0, plays: [],
     play() { this.plays.push(this.currentTime); return Promise.resolve(); },
     pause() {}, load() { this.currentTime = 0; }, removeAttribute() {},
     addEventListener(event, fn) { this[event] = fn; },
@@ -1986,8 +1986,136 @@ test("only analysed samples drive the decibel meter and LEDs", async () => {
   assert.deepEqual(readMeter(0.6), { mode: "VU OFF", value: "—", lit: 0 });
 });
 
+test("a visible deck recovers its meter even when the browser delivers only one return frame", async t => {
+  const pending = [];
+  const { radio, audio, elements, advance } = receiver({
+    requestAnimationFrame(fn) { pending.push(fn); return 1; },
+  }, { visibility: "visible" });
+  t.after(() => radio.stop());
+  audio.readyState = 4;
+  radio.sync(announcedSong(118));
+  await flush();
+  audio.currentTime = 24;
+  advance(24);
+  radio.onVisible();
+  audio.paused = true;
+  pending.shift()(); // the single frame runs while the old deck is paused
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  audio.play = async function () {
+    this.paused = false;
+    return media().play.call(this);
+  };
+  radio.sync(announcedSong(94));
+  await flush();
+  assert.equal(elements["vu-mode"].textContent, "VU LIVE");
+  assert.deepEqual(audio.plays, [0, 24]);
+  assert.equal(pending.length, 1);
+  radio.toggleTune();
+  assert.equal(elements["vu-mode"].textContent, "VU OFF");
+});
+
+test("a visible time update reads real levels and a paused or hidden deck stays quiet", async t => {
+  const { radio, audio, elements, readMeter } = receiver({}, { visibility: "visible" });
+  t.after(() => radio.stop());
+  audio.readyState = 4;
+  radio.sync(announcedSong(118));
+  await flush();
+  audio.paused = true;
+  assert.equal(readMeter(0.5).mode, "VU IDLE");
+  audio.paused = false;
+  audio.timeupdate();
+  assert.equal(elements["vu-db"].textContent, "-6 dBFS");
+  audio.paused = true;
+  audio.timeupdate();
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  assert.deepEqual(audio.plays, [0]);
+  const hidden = receiver({}, { visibility: "hidden" });
+  t.after(() => hidden.radio.stop());
+  hidden.audio.readyState = 4;
+  hidden.radio.sync(announcedSong(118));
+  await flush();
+  const initial = hidden.elements["vu-mode"].textContent;
+  assert.notEqual(initial, "VU LIVE");
+  hidden.audio.timeupdate();
+  assert.equal(hidden.elements["vu-mode"].textContent, initial);
+});
+
+test("a stalled frame cannot leave stale levels at the interval cut or across a voice", async t => {
+  const timers = new Map();
+  const { radio, audio, elements, decodes, starts, advance, readMeter } = receiver({
+    setTimeout(fn, ms) { timers.set(fn, ms); return fn; },
+    clearTimeout(fn) { timers.delete(fn); },
+  }, { visibility: "visible" });
+  t.after(() => radio.stop());
+  audio.readyState = 4;
+  radio.sync(announcedSong(15));
+  await flush();
+  assert.equal(readMeter(0.25).mode, "VU LIVE");
+  advance(15);
+  [...timers].find(([, ms]) => ms === 15000)[0]();
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  radio.sync({ state: "live", playing: voice(32, 0) });
+  await flush();
+  decodes.shift()(speech(32));
+  await flush();
+  assert.equal(elements["vu-db"].textContent, "-12 dBFS");
+  readMeter(0.5);
+  elements["vu-db"].textContent = "previous";
+  radio.refreshStalledMeter();
+  assert.equal(elements["vu-db"].textContent, "previous");
+  advance(1);
+  radio.refreshStalledMeter();
+  assert.equal(elements["vu-db"].textContent, "-6 dBFS");
+  starts[0].source.onended();
+  assert.equal(elements["vu-mode"].textContent, "VU IDLE");
+  assert.equal(elements["vu-db"].textContent, "—");
+});
+
+test("the fallback meter reports only a playing, audible standalone video", async t => {
+  for (const state of ["pending", "blocked", "playing", "paused", "ended", "waiting", "zero", "muted"]) {
+    const { radio, video, elements, advance } = receiver({}, { visibility: "visible" });
+    t.after(() => radio.stop());
+    video.readyState = 4;
+    if (state === "pending") video.play = () => new Promise(() => {});
+    if (state === "blocked") video.play = () => Promise.reject({ name: "NotAllowedError" });
+    radio.sync({ state: "live", playing: null, stage: stage(3) });
+    await flush();
+    if (state === "paused") video.paused = true;
+    if (state === "ended") video.ended = true;
+    if (state === "waiting") video.readyState = 1;
+    if (state === "zero") radio.setVolume(0);
+    if (state === "muted") radio.toggleMute();
+    advance(1.1);
+    radio.refreshStalledMeter();
+    assert.equal(elements["vu-mode"].textContent, state === "playing" ? "Video" : "VU IDLE", state);
+    assert.equal(elements["vu-db"].textContent, state === "playing" ? "EXTERNAL" : "—", state);
+  }
+});
+
+test("the meter clears on buffer starvation and recovers without replaying the item", async t => {
+  for (const kind of ["audio", "video"]) {
+    const { radio, video, audio, elements, advance } = receiver({}, { visibility: "visible" });
+    t.after(() => radio.stop());
+    const media = kind === "audio" ? audio : video;
+    media.readyState = 4;
+    radio.sync(kind === "audio" ? { state: "live", playing: song(30) }
+      : { state: "live", playing: null, stage: stage(3) });
+    await flush();
+    const active = kind === "audio" ? "VU LIVE" : "Video";
+    for (const [state, expected] of [[4, active], [2, "VU IDLE"], [3, active]]) {
+      media.readyState = state;
+      advance(1.1);
+      radio.refreshStalledMeter();
+      assert.equal(elements["vu-mode"].textContent, expected, kind + " " + state);
+      if (state === 2) assert.equal(elements["vu-db"].textContent, "—");
+    }
+    assert.equal(media.plays.length, 1);
+  }
+});
+
 test("waiting for the local play promise cannot light the meter or claim the next stage", async () => {
-  const { radio, audio, readMeter } = receiver();
+  const { radio, audio, video, readMeter } = receiver();
+  video.readyState = 4;
   let ready;
   audio.play = () => new Promise(resolve => { ready = resolve; });
   radio.sync({ state: "live", playing: song(30) });

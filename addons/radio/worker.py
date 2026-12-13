@@ -1801,9 +1801,13 @@ SIGNAL_POLL_SECONDS = 0.15
 async def _deliver_one_signal(
     store: RadioStore, workspace: Path, port: int, installation: str, sig: dict
 ) -> None:
+    # Preserve the recorded role for eligibility checks. Substitute the
+    # committed wire only at the last step before signing the delivery.
+    if sig.get("return_binding"):
+        sig = dict(sig, binding=sig["return_binding"])
     try:
         receipt, terminal = await deliver(
-            workspace, port, installation, sig.get("return_binding") or sig["binding"], sig["id"], sig["kind"]
+            workspace, port, installation, sig["binding"], sig["id"], sig["kind"]
         )
     except asyncio.CancelledError:
         raise

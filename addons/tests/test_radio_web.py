@@ -1308,6 +1308,108 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now + 60)
         self.assertNotIn("cinema", self.air._spot_tasks)
 
+    async def test_commercial_spot_uses_expressive_voice_jingle_and_ducked_bgm(self):
+        import math
+        import struct
+        import urllib.request
+        from unittest.mock import patch
+        import wave
+        from models import load_spots
+        from voice import VoiceSynthesizer
+
+        spots_file = self.data_dir / "spots.json"
+        spots_file.write_text(json.dumps([
+            {
+                "id": "ad-midnight-mandu",
+                "title": "새벽 만두집 김서린창가",
+                "words": "야근 끝나고 막차 놓치셨다고요?! 배고픈 밤엔 만두가 먼저죠!",
+                "kind": "ad",
+                "mood": "funk",
+                "voice": "sangsu",
+            },
+            {
+                "id": "promo-cinema",
+                "title": "영화음악 예고",
+                "words": "오후 네 시에 만나요!",
+            },
+        ], ensure_ascii=False), encoding="utf-8")
+        os.chmod(spots_file, 0o600)
+        loaded = load_spots(spots_file)
+        self.assertEqual(len(loaded), 2)
+        self.assertEqual((loaded[0].kind, loaded[0].mood, loaded[0].voice), ("ad", "funk", "sangsu"))
+        self.assertEqual((loaded[1].kind, loaded[1].mood, loaded[1].voice), ("promo", "jazz", "station"))
+
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            self.skipTest("ffmpeg is not installed")
+
+        # Prepare private voices.json + key file + synthetic BGM file in bgm_dir
+        voices_file = self.data_dir / "voices.json"
+        voices_file.write_text(json.dumps({
+            "station": "StationVoice12345",
+            "cm": "CmVoice9999999999",
+            "sangsu": "SangsuVoice777777",
+        }), encoding="utf-8")
+        os.chmod(voices_file, 0o600)
+        key_file = self.data_dir / "el.key"
+        key_file.write_text("test-secret-key", encoding="utf-8")
+        os.chmod(key_file, 0o600)
+
+        bgm_dir = self.root / "bgm"
+        bgm_dir.mkdir(mode=0o700)
+        wav_path = self.root / "sample.wav"
+        n = 24000 * 2
+        frames = b"".join(struct.pack("<h", int(10000 * math.sin(2 * math.pi * 330 * i / 24000))) for i in range(n))
+        with wave.open(str(wav_path), "wb") as wf:
+            wf.setnchannels(1)
+            wf.setsampwidth(2)
+            wf.setframerate(24000)
+            wf.writeframes(frames)
+        sample_mp3_path = bgm_dir / "groove.mp3"
+        subprocess.run(
+            [ffmpeg, "-y", "-v", "error", "-i", str(wav_path), "-c:a", "libmp3lame", "-b:a", "128k", str(sample_mp3_path)],
+            check=True,
+        )
+        fake_tts_mp3 = sample_mp3_path.read_bytes()
+
+        captured_reqs = []
+
+        class FakeResp:
+            status = 200
+            def __enter__(self): return self
+            def __exit__(self, *a): return False
+            def read(self, n=-1): return fake_tts_mp3
+
+        def fake_urlopen(req, timeout=25.0):
+            captured_reqs.append((req.full_url, json.loads(req.data.decode("utf-8"))))
+            return FakeResp()
+
+        synth = VoiceSynthesizer(
+            self.store.audio_dir,
+            voices_path=voices_file,
+            elevenlabs_key_file=key_file,
+            ffmpeg=ffmpeg,
+            bgm_dirs=(bgm_dir,),
+        )
+        with patch.object(urllib.request, "urlopen", side_effect=fake_urlopen):
+            fname, dur = await synth.synthesize_spot(
+                "sangsu",
+                loaded[0].words,
+                key=f"spot:{loaded[0].id}",
+                language="ko",
+                kind=loaded[0].kind,
+                mood=loaded[0].mood,
+            )
+        self.assertIsNotNone(fname)
+        self.assertGreater(dur, 3.0)
+        self.assertTrue((self.store.audio_dir / fname).is_file())
+        self.assertEqual(len(captured_reqs), 1)
+        req_url, req_body = captured_reqs[0]
+        self.assertIn("SangsuVoice777777", req_url)
+        self.assertEqual(req_body["model_id"], "eleven_multilingual_v2")
+        self.assertLessEqual(req_body["voice_settings"]["stability"], 0.25)
+        self.assertGreaterEqual(req_body["voice_settings"]["style"], 0.85)
+
 
 if __name__ == "__main__":
     unittest.main()

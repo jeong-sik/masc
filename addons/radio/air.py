@@ -661,9 +661,19 @@ class AirEngine:
             choices = [s for s in spots if s.id not in recent[-window:]] or spots
             spot = secrets.choice(choices)
             st = self.config.station
-            audio_file, dur = await self.voice.synthesize(
-                "station", spot.words, key=f"spot:{spot.id}", language=st.language
-            )
+            if callable(getattr(type(self.voice), "synthesize_spot", None)):
+                audio_file, dur = await self.voice.synthesize_spot(
+                    spot.voice,
+                    spot.words,
+                    key=f"spot:{spot.id}",
+                    language=st.language,
+                    kind=spot.kind,
+                    mood=spot.mood,
+                )
+            else:
+                audio_file, dur = await self.voice.synthesize(
+                    "station", spot.words, key=f"spot:{spot.id}", language=st.language
+                )
             if audio_file is None:
                 self._spot_backoff_until[channel_id] = time.time() + 60.0
                 return

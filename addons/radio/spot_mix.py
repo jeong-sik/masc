@@ -1,0 +1,352 @@
+"""Commercial CM & station spot audio production (jingle chimes + auto-ducked BGM bed).
+
+Turns dry TTS spot utterances into broadcast-ready radio commercials:
+- Exaggerated ElevenLabs delivery profiles per spot kind (`ad`, `promo`, `bumper`)
+- Crisp intro chime / jingle inside the 1.0s lead-in window + 2-note outro button
+- Auto-ducked (`sidechaincompress`) background music bed from verified station-owned
+  instrumentals or a built-in pure-FFmpeg chord groove fallback
+- Punchy FM commercial vocal EQ, dynamics compression, and loudness mastering
+"""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+
+SPOT_KINDS = ("ad", "promo", "bumper")
+VALID_MOODS = ("funk", "jazz", "soul", "folk", "ambient")
+WARM_MOODS = frozenset(("jazz", "soul", "folk", "ambient"))
+
+
+def infer_spot_kind(spot_id: str | None, explicit_kind: str | None = None) -> str:
+    raw = (explicit_kind or "").strip().lower()
+    if raw in ("ad", "cm", "commercial"):
+        return "ad"
+    if raw in ("promo", "teaser"):
+        return "promo"
+    if raw in ("bumper", "timecheck", "id"):
+        return "bumper"
+    sid = (spot_id or "").strip().lower()
+    if sid.startswith(("ad-", "ad_", "cm-", "cm_")):
+        return "ad"
+    if sid.startswith(("promo-", "promo_", "teaser-", "teaser_")):
+        return "promo"
+    return "bumper"
+
+
+def normalize_spot_mood(mood: str | None, kind: str = "ad") -> str:
+    raw = (mood or "").strip().lower()
+    if raw in VALID_MOODS:
+        return raw
+    if kind == "ad":
+        return "funk"
+    if kind == "promo":
+        return "jazz"
+    return "soul"
+
+
+def elevenlabs_spot_profile(kind: str) -> dict:
+    """Return expressive ElevenLabs model + voice_settings tuned for commercial/promo spots."""
+    resolved = infer_spot_kind(None, kind)
+    if resolved == "ad":
+        return {
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {
+                "stability": 0.22,
+                "similarity_boost": 0.78,
+                "style": 0.90,
+                "use_speaker_boost": True,
+            },
+        }
+    if resolved == "promo":
+        return {
+            "model_id": "eleven_multilingual_v2",
+            "voice_settings": {
+                "stability": 0.30,
+                "similarity_boost": 0.80,
+                "style": 0.72,
+                "use_speaker_boost": True,
+            },
+        }
+    return {
+        "model_id": "eleven_multilingual_v2",
+        "voice_settings": {
+            "stability": 0.40,
+            "similarity_boost": 0.78,
+            "style": 0.45,
+            "use_speaker_boost": True,
+        },
+    }
+
+
+def _resolve_ffprobe(ffmpeg: str | Path, ffprobe: str | Path | None = None) -> str | None:
+    if ffprobe:
+        p = Path(ffprobe)
+        if p.is_file() and os.access(p, os.X_OK):
+            return str(p)
+    sibling = Path(ffmpeg).resolve().with_name("ffprobe")
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    return shutil.which("ffprobe")
+
+
+def probe_audio_duration(ffmpeg: str | Path, audio_path: Path, *, ffprobe: str | Path | None = None) -> float | None:
+    probe_bin = _resolve_ffprobe(ffmpeg, ffprobe)
+    if not probe_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                probe_bin, "-v", "error", "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1", "--", str(audio_path),
+            ],
+            capture_output=True, text=True, timeout=6, check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            dur = float(proc.stdout.strip())
+            if 0.2 <= dur <= 600.0:
+                return dur
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return None
+
+
+def _chime_note(t0: float, freq: float, amp: float = 0.22, decay: float = 7.0) -> str:
+    dt = f"(t-{t0:.3f})"
+    return (
+        f"if(gte(t,{t0:.3f}),"
+        f"{amp:.3f}*exp(-{decay:.2f}*{dt})*"
+        f"(sin(2*PI*{freq:.2f}*{dt})+0.28*sin(4*PI*{freq:.2f}*{dt})+0.08*sin(6*PI*{freq:.2f}*{dt})),0)"
+    )
+
+
+def _jingle_expression(kind: str, mood: str, outro_t: float) -> str:
+    if kind == "ad" and mood in WARM_MOODS:
+        # Warm cinema/cafe jazz maj9 intro chime + smooth 2-note outro button
+        notes = [
+            _chime_note(0.14, 349.23, 0.18, 6.5),  # F4
+            _chime_note(0.28, 440.00, 0.20, 6.5),  # A4
+            _chime_note(0.42, 523.25, 0.22, 6.0),  # C5
+            _chime_note(0.56, 659.25, 0.24, 4.5),  # E5
+            _chime_note(0.56, 783.99, 0.16, 4.5),  # G5
+            _chime_note(outro_t, 523.25, 0.18, 7.0),
+            _chime_note(outro_t + 0.16, 698.46, 0.22, 4.5),
+        ]
+    elif kind == "ad":
+        # Upbeat bright pop CM arpeggio (C5-E5-G5-C6) + punchy outro button (G5-C6)
+        notes = [
+            _chime_note(0.14, 523.25, 0.22, 8.0),
+            _chime_note(0.28, 659.25, 0.22, 8.0),
+            _chime_note(0.42, 783.99, 0.24, 7.5),
+            _chime_note(0.56, 1046.50, 0.26, 4.5),
+            _chime_note(0.56, 523.25, 0.14, 4.5),
+            _chime_note(outro_t, 783.99, 0.20, 8.0),
+            _chime_note(outro_t + 0.14, 1046.50, 0.24, 4.5),
+        ]
+    elif kind == "promo":
+        # Dramatic FM programme trailer chord hit (D major add9 shimmer) + outro button
+        notes = [
+            _chime_note(0.15, 293.66, 0.18, 4.0),  # D4
+            _chime_note(0.22, 440.00, 0.20, 4.2),  # A4
+            _chime_note(0.32, 587.33, 0.22, 4.2),  # D5
+            _chime_note(0.44, 739.99, 0.22, 3.8),  # F#5
+            _chime_note(outro_t, 440.00, 0.18, 7.0),
+            _chime_note(outro_t + 0.16, 587.33, 0.22, 4.5),
+        ]
+    else:
+        # Classic 3-note FM station ID chime (G4-B4-D5)
+        notes = [
+            _chime_note(0.18, 392.00, 0.18, 7.0),
+            _chime_note(0.36, 493.88, 0.19, 6.5),
+            _chime_note(0.54, 587.33, 0.22, 4.5),
+        ]
+    return "+".join(notes)
+
+
+def _synth_bed_expression(mood: str) -> str:
+    if mood in WARM_MOODS:
+        # Warm 108 BPM lounge jazz chord vamp: Fmaj7 -> Dm7 -> Gm7 -> C7 + pulsing bass
+        return (
+            "0.11*("
+            "if(lt(mod(t,8),2),"
+            "sin(2*PI*349.23*t)+0.75*sin(2*PI*440.00*t)+0.65*sin(2*PI*523.25*t)+0.45*sin(2*PI*659.25*t)+1.05*exp(-5.5*mod(t,0.55))*sin(2*PI*174.61*t),"
+            "if(lt(mod(t,8),4),"
+            "sin(2*PI*293.66*t)+0.75*sin(2*PI*349.23*t)+0.65*sin(2*PI*440.00*t)+0.45*sin(2*PI*523.25*t)+1.05*exp(-5.5*mod(t,0.55))*sin(2*PI*146.83*t),"
+            "if(lt(mod(t,8),6),"
+            "sin(2*PI*392.00*t)+0.75*sin(2*PI*466.16*t)+0.65*sin(2*PI*587.33*t)+0.45*sin(2*PI*698.46*t)+1.05*exp(-5.5*mod(t,0.55))*sin(2*PI*196.00*t),"
+            "sin(2*PI*261.63*t)+0.75*sin(2*PI*329.63*t)+0.65*sin(2*PI*392.00*t)+0.45*sin(2*PI*466.16*t)+1.05*exp(-5.5*mod(t,0.55))*sin(2*PI*130.81*t))))"
+            ")*(0.58+0.42*exp(-4.5*mod(t,0.55)))"
+        )
+    # Upbeat 120 BPM pop-funk chord groove: Cmaj7 -> Am7 -> Dm7 -> G7 + bouncy bass
+    return (
+        "0.12*("
+        "if(lt(mod(t,8),2),"
+        "sin(2*PI*261.63*t)+0.80*sin(2*PI*329.63*t)+0.70*sin(2*PI*392.00*t)+0.50*sin(2*PI*493.88*t)+1.15*exp(-6*mod(t,0.5))*sin(2*PI*130.81*t),"
+        "if(lt(mod(t,8),4),"
+        "sin(2*PI*220.00*t)+0.80*sin(2*PI*261.63*t)+0.70*sin(2*PI*329.63*t)+0.50*sin(2*PI*392.00*t)+1.15*exp(-6*mod(t,0.5))*sin(2*PI*110.00*t),"
+        "if(lt(mod(t,8),6),"
+        "sin(2*PI*293.66*t)+0.80*sin(2*PI*349.23*t)+0.70*sin(2*PI*440.00*t)+0.50*sin(2*PI*523.25*t)+1.15*exp(-6*mod(t,0.5))*sin(2*PI*146.83*t),"
+        "sin(2*PI*246.94*t)+0.80*sin(2*PI*293.66*t)+0.70*sin(2*PI*349.23*t)+0.50*sin(2*PI*392.00*t)+1.15*exp(-6*mod(t,0.5))*sin(2*PI*98.00*t))))"
+        ")*(0.52+0.48*exp(-5.5*mod(t,0.5)))"
+    )
+
+
+def build_spot_filter_complex(
+    *,
+    raw_duration: float,
+    kind: str,
+    mood: str,
+    has_bgm: bool,
+    sample_rate: int,
+    channels: int,
+    lead_s: float = 1.0,
+    outro_s: float = 1.25,
+) -> str:
+    resolved_kind = infer_spot_kind(None, kind)
+    resolved_mood = normalize_spot_mood(mood, resolved_kind)
+    layout = "mono" if channels == 1 else "stereo"
+
+    if resolved_kind == "ad":
+        atempo = 1.04 if resolved_mood in WARM_MOODS else 1.06
+        vox_fx = (
+            f"atempo={atempo:.2f},highpass=f=95,"
+            "equalizer=f=2800:t=q:w=1.2:g=3.5,equalizer=f=6500:t=q:w=1.0:g=2.5,"
+            "acompressor=threshold=-20dB:ratio=4:attack=5:release=60:makeup=2.5,"
+            "loudnorm=I=-15:TP=-1.5:LRA=7"
+        )
+        bgm_lufs = -20.5
+        synth_vol = 0.50
+        jingle_vol = 0.78
+    elif resolved_kind == "promo":
+        atempo = 1.03
+        vox_fx = (
+            f"atempo={atempo:.2f},highpass=f=90,"
+            "equalizer=f=2600:t=q:w=1.2:g=2.5,"
+            "acompressor=threshold=-20dB:ratio=3.5:attack=6:release=70:makeup=2.0,"
+            "loudnorm=I=-16:TP=-1.5:LRA=8"
+        )
+        bgm_lufs = -22.0
+        synth_vol = 0.42
+        jingle_vol = 0.72
+    else:
+        atempo = 1.0
+        vox_fx = "highpass=f=85,loudnorm=I=-16.5:TP=-1.8:LRA=8"
+        bgm_lufs = -24.5
+        synth_vol = 0.30
+        jingle_vol = 0.65
+
+    safe_raw = max(1.0, min(180.0, float(raw_duration)))
+    vox_dur = safe_raw / atempo
+    total_dur = round(lead_s + vox_dur + outro_s, 3)
+    outro_t = round(lead_s + vox_dur + 0.22, 3)
+    fade_st = round(max(0.5, total_dur - 0.85), 3)
+
+    jingle_expr = _jingle_expression(resolved_kind, resolved_mood, outro_t)
+
+    voice_chain = (
+        f"[0:a]aformat=sample_rates={sample_rate}:channel_layouts={layout},"
+        f"{vox_fx},adelay={int(round(lead_s * 1000))}:all=1,"
+        f"apad=whole_dur={total_dur},asplit=2[vox][vox_sc];"
+    )
+    if has_bgm:
+        bgm_chain = (
+            f"[1:a]aformat=sample_rates={sample_rate}:channel_layouts={layout},"
+            f"atrim=0:{total_dur},asetpts=PTS-STARTPTS,"
+            f"highpass=f=65,lowpass=f=8500,loudnorm=I={bgm_lufs}:TP=-3:LRA=8,"
+            f"afade=t=in:st=0:d=0.45,afade=t=out:st={fade_st}:d=0.80[bgm_pre];"
+        )
+    else:
+        synth_expr = _synth_bed_expression(resolved_mood)
+        # Render synthetic bed at 24kHz mono for fast CPU (<0.7s) then format to target output layout.
+        bgm_chain = (
+            f"aevalsrc='{synth_expr}':s=24000:d={total_dur},"
+            f"lowpass=f=2800,aformat=sample_rates={sample_rate}:channel_layouts={layout},"
+            f"volume={synth_vol:.2f},afade=t=in:st=0:d=0.45,afade=t=out:st={fade_st}:d=0.80[bgm_pre];"
+        )
+
+    duck_and_mix = (
+        "[bgm_pre][vox_sc]sidechaincompress=threshold=0.025:ratio=6:attack=20:release=260:makeup=1[bgm];"
+        f"aevalsrc='{jingle_expr}':s=24000:d={total_dur},lowpass=f=7000,"
+        f"aformat=sample_rates={sample_rate}:channel_layouts={layout},volume={jingle_vol:.2f}[jingle];"
+        "[vox][bgm][jingle]amix=inputs=3:duration=first:dropout_transition=0:normalize=0,"
+        "alimiter=limit=0.89:attack=3:release=50,asetpts=N/SR/TB[out]"
+    )
+    return voice_chain + bgm_chain + duck_and_mix
+
+
+def mix_spot_sync(
+    ffmpeg: str | Path,
+    raw_voice_bytes: bytes,
+    *,
+    input_suffix: str = ".mp3",
+    kind: str = "ad",
+    mood: str = "funk",
+    bgm_path: Path | None = None,
+    cbr_live: bool = False,
+    work_dir: Path | None = None,
+    ffprobe: str | Path | None = None,
+    timeout: float = 25.0,
+) -> bytes:
+    """Mix raw speech audio with intro/outro CM jingle and auto-ducked music bed."""
+    if not raw_voice_bytes or len(raw_voice_bytes) < 64:
+        raise ValueError("Empty voice input for spot mix")
+    suffix = input_suffix if input_suffix.startswith(".") else f".{input_suffix}"
+    parent_dir = None
+    if work_dir is not None:
+        Path(work_dir).mkdir(parents=True, exist_ok=True, mode=0o700)
+        parent_dir = str(work_dir)
+
+    with tempfile.TemporaryDirectory(prefix="radio-cm-", dir=parent_dir) as tmpdir:
+        tmp = Path(tmpdir)
+        os.chmod(tmp, 0o700)
+        voice_file = (tmp / f"voice{suffix}").resolve()
+        out_file = (tmp / "spot.mp3").resolve()
+        voice_file.write_bytes(raw_voice_bytes)
+
+        raw_dur = probe_audio_duration(ffmpeg, voice_file, ffprobe=ffprobe)
+        if raw_dur is None:
+            raw_dur = max(3.0, min(60.0, len(raw_voice_bytes) / 16000.0))
+
+        use_bgm: Path | None = None
+        bgm_seek = 0.0
+        if bgm_path is not None:
+            cand = Path(bgm_path)
+            if cand.is_file() and not cand.is_symlink():
+                use_bgm = cand.resolve()
+                bgm_dur = probe_audio_duration(ffmpeg, use_bgm, ffprobe=ffprobe)
+                if bgm_dur is not None and bgm_dur > 45.0:
+                    bgm_seek = 20.0
+                elif bgm_dur is not None and bgm_dur > 20.0:
+                    bgm_seek = 8.0
+
+        sample_rate = 24000 if cbr_live else 44100
+        channels = 1 if cbr_live else 2
+        fc = build_spot_filter_complex(
+            raw_duration=raw_dur,
+            kind=kind,
+            mood=mood,
+            has_bgm=use_bgm is not None,
+            sample_rate=sample_rate,
+            channels=channels,
+        )
+
+        cmd = [str(ffmpeg), "-y", "-v", "error", "-nostdin", "-i", str(voice_file)]
+        if use_bgm is not None:
+            cmd.extend(["-stream_loop", "-1", "-ss", f"{bgm_seek:.1f}", "-i", str(use_bgm)])
+        cmd.extend(["-filter_complex", fc, "-map", "[out]", "-vn", "-ar", str(sample_rate), "-ac", str(channels)])
+        if cbr_live:
+            cmd.extend([
+                "-c:a", "libmp3lame", "-b:a", "64k",
+                "-id3v2_version", "0", "-write_xing", "0", "-f", "mp3", str(out_file),
+            ])
+        else:
+            cmd.extend(["-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", str(out_file)])
+
+        proc = subprocess.run(cmd, capture_output=True, timeout=timeout, check=False)
+        if proc.returncode != 0 or not out_file.is_file() or out_file.stat().st_size < 192:
+            err = (proc.stderr or b"").decode("utf-8", errors="replace").strip()
+            raise ValueError(f"FFmpeg spot mix failed: {err[:200]}")
+        return out_file.read_bytes()

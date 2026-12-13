@@ -18,6 +18,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -28,6 +29,7 @@ import urllib.error
 import urllib.request
 
 from models import identity, read_private_file
+from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood
 
 LOG = logging.getLogger("radio.voice")
 
@@ -107,6 +109,7 @@ class VoiceSynthesizer:
         masc_port: int | None = None,
         ffmpeg: str | None = None,
         ffprobe: str | None = None,
+        bgm_dirs: tuple[Path, ...] = (),
     ):
         self.audio_dir = Path(audio_dir)
         self.voices_path = Path(voices_path) if voices_path else None
@@ -119,6 +122,7 @@ class VoiceSynthesizer:
         self.masc_port = masc_port
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
         self.ffprobe = ffprobe or shutil.which("ffprobe")
+        self.bgm_dirs: tuple[Path, ...] = tuple(Path(d) for d in bgm_dirs if d)
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
         self._cooldown_until: float = 0.0
         self._runtime_cooldown_until: float = 0.0
@@ -126,11 +130,75 @@ class VoiceSynthesizer:
         self._voices_mtime: tuple[int, ...] | None = None
         self._voices_map: dict[str, str] = {}
 
-    def _master_audio_bytes(self, raw: bytes, suffix: str) -> bytes:
-        """Apply lead-in (1.0s) and tail (0.9s) silence padding via FFmpeg when available."""
+    def _pick_bgm(self, mood: str) -> Path | None:
+        """Select a safe regular non-symlink local instrumental bed matching mood if available."""
+        for raw_dir in self.bgm_dirs:
+            try:
+                if not raw_dir.exists() or raw_dir.is_symlink() or not raw_dir.is_dir():
+                    continue
+                resolved_dir = raw_dir.resolve()
+                catalog = resolved_dir / "catalog.json"
+                if catalog.is_file() and not catalog.is_symlink():
+                    rows = json.loads(catalog.read_bytes())
+                    if isinstance(rows, list):
+                        matching: list[Path] = []
+                        fallback: list[Path] = []
+                        for row in rows:
+                            if not isinstance(row, dict):
+                                continue
+                            digest = row.get("digest")
+                            if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                                continue
+                            cand = resolved_dir / f"{digest}.mp3"
+                            if not cand.is_file() or cand.is_symlink():
+                                continue
+                            genre = str(row.get("genre") or "").strip().lower()
+                            if genre == mood:
+                                matching.append(cand)
+                            elif genre in ("funk", "jazz", "soul", "folk"):
+                                fallback.append(cand)
+                        pool = matching or fallback
+                        if pool:
+                            return secrets.choice(pool)
+                audio_files = [
+                    p for p in resolved_dir.iterdir()
+                    if p.is_file() and not p.is_symlink() and p.suffix.lower() in (".mp3", ".wav", ".m4a")
+                ]
+                if audio_files:
+                    return secrets.choice(audio_files)
+            except (OSError, ValueError, json.JSONDecodeError):
+                continue
+        return None
+
+    def _master_audio_bytes(
+        self,
+        raw: bytes,
+        suffix: str,
+        *,
+        spot_kind: str | None = None,
+        spot_mood: str | None = None,
+    ) -> bytes:
+        """Master voice audio with 1.0s/0.9s padding, or full CM jingle + ducked BGM mix for spots."""
         if not self.ffmpeg or len(raw) < 64:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if spot_kind:
+            resolved_kind = infer_spot_kind(None, spot_kind)
+            resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+            try:
+                return mix_spot_sync(
+                    self.ffmpeg,
+                    raw,
+                    input_suffix=suffix,
+                    kind=resolved_kind,
+                    mood=resolved_mood,
+                    bgm_path=self._pick_bgm(resolved_mood),
+                    cbr_live=False,
+                    work_dir=self.audio_dir,
+                    ffprobe=self.ffprobe,
+                )
+            except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                LOG.warning("CM spot mix skipped; falling back to plain mastering (%s): %s", type(exc).__name__, exc)
         try:
             with tempfile.TemporaryDirectory(prefix="radio-pad-", dir=self.audio_dir) as tmpdir:
                 src = (Path(tmpdir) / f"in{suffix}").resolve()
@@ -202,28 +270,48 @@ class VoiceSynthesizer:
         env_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
         return env_key or None
 
-    def _voice_id_for(self, speaker: str) -> str | None:
+    def _voice_id_for(self, speaker: str, *, spot_kind: str | None = None) -> str | None:
         voices = self._load_voices()
-        return voices.get(speaker) or voices.get("default") or voices.get("station")
+        if speaker and speaker in voices:
+            return voices[speaker]
+        if spot_kind == "ad" and "cm" in voices:
+            return voices["cm"]
+        return voices.get("default") or voices.get("station")
 
-    def _synth_elevenlabs_sync(self, speaker: str, words: str, dest: Path, language: str) -> bool:
+    def _synth_elevenlabs_sync(
+        self,
+        speaker: str,
+        words: str,
+        dest: Path,
+        language: str,
+        *,
+        spot_kind: str | None = None,
+        spot_mood: str | None = None,
+    ) -> bool:
         now = time.time()
         if now < self._cooldown_until:
             return False
         api_key = self._elevenlabs_key()
-        vid = self._voice_id_for(speaker)
+        vid = self._voice_id_for(speaker, spot_kind=spot_kind)
         if not api_key or not vid:
             return False
         url = f"{ELEVENLABS_BASE}/{vid}?output_format=mp3_44100_128"
-        body = {
-            "text": words,
-            "model_id": self.elevenlabs_model,
-            "voice_settings": {
+        if spot_kind:
+            profile = elevenlabs_spot_profile(spot_kind)
+            model_id = profile["model_id"]
+            voice_settings = profile["voice_settings"]
+        else:
+            model_id = self.elevenlabs_model
+            voice_settings = {
                 "stability": 0.48,
                 "similarity_boost": 0.78,
                 "style": 0.2,
                 "use_speaker_boost": True,
-            },
+            }
+        body = {
+            "text": words,
+            "model_id": model_id,
+            "voice_settings": voice_settings,
         }
         if language and len(language) == 2 and language.isalpha():
             body["language_code"] = language.lower()
@@ -245,7 +333,10 @@ class VoiceSynthesizer:
                 if not data or len(data) > MAX_MP3_BYTES:
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
-                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3"))
+                _atomic_write_mp3(
+                    dest,
+                    self._master_audio_bytes(data, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
+                )
                 return True
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 402, 403, 429) or exc.code >= 500:
@@ -267,7 +358,15 @@ class VoiceSynthesizer:
             return shutil.which(self.runtime_tts)
         return None
 
-    def _synth_runtime_tts_sync(self, speaker: str, words: str, dest: Path) -> bool:
+    def _synth_runtime_tts_sync(
+        self,
+        speaker: str,
+        words: str,
+        dest: Path,
+        *,
+        spot_kind: str | None = None,
+        spot_mood: str | None = None,
+    ) -> bool:
         if not (self.runtime_tts and self.base_path):
             return False
         if time.time() < self._runtime_cooldown_until:
@@ -287,45 +386,76 @@ class VoiceSynthesizer:
             if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
                 self._runtime_cooldown_until = time.time() + 60.0
                 return False
-            _atomic_write_mp3(dest, self._master_audio_bytes(proc.stdout, ".mp3"))
+            _atomic_write_mp3(
+                dest,
+                self._master_audio_bytes(proc.stdout, ".mp3", spot_kind=spot_kind, spot_mood=spot_mood),
+            )
             return True
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("MASC runtime TTS failed: %s", exc)
             self._runtime_cooldown_until = time.time() + 60.0
             return False
 
-    def _synth_supertonic_sync(self, speaker: str, words: str, dest: Path, language: str) -> bool:
+    def _synth_supertonic_sync(
+        self,
+        speaker: str,
+        words: str,
+        dest: Path,
+        language: str,
+        *,
+        spot_kind: str | None = None,
+        spot_mood: str | None = None,
+    ) -> bool:
         if not (self.voice_python and self.voice_model_dir and self.voice_model_dir.exists() and self.ffmpeg):
             return False
         if not self.say_live_script.is_file():
             return False
-        with tempfile.TemporaryDirectory(prefix="radio-st-", dir=self.audio_dir) as tmpdir:
-            wav_path = Path(tmpdir) / "out.wav"
-            mp3_tmp = Path(tmpdir) / "out.mp3"
-            lang = language[:2].lower() if language else "ko"
-            if speaker in ("station", "default"):
-                style = "F1"
-            else:
-                idx = int(identity("supertonic-style", speaker)[:8], 16) % len(SUPERTONIC_STYLES)
-                style = SUPERTONIC_STYLES[idx]
-            cmd = [
-                self.voice_python, str(self.say_live_script),
-                "--model", str(self.voice_model_dir),
-                "--style", style,
-                "--lang", lang,
-            ]
-            try:
-                proc = subprocess.run(
-                    cmd, input=words.encode("utf-8"), capture_output=True, timeout=45, check=False
-                )
-                if proc.returncode != 0 or not proc.stdout:
-                    return False
+        lang = language[:2].lower() if language else "ko"
+        if speaker in ("station", "default"):
+            style = "F1"
+        else:
+            idx = int(identity("supertonic-style", speaker)[:8], 16) % len(SUPERTONIC_STYLES)
+            style = SUPERTONIC_STYLES[idx]
+        cmd = [
+            self.voice_python, str(self.say_live_script),
+            "--model", str(self.voice_model_dir),
+            "--style", style,
+            "--lang", lang,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd, input=words.encode("utf-8"), capture_output=True, timeout=45, check=False
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                return False
+            if spot_kind:
+                try:
+                    resolved_kind = infer_spot_kind(None, spot_kind)
+                    resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+                    mixed = mix_spot_sync(
+                        self.ffmpeg,
+                        proc.stdout,
+                        input_suffix=".wav",
+                        kind=resolved_kind,
+                        mood=resolved_mood,
+                        bgm_path=self._pick_bgm(resolved_mood),
+                        cbr_live=False,
+                        work_dir=self.audio_dir,
+                        ffprobe=self.ffprobe,
+                    )
+                    _atomic_write_mp3(dest, mixed)
+                    return True
+                except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                    LOG.warning("Supertonic CM spot mix skipped (%s): %s", type(exc).__name__, exc)
+            with tempfile.TemporaryDirectory(prefix="radio-st-", dir=self.audio_dir) as tmpdir:
+                wav_path = (Path(tmpdir) / "out.wav").resolve()
+                mp3_tmp = (Path(tmpdir) / "out.mp3").resolve()
                 wav_path.write_bytes(proc.stdout)
                 enc = subprocess.run(
                     [
-                        self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(wav_path.resolve()),
-                        "-af", "adelay=350:all=1,apad=pad_dur=0.55",
-                        "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp.resolve()),
+                        self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(wav_path),
+                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
+                        "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
                 )
@@ -333,17 +463,23 @@ class VoiceSynthesizer:
                     return False
                 _atomic_write_mp3(dest, mp3_tmp.read_bytes())
                 return True
-            except (OSError, subprocess.SubprocessError) as exc:
-                LOG.warning("Supertonic synthesis failed: %s", exc)
-                return False
+        except (OSError, subprocess.SubprocessError) as exc:
+            LOG.warning("Supertonic synthesis failed: %s", exc)
+            return False
 
-    def _synth_macos_say_sync(self, words: str, dest: Path) -> bool:
+    def _synth_macos_say_sync(
+        self,
+        words: str,
+        dest: Path,
+        *,
+        spot_kind: str | None = None,
+        spot_mood: str | None = None,
+    ) -> bool:
         say_bin = shutil.which("say", path=os.defpath)
         if not (say_bin and self.ffmpeg):
             return False
         with tempfile.TemporaryDirectory(prefix="radio-say-", dir=self.audio_dir) as tmpdir:
             aiff_path = (Path(tmpdir) / "out.aiff").resolve()
-            mp3_tmp = (Path(tmpdir) / "out.mp3").resolve()
             try:
                 # Security: ALWAYS feed words via stdin (`-f -`), never as positional argv.
                 proc = subprocess.run(
@@ -352,10 +488,30 @@ class VoiceSynthesizer:
                 )
                 if proc.returncode != 0 or not aiff_path.is_file():
                     return False
+                if spot_kind:
+                    try:
+                        resolved_kind = infer_spot_kind(None, spot_kind)
+                        resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+                        mixed = mix_spot_sync(
+                            self.ffmpeg,
+                            aiff_path.read_bytes(),
+                            input_suffix=".aiff",
+                            kind=resolved_kind,
+                            mood=resolved_mood,
+                            bgm_path=self._pick_bgm(resolved_mood),
+                            cbr_live=False,
+                            work_dir=self.audio_dir,
+                            ffprobe=self.ffprobe,
+                        )
+                        _atomic_write_mp3(dest, mixed)
+                        return True
+                    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+                        LOG.warning("macOS say CM spot mix skipped (%s): %s", type(exc).__name__, exc)
+                mp3_tmp = (Path(tmpdir) / "out.mp3").resolve()
                 enc = subprocess.run(
                     [
                         self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(aiff_path),
-                        "-af", "adelay=350:all=1,apad=pad_dur=0.55",
+                        "-af", "adelay=1000:all=1,apad=pad_dur=0.9",
                         "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
@@ -368,8 +524,24 @@ class VoiceSynthesizer:
                 LOG.warning("macOS say synthesis failed: %s", exc)
                 return False
 
-    def _synthesize_sync(self, speaker: str, words: str, key: str, language: str) -> tuple[str | None, float]:
-        filename = f"{identity('radio-voice-v2', speaker, key, words)}.mp3"
+    def _synthesize_sync(
+        self,
+        speaker: str,
+        words: str,
+        key: str,
+        language: str,
+        *,
+        spot_kind: str | None = None,
+        spot_mood: str | None = None,
+    ) -> tuple[str | None, float]:
+        if spot_kind:
+            resolved_kind = infer_spot_kind(None, spot_kind)
+            resolved_mood = normalize_spot_mood(spot_mood, resolved_kind)
+            filename = f"{identity('radio-spot-v1', speaker, key, words, resolved_kind, resolved_mood)}.mp3"
+        else:
+            resolved_kind = None
+            resolved_mood = None
+            filename = f"{identity('radio-voice-v2', speaker, key, words)}.mp3"
         dest = self.audio_dir / filename
         if not dest.is_symlink() and dest.is_file():
             try:
@@ -378,10 +550,18 @@ class VoiceSynthesizer:
                 pass
             return filename, _probe_mp3_duration(self.ffprobe, dest)
         for backend in (
-            lambda: self._synth_elevenlabs_sync(speaker, words, dest, language),
-            lambda: self._synth_runtime_tts_sync(speaker, words, dest),
-            lambda: self._synth_supertonic_sync(speaker, words, dest, language),
-            lambda: self._synth_macos_say_sync(words, dest),
+            lambda: self._synth_elevenlabs_sync(
+                speaker, words, dest, language, spot_kind=resolved_kind, spot_mood=resolved_mood,
+            ),
+            lambda: self._synth_runtime_tts_sync(
+                speaker, words, dest, spot_kind=resolved_kind, spot_mood=resolved_mood,
+            ),
+            lambda: self._synth_supertonic_sync(
+                speaker, words, dest, language, spot_kind=resolved_kind, spot_mood=resolved_mood,
+            ),
+            lambda: self._synth_macos_say_sync(
+                words, dest, spot_kind=resolved_kind, spot_mood=resolved_mood,
+            ),
         ):
             if backend():
                 return filename, _probe_mp3_duration(self.ffprobe, dest)
@@ -396,3 +576,19 @@ class VoiceSynthesizer:
         language: str = "ko",
     ) -> tuple[str | None, float]:
         return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language)
+
+    async def synthesize_spot(
+        self,
+        speaker: str,
+        words: str,
+        *,
+        key: str = "",
+        language: str = "ko",
+        kind: str = "ad",
+        mood: str = "funk",
+    ) -> tuple[str | None, float]:
+        if type(self).synthesize is not VoiceSynthesizer.synthesize:
+            return await self.synthesize(speaker, words, key=key, language=language)
+        return await asyncio.to_thread(
+            self._synthesize_sync, speaker, words, key, language, spot_kind=kind, spot_mood=mood,
+        )

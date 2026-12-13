@@ -23,6 +23,8 @@ import unicodedata
 from urllib.parse import parse_qs, urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from spot_mix import infer_spot_kind, normalize_spot_mood
+
 LOG = logging.getLogger("radio.models")
 
 HANDLE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,62}")
@@ -564,6 +566,9 @@ class Spot:
     id: str
     title: str
     words: str
+    kind: str = "bumper"
+    mood: str = "soul"
+    voice: str = "station"
 
 
 @dataclass(frozen=True)
@@ -946,7 +951,16 @@ def load_spots(path: Path | None) -> list[Spot]:
         if sid in seen:
             continue
         seen.add(sid)
-        result.append(Spot(id=sid, title=plain(row["title"], 80), words=spoken(row["words"], 480)))
+        raw_kind = row.get("kind") if isinstance(row.get("kind"), str) else None
+        kind = infer_spot_kind(sid, raw_kind)
+        raw_mood = row.get("mood") if isinstance(row.get("mood"), str) else None
+        mood = normalize_spot_mood(raw_mood, kind)
+        raw_voice = row.get("voice") if isinstance(row.get("voice"), str) else None
+        voice = plain(raw_voice, 40) if raw_voice and raw_voice.strip() else "station"
+        result.append(Spot(
+            id=sid, title=plain(row["title"], 80), words=spoken(row["words"], 480),
+            kind=kind, mood=mood, voice=voice,
+        ))
     return result
 
 

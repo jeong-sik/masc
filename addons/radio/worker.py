@@ -1454,6 +1454,10 @@ async def serve(args):
         if args.music_dir:
             await search.scan_local_music_async()
 
+        bgm_dirs = tuple(
+            d for d in (((args.data_dir / "intervals") if args.data_dir else None), args.music_dir)
+            if d is not None
+        )
         voice = VoiceSynthesizer(
             store.audio_dir,
             voices_path=config.voices_path,
@@ -1464,6 +1468,7 @@ async def serve(args):
             runtime_tts=args.runtime_tts,
             base_path=args.base_path,
             masc_port=args.masc_port,
+            bgm_dirs=bgm_dirs,
         )
         allowed_roots = tuple(r for r in (args.music_dir, args.media_dir) if r is not None)
         hub = BroadcastHub(

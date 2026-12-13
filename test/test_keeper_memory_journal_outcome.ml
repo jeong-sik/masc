@@ -77,8 +77,8 @@ let with_history f () =
     ; one = Store.memory a; two = Store.memory b; touched = Store.memory c }
 ;;
 
-let expect name h expected =
-  let result = Outcome.read ~keepers_dir:h.keepers_dir ~keeper_id in
+let expect ?(after_scan = Fun.id) name h expected =
+  let result = Outcome.For_testing.read ~after_scan ~keepers_dir:h.keepers_dir ~keeper_id in
   check bool "all input rows decoded" true
     (Option.is_none result.skipped_rows && Option.is_none result.read_error);
   check (list int) name expected
@@ -94,6 +94,38 @@ let test_advancing h =
   replace h.snapshot (bytes h.touched);
   write_log h.journal [h.start; Committed h.first; Committed h.second];
   expect "snapshot advanced between reads" h [1; 2]
+;;
+
+let test_divergent_replay h =
+  replace h.snapshot (bytes h.one);
+  let corrupt = { h.second with after = h.third.after } in
+  write_log h.journal [h.start; Committed h.first; Committed corrupt];
+  (match Store.boot ~memory_dir:h.keepers_dir ~turns_dir:h.keepers_dir ~keeper_id ~at:15000. with
+   | Error (Log_diverged _) -> ()
+   | Ok _ | Error _ -> fail "the writer must reject the reconstructed bytes");
+  expect "a good base cannot attest to different output bytes" h [];
+  check string "the reader did not publish a snapshot" (bytes h.one)
+    (Fs_compat.load_file h.snapshot)
+;;
+
+let test_published_after_scan h =
+  (* No empty opening. The scan ends after [second]. A writer publishes
+     [third] before our snapshot read, so a fresh tail can attest to the cut. *)
+  let race next expected =
+    replace h.snapshot (bytes h.two);
+    write_log h.journal [Committed h.second];
+    let after_scan () =
+      write_log h.journal [Committed h.second; Committed next];
+      replace h.snapshot (bytes h.touched)
+    in
+    expect ~after_scan "only a linked successor can close the scanned suffix" h expected
+  in
+  race h.third [2];
+  race { h.third with basis = h.first.after } [];
+  race { h.third with seq = h.third.seq + 1 } [];
+  race { h.third with after = h.first.after } [];
+  let cause = Log.Adopt { by = "operator"; observed = h.third.after } in
+  race { h.third with cause; effects = Masc.Librarian_effects.empty } []
 ;;
 
 let test_same_revision h =
@@ -138,6 +170,8 @@ let () =
   run "Keeper memory journal outcome"
     [ "hourly",
       [ case "write order" test_advancing
+      ; case "replay result" test_divergent_replay
+      ; case "snapshot races a suffix" test_published_after_scan
       ; case "same revision" test_same_revision
       ; case "snapshot ahead" test_newer
       ; case "snapshot links" test_link

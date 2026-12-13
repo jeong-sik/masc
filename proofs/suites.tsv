@@ -30,6 +30,6 @@ proofs/writer_recovery	MascWriterRecovery	WriterRecoveryLaws.v	librarian_recover
 proofs/writer_progress	MascWriterProgress	WriterProgressLaws.v	librarian_progress_laws	lib/librarian	147
 proofs/runtime_standing	MascRuntimeStanding	RuntimeStandingLaws.v	runtime_standing_laws	lib/runtime_standing_laws	13
 proofs/writer_budget	MascWriterBudget	WriterBudgetLaws.v	keeper_memory_budget_laws	lib/keeper	72
-proofs/memory_balance	MascMemoryBalance	MemoryBalanceLaws.v	memory_balance_laws	lib/memory_balance_laws	52
+proofs/memory_balance	MascMemoryBalance	MemoryBalanceLaws.v	memory_balance_laws	lib/memory_balance_laws	57
 proofs/verification_report	MascVerificationReport	VerificationReportLaws.v	verification_report_laws	lib/dashboard_rocq	9
 proofs/keeper_cycle	MascKeeperCycle	KeeperCycleLaws.v	keeper_cycle_laws	lib/keeper_heartbeat_laws	63

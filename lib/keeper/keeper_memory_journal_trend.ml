@@ -3,7 +3,7 @@ module Balance = Memory_balance_laws
 module Hour = Balance.Hour
 module Projection = Balance.Projection
 module Recovery = Librarian_recovery_laws
-module Current = Keeper_memory_os_current
+module Current = Keeper_memory_os_current_types
 
 type t =
   { last : Log.line option
@@ -99,6 +99,12 @@ let rec forward count points = function
     | Some total -> forward total (add_point at row total points) rest
 ;;
 
+let ordinary_count (image : Current.t) =
+  List.fold_left
+    (fun n fact -> if Keeper_memory_os_types.is_ordinary fact then n + 1 else n)
+    0 image.facts
+;;
+
 let points t ~snapshot ~successor =
   match t.last, t.newest with
   | (None | Some (Started _)), _ | Some (Committed _), [] -> []
@@ -108,14 +114,18 @@ let points t ~snapshot ~successor =
     match Hour.choose t.zero c.revision (observe c file), file with
     | From_zero, _ -> forward 0 [] (List.rev t.newest)
     | Uncertain, _ | (Snapshot | Apply_tail | Inspect_successor), None -> []
-    | Snapshot, Some (snap, _) -> backward (List.length snap.facts) [] t.newest
+    | Snapshot, Some (snap, _) -> backward (ordinary_count snap) [] t.newest
     | Apply_tail, Some (snap, _) ->
-      from_tail (Projection.after_count Int.max_int (List.length snap.facts) row)
+      let rebuilt =
+        Librarian_snapshot_replay.verified ~previous:snap c
+        |> Option.map (fun (image, _) -> ordinary_count image)
+      in
+      from_tail (Balance.Pending.confirm Int.max_int (ordinary_count snap) row rebuilt)
     | Inspect_successor, Some (snap, _) ->
       match successor () with
       | Some next when
           Projection.successor (c.seq, c.revision) (observe next file)
             (reset next.cause) (edge t.last next) ->
-        from_tail (Balance.before_count Int.max_int (List.length snap.facts) (delta next))
+        from_tail (Balance.before_count Int.max_int (ordinary_count snap) (delta next))
       | Some _ | None -> []
 ;;

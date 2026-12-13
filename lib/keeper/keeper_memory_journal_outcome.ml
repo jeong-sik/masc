@@ -86,9 +86,10 @@ module Trend = Keeper_memory_journal_trend
 
 let counts ~keepers_dir ~keeper_id ~log_path trend =
   let snapshot () =
-    match Keeper_memory_os_current.read_with_deferred_snapshot_digest ~keepers_dir ~keeper_id with
-    | Ok (Some (snap, digest)) -> Some (snap, digest ())
-    | Ok None | Error _ -> None
+    let project snap bytes = snap, Agent_core.Checkpoint_objects.digest_of_bytes bytes in
+    match Keeper_memory_snapshot_read.read ~keepers_dir ~keeper_id ~project with
+    | Ok image -> image
+    | Error _ -> None
   in
   let successor () =
     match Librarian_log_store.read_tail log_path with
@@ -98,7 +99,7 @@ let counts ~keepers_dir ~keeper_id ~log_path trend =
   Trend.points trend ~snapshot ~successor
 ;;
 
-let read ~keepers_dir ~keeper_id =
+let read_after_scan ~after_scan ~keepers_dir ~keeper_id =
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id in
   let previous () = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.find_opt kept log_path) in
   let store value = Stdlib.Mutex.protect kept_mu (fun () -> Hashtbl.replace kept log_path value) in
@@ -136,6 +137,7 @@ let read ~keepers_dir ~keeper_id =
          ; skipped_rows = None
          }
        | Ok (trend, last_success_at, skipped_rows) ->
+         after_scan ();
          let facts_by_hour =
            counts ~keepers_dir ~keeper_id ~log_path trend
            |> List.fold_left
@@ -146,6 +148,10 @@ let read ~keepers_dir ~keeper_id =
          let outcome = { last_success_at; facts_by_hour; read_error = None; skipped_rows } in
          store outcome;
          outcome))
+;;
+
+let read ~keepers_dir ~keeper_id =
+  read_after_scan ~after_scan:Fun.id ~keepers_dir ~keeper_id
 ;;
 
 let within ~now points =
@@ -168,3 +174,7 @@ let facts_by_hour_to_json points =
           `Assoc [ "recorded_at", `Float point.recorded_at; "facts", `Int point.facts ])
        points)
 ;;
+
+module For_testing = struct
+  let read = read_after_scan
+end

@@ -109,3 +109,8 @@ module Projection :
 
   val successor : (int * int) -> Hour.observation -> bool -> Hour.edge -> bool
  end
+
+module Pending :
+ sig
+  val confirm : int -> int -> change -> int option -> int option
+ end

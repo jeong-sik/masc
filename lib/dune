@@ -6,6 +6,8 @@
  (public_name masc)
  (private_modules
   keeper_memory_journal_trend
+  keeper_memory_snapshot_read
+  librarian_snapshot_replay
   world_memory_history_check
   keeper_mcp_image_preview
   keeper_raster_payload

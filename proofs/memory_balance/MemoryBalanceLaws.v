@@ -606,3 +606,34 @@ Proof.
   apply after_iff in E. unfold transition in E. lia.
 Qed.
 End Projection.
+
+Module Pending.
+
+(** [rebuilt] counts ordinary facts only after checking the complete
+    regenerated snapshot, including its private contents. *)
+Definition confirm cap before row (rebuilt : option nat) :=
+  match rebuilt, Projection.after_count cap before row with
+  | Some n, Some m => if n =? m then Some n else None
+  | _, _ => None
+  end.
+
+Theorem confirmed_iff cap before row rebuilt n :
+  confirm cap before row rebuilt = Some n <->
+  rebuilt = Some n /\ transition cap before row n.
+Proof.
+  rewrite <- Projection.after_iff. unfold confirm.
+  destruct rebuilt as [x|], (Projection.after_count _ _ _) as [y|]; try intuition congruence.
+  destruct (Nat.eqb_spec x y); intuition congruence.
+Qed.
+
+Theorem reversible cap before row rebuilt n :
+  confirm cap before row rebuilt = Some n ->
+  before_count cap n row = Some before.
+Proof. rewrite confirmed_iff, before_iff. tauto. Qed.
+
+Theorem forged_output_mutant :
+  let delta := {|revision := 3; placed := true; added := 1; removed := 0|} in
+  Projection.after_count 2 1 delta = Some 2 /\
+  confirm 2 1 delta None = None /\ confirm 2 1 delta (Some 1) = None.
+Proof. repeat split; reflexivity. Qed.
+End Pending.

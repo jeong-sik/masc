@@ -35,9 +35,10 @@ val read : keepers_dir:string -> keeper_id:string -> t
 (** Read the Keeper's commit log and project its hourly fact trend. A missing
     commit log returns no commits and no read error. Use the ordinary
     stock of the exact snapshot named by the tail, a confirmed one-step
-    replay, or the tail's stock proved by a linked successor. If an equal
-    or newer revision lacks that evidence, a contiguous journal rooted in
-    empty memory can supply its own counts. A conflicting replay base
+    replay whose reconstructed bytes match the journal, or the stock
+    proved by a linked successor. If an equal or newer revision lacks
+    that evidence, a contiguous journal rooted in empty memory can
+    supply its own counts. A conflicting replay base
     never justifies applying the pending line. An unreadable or absent
     snapshot also requires an independently known empty opening.
 
@@ -53,3 +54,12 @@ val within : now:float -> facts_at_hour list -> facts_at_hour list
 
 val facts_by_hour_to_json : facts_at_hour list -> Yojson.Safe.t
 (** An array of [{"recorded_at", "facts"}] objects in the order given. *)
+
+module For_testing : sig
+  val read
+    :  after_scan:(unit -> unit)
+    -> keepers_dir:string
+    -> keeper_id:string
+    -> t
+  (** Reproduce a real publication between journal scan and snapshot read. *)
+end

@@ -252,16 +252,12 @@ let recover ~location ~log_path ~snapshot_path ~log_end ~row_sha ~(tail : Log.li
       match tail with
       | Started _ -> diverged
       | Committed commit ->
-        (match Envelope.after ~previous:memory commit with
-         | Error (_ : Envelope.refusal) | Ok Unchanged -> diverged
-         | Ok (Rewritten { snapshot = next; bytes }) ->
-           let digest = Digest.digest_of_bytes bytes in
-           if not (Recovery.matches same target (next.revision, digest))
-           then diverged
-           else (
-             match write_snapshot snapshot_path bytes with
-             | Ok () -> opened next digest
-             | Error () -> Error Store_unwritable))
+        (match Librarian_snapshot_replay.verified ~previous:memory commit with
+         | None -> diverged
+         | Some (next, bytes) ->
+           match write_snapshot snapshot_path bytes with
+           | Ok () -> opened next expected
+           | Error () -> Error Store_unwritable)
 ;;
 
 let journal path =

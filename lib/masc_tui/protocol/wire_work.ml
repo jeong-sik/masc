@@ -3023,6 +3023,13 @@ let decode_verification_specs json =
     else Error "duplicate verification data"
   in
   let* normalized = Planning_graphql_normalize.extract_normalized_data json in
+  (* ATD treats an explicit null like an omitted optional field. Only
+     legacy responses that omit the non-null Rocq selection may skip it. *)
+  let* () =
+    match required_member (member "verificationSpecs" normalized) "rocq" with
+    | Ok `Null -> Error "verificationSpecs.rocq must not be null"
+    | Ok _ | Error _ -> Ok ()
+  in
   let encoded = Yojson.Safe.to_string normalized in
   let read decode =
     match decode encoded with

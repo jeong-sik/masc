@@ -116,6 +116,7 @@ let test_external_failure () =
    | Ok { rocq = None; external_specs = External_specs { entries = [_]; _ }; _ } -> ()
    | _ -> fail "a legacy observation keeps offset precision and external entries");
   fail_closed (change "generatedAt" (`String "not-a-time"));
+  fail_closed (change "rocq" `Null);
   fail_closed (("rocq", `Null) :: snapshot);
   fail_closed (("entries", `List [`Null]) ::
     List.remove_assoc "entries" (change "rocq" (`Assoc [])))

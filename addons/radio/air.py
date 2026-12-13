@@ -958,31 +958,47 @@ class AirEngine:
         if not ch.enabled or (ch.shows and show is None):
             return None
         host, row, _, _ = self.effective_host(ch, now, tz)
-        booking = (row["id"] if row and not row["roster_managed"] and
-                   row["status"] in (ShiftStatus.ON_AIR, ShiftStatus.COMMITTED) else None)
+        booking = (row["programme_booking_id"] if row and row["status"] in (
+            ShiftStatus.ON_AIR, ShiftStatus.COMMITTED,
+        ) else None)
         occurrence = (show.title, start, end) if show else None
         return identity("programme-v1", ch.id, occurrence, host, booking)
 
-    def _matches_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
+    def _belongs_to_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
         if key is None:
             return False
         if seg["programme_key"] is not None:
-            if seg["programme_key"] != key:
-                return False
-        else:
-            # Before the migration, no guest segment can prove whose
-            # invitation authorized it. A current host track can continue.
-            host, _, start, _ = self.effective_host(ch, now, self.config.station.tz())
-            if ((ch.shows and seg["created_at"] < start) or seg["is_panel"]
-                    or ((ch.shows or ch.default_host or host) and seg["speaker"] not in (host, "station", None))):
-                return False
+            return seg["programme_key"] == key
+        # Before the migration, no guest segment can prove whose
+        # invitation authorized it. A current host track can continue.
+        host, _, start, _ = self.effective_host(ch, now, self.config.station.tz())
+        return not ((ch.shows and seg["created_at"] < start) or seg["is_panel"]
+                    or ((ch.shows or ch.default_host or host) and seg["speaker"] not in (host, "station", None)))
+
+    def _matches_programme(self, seg: dict, ch: ChannelConfig, key: str | None, now: float) -> bool:
+        if not self._belongs_to_programme(seg, ch, key, now):
+            return False
+        if not seg["is_panel"] and not seg["thread_id"]:
+            return True
+        st = self.config.station
         if seg["is_panel"]:
-            return seg["speaker"] not in self.busy_hosts(self.config.station, now, ch.id)
+            return ((st.allow_open_hosting or st.is_panelist(seg["speaker"]))
+                    and seg["speaker"] not in self.busy_hosts(st, now, ch.id))
         return True
 
     def _idle_notice(self, seg: dict) -> bool:
         return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
                 and self.store.segment_role(seg["id"]) != "newsroom")
+
+    def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
+        """Retire invalid work during playback and report whether anything playable remains."""
+        queued = self.store.queued_ownership(ch.id)
+        stale = [s["id"] for s in queued if not self._matches_programme(s, ch, key, now)]
+        if stale:
+            with self.store.transaction():
+                for segment_id in stale:
+                    self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
+        return len(queued) > len(stale)
 
     def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
         if self.store.mode() != PlaybackMode.LIVE:
@@ -1149,7 +1165,12 @@ class AirEngine:
 
         panel_cutoff = now - st.panel_ask_timeout_seconds
         def belongs_to_presenter(ask: dict) -> bool:
-            return ask["host"] == active_host and (not ch.shows or ask["created_at"] >= slot_start)
+            if ask["host"] != active_host or (ch.shows and ask["created_at"] < slot_start):
+                return False
+            if not ask.get("ask_segment_id"):
+                return True
+            source = self.store.get_segment(ask["ask_segment_id"])
+            return source is not None and self._belongs_to_programme(source, ch, key, now)
 
         withdrawn = []
         for ask in self.store.open_panel_asks(channel=ch.id, limit=100):
@@ -1217,6 +1238,7 @@ class AirEngine:
         if key is None:
             return local_action
 
+        has_queued = self._reconcile_queue(ch, key, now)
         if cur is not None and cur.get("track"):
             self._schedule_fallback_bg(ch.id, cur["track"])
         upcoming_rows = self.store.queued_segments(ch.id, limit=2)
@@ -1562,6 +1584,8 @@ class AirEngine:
 
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         issued = self._programme_key(ch, ts)
+        if issued is None:
+            raise ValueError(f"Channel '{ch.id}' has no active programme")
         speaker = actor or eff_host or st.default_host or "station"
         speaker_name = st.participant_credit(speaker)
 
@@ -1652,7 +1676,7 @@ class AirEngine:
             st_post = self.config.station
             ch_post = st_post.channel(ch.id)
             self._check_host_authority(st_post, ch_post, actor, post_ts)
-            if issued is None or self._programme_key(ch_post, post_ts) != issued:
+            if self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Programme changed during speech synthesis")
             if clean_guest is not None and clean_guest in self.busy_hosts(st_post, post_ts, ch_post.id):
                 raise ValueError(f"'{clean_guest}' is now hosting another channel")
@@ -1722,7 +1746,7 @@ class AirEngine:
         self._host_silent_since.pop(ch_post.id, None)
         self.store.cancel_open_standby_offers(ch_post.id, reason="primary_returned", now=post_ts)
         self.notify_change(ch_post.id, "speak")
-        if self.store.current_segment(ch_post.id) is None and self.store.mode() == PlaybackMode.LIVE:
+        if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
             await self.tick(post_ts)
 
         return {
@@ -1835,6 +1859,9 @@ class AirEngine:
         if mode == PlaybackMode.REHEARSAL:
             return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
 
+        issued = self._programme_key(ch, ts)
+        if issued is None:
+            raise ValueError(f"Channel '{ch.id}' has no active programme")
         self.scripts.check_unreserved(ch.id, track_id, ts)
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         speaker = actor or eff_host or st.default_host or "station"
@@ -1844,7 +1871,7 @@ class AirEngine:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
             seg = self.store.enqueue_segment(
                 channel=ch.id,
-                programme_key=self._programme_key(ch, ts),
+                programme_key=issued,
                 kind=SegmentKind.TRACK,
                 duration=float(track["seconds"]),
                 speaker=speaker,
@@ -1862,7 +1889,7 @@ class AirEngine:
         self._host_silent_since.pop(ch.id, None)
         self.store.cancel_open_standby_offers(ch.id, reason="primary_returned", now=ts)
         self.notify_change(ch.id, "play_track")
-        if self.store.current_segment(ch.id) is None and mode == PlaybackMode.LIVE:
+        if mode == PlaybackMode.LIVE and self.current_air(ch, ts) is None:
             await self.tick(ts)
         return {"channel": ch.id, "track_segment": keeper_segment(seg)}
 
@@ -1900,7 +1927,7 @@ class AirEngine:
         if not self.store.panel_reply_allowed(aid, ts - st.panel_ask_timeout_seconds):
             raise ValueError("Panel ask expired")
         if not self.question_live(ask, ts):
-            raise ValueError("Panel question is no longer live")
+            raise ValueError("The question is not on air or its reply window has closed")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
@@ -2062,7 +2089,7 @@ class AirEngine:
         if mark_effect is not None:
             mark_effect()
         self.notify_change(ch_id, "panel_reply")
-        if self.store.current_segment(ch_id) is None and self.store.mode() == PlaybackMode.LIVE:
+        if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
             await self.tick(post_ts)
 
         out = {

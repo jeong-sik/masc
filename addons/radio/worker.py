@@ -1062,6 +1062,10 @@ class RadioWorker:
                 show_title=show.title,
                 host=target_host,
                 status=initial_status,
+                # A paused station can already have this host's queued intro
+                # before the first live tick materializes the roster shift.
+                continue_roster=(initial_status == ShiftStatus.ON_AIR and existing_slot is None
+                                 and present_host == target_host),
                 note=note,
                 now=now,
             )

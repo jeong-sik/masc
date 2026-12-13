@@ -379,10 +379,16 @@ class RadioStore:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
             if "programme_key" not in {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}:
                 self.db.execute("ALTER TABLE segments ADD COLUMN programme_key TEXT")
-            if "roster_managed" not in {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}:
+            shift_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}
+            if "roster_managed" not in shift_columns:
                 # Legacy notes are free text. Preserve existing assignments as
                 # explicit until they expire, even when their note says "scheduled".
                 self.db.execute("ALTER TABLE shifts ADD COLUMN roster_managed INTEGER NOT NULL DEFAULT 0")
+            if "programme_booking_id" not in shift_columns:
+                # Keep the exact key used by existing broadcasts. A roster
+                # programme starts without a booking, even if confirmed later.
+                self.db.execute("ALTER TABLE shifts ADD COLUMN programme_booking_id TEXT")
+                self.db.execute("UPDATE shifts SET programme_booking_id = id WHERE roster_managed = 0")
             self.db.execute(
                 "INSERT OR IGNORE INTO meta(key, value) VALUES('mode', ?)",
                 (PlaybackMode.LIVE.value,),
@@ -1069,6 +1075,15 @@ class RadioStore:
              SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100)), offset),
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
+
+    def queued_ownership(self, channel: str) -> list[dict]:
+        """Read the full queue for a tick without loading audio, text or track metadata."""
+        rows = self.db.execute(
+            """SELECT id, kind, programme_key, created_at, speaker, is_panel, thread_id, status
+               FROM segments WHERE channel = ? AND status = ?""",
+            (slug(channel, "channel"), SegmentStatus.QUEUED.value),
+        )
+        return [dict(row) for row in rows]
 
     def next_queued(self, channel: str = "main") -> dict | None:
         return next(iter(self.queued_segments(channel, limit=1)), None)
@@ -1805,6 +1820,7 @@ class RadioStore:
         host: str,
         status: ShiftStatus = ShiftStatus.COMMITTED,
         roster_managed: bool = False,
+        continue_roster: bool = False,
         note: str = "",
         now: float | None = None,
     ) -> dict:
@@ -1852,11 +1868,13 @@ class RadioStore:
                 """
                 INSERT INTO shifts(
                     id, channel, slot_start, slot_end, show_title, host, status,
-                    note, roster_managed, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
+                    note, roster_managed, programme_booking_id, breaks_delivered, missed_breaks,
+                    last_checkin_at, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
                 ON CONFLICT(channel, slot_start) DO UPDATE SET
                     id = excluded.id, created_at = excluded.created_at,
                     roster_managed = excluded.roster_managed,
+                    programme_booking_id = excluded.programme_booking_id,
                     breaks_delivered = 0, missed_breaks = 0, last_checkin_at = NULL,
                     slot_end = excluded.slot_end,
                     show_title = excluded.show_title,
@@ -1865,7 +1883,8 @@ class RadioStore:
                     note = excluded.note,
                     updated_at = excluded.updated_at
                 """,
-                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, roster_managed, ts, ts),
+                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note,
+                 roster_managed, None if roster_managed or continue_roster else shift_id, ts, ts),
             )
             row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
         return dict(row)

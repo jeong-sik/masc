@@ -622,7 +622,8 @@ let compact_log t ~at =
       let archive_path = Log_store.archive_path_of_log_path t.log_path in
       let* () = Librarian_archive.write_history ~archive_path history
         |> Result.map_error (fun _ -> Store_unwritable) in
-      let* formation_segment = Librarian_formation_archive.capture ~log_path:t.log_path
+      let* formation_segment = Librarian_formation_archive.capture
+          ~current:t.memory.facts ~log_path:t.log_path
           ~expected_rows_end:t.log_end ~expected_tail:t.tail
         |> Result.map_error (fun _ -> Store_unwritable) in
       (* Keep the original promotion receipts for recovery if the writer

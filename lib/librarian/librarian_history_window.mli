@@ -36,14 +36,17 @@ type formation =
     initial empty snapshot. Imported revision-one snapshots may hold facts. *)
 
 val read_with_formation
-  :  range:range
+  :  current:Keeper_memory_os_types.fact list
+  -> range:range
   -> max_bytes:int
   -> string
   -> (t * formation option, Private_jsonl_scan.error) result
 (** As [read], with ordinary replay evidence from the same live bytes and
     any predecessor segments selected by its checkpoint. The live direct
-    write and its recorded effects must agree before ordinary projection. The optional rows
-    run from the retention boundary to the observed head.
+    write and its recorded effects must agree before ordinary projection.
+    The reader also checks recorded support loss against the ordinary IDs
+    in [current]. The optional rows run from the retention boundary to the
+    observed head.
     Each source is bounded. Failure to prove a balance leaves the diff intact. *)
 
 val undecodable_rows : t -> int

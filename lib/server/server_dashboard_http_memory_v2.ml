@@ -483,7 +483,7 @@ let keeper_diff_json ~now ~config ~keeper_id ~range =
     match Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
       let open Result.Syntax in
       let* history, formation = Librarian_history_window.read_with_formation
-          ~range:filter ~max_bytes log_path in
+          ~current ~range:filter ~max_bytes log_path in
       let diff = Diff.project_window ~range:filter ~current ~revision history in
       let captured = Option.map (fun (s, digest) -> s, (digest () : Agent_core.Checkpoint_objects.digest :> string)) captured in
       let end_total = Server_memory_balance.keeper ~snapshot:captured

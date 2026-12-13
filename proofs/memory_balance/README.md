@@ -192,7 +192,7 @@ is outside this guarantee.
 
 ## Cross-checking direct writes and historical windows
 
-`Librarian_history_effects.consistent` translates a direct write and
+`Librarian_history_effects.inspect` translates a direct write and
 its unfiltered effects to `Direct.consistent`. A remember names one
 added or reobserved ID. Supersession also requires a different old
 ID and the matching replacement. Retraction requires the requested
@@ -208,3 +208,30 @@ requires that ordinary ID to exist between removal and insertion.
 the snapshot in both readers. The period endpoint also requires the
 time of the rewrite to agree. An unsupported endpoint leaves
 `range.end_total` null. Reading the underlying changes remains possible.
+
+A support withdrawal is checked while the original derivations
+are still available. `Support.justified` requires the fact and at
+least one complete derivation before the write. The fact and every
+complete derivation must be absent afterwards. The same code that
+validates snapshots computes the sorted union of missing ordinary
+premises. `justified_iff` requires a nonempty report equal to that
+list. `loses_premise` proves that at least one previously present
+premise disappeared. Some missing premises can have been absent
+before this write. Direct observations have no derivations.
+
+The hourly walk checks the inventories on both sides of each change.
+The window reader and the compactor validate the live entries before
+reducing them to formation rows. An inconsistent command or support
+loss cannot produce a new replay segment. Compaction can still record
+a checkpoint without a link to the rejected segment. No new metadata
+is written into the ordinary archive. Existing compacted rows do not
+contain the full command or its support evidence. This check cannot
+recover data that an earlier compaction already discarded.
+
+A change of inventory by adoption prevents replay across that row.
+The earlier coordinates still locate the cut. If the old segment
+started from a known empty image, the reader can check its effects
+forward without borrowing the newly adopted inventory. When that
+opening is unknown, pre-adoption commands remain checked but cannot
+supply a starting count. An adoption of identical bytes does not
+prevent checking the actual ID set.

@@ -6,14 +6,17 @@ val directory_suffix : string
 val directory_for_keepers_dir : keepers_dir:string -> keeper_id:string -> string
 
 val capture
-  :  log_path:string
+  :  current:Keeper_memory_os_types.fact list
+  -> log_path:string
   -> expected_rows_end:int
   -> expected_tail:Librarian_log.line
   -> (Agent_core.Checkpoint_objects.digest option, string) result
 (** Copy the live journal at the held append boundary and durably publish one
-    segment before replacing it. [Ok None] means the live journal contains an
-    undecodable complete line. The ordinary archive still preserves that damage
-    and a later checkpoint can start a new replayable segment chain. *)
+    segment before replacing it. Check direct commands and support loss
+    against the held image before discarding that evidence. [Ok None]
+    withholds a segment for an undecodable or inconsistent live journal.
+    The ordinary archive is independent. A later checkpoint can start a
+    new replayable chain. *)
 
 val read
   :  log_path:string

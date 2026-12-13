@@ -198,6 +198,62 @@ let test_support_loss h =
   expect "confirmed empty has an explicit zero" h [1; 2; 2; 3; 1; 0]
 ;;
 
+let answering =
+  let module Q = Masc.Librarian_question_id in
+  let half c = String.make Q.half_length c in
+  let question = Option.get (Q.of_halves ~front:(half 'a') ~back:(half 'b')) in
+  Log.Make_room { question; slot = "journal"; trace = "clock" }
+;;
+
+let test_fabricated_support_loss h =
+  let base = Result.get_ok (Store.compact_log (reopen h) ~at:14500.) |> fst in
+  let id = Types.memory_id_of_claim "first observation" in
+  let after, removed = commit_write base 18100. (Direct.Retract {id; reason = "withdrawn"}) in
+  let _, later = commit after 21700. "third observation" in
+  expect "the checkpoint holds the two original facts" h [2; 1; 2];
+  let ghost = absent, Masc.Librarian_effects.Support_lost {missing = [id]} in
+  let wrong = { removed with effects =
+    { removed.effects with removed = removed.effects.removed @ [ghost] } } in
+  write_log h.journal [Store.tail base; Committed wrong; Committed later];
+  expect "an observation cannot be invalidated by losing a premise" h [1; 2];
+  write_log h.journal [Store.tail base; Committed { wrong with cause = answering }; Committed later];
+  expect "answers cannot invalidate observations either" h [1; 2]
+;;
+
+let test_alternative_support h =
+  let a = Types.memory_id_of_claim "first observation" in
+  let b = Types.memory_id_of_claim "second observation" in
+  let x = Types.memory_id absent in
+  let add store at claim rules =
+    let derivation i premise_ids : Types.derivation =
+      {rule_id = "alternative-" ^ string_of_int i; premise_ids} in
+    let basis = Types.Derived (List.mapi derivation rules) in
+    fst (commit_write store at (Direct.Remember {claim; category = Lesson; basis}))
+  in
+  let d = add (reopen h) 14500. "alternative" [[x]; [a; b]] in
+  let e = add d 18100. "chain" [[Types.memory_id_of_claim "alternative"]] in
+  let base = Result.get_ok (Store.compact_log e ~at:21700.) |> fst in
+  let after, removed = commit_write base 25300. (Direct.Retract {id = b; reason = "gone"}) in
+  let _, added = commit after 28900. "later" in
+  expect "two blocked alternatives and a dependent fact" h [4; 1; 2];
+  let alter missing =
+    let edit (fact, reason) =
+      if String.equal fact.Types.claim "alternative" then
+        fact, Masc.Librarian_effects.Support_lost {missing}
+      else fact, reason
+    in
+    let rows = List.map edit removed.effects.removed in
+    let replacement = { removed with effects = { removed.effects with removed = rows } } in
+    write_log h.journal [Store.tail base; Committed replacement; Committed added]
+  in
+  alter (List.sort String.compare [x; b]);
+  expect "an alternative may already have been absent before this write" h [4; 1; 2];
+  List.iter (fun missing ->
+      alter (List.sort String.compare missing);
+      expect "the complete set of missing premises must match" h [1; 2])
+    [ []; [x]; [b]; [x; b; a]; [x; b; b]; [x; b; Types.memory_id_of_claim "unrelated"] ]
+;;
+
 let test_older_contradiction h =
   let fourth = snd (commit (reopen h) 14500. "third observation") in
   expect "all four writes" h [1; 2; 2; 3];
@@ -223,13 +279,6 @@ let test_rewrite_time h =
   let wrong = { h.third with at = 3750. } in
   write_log h.journal [h.start; Committed h.first; Committed h.second; Committed wrong];
   expect "a misplaced rewrite cannot displace a real hour" h [1; 2]
-;;
-
-let answering =
-  let module Q = Masc.Librarian_question_id in
-  let half c = String.make Q.half_length c in
-  let question = Option.get (Q.of_halves ~front:(half 'a') ~back:(half 'b')) in
-  Log.Make_room { question; slot = "journal"; trace = "clock" }
 ;;
 
 let test_stable_tail h =
@@ -334,6 +383,8 @@ let () =
       ; case "different successor delta" test_contradictory_successor
       ; case "substitution and reobservation" test_replace
       ; case "support loss and zero" test_support_loss
+      ; case "alternative and transitive support" test_alternative_support
+      ; case "fabricated support loss" test_fabricated_support_loss
       ; case "wrong direct claim" test_wrong_direct
       ; case "repeated addition before a later rewrite" test_older_contradiction
       ; case "evidence before replay" test_observed_before_replay

@@ -84,3 +84,9 @@ Print Assumptions Direct.remember_iff.
 Print Assumptions Direct.replace_iff.
 Print Assumptions Direct.retract_iff.
 Print Assumptions Direct.same_count_mutant.
+Print Assumptions Support.available_iff.
+Print Assumptions Support.justified_iff.
+Print Assumptions Support.loses_premise.
+Print Assumptions Support.observations_never_expire.
+Print Assumptions Support.surviving_rule.
+Print Assumptions Support.earlier_absence_allowed.

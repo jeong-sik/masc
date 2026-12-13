@@ -185,8 +185,18 @@ describe('KeeperMessengerCard', () => {
     view.rerender(html`<${KeeperMessengerCard} keeperName="luna" />`)
     expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
     expect(within(card).queryByRole('group', { name: 'Slack' })).toBeNull()
-    expect(within(card).getByRole('link', { name: '관리 →' }).getAttribute('href'))
+    expect(within(card).queryByRole('link', { name: '관리 →' })).toBeNull()
+    expect(within(card).getByRole('link', { name: '상태 보기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=discord&keeper=luna')
+
+    // Switching to a Keeper with no bindings shows read-only worker copy without admin CTA.
+    view.rerender(html`<${KeeperMessengerCard} keeperName="sol" />`)
+    await waitFor(() => {
+      expect(within(card).getByTestId('keeper-messenger-empty')).toBeTruthy()
+    })
+    expect(within(card).queryByRole('link', { name: '메신저 연결하러 가기 →' })).toBeNull()
+    expect(within(card).getByRole('link', { name: '커넥터 상태 보기 →' }).getAttribute('href'))
+      .toBe('#/settings/connectors?keeper=sol')
   })
 
   it('retains last successful bindings alongside a warning notice when a manual refresh fails', async () => {
@@ -250,6 +260,7 @@ describe('KeeperMessengerCard', () => {
       expect(within(card).getByTestId('keeper-messenger-notice').textContent)
         .toContain('메신저 연결 조회 실패: gateway down')
     })
+    expect(within(card).getByTestId('keeper-messenger-notice').getAttribute('role')).toBe('alert')
     expect(within(card).getByText('조회 실패').getAttribute('data-tone')).toBe('warn')
     expect(within(card).queryByText('미연결')).toBeNull()
     expect(within(card).queryByTestId('keeper-messenger-empty')).toBeNull()

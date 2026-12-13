@@ -19,6 +19,7 @@ import {
   isEpochCurrent,
   sessionEpoch,
 } from '../../core/auth'
+import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
@@ -112,22 +113,27 @@ function summarizeConnectorTile(
   }
 
   if (row.connector_id === 'discord') {
+    // Gateway connectivity does not imply that the connector can read its targets.
+    if (row.bindings.kind === 'unreadable') {
+      return { id, displayName, tone: 'warn', meta: '연결 목록 확인 필요', row }
+    }
+    if (row.status === 'stale' || (row.status === 'offline' && row.connected)) {
+      const meta = row.status === 'stale' ? '응답 지연' : '연결 확인 필요'
+      return { id, displayName, tone: 'warn', meta, row }
+    }
     const guildCount = row.gateway?.directory?.guild_count ?? 0
-    const targetCount = row.targets !== null
-      ? row.targets.length
-      : row.bindings.kind === 'read'
-        ? row.bindings.rows.length
-        : 0
-    const tone: ConnectorDotTone = row.connected
+    const targetCount = row.targets?.length ?? row.bindings.rows.length
+    const isConnected = row.status === 'connected'
+    const tone: ConnectorDotTone = isConnected
       ? 'ok'
       : row.gateway?.bot_token_present || row.error.trim()
         ? 'warn'
         : 'idle'
 
     let meta: string
-    if (row.connected && guildCount > 0) {
+    if (isConnected && guildCount > 0) {
       meta = `서버 ${guildCount}곳 · 연결 ${targetCount}개`
-    } else if (row.connected) {
+    } else if (isConnected) {
       meta = `연결됨 · 연결 ${targetCount}개`
     } else if (row.gateway && !row.gateway.bot_token_present) {
       meta = '봇 토큰 미설정'
@@ -182,8 +188,19 @@ function summarizeConnectorTile(
   }
 
   const bindCount = row.bindings.kind === 'read' ? row.bindings.rows.length : 0
-  const tone: ConnectorDotTone = row.connected ? 'ok' : row.error.trim() ? 'warn' : 'idle'
-  const meta = row.connected ? `연결됨 · 연결 ${bindCount}개` : row.status
+  const isConnected = row.status === 'connected'
+  const needsAttention = !isConnected
+    && (row.connected
+      || row.bindings.kind === 'unreadable'
+      || Boolean(row.error.trim())
+      || row.status === 'disconnected'
+      || row.status === 'stale')
+  const tone: ConnectorDotTone = isConnected ? 'ok' : needsAttention ? 'warn' : 'idle'
+  const meta = isConnected
+    ? `연결됨 · 연결 ${bindCount}개`
+    : needsAttention
+      ? '확인 필요'
+      : row.status
   return { id, displayName, tone, meta, row }
 }
 
@@ -354,7 +371,9 @@ export function ConnectorsPanel({
   }
 
   const handleMutated = useCallback(() => {
-    void loadConnectors({ bumpNonce: true })
+    // A successful write can outlive its editor or the entire panel; invalidate shared cache regardless.
+    resourceCache.invalidateTopics(['gate_connector_changed'])
+    if (mountedRef.current) void loadConnectors({ bumpNonce: true })
   }, [loadConnectors])
 
   const connectedCount = tiles.filter((tile) => tile.tone === 'ok').length

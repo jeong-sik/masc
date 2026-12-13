@@ -273,6 +273,7 @@ export function DiscordConnectorSection({
   const epoch = sessionEpoch.value
   const mountedRef = useRef(true)
   const inFlightRef = useRef(false)
+  const mutationSeqRef = useRef(0)
   const lastEpochRef = useRef(epoch)
 
   const [subTab, setSubTab] = useState<DiscordSubTab>('bindings')
@@ -296,6 +297,8 @@ export function DiscordConnectorSection({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      mutationSeqRef.current += 1
+      inFlightRef.current = false
       if (inviteCopyTimerRef.current !== null) {
         clearTimeout(inviteCopyTimerRef.current)
         inviteCopyTimerRef.current = null
@@ -315,6 +318,7 @@ export function DiscordConnectorSection({
     const epochChanged = lastEpochRef.current !== epoch
     lastEpochRef.current = epoch
     if (canAdmin && !epochChanged) return
+    mutationSeqRef.current += 1
     inFlightRef.current = false
     setSubmitting(false)
     setUnbindingKey(null)
@@ -490,6 +494,7 @@ export function DiscordConnectorSection({
     const submittedKind = targetKind
     const submittedId = trimmedTargetId
     const submittedKeeper = effectiveKeeperName.trim()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setSubmitting(true)
     setMutationError(null)
@@ -499,7 +504,9 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/bind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         body,
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setMutationError(`Discord 연결 추가 실패: ${res.error.message}`)
         return
@@ -511,12 +518,12 @@ export function DiscordConnectorSection({
         ? formatResolvedTargetName(submittedKind, resolved)
         : `${scopeWordKo(submittedKind)} ${submittedId}`
       setTargetId('')
+      setTrigger('')
       setTriggerUserId('')
       setSearchQuery('')
       pushShellToast(`Discord ${label} → ${submittedKeeper} 연결을 추가했습니다.`, 'success')
-      onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setSubmitting(false)
       }
@@ -527,6 +534,7 @@ export function DiscordConnectorSection({
     if (!canAdmin || busy || inFlightRef.current) return
     const rowKey = `${target.target_kind}:${target.target_id}`
     const startEpoch = currentSessionEpoch()
+    const reqSeq = ++mutationSeqRef.current
     inFlightRef.current = true
     setUnbindingKey(rowKey)
     setMutationError(null)
@@ -536,15 +544,16 @@ export function DiscordConnectorSection({
         `/api/v1/gate/connector/unbind?name=${encodeURIComponent(DISCORD_CONNECTOR_ID)}`,
         unbindRequestBody(target),
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
         setMutationError(`Discord 연결 해제 실패: ${res.error.message}`)
         return
       }
       pushShellToast(`Discord ${displayLabel} 연결을 해제했습니다.`, 'success')
-      onMutated()
     } finally {
-      if (mountedRef.current && isEpochCurrent(startEpoch)) {
+      if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
         setUnbindingKey(null)
       }
@@ -681,7 +690,9 @@ export function DiscordConnectorSection({
               tabIndex=${subTab === 'bindings' ? 0 : -1}
               onClick=${() => setSubTab('bindings')}
             >
-              연결 목록 (${targets.length})
+              ${row.bindings.kind === 'unreadable'
+                ? '연결 목록 (확인 필요)'
+                : `연결 목록 (${targets.length})`}
             </button>
             <button
               type="button"

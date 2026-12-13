@@ -290,6 +290,8 @@ export function SimpleConnectorSection({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      mutationSeqRef.current += 1
+      inFlightRef.current = false
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current)
         copyTimerRef.current = null
@@ -413,9 +415,10 @@ export function SimpleConnectorSection({
         `/api/v1/gate/connector/bind?name=${encodeURIComponent(startConnectorId)}`,
         body,
       )
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
       if (
         !mountedRef.current
-        || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnectorId
         || mutationSeqRef.current !== reqSeq
       ) {
@@ -430,7 +433,6 @@ export function SimpleConnectorSection({
         `${startDisplayName} 대화방 ${submittedChannel} → ${submittedKeeper} 연결을 추가했습니다.`,
         'success',
       )
-      onMutated()
     } finally {
       if (
         mountedRef.current
@@ -460,9 +462,10 @@ export function SimpleConnectorSection({
         `/api/v1/gate/connector/unbind?name=${encodeURIComponent(startConnectorId)}`,
         unbindRequestBody(binding),
       )
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
       if (
         !mountedRef.current
-        || !isEpochCurrent(startEpoch)
         || activeConnectorRef.current !== startConnectorId
         || mutationSeqRef.current !== reqSeq
       ) {
@@ -476,7 +479,6 @@ export function SimpleConnectorSection({
         `${startDisplayName} 대화방 ${binding.channel_id} 연결을 해제했습니다.`,
         'success',
       )
-      onMutated()
     } finally {
       if (
         mountedRef.current
@@ -558,7 +560,9 @@ export function SimpleConnectorSection({
               tabIndex=${subTab === 'bindings' ? 0 : -1}
               onClick=${() => setSubTab('bindings')}
             >
-              연결 목록 (${bindingRows.length})
+              ${row.bindings.kind === 'unreadable'
+                ? '연결 목록 (확인 필요)'
+                : `연결 목록 (${bindingRows.length})`}
             </button>
             <button
               type="button"

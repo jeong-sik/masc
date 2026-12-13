@@ -3919,9 +3919,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       }
       if (url.includes('/identity-switch')) return json({ ok: true })
       if (url.includes('/oauth-login')) return json({ authorize_url: 'https://slack.com/oauth/v2/authorize?client_id=123' })
-      // The Config tab's schedules and webhooks cards: this Keeper has none.
+      // The Config tab's schedules, webhooks, and messenger cards: this Keeper has none.
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json({ status: 'ok', requests: [], request_count: 0 })
       if (url.endsWith('/webhooks')) return json({ keeper: 'code-reviewer-sister', complete: true, connections: [] })
+      if (url.includes('/graphql')) return json({ data: { gateConnectors: [] } })
       return json({ entries: [], turns: [] })
     })
     vi.stubGlobal('fetch', mockFetch)

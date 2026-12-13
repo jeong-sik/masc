@@ -468,7 +468,9 @@ export function SlackConnectorSection({
           unbind_shared: unbindShared,
         },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current) return
       if (!res.ok) {
         setAppFeedback({ kind: 'err', text: `전용 봇 적용 실패: ${res.error.message}` })
         return
@@ -480,7 +482,6 @@ export function SlackConnectorSection({
         text: `${targetKeeper} 전용 Slack 봇을 저장하고 바로 연결했습니다.`,
       })
       pushShellToast(`${targetKeeper} 전용 Slack 봇을 등록하고 바로 연결했습니다.`, 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch)) {
         inFlightRef.current = false
@@ -501,7 +502,9 @@ export function SlackConnectorSection({
         '/api/v1/gate/connector/slack/apps',
         { keeper_name: targetKeeper },
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current) return
       setConfirmDeleteKeeper(null)
       if (!res.ok) {
         setAppFeedback({ kind: 'err', text: `전용 봇 제거 실패: ${res.error.message}` })
@@ -512,7 +515,6 @@ export function SlackConnectorSection({
         text: `${targetKeeper} 전용 Slack 봇을 제거했습니다.`,
       })
       pushShellToast(`${targetKeeper} 전용 Slack 봇을 제거했습니다.`, 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch)) {
         inFlightRef.current = false
@@ -633,7 +635,9 @@ export function SlackConnectorSection({
     setSharedFeedback(null)
     try {
       const res = await apiMutate<unknown>('POST', '/api/v1/gate/connector/bind?name=slack', body)
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current) return
       if (!res.ok) {
         setSharedFeedback({ kind: 'err', text: `공용 연결 추가 실패: ${res.error.message}` })
         return
@@ -648,7 +652,6 @@ export function SlackConnectorSection({
       }
       setSharedFeedback({ kind: 'ok', text: `${targetDisplay} → ${trimmedKeeper} 연결을 추가했습니다.` })
       pushShellToast(`Slack 공용 연결(${targetDisplay} → ${trimmedKeeper})을 추가했습니다.`, 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch)) {
         inFlightRef.current = false
@@ -673,14 +676,15 @@ export function SlackConnectorSection({
         '/api/v1/gate/connector/unbind?name=slack',
         unbindRequestBody(target),
       )
-      if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
+      if (!isEpochCurrent(startEpoch)) return
+      if (res.ok) onMutated()
+      if (!mountedRef.current) return
       if (!res.ok) {
         setSharedFeedback({ kind: 'err', text: `공용 연결 해제 실패: ${res.error.message}` })
         return
       }
       setSharedFeedback({ kind: 'ok', text: `${label} 연결을 해제했습니다.` })
       pushShellToast(`Slack ${label} 연결을 해제했습니다.`, 'success')
-      onMutated()
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch)) {
         inFlightRef.current = false
@@ -839,7 +843,9 @@ export function SlackConnectorSection({
               tabIndex=${activeTab === 'shared' ? 0 : -1}
               onClick=${() => handleSwitchTab('shared')}
             >
-              공용 봇 채널 연결 (${sharedBindingCount})
+              ${row.bindings.kind === 'unreadable' || row.directMessages?.rows.kind === 'unreadable'
+                ? '공용 봇 채널 연결 (확인 필요)'
+                : `공용 봇 채널 연결 (${sharedBindingCount})`}
             </button>
             <button
               type="button"

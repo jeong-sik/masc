@@ -468,6 +468,8 @@ describe('DiscordConnectorSection', () => {
         trigger: 'user_only:777888999',
       },
     })
+    // Trigger override resets back to inherit default after a successful bind
+    expect((view.getByTestId('discord-trigger-select') as HTMLSelectElement).value).toBe('')
 
     // Switch scope to server + toggle manual ID fallback
     fireEvent.change(view.getByTestId('discord-scope-select'), { target: { value: 'server' } })
@@ -855,6 +857,7 @@ describe('SimpleConnectorSection', () => {
       `,
     )
     expect(view.getByTestId('simple-status-pill').textContent).toBe('설정·저장소 확인 필요')
+    expect(view.getByTestId('simple-subtab-bindings').textContent).toBe('연결 목록 (확인 필요)')
 
     // Stale status renders 응답 지연
     view.rerender(

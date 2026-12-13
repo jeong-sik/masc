@@ -2559,7 +2559,7 @@ class RadioStore:
                      AND ((kind = ? AND json_extract(payload_json, '$.primary_host') = ?)
                           OR (json_extract(payload_json, '$.host') = ?
                               AND json_extract(payload_json, '$.reason')
-                                  IN ('idle', 'station_fill', 'pre_break', 'pre_break_reminder')))""",
+                                  IN ('idle', 'station_fill', 'prepare_script', 'pre_break', 'pre_break_reminder')))""",
                 (SignalKind.BREAK_DUE.value, SignalKind.BREAK_REMINDER.value, SignalKind.STANDBY_OFFER.value,
                  channel, SignalKind.STANDBY_OFFER.value, host, host),
             )

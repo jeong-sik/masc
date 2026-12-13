@@ -1,0 +1,773 @@
+// @vitest-environment jsdom
+
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import type { GateConnectorRow } from '../../api/schemas/gate-connectors'
+import type { GateConnectorNameMapping } from '../../api/schemas/gate-connector-names'
+import { bumpSessionEpoch } from '../../core/auth'
+import { html } from '../../lib/html'
+
+interface MockDirectoryState {
+  readonly status: 'idle' | 'loading' | 'ready' | 'error'
+  readonly mappings: readonly GateConnectorNameMapping[]
+  readonly hasMore: boolean
+  readonly error: string | null
+  readonly loadMore: () => void
+  readonly reload: () => void
+}
+
+interface MockAuditEntry {
+  readonly timestamp: string
+  readonly action: string
+  readonly targetId: string
+  readonly keeperName: string
+  readonly actorName: string
+  readonly previousKeeper: string
+}
+
+interface MockAuditState {
+  readonly status: 'loading' | 'ready' | 'error'
+  readonly entries: readonly MockAuditEntry[]
+  readonly error: string | null
+}
+
+const mockLoadMoreChannel = vi.fn()
+const mockReloadChannel = vi.fn()
+const mockLoadMoreServer = vi.fn()
+const mockReloadServer = vi.fn()
+
+const mockDirectories: Record<'channel' | 'server', MockDirectoryState> = {
+  channel: {
+    status: 'ready',
+    mappings: [
+      { id: '1001', name: 'dev-masc' },
+      { id: '1002', name: 'general' },
+      { id: '1003', name: 'ops-alerts' },
+    ],
+    hasMore: true,
+    error: null,
+    loadMore: mockLoadMoreChannel,
+    reload: mockReloadChannel,
+  },
+  server: {
+    status: 'ready',
+    mappings: [
+      { id: '2001', name: 'MASC Lab' },
+      { id: '2002', name: 'Staging Guild' },
+    ],
+    hasMore: false,
+    error: null,
+    loadMore: mockLoadMoreServer,
+    reload: mockReloadServer,
+  },
+}
+
+const mockAuditByConnector: Record<string, MockAuditState> = {
+  discord: {
+    status: 'ready',
+    entries: [
+      {
+        timestamp: '2026-12-13T09:15:00Z',
+        action: 'bind',
+        targetId: '1001',
+        keeperName: 'sangsu',
+        actorName: 'admin',
+        previousKeeper: '',
+      },
+      {
+        timestamp: '2026-12-13T08:00:00Z',
+        action: 'unbind',
+        targetId: '2001',
+        keeperName: 'luna',
+        actorName: 'admin',
+        previousKeeper: 'sol',
+      },
+    ],
+    error: null,
+  },
+  telegram: {
+    status: 'ready',
+    entries: [
+      {
+        timestamp: '2026-12-13T09:30:00Z',
+        action: 'bind',
+        targetId: '-100999888',
+        keeperName: 'sangsu',
+        actorName: 'admin',
+        previousKeeper: '',
+      },
+    ],
+    error: null,
+  },
+  imessage: {
+    status: 'ready',
+    entries: [],
+    error: null,
+  },
+}
+
+function mockTriggerPolicyLabelKo(raw: string | null | undefined): string {
+  const value = (raw ?? '').trim()
+  if (value === 'mention_or_thread') return '@멘션 + 스레드'
+  if (value === 'mention_only') return '@멘션만'
+  if (value === 'all') return '모든 글'
+  if (value.startsWith('user_only:')) return `지정 관리자만 (${value.slice('user_only:'.length)})`
+  return value || '@멘션 + 스레드'
+}
+
+const useConnectorNameDirectorySpy = vi.fn(
+  (_connectorId: string, scope: 'channel' | 'server', enabled: boolean): MockDirectoryState => {
+    if (!enabled) {
+      return {
+        status: 'idle',
+        mappings: [],
+        hasMore: false,
+        error: null,
+        loadMore: vi.fn(),
+        reload: vi.fn(),
+      }
+    }
+    return mockDirectories[scope]
+  },
+)
+
+const useConnectorAuditSpy = vi.fn(
+  (connectorId: string, _refreshNonce: number): MockAuditState =>
+    mockAuditByConnector[connectorId] ?? { status: 'ready', entries: [], error: null },
+)
+
+vi.mock('./connectors-shared', () => ({
+  triggerPolicyLabelKo: mockTriggerPolicyLabelKo,
+  useConnectorAudit: (connectorId: string, refreshNonce: number) =>
+    useConnectorAuditSpy(connectorId, refreshNonce),
+  useConnectorNameDirectory: (
+    connectorId: string,
+    scope: 'channel' | 'server',
+    enabled: boolean,
+  ) => useConnectorNameDirectorySpy(connectorId, scope, enabled),
+}))
+
+vi.mock('./connector-policy-editor', () => ({
+  ConnectorPolicyEditor: ({
+    connector,
+    currentPolicy,
+    canAdmin,
+  }: {
+    readonly connector: 'slack' | 'discord'
+    readonly currentPolicy: string
+    readonly canAdmin: boolean
+    readonly onSaved: () => void
+  }) => html`
+    <div
+      data-testid="mock-policy-editor"
+      data-connector=${connector}
+      data-policy=${currentPolicy}
+      data-can-admin=${String(canAdmin)}
+    >
+      policy-editor:${connector}:${currentPolicy}
+    </div>
+  `,
+}))
+
+vi.mock('./connector-previews', () => ({
+  DiscordStancePreview: ({ stance }: { readonly stance: 'passive' | 'wake' | 'ignore' }) => html`
+    <div data-testid="mock-discord-stance-preview" data-stance=${stance}>
+      preview:${stance}
+    </div>
+  `,
+}))
+
+import { DiscordConnectorSection } from './connector-discord-section'
+import { SimpleConnectorSection } from './connector-simple-section'
+
+const originalFetch = globalThis.fetch
+
+function jsonResponse(payload: unknown, status = 200): Response {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnectorRow {
+  return {
+    connector_id: 'discord',
+    display_name: 'Discord',
+    channel: 'discord',
+    status: 'connected',
+    connected: true,
+    error: '',
+    binding_store_read_ok: true,
+    bindings: {
+      kind: 'read',
+      rows: [],
+    },
+    targets: [
+      {
+        target_kind: 'channel',
+        target_id: '1001',
+        keeper_name: 'sangsu',
+        trigger: null,
+        unmentioned: 'passive',
+      },
+      {
+        target_kind: 'server',
+        target_id: '2001',
+        keeper_name: 'luna',
+        trigger: 'mention_only',
+        unmentioned: 'wake',
+      },
+      {
+        target_kind: 'channel',
+        target_id: '9999',
+        keeper_name: 'sol',
+        trigger: 'user_only:555000',
+        unmentioned: 'ignore',
+      },
+    ],
+    directMessages: null,
+    gateway: {
+      gateway_state: 'connected',
+      bot_token_present: true,
+      trigger_policy: 'mention_or_thread',
+      last_ready_at: '2026-12-13T09:00:00Z',
+      directory: {
+        bot_user_name: 'masc-bot',
+        guild_count: 2,
+        directory_state: 'complete',
+        directory_authentication_failed: [],
+        directory_permission_denied: [],
+        directory_errors: [],
+      },
+      slackApps: null,
+    },
+    ...overrides,
+  }
+}
+
+function sampleTelegramRow(overrides: Partial<GateConnectorRow> = {}): GateConnectorRow {
+  return {
+    connector_id: 'telegram',
+    display_name: 'Telegram',
+    channel: 'telegram',
+    status: 'offline',
+    connected: false,
+    error: 'TELEGRAM_BOT_TOKEN is not configured',
+    binding_store_read_ok: true,
+    bindings: {
+      kind: 'read',
+      rows: [{ channel_id: '-100999888', keeper_name: 'sangsu' }],
+    },
+    targets: null,
+    directMessages: null,
+    gateway: null,
+    ...overrides,
+  }
+}
+
+function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConnectorRow {
+  return {
+    connector_id: 'imessage',
+    display_name: 'iMessage',
+    channel: 'imessage',
+    status: 'offline',
+    connected: false,
+    error: '',
+    binding_store_read_ok: true,
+    bindings: {
+      kind: 'read',
+      rows: [{ channel_id: 'iMessage;-;+821012345678', keeper_name: 'luna' }],
+    },
+    targets: null,
+    directMessages: null,
+    gateway: null,
+    ...overrides,
+  }
+}
+
+describe('DiscordConnectorSection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
+  })
+
+  it('renders Step 1 status, directory warnings, checklist, Step 2 editor, and resolved bound targets', () => {
+    const row = sampleDiscordRow({
+      gateway: {
+        gateway_state: 'connected',
+        bot_token_present: true,
+        trigger_policy: 'mention_only',
+        last_ready_at: '2026-12-13T09:00:00Z',
+        directory: {
+          bot_user_name: 'masc-bot',
+          guild_count: 2,
+          directory_state: 'partial',
+          directory_authentication_failed: ['guild-auth-1'],
+          directory_permission_denied: ['private-chan-2'],
+          directory_errors: ['rate limited'],
+        },
+        slackApps: null,
+      },
+    })
+
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${row}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna', 'sol']}
+          preselectedKeeper="sangsu"
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('discord-gateway-pill').textContent).toContain('연결됨 · @masc-bot')
+    expect(view.getByTestId('discord-directory-pill').textContent).toContain('서버 2곳 · 일부만 읽음')
+
+    const warnings = view.getAllByTestId('discord-directory-warning')
+    expect(warnings).toHaveLength(3)
+    expect(warnings[0]?.textContent).toContain('guild-auth-1')
+    expect(warnings[1]?.textContent).toContain('private-chan-2')
+    expect(warnings[2]?.textContent).toContain('rate limited')
+
+    const checklistText = view.getByTestId('discord-setup-checklist').textContent ?? ''
+    expect(checklistText).toContain('Message Content Intent')
+    expect(checklistText).toContain('Read Messages/View Channels')
+    expect(checklistText).toContain('Send Messages in Threads')
+    expect(checklistText).toContain('Read Message History')
+    expect(checklistText).toContain('비공개(Private)')
+
+    const editor = view.getByTestId('mock-policy-editor')
+    expect(editor.getAttribute('data-connector')).toBe('discord')
+    expect(editor.getAttribute('data-policy')).toBe('mention_only')
+    expect(editor.getAttribute('data-can-admin')).toBe('true')
+
+    const targetRows = view.getAllByTestId('discord-target-row')
+    expect(targetRows).toHaveLength(3)
+
+    // Channel 1001 resolves via channel directory to #dev-masc with mono ID and passive stance pill
+    expect(targetRows[0]?.textContent).toContain('#dev-masc')
+    expect(targetRows[0]?.textContent).toContain('1001')
+    expect(targetRows[0]?.textContent).toContain('sangsu')
+    expect(targetRows[0]?.textContent).toContain('멘션 없는 글: 맥락만 기억')
+    expect(targetRows[0]?.textContent).toContain('응답 조건: 위 기본 설정 따름')
+
+    // Server 2001 resolves via server directory to MASC Lab with wake stance pill & trigger override
+    expect(targetRows[1]?.textContent).toContain('서버 전체')
+    expect(targetRows[1]?.textContent).toContain('MASC Lab')
+    expect(targetRows[1]?.textContent).toContain('2001')
+    expect(targetRows[1]?.textContent).toContain('멘션 없는 글: 중요하면 스스로 깨어남')
+    expect(targetRows[1]?.textContent).toContain('응답 조건: @멘션만')
+
+    // Unresolved channel 9999 keeps numeric ID cleanly without duplicating it
+    expect(targetRows[2]?.textContent).toContain('채널 9999')
+    expect(targetRows[2]?.textContent).not.toContain('채널 99999999')
+    expect(targetRows[2]?.textContent).toContain('멘션 없는 글: 무시하기')
+    expect(targetRows[2]?.textContent).toContain('응답 조건: 지정 관리자만 (555000)')
+  })
+
+  it('filters directory targets by search, supports loadMore and manual ID fallback, and submits bind payloads', async () => {
+    const calls: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ targets: [] })}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'sol']}
+          preselectedKeeper="sangsu"
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    // Search filters client-side dropdown options
+    const searchInput = view.getByTestId('discord-target-search') as HTMLInputElement
+    const targetSelect = view.getByTestId('discord-target-select') as HTMLSelectElement
+    expect(targetSelect.options).toHaveLength(4) // placeholder + 3 channels
+
+    fireEvent.change(searchInput, { target: { value: 'ops' } })
+    expect(targetSelect.options).toHaveLength(2) // placeholder + ops-alerts (1003)
+    expect(targetSelect.options[1]?.textContent).toContain('ops-alerts (1003)')
+
+    // Load more button invokes directory.loadMore()
+    fireEvent.click(view.getByTestId('discord-dir-load-more'))
+    expect(mockLoadMoreChannel).toHaveBeenCalledTimes(1)
+
+    // Select channel 1003, wake stance, user_only trigger with user id
+    fireEvent.change(targetSelect, { target: { value: '1003' } })
+    fireEvent.change(view.getByTestId('discord-stance-select'), { target: { value: 'wake' } })
+    fireEvent.change(view.getByTestId('discord-trigger-select'), { target: { value: 'user_only' } })
+
+    const submitBtn = view.getByTestId('discord-bind-submit') as HTMLButtonElement
+    // user_only without user ID keeps submit disabled
+    expect(submitBtn.disabled).toBe(true)
+
+    fireEvent.change(view.getByTestId('discord-trigger-user-id'), { target: { value: '777888999' } })
+    expect(submitBtn.disabled).toBe(false)
+
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+
+    expect(calls[0]).toEqual({
+      url: '/api/v1/gate/connector/bind?name=discord',
+      method: 'POST',
+      body: {
+        target_kind: 'channel',
+        target_id: '1003',
+        keeper_name: 'sangsu',
+        unmentioned: 'wake',
+        trigger: 'user_only:777888999',
+      },
+    })
+
+    // Switch scope to server + toggle manual ID fallback
+    fireEvent.change(view.getByTestId('discord-scope-select'), { target: { value: 'server' } })
+    fireEvent.click(view.getByTestId('discord-manual-toggle'))
+    fireEvent.change(view.getByTestId('discord-target-id-input'), { target: { value: '888777666' } })
+    fireEvent.change(view.getByTestId('discord-keeper-select'), { target: { value: 'sol' } })
+    fireEvent.change(view.getByTestId('discord-stance-select'), { target: { value: 'ignore' } })
+    fireEvent.change(view.getByTestId('discord-trigger-select'), { target: { value: 'mention_only' } })
+
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+
+    expect(calls[1]).toEqual({
+      url: '/api/v1/gate/connector/bind?name=discord',
+      method: 'POST',
+      body: {
+        target_kind: 'server',
+        target_id: '888777666',
+        keeper_name: 'sol',
+        unmentioned: 'ignore',
+        trigger: 'mention_only',
+      },
+    })
+  })
+
+  it('updates live DiscordStancePreview immediately when stance dropdown changes', () => {
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    const preview = view.getByTestId('mock-discord-stance-preview')
+    const stanceSelect = view.getByTestId('discord-stance-select') as HTMLSelectElement
+
+    expect(preview.getAttribute('data-stance')).toBe('passive')
+
+    fireEvent.change(stanceSelect, { target: { value: 'wake' } })
+    expect(preview.getAttribute('data-stance')).toBe('wake')
+
+    fireEvent.change(stanceSelect, { target: { value: 'ignore' } })
+    expect(preview.getAttribute('data-stance')).toBe('ignore')
+  })
+
+  it('unbinds Discord targets via POST /api/v1/gate/connector/unbind?name=discord and hides admin controls for non-admin', async () => {
+    const calls: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const adminView = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'luna']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    const unbindButtons = adminView.getAllByTestId('discord-unbind-btn')
+    expect(unbindButtons).toHaveLength(3)
+
+    fireEvent.click(unbindButtons[1]!) // server 2001 -> luna
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+
+    expect(calls).toEqual([
+      {
+        url: '/api/v1/gate/connector/unbind?name=discord',
+        method: 'POST',
+        body: {
+          target_kind: 'server',
+          target_id: '2001',
+          keeper_name: 'luna',
+        },
+      },
+    ])
+    cleanup()
+
+    // Non-admin view is read-only: no bind form, no unbind buttons, but still resolves names & shows audit tab
+    const readOnlyView = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow()}
+          canAdmin=${false}
+          keeperNames=${['sangsu']}
+          refreshNonce=${2}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    expect(readOnlyView.queryByTestId('discord-bind-form')).toBeNull()
+    expect(readOnlyView.queryAllByTestId('discord-unbind-btn')).toHaveLength(0)
+    expect(readOnlyView.getAllByTestId('discord-target-row')[0]?.textContent).toContain('#dev-masc')
+
+    fireEvent.click(readOnlyView.getByTestId('discord-subtab-audit'))
+    const auditRows = readOnlyView.getAllByTestId('discord-audit-row')
+    expect(auditRows).toHaveLength(2)
+    expect(auditRows[0]?.textContent).toContain('연결')
+    expect(auditRows[0]?.textContent).toContain('#dev-masc')
+    expect(auditRows[1]?.textContent).toContain('연결 해제')
+    expect(auditRows[1]?.textContent).toContain('MASC Lab')
+    expect(useConnectorAuditSpy).toHaveBeenCalledWith('discord', 2)
+  })
+
+  it('unlocks busy state and drops stale response when sessionEpoch changes mid-mutation', async () => {
+    const pending: { resolve?: (res: Response) => void } = {}
+    globalThis.fetch = vi.fn(
+      () =>
+        new Promise<Response>((resolve) => {
+          pending.resolve = resolve
+        }),
+    ) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${DiscordConnectorSection}
+          row=${sampleDiscordRow({ targets: [] })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          preselectedKeeper="sangsu"
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    const targetSelect = view.getByTestId('discord-target-select') as HTMLSelectElement
+    fireEvent.change(targetSelect, { target: { value: '1001' } })
+    fireEvent.submit(view.getByTestId('discord-bind-form'))
+
+    await waitFor(() => expect(targetSelect.disabled).toBe(true))
+
+    act(() => {
+      bumpSessionEpoch()
+    })
+
+    await waitFor(() => expect(targetSelect.disabled).toBe(false))
+
+    pending.resolve?.(jsonResponse({ ok: true }, 200))
+    await Promise.resolve()
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+})
+
+describe('SimpleConnectorSection', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  afterEach(() => {
+    cleanup()
+    globalThis.fetch = originalFetch
+  })
+
+  it('renders Telegram plain-Korean setup guide (@BotFather) and performs bind/unbind mutations', async () => {
+    const calls: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push({
+        url: String(input),
+        method: init?.method ?? 'GET',
+        body: init?.body ? JSON.parse(String(init.body)) : null,
+      })
+      return jsonResponse({ ok: true }, 200)
+    }) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow()}
+          canAdmin=${true}
+          keeperNames=${['sangsu', 'sol']}
+          preselectedKeeper="sol"
+          refreshNonce=${1}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('봇 토큰 미설정')
+    expect(view.getByTestId('simple-status-error').textContent).toContain('TELEGRAM_BOT_TOKEN')
+
+    const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''
+    expect(guideText).toContain('@BotFather')
+    expect(guideText).toContain('/newbot')
+    expect(guideText).toContain('TELEGRAM_BOT_TOKEN')
+
+    // Unbind existing Telegram chat
+    fireEvent.click(view.getByTestId('simple-unbind-btn'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(1))
+    expect(calls[0]).toEqual({
+      url: '/api/v1/gate/connector/unbind?name=telegram',
+      method: 'POST',
+      body: { channel_id: '-100999888', keeper_name: 'sangsu' },
+    })
+
+    // Bind new Telegram chat using preselected keeper 'sol'
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: '-100555666' } })
+    fireEvent.submit(view.getByTestId('simple-bind-form'))
+    await waitFor(() => expect(onMutated).toHaveBeenCalledTimes(2))
+    expect(calls[1]).toEqual({
+      url: '/api/v1/gate/connector/bind?name=telegram',
+      method: 'POST',
+      body: { channel_id: '-100555666', keeper_name: 'sol' },
+    })
+
+    // Audit subtab renders recent audit entries
+    fireEvent.click(view.getByTestId('simple-subtab-audit'))
+    const auditRows = view.getAllByTestId('simple-audit-row')
+    expect(auditRows).toHaveLength(1)
+    expect(auditRows[0]?.textContent).toContain('-100999888')
+    expect(auditRows[0]?.textContent).toContain('연결')
+    expect(useConnectorAuditSpy).toHaveBeenCalledWith('telegram', 1)
+  })
+
+  it('renders iMessage macOS setup guide (전체 디스크 접근 권한) and respects read-only mode for non-admin', () => {
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleIMessageRow()}
+          canAdmin=${false}
+          keeperNames=${['luna']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('꺼짐 (macOS 전용)')
+    const guideText = view.getByTestId('simple-setup-guide').textContent ?? ''
+    expect(guideText).toContain('전체 디스크 접근 권한')
+    expect(guideText).toContain('메시지')
+
+    expect(view.queryByTestId('simple-bind-form')).toBeNull()
+    expect(view.queryAllByTestId('simple-unbind-btn')).toHaveLength(0)
+    expect(view.getByTestId('simple-binding-row').textContent).toContain('iMessage;-;+821012345678')
+    expect(view.getByTestId('simple-binding-row').textContent).toContain('luna')
+  })
+
+  it('surfaces server errors honestly on bind failure without calling onMutated', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse({ ok: false, error: 'channel already bound to another keeper' }, 409),
+    ) as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow({ status: 'connected', connected: true, error: '' })}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          preselectedKeeper="sangsu"
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('연결됨')
+    fireEvent.change(view.getByTestId('simple-channel-id-input'), { target: { value: 'chat-42' } })
+    fireEvent.submit(view.getByTestId('simple-bind-form'))
+
+    const alert = await view.findByTestId('simple-mutation-error')
+    expect(alert.getAttribute('role')).toBe('alert')
+    expect(alert.textContent).toContain('channel already bound to another keeper')
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+
+  it('renders generic fallback setup guide and resets draft input when switching connectors', () => {
+    const genericRow: GateConnectorRow = {
+      connector_id: 'signal',
+      display_name: 'Signal',
+      channel: 'signal',
+      status: 'disconnected',
+      connected: false,
+      error: '',
+      binding_store_read_ok: true,
+      bindings: { kind: 'read', rows: [] },
+      targets: null,
+      directMessages: null,
+      gateway: null,
+    }
+
+    const view = render(
+      html`
+        <${SimpleConnectorSection}
+          row=${sampleTelegramRow()}
+          canAdmin=${true}
+          keeperNames=${[]}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    const channelInput = view.getByTestId('simple-channel-id-input') as HTMLInputElement
+    fireEvent.change(channelInput, { target: { value: 'draft-telegram-chat' } })
+    expect(channelInput.value).toBe('draft-telegram-chat')
+    // Falls back to custom keeper text input when keeperNames is empty
+    expect(view.getByTestId('simple-keeper-input')).toBeTruthy()
+
+    view.rerender(
+      html`
+        <${SimpleConnectorSection}
+          row=${genericRow}
+          canAdmin=${true}
+          keeperNames=${['sangsu']}
+          refreshNonce=${0}
+          onMutated=${vi.fn()}
+        />
+      `,
+    )
+
+    expect(view.getByTestId('simple-status-pill').textContent).toBe('끊김')
+    expect(view.getByTestId('simple-setup-guide').textContent).toContain('Signal 연결 안내')
+    expect((view.getByTestId('simple-channel-id-input') as HTMLInputElement).value).toBe('')
+  })
+})

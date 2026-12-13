@@ -702,17 +702,15 @@ let fleet_retrieval_heat_json ~now ~keepers_dir =
 
 let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
   let module Store = World_memory_store in
-  match Store.read_history_snapshot ~base_path ~page:Tail ~limit:Store.max_change_log_rows with
-  | Error err | Ok (_, Error err) ->
+  match Store.read_balance_snapshot ~base_path with
+  | Error err ->
     error_result
       Env.Store_unavailable
       ("world memory history unavailable: " ^ Store.error_to_string err)
-  | Ok (snapshot, Ok (events, max_seq)) ->
-    let retained_from_seq =
-      match events with
+  | Ok {inventory = snapshot; changes; observed_rev = max_seq; verified} ->
+    let retained_from_seq = match changes with
       | [] -> None
-      | first :: _ -> Some first.World_memory_types.seq
-    in
+      | (first, _) :: _ -> Some first.World_memory_types.seq in
     let from_unix_opt, to_unix_opt, from_rev_opt, to_rev_opt, window_label, filter =
       match range with
       | Range_window window ->
@@ -727,10 +725,8 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
     let in_range (event : World_memory_types.change_event) =
       Librarian_history_window.includes filter ~at:event.recorded_at ~revision:(Some event.seq)
     in
-    let classify_change = Store.shared_change_of_snapshot snapshot in
-    let changes = List.map (fun event -> event, classify_change event) events in
     let active_public_count, end_total =
-      Server_world_balance.counts ~snapshot ~head:max_seq ~range:filter changes
+      Server_world_balance.counts ~snapshot ~verified ~head:max_seq ~range:filter changes
     in
     let undated = ref 0 in
     let added = ref [] in
@@ -797,7 +793,7 @@ let world_diff_json_from_mvcc_db ~now ~base_path ~keepers_dir ~range =
         ; "claim_text", `String current.version_text
         ; "before_text", before_text
         ; "author_keeper", `String event.actor
-        ; "ts", `Float event.recorded_at
+        ; "ts", (if Float.is_finite event.recorded_at then `Float event.recorded_at else `Null)
         ]
       in
       let values =

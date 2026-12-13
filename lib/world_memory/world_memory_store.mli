@@ -152,6 +152,18 @@ val shared_change_of_snapshot : consistent_snapshot -> change_event -> shared_ch
     the recorded endpoints, present edge tuple or retained claims do not
     establish one. *)
 
+type balance_snapshot =
+  { inventory : consistent_snapshot
+  ; changes : (change_event * shared_change) list
+  ; observed_rev : int
+  ; verified : bool
+  }
+
+val read_balance_snapshot : base_path:string -> (balance_snapshot, store_error) result
+(** Read the bounded change tail and compare the allocation cursor, fact
+    archive and retained versions within the inventory transaction. Older
+    databases without that evidence still support individual changes. *)
+
 type captured_fact_version =
   { fact_id : string
   ; revision : int

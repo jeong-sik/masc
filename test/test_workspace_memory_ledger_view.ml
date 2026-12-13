@@ -616,12 +616,101 @@ let test_world_balance_anchor () = with_base @@ fun base_path ->
     (Printf.sprintf "UPDATE world_facts SET claim='other' WHERE updated_seq=%d" second.updated_seq);
   check_endpoint "fact version disagrees with the last recorded write" None (r ())
 
+let test_world_prior_visibility () = with_base @@ fun base_path ->
+  let a = publish ~base_path 101. "initially public" in
+  let b = publish ~base_path 102. "public" in
+  let hidden = world_write ~base_path ~fact_id:a.fact_id ~scope:"keeper:writer" ~now:103.
+      ~actor:"writer" "personal" in
+  let past () = world_endpoint ~base_path (world_range b.updated_seq b.updated_seq) in
+  check_endpoint "unrepresented change" None (past ());
+  change_history_fixture ~base_path
+    (Printf.sprintf {|UPDATE world_change_evidence SET evidence=
+        replace(evidence,'"scope":"workspace"','"scope":"keeper:writer"') WHERE seq=%d|}
+       hidden.updated_seq);
+  check_endpoint "event before the lower bound contradicts the previous scope" None (past ())
+
+let test_world_prior_stock () = with_base @@ fun base_path ->
+  let a = publish ~base_path 101. "earlier" in
+  let b = publish ~base_path 102. "selected" in
+  let past () = world_endpoint ~base_path (world_range b.updated_seq b.updated_seq) in
+  check_endpoint "include stock carried from before the request" (Some 2) (past ());
+  change_history_fixture ~base_path
+    (Printf.sprintf "DELETE FROM world_facts WHERE updated_seq=%d" a.updated_seq);
+  check_endpoint "the earlier public event still has to explain its fact" None (past ())
+
+let test_world_lost_tail () = with_base @@ fun base_path ->
+  let a = publish ~base_path 101. "first" in
+  let _ = World_store.upsert_index_entry ~base_path ~now:102. ~actor:"operator"
+      ~entry_id:"notes" ~kind:Wiki_page ~title:"Notes" ~uri:"notes" ~summary:"page"
+      ~facets:[] ~sha256:None |> require_world in
+  let past () = world_endpoint ~base_path (world_range a.updated_seq a.updated_seq) in
+  check_endpoint "a recorded auxiliary event is neutral" (Some 1) (past ());
+  change_history_fixture ~base_path
+    "DELETE FROM world_change_log WHERE kind='index_upserted'";
+  check_endpoint "the feed no longer reaches the allocated revision" None (past ())
+
+let test_world_before_text () = with_base @@ fun base_path ->
+  let a = publish ~base_path ~scope:"keeper:writer" 101. "personal" in
+  let public = world_write ~base_path ~fact_id:a.fact_id ~scope:"workspace" ~now:102.
+      ~actor:"writer" "shared" in
+  let _ = publish ~base_path 103. "independent" in
+  change_history_fixture ~base_path
+    (Printf.sprintf {|UPDATE world_change_evidence SET evidence=
+        replace(evidence,'"scope":"keeper:writer"','"scope":"workspace"') WHERE seq=%d|}
+       public.updated_seq);
+  let data = world_endpoint ~base_path (world_range 1 (public.updated_seq + 1)) in
+  let open Yojson.Safe.Util in
+  check_endpoint "contradictory visibility" None data;
+  Alcotest.(check int) "do not publish a contradicted predecessor" 0
+    (data |> member "updated" |> to_list |> List.length);
+  Alcotest.(check int) "unrelated changes remain visible" 1
+    (data |> member "added" |> to_list |> List.length)
+
+let test_world_archived_previous () = with_base @@ fun base_path ->
+  let first = publish ~base_path 101. "first" in
+  let second = world_write ~base_path ~fact_id:first.fact_id ~scope:"workspace" ~now:102.
+      ~actor:"writer" "revision" in
+  change_history_fixture ~base_path
+    (Printf.sprintf "DELETE FROM world_change_log WHERE seq=%d" first.updated_seq);
+  let revision () = world_endpoint ~base_path
+      (world_range second.updated_seq second.updated_seq) in
+  check_endpoint "the exact previous version survives in fact history" (Some 1) (revision ());
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_fact_history SET claim='altered' WHERE seq=%d" first.updated_seq);
+  check_endpoint "archived previous version disagrees" None (revision ())
+
+let test_world_timestamps () = with_base @@ fun base_path ->
+  let _ = publish ~base_path 101. "first" in
+  let b = publish ~base_path 103. "second" in
+  let past () = world_endpoint ~base_path ~now:102.5 (Range_window Window_24h) in
+  check_endpoint "exclude a later write" (Some 1) (past ());
+  change_history_fixture ~base_path
+    (Printf.sprintf "UPDATE world_change_log SET recorded_at=102 WHERE seq=%d" b.updated_seq);
+  check_endpoint "fact history records a different timestamp" None (past ())
+
+let test_world_unrepresentable_time () = with_base @@ fun base_path ->
+  let a = publish ~base_path 101. "first" in
+  change_history_fixture ~base_path "UPDATE world_change_log SET recorded_at=1e999";
+  let data = world_endpoint ~base_path (world_range a.updated_seq a.updated_seq) in
+  check_endpoint "no date" None data;
+  let encoded = Yojson.Safe.to_string ~std:true data in
+  let open Yojson.Safe.Util in
+  Alcotest.(check int) "undated fact remains readable" 1
+    (Yojson.Safe.from_string encoded |> member "added" |> to_list |> List.length)
+
 let () = Alcotest.run "workspace memory ledger view"
   [ "world window",
     [ Alcotest.test_case "same snapshot and old public total" `Quick test_world_balance
     ; Alcotest.test_case "visibility crossing" `Quick test_world_balance_visibility
     ; Alcotest.test_case "gaps, retention and dates" `Quick test_world_balance_gaps
-    ; Alcotest.test_case "current version" `Quick test_world_balance_anchor ]
+    ; Alcotest.test_case "current version" `Quick test_world_balance_anchor
+    ; Alcotest.test_case "verify preceding visibility" `Quick test_world_prior_visibility
+    ; Alcotest.test_case "verify earlier inventory" `Quick test_world_prior_stock
+    ; Alcotest.test_case "check the allocated head" `Quick test_world_lost_tail
+    ; Alcotest.test_case "contradicted predecessor is not shared" `Quick test_world_before_text
+    ; Alcotest.test_case "previous version before retained log" `Quick test_world_archived_previous
+    ; Alcotest.test_case "compare the independent timestamps" `Quick test_world_timestamps
+    ; Alcotest.test_case "undated JSON" `Quick test_world_unrepresentable_time ]
   ; "summary consistency",
     [ Alcotest.test_case "atomic replacement never mixes versions" `Quick
         test_atomic_replacement_never_mixes_summary_versions;

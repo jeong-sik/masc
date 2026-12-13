@@ -123,11 +123,12 @@ let transitions facts rows =
   loop facts [] rows
 ;;
 
-let counts ~(snapshot : Store.consistent_snapshot) ~head ~range changes =
+let counts ~(snapshot : Store.consistent_snapshot) ~verified ~head ~range changes =
   let current = List.fold_left (fun n (fact : T.world_fact) ->
     if T.is_active_lifecycle fact.lifecycle && not (T.is_private_scope fact.scope)
     then n + 1 else n) 0 snapshot.facts in
   let checked =
+    let* () = require verified in
     let* first, future, selected = cut range head changes in
     let capture facts (fact : T.world_fact) =
       let* facts = facts in
@@ -144,7 +145,7 @@ let counts ~(snapshot : Store.consistent_snapshot) ~head ~range changes =
     let* opening, inside = transitions at_end selected in
     let anchored = Facts.for_all (fun _ f -> f.created < first && Option.is_none f.latest) opening in
     let state : Window.state = {head; ceiling = head; count = current} in
-    Window.end_total Int.max_int anchored true state newer inside
+    Window.end_total Int.max_int anchored verified state newer inside
   in
   current, checked
 ;;

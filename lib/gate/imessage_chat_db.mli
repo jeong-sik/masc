@@ -41,6 +41,13 @@ val redact_chat_guid : string -> string
 (** Replace the addressable tail of a chat guid with ["[redacted]"], keeping
     the routing prefix. A guid names a person, so it is not logged whole. *)
 
+val extract_attributed_body_text : string -> string option
+(** Extract the primary UTF-8 message body from a macOS Messages.app
+    [attributedBody] [typedstream] BLOB (used by macOS Ventura/Sonoma/Sequoia/
+    Tahoe when [message.text] is [NULL]). Strips inline attachment placeholders
+    ([U+FFFC]) and returns [None] for attachment-only, malformed, or non-UTF-8
+    blobs without falling through to trailing attribute dictionary keys. *)
+
 val default_db_path : unit -> string
 (** [~/Library/Messages/chat.db], or [MASC_IMESSAGE_CHAT_DB_PATH] when set.
     The override exists so tests can point at a fixture. *)
@@ -52,7 +59,9 @@ val check_access : db_path:string -> (unit, error) result
 
 val read_new : db_path:string -> after_rowid:int -> (inbound_row list, error) result
 (** Inbound messages with [ROWID > after_rowid], oldest first, at most 100 per
-    call. Excludes messages this account sent, empty bodies, and SMS. *)
+    batch. Reads [message.text] or decodes [message.attributedBody] when [text]
+    is empty/[NULL], and excludes outbound rows, Tapbacks/stickers
+    ([associated_message_type <> 0]), empty/attachment-only bodies, and SMS. *)
 
 val resolve_self_chat_guid : db_path:string -> (string option, error) result
 (** The chat guid of the note-to-self conversation — the one whose identifier

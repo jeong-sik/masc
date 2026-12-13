@@ -136,16 +136,16 @@ let classify_projection_error (error : Agent.Execution_projection.error) =
   | Storage_failure
       ( Store_not_found
       | Corrupt_store _
-      | Store_codec_failure _
-      | Unsupported_store_version _
-      | Store_identity_failure _
-      | Invalid_store_argument _ ) ->
+      | Unsupported_store_version _ ) ->
     Call_repair detail
   | Invalid_limit _
   | Cursor_scope_mismatch
   | Cursor_ahead _
   | Storage_failure
-      ( Store_io_failure _
+      ( Invalid_store_argument _
+      | Store_identity_failure _
+      | Store_io_failure _
+      | Store_codec_failure _
       | Store_initialization_incomplete
       | Store_initialization_conflict
       | Commit_authority_identity_changed

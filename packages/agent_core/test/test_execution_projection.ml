@@ -1060,6 +1060,11 @@ let test_nested_run_unsettled_lookup_reports_non_root () =
              | exception Exit -> ()
              | Ok _ -> fail "nested unsettled tool fixture unexpectedly settled"
              | Error error -> fail (Scope.error_to_string error));
+            scope_value (Scope.abort child (Scope.Failed
+              { Event.kind = Internal_failure
+              ; detail = "nested tool interrupted"
+              ; data = None
+              }));
             "parent settled despite nested interruption", Types.Tool_succeeded)));
           projection_value (Agent.open_execution_projection ~runtime ~dir (public_locator root)))) in
         (match projection_value (Agent.observe_execution projection) with

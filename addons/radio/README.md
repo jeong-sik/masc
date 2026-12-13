@@ -51,7 +51,9 @@ participating Keepers through Patchbay cables.
 - **Voice mastering & synthesis fallback chain**: ElevenLabs API → optional MASC
   Runtime TTS (`--runtime-tts` via `masc voice-render`) → local Supertonic ONNX
   (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg` lead-in/tail padding
-  (`adelay=350`, `apad=0.55s`) so spoken intros/outros never clip at segment edges.
+  (1 second before speech and 0.9 seconds after). On a late join, the receiver
+  replays the intro at up to 1.06× speed only if the speech fits before the
+  next segment. Otherwise it starts at the live position.
 - **Embedded multi-channel web receiver**: Optional HTTP listener serving a
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
   multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio

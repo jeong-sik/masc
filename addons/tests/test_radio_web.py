@@ -653,6 +653,15 @@ runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e
         )
         self.assertIn("APP_JS_OK", proc2.stdout)
 
+    def test_receiver_transitions(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("node is not installed")
+        subprocess.run(
+            [node, "--test", str(TESTS_DIR / "radio_player.test.cjs")],
+            check=True, timeout=15,
+        )
+
     def test_voice_onset_catchup_track_ended_and_off_schedule_ui(self):
         node = shutil.which("node")
         if node is None:

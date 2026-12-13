@@ -33,7 +33,7 @@ import {
   type PatchbayWebhooksDrawerTab,
 } from './patchbay-webhooks-drawer'
 import type { WizardWireOutcome } from './patchbay-trigger-wizard'
-import type { PatchbayPractice } from '../../routes/paths'
+import type { PatchbayPractice, PatchbayTriggersRequest } from '../../routes/paths'
 import {
   useCallback,
   useEffect,
@@ -297,6 +297,10 @@ export interface PatchbayRackProps {
   readonly turnsObservation?: KeeperTurnsObservation | null
   /** Optional pre-seeded Webhook declarations for deterministic tests. */
   readonly initialWebhookDeclarations?: readonly WebhookDeclarationInventory[]
+  /** Deep-link request from `#/lanes?view=patchbay&triggers=<tab>[&install=<id>]` (e.g. Add-ons → Wizard). */
+  readonly requestedTriggers?: PatchbayTriggersRequest | null
+  /** Clears consumed trigger query params from the URL so closing the drawer never re-opens it. */
+  readonly onConsumeRequestedTriggers?: () => void
 }
 
 type PortTone = 'orange' | 'blue' | 'ochre' | 'green' | 'stalled'
@@ -899,6 +903,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   const [webhookDrawerTab, setWebhookDrawerTab] = useState<PatchbayWebhooksDrawerTab>('wizard')
   const [webhookDrawerReqSeq, setWebhookDrawerReqSeq] = useState(0)
   const webhookAbortRef = useRef<AbortController | null>(null)
+  const webhookInFlightRef = useRef(false)
   const savingInFlightRef = useRef(false)
 
   const refreshWebhookInventory = useCallback(async () => {
@@ -906,22 +911,29 @@ export function PatchbayRack(input: PatchbayRackProps) {
     webhookAbortRef.current?.abort()
     const ctrl = new AbortController()
     webhookAbortRef.current = ctrl
+    webhookInFlightRef.current = true
     const startEpoch = currentSessionEpoch()
     setWebhookLoading(true)
-    const res = await fetchLaneAddonWebhooks(undefined, ctrl.signal)
-    if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
-    setWebhookLoading(false)
-    if (res.ok) {
-      setWebhookDecls(res.value.declarations)
-      setWebhookError(null)
-      return
+    try {
+      const res = await fetchLaneAddonWebhooks(undefined, ctrl.signal)
+      if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setWebhookDecls(res.value.declarations)
+        setWebhookError(null)
+        return
+      }
+      if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
+      if (res.error.status === 401 || res.error.status === 403 || res.error.status === 404) {
+        setWebhookError(null)
+        return
+      }
+      setWebhookError(res.error.message)
+    } finally {
+      if (webhookAbortRef.current === ctrl) {
+        webhookInFlightRef.current = false
+        if (mountedRef.current) setWebhookLoading(false)
+      }
     }
-    if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-    if (res.error.status === 401 || res.error.status === 403 || res.error.status === 404) {
-      setWebhookError(null)
-      return
-    }
-    setWebhookError(res.error.message)
   }, [props.isAdmin, practice])
 
   const [canvasPokeBusyKey, setCanvasPokeBusyKey] = useState<string | null>(null)
@@ -958,6 +970,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
   useEffect(() => {
     if (!props.isAdmin || practice !== null) {
       webhookAbortRef.current?.abort()
+      webhookInFlightRef.current = false
       canvasPokeGenRef.current += 1
       canvasPokeInFlightRef.current = false
       setCanvasPokeBusyKey(null)
@@ -970,6 +983,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
     }
     return () => {
       webhookAbortRef.current?.abort()
+      webhookInFlightRef.current = false
     }
   }, [props.isAdmin, practice, epoch, props.initialWebhookDeclarations, transport, props.refreshToken, refreshWebhookInventory])
 
@@ -993,16 +1007,37 @@ export function PatchbayRack(input: PatchbayRackProps) {
     return { installationCount: relevant.length, bindingsCount, unreadyCount }
   }, [webhookDecls])
 
-  const openWebhookDrawer = useCallback((installationId?: string, tab?: PatchbayWebhooksDrawerTab) => {
+  const openWebhookDrawer = useCallback((
+    installationId?: string,
+    tab?: PatchbayWebhooksDrawerTab,
+    options?: { readonly skipIfInFlight?: boolean },
+  ) => {
     if (!canMutateWebhooks) return
     setWebhookDrawerTarget(installationId ?? null)
     setWebhookDrawerTab(tab ?? (installationId !== undefined ? 'webhooks' : 'wizard'))
     setWebhookDrawerReqSeq((n) => n + 1)
     setWebhookDrawerOpen(true)
-    if (props.initialWebhookDeclarations === undefined) {
+    if (props.initialWebhookDeclarations === undefined && !(options?.skipIfInFlight && webhookInFlightRef.current)) {
       void refreshWebhookInventory()
     }
   }, [canMutateWebhooks, props.initialWebhookDeclarations, refreshWebhookInventory])
+
+  const consumedTriggersKeyRef = useRef<string | null>(null)
+  const onConsumeRequestedTriggersRef = useRef(props.onConsumeRequestedTriggers)
+  onConsumeRequestedTriggersRef.current = props.onConsumeRequestedTriggers
+  useEffect(() => {
+    const req = props.requestedTriggers
+    if (req === null || req === undefined) {
+      consumedTriggersKeyRef.current = null
+      return
+    }
+    if (!canMutateWebhooks) return
+    const key = `${req.tab}|${req.installationId ?? ''}`
+    if (consumedTriggersKeyRef.current === key) return
+    consumedTriggersKeyRef.current = key
+    openWebhookDrawer(req.installationId ?? undefined, req.tab, { skipIfInFlight: true })
+    onConsumeRequestedTriggersRef.current?.()
+  }, [props.requestedTriggers, canMutateWebhooks, openWebhookDrawer])
 
   // These fields have not yet reached the patch or its dirty flag. Only the
   // form's own submit or cancel should decide what happens to typed input.

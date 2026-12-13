@@ -8,6 +8,7 @@ import type { ObserverListener } from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { ok, type Result } from '../../lib/result'
 import type { ApiError } from '../../core/transport'
+import { patchbayTriggersOf, patchbayTriggersPath } from '../../routes/paths'
 import type { WebhookDeclarationInventory } from '../runtime/addon-webhooks'
 import type { PatchbaySnapshot } from './patchbay-model'
 import type { PatchbayTransport } from './patchbay-relay'
@@ -611,7 +612,20 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       }
       if (url === '/api/v1/lane-addons/webhook-poke' && init?.method === 'POST') {
         pokeBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
-        return jsonResponse({ event_id: 'evt-wiz-1', delivery_id: 'poke-wiz-1', state: 'retained' }, 202)
+        return jsonResponse({ event_id: 'webhook:' + 'd'.repeat(64), delivery_id: 'poke-wiz-1', state: 'retained' }, 202)
+      }
+      if (url === `/api/v1/lane-webhook-receipts/${encodeURIComponent('webhook:' + 'd'.repeat(64))}`) {
+        return jsonResponse({
+          event_id: 'webhook:' + 'd'.repeat(64),
+          delivery_id: 'poke-wiz-1',
+          protocol: 'masc_v1',
+          run_id: 'ops',
+          installation_id: 'webhook',
+          binding_id: 'udp-in',
+          output_id: 'udp',
+          body_sha256: 'e'.repeat(64),
+          payload: { source: 'patchbay_trigger_wizard', trigger: 'sig-udp' },
+        })
       }
       return jsonResponse({}, 404)
     }) as typeof fetch
@@ -706,7 +720,14 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(pokeBodies).toHaveLength(1)
     expect(pokeBodies[0]?.installation_id).toBe('webhook')
     expect(pokeBodies[0]?.binding_id).toBe('udp-in')
-    expect(view.getByTestId('pb-wiz-poke-receipt').textContent).toContain('evt-wiz-1')
+    expect(view.getByTestId('pb-wiz-poke-receipt').textContent).toContain('poke-wiz-1')
+
+    // Inline receipt payload inspection right inside Wizard Step 3.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-inspect-poke-receipt'))
+    })
+    expect(view.getByTestId('pb-wiz-poke-evidence').textContent).toContain('"trigger": "sig-udp"')
+    expect(view.getByTestId('pb-wiz-poke-evidence').textContent).toContain('out.udp')
 
     await act(async () => {
       fireEvent.click(view.getByTestId('pb-wiz-clear-secret'))
@@ -1826,5 +1847,248 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Draft sync and cable selection succeeded (Bar2 cable strip is active for the newly wired cable).
     expect(view.queryByTestId('patchbay-cable-strip')).not.toBeNull()
     expect(view.getByTestId('patchbay-cable-strip').textContent).toContain('maker')
+  })
+
+  it('builds and strictly parses Patchbay trigger deep-link paths', () => {
+    expect(patchbayTriggersPath('wizard', 'webhook')).toBe('/lanes?view=patchbay&triggers=wizard&install=webhook')
+    expect(patchbayTriggersPath('logs')).toBe('/lanes?view=patchbay&triggers=logs')
+    expect(patchbayTriggersOf({ view: 'patchbay', triggers: 'wizard', install: 'signal-hub' })).toEqual({
+      tab: 'wizard',
+      installationId: 'signal-hub',
+    })
+    expect(patchbayTriggersOf({ view: 'patchbay', triggers: 'logs', install: '  ' })).toEqual({
+      tab: 'logs',
+      installationId: null,
+    })
+    expect(patchbayTriggersOf({ view: 'patchbay', triggers: 'unknown' })).toBeNull()
+    expect(patchbayTriggersOf({ view: 'patchbay' })).toBeNull()
+  })
+
+  it('opens Patchbay drawer directly via requestedTriggers deep-link, displays live webhook logs, filters errors, and inspects receipt JSON inline', async () => {
+    const idIn = '1'.repeat(64)
+    const idRej = '2'.repeat(64)
+    const idSlack = '3'.repeat(64)
+    const idOlder = '4'.repeat(64)
+    const receiptId = `webhook:${'f'.repeat(64)}`
+    const requestedUrls: string[] = []
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      if (url === '/api/v1/external-activity') {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [
+            {
+              id: idIn,
+              ts: 1_760_000_300,
+              service: 'webhook',
+              kind: 'webhook_in',
+              state: 'received',
+              installation: 'webhook',
+              label: 'udp-in',
+              keeper: null,
+              http_status: null,
+              receipt_id: receiptId,
+              detail: null,
+            },
+            {
+              id: idRej,
+              ts: 1_760_000_200,
+              service: 'webhook',
+              kind: 'webhook_rejected',
+              state: 'rejected',
+              installation: 'webhook',
+              label: 'gh-pr',
+              keeper: null,
+              http_status: 401,
+              receipt_id: null,
+              detail: 'signature_invalid',
+            },
+            {
+              id: idSlack,
+              ts: 1_760_000_150,
+              service: 'slack',
+              kind: 'message',
+              state: 'received',
+              installation: null,
+              label: '#general',
+              keeper: 'maker',
+              http_status: null,
+            },
+          ],
+          next: idSlack,
+        })
+      }
+      if (url === `/api/v1/external-activity?before=${idSlack}`) {
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [
+            {
+              id: idOlder,
+              ts: 1_760_000_100,
+              service: 'webhook',
+              kind: 'webhook_out',
+              state: 'confirmed',
+              installation: 'webhook',
+              label: 'slack-out',
+              keeper: 'maker',
+              http_status: 200,
+              receipt_id: null,
+              detail: null,
+            },
+          ],
+          next: null,
+        })
+      }
+      if (url === `/api/v1/lane-webhook-receipts/${encodeURIComponent(receiptId)}`) {
+        return jsonResponse({
+          event_id: receiptId,
+          delivery_id: 'udp-deliv-42',
+          protocol: 'masc_v1',
+          run_id: 'ops',
+          installation_id: 'webhook',
+          binding_id: 'udp-in',
+          output_id: 'udp',
+          body_sha256: '9'.repeat(64),
+          payload: { hello: 'udp', freq: 1000 },
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const onConsume = vi.fn()
+    const view = render(html`
+      <${PatchbayRack}
+        isAdmin=${true}
+        canWrite=${true}
+        transport=${makeStubTransport()}
+        initialSnapshot=${snapshotWithWebhook}
+        initialWebhookDeclarations=${[multiPortWebhookDecl]}
+        requestedTriggers=${{ tab: 'logs', installationId: 'webhook' }}
+        onConsumeRequestedTriggers=${onConsume}
+      />
+    `)
+
+    expect(onConsume).toHaveBeenCalledTimes(1)
+    await vi.waitFor(() => {
+      expect(view.getByTestId(`pb-log-row-${idIn}`)).not.toBeNull()
+    })
+    // Non-webhook Slack channel activity is excluded; rejected webhook shows HTTP 401 + Korean detail label.
+    expect(view.queryByTestId(`pb-log-row-${idSlack}`)).toBeNull()
+    expect(view.getByTestId(`pb-log-row-${idRej}`).textContent).toContain('HTTP 401')
+    expect(view.getByTestId(`pb-log-row-${idRej}`).textContent).toContain('서명 불일치')
+
+    // Inspect inline receipt payload JSON.
+    await act(async () => {
+      fireEvent.click(view.getByTestId(`pb-log-receipt-btn-${idIn}`))
+    })
+    await vi.waitFor(() => {
+      expect(view.getByTestId(`pb-log-receipt-body-${idIn}`).textContent).toContain('"hello": "udp"')
+    })
+    expect(view.getByTestId(`pb-log-receipt-body-${idIn}`).textContent).toContain('udp-deliv-42')
+
+    // Filter to errors hides inbound row and keeps rejected row.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-log-filter-errors'))
+    })
+    expect(view.queryByTestId(`pb-log-row-${idIn}`)).toBeNull()
+    expect(view.queryByTestId(`pb-log-row-${idRej}`)).not.toBeNull()
+
+    // Restore all and paginate to load older outbound row.
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-log-filter-all'))
+    })
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-log-load-more'))
+    })
+    await vi.waitFor(() => {
+      expect(view.getByTestId(`pb-log-row-${idOlder}`).textContent).toContain('발신 완료 (HTTP 200)')
+    })
+    expect(requestedUrls).toContain(`/api/v1/external-activity?before=${idSlack}`)
+  })
+
+  it('reconciles preferredInstallationId on cold deep-link once declarations finish loading, and reports scanned count honestly when chat activity fills early pages', async () => {
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[]}
+        loading=${true}
+        preferredInstallationId="webhook"
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+
+    await act(async () => {
+      fireEvent.click(view.getByTestId('pb-wiz-choice-sig-udp'))
+    })
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+
+    // Declarations resolve asynchronously -> Step 2 reconciles onto preferredInstallationId "webhook".
+    view.rerender(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        keepers=${['maker']}
+        groups=${[]}
+        activePatchName=${null}
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/webhook.out.udp')
+    })
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(false)
+    view.unmount()
+
+    // Activity feed with non-webhook chat rows and a remaining nextCursor shows honest scanned count instead of claiming empty ledger.
+    let pageCalls = 0
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/api/v1/external-activity')) {
+        pageCalls += 1
+        const cursor = String(pageCalls).repeat(64)
+        return jsonResponse({
+          schema: 'masc.external_activity.v1',
+          entries: [{
+            id: cursor,
+            ts: 1_760_000_500 - pageCalls * 10,
+            service: 'slack',
+            kind: 'message',
+            state: 'received',
+            installation: null,
+            label: '#chat',
+            keeper: 'maker',
+            http_status: null,
+          }],
+          next: cursor,
+        })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const drawerView = render(html`
+      <${PatchbayWebhooksDrawer}
+        open=${true}
+        initialTab="logs"
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        error=${null}
+        selectedInstallationId=${null}
+        onSelectInstallation=${vi.fn()}
+        onClose=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+      />
+    `)
+    await vi.waitFor(() => {
+      expect(drawerView.getByTestId('pb-log-empty').textContent).toContain('최근 외부 활동 3건 중 Webhook')
+    })
+    expect(pageCalls).toBe(3)
+    expect(drawerView.getByTestId('pb-log-load-more')).not.toBeNull()
   })
 })

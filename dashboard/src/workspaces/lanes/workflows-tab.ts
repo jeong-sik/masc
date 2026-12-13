@@ -41,7 +41,9 @@ import {
   patchbayPath,
   patchbayPracticeOf,
   patchbayPracticePath,
+  patchbayTriggersOf,
   type PatchbayPractice,
+  type PatchbayTriggersRequest,
   ROUTE,
 } from '../../routes/paths'
 import { currentRoute, navigate } from '../../routes/router'
@@ -416,6 +418,8 @@ function WorkflowsTabPatchbayHost(props: {
   readonly refreshToken: number
   readonly transport: PatchbayTransport
   readonly requestedPatchId: string | null
+  readonly requestedTriggers: PatchbayTriggersRequest | null
+  readonly onConsumeRequestedTriggers: () => void
   readonly onShownPatchChange: (patchId: string | null) => void
   readonly turnPreviews: FleetTurnPreviews
   /** This mount's first load of the list's sources ran to its end. */
@@ -453,6 +457,8 @@ function WorkflowsTabPatchbayHost(props: {
       refreshToken=${props.refreshToken}
       transport=${props.transport}
       requestedPatchId=${props.requestedPatchId}
+      requestedTriggers=${props.requestedTriggers}
+      onConsumeRequestedTriggers=${props.onConsumeRequestedTriggers}
       onShownPatchChange=${props.onShownPatchChange}
       keeperNow=${keeperNow}
       turnsObservation=${turnsObservation}
@@ -551,6 +557,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
   const practice = viewMode === 'patchbay' ? patchbayPracticeOf(routeQuery) : null
   const requestedPatchId = viewMode === 'patchbay' && practice === null
     ? nonEmptyQueryValue(routeQuery, LANES_PATCH_QUERY) : null
+  const requestedTriggers = viewMode === 'patchbay' && practice === null
+    ? patchbayTriggersOf(routeQuery) : null
   // The address names the saved patch the rack shows (`handleShownPatchChange`). A patch named from
   // outside while the patchbay is open, as a pasted link or a flow row does, gets a new rack, so the rack
   // only ever takes a request as its first selection; an address the rack wrote itself mounts nothing.
@@ -564,12 +572,19 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
     setRackRequest(requestedPatchId)
     if (requestedPatchId !== null && requestedPatchId !== rackShown.value) setRackMount((n) => n + 1)
   }
+  const handleConsumeRequestedTriggers = useCallback(() => {
+    const route = currentRoute.peek()
+    if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay' || patchbayPracticeOf(route.query) !== null) return
+    if (patchbayTriggersOf(route.query) === null) return
+    const activePatchId = nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) ?? rackShown.peek() ?? undefined
+    navigate(patchbayPath(activePatchId), { replace: true })
+  }, [rackShown])
   const handleShownPatchChange = useCallback((patchId: string | null) => {
     rackShown.value = patchId
     const route = currentRoute.peek()
     if (route.path !== ROUTE.lanes || lanesViewOfQuery(route.query) !== 'patchbay' || patchbayPracticeOf(route.query) !== null) return
     if (nonEmptyQueryValue(route.query, LANES_PATCH_QUERY) === patchId) return
-    navigate(patchbayPath(patchId ?? undefined), { replace: true })
+    navigate(patchbayPath(patchId ?? undefined, patchbayTriggersOf(route.query)), { replace: true })
   }, [rackShown])
   const [patchbayRefreshToken, setPatchbayRefreshToken] = useState(0)
   const sessionResetRanRef = useRef(false)
@@ -861,6 +876,8 @@ export function WorkflowsTab(props: WorkflowsTabProps) {
             refreshToken=${patchbayRefreshToken}
             transport=${patchbayTransport}
             requestedPatchId=${requestedPatchId}
+            requestedTriggers=${requestedTriggers}
+            onConsumeRequestedTriggers=${handleConsumeRequestedTriggers}
             onShownPatchChange=${handleShownPatchChange}
             turnPreviews=${turnPreviews}
             firstLoadSettled=${settledLoad !== null && settledLoad.epoch === epoch}

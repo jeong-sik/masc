@@ -13,7 +13,7 @@
 
 import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
+import { Activity, Copy, Plus, Radio, RefreshCw, Sparkles, Webhook, X, Zap } from 'lucide-react'
 import { apiGet, apiMutate } from '../../core'
 import { currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { pushShellToast } from '../../shell/shell-state'
@@ -45,16 +45,18 @@ import {
   type WebhookDeclarationInventory,
 } from '../runtime/addon-webhooks'
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
+import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
 import {
   PatchbayTriggerWizard,
   type WizardGroupOption,
   type WizardWireOutcome,
 } from './patchbay-trigger-wizard'
+import type { PatchbayTriggersTab } from '../../routes/paths'
 
 const DECLARATION_PATH = '/api/v1/lane-addons/declaration'
 const CATALOG_PATH = '/api/v1/lane-addons/package-catalog'
 
-export type PatchbayWebhooksDrawerTab = 'wizard' | 'webhooks' | 'signals'
+export type PatchbayWebhooksDrawerTab = PatchbayTriggersTab
 
 export interface PatchbayWebhooksDrawerProps {
   readonly open: boolean
@@ -140,6 +142,13 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   const firstDynamicDecl = visibleDecls.find((d) => d.allowDynamicPorts) ?? null
 
   const [drawerTab, setDrawerTab] = useState<PatchbayWebhooksDrawerTab>(props.initialTab ?? 'webhooks')
+  const tabSyncKey = open && props.initialTab !== undefined ? `${props.initialTab}|${props.tabRequestSeq ?? 0}` : null
+  const [appliedTabSyncKey, setAppliedTabSyncKey] = useState<string | null>(tabSyncKey)
+  if (tabSyncKey !== appliedTabSyncKey) {
+    setAppliedTabSyncKey(tabSyncKey)
+    if (tabSyncKey !== null) setDrawerTab(props.initialTab!)
+  }
+  const [logsRefreshSeq, setLogsRefreshSeq] = useState(0)
   const [doc, setDoc] = useState<DeclarationDocument | null>(null)
   const [docBusy, setDocBusy] = useState(false)
   const [docError, setDocError] = useState<string | null>(null)
@@ -194,17 +203,16 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
   }, [open, onClose])
 
   useEffect(() => {
-    if (open && props.initialTab !== undefined) {
-      setDrawerTab(props.initialTab)
+    if (tabSyncKey !== null) {
       setCreateOpen(false)
       setCreateManifest('')
     }
-  }, [open, props.initialTab, props.tabRequestSeq])
+  }, [tabSyncKey])
 
   const switchDrawerTab = (nextTab: PatchbayWebhooksDrawerTab) => {
     if (nextTab === drawerTab) return
     setDrawerTab(nextTab)
-    if (nextTab === 'wizard') setCreateOpen(false)
+    if (nextTab === 'wizard' || nextTab === 'logs') setCreateOpen(false)
     setCreateManifest('')
   }
 
@@ -277,7 +285,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
     signalGenRef.current += 1
     signalInFlightRef.current = false
     setSignalBusyId(null)
-    if (!open || drawerTab === 'wizard' || pickedSourcePath === null) {
+    if (!open || drawerTab === 'wizard' || drawerTab === 'logs' || pickedSourcePath === null) {
       docAbortRef.current?.abort()
       setDocBusy(false)
       setDoc(null)
@@ -493,7 +501,10 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
             type="button"
             className="pb-btn pb-btn--sm pb-btn--quiet"
             disabled=${props.loading}
-            onClick=${onRefreshAll}
+            onClick=${() => {
+              onRefreshAll()
+              setLogsRefreshSeq((n) => n + 1)
+            }}
             title="Webhook 목록과 Patchbay 잭 새로고침"
           >
             <${RefreshCw} size=${14} aria-hidden="true" /> 새로고침
@@ -552,6 +563,18 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           <${Radio} size=${14} aria-hidden="true" />
           <span>소켓 · 하드웨어 · 주파수 (${SIGNAL_TRIGGER_TRANSPORTS.length}종)</span>
         </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected=${drawerTab === 'logs'}
+          className="pb-wh-tab"
+          data-active=${drawerTab === 'logs' ? 'true' : 'false'}
+          data-testid="pb-wh-mode-logs"
+          onClick=${() => switchDrawerTab('logs')}
+        >
+          <${Activity} size=${14} aria-hidden="true" />
+          <span>실시간 수발신 로그</span>
+        </button>
       </div>
 
       ${drawerTab === 'wizard' && html`
@@ -561,13 +584,29 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           `}
           <${PatchbayTriggerWizard}
             declarations=${declarations}
+            loading=${props.loading}
+            preferredInstallationId=${selectedInstallationId}
             keepers=${props.keepers ?? []}
             groups=${props.groups ?? []}
             activePatchName=${props.activePatchName ?? null}
             onSelectInstallation=${onSelectInstallation}
-            onRefreshAll=${onRefreshAll}
+            onRefreshAll=${() => {
+              onRefreshAll()
+              setLogsRefreshSeq((n) => n + 1)
+            }}
             onWireCable=${props.onWireCable}
-            onOpenAdvancedTab=${(tab: 'webhooks' | 'signals') => switchDrawerTab(tab)}
+            onOpenAdvancedTab=${(tab: 'webhooks' | 'signals' | 'logs') => switchDrawerTab(tab)}
+          />
+        </div>
+      `}
+
+      ${drawerTab === 'logs' && html`
+        <div className="pb-wh-drawer-body">
+          <${PatchbayTriggerLogsPanel}
+            installationIds=${visibleDecls.map((d) => d.installationId)}
+            defaultInstallationId=${selectedInstallationId}
+            refreshSeq=${logsRefreshSeq}
+            onOpenWizard=${() => switchDrawerTab('wizard')}
           />
         </div>
       `}
@@ -590,7 +629,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         </div>
       `}
 
-      ${drawerTab !== 'wizard' && html`
+      ${drawerTab !== 'wizard' && drawerTab !== 'logs' && html`
       <div className="pb-wh-tabs-bar">
         <div className="pb-wh-tabs" role="tablist" aria-label="설치된 트리거/Webhook 모듈">
           ${visibleDecls.map((decl) => {
@@ -639,7 +678,7 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
       </div>
       `}
 
-      ${drawerTab !== 'wizard' && createOpen && html`
+      ${drawerTab !== 'wizard' && drawerTab !== 'logs' && createOpen && html`
         <form
           className="pb-wh-create-form"
           data-testid="pb-wh-create-form"
@@ -692,11 +731,11 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
         </form>
       `}
 
-      ${drawerTab !== 'wizard' && props.error !== null && html`
+      ${drawerTab !== 'wizard' && drawerTab !== 'logs' && props.error !== null && html`
         <div className="ap-error" role="alert">목록을 불러오지 못했습니다: ${props.error}</div>
       `}
 
-      ${drawerTab !== 'wizard' && !props.loading && visibleDecls.length === 0 && !createOpen && html`
+      ${drawerTab !== 'wizard' && drawerTab !== 'logs' && !props.loading && visibleDecls.length === 0 && !createOpen && html`
         <div className="pb-wh-empty" data-testid="pb-wh-drawer-empty">
           설치된 Webhook/트리거 모듈이 없습니다. <strong>빠른 연결 마법사</strong>에서 3단계로 자동 생성·배선하거나, 오른쪽 위 <strong>+ 새 Webhook / 트리거 설치</strong>를 눌러 직접 만드세요.
           <div style=${{ marginTop: 'var(--sp-2)' }}>

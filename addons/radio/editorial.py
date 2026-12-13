@@ -38,14 +38,25 @@ def _month(day, delta):
 def _material(clip, tz, dates, prior):
     rule = clip.rotation
 
-    def local(ts):
-        return datetime.fromtimestamp(ts, tz).isoformat() if ts is not None else None
+    def local(ts, label):
+        if ts is None:
+            return None
+        try:
+            return datetime.fromtimestamp(ts, tz).isoformat()
+        except (OverflowError, ValueError, OSError):
+            # An offset can move a valid campaign end into year 10000.
+            # Even UTC can be out of range. Preserve the approved instant.
+            approved = datetime.fromisoformat(label) if label is not None else None
+            if approved is None or approved.timestamp() != ts:
+                raise
+            return approved.isoformat()
 
     return {
         "recording_id": identity("station-clip", clip.filename),
         "title": clip.title, "kind": rule.kind, "notice": clip.notice,
         "seconds": clip.duration, "music_after": clip.music_after,
-        "minute": rule.minute, "starts_at": local(rule.start), "ends_at": local(rule.end),
+        "minute": rule.minute,
+        "starts_at": local(rule.start, rule.start_label), "ends_at": local(rule.end, rule.end_label),
         "first_playable_on": dates[0] if dates else None,
         "last_playable_on": dates[1] if dates else None,
         "new": bool(dates and clip.filename not in prior),

@@ -7,7 +7,7 @@ come from their live calls. Nothing here searches the ordinary song catalog.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 import hashlib
 import json
@@ -40,6 +40,10 @@ class Rotation:
     start: float | None = None
     end: float | None = None
     minute: int | None = None
+    # The supplied offsets can express instants outside the station's
+    # representable years. They are display metadata, never playout rules.
+    start_label: str | None = field(default=None, compare=False, repr=False)
+    end_label: str | None = field(default=None, compare=False, repr=False)
 
     @classmethod
     def parse(cls, row: dict, *, rendered: bool = False):
@@ -73,7 +77,8 @@ class Rotation:
                 raise ValueError("A campaign or ad needs explicit start and end timestamps")
         elif minute is not None:
             raise ValueError("Only campaign and ad spots have an hourly minute")
-        return cls(kind, tuple(months), targets, start, end, minute)
+        return cls(kind, tuple(months), targets, start, end, minute,
+                   start_label=row.get("starts_at"), end_label=row.get("ends_at"))
 
     @property
     def evergreen_notice(self) -> bool:

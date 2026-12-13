@@ -2252,6 +2252,31 @@ id = "lounge"''',
         self.assertTrue((await self._keeper("news-cal", "radio_newsroom", args))["isError"])
         self.assertFalse((await self._keeper("news-ed", "radio_newsroom", args))["isError"])
 
+    async def test_calendar_keeps_campaign_limits_outside_the_station_calendar_range(self):
+        from dataclasses import replace
+        from editorial import refresh_calendar
+        from station_breaks import Rotation, StationBreaks
+        self._assign_editors()
+        self._editor_reel()
+        clips = list(self.air.breaks.by_filename.values())
+        for end in ("9999-12-31T23:59:59Z", "9999-12-31T23:59:59-07:00"):
+            rule = Rotation.parse({
+                "kind": "ad", "minute": 30, "channels": ["main"],
+                "starts_at": "2026-12-01T00:00:00+09:00", "ends_at": end,
+            }, rendered=True)
+            self.air.breaks = StationBreaks(self.store.audio_dir, [
+                replace(c, rotation=rule) if c.rotation.kind == "ad" else c for c in clips
+            ])
+            await refresh_calendar(self.air)
+            self.assertIn("lounge", self.air.calendar_preview.channels)
+            page = await self._keeper("news-cal", "radio_newsroom", {
+                "action": "calendar", "channel": "main", "month": "2027-01",
+            })
+            ad = next(item for item in page["structuredContent"]["items"] if item["kind"] == "ad")
+            self.assertEqual(datetime.fromisoformat(ad["ends_at"]).timestamp(), rule.end)
+            self.assertEqual(ad["starts_at"], "2026-12-01T00:00:00+09:00")
+            self.assertIsNotNone(ad["first_playable_on"])
+
     async def test_calendar_details_are_private_paged_by_edition_and_expire_on_change(self):
         from dataclasses import replace
         from editorial import refresh_calendar

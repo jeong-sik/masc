@@ -425,8 +425,10 @@ current report.
 month. Both are null for material whose window overlaps the month but whose
 full recording cannot fit any scheduled programme. Such entries do not count
 toward inventory. `starts_at` and `ends_at` describe the approved window and
-can be null for open boundaries. Check today's date and the forecast even
-when a recording appears in the list.
+can be null for open boundaries. Each date includes its offset. If a boundary
+would fall outside years 1–9999 in the station time zone, it keeps the approved
+offset. Check today's date and the forecast even when a recording appears
+in the list.
 
 An assigned calendar editor receives a `calendar_review` on the channel's
 named desk cable when the month, availability, recording, copy or approved

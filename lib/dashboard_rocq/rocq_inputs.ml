@@ -4,7 +4,7 @@ module Hash = Agent_core_sha256
 type failure = Unreadable | Inventory | Changed
 
 let ( let* ) = Result.bind
-let registry_path = "proofs/suites.tsv"
+let registry_path = Rocq_registry.registry_path
 
 let read ~root ~limit path =
   match Fs.load_owned_regular_file_prefix ~ownership_root:root ~max_bytes:limit path with
@@ -17,40 +17,70 @@ let registry ~root = read ~root ~limit:65_536 (Filename.concat root registry_pat
 
 let report ~root path = read ~root ~limit:1_048_576 path
 
-let relevant proofs name =
-  if proofs then String.ends_with ~suffix:".v" name
-  else String.ends_with ~suffix:"_laws.ml" name || String.ends_with ~suffix:"_laws.mli" name
+type tree = Proofs | Extractions
+type directory = { tree : tree; depth : int; relative : string }
+type entry =
+  | Folder of directory
+  | Source of string
+  | Control of string
+  | Blocker of string
+
+let roots =
+  [ {tree = Proofs; depth = 0; relative = "proofs"}
+  ; {tree = Extractions; depth = 0; relative = "lib"} ]
 ;;
 
-(* Walk these two trees only. Do not follow symlinks or use registry
-   values to choose additional scan roots. *)
-let inventory root =
-  let rec visit proofs depth relative found =
-    if depth > 64 then Error Inventory
-    else
-      let dir = Filename.concat root relative in
-      let* names = Fs.read_owned_directory ~ownership_root:root dir
-        |> Result.map_error (fun _ -> Unreadable) in
-      let rec entries acc = function
-        | [] -> Ok acc
-        | name :: rest ->
-          let file = Filename.concat relative name in
-          let* acc =
-            match Unix.lstat (Filename.concat root file) with
-            | exception Unix.Unix_error _ -> Error Unreadable
-            | { st_kind = Unix.S_DIR; _ } ->
-              visit proofs (depth + 1) file acc
-            | { st_kind = S_REG; _ } -> Ok (if relevant proofs name then file :: acc else acc)
-            | { st_kind = S_LNK | S_FIFO | S_CHR | S_BLK | S_SOCK; _ } ->
-              Error Inventory
-          in
-          entries acc rest
-      in
-      entries found names
+let relative directory = directory.relative
+
+let relevant tree name = match tree with
+  | Proofs -> String.ends_with ~suffix:".v" name
+  | Extractions ->
+    String.ends_with ~suffix:"_laws.ml" name || String.ends_with ~suffix:"_laws.mli" name
+;;
+
+(* Both the receipt reader and the watcher start from fixed roots.
+   Registry contents can never choose another directory to traverse. *)
+let members ~root {tree; depth; relative} =
+  let dir = Filename.concat root relative in
+  let* names = Fs.read_owned_directory ~ownership_root:root dir
+    |> Result.map_error (fun _ -> Unreadable) in
+  let rec loop acc = function
+    | [] -> Ok acc
+    | name :: rest ->
+      let file = Filename.concat relative name in
+      match Unix.lstat (Filename.concat root file) with
+      | exception Unix.Unix_error _ -> Error Unreadable
+      | stat ->
+        let include_entry item = loop ((item, stat) :: acc) rest in
+        match stat.st_kind with
+        | Unix.S_DIR when depth < 64 ->
+          include_entry (Folder {tree; depth = depth + 1; relative = file})
+        | S_REG ->
+          if relevant tree name then include_entry (Source file)
+          else if List.mem file Rocq_registry.control_files then include_entry (Control file)
+          else loop acc rest
+        | S_DIR | S_LNK | S_FIFO | S_CHR | S_BLK | S_SOCK -> include_entry (Blocker file)
   in
-  let* proofs = visit true 0 "proofs" [] in
-  let* names = visit false 0 "lib" proofs in
-  Ok (List.sort String.compare names)
+  loop [] names
+;;
+
+let inventory root =
+  let rec visit acc = function
+    | [] -> Ok (List.sort String.compare acc)
+    | directory :: pending ->
+      let* children = members ~root directory in
+      let rec entries acc pending = function
+        | [] -> visit acc pending
+        | (item, _) :: rest ->
+          match item with
+          | Folder child -> entries acc (child :: pending) rest
+          | Source file -> entries (file :: acc) pending rest
+          | Control _ -> entries acc pending rest
+          | Blocker _ -> Error Inventory
+      in
+      entries acc pending children
+  in
+  visit [] roots
 ;;
 
 let hash bytes = Hash.to_hex (Hash.digest_string bytes)

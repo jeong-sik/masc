@@ -6,6 +6,21 @@ val report : root:string -> string -> (string option, unit) result
 
 type failure = Unreadable | Inventory | Changed
 
+type directory
+type entry =
+  | Folder of directory
+  | Source of string
+  | Control of string
+  | Blocker of string
+
+val roots : directory list
+val relative : directory -> string
+val members : root:string -> directory -> ((entry * Unix.stats) list, failure) result
+(** One level of the same owned inventory for comparison and native
+    observation. Paths are checkout-relative. Include subdirectories,
+    verifier inputs and entries that invalidate the inventory. Omit
+    unrelated regular files. No source contents are read. *)
+
 type capture
 
 val capture :

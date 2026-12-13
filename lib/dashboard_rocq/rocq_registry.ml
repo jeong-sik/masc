@@ -94,6 +94,11 @@ let decode bytes =
   loop [] (String.split_on_char '\n' source)
 ;;
 
+let registry_path = "proofs/suites.tsv"
+let control_files =
+  [registry_path; "proofs/verify.sh"; "proofs/proof_inventory.py"; "proofs/verification_report.py"]
+;;
+
 let manifest suites files =
   let observed = Names.of_list files in
   let add required suite =
@@ -111,7 +116,5 @@ let manifest suites files =
      || not (Names.equal observed expected)
   then Error ()
   else
-    Ok (List.sort String.compare
-          ("proofs/suites.tsv" :: "proofs/verify.sh" :: "proofs/proof_inventory.py"
-           :: "proofs/verification_report.py" :: files))
+    Ok (List.sort String.compare (control_files @ files))
 ;;

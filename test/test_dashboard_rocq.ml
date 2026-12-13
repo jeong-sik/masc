@@ -1,24 +1,7 @@
 open Alcotest
 module R = Dashboard_rocq
 
-let registry = "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n"
-let digest = "ac33f49c3e0485615f0e363fd57af79a9d491ac24aefe1681846208442afbe14"
-let files =
-  [ "lib/demo/demo_laws.ml"; "lib/demo/demo_laws.mli"; "proofs/demo/Assumptions.v"
-  ; "proofs/demo/Composition.v"; "proofs/demo/Demo.v"; "proofs/demo/Extract.v"
-  ; "proofs/proof_inventory.py"; "proofs/verification_report.py"; "proofs/verify.sh" ]
-;;
-
-let entry =
-  [ "suite", `String "demo"; "namespace", `String "MascDemo"; "proof", `String "proofs/demo/Demo.v"
-  ; "extraction", `String "lib/demo/demo_laws"; "listed", `Int 2; "closed", `Int 3 ]
-;;
-
-let receipt =
-  [ "schema", `String "masc.rocq.verification.v1"; "verified_at", `Int 100
-  ; "coqc", `String "Coq 8.20.1"; "ocaml", `String "5.3.0"; "inputs_sha256", `String digest
-  ; "suites", `List [`Assoc entry] ]
-;;
+open Rocq_fixture
 
 let change key value row = (key, value) :: List.remove_assoc key row
 
@@ -26,8 +9,7 @@ let fixture test =
   let root = Filename.temp_dir "masc-rocq" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree root) @@ fun () ->
   let file = Filename.concat root in
-  List.iter (fun name -> Unix.mkdir (file name) 0o700) ["proofs"; "proofs/demo"; "lib"; "lib/demo"];
-  List.iter (fun name -> Fs_compat.save_file (file name) name) files;
+  Rocq_fixture.create ~root;
   let report = file "report.json" in
   let read () = R.read ~root ~report ~now:101. in
   let publish fields = Fs_compat.save_file report (Yojson.Safe.to_string (`Assoc fields)) in
@@ -235,6 +217,20 @@ let replaced_report () =
   | R.Verified _ -> () | _ -> fail "republishing identical bytes is harmless"
 ;;
 
+let replaced_at_final_read () =
+  let module E = Verification_report_laws in
+  let final_observation latest =
+    let calls = ref 0 in
+    let confirm () = incr calls; E.Compared latest in
+    let result = E.Publication.finish String.equal report [(), 3] (Some report) confirm in
+    check int "one input confirmation" 1 !calls;
+    match result with
+    | E.Reject E.Bad_report -> ()
+    | _ -> fail "only the final report read changed"
+  in
+  List.iter final_observation [Some (report ^ " "); None]
+;;
+
 let changed_during_verification () =
   fixture @@ fun file publish read ->
   let report = file "report.json" in
@@ -334,6 +330,7 @@ let () =
              ; test_case "ordered complete registry" `Quick full_registry
              ; test_case "finite verification clock" `Quick invalid_clock
              ; test_case "report replacement during source checks" `Quick replaced_report
+             ; test_case "publication changes after input confirmation" `Quick replaced_at_final_read
              ; test_case "source changes between hashing and publication" `Quick changed_during_verification
              ; test_case "both directions of the manifest" `Quick changed
              ; test_case "bounded regular files only" `Quick non_regular] ]

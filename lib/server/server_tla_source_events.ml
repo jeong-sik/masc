@@ -3,6 +3,7 @@ type error =
   | Native of Native.error
   | Inventory of Dashboard_tla_specs.scan_error
   | Filesystem of Unix.error
+
 let error_detail = function
   | Native error -> Native.error_to_string error
   | Inventory { error; path = _ } -> "source inventory: " ^ Unix.error_message error
@@ -17,11 +18,7 @@ end)
 include Worker
 
 type topic = Sse_event.Types.dashboard_observation_topic
-type access = Metadata_only | Readable_directory | Access_denied of Unix.error
-type path_binding =
-  | Absent
-  | Symbolic_link of (int * int) * int * string
-  | Bound of (int * int) * Unix.file_kind * int * access
+module Path = Server_verification_path
 (* Spec directories discover names; result log paths already come from the
    inventory. Ancestors retain coverage for rebinding, not roster discovery. *)
 type directory_role = Path_guard | Spec_roster
@@ -29,29 +26,15 @@ type binding = {
   target : Native.target;
   topics : topic list;
   role : directory_role;
-  guards : (string * path_binding) list;
+  guards : (string * Path.t) list;
 }
 type plan = binding list
 
 let both : topic list = [ `Verification_specs; `Tlc_results ]
 
-let path_binding path =
-  match Unix.lstat path with
-  | status when status.Unix.st_kind = Unix.S_LNK ->
-    Symbolic_link ((status.st_dev, status.st_ino), status.st_perm, Unix.readlink path)
-  | status ->
-    let access =
-      if status.Unix.st_kind <> Unix.S_DIR then Metadata_only
-      else match Unix.access path [Unix.R_OK; Unix.X_OK] with
-        | () -> Readable_directory
-        | exception Unix.Unix_error (error, _, _) -> Access_denied error in
-    Bound ((status.st_dev, status.st_ino), status.st_kind, status.st_perm, access)
-  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Absent
-;;
-
 let guards_changed bindings =
   match List.exists (fun binding ->
-    List.exists (fun (path, before) -> path_binding path <> before) binding.guards) bindings with
+    Path.changed binding.guards) bindings with
   | changed -> Ok changed
   | exception Unix.Unix_error (error, _, _) -> Error (Filesystem error)
   | exception Sys_error _ -> Error (Filesystem Unix.EIO)
@@ -76,7 +59,7 @@ let build_plan
         | Some status when kind = Native.Directory && status.Unix.st_kind <> Unix.S_DIR -> ()
         | Some _ ->
           let guards = if kind = Native.Directory
-            then (path, path_binding path) :: guards else guards in
+            then (path, Path.observe path) :: guards else guards in
           let path = Unix.realpath path in
           let status = Unix.stat path in
           let identity = status.st_dev, status.st_ino in
@@ -97,28 +80,8 @@ let build_plan
                  role;
                  guards = List.sort_uniq Stdlib.compare (previous.guards @ guards) })
       in
-      let rec guard seen_links path =
-        let parent = Filename.dirname path in
-        if not (String.equal parent path) then begin
-          guard seen_links parent;
-          add ~kind:Native.Directory ~topics:[]
-            ~guards:[path, path_binding path] parent
-        end;
-        match Unix.lstat path with
-        | status when status.st_kind = Unix.S_LNK ->
-          let identity = status.st_dev, status.st_ino in
-          if List.mem identity seen_links then raise (Unix.Unix_error (Unix.ELOOP, "watch path", path));
-          let destination = Unix.readlink path in
-          let destination = if Filename.is_relative destination then Filename.concat parent destination else destination in
-          guard (identity :: seen_links) destination
-        | status when status.st_kind = Unix.S_DIR -> add ~kind:Native.Directory ~topics:[] path
-        | _ -> ()
-        | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> ()
-      in
-      let root path =
-        let path = if Filename.is_relative path then Filename.concat (Sys.getcwd ()) path else path in
-        guard [] path
-      in
+      let root = Path.protect ~add:(fun ~guards path ->
+        add ~kind:Native.Directory ~topics:[] ~guards path) in
       root inventory.specs_directory;
       root inventory.results_directory;
       add ~kind:Native.Directory ~topics:[] ~role:Spec_roster inventory.specs_directory;

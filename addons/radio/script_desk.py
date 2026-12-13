@@ -329,8 +329,11 @@ class ScriptDesk:
             (State.REVIEW, State.CHANGES, SegmentStatus.QUEUED, item_id),
         ).fetchone()
 
+    def newsroom_reserved(self, item_id: str) -> bool:
+        return self._news_reservation(item_id) is not None
+
     def check_newsroom_available(self, item_id: str):
-        if self._news_reservation(item_id):
+        if self.newsroom_reserved(item_id):
             raise ValueError("This newsroom item already has an outstanding script")
 
     def dismiss_newsroom(self, item_id: str, now: float):

@@ -966,6 +966,19 @@ let test_slack_unbind_reconciles_rows_remain_keeper_app () =
                        (row |> U.member "remaining_direct_messages" |> U.to_list
                         |> List.map U.to_string));
 
+                  (* A transient read failure between the two unbinds must
+                     not permanently exclude this app from reconciliation. *)
+                  let broken = Filename.concat dir "unreadable-bindings.json" in
+                  Out_channel.with_open_text broken (fun ch -> output_string ch "[");
+                  with_envs [ "MASC_SLACK_BINDING_STORE_PATH"; "SLACK_BINDING_STORE_PATH" ]
+                    (Some broken) (fun () ->
+                      Server_slack_in_process_gateway.reconcile_rows_remain_keeper_apps ~state);
+                  check bool "unreadable rows keep sol paused" true
+                    (match Slack_apps.keeper_app ~keeper_name:"sol" with
+                     | Some (Slack_app.Not_started
+                               (Slack_app.Refused (Slack_app.Rows_unreadable _))) -> true
+                     | _ -> false);
+
                   (* Unbinding the last DM row T123 auto-starts sol's dedicated Slack app immediately. *)
                   let status, json, raw =
                     post_unbind
@@ -1390,7 +1403,41 @@ let test_slack_enabled_route_persists_bool_and_hot_toggles () =
                           (Runtime_params.get Connector_trigger_params.slack));
                      check string "patch synced discord.trigger_policy" "mention_only"
                        (Discord_gateway_state.trigger_policy_to_string
-                          (Runtime_params.get Connector_trigger_params.discord))))))))))
+                          (Runtime_params.get Connector_trigger_params.discord)));
+                  (* A pending policy edit must clear the older override even
+                     when a later enable has already read that policy. *)
+                  let save text =
+                    match Runtime.save_config_text ~runtime_config_path:runtime_path text with
+                    | Ok receipt -> receipt.Runtime.order
+                    | Error detail -> failf "could not save policy fixture: %s" detail
+                  in
+                  let policy_text = runtime_toml ^ "\n[slack]\ntrigger_policy = \"mention_only\"\n" in
+                  let edit = save policy_text in
+                  let enable = save (policy_text ^ "enabled = true\n") in
+                  let override () =
+                    check (result unit string) "override policy" (Ok ())
+                      (Runtime_params.set ~base_path:dir Connector_trigger_params.slack
+                         Slack_gateway_state.All)
+                  in
+                  let apply commit_order policy =
+                    Server_slack_in_process_gateway.apply_trigger_policy ~commit_order
+                      ~clear_override_for_base_path:dir policy
+                  in
+                  let expect label expected =
+                    check string label expected (Slack_gateway_state.trigger_policy_to_string
+                      (Runtime_params.get Connector_trigger_params.slack))
+                  in
+                  override ();
+                  check (result unit string) "later enable" (Ok ())
+                    (Server_slack_in_process_gateway.set_enabled ~commit_order:enable ~enabled:true ());
+                  expect "enable preserves override" "all";
+                  apply edit Slack_gateway_state.Mention_only;
+                  expect "pending edit clears override" "mention_only";
+                  let newer = save runtime_toml in
+                  apply newer Slack_gateway_state.Mention_or_thread;
+                  override ();
+                  apply edit Slack_gateway_state.Mention_only;
+                  expect "superseded edit cannot clear newer override" "all")))))))
 
 let test_keeper_status_http_200_valid_keeper () =
   init_runtime_default_for_tests ();

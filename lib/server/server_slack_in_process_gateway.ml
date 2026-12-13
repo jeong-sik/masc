@@ -97,29 +97,28 @@ let resolved_trigger_policy_for_base_path ~base_path =
   | Ok (Runtime_toml_missing | Trigger_policy_missing) -> Ok default_trigger_policy
 ;;
 
-let trigger_policy_sync_mu = Eio.Mutex.create ()
+let trigger_policy_sync_mu = Cross_context_mutex.create ()
 let last_slack_policy_commit_order : Runtime.config_commit_order option ref = ref None
-
-let with_trigger_policy_sync_lock f =
-  if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro trigger_policy_sync_mu f else f ()
-;;
+let last_slack_override_clear_order : Runtime.config_commit_order option ref = ref None
 
 let apply_trigger_policy ?commit_order ?clear_override_for_base_path ?actor policy =
-  with_trigger_policy_sync_lock (fun () ->
-    let superseded =
-      match commit_order, !last_slack_policy_commit_order with
-      | Some order, Some prev -> Runtime.compare_config_commit_order order prev < 0
-      | Some _, None | None, (Some _ | None) -> false
+  Cross_context_mutex.with_lock trigger_policy_sync_mu (fun () ->
+    let apply_in_order latest apply =
+      match commit_order, !latest with
+      | Some order, Some prev when Runtime.compare_config_commit_order order prev < 0 -> ()
+      | _ ->
+        Option.iter (fun order -> latest := Some order) commit_order;
+        apply ()
     in
-    if not superseded then (
-      (match commit_order with
-       | Some order -> last_slack_policy_commit_order := Some order
-       | None -> ());
-      Connector_trigger_params.set_slack_configured policy;
-      match clear_override_for_base_path with
-      | Some base_path ->
-        Runtime_params.clear ~base_path ?actor Connector_trigger_params.slack
-      | None -> ()))
+    apply_in_order last_slack_policy_commit_order (fun () ->
+      Connector_trigger_params.set_slack_configured policy);
+    (* A later enable reads the committed default but never clears an
+       override. A pending explicit policy edit must still do that once. *)
+    Option.iter
+      (fun base_path ->
+         apply_in_order last_slack_override_clear_order (fun () ->
+           Runtime_params.clear ~base_path ?actor Connector_trigger_params.slack))
+      clear_override_for_base_path)
 ;;
 
 (* What the gateway judges by right now: the operator's override when the
@@ -2014,7 +2013,7 @@ let next_controller_gen = Atomic.make 0
 let last_enabled_commit_order : Runtime.config_commit_order option ref = ref None
 
 (* Serialize owner-domain lifecycle transitions ([start_gateways],
-   [set_enabled], [reload_keeper_app], [stop_keeper_app]) without poisoning
+   [set_enabled], app reload, reconciliation and stop) without poisoning
    the mutex on exception or failing outside an Eio fiber in unit tests. *)
 let with_lifecycle_lock f =
   if Eio_guard.is_eio_fiber () then Eio.Mutex.use_ro lifecycle_mu f else f ()
@@ -2309,6 +2308,38 @@ let start_supervised_keeper_gateway (sup : supervisor)
     end
   end
 
+let reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token =
+  match Env_config_slack.unavailable_reason () with
+  | Some reason ->
+    stop_keeper_controller ~keeper_name;
+    Error reason
+  | None ->
+    stop_keeper_controller ~keeper_name;
+    let current = Stdlib.Mutex.protect controller_mu (fun () -> !supervisor_state) in
+    match current with
+    | Running sup when Option.is_none (Eio.Switch.get_error sup.sw) ->
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
+      let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
+      start_supervised_keeper_gateway { sup with state; gateway_base_path }
+        (keeper_name, { Server_slack_keeper_apps.app_token; bot_token });
+      Ok ()
+    | Never_started ->
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
+      Log.Server.info
+        "Slack app of keeper=%s updated in state without an active gateway supervisor"
+        keeper_name;
+      Ok ()
+    | Running _ | Stopped ->
+      Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
+      Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name })
+        (Gw.Failed Slack_app.Gateway_unavailable);
+      Log.Server.error
+        "Slack app of keeper=%s saved, but gateway supervisor is stopped or unavailable"
+        keeper_name;
+      Error
+        "Slack gateway supervisor is unavailable; app configuration was saved \
+         but its live socket could not be started"
+
 let reload_keeper_app ~state ~keeper_name ~app_token ~bot_token =
   (* [sup.sw] and each Keeper's [child_sw] belong to the owner domain, while
      HTTP routes may execute on the isolated serving domain. Dispatch switch
@@ -2316,36 +2347,7 @@ let reload_keeper_app ~state ~keeper_name ~app_token ~bot_token =
      updating [Slack_apps] and spawning the replacement fiber. *)
   Eio_context.run_on_owner_domain (fun () ->
     with_lifecycle_lock (fun () ->
-      match Env_config_slack.unavailable_reason () with
-      | Some reason ->
-        stop_keeper_controller ~keeper_name;
-        Error reason
-      | None ->
-        stop_keeper_controller ~keeper_name;
-        let current = Stdlib.Mutex.protect controller_mu (fun () -> !supervisor_state) in
-        match current with
-        | Running sup when Option.is_none (Eio.Switch.get_error sup.sw) ->
-          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
-          let gateway_base_path = (Mcp_server.workspace_config state).Workspace.base_path in
-          start_supervised_keeper_gateway { sup with state; gateway_base_path }
-            (keeper_name, { Server_slack_keeper_apps.app_token; bot_token });
-          Ok ()
-        | Never_started ->
-          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
-          Log.Server.info
-            "Slack app of keeper=%s updated in state without an active gateway supervisor"
-            keeper_name;
-          Ok ()
-        | Running _ | Stopped ->
-          Slack_apps.upsert_keeper_app ~keeper_name (Slack_apps.Starting { bot_token });
-          Slack_apps.set_connection (Slack_app.Keeper_app { keeper_name })
-            (Gw.Failed Slack_app.Gateway_unavailable);
-          Log.Server.error
-            "Slack app of keeper=%s saved, but gateway supervisor is stopped or unavailable"
-            keeper_name;
-          Error
-            "Slack gateway supervisor is unavailable; app configuration was saved \
-             but its live socket could not be started"))
+      reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token))
 
 let stop_keeper_app ~keeper_name =
   Eio_context.run_on_owner_domain (fun () ->
@@ -2353,7 +2355,7 @@ let stop_keeper_app ~keeper_name =
       stop_keeper_controller ~keeper_name;
       Slack_apps.remove_keeper_app ~keeper_name))
 
-let reconcile_rows_remain_keeper_apps ~state =
+let reconcile_rows_remain_keeper_apps_locked ~state =
   if
     Slack_apps.discovery_pending ()
     || Option.is_some (Slack_apps.find Slack_app.Shared).Slack_apps.startup_error
@@ -2367,6 +2369,10 @@ let reconcile_rows_remain_keeper_apps ~state =
            | Slack_app.Not_started
                (Slack_app.Rows_remain { channels; direct_messages }) ->
              Some (snap.keeper_name, channels, direct_messages)
+           | Slack_app.Not_started (Slack_app.Refused (Slack_app.Rows_unreadable _)) ->
+             (* Retry only binding-read failures. Any remaining row replaces
+                the stale error, and an empty result continues to app loading. *)
+             Some (snap.keeper_name, [], [])
            | Slack_app.Not_started (Slack_app.Refused _) | Slack_app.Started _ ->
              None)
         (Slack_apps.snapshot ()).keepers
@@ -2431,7 +2437,7 @@ let reconcile_rows_remain_keeper_apps ~state =
                           (Slack_apps.Not_starting
                              (Slack_app.Refused (Slack_app.Same_token_as other)))
                       | Ok None ->
-                        (match reload_keeper_app ~state ~keeper_name ~app_token ~bot_token with
+                        (match reload_keeper_app_locked ~state ~keeper_name ~app_token ~bot_token with
                          | Ok () ->
                            Log.Server.info
                              "auto-started Slack app of keeper=%s after shared rows cleared"
@@ -2441,6 +2447,12 @@ let reconcile_rows_remain_keeper_apps ~state =
                              "Slack app of keeper=%s cleared rows_remain but could not start: %s"
                              keeper_name detail))))
            rows_remain_keepers)
+
+let reconcile_rows_remain_keeper_apps ~state =
+  (* File reads may yield. Keep the snapshot and every app update under the
+     lifecycle lock, and finish before the route releases its CRUD lock. *)
+  Eio_context.run_on_owner_domain_joined (fun () ->
+    with_lifecycle_lock (fun () -> reconcile_rows_remain_keeper_apps_locked ~state))
 
 (* RFC a-keeper-has-its-own-slack-app §3.1, §3.7: what each app file becomes,
    once per start. Each app that does not start says why in the log and in

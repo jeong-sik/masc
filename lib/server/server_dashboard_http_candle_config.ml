@@ -1268,14 +1268,13 @@ let classify_runtime_key_reload_scope ?known_provider_ids (full_key : string) : 
        canonical connector keys synced live after [Target_runtime] patch
        commit — qualify as [Hot_reload]; every other section defaults to
        [Restart_required]. *)
-    let segs_exact = List.map String.trim segs in
     let is_hot_reload_section =
       match segs_norm with
       | ("providers" | "models" | "runtime" | "media_readers"
         | "browser" | "machines" | "typesafeai") :: _ -> true
       | "lsp" :: "servers" :: _ -> true
       | _ ->
-        (match segs_exact with
+        (match segs with
          | [ "slack"; ("enabled" | "trigger_policy") ] -> true
          | [ "discord"; "trigger_policy" ] -> true
          | _ -> is_known_provider_binding)
@@ -2878,7 +2877,7 @@ let exact_op_segments = function
   | Op_set { table; key; _ } | Op_remove { table; key } ->
     let full_key = if String.equal table "" then key else table ^ "." ^ key in
     split_dotted_key_segments full_key
-    |> List.map (fun s -> String.trim (strip_toml_quotes s))
+    |> List.map strip_toml_quotes
 ;;
 
 let ops_touch_runtime_key ~ops target_segs =

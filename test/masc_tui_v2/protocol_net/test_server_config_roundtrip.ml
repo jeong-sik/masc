@@ -618,6 +618,12 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "non-canonical Discord.trigger_policy is Restart_required" true
            (Candle_cfg_api.classify_runtime_key_reload_scope "Discord.trigger_policy"
             = Candle_cfg_api.Restart_required);
+         Alcotest.(check bool) "quoted canonical connector name is hot" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope {|"slack".enabled|}
+            = Candle_cfg_api.Hot_reload);
+         Alcotest.(check bool) "quoted spaces are part of the table name" true
+           (Candle_cfg_api.classify_runtime_key_reload_scope {|" slack ".enabled|}
+            = Candle_cfg_api.Restart_required);
          let assert_patch_rejected label expected_needle ops =
            let req : Wc.patch_request =
              { target = Wc.Target_runtime

@@ -245,10 +245,20 @@ let next_page window (page : Rest.conversations_history_ok) =
 
 type collect_error = Fetch_failed of string | Checkpoint_failed of string | Page_invalid of string
 
+let is_connector_enabled () =
+  match Env_config_slack.connector_state () with
+  | Env_config_slack.Enabled -> true
+  | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
+;;
+
 let collect ~now ~cursor ~fetch ~save ~publish =
-  let save state = Result.map_error (fun detail -> Checkpoint_failed detail) (save state) in
+  let save state =
+    if is_connector_enabled () then Result.map_error (fun detail -> Checkpoint_failed detail) (save state)
+    else Ok ()
+  in
   let parse result = Result.map_error (fun detail -> Page_invalid detail) result in
   let rec run pages_left = function
+    | _ when not (is_connector_enabled ()) -> Ok ()
     | Ready ready ->
       (* A failed publish or idle checkpoint leaves Ready durable for replay.
          Slack_lane dedupes ts; its capacity remains recent-view retention. *)
@@ -258,9 +268,12 @@ let collect ~now ~cursor ~fetch ~save ~publish =
     | Scanning window ->
       let* page = fetch ~oldest:window.oldest ~latest:window.before
         |> Result.map_error (fun detail -> Fetch_failed detail) in
-      let* next = parse (next_page window page) in
-      let* () = save next in
-      run (pages_left - 1) next
+      (* A disable during the request leaves the previous window replayable. *)
+      if not (is_connector_enabled ()) then Ok ()
+      else
+        let* next = parse (next_page window page) in
+        let* () = save next in
+        run (pages_left - 1) next
     | Idle oldest ->
       let upper = Printf.sprintf "%.6f" now in
       let* low = parse (timestamp oldest) in let* high = parse (timestamp upper) in
@@ -291,12 +304,6 @@ let pollable ~bot_user_id (m : Rest.history_message) : bool =
      (* Both [<@id>] and the labelled [<@id|label>] name the bot. *)
      not (List.mem bot (Slack_mention.user_ids m.Rest.text))
    | None -> true)
-;;
-
-let is_connector_enabled () =
-  match Env_config_slack.connector_state () with
-  | Env_config_slack.Enabled -> true
-  | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
 ;;
 
 (* Each page commits before the next fetch. A failed checkpoint write ends

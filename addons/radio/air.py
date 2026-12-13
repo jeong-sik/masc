@@ -299,6 +299,7 @@ class AirEngine:
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
+        self._station_intros: dict[str, str] = {}
         self._fallback_tasks: dict[str, asyncio.Task] = {}
         self._fallback_channels: dict[str, set[str]] = {}
         self._fallback_retry_after: dict[str, float] = {}
@@ -667,6 +668,8 @@ class AirEngine:
             if current:
                 if current["kind"] == SegmentKind.TRACK and current["speaker"] == "station":
                     self._auto_dj_segment_ids.append(current["id"])
+                elif current["kind"] == SegmentKind.SPOT and (current["audio_file"] or "").startswith("station-"):
+                    self._station_intros[ch.id] = current["id"]
             else:
                 buffer.at_boundary = True
         return recovered
@@ -957,9 +960,6 @@ class AirEngine:
         source = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
         return ch.enabled and (not source or source["started_at"] is not None)
 
-    def _has_live_question(self, channel: str, now: float) -> bool:
-        return any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=channel, limit=100))
-
     def _check_guest_duty(self, st: StationConfig, ch: ChannelConfig, ask: dict, now: float):
         host, _, start, _ = self.effective_host(ch, now, st.tz())
         origin = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
@@ -978,6 +978,9 @@ class AirEngine:
                                                      SegmentStatus.SKIPPED)
                                or not self._matches_programme(origin, ch, self._programme_key(ch, now), now)))):
             raise ValueError("The inviting host's programme has ended")
+
+    def _has_live_question(self, channel: str, now: float) -> bool:
+        return any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=channel, limit=100))
 
     async def tick(self, now: float | None = None):
         t0 = time.monotonic()
@@ -1174,16 +1177,6 @@ class AirEngine:
         return (seg["kind"] == SegmentKind.SPOT and seg["speaker"] == "station"
                 and self.store.segment_role(seg["id"]) != "newsroom")
 
-    def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
-        """Retire invalid work during playback and report whether anything playable remains."""
-        queued = self.store.queued_ownership(ch.id)
-        stale = [s["id"] for s in queued if not self._matches_programme(s, ch, key, now)]
-        if stale:
-            with self.store.transaction():
-                for segment_id in stale:
-                    self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
-        return len(queued) > len(stale)
-
     def _audio_ready(self, segment: dict) -> bool:
         if segment["kind"] not in (SegmentKind.VOICE, SegmentKind.SPOT):
             return True
@@ -1238,6 +1231,16 @@ class AirEngine:
             if len(batch) < 100:
                 return result
             cursor += len(batch)
+
+    def _reconcile_queue(self, ch: ChannelConfig, key: str | None, now: float) -> bool:
+        """Retire invalid work during playback and report whether anything playable remains."""
+        queued = self.store.queued_ownership(ch.id)
+        stale = [s["id"] for s in queued if not self._matches_programme(s, ch, key, now)]
+        if stale:
+            with self.store.transaction():
+                for segment_id in stale:
+                    self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
+        return len(queued) > len(stale)
 
     def _voice_ready(self, segment: dict) -> bool:
         return segment["kind"] == SegmentKind.VOICE and self._audio_ready(segment)
@@ -1816,6 +1819,15 @@ class AirEngine:
         if reel is None:
             return None
         left = slot_end - now if ch.shows else None
+        # A restart can pick up an introduction before its first note. Check
+        # the actual cut once, after playback, including pause and skip.
+        intro = self._station_intros.pop(ch.id, None)
+        if intro is not None:
+            try:
+                if self.store.interlude_cut_before_music(intro):
+                    reel.recent[ch.id, True] = self.store.recent_station_starts(ch.id, music=True)
+            except sqlite3.Error:
+                LOG.warning("Could not refresh interrupted rotation on %s", ch.id)
         if ch.id not in self._spot_streak:
             try:
                 self._spot_streak[ch.id] = int(self.store.follows_station_notice(ch.id, key))
@@ -1857,6 +1869,8 @@ class AirEngine:
                                            clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
+        if clip.music_after is not None:
+            self._station_intros[ch.id] = started["id"]
         reel.started(ch.id, clip)
         self._spot_streak[ch.id] = 1 if clip.music_after is None else 0
         return started

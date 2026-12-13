@@ -86,6 +86,7 @@ import {
   emptyBindForm,
   type BindForm,
 } from './connector-bindings'
+import { ROUTE } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -1554,6 +1555,26 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
 
       ${section === 'connectors' && canReadMember && html`
         <div style=${{ display: 'flex', flexDirection: 'column', gap: 'var(--sp-3)' }}>
+          <div
+            className="wka-card"
+            data-testid="tools-connectors-settings-banner"
+            style=${{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 'var(--sp-2)',
+              borderColor: 'var(--info-border)',
+              background: 'var(--info-soft)',
+            }}
+          >
+            <span style=${{ fontSize: 'var(--fs-12)', color: 'var(--fg-1)' }}>
+              메신저 커넥터 설정이 Settings → 메신저 커넥터로 옮겨졌습니다. Slack·Discord 연결과 응답 조건을 더 쉽게 설정할 수 있어요.
+            </span>
+            <a className="btn-ghost btn-sm" href=${`#${ROUTE.settingsConnectors}`}>
+              Settings → 메신저 커넥터 열기 →
+            </a>
+          </div>
           ${activeBind && html`
             <${ConnectorBindForm}
               form=${activeBind}

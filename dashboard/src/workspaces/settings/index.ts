@@ -37,6 +37,7 @@ import {
   apiGet,
   authSession,
   canAccessAdmin,
+  canAccessMemberWorkspace,
   currentSessionEpoch,
   isEpochCurrent,
   resourceCache,
@@ -44,7 +45,7 @@ import {
 } from '../../core'
 import { currentUiLang, tCommon } from '../../lib/copy'
 import { isUnmodifiedKeyDown } from '../../lib/keyboard'
-import { ROUTE, sharedStoragePath } from '../../routes/paths'
+import { ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { EmptyState, ErrorState, LoadingState } from '../../components/common/feedback-state'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -73,6 +74,7 @@ import {
 } from '../../api/config-schema'
 import type { WorkspaceViewProps } from '../types'
 import { AppearancePanel } from './appearance-panel'
+import { ConnectorsPanel } from './connectors-panel'
 import { HostProvidersPanel } from './host-providers-panel'
 import { SharedStoragePanel } from './shared-storage-panel'
 import { useConfigActionFocus } from './use-config-action-focus'
@@ -99,6 +101,7 @@ export type { ConfigSchemaData } from '../../api/config-schema'
 type FieldDraft = ConfigPatchChange | { readonly op: 'invalid_number'; readonly value: string }
 type SettingsViewMode = 'cards' | 'table'
 
+const connectorsTab = { id: 'connectors', label: '메신저 커넥터', href: `#${ROUTE.settingsConnectors}` } as const
 const storageTab = { id: 'storage', label: 'Storage · 공유 폴더', href: `#${sharedStoragePath()}` } as const
 
 interface ConfigPreview {
@@ -182,6 +185,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const schemaCacheKey = `settings:schema:${target}`
   const schemaObs = resourceCache.observe<ConfigSchemaData>(schemaCacheKey).value
   const routeQuery = currentRoute.value.query
+  const canInspectConnectors = canAccessMemberWorkspace(session) && target === 'runtime'
+  const connectorsSelected = canInspectConnectors
+    && (props.subroute === connectorsTab.id || routeQuery.section === connectorsTab.id)
   const canInspectStorage = !adminLocked && target === 'runtime'
   const storageSelected = canInspectStorage
     && (props.subroute === storageTab.id || routeQuery.section === storageTab.id)
@@ -192,17 +198,25 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   const [slashIndex, setSlashIndex] = useState<number>(0)
   const [slashDismissed, setSlashDismissed] = useState<boolean>(false)
   const slashMenuId = useId()
+  const connectorsHeading = useRef<HTMLHeadingElement>(null)
   const storageHeading = useRef<HTMLHeadingElement>(null)
   const fromCommand = useRef(false)
   useLayoutEffect(() => {
-    if (!storageSelected || !fromCommand.current) return
+    if ((!storageSelected && !connectorsSelected) || !fromCommand.current) return
     fromCommand.current = false
-    if (document.activeElement === document.body) storageHeading.current?.focus()
-  }, [storageSelected])
+    if (document.activeElement === document.body) {
+      if (connectorsSelected) connectorsHeading.current?.focus()
+      else storageHeading.current?.focus()
+    }
+  }, [connectorsSelected, storageSelected])
 
   const { onNavigate } = props
   const selectCategory = useCallback((id: string) => {
     setSearchQuery('')
+    if (id === connectorsTab.id) {
+      onNavigate(settingsConnectorsPath())
+      return
+    }
     if (id === storageTab.id) {
       onNavigate(sharedStoragePath())
       return
@@ -212,11 +226,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }, [onNavigate, target])
 
   useEffect(() => {
-    if (storageSelected) return
+    if (storageSelected || connectorsSelected) return
     const section = routeQuery.section ?? (props.subroute !== 'runtime' ? props.subroute : undefined)
     setSearchQuery(routeQuery.key ?? (section ? '' : resolveInitialSearchKey()))
     setActiveCategoryId(mapSectionToCategoryId(section) ?? resolveInitialCategoryId())
-  }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected])
+  }, [routeQuery.key, routeQuery.section, props.subroute, storageSelected, connectorsSelected])
 
   const [staged, setStaged] = useState<Readonly<Record<string, FieldDraft>>>({})
   const [preview, setPreview] = useState<ConfigPreview | null>(null)
@@ -256,8 +270,8 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
   }, [target, epoch, adminLocked])
 
   useEffect(() => {
-    if (!adminLocked && !storageSelected) void loadSchema('mount')
-  }, [target, epoch, adminLocked, storageSelected])
+    if (!adminLocked && !storageSelected && !connectorsSelected) void loadSchema('mount')
+  }, [target, epoch, adminLocked, storageSelected, connectorsSelected])
 
   const schemaData = schemaObs.kind === 'value' ? schemaObs.data : null
 
@@ -498,6 +512,17 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         selectCategory(storageTab.id)
       },
     })
+    if (canInspectConnectors) navItems.unshift({
+      id: 'cat:connectors',
+      label: '/connectors',
+      description: connectorsTab.label,
+      category: 'Categories',
+      keywords: ['connector', 'connectors', 'slack', 'discord', 'telegram', 'imessage', '메신저', '커넥터', '봇'],
+      onSelect: () => {
+        fromCommand.current = true
+        selectCategory(connectorsTab.id)
+      },
+    })
     const actionItems: SlashCommandItem[] = [
       {
         id: 'view:table',
@@ -550,7 +575,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
     }
     return [...navItems, ...actionItems]
   }, [categories, staged, stagedCount, hasInvalidNumber, busy, schemaData, canExportWorldConfig, uiLang,
-    canInspectStorage, selectCategory])
+    canInspectConnectors, canInspectStorage, selectCategory])
 
   const slashOpen = isSlashMode && !slashDismissed
   const slashMatches = useMemo(
@@ -560,6 +585,9 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
   const activeSlashIndex = Math.min(slashIndex, slashMatches.length - 1)
   const categoryChoices = useMemo<readonly CategoryChoice[]>(() => {
+    if (adminLocked) {
+      return canInspectConnectors ? [connectorsTab] : []
+    }
     const choices = categories.map((cat) => ({
       id: cat.id,
       title: cat.title,
@@ -567,8 +595,11 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       edited: cat.fields.filter((field) => field.full_key in staged).length,
       count: schemaData ? cat.field_count : undefined,
     }))
-    return canInspectStorage ? [storageTab, ...choices] : choices
-  }, [categories, schemaData, staged, uiLang, canInspectStorage])
+    const topTabs: CategoryChoice[] = []
+    if (canInspectConnectors) topTabs.push(connectorsTab)
+    if (canInspectStorage) topTabs.push(storageTab)
+    return [...topTabs, ...choices]
+  }, [adminLocked, categories, schemaData, staged, uiLang, canInspectConnectors, canInspectStorage])
 
   const fieldIdentity = (field: ConfigField) => {
     const id = fieldId(field.full_key)
@@ -865,7 +896,14 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
       data-resizable="true"
       style=${{ '--set-nav-w': `${navWidth}px` }}
     >
-      ${storageSelected ? html`
+      ${connectorsSelected ? html`
+        <header className="ov-head set-full">
+          <div>
+            <h1 ref=${connectorsHeading} tabIndex=${-1}>메신저 커넥터</h1>
+            <p className="ov-sub">Slack·Discord·Telegram·iMessage 채팅방에서 팀원이 Keeper를 불러 직접 대화할 수 있게 연결합니다.</p>
+          </div>
+        </header>
+      ` : storageSelected ? html`
         <header className="ov-head set-full">
           <div>
             <h1 ref=${storageHeading} tabIndex=${-1}>공유 폴더</h1>
@@ -1040,7 +1078,13 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
 
       <${SettingsCategoryNav}
         items=${categoryChoices}
-        current=${storageSelected ? storageTab.id : effectiveSearchQuery ? '' : activeCategory?.id ?? ''}
+        current=${connectorsSelected
+          ? connectorsTab.id
+          : storageSelected
+            ? storageTab.id
+            : effectiveSearchQuery
+              ? ''
+              : activeCategory?.id ?? ''}
         onSelect=${selectCategory}
         drafts=${drafts.length}
         applying=${busy === 'apply'}
@@ -1065,9 +1109,15 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         testId="settings-split-handle"
       />
 
-      ${storageSelected
-        ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
-        : html`
+      ${connectorsSelected
+        ? html`<${ConnectorsPanel}
+            connector=${routeQuery.connector}
+            keeper=${routeQuery.keeper}
+            onNavigate=${props.onNavigate}
+          />`
+        : storageSelected
+          ? html`<${SharedStoragePanel} keeper=${routeQuery.keeper} />`
+          : html`
       <section className="set-card-b set-inspector" aria-label="속성 인스펙터">
         <div className="wka-h set-inspector-head">
           <h2>
@@ -1099,7 +1149,7 @@ export function SettingsWorkspace(props: WorkspaceViewProps) {
         `}
         ${(target === 'runtime' && activeCategory?.id === 'voice' && !effectiveSearchQuery) && html`
           <nav className="flex flex-wrap gap-2" aria-label="연동 설정">
-            <a className="btn-ghost" href=${`#${ROUTE.runtimeTools}?section=connectors`}>커넥터 및 바인딩</a>
+            <a className="btn-ghost" href=${`#${ROUTE.settingsConnectors}`}>커넥터 및 바인딩</a>
             <a className="btn-ghost" href=${`#${ROUTE.runtimeConfig}?section=params`}>실시간 파라미터</a>
           </nav>
         `}

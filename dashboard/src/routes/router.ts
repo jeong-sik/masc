@@ -269,6 +269,7 @@ export const ROUTE_MANIFEST: readonly APlusRouteEntry[] = Object.freeze([
   { id: 'obs-repos', workspace: 'observability', subroute: 'repos', path: ROUTE.infraRepos, label: 'Repos', keywords: ['repo', 'git', 'diff', '저장소', 'repositories', '24h'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SNAPSHOT' },
   { id: 'obs-logs', workspace: 'observability', subroute: 'logs', path: ROUTE.infraLogs, label: 'Logs', keywords: ['log', 'logs', 'stream', '로그', 'live', 'sse'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'LIVE SSE' },
   { id: 'settings', workspace: 'settings', subroute: 'runtime', path: ROUTE.settings, label: '워크스페이스 설정', keywords: ['setting', 'config', 'toml', 'schema', '설정', 'diff', 'runtime.toml', 'patch'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
+  { id: 'settings-connectors', workspace: 'settings', subroute: 'connectors', path: ROUTE.settingsConnectors, label: '메신저 커넥터', keywords: ['connector', 'connectors', 'slack', 'discord', 'telegram', 'imessage', '메신저', '커넥터', '봇', '바인딩'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'shared-storage', workspace: 'settings', subroute: 'storage', path: ROUTE.sharedStorage, label: '공유 폴더', keywords: ['storage', 'shared folders', 'dropbox', 'google drive', 'icloud', '공유', '폴더', '드라이브', '저장소'], access: 'admin', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-profile', workspace: 'account', subroute: 'profile', path: ROUTE.accountProfile, label: '프로필 · 화면과 마이크', keywords: ['account', 'profile', 'login', 'logout', 'workspace', 'bearer', '계정', 'whoami', 'local-operator', '프로필', 'appearance', 'microphone', 'theme', 'font', 'density', '화면', '마이크', '설정', 'session', 'preferences'], access: 'public', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
   { id: 'account-pats', workspace: 'account', subroute: 'pats', path: ROUTE.accountPats, label: '개인 액세스 토큰', keywords: ['account', 'pat', 'token', 'mcp', '토큰', 'personal access token', 'pats'], access: 'member', supportsTimeWindow: false, defaultProvenance: 'SYNCED' },
@@ -306,7 +307,7 @@ const LEGACY_PATH_ALIASES: Readonly<Record<string, string>> = Object.freeze({
   '/infra/logs': ROUTE.infraLogs,
   '/monitoring': ROUTE.runtimeEfficiency,
   '/monitor': ROUTE.runtimeEfficiency,
-  '/connectors': ROUTE.runtimeTools,
+  '/connectors': ROUTE.settingsConnectors,
   '/tools': ROUTE.runtimeTools,
   '/approvals': ROUTE.workInbox,
   '/inbox': ROUTE.workInbox,
@@ -521,12 +522,17 @@ export function resolveRoute(rawInput: string): ResolvedRoute {
 
   if (head === 'settings') {
     const sub = segments[1]?.toLowerCase() || 'runtime'
+    const isConnectors = sub === 'connectors'
     return {
-      path: sub === 'runtime' ? ROUTE.settings : settingsSectionPath(sub),
+      path: sub === 'runtime'
+        ? ROUTE.settings
+        : isConnectors
+          ? ROUTE.settingsConnectors
+          : settingsSectionPath(sub),
       workspace: 'settings',
       subroute: sub,
       query,
-      access: 'admin',
+      access: isConnectors ? 'member' : 'admin',
       supportsTimeWindow: false,
       defaultProvenance: 'SYNCED',
     }

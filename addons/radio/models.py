@@ -94,6 +94,15 @@ class ReplyDecision(StrEnum):
     DECLINE = "decline"
 
 
+class ShiftStatus(StrEnum):
+    INVITED = "invited"
+    COMMITTED = "committed"
+    ON_AIR = "on_air"
+    COMPLETED = "completed"
+    DECLINED = "declined"
+    RELEASED = "released"
+
+
 class ReactionKind(StrEnum):
     ENJOY = "enjoy"
     MUSIC = "music"
@@ -102,6 +111,9 @@ class ReactionKind(StrEnum):
 
 class SignalKind(StrEnum):
     BREAK_DUE = "radio_break_due"
+    SHIFT_START = "radio_shift_start"
+    SHIFT_CLOSING = "radio_shift_closing"
+    SHIFT_INVITE = "radio_shift_invite"
     PANEL_ASK = "radio_panel_ask"
     PANEL_REPLY = "radio_panel_reply"
     LISTENER_REQUEST = "radio_listener_request"

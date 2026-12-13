@@ -2276,6 +2276,236 @@ const assert = require("assert");
             )
             self.assertIn("DIRECT_AUDIO_OK", proc_da.stdout)
 
+    async def test_two_hour_shift_commitments_handover_and_anti_abandonment(self):
+        shift_toml = """
+[station]
+name = "Shift FM"
+motto = "Committed 2h booths"
+timezone = "Asia/Seoul"
+language = "ko"
+country = "KR"
+
+[participants]
+hosts = ["host-a", "host-b"]
+panelists = ["guest-c"]
+
+[participants.credits]
+host-a = "DJ Alpha"
+host-b = "DJ Beta"
+guest-c = "Guest Charlie"
+
+[[channels]]
+id = "main"
+name = "Main"
+frequency = "FM 91.9"
+default_host = "host-a"
+
+  [[channels.shows]]
+  start_hour = 16
+  end_hour = 18
+  title = "Late Afternoon"
+  host = "host-a"
+
+  [[channels.shows]]
+  start_hour = 18
+  end_hour = 20
+  title = "Evening Drive"
+  host = "host-b"
+
+  [[channels.shows]]
+  start_hour = 20
+  end_hour = 22
+  title = "Night Glow"
+  host = "host-a"
+
+[[channels]]
+id = "cinema"
+name = "Cinema"
+frequency = "FM 98.5"
+
+  [[channels.shows]]
+  start_hour = 20
+  end_hour = 22
+  title = "Cinema Night"
+  host = "host-b"
+"""
+        tz = ZoneInfo("Asia/Seoul")
+        cfg_path = self.data_dir / "station.toml"
+        cfg_path.write_text(shift_toml, encoding="utf-8")
+        os.chmod(cfg_path, 0o600)
+        self.config.reload_strict()
+
+        # Seed a verified track for baton handover verification
+        self.store.upsert_track(
+            track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+            source=TrackSource.SPOTIFY,
+            artist="Sunset Band",
+            title="Golden Hour",
+            seconds=180,
+            added_by="host-a",
+        )
+
+        # 1. At 17:50 KST (inside 16:00-18:00 slot), tick materializes host-a's 2-hour ON_AIR shift
+        self.now = datetime(2026, 12, 13, 17, 50, tzinfo=tz).timestamp()
+        await self.air.tick(self.now)
+
+        listed = await self._keeper("host-a", "radio_shifts", {"action": "list", "channel": "main"})
+        self.assertFalse(listed.get("isError"))
+        shifts = listed["structuredContent"]["shifts"]
+        self.assertEqual(len(shifts), 3)
+        slot0 = shifts[0]
+        self.assertEqual(slot0["host"], "host-a")
+        self.assertEqual(slot0["scheduled_host"], "host-a")
+        self.assertEqual(slot0["status"], "on_air")
+        self.assertIsNotNone(slot0["shift_id"])
+        self.assertIsNotNone(listed["structuredContent"]["my_active_shift"])
+
+        # SHIFT_START signal emitted with duty="stay_at_booth_for_full_shift"
+        due = self.store.due_signals(self.now + 1)
+        start_sigs = [s for s in due if s["kind"] == SignalKind.SHIFT_START.value and s["binding"] == "mic-host-a"]
+        self.assertEqual(len(start_sigs), 1)
+        start_payload = json.loads(start_sigs[0]["payload_json"])
+        self.assertEqual(start_payload["duty"], "stay_at_booth_for_full_shift")
+        self.assertEqual(start_payload["duration_minutes"], 120)
+
+        # 2. Host speaks & queues track -> breaks_delivered increments, radio_status & radio_inbox expose active shift
+        sp = await self._keeper("host-a", "radio_speak", {
+            "channel": "main",
+            "text": "16시부터 18시까지 DJ Alpha가 끝까지 자리를 지킵니다. 다음 곡은 Golden Hour!",
+            "consent": True,
+            "track_id": "spotify:track:4cOdK2wGLETKBW3PvgPWqT",
+        })
+        self.assertFalse(sp.get("isError"), msg=sp)
+        await self.air.tick(self.now + 1)
+        self.now += 10.0  # advance past voice segment so track plays and voice finishes
+        await self.air.tick(self.now)
+
+        st_res = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertFalse(st_res.get("isError"))
+        st_body = st_res["structuredContent"]
+        self.assertEqual(st_body["my_active_shift"]["id"], slot0["shift_id"])
+        self.assertGreaterEqual(st_body["channel"]["active_shift"]["breaks_delivered"], 1)
+        self.assertIn("2-hour", st_body["channel"]["active_shift"]["duty_rule"])
+
+        inbox_res = await self._keeper("host-a", "radio_inbox", {})
+        self.assertFalse(inbox_res.get("isError"))
+        self.assertEqual(inbox_res["structuredContent"]["my_active_shift"]["id"], slot0["shift_id"])
+
+        # 3. Anti-abandonment & access guards (all proven_pre_effect!)
+        abandon = await self._keeper("host-a", "radio_shifts", {
+            "action": "release", "shift_id": slot0["shift_id"],
+        })
+        self.assertTrue(abandon.get("isError"))
+        self.assertEqual(abandon["structuredContent"]["code"], "commitment_active")
+        self.assertEqual(abandon["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        hijack = await self._keeper("host-b", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 0, "host": "host-b",
+        })
+        self.assertTrue(hijack.get("isError"))
+        self.assertEqual(hijack["structuredContent"]["code"], "shift_occupied")
+        self.assertEqual(hijack["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        panel_book = await self._keeper("guest-c", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 2, "host": "host-a",
+        })
+        self.assertTrue(panel_book.get("isError"))
+        self.assertEqual(panel_book["structuredContent"]["code"], "unauthorized_host")
+        self.assertEqual(panel_book["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        # 4. At 17:57 KST (final 4 minutes), tick emits SHIFT_CLOSING for handover wrap-up
+        self.now = datetime(2026, 12, 13, 17, 57, tzinfo=tz).timestamp()
+        await self.air.tick(self.now)
+        due_close = self.store.due_signals(self.now + 1)
+        close_sigs = [s for s in due_close if s["kind"] == SignalKind.SHIFT_CLOSING.value]
+        self.assertEqual(len(close_sigs), 1)
+        self.assertEqual(json.loads(close_sigs[0]["payload_json"])["duty"], "wrap_up_and_handover")
+
+        # 5. Cross-host invite -> accept -> cross-channel overlap refusal -> upcoming release -> decline
+        inv = await self._keeper("host-a", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 2, "host": "host-b",
+            "note": "Cover 20:00 Night Glow",
+        })
+        self.assertFalse(inv.get("isError"))
+        inv_shift = inv["structuredContent"]["shift"]
+        self.assertEqual(inv_shift["status"], "invited")
+        inv_sigs = [s for s in self.store.due_signals(self.now + 1) if s["kind"] == SignalKind.SHIFT_INVITE.value]
+        self.assertTrue(any(s["binding"] == "mic-host-b" for s in inv_sigs))
+
+        # Wrong host cannot accept
+        wrong_acc = await self._keeper("host-a", "radio_shifts", {
+            "action": "accept", "shift_id": inv_shift["id"],
+        })
+        self.assertTrue(wrong_acc.get("isError"))
+        self.assertEqual(wrong_acc["structuredContent"]["code"], "forbidden")
+        self.assertEqual(wrong_acc["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        acc = await self._keeper("host-b", "radio_shifts", {
+            "action": "accept", "shift_id": inv_shift["id"],
+        })
+        self.assertFalse(acc.get("isError"))
+        self.assertEqual(acc["structuredContent"]["shift"]["status"], "committed")
+
+        # Cross-channel overlapping booking for host-b on cinema 20:00-22:00 is blocked pre-effect!
+        overlap = await self._keeper("host-b", "radio_shifts", {
+            "action": "book", "channel": "cinema", "slot_index": 0, "host": "host-b",
+        })
+        self.assertTrue(overlap.get("isError"))
+        self.assertEqual(overlap["structuredContent"]["code"], "shift_conflict")
+        self.assertEqual(overlap["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        # Releasing an upcoming (not yet on-air) shift IS allowed
+        rel_up = await self._keeper("host-b", "radio_shifts", {
+            "action": "release", "shift_id": inv_shift["id"], "note": "Schedule change",
+        })
+        self.assertFalse(rel_up.get("isError"))
+        self.assertEqual(rel_up["structuredContent"]["shift"]["status"], "released")
+
+        # Re-invite and decline
+        inv2 = await self._keeper("host-a", "radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 2, "host": "host-b",
+        })
+        self.assertFalse(inv2.get("isError"))
+        dec = await self._keeper("host-b", "radio_shifts", {
+            "action": "decline", "shift_id": inv2["structuredContent"]["shift"]["id"],
+        })
+        self.assertFalse(dec.get("isError"))
+        self.assertEqual(dec["structuredContent"]["shift"]["status"], "declined")
+
+        # 6. Rollover at 18:01 KST: previous shift completes, host-b gets SHIFT_START with baton handover!
+        self.now = datetime(2026, 12, 13, 18, 1, tzinfo=tz).timestamp()
+        await self.air.tick(self.now)
+        prev_after = self.store.get_shift_by_id(slot0["shift_id"])
+        assert prev_after is not None
+        self.assertEqual(prev_after["status"], "completed")
+
+        due_18 = self.store.due_signals(self.now + 1)
+        b_starts = [s for s in due_18 if s["kind"] == SignalKind.SHIFT_START.value and s["binding"] == "mic-host-b"]
+        self.assertEqual(len(b_starts), 1)
+        handover = json.loads(b_starts[0]["payload_json"])["previous_show_handover"]
+        self.assertIsNotNone(handover)
+        self.assertEqual(handover["previous_host"], "host-a")
+        self.assertIn("DJ Alpha", handover["closing_words"])
+        self.assertEqual(handover["last_track"], "Sunset Band - Golden Hour")
+
+        # 7. Operator can override / release an active shift cleanly (effective_host becomes None instead of snapping back)
+        cur_18 = self.store.active_shift_for_host("host-b", self.now)
+        assert cur_18 is not None
+        op_rel = await self._operator("radio_shifts", {"action": "release", "shift_id": cur_18["id"]})
+        self.assertFalse(op_rel.get("isError"))
+        self.assertEqual(op_rel["structuredContent"]["result"]["shift"]["status"], "released")
+        eff_host, _, _, _ = self.air.effective_host(self.config.station.channel("main"), self.now, tz)
+        self.assertIsNone(eff_host)
+
+        # Operator books host-a as emergency substitute -> public_on_air reflects DJ Alpha credit!
+        op_sub = await self._operator("radio_shifts", {
+            "action": "book", "channel": "main", "slot_index": 1, "host": "host-a",
+        })
+        self.assertFalse(op_sub.get("isError"))
+        self.assertEqual(op_sub["structuredContent"]["result"]["shift"]["status"], "on_air")
+        pub = self.air.public_on_air("main", now=self.now)
+        self.assertEqual(pub["show"]["credit"], "DJ Alpha")
+
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
 class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):

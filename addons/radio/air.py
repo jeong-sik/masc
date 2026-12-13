@@ -28,6 +28,7 @@ from models import (
     RequestStatus,
     SegmentKind,
     SegmentStatus,
+    ShiftStatus,
     SignalKind,
     StationConfig,
     TrackSource,
@@ -243,6 +244,8 @@ class AirEngine:
         self._spot_backoff_until: dict[str, float] = {}
         self._last_break_key: dict[str, str] = {}
         self._last_idle_key: dict[str, str] = {}
+        self._last_shift_start_key: dict[str, str] = {}
+        self._last_shift_closing_key: dict[str, str] = {}
         self._last_retire: float = 0.0
 
     @property
@@ -307,6 +310,18 @@ class AirEngine:
             return st.channel(channel_id)
         return st.default_channel_for(actor, now)
 
+    def effective_host(self, ch: ChannelConfig, now: float, tz) -> tuple[str | None, dict | None, int, int]:
+        """Resolve the committed/on-air DJ for the current show slot, honoring booked 2-hour shifts."""
+        show, slot_start, slot_end = ch.current_show(now, tz)
+        shift = self.store.get_shift(ch.id, slot_start)
+        sched_host = ch.active_host(now, tz)
+        if shift is not None:
+            if shift["status"] in (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value):
+                return shift["host"], shift, slot_start, slot_end
+            if shift["status"] == ShiftStatus.RELEASED.value and shift["host"] == sched_host:
+                return None, shift, slot_start, slot_end
+        return sched_host, shift, slot_start, slot_end
+
     def _check_host_authority(self, st: StationConfig, ch: ChannelConfig, actor: str | None, now: float):
         if actor is None:
             return
@@ -314,7 +329,7 @@ class AirEngine:
             raise ValueError(f"'{actor}' is not configured as a broadcast host")
         if not ch.enabled:
             raise ValueError(f"Channel '{ch.id}' is currently disabled")
-        active_host = ch.active_host(now, st.tz())
+        active_host, _, _, _ = self.effective_host(ch, now, st.tz())
         if active_host is not None and active_host != actor and not st.allow_open_hosting:
             raise ValueError(
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
@@ -374,7 +389,79 @@ class AirEngine:
                     cur = started
 
         tz = st.tz()
-        active_host = ch.active_host(now, tz)
+        self.store.complete_expired_shifts(ch.id, now)
+        show, slot_start, slot_end = ch.current_show(now, tz)
+        active_host, shift_row, _, _ = self.effective_host(ch, now, tz)
+        shift_remaining_sec = max(0, int(slot_end - now))
+        shift_remaining_min = max(1, (shift_remaining_sec + 59) // 60) if shift_remaining_sec > 0 else 0
+
+        if active_host:
+            # Materialize or promote the 2-hour DJ shift commitment to ON_AIR
+            if shift_row is None or shift_row["status"] in (ShiftStatus.DECLINED.value, ShiftStatus.RELEASED.value):
+                try:
+                    shift_row = self.store.upsert_shift(
+                        channel=ch.id,
+                        slot_start=slot_start,
+                        slot_end=slot_end,
+                        show_title=show.title if show else ch.name,
+                        host=active_host,
+                        status=ShiftStatus.ON_AIR,
+                        note="scheduled",
+                        now=now,
+                    )
+                except ValueError as exc:
+                    LOG.warning("Could not materialize shift on %s for %s: %s", ch.id, active_host, exc)
+            elif shift_row["status"] == ShiftStatus.COMMITTED.value:
+                try:
+                    shift_row = self.store.transition_shift(shift_row["id"], ShiftStatus.ON_AIR, now=now)
+                except ValueError as exc:
+                    LOG.warning("Could not promote shift %s to on_air: %s", shift_row["id"], exc)
+
+            # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
+            skey = f"shift-start:{ch.id}:{slot_start}:{active_host}"
+            if self._last_shift_start_key.get(ch.id) != skey:
+                self._last_shift_start_key[ch.id] = skey
+                handover = self.store.previous_show_handover(ch.id, slot_start)
+                self.store.enqueue_signal(
+                    binding=self._host_binding(active_host),
+                    kind=SignalKind.SHIFT_START,
+                    payload={
+                        "channel": ch.id,
+                        "host": active_host,
+                        "show_title": show.title if show else ch.name,
+                        "slot_start": slot_start,
+                        "slot_end": slot_end,
+                        "duration_minutes": max(1, int((slot_end - slot_start) // 60)),
+                        "remaining_minutes": shift_remaining_min,
+                        "duty": "stay_at_booth_for_full_shift",
+                        "previous_show_handover": handover,
+                    },
+                    dedup_key=skey,
+                    coalesce_key=f"shift:{ch.id}:{active_host}",
+                    now=now,
+                )
+
+            # Wake the committed DJ during the final 4 minutes of their 2-hour shift for a clean handover
+            if 0 < shift_remaining_sec <= 240:
+                ckey = f"shift-close:{ch.id}:{slot_start}:{active_host}"
+                if self._last_shift_closing_key.get(ch.id) != ckey:
+                    self._last_shift_closing_key[ch.id] = ckey
+                    self.store.enqueue_signal(
+                        binding=self._host_binding(active_host),
+                        kind=SignalKind.SHIFT_CLOSING,
+                        payload={
+                            "channel": ch.id,
+                            "host": active_host,
+                            "show_title": show.title if show else ch.name,
+                            "slot_end": slot_end,
+                            "remaining_seconds": shift_remaining_sec,
+                            "duty": "wrap_up_and_handover",
+                        },
+                        dedup_key=ckey,
+                        coalesce_key=f"shift:{ch.id}:{active_host}",
+                        now=now,
+                    )
+
         has_queued = bool(self.store.queued_segments(ch.id, limit=1))
         has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
 
@@ -393,6 +480,8 @@ class AirEngine:
                             "host": active_host,
                             "reason": "pre_break",
                             "remaining_seconds": int(remaining),
+                            "shift_remaining_minutes": shift_remaining_min,
+                            "duty_mode": "committed_shift",
                         },
                         dedup_key=bkey,
                         coalesce_key=f"break:{ch.id}:{active_host}",
@@ -409,10 +498,18 @@ class AirEngine:
                 ikey = f"idle:{ch.id}:{active_host}:{bucket}"
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
+                    if now - idle_start >= st.idle_spot_delay_seconds:
+                        self.store.record_shift_miss(ch.id, slot_start, now)
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
-                        payload={"channel": ch.id, "host": active_host, "reason": "idle"},
+                        payload={
+                            "channel": ch.id,
+                            "host": active_host,
+                            "reason": "idle",
+                            "shift_remaining_minutes": shift_remaining_min,
+                            "duty_mode": "committed_shift",
+                        },
                         dedup_key=ikey,
                         coalesce_key=f"idle:{ch.id}:{active_host}",
                         now=now,
@@ -502,7 +599,8 @@ class AirEngine:
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
 
-        speaker = actor or ch.active_host(ts, st.tz()) or st.default_host or "station"
+        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        speaker = actor or eff_host or st.default_host or "station"
         speaker_name = st.participant_credit(speaker)
 
         track = None
@@ -650,6 +748,8 @@ class AirEngine:
                         reply_segment_id=voice_seg["id"],
                         now=post_ts,
                     )
+                _, slot_s, _ = ch_post.current_show(post_ts, st_post.tz())
+                self.store.record_shift_break(ch_post.id, slot_s, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -709,7 +809,8 @@ class AirEngine:
         if mode == PlaybackMode.REHEARSAL:
             return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
 
-        speaker = actor or ch.active_host(ts, st.tz()) or st.default_host or "station"
+        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        speaker = actor or eff_host or st.default_host or "station"
         if mark_effect is not None:
             mark_effect()
         with self.store.transaction():
@@ -723,6 +824,8 @@ class AirEngine:
                 track_id=track["id"],
                 now=ts,
             )
+            _, slot_s, _ = ch.current_show(ts, st.tz())
+            self.store.record_shift_break(ch.id, slot_s, ts)
             if req_row is not None:
                 self.store.update_listener_request(
                     req_row["id"],
@@ -966,7 +1069,7 @@ class AirEngine:
         ts = float(self.clock()) if now is None else now
         st = self.config.station
         ch = st.channel(channel_id)
-        host = ch.active_host(ts, st.tz())
+        host, _, _, _ = self.effective_host(ch, ts, st.tz())
         self.store.enqueue_signal(
             binding=self._requests_binding(host),
             kind=SignalKind.LISTENER_REQUEST,
@@ -982,6 +1085,7 @@ class AirEngine:
         ch = st.channel(channel_id)
         tz = st.tz()
         show, slot_start, slot_end = ch.current_show(ts, tz)
+        eff_host, _, _, _ = self.effective_host(ch, ts, tz)
         mode = self.store.mode()
         cur = self.store.current_segment(ch.id)
         queued = self.store.queued_segments(ch.id, limit=5)
@@ -1027,10 +1131,19 @@ class AirEngine:
             "state": state,
             "mode": mode.value,
             "now": ts,
-            "show": show.to_public(slot_start, slot_end, st.credits) if show else {
-                "start": slot_start, "end": slot_end, "title": ch.name,
-                "credit": st.participant_credit(ch.active_host(ts, tz)),
-            },
+            "show": (
+                {
+                    **show.to_public(slot_start, slot_end, st.credits),
+                    **(
+                        {"credit": st.participant_credit(eff_host)}
+                        if eff_host != show.host else {}
+                    ),
+                }
+                if show else {
+                    "start": slot_start, "end": slot_end, "title": ch.name,
+                    "credit": st.participant_credit(eff_host),
+                }
+            ),
             "playing": playing,
             "up_next": [
                 {

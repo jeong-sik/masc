@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+from datetime import datetime, timedelta
 import logging
 import math
 import os
@@ -39,6 +40,7 @@ from models import (
     ReplyDecision,
     RequestStatus,
     SegmentStatus,
+    ShiftStatus,
     SignalKind,
     TrackSource,
     apple_song_id,
@@ -301,6 +303,19 @@ TOOL_SPECS = {
             "request_id": {**STR, "maxLength": 120},
         }, ("agent_id", "kind", "title", "message")),
     ),
+    "radio_shifts": (
+        "Inspect, book, accept, decline, or release 2-hour DJ shift commitments. "
+        "Committed hosts stay anchored to their booth for the full 2-hour slot without double-booking across channels.",
+        closed({
+            "action": {"type": "string", "enum": ["list", "book", "accept", "decline", "release"]},
+            "channel": STR,
+            "host": STR,
+            "slot_index": {"type": "integer", "minimum": 0, "maximum": 99},
+            "date": {**STR, "maxLength": 16},
+            "shift_id": {**STR, "maxLength": 64},
+            "note": {**STR, "maxLength": 200},
+        }, ("action",)),
+    ),
     "radio_configure": (
         "Operator-only tool: inspect status, reload external station.toml/spots.json, or open/close pop-up channels.",
         closed({
@@ -532,15 +547,54 @@ class RadioWorker:
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else st.default_channel_for(actor, now)
         show, slot_start, slot_end = ch.current_show(now, tz)
-        active_host = ch.active_host(now, tz)
+        active_host, shift_row, _, _ = self.air.effective_host(ch, now, tz)
         cur = self.store.current_segment(ch.id)
         remaining_track = None
         if cur and cur["kind"] == "track" and cur.get("ends_at"):
             remaining_track = max(0, int(round(float(cur["ends_at"]) - now)))
 
+        shift_remaining_min = max(0, int((slot_end - now + 59) // 60)) if slot_end > now else 0
+        handover = self.store.previous_show_handover(ch.id, slot_start)
+        active_shift = {
+            "id": shift_row["id"] if shift_row else None,
+            "channel": ch.id,
+            "host": active_host,
+            "show_title": show.title if show else ch.name,
+            "status": shift_row["status"] if shift_row else ("on_air" if active_host else "unassigned"),
+            "slot_start": slot_start,
+            "slot_end": slot_end,
+            "remaining_minutes": shift_remaining_min,
+            "breaks_delivered": int(shift_row["breaks_delivered"]) if shift_row else 0,
+            "missed_breaks": int(shift_row["missed_breaks"]) if shift_row else 0,
+            "last_checkin_at": shift_row["last_checkin_at"] if shift_row else None,
+            "previous_show_handover": handover,
+            "duty_rule": (
+                "Stay anchored to this DJ booth for your full 2-hour commitment: respond promptly to "
+                "SHIFT_START, BREAK_DUE, SHIFT_CLOSING, listener requests, and panel replies; handle "
+                "other tasks only between queued songs while air stays live."
+            ) if active_host else None,
+        }
+        my_shift = self.store.active_shift_for_host(actor, now) if actor else None
+        my_active_shift = None
+        if my_shift is not None:
+            my_rem = max(0, int((my_shift["slot_end"] - now + 59) // 60))
+            my_active_shift = {
+                "id": my_shift["id"],
+                "channel": my_shift["channel"],
+                "show_title": my_shift["show_title"],
+                "status": my_shift["status"],
+                "slot_start": my_shift["slot_start"],
+                "slot_end": my_shift["slot_end"],
+                "remaining_minutes": my_rem,
+                "breaks_delivered": int(my_shift["breaks_delivered"]),
+                "duty_rule": "You are ON DUTY at this DJ booth until slot_end; keep air live while multitasking between tracks.",
+            }
+        upcoming_shifts = self.store.list_shifts(channel=ch.id, since=now, limit=8)
+
         channels_summary = []
         for c in st.channels:
             c_show, _, _ = c.current_show(now, tz)
+            c_host, _, _, _ = self.air.effective_host(c, now, tz)
             c_cur = self.store.current_segment(c.id)
             channels_summary.append({
                 "id": c.id,
@@ -548,7 +602,7 @@ class RadioWorker:
                 "frequency": c.frequency,
                 "enabled": c.enabled,
                 "dynamic": c.dynamic,
-                "active_host": c.active_host(now, tz),
+                "active_host": c_host,
                 "show_title": c_show.title if c_show else c.name,
                 "playing_kind": c_cur["kind"] if c_cur else "idle",
                 "queued_count": self.store.count_segments(SegmentStatus.QUEUED, c.id),
@@ -576,6 +630,7 @@ class RadioWorker:
                 },
             },
             "now": int(now),
+            "my_active_shift": my_active_shift,
             "channels": channels_summary,
             "channel": {
                 "id": ch.id,
@@ -585,10 +640,21 @@ class RadioWorker:
                 "enabled": ch.enabled,
                 "dynamic": ch.dynamic,
                 "active_host": active_host,
-                "show": show.to_keeper(slot_start, slot_end, st.credits) if show else {
-                    "start": slot_start, "end": slot_end, "title": ch.name,
-                    "host": active_host, "credit": st.participant_credit(active_host),
-                },
+                "active_shift": active_shift,
+                "upcoming_shifts": upcoming_shifts,
+                "show": (
+                    {
+                        **show.to_keeper(slot_start, slot_end, st.credits),
+                        **(
+                            {"host": active_host, "credit": st.participant_credit(active_host)}
+                            if active_host != show.host else {}
+                        ),
+                    }
+                    if show else {
+                        "start": slot_start, "end": slot_end, "title": ch.name,
+                        "host": active_host, "credit": st.participant_credit(active_host),
+                    }
+                ),
                 "available_panelists": st.active_panelists(ch.id, now, exclude=actor),
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
@@ -649,15 +715,222 @@ class RadioWorker:
                     keeper_segment(s) for s in self.store.thread_history(ask["thread_id"], limit=10)
                 ]
             items.append(entry)
+        my_shift = self.store.active_shift_for_host(actor, now) if actor else None
         return {
             "guest": actor,
             "outlet": st.outlet or st.name,
+            "my_active_shift": my_shift,
             "disclosure": (
                 "Accepted panel replies are spoken live on air in your configured voice and retained in "
                 "transcript history. You may accept, decline, or withdraw."
             ),
             "questions": items,
         }
+
+    def _handle_shifts(self, actor: str | None, args: dict, mark_effect) -> dict:
+        action = require_enum(args["action"], "action", {"list", "book", "accept", "decline", "release"})
+        now = float(self.air.clock())
+        st = self.config.station
+        tz = st.tz()
+
+        def _parse_day(raw_date: str | None) -> datetime:
+            base = datetime.fromtimestamp(now, tz=tz).replace(hour=0, minute=0, second=0, microsecond=0)
+            if not raw_date:
+                return base
+            try:
+                y, m, d = (int(p) for p in raw_date.strip().split("-"))
+                return datetime(y, m, d, tzinfo=tz)
+            except (TypeError, ValueError) as exc:
+                raise Refusal("invalid_input", "date must be YYYY-MM-DD") from exc
+
+        if action == "list":
+            ch_id = slug(require_str(args["channel"], "channel", max_len=64), "channel") if "channel" in args else None
+            host_filter = handle(require_str(args["host"], "host", max_len=63)) if "host" in args else None
+            day = _parse_day(require_str(args["date"], "date", max_len=16) if "date" in args else None)
+            day_start = int(day.timestamp())
+            day_end = int((day + timedelta(days=1)).timestamp())
+            channels = [st.channel(ch_id)] if ch_id else [c for c in st.channels if c.enabled]
+            grid = []
+            for c in channels:
+                existing = {
+                    int(s["slot_start"]): s
+                    for s in self.store.list_shifts(channel=c.id, since=day_start, until=day_end, limit=48)
+                }
+                for show in c.shows:
+                    s_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
+                    e_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
+                    row = existing.get(s_ts)
+                    eff_host = row["host"] if row else show.host
+                    if host_filter and eff_host != host_filter:
+                        continue
+                    grid.append({
+                        "shift_id": row["id"] if row else None,
+                        "channel": c.id,
+                        "slot_index": show.index,
+                        "start_hour": show.start_hour,
+                        "end_hour": show.end_hour,
+                        "slot_start": s_ts,
+                        "slot_end": e_ts,
+                        "show_title": show.title,
+                        "host": eff_host,
+                        "scheduled_host": show.host,
+                        "status": row["status"] if row else ("scheduled" if eff_host else "open"),
+                        "breaks_delivered": int(row["breaks_delivered"]) if row else 0,
+                        "missed_breaks": int(row["missed_breaks"]) if row else 0,
+                    })
+            return {
+                "date": day.strftime("%Y-%m-%d"),
+                "timezone": st.timezone,
+                "my_active_shift": self.store.active_shift_for_host(actor, now) if actor else None,
+                "shifts": grid,
+            }
+
+        if action == "book":
+            if actor is not None and not st.is_host(actor):
+                raise Refusal("unauthorized_host", f"'{actor}' is not configured as a broadcast host")
+            ch_id = (
+                slug(require_str(args["channel"], "channel", max_len=64), "channel")
+                if "channel" in args else st.default_channel_for(actor, now).id
+            )
+            ch = st.channel(ch_id)
+            target_host = handle(require_str(args["host"], "host", max_len=63)) if "host" in args else actor
+            if not target_host:
+                raise Refusal("invalid_input", "book requires host")
+            if not st.is_host(target_host):
+                raise Refusal("invalid_host", f"'{target_host}' is not configured as a broadcast host")
+            slot_index = require_int(args["slot_index"], "slot_index", minimum=0, maximum=99) if "slot_index" in args else None
+            if slot_index is None:
+                raise Refusal("invalid_input", "book requires slot_index")
+            show = next((s for s in ch.shows if s.index == slot_index), None)
+            if show is None:
+                raise Refusal("invalid_slot", f"No show with slot_index={slot_index} on channel '{ch.id}'")
+            day = _parse_day(require_str(args["date"], "date", max_len=16) if "date" in args else None)
+            s_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
+            e_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
+            if e_ts <= now:
+                raise Refusal("past_slot", "Cannot book a shift that has already ended")
+            note = require_str(args["note"], "note", max_len=200) if "note" in args else ""
+            # Guard against hijacking another host's already-committed/on-air 2-hour shift on this channel
+            existing_slot = self.store.get_shift(ch.id, s_ts)
+            if (
+                actor is not None
+                and existing_slot is not None
+                and existing_slot["status"] in (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value)
+                and existing_slot["host"] != target_host
+            ):
+                raise Refusal(
+                    "shift_occupied",
+                    f"Slot is already committed to '{existing_slot['host']}' on channel '{ch.id}'",
+                )
+            # Self-booking or operator booking commits immediately; booking another host sends an invitation
+            initial_status = (
+                ShiftStatus.COMMITTED
+                if (actor is None or actor == target_host)
+                else ShiftStatus.INVITED
+            )
+            if s_ts <= now < e_ts and initial_status == ShiftStatus.COMMITTED:
+                initial_status = ShiftStatus.ON_AIR
+            if initial_status in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
+                conflict = self.store.find_shift_conflict(target_host, ch.id, s_ts, e_ts)
+                if conflict is not None:
+                    raise Refusal(
+                        "shift_conflict",
+                        f"Host '{target_host}' already has an overlapping shift commitment on channel '{conflict['channel']}'",
+                    )
+            mark_effect()
+            saved = self.store.upsert_shift(
+                channel=ch.id,
+                slot_start=s_ts,
+                slot_end=e_ts,
+                show_title=show.title,
+                host=target_host,
+                status=initial_status,
+                note=note,
+                now=now,
+            )
+            if initial_status == ShiftStatus.INVITED:
+                self.store.enqueue_signal(
+                    binding=self.air._host_binding(target_host),
+                    kind=SignalKind.SHIFT_INVITE,
+                    payload={
+                        "shift_id": saved["id"],
+                        "channel": ch.id,
+                        "host": target_host,
+                        "show_title": show.title,
+                        "slot_start": s_ts,
+                        "slot_end": e_ts,
+                        "invited_by": actor or "operator",
+                    },
+                    dedup_key=f"shift-inv:{saved['id']}:{target_host}",
+                    now=now,
+                )
+            return {"shift": saved}
+
+        shift_id = token(require_str(args["shift_id"], "shift_id", max_len=64)) if "shift_id" in args else None
+        if not shift_id:
+            raise Refusal("invalid_input", f"{action} requires shift_id")
+        existing_shift = self.store.get_shift_by_id(shift_id)
+        if existing_shift is None:
+            raise Refusal("not_found", "Shift not found")
+        if actor is not None and existing_shift["host"] != actor:
+            raise Refusal("forbidden", f"Shift is assigned to '{existing_shift['host']}', not '{actor}'")
+        note = require_str(args["note"], "note", max_len=200) if "note" in args else None
+
+        if action == "accept":
+            if existing_shift["slot_end"] <= now:
+                raise Refusal("past_slot", "Cannot accept a shift that has already ended")
+            if actor is not None and existing_shift["status"] not in (ShiftStatus.INVITED.value, ShiftStatus.COMMITTED.value):
+                raise Refusal("invalid_state", f"Cannot accept a shift in '{existing_shift['status']}' state")
+            conflict = self.store.find_shift_conflict(
+                existing_shift["host"], existing_shift["channel"],
+                int(existing_shift["slot_start"]), int(existing_shift["slot_end"]),
+                exclude_id=shift_id,
+            )
+            if conflict is not None:
+                raise Refusal(
+                    "shift_conflict",
+                    f"Host '{existing_shift['host']}' already has an overlapping shift commitment on channel '{conflict['channel']}'",
+                )
+            target_status = (
+                ShiftStatus.ON_AIR
+                if existing_shift["slot_start"] <= now < existing_shift["slot_end"]
+                else ShiftStatus.COMMITTED
+            )
+            mark_effect()
+            saved = self.store.transition_shift(
+                shift_id, target_status, expected_host=actor, note=note, now=now,
+            )
+            return {"shift": saved}
+
+        if action == "decline":
+            if existing_shift["status"] != ShiftStatus.INVITED.value and actor is not None:
+                raise Refusal("invalid_state", "Only pending invitations may be declined; use release for upcoming shifts")
+            mark_effect()
+            saved = self.store.transition_shift(
+                shift_id, ShiftStatus.DECLINED, expected_host=actor, note=note, now=now,
+            )
+            return {"shift": saved}
+
+        if action == "release":
+            if existing_shift["status"] in (
+                ShiftStatus.COMPLETED.value, ShiftStatus.DECLINED.value, ShiftStatus.RELEASED.value,
+            ):
+                raise Refusal("invalid_state", f"Shift is already '{existing_shift['status']}'")
+            if actor is not None and (
+                existing_shift["status"] == ShiftStatus.ON_AIR.value
+                or existing_shift["slot_start"] <= now < existing_shift["slot_end"]
+            ):
+                raise Refusal(
+                    "commitment_active",
+                    "Cannot abandon an active on-air 2-hour shift commitment; stay at the booth until slot_end or ask the operator",
+                )
+            mark_effect()
+            saved = self.store.transition_shift(
+                shift_id, ShiftStatus.RELEASED, expected_host=actor, note=note, now=now,
+            )
+            return {"shift": saved}
+
+        raise Refusal("invalid_input", f"Unsupported shifts action: {action}")
 
     async def _handle_configure(self, args: dict, mark_effect) -> dict:
         action = require_enum(args["action"], "action", {"status", "reload", "open_channel", "close_channel"})
@@ -674,7 +947,7 @@ class RadioWorker:
                     {
                         "id": ch.id, "name": ch.name, "frequency": ch.frequency,
                         "enabled": ch.enabled, "dynamic": ch.dynamic,
-                        "active_host": ch.active_host(now, tz),
+                        "active_host": self.air.effective_host(ch, now, tz)[0],
                         "shows": len(ch.shows),
                     }
                     for ch in st.channels
@@ -1058,6 +1331,9 @@ class RadioWorker:
                         now=float(self.air.clock()),
                     )
                 return submitted
+
+            case "radio_shifts":
+                return self._handle_shifts(actor, args, mark_effect)
 
             case "radio_configure":
                 return await self._handle_configure(args, mark_effect)

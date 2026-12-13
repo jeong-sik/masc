@@ -29,6 +29,7 @@ export = [
   "radio_human_requests",
   "radio_agent_requests",
   "radio_agent_resolve",
+  "radio_shifts",
 ]
 
 [world.skills]

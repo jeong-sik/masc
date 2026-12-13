@@ -518,6 +518,7 @@ def build_app(
             if not ch.enabled:
                 continue
             show, s_ts, e_ts = ch.current_show(now, tz)
+            eff_host, _, _, _ = air.effective_host(ch, now, tz)
             cur = store.current_segment(ch.id) if is_live else None
             stage = hub.stage.active_cue(ch.id, now=now) if (is_live and cur is None and hub is not None) else None
             channels_out.append({
@@ -528,8 +529,9 @@ def build_app(
                 "dynamic": ch.dynamic,
                 "show_title": show.title if show else ch.name,
                 "credit": (
-                    (show.credit or st.participant_credit(show.host))
-                    if show else st.participant_credit(ch.active_host(now, tz))
+                    (show.credit or st.participant_credit(eff_host))
+                    if (show and eff_host == show.host)
+                    else st.participant_credit(eff_host)
                 ),
                 "state": "live" if (is_live and (cur is not None or stage is not None)) else (
                     "waiting" if is_live else "off"

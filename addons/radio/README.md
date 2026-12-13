@@ -48,10 +48,31 @@ participating Keepers through Patchbay cables.
   When a matching video is available, it can play while the receiver checks for
   that grant. If MusicKit cannot start this recording, the receiver returns to
   the video for this segment. Only **Connect Apple Music** asks for authorization.
-  An embed can still require a click or a subscription. If the provider SDK is unavailable, the receiver
-  leaves the official controls for that recording available. A loaded iframe
+  An embed can still require a click or a subscription. If a provider SDK
+  is unavailable, the official controls stay available. A loaded iframe
   alone does not light the playback signal. On the host, the Spotify indicator
   reports Soloist sync for the selected URI.
+
+  To check continuous playback, use the receiver's configured origin. For a
+  standalone local test this can be `http://localhost:<port>`. Select **Tune In**
+  once and let the station change sources. Check that playback time advances
+  with sound enabled. A video rejected by the provider can leave the original
+  recording's manual controls visible. Test the public origin separately.
+
+  For a transition such as `You just heard {previous_song}. Here is {song}.`,
+  submit the line while the preceding track is still playing with an empty
+  channel queue, and supply the next recording's `track_id`. The host and
+  standby tools check the selection again after speech synthesis. If the
+  preceding track or queue has changed, refresh the channel before rewriting.
+  Catalog refreshes keep the existing entry while it is queued or playing on
+  any channel. Queue pages and playout use insertion order so a second
+  selection cannot split an introduction from its recording. Use the opaque
+  queue revision only to detect changes between reads. When the
+  artist, title, or duration changes, the station drops the previous fallback
+  video and ignores late lookups for that earlier version.
+  Track IDs and file paths do not verify the contents of a file
+  replaced in place. Literal artist and song names in free text remain the
+  presenter's responsibility.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
   before deciding when to play music or video. Prepare the question during

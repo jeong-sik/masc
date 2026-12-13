@@ -37,7 +37,9 @@ Use the `radio_*` tools exported by the installed `radio` Lane Add-on. Station c
    - Do NOT rely exclusively on YouTube—actively mix **Spotify**, **Apple Music**, **YouTube**, **SoundCloud**, **local audio files** (`--music-dir`), and **station-generated vault music** (`vault:<asset_id>` from `radio_generate(kind="audio")`).
    - Do not repeat tracks marked `recently_played: true` on your channel.
    - Call `radio_search(query=..., source="all", channel=...)` to get an interleaved mix across Spotify, Apple Music, YouTube, local, and vault tracks, or target a specific source (`source="spotify"`, `"apple_music"`, `"youtube"`, `"soundcloud"`, `"local"`, `"vault"`), or pass any direct Spotify / Apple Music / SoundCloud / YouTube URL for live verification.
-   - Call `radio_speak(channel=..., text=..., consent=true, track_id=<verified_id>, listen_for=...)` to introduce and queue the track atomically (place `{song}` once in `text` to insert artist and title).
+   - Check the performer and recording version. A video uploader may be a label. Distinguish covers, karaoke, concert recordings and studio releases. Prefer an official source listeners on this outlet can play continuously.
+   - Call `radio_speak(channel=..., text=..., consent=true, track_id=<verified_id>, listen_for=...)` to introduce and queue the track atomically. Use `{song}` once for the final artist and title. Revise your listening tip if the recording changes.
+   - A station selection may have followed your last pick. To name the track immediately before your voice, write `{previous_song}` while that track is playing and the queue is empty. If the order changes, read the channel again and revise or omit the back announcement. The same placeholders work in standby speech and `radio_play` introductions.
    - Keep spoken text natural and clean—no URLs, file paths, markdown, or private/system details.
 7. **Ask the human operator when editorial/rights/asset decisions require a person (`radio_ask_human`)**:
    - Call `radio_ask_human(kind=..., title=..., prompt=..., options=[...], blocking=...)` and inspect answers via `radio_human_requests(...)`.

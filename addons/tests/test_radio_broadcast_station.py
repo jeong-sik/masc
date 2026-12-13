@@ -3342,6 +3342,43 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             candidates, original["artist"], original["title"], original["seconds"],
         ), "66666666666")
 
+    async def test_revised_recording_does_not_reuse_a_previous_video_or_in_flight_lookup(self):
+        search = TrackSearcher(self.store, yt_dlp="unused", allow_live_network=True)
+
+        def select(title, *, video=None):
+            return self.store.upsert_track(
+                track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
+                artist="Daylight", title=title, seconds=203, fallback_video=video,
+            )
+
+        studio = select("Lights")
+        with patch.object(search, "_find_fallback_video", return_value="11111111111"):
+            self.assertEqual(await search.resolve_fallback_video(studio), "11111111111")
+        self.assertEqual(select("Lights")["fallback_video"], "11111111111")
+        live = select("Lights (Live)")
+        self.assertIsNone(live["fallback_video"])
+        self.assertIsNone(await search.resolve_fallback_video(studio))
+
+        async def slow_live(*_):
+            select("Lights (Acoustic)")
+            return "22222222222"
+
+        with patch.object(search, "_find_fallback_video", side_effect=slow_live) as lookup:
+            self.assertIsNone(await search.resolve_fallback_video(live))
+            lookup.assert_awaited_once()
+        acoustic = self.store.get_track(live["id"])
+        self.assertIsNone(acoustic["fallback_video"])
+        self.assertIsNone(live["fallback_video"])
+
+        async def publish_during_lookup(*_):
+            select("Lights (Acoustic)", video="33333333333")
+            return "44444444444"
+
+        with patch.object(search, "_find_fallback_video", side_effect=publish_during_lookup):
+            self.assertEqual(await search.resolve_fallback_video(acoustic), "33333333333")
+        self.assertEqual(acoustic["fallback_video"], "33333333333")
+        self.assertEqual(self.store.get_track(live["id"])["fallback_video"], "33333333333")
+
     async def test_fallback_video_migration_resolution_and_air_integration(self):
         import sqlite3
         from models import public_track

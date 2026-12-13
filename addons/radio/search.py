@@ -21,6 +21,7 @@ import stat
 import subprocess
 import threading
 import time
+from typing import TypeVar
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -44,6 +45,7 @@ from models import (
 from store import RadioStore
 
 LOG = logging.getLogger("radio.search")
+_Cached = TypeVar("_Cached")
 
 MIN_TRACK_SECONDS = 45
 MAX_TRACK_SECONDS = 900
@@ -217,7 +219,7 @@ class TrackSearcher:
         self._spotify_gen: int = 0
         self._spotify_lock = threading.Lock()
 
-    def _prune_cache(self, cache: dict[str, tuple[float, list[dict]]], ttl: float, now: float):
+    def _prune_cache(self, cache: dict[str, tuple[float, _Cached]], ttl: float, now: float):
         expired = [k for k, (ts, _) in cache.items() if now - ts > ttl]
         for k in expired:
             cache.pop(k, None)
@@ -1051,55 +1053,52 @@ class TrackSearcher:
             return None
         if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
             return None
-        existing_fv = video_id(track.get("fallback_video") or "")
-        if existing_fv:
-            return existing_fv
         tid = track.get("id")
         artist = str(track.get("artist") or "").strip()
         title = str(track.get("title") or "").strip()
         if not (isinstance(tid, str) and tid and artist and title):
             return None
-        # SQLite `tracks.fallback_video` is the canonical SSOT even if caller passed a stale dict
-        stored = self.store.get_track(tid)
-        if stored is not None:
-            stored_fv = video_id(stored.get("fallback_video") or "")
-            if stored_fv:
-                track["fallback_video"] = stored_fv
-                return stored_fv
         target_sec = int(track.get("seconds") or 0)
+        recording = (track["source"], artist, title, target_sec)
 
-        local_yt = self.store.list_tracks(query=f"{artist} {title}", source=TrackSource.YOUTUBE.value, limit=6)
-        local_match = self._pick_fallback_candidate(local_yt, artist, title, target_sec)
-        if local_match:
-            self.store.set_track_fallback_video(tid, local_match)
-            track["fallback_video"] = local_match
-            return local_match
-
-        if not (self.allow_youtube and self.allow_live_network and self.yt_dlp):
+        def current_recording():
+            row = self.store.get_track(tid)
+            if row and (row["source"], row["artist"], row["title"], row["seconds"]) == recording:
+                return row
             return None
 
-        now = time.time()
-        expired = [k for k, (ts, _) in self._fallback_cache.items() if now - ts > YOUTUBE_CACHE_TTL]
-        for k in expired:
-            self._fallback_cache.pop(k, None)
-        while len(self._fallback_cache) > MAX_CACHE_ENTRIES:
-            oldest = min(self._fallback_cache.items(), key=lambda kv: kv[1][0])[0]
-            self._fallback_cache.pop(oldest, None)
+        stored = current_recording()
+        if not stored:
+            return None
+        if existing := video_id(stored.get("fallback_video") or ""):
+            track["fallback_video"] = existing
+            return existing
 
-        cached = self._fallback_cache.get(tid)
-        if cached is not None and now - cached[0] <= YOUTUBE_CACHE_TTL:
-            vid = cached[1]
-            if vid:
-                self.store.set_track_fallback_video(tid, vid)
-                track["fallback_video"] = vid
-            return vid
+        local_yt = self.store.list_tracks(query=f"{artist} {title}", source=TrackSource.YOUTUBE.value, limit=6)
+        vid = self._pick_fallback_candidate(local_yt, artist, title, target_sec)
+        if not vid and self.allow_youtube and self.allow_live_network and self.yt_dlp:
+            key = identity("radio-fallback-video", tid, *recording)
+            now = time.time()
+            self._prune_cache(self._fallback_cache, YOUTUBE_CACHE_TTL, now)
+            cached = self._fallback_cache.get(key)
+            if cached is None:
+                vid = await self._find_fallback_video(artist, title, target_sec)
+                self._fallback_cache[key] = (now, vid)
+            else:
+                vid = cached[1]
 
-        vid = await self._find_fallback_video(artist, title, target_sec)
-        self._fallback_cache[tid] = (now, vid)
-        if vid:
-            self.store.set_track_fallback_video(tid, vid)
-            track["fallback_video"] = vid
-        return vid
+        # A search can finish after a catalog refresh or an explicit selection.
+        # Only fill the original recording, and never overwrite the newer choice.
+        with self.store.transaction():
+            latest = current_recording()
+            if not latest:
+                return None
+            selected = video_id(latest.get("fallback_video") or "")
+            if not selected and vid and self.store.set_track_fallback_video(tid, vid):
+                selected = vid
+        if selected:
+            track["fallback_video"] = selected
+        return selected
 
     def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
         for cc in _itunes_storefronts(country):

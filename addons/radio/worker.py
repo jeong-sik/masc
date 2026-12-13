@@ -1776,7 +1776,7 @@ async def air_loop(air: AirEngine):
             raise
         except Exception as exc:
             LOG.warning("Air tick error (%s): %s", type(exc).__name__, exc)
-        await asyncio.sleep(0.2)
+        await asyncio.sleep(air.next_tick_delay(0.2))
 
 
 SIGNAL_BATCH_CONCURRENCY = 8
@@ -1952,6 +1952,7 @@ async def serve(args):
             config,
             voice,
             local_playback=local,
+            vault=hub.vault,
             local_channel=args.local_channel,
             wired_outputs=wired_outputs,
             stage_active_fn=lambda cid, now: hub.stage.active_cue(cid, now=now) is not None,

@@ -86,8 +86,14 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   `[[channels]]` schedules (hot-reloaded fail-closed on edit).
 - `voices.json` (`chmod 600`, optional): Mapping of Keeper handles / `"station"`
   to ElevenLabs voice IDs.
-- `spots.json` (`chmod 600`, optional): Short station bumpers / fictional spots
-  for idle-air fallback.
+- `spots.json` (`chmod 600`, optional) supplies station bumpers and fictional spots.
+  Each scheduled channel prepares a spot and an eligible Auto-DJ track while the
+  current segment plays. A late DJ queue entry, an open panel or a stage cue takes
+  precedence. A natural ending can hand off in the same clock tick. A slow voice
+  renderer leaves the track available. The station never cuts a spot to fit a show
+  boundary. Tracks can end at that boundary. `idle_spot_delay_seconds` still
+  applies on a fresh channel or after STOP. With no eligible audio, the channel
+  stays idle and continues to signal the host.
 - `library.json` (`chmod 600`, optional): Initial seed tracks across YouTube,
   Spotify, Apple Music, and SoundCloud imported into the shared catalog.
 - `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for

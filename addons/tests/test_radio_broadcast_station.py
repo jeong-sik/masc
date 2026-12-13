@@ -1826,7 +1826,7 @@ vm.runInNewContext(APP_JS, sandbox);
         self.assertNotIn(assets[0]["asset_id"], active_ids)
         self.assertNotEqual(c_first["id"], c_second["id"])
 
-        # 4. AirEngine._enqueue_spot aborts if stage cue becomes active during async TTS synthesis
+        # 4. The clock declines prepared audio when a live stage cue takes over during synthesis.
         stage_live = False
 
         class SlowSpotVoice(FakeVoice):
@@ -1843,8 +1843,13 @@ vm.runInNewContext(APP_JS, sandbox);
             clock=lambda: self.now,
         )
         self.config._spots = (Spot(id="s1", title="Station ID", words="Welcome to FM"),)
-        await air_spot._enqueue_spot("main")
+        await air_spot.tick(self.now)
+        await asyncio.gather(*(b.pending for b in air_spot._standby.values() if b.pending))
+        await air_spot.tick(self.now + 15)
+        self.assertTrue(stage_live)
+        self.assertIsNone(self.store.current_segment("main"))
         self.assertEqual(self.store.queued_segments("main"), [])
+        await air_spot.shutdown()
 
         # 5. HumanBridge MAX_PENDING_HUMAN cap refuses new tickets pre-effect while duplicates still succeed
         with patch.object(human_bridge, "MAX_PENDING_HUMAN", 2):
@@ -2915,9 +2920,12 @@ frequency = "FM 98.5"
             track_id="dQw4w9WgXcQ", source=TrackSource.YOUTUBE,
             artist="YT Artist", title="YT Song", seconds=180, added_by="seed",
         )
+        local_song = self.media_dir / "demo.wav"
+        local_song.write_bytes(b"RIFFsample")
+        self.air.local.music_dir = self.media_dir
         self.store.upsert_track(
             track_id=f"local:{'a' * 64}", source=TrackSource.LOCAL,
-            artist="Local Artist", title="Local Song", seconds=180, local_path="demo.wav", added_by="seed",
+            artist="Local Artist", title="Local Song", seconds=180, local_path=str(local_song), added_by="seed",
         )
         self.store.upsert_track(
             track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT", source=TrackSource.SPOTIFY,
@@ -2942,6 +2950,9 @@ frequency = "FM 98.5"
             self.assertIn("Auto-DJ", cur["speaker_name"])
             seen_sources.append(cur["track"]["source"])
             # Advance past track end to verify next source rotation
+            pending = self.air._standby["main"].track_task
+            if pending:
+                await pending
             self.now += 185.0
             await self.air.tick(self.now)
         self.assertEqual(
@@ -3290,7 +3301,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
         cur2 = self.store.current_segment("main")
         if cur2 is not None:
             self.store.finish_segment(cur2["id"], SegmentStatus.FINISHED, self.now + 500)
-        air_with_search._spot_streak["main"] = 1
+        air_with_search._buffer("main").spot_streak = 1
         air_with_search._idle_since["main"] = self.now + 500 - 120
         action = await air_with_search._tick_channel(self.config.station.channel("main"), self.config.station, self.now + 500)
         self.assertIsNotNone(action)

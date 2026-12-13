@@ -222,6 +222,18 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         self.assertTrue(self.store.open_standby_offers(channel="main"))
 
+    async def test_previous_stop_is_not_silence_attributed_to_the_new_presenter(self):
+        self.clock.now = datetime(2026, 12, 13, 17, 57, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        response = await self._operator("radio_control", {"channel": "main", "command": "stop"})
+        self.assertFalse(response.get("isError"))
+        # No clock tick between the operator stop and the next presenter's shift.
+        self.clock.advance(180)
+        await self.air.tick()
+        shift = self.store.get_shift("main", int(self.clock()))
+        self.assertEqual(shift["missed_breaks"], 0)
+        self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+
     async def test_panel_timeout_gives_the_presenter_the_full_relief_window(self):
         asked = await self._keeper("host-a", "radio_speak", {
             "channel": "main", "text": "Your thoughts?", "consent": True,

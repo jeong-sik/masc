@@ -402,6 +402,10 @@ class RadioStore:
                 (key, value),
             )
 
+    def stopped_at(self, channel: str) -> float | None:
+        value = self.get_meta(f"stopped_at:{channel}")
+        return None if value is None else float(value)
+
     def mode(self) -> PlaybackMode:
         raw = self.get_meta("mode", PlaybackMode.LIVE.value)
         try:
@@ -936,7 +940,7 @@ class RadioStore:
     def start_segment(self, seg_id: str, now: float) -> dict | None:
         with self.transaction():
             row = self.db.execute(
-                "SELECT duration, status FROM segments WHERE id = ?", (seg_id,)
+                "SELECT channel, duration, status FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
@@ -951,6 +955,7 @@ class RadioStore:
                 return None
             if cur.rowcount != 1:
                 return None
+            self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
         return self.get_segment(seg_id)
 
     def finish_segment(self, seg_id: str, status: SegmentStatus = SegmentStatus.FINISHED, now: float | None = None):
@@ -2154,13 +2159,16 @@ class RadioStore:
                     (attempts, now + backoff, signal_id),
                 )
 
-    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None) -> int:
+    def retire_expired_audio(self, max_age_seconds: int = 3600, now: float | None = None,
+                             *, protected: set[str] | None = None) -> int:
         ts = time.time() if now is None else now
         active_rows = self.db.execute(
             "SELECT DISTINCT audio_file FROM segments WHERE audio_file IS NOT NULL AND status IN (?, ?)",
             (SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value),
         ).fetchall()
         active_names = {r["audio_file"] for r in active_rows if r["audio_file"]}
+        if protected:
+            active_names.update(protected)
         removed = 0
         dir_fd = os.open(self.audio_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
         try:

@@ -813,15 +813,18 @@ let spoil_index_table ~base_dir table =
   in
   let page_size, root =
     Fun.protect
-      ~finally:(fun () -> ignore (Sqlite3.db_close db : bool))
+      ~finally:(fun () -> check bool "closed the index" true (Sqlite3.db_close db))
       (fun () ->
+         (* SQLite may keep the WAL file after close. Flush all frames so no
+            newer copy can mask the page this fixture overwrites. *)
+         check int "checkpoint completed" 0 (single "PRAGMA wal_checkpoint(TRUNCATE)");
          ( single "PRAGMA page_size"
          , single
              (Printf.sprintf "SELECT rootpage FROM sqlite_master WHERE name = '%s'" table) ))
   in
-  (* The last connection to close copied the write-ahead log into the file and
-     removed it, so the page in the file is the page SQLite reads. *)
-  check bool "no write-ahead log is left" false (Sys.file_exists (file ^ "-wal"));
+  (match Unix.stat (file ^ "-wal") with
+   | stats -> check int "no WAL frames remain" 0 stats.st_size
+   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ());
   let fd = Unix.openfile file [ Unix.O_WRONLY ] 0o600 in
   Fun.protect
     ~finally:(fun () -> Unix.close fd)

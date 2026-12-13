@@ -880,7 +880,14 @@ id = "lounge"''',
             return {item["id"] for item in self.store.due_signals(self.clock())
                     if item["kind"] == SignalKind.PANEL_ASK}
 
-        self.assertEqual(len(queued_asks()), 2)
+        # An unplayed question cannot wake a guest. Also cover an older
+        # worker's already queued signal for this channel during upgrade.
+        self.assertEqual(queued_asks(), {other})
+        legacy = self.store.enqueue_signal(
+            binding="panel-guest-c", kind=SignalKind.PANEL_ASK, now=self.clock(),
+            dedup_key="previous-worker", payload={"channel": "main", "ask_id": ask_id},
+        )
+        self.assertEqual(queued_asks(), {legacy, other})
         self.clock.advance(1)
         stopped = await self._keeper("host-a", "radio_control", {"channel": "main", "command": "stop"})
         self.assertFalse(stopped.get("isError"), stopped)

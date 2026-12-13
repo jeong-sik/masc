@@ -407,7 +407,7 @@ class RadioStore:
                        JOIN segments t ON t.rowid=v.rowid+1 AND t.channel=v.channel
                        WHERE o.state='accepted' AND v.kind='voice' AND t.kind='track'
                          AND v.speaker=o.relief_host AND t.speaker=v.speaker
-                         AND t.programme_key=v.programme_key AND t.created_at=v.created_at+0.001
+                         AND t.programme_key=v.programme_key AND t.created_at IN (v.created_at, v.created_at+0.001)
                          AND t.status IN ('playing','queued')"""
                 )
             shift_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}

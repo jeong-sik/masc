@@ -710,6 +710,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
                     _, start, _ = self.config.station.channel("main").current_show(self.now, self.config.station.tz())
                     offer = self.store.create_standby_offer(
                         channel="main", slot_start=start, primary_host="host-a",
+                        programme_key=self.air._programme_key(self.config.station.channel("main"), self.now),
                         relief_host="guest-c", expires_at=self.now + 120, now=self.now,
                     )
                 with self.assertRaisesRegex(ValueError, "recording"):

@@ -668,8 +668,7 @@ class RadioWorker:
         now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
-        revision, raw_count = self.air.queue_snapshot(actor, ch.id, now, st)
-        count = self.air.queued_air_count(ch, now) if raw_count else 0
+        revision, count = self.air.queue_snapshot(actor, ch.id, now, st)
         queued = self.air.queued_air(ch, now, limit=10, offset=offset) if offset < count else []
         next_offset = offset + len(queued)
         show, slot_start, slot_end = ch.current_show(now, tz)

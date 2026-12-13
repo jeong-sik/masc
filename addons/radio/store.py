@@ -165,6 +165,11 @@ CREATE INDEX IF NOT EXISTS idx_segments_active_track ON segments(track_id)
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
+CREATE TABLE IF NOT EXISTS track_intros (
+    track_segment_id TEXT PRIMARY KEY REFERENCES segments(id),
+    intro_segment_id TEXT NOT NULL REFERENCES segments(id)
+);
+
 CREATE TABLE IF NOT EXISTS panel_asks (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
@@ -1160,6 +1165,18 @@ class RadioStore:
                     (SegmentStatus.CANCELLED.value, SegmentStatus.QUEUED.value),
                 )
             return cur.rowcount
+
+    def attach_intro(self, track_segment_id: str, intro_segment_id: str):
+        self.db.execute("INSERT INTO track_intros VALUES (?,?)", (track_segment_id, intro_segment_id))
+
+    def missing_intro(self, track_segment_id: str) -> bool:
+        # Existing independent songs and the operator's direct cue have no pair.
+        row = self.db.execute(
+            """SELECT s.status, s.started_at FROM track_intros t
+               JOIN segments s ON t.intro_segment_id=s.id WHERE t.track_segment_id=?""",
+            (track_segment_id,),
+        ).fetchone()
+        return row is not None and (row["status"] != SegmentStatus.FINISHED or row["started_at"] is None)
 
     def playlist(self, channel: str = "main", *, limit: int = 40, before: float | None = None) -> list[dict]:
         cid = slug(channel, "channel")

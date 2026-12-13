@@ -50,8 +50,10 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         )["id"]
 
     def cue(self, duration=10, channel="main"):
+        name = "voice_" + channel + ".mp3"
+        (self.store.audio_dir / name).write_bytes(b"ID3sample")
         return self.store.enqueue_segment(
-            channel=channel, kind=SegmentKind.VOICE, duration=duration,
+            channel=channel, kind=SegmentKind.VOICE, duration=duration, audio_file=name,
             speaker="host-a" if channel == "main" else "host-b", text="Host", now=self.now,
         )
 

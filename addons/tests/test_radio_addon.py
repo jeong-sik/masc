@@ -1068,11 +1068,16 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.speak(actor="host-b", text="Original", consent=True, track_id=self.track["id"])
         intro = self.store.current_segment("cinema")
         song, = self.store.queued_segments("cinema")
+        revision = self.air.queue_revision("host-b", "cinema", self.now)
         for host in ("guest-c", "host-b"):
             result = await self._call_op("radio_shifts", {
                 "action": "book", "channel": "cinema", "slot_index": 0, "host": host,
             })
             self.assertEqual(result["structuredContent"]["status"], "confirmed")
+        rejected = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "Stale return", "consent": True, "queue_revision": revision,
+        })
+        self.assertEqual(rejected["structuredContent"]["code"], "queue_changed")
         await self.air.tick(self.now + 1)
         self.assertEqual(self.store.get_segment(intro["id"])["status"], "skipped")
         self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
@@ -1366,13 +1371,42 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.panel_reply(actor="host-b", ask_id=original["panel_ask"]["ask_id"],
                                    decision=ReplyDecision.ACCEPT, text="My answer", consent=True)
         reply, = self.store.queued_segments("main")
-        self.now += 6
+        revision = self.air.queue_revision("host-a", "main", self.now)
+        self.now += 4
+        self.assertNotEqual(self.air.queue_revision("host-a", "main", self.now), revision)
+        self.now += 2
         await self.air.tick(self.now)
         self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
         if fallback := self.store.current_segment("main"):
             self.assertEqual(fallback["speaker"], "station")
             self.assertFalse(fallback["is_panel"])
         self.assertEqual(self.air.active_shift("host-b", self.now)["channel"], "cinema")
+
+    async def test_missing_current_intro_never_releases_its_song_on_restart(self):
+        await self.air.speak(actor="host-a", text="The next record", track_id=self.track["id"], consent=True)
+        intro = self.store.current_segment("main")
+        song, = self.store.queued_segments("main")
+        (self.store.audio_dir / intro["audio_file"]).unlink()
+        self.now += 1
+        self.assertIsNone(self.air.current_air(self.config.station.channel("main"), self.now))
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.air.reconcile_on_boot()
+        self.now = intro["ends_at"]
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(intro["id"])["status"], "failed")
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+        self.assertIsNone(self.store.get_segment(song["id"])["started_at"])
+
+    async def test_lost_queued_question_is_never_counted_as_an_appearance(self):
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        invite = await self.air.speak(actor="host-a", text="What do you hear?", consent=True, ask_guest="guest-c")
+        question, = self.store.queued_segments("main")
+        (self.store.audio_dir / question["audio_file"]).unlink()
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(question["id"])["status"], "failed")
+        self.assertEqual(self.store.get_panel_ask(invite["panel_ask"]["ask_id"])["state"], "withdrawn")
+        self.assertEqual(self.air.active_shift("host-a", self.now)["breaks_delivered"], 0)
 
     async def test_missing_speech_does_not_generate_a_fake_break_or_voice(self):
         await self.air.tick(self.now)

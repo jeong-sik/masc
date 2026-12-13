@@ -1359,7 +1359,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.store.cancel_queued("main")
         self.assertEqual((await self.client.get(url)).status, 404)
         new = self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, duration=8, audio_file=name,
-                                         now=self.now)["id"]
+                                         text="Updated host line", now=self.now)["id"]
         replacement = await self.client.get(f"/voice-buffer/{new}?ch=main")
         self.assertEqual(replacement.status, 200)
         (self.store.audio_dir / name).write_bytes(b"ID3-file-updated")

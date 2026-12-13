@@ -55,6 +55,7 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk
+from audio_files import stat_voice_safe
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from store import RadioStore
@@ -543,7 +544,14 @@ class AirEngine:
 
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now
-        recovered = self.store.reconcile_orphaned_playing(ts)
+        # Lost audio must not turn into a completed introduction merely
+        # because the worker returned after its original deadline.
+        recovered = 0
+        for item in self.store.playing_segments():
+            if not self._audio_ready(item):
+                self.store.finish_segment(item["id"], SegmentStatus.FAILED, ts)
+                recovered += 1
+        recovered += self.store.reconcile_orphaned_playing(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
         for ch in st.channels:
@@ -673,11 +681,17 @@ class AirEngine:
     def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
         entries = self.store.playout_identity(channel)
+        ch = st.channel(channel)
+        key = self._programme_key(ch, now)
+        eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
+                          if self._matches_programme(s, ch, key, now))
+        current = self.current_air(ch, now)
         revision = identity(
-            "radio-queue-v1", self._incarnation, st.revision, self.store.mode().value,
+            "radio-queue-v2", self._incarnation, st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
+            key, current["id"] if current else None, eligible,
         )
-        return revision, sum(status == SegmentStatus.QUEUED for _, status, _, _ in entries)
+        return revision, len(eligible)
 
     def queue_revision(self, actor: str | None, channel: str, now: float) -> str:
         return self.queue_snapshot(actor, channel, now, self.config.station)[0]
@@ -1000,11 +1014,19 @@ class AirEngine:
                     self.store.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
         return len(queued) > len(stale)
 
+    def _audio_ready(self, segment: dict) -> bool:
+        if segment["kind"] not in (SegmentKind.VOICE, SegmentKind.SPOT):
+            return True
+        if segment["kind"] == SegmentKind.VOICE and not (segment.get("text") or "").strip():
+            return False
+        name = segment.get("audio_file")
+        return bool(name and stat_voice_safe(self.store.audio_dir, name) is not None)
+
     def current_air(self, ch: ChannelConfig, now: float) -> dict | None:
         if self.store.mode() != PlaybackMode.LIVE:
             return None
         cur = self.store.current_segment(ch.id)
-        if (playing_at(cur, now)
+        if (playing_at(cur, now) and self._audio_ready(cur)
                 and self._matches_programme(cur, ch, self._programme_key(ch, now), now)):
             return cur
         return None
@@ -1054,6 +1076,12 @@ class AirEngine:
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
                 )
                 if stale_notice or not self._matches_programme(seg, ch, key, now):
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    continue
+                if not self._audio_ready(seg):
+                    self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
+                    continue
+                if seg["kind"] == SegmentKind.TRACK and self.store.missing_intro(seg["id"]):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     continue
                 started = self.scripts.start_item(seg, now, until=end if ch.shows else None)
@@ -1116,10 +1144,12 @@ class AirEngine:
         cur = self.store.current_segment(ch.id)
         if cur is not None:
             elapsed = cur["ends_at"] is not None and now >= cur["ends_at"]
-            if elapsed or not self._matches_programme(cur, ch, key, now):
-                ended = cur if elapsed else None
+            missing = not self._audio_ready(cur)
+            if elapsed or missing or not self._matches_programme(cur, ch, key, now):
+                ended = cur if elapsed and not missing else None
                 buffer.at_boundary = True
-                status = SegmentStatus.FINISHED if elapsed else SegmentStatus.SKIPPED
+                status = (SegmentStatus.FAILED if missing else
+                          SegmentStatus.FINISHED if elapsed else SegmentStatus.SKIPPED)
                 self.store.finish_segment(cur["id"], status, now)
                 self._pre_break_sent.pop(ch.id, None)
                 self.notify_change(ch.id, "segment_end")
@@ -1747,6 +1777,7 @@ class AirEngine:
                         thread_id=effective_thread_id,
                         now=post_ts,
                     )
+                    self.store.attach_intro(track_seg["id"], voice_seg["id"])
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
                 else:
@@ -2360,6 +2391,7 @@ class AirEngine:
                         track_id=track["id"],
                         now=post_ts,
                     )
+                    self.store.attach_intro(track_seg["id"], voice_seg["id"])
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)

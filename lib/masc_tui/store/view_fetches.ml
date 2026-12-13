@@ -108,18 +108,19 @@ let needs_fetch ~force obs =
     | Observed.Failed { retryable = true; _ } ->
         true
 
+let needs_read ~force (m : Model.t) = function
+  | Observed.Loading read | Observed.Value { reading = Observed.Reading read; _ } ->
+      force || read.invalidated
+      || not (Observed.read_is_current ~epoch:m.epoch ~now:m.freshness.last_mono read)
+  | (Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
+    | Observed.Absent | Observed.Unreported | Observed.Failed _) as slot ->
+      needs_fetch ~force slot
+
 let needs_planning ~force (m : Model.t) =
-  let goals = Work_store.goals_read m.work in
   (* One request supplies both slots. Goals can already be visible while
      the executor is reading Tasks. *)
-  let needs_slot = function
-    | Observed.Loading read | Observed.Value { reading = Observed.Reading read; _ } ->
-        force || read.invalidated
-        || not (Observed.read_is_current ~epoch:m.epoch ~now:m.freshness.last_mono read)
-    | (Observed.Value { reading = (Observed.Idle | Observed.Read_failed _); _ }
-      | Observed.Absent | Observed.Unreported | Observed.Failed _) as slot ->
-        needs_fetch ~force slot
-  in
+  let goals = Work_store.goals_read m.work in
+  let needs_slot slot = needs_read ~force m slot in
   match goals with
   | Observed.Failed { retryable = false; _ } -> force
   | Observed.Failed _ | Observed.Value _ | Observed.Loading _
@@ -133,6 +134,9 @@ let verification_requests_read (work : Work_store.t) =
       limit = 50;
       offset = 0;
     }
+
+let verification_specs_read (work : Work_store.t) =
+  Cmd.Get_verification_specs { generation = work.verification_specs_generation + 1 }
 
 let add_if cond req acc = if cond then req :: acc else acc
 
@@ -900,8 +904,8 @@ let fetches_for_inspector ~force (m : Model.t) =
              Cmd.Get_verification_summary
         |> add_if
              (Work_store.equal_verification_dive_tab m.work.verification_dive_tab
-                Work_store.Verif_tab_specs && needs_fetch ~force m.work.verification_specs)
-             Cmd.Get_verification_specs
+                Work_store.Verif_tab_specs && needs_read ~force m m.work.verification_specs)
+             (verification_specs_read m.work)
         |> add_if
              (needs_fetch ~force m.work.verification_tlc_results)
              Cmd.Get_verification_tlc_results

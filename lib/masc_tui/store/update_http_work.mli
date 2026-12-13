@@ -140,6 +140,7 @@ val verification_summary :
 
 val verification_specs :
   now:Clock.Mono.t ->
+  generation:int ->
   (Wire_work.verification_specs, Msg.http_error) result ->
   Model.t ->
   Model.t * Cmd.t list

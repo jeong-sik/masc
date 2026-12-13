@@ -120,7 +120,7 @@ let route_access_of_get_request : Cmd.get_request -> Rbac.route_access =
   | Cmd.Get_gate_tool_events _
   | Cmd.Get_harness_health
   | Cmd.Get_verification_summary
-  | Cmd.Get_verification_specs
+  | Cmd.Get_verification_specs _
   | Cmd.Get_verification_tlc_results
   | Cmd.Get_workspace_memory_ledger
   | Cmd.Get_workspace_memory_context

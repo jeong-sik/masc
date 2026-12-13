@@ -63,10 +63,17 @@ class LocalPlayback:
         self.afplay = shutil.which("afplay", path=os.defpath)
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
+        self._playing_channel: str | None = None
+
+    @property
+    def playing_channel(self) -> str | None:
+        with self._lock:
+            return self._playing_channel
 
     def _stop_locked(self):
         proc = self._proc
         self._proc = None
+        self._playing_channel = None
         if proc is None:
             return
         if proc.poll() is None:
@@ -87,11 +94,11 @@ class LocalPlayback:
             self._stop_locked()
 
     async def stop_async(self):
-        if not self.enabled and self._proc is None:
+        if not self.enabled and self._proc is None and self._playing_channel is None:
             return
         await asyncio.to_thread(self._stop_sync)
 
-    def _start_file_sync(self, target: Path, allowed_root: Path):
+    def _start_file_sync(self, target: Path, allowed_root: Path, channel: str | None = None):
         with self._lock:
             self._stop_locked()
             if not self.enabled or not self.afplay:
@@ -110,19 +117,22 @@ class LocalPlayback:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+                self._playing_channel = channel
             except OSError as exc:
                 LOG.warning("Local audio playback failed: %s", exc)
                 self._proc = None
+                self._playing_channel = None
 
     async def play_segment_async(self, seg: dict, audio_dir: Path):
         if not self.enabled:
             return
+        ch_id = seg.get("channel")
         if seg.get("audio_file"):
-            await asyncio.to_thread(self._start_file_sync, audio_dir / seg["audio_file"], audio_dir)
+            await asyncio.to_thread(self._start_file_sync, audio_dir / seg["audio_file"], audio_dir, ch_id)
             return
         tr = seg.get("track")
         if tr and tr.get("source") == TrackSource.LOCAL and tr.get("local_path") and self.music_dir:
-            await asyncio.to_thread(self._start_file_sync, Path(tr["local_path"]), self.music_dir)
+            await asyncio.to_thread(self._start_file_sync, Path(tr["local_path"]), self.music_dir, ch_id)
             return
         await self.stop_async()
 
@@ -229,14 +239,17 @@ class AirEngine:
             await self.local.stop_async()
             return
         st = self.config.station
+        enabled_ids = {c.id for c in st.channels if c.enabled}
+        # Close out any lingering PLAYING rows for channels disabled or removed via hot-reload
+        for lingering in self.store.playing_segments():
+            if lingering["channel"] not in enabled_ids:
+                self.store.finish_segment(lingering["id"], SegmentStatus.SKIPPED, ts)
+                if lingering["channel"] == self.local.playing_channel:
+                    await self.local.stop_async()
+        if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
+            await self.local.stop_async()
         for ch in st.channels:
             if not ch.enabled:
-                # Close out any lingering PLAYING row when a channel is disabled via hot-reload
-                lingering = self.store.current_segment(ch.id)
-                if lingering is not None:
-                    self.store.finish_segment(lingering["id"], SegmentStatus.SKIPPED, ts)
-                    if ch.id == self.local_channel:
-                        await self.local.stop_async()
                 continue
             await self._tick_channel(ch, st, ts)
         if ts - self._last_retire >= 300.0:
@@ -247,7 +260,7 @@ class AirEngine:
         cur = self.store.current_segment(ch.id)
         if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
             self.store.finish_segment(cur["id"], SegmentStatus.FINISHED, now)
-            if ch.id == self.local_channel:
+            if ch.id == self.local.playing_channel:
                 await self.local.stop_async()
             cur = None
 
@@ -652,8 +665,6 @@ class AirEngine:
             if consent is True or text is not None:
                 raise ValueError("Declining a panel ask must not include consent=true or spoken text")
             clean_reason = plain(reason, 160) if reason else "passed"
-            if mark_effect is not None:
-                mark_effect()
             with self.store.transaction():
                 ok = self.store.resolve_panel_ask(
                     aid, AskState.DECLINED, decline_reason=clean_reason, now=ts
@@ -674,6 +685,8 @@ class AirEngine:
                     dedup_key=f"reply:{aid}:decline",
                     now=ts,
                 )
+            if mark_effect is not None:
+                mark_effect()
             return {
                 "channel": ch_id,
                 "ask_id": aid,
@@ -758,68 +771,69 @@ class AirEngine:
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
-        ts = float(self.clock()) if now is None else now
         aid = token(ask_id)
-        ask = self.store.get_panel_ask(aid)
-        if ask is None:
-            raise ValueError("Panel ask not found")
-        if actor is not None and actor not in (ask["host"], ask["guest"]):
-            raise ValueError("Only the ask host or invited guest may withdraw")
-        clean_reason = plain(reason, 160) if reason else "withdrawn"
+        async with self._tick_lock:
+            ts = float(self.clock()) if now is None else now
+            ask = self.store.get_panel_ask(aid)
+            if ask is None:
+                raise ValueError("Panel ask not found")
+            if actor is not None and actor not in (ask["host"], ask["guest"]):
+                raise ValueError("Only the ask host or invited guest may withdraw")
+            clean_reason = plain(reason, 160) if reason else "withdrawn"
 
-        if ask["state"] == AskState.OPEN:
-            if mark_effect is not None:
-                mark_effect()
-            ok = self.store.resolve_panel_ask(aid, AskState.WITHDRAWN, decline_reason=clean_reason, now=ts)
-            if not ok:
-                raise ValueError("Panel ask is no longer open")
-            return {
-                "channel": ask["channel"],
-                "ask_id": aid,
-                "thread_id": ask["thread_id"],
-                "state": AskState.WITHDRAWN.value,
-            }
+            if ask["state"] == AskState.OPEN:
+                ok = self.store.resolve_panel_ask(aid, AskState.WITHDRAWN, decline_reason=clean_reason, now=ts)
+                if not ok:
+                    raise ValueError("Panel ask is no longer open")
+                if mark_effect is not None:
+                    mark_effect()
+                return {
+                    "channel": ask["channel"],
+                    "ask_id": aid,
+                    "thread_id": ask["thread_id"],
+                    "state": AskState.WITHDRAWN.value,
+                }
 
-        if ask["state"] == AskState.ANSWERED and (actor is None or actor == ask["guest"]):
-            seg_id = ask.get("reply_segment_id")
-            audio_to_remove = None
-            stopped_local = False
-            if mark_effect is not None:
-                mark_effect()
-            with self.store.transaction():
-                cur = self.store.db.execute(
-                    "UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
-                    "WHERE id = ? AND state = ?",
-                    (AskState.WITHDRAWN.value, clean_reason, ts, aid, AskState.ANSWERED.value),
-                )
-                if cur.rowcount != 1:
-                    raise ValueError("Panel ask state changed concurrently")
-                seg = self.store.get_segment(seg_id) if seg_id else None
-                if seg is not None:
-                    if seg["status"] == SegmentStatus.QUEUED:
-                        self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, ts)
-                    elif seg["status"] == SegmentStatus.PLAYING:
-                        self.store.finish_segment(seg["id"], SegmentStatus.SKIPPED, ts)
-                        stopped_local = (ask["channel"] == self.local_channel)
-                    if seg.get("audio_file"):
-                        audio_to_remove = seg["audio_file"]
-                    self.store.db.execute(
-                        "UPDATE segments SET text = NULL, audio_file = NULL WHERE id = ?",
-                        (seg["id"],),
+            if ask["state"] == AskState.ANSWERED and (actor is None or actor == ask["guest"]):
+                seg_id = ask.get("reply_segment_id")
+                audio_to_remove = None
+                stopped_local = False
+                with self.store.transaction():
+                    cur = self.store.db.execute(
+                        "UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
+                        "WHERE id = ? AND state = ?",
+                        (AskState.WITHDRAWN.value, clean_reason, ts, aid, AskState.ANSWERED.value),
                     )
-            if audio_to_remove:
-                _safe_unlink(self.store.audio_dir / audio_to_remove)
-            if stopped_local:
-                await self.local.stop_async()
-            return {
-                "channel": ask["channel"],
-                "ask_id": aid,
-                "thread_id": ask["thread_id"],
-                "state": AskState.WITHDRAWN.value,
-                "retracted_segment": seg_id,
-            }
+                    if cur.rowcount != 1:
+                        raise ValueError("Panel ask state changed concurrently")
+                    seg = self.store.get_segment(seg_id) if seg_id else None
+                    if seg is not None:
+                        if seg["status"] == SegmentStatus.QUEUED:
+                            self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, ts)
+                        elif seg["status"] == SegmentStatus.PLAYING:
+                            self.store.finish_segment(seg["id"], SegmentStatus.SKIPPED, ts)
+                            stopped_local = (ask["channel"] == self.local.playing_channel)
+                        if seg.get("audio_file"):
+                            audio_to_remove = seg["audio_file"]
+                        self.store.db.execute(
+                            "UPDATE segments SET text = NULL, audio_file = NULL WHERE id = ?",
+                            (seg["id"],),
+                        )
+                if mark_effect is not None:
+                    mark_effect()
+                if audio_to_remove:
+                    _safe_unlink(self.store.audio_dir / audio_to_remove)
+                if stopped_local:
+                    await self.local.stop_async()
+                return {
+                    "channel": ask["channel"],
+                    "ask_id": aid,
+                    "thread_id": ask["thread_id"],
+                    "state": AskState.WITHDRAWN.value,
+                    "retracted_segment": seg_id,
+                }
 
-        raise ValueError(f"Panel ask is already {ask['state']}")
+            raise ValueError(f"Panel ask is already {ask['state']}")
 
     async def close_channel_runtime(self, channel_id: str) -> dict:
         async with self._tick_lock:
@@ -837,7 +851,7 @@ class AirEngine:
             cur = self.store.current_segment(channel_id)
             if cur is not None:
                 self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
-                if channel_id == self.local_channel:
+                if channel_id == self.local.playing_channel:
                     await self.local.stop_async()
             return {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
 
@@ -957,7 +971,7 @@ class AirEngine:
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
-                    if ch.id == self.local_channel:
+                    if ch.id == self.local.playing_channel:
                         await self.local.stop_async()
                 await self._tick_locked(ts)
                 return {"channel": ch.id, "skipped": cur["id"] if cur else None}
@@ -966,7 +980,7 @@ class AirEngine:
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
-                    if ch.id == self.local_channel:
+                    if ch.id == self.local.playing_channel:
                         await self.local.stop_async()
                 return {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
         raise ValueError(f"Unknown control command: {command}")

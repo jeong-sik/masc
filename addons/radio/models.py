@@ -892,21 +892,30 @@ class LiveConfig:
         if stamp != self._station_mtime:
             if stamp is None and self._has_station_file:
                 # Fail-closed: never fall back to open hosting if station.toml disappears
-                self.last_error = "station.toml missing; retaining last valid configuration"
-                LOG.warning(self.last_error)
+                msg = "station.toml missing; retaining last valid configuration"
+                if self.last_error != msg:
+                    LOG.warning(msg)
+                self.last_error = msg
             elif stamp is not None:
                 try:
                     loaded = StationConfig.load(self.station_path)
+                    dyn_rows = self._dynamic_provider() if self._dynamic_provider is not None else []
+                    merged = loaded.with_dynamic_channels(dyn_rows) if dyn_rows else loaded
                     self._station = loaded
                     self._has_station_file = True
                     self._station_mtime = stamp
                     self.last_error = None
+                    return merged
                 except OSError as exc:
-                    self.last_error = f"station.toml reload failed: {exc.strerror or type(exc).__name__}"
-                    LOG.warning(self.last_error)
+                    msg = f"station.toml reload failed: {exc.strerror or type(exc).__name__}"
+                    if self.last_error != msg:
+                        LOG.warning(msg)
+                    self.last_error = msg
                 except (ValueError, KeyError) as exc:
-                    self.last_error = f"station.toml reload failed: {exc}"
-                    LOG.warning(self.last_error)
+                    msg = f"station.toml reload failed: {exc}"
+                    if self.last_error != msg:
+                        LOG.warning(msg)
+                    self.last_error = msg
         return self._apply_dynamic(self._station)
 
     @property

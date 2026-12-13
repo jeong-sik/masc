@@ -24,6 +24,7 @@ import urllib.parse
 import urllib.request
 
 from models import (
+    VIDEO_RE,
     TrackSource,
     identity,
     normalize_text,
@@ -383,6 +384,7 @@ class TrackSearcher:
 
         # Direct YouTube URL / video ID lookup
         direct_vid = video_id(q)
+        is_explicit_yt_url = bool(direct_vid) and not VIDEO_RE.fullmatch(q)
         if direct_vid and source in ("all", "youtube"):
             existing = self.store.get_track(direct_vid)
             if existing:
@@ -392,7 +394,8 @@ class TrackSearcher:
                 if meta:
                     committed = self._commit_youtube_candidates([meta], actor)
                     return [{**tr, "recently_played": tr["id"] in recently} for tr in committed]
-            return []
+            if is_explicit_yt_url:
+                return []
 
         # Direct Spotify URI / URL lookup
         direct_sp = spotify_track_uri(q)
@@ -485,6 +488,7 @@ class TrackSearcher:
         self._prune_cache(self._discover_cache, DISCOVER_CACHE_TTL, now)
 
         direct_vid = video_id(q)
+        is_explicit_yt_url = bool(direct_vid) and not VIDEO_RE.fullmatch(q)
         if direct_vid:
             existing = self.store.get_track(direct_vid)
             if existing:
@@ -493,26 +497,32 @@ class TrackSearcher:
             vid_key = f"vid:{direct_vid}"
             cached_v = self._discover_cache.get(vid_key)
             if cached_v and now - cached_v[0] <= DISCOVER_CACHE_TTL:
-                return [dict(item) for item in cached_v[1]]
-            meta = await asyncio.to_thread(self._verify_youtube_oembed_sync, direct_vid)
-            if meta:
-                proj = public_track({
-                    "id": meta["id"],
-                    "video": meta["id"],
-                    "source": TrackSource.YOUTUBE.value,
-                    "provider": "youtube",
-                    "artist": meta["artist"],
-                    "title": meta["title"],
-                    "seconds": meta["seconds"],
-                    "channel": meta["channel"],
-                    "url": f"https://www.youtube.com/watch?v={meta['id']}",
-                    "store": "YouTube",
-                    "ref": meta["id"],
-                })
-                out_v = [proj] if proj else []
-                self._discover_cache[vid_key] = (now, [dict(item) for item in out_v])
-                return out_v
-            return []
+                if cached_v[1] or is_explicit_yt_url:
+                    return [dict(item) for item in cached_v[1]]
+            else:
+                meta = await asyncio.to_thread(self._verify_youtube_oembed_sync, direct_vid)
+                if meta:
+                    proj = public_track({
+                        "id": meta["id"],
+                        "video": meta["id"],
+                        "source": TrackSource.YOUTUBE.value,
+                        "provider": "youtube",
+                        "artist": meta["artist"],
+                        "title": meta["title"],
+                        "seconds": meta["seconds"],
+                        "channel": meta["channel"],
+                        "url": f"https://www.youtube.com/watch?v={meta['id']}",
+                        "store": "YouTube",
+                        "ref": meta["id"],
+                    })
+                    out_v = [proj] if proj else []
+                    self._discover_cache[vid_key] = (now, [dict(item) for item in out_v])
+                    if out_v or is_explicit_yt_url:
+                        return out_v
+                else:
+                    self._discover_cache[vid_key] = (now, [])
+                    if is_explicit_yt_url:
+                        return []
 
         cache_key = f"{country.upper()}:{normalize_text(q)}:{lim}"
         cached = self._discover_cache.get(cache_key)

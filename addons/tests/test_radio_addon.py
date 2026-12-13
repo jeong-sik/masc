@@ -601,15 +601,20 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(no_consent["isError"])
 
         # Pop-up channel close withdraws open panel asks on that channel cleanly
-        await self._call_op("radio_configure", {
+        opened_pop = await self._call_op("radio_configure", {
             "action": "open_channel", "channel_id": "pop-talk", "name": "Pop Talk",
-            "host": "guest-c", "start_hour": 15, "end_hour": 20, "panelists": ["host-a"],
+            "host": "guest-c", "start_hour": 15, "end_hour": 20, "panelists": ["guest-d"],
         })
-        await self._call_keeper("guest-c", "radio_speak", {
-            "channel": "pop-talk", "text": "Wait, asking Alpha", "consent": True,
+        self.assertEqual(opened_pop["structuredContent"]["status"], "confirmed")
+        ask_pop = await self._call_keeper("guest-c", "radio_speak", {
+            "channel": "pop-talk", "text": "Wait, asking Delta", "consent": True,
+            "ask_guest": "guest-d", "question": "What do you think of this pop-up?",
         })
+        self.assertFalse(ask_pop["isError"])
+        self.assertEqual(self.store.count_open_panel_asks("pop-talk"), 1)
         closed = await self._call_op("radio_configure", {"action": "close_channel", "channel_id": "pop-talk"})
         self.assertEqual(closed["structuredContent"]["status"], "confirmed")
+        self.assertEqual(closed["structuredContent"]["result"]["withdrawn_asks"], 1)
         self.assertEqual(self.store.count_open_panel_asks("pop-talk"), 0)
 
         # Post-TTS fresh timestamp: simulate 5s TTS delay -> started_at uses post-TTS clock, not pre-TTS!
@@ -625,6 +630,237 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         seg = self.store.current_segment("main")
         self.assertIsNotNone(seg)
         self.assertGreaterEqual(seg["started_at"], t_before + 5.0)
+
+    async def test_eleven_char_word_falls_through_while_explicit_url_short_circuits(self):
+        # Seed a track whose artist is an 11-char single word matching VIDEO_RE
+        self.store.upsert_track(
+            track_id="tchTrack999",
+            source=TrackSource.YOUTUBE,
+            artist="Tchaikovsky",
+            title="Swan Lake Theme",
+            seconds=210,
+            channel="Classical - Topic",
+            added_by="host-a",
+        )
+        # 1. search() with allow_live_youtube=False must still find local catalog match for "Tchaikovsky"
+        hits_offline = await self.search.search("Tchaikovsky", allow_live_youtube=False)
+        self.assertEqual([t["id"] for t in hits_offline], ["tchTrack999"])
+
+        # 2. search() with allow_live_youtube=True misses oEmbed for bare word and falls through
+        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None):
+            hits_online = await self.search.search("Tchaikovsky", allow_live_youtube=True)
+        self.assertEqual([t["id"] for t in hits_online], ["tchTrack999"])
+
+        # 3. discover_public() also falls through for bare 11-char word on oEmbed miss
+        with patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+             patch.object(self.search, "_discover_itunes_sync", return_value=[]):
+            pub_hits = await self.search.discover_public("Tchaikovsky")
+            # Second call hits negative cache and still falls through to local catalog
+            pub_hits_cached = await self.search.discover_public("Tchaikovsky")
+        self.assertEqual(len(pub_hits), 1)
+        self.assertEqual(pub_hits[0]["artist"], "Tchaikovsky")
+        self.assertEqual(len(pub_hits_cached), 1)
+
+        # 4. Explicit https:// YouTube URL short-circuits to [] on miss (does NOT fall through)
+        with patch.object(self.search, "_verify_youtube_url_sync", return_value=None), \
+             patch.object(self.search, "_verify_youtube_oembed_sync", return_value=None), \
+             patch.object(self.search, "_discover_itunes_sync", return_value=[]):
+            self.assertEqual(await self.search.search("https://www.youtube.com/watch?v=deadbeef123", allow_live_youtube=True), [])
+            self.assertEqual(await self.search.discover_public("https://www.youtube.com/watch?v=deadbeef123"), [])
+
+    async def test_live_config_retains_valid_config_on_dynamic_channel_conflict(self):
+        opened = await self._call_op("radio_configure", {
+            "action": "open_channel", "channel_id": "pop-late", "name": "Pop Late",
+            "host": "guest-c", "start_hour": 15, "end_hour": 20,
+        })
+        self.assertEqual(opened["structuredContent"]["status"], "confirmed")
+        self.assertIn("pop-late", [c.id for c in self.config.station.channels])
+
+        # Edit station.toml so cinema schedules guest-c at 16-18 (conflicting with open pop-late)
+        bad_toml = MULTI_CHANNEL_TOML.replace('host = "host-b"', 'host = "guest-c"')
+        self.cfg_path.write_text(bad_toml, encoding="utf-8")
+        os.chmod(self.cfg_path, 0o600)
+        st_stat = self.cfg_path.stat()
+        os.utime(self.cfg_path, ns=(st_stat.st_atime_ns, st_stat.st_mtime_ns + 2_000_000_000))
+
+        retained = self.config.station
+        # Must keep last valid station config AND keep pop-late open!
+        self.assertIn("pop-late", [c.id for c in retained.channels])
+        self.assertEqual(retained.channel("cinema").shows[0].host, "host-b")
+        self.assertIn("reload failed", self.config.last_error or "")
+
+    async def test_hot_removed_and_disabled_channel_zero_stop_playing_and_local_audio(self):
+        class FakeProc:
+            def __init__(self):
+                self.terminated = False
+            def poll(self):
+                return 0 if self.terminated else None
+            def terminate(self):
+                self.terminated = True
+            def wait(self, timeout=None):
+                return 0
+
+        fake_proc = FakeProc()
+        local = LocalPlayback(enabled=True)
+        local.afplay = "/usr/bin/afplay"
+        self.air.local = local
+
+        with patch("air.subprocess.Popen", return_value=fake_proc):
+            r = await self._call_keeper("host-a", "radio_speak", {
+                "channel": "main", "text": "Channel zero playing locally", "consent": True,
+            })
+        self.assertFalse(r["isError"])
+        self.assertEqual(local.playing_channel, "main")
+        self.assertIsNotNone(self.store.current_segment("main"))
+
+        # Hot-reload disables channel 0 (main) -> local_channel property shifts to "cinema",
+        # yet afplay playing "main" MUST still be stopped and main's PLAYING row marked SKIPPED!
+        disabled_main = MULTI_CHANNEL_TOML.replace(
+            'id = "main"\nname = "Channel One"',
+            'id = "main"\nname = "Channel One"\nenabled = false',
+        )
+        self.cfg_path.write_text(disabled_main, encoding="utf-8")
+        os.chmod(self.cfg_path, 0o600)
+        st_stat = self.cfg_path.stat()
+        os.utime(self.cfg_path, ns=(st_stat.st_atime_ns, st_stat.st_mtime_ns + 2_000_000_000))
+
+        self.assertEqual(self.air.local_channel, "cinema")
+        await self.air.tick(self.now + 1.0)
+        self.assertTrue(fake_proc.terminated)
+        self.assertIsNone(local.playing_channel)
+        self.assertIsNone(self.store.current_segment("main"))
+
+        # Now start a segment on cinema and hot-remove cinema from station.toml completely
+        fake_proc2 = FakeProc()
+        with patch("air.subprocess.Popen", return_value=fake_proc2):
+            r2 = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "Cinema playing before removal", "consent": True,
+            })
+        self.assertFalse(r2["isError"])
+        self.assertEqual(local.playing_channel, "cinema")
+        self.assertIsNotNone(self.store.current_segment("cinema"))
+
+        only_main = MULTI_CHANNEL_TOML.split('[[channels]]\nid = "cinema"')[0]
+        self.cfg_path.write_text(only_main, encoding="utf-8")
+        os.chmod(self.cfg_path, 0o600)
+        st_stat = self.cfg_path.stat()
+        os.utime(self.cfg_path, ns=(st_stat.st_atime_ns, st_stat.st_mtime_ns + 4_000_000_000))
+
+        await self.air.tick(self.now + 2.0)
+        self.assertTrue(fake_proc2.terminated)
+        self.assertIsNone(local.playing_channel)
+        self.assertEqual(self.store.playing_segments(), [])
+
+    async def test_cas_rejection_reports_proven_pre_effect_and_patchbay_retry_policy(self):
+        import patchbay_signal
+
+        # Create an ask, then force resolve_panel_ask to return False (benign concurrent CAS miss)
+        t1 = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "Asking Charlie", "consent": True,
+            "ask_guest": "guest-c", "question": "Your pick?",
+        })
+        ask_id = t1["structuredContent"]["panel_ask"]["ask_id"]
+
+        with patch.object(self.store, "resolve_panel_ask", return_value=False):
+            dec = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": ask_id, "decision": "decline", "reason": "busy",
+            })
+            wd = await self._call_keeper("host-b", "radio_panel_withdraw", {
+                "ask_id": ask_id, "reason": "changed mind",
+            })
+        self.assertTrue(dec["isError"])
+        self.assertEqual(dec["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+        self.assertTrue(wd["isError"])
+        self.assertEqual(wd["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
+
+        # Patchbay signal: transient OSError and 401/403/404 must be retryable (terminal=False); 400/409 terminal=True
+        with patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError("not yet")):
+            receipt, terminal = await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d1", "radio_panel_ask")
+        self.assertIsNone(receipt)
+        self.assertFalse(terminal)
+
+        class FakeCurl:
+            def __init__(self, code: bytes):
+                self._code = code
+                self.returncode = 0
+            async def communicate(self, _data):
+                return b"body\n" + self._code, b""
+
+        for status_code, expected_terminal in ((b"401", False), (b"403", False), (b"404", False), (b"400", True), (b"409", True)):
+            with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
+                 patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
+                 patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=FakeCurl(status_code)):
+                receipt, terminal = await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d2", "radio_panel_ask")
+            self.assertIsNone(receipt)
+            self.assertEqual(terminal, expected_terminal, f"status {status_code!r}")
+
+    def test_failed_commit_rolls_back_and_unwedges_store(self):
+        import sqlite3
+
+        class CommitFailProxy:
+            def __init__(self, conn):
+                self._conn = conn
+                self.fail_next_commit = True
+            @property
+            def in_transaction(self):
+                return self._conn.in_transaction
+            def execute(self, sql, *args, **kwargs):
+                if sql == "COMMIT" and self.fail_next_commit:
+                    self.fail_next_commit = False
+                    raise sqlite3.OperationalError("database is locked")
+                return self._conn.execute(sql, *args, **kwargs)
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+        proxy = CommitFailProxy(self.store.db)
+        real_db = self.store.db
+        self.store.db = proxy
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                with self.store.transaction():
+                    self.store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('probe', '1')")
+            # Transaction MUST have been rolled back so in_transaction is False and next tx succeeds!
+            self.assertFalse(real_db.in_transaction)
+            with self.store.transaction():
+                self.store.db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('probe', '2')")
+            self.assertEqual(self.store.get_meta("probe"), "2")
+        finally:
+            self.store.db = real_db
+
+        # Nested savepoint when inner failure already ended SQLite transaction must not mask error
+        with self.assertRaisesRegex(RuntimeError, "inner boom"):
+            with self.store.transaction():
+                with self.store.transaction():
+                    # Simulate SQLite auto-rollback clearing in_transaction mid-savepoint
+                    self.store.db.execute("ROLLBACK")
+                    raise RuntimeError("inner boom")
+        self.assertFalse(self.store.db.in_transaction)
+
+    async def test_serve_cleans_up_store_when_web_server_fails_to_bind(self):
+        import worker as radio_worker
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_dir = Path(tmp) / "state"
+            args = radio_worker.build_parser().parse_args([
+                "--state-dir", str(state_dir),
+                "--no-youtube",
+                "--web-port", "19999",
+            ])
+            closed_stores: list[bool] = []
+            orig_close = RadioStore.close
+
+            def track_close(store_self):
+                closed_stores.append(True)
+                orig_close(store_self)
+
+            fake_web = type("FakeWeb", (), {
+                "start_web_servers": staticmethod(lambda *a, **kw: (_ for _ in ()).throw(OSError("Address already in use"))),
+            })()
+            with patch.dict(sys.modules, {"web": fake_web}), \
+                 patch.object(RadioStore, "close", track_close):
+                with self.assertRaises(OSError):
+                    await radio_worker.serve(args)
+            self.assertEqual(closed_stores, [True])
 
 
 class McpFramingAndBackpressureTests(unittest.IsolatedAsyncioTestCase):

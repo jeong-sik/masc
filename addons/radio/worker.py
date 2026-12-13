@@ -689,69 +689,75 @@ async def serve(args):
     version, wired_outputs = _load_wired_outputs(HERE / "lane.toml")
     workspace = workspace_root(args.base_path) if args.base_path else None
     store = RadioStore(args.state_dir)
-    if args.mode:
-        store.set_mode(PlaybackMode(args.mode))
-    config = LiveConfig(args.data_dir, dynamic_provider=store.list_dynamic_channels)
-    if config.seed_library_path and config.seed_library_path.exists():
-        store.seed_library(config.seed_library_path)
-
-    search = TrackSearcher(store, music_dir=args.music_dir, allow_youtube=not args.no_youtube)
-    if args.music_dir:
-        await search.scan_local_music_async()
-
-    voice = VoiceSynthesizer(
-        store.audio_dir,
-        voices_path=config.voices_path,
-        elevenlabs_key_file=args.elevenlabs_key_file,
-        voice_python=args.voice_python,
-        voice_model_dir=args.voice_model_dir,
-        ffmpeg=args.ffmpeg,
-    )
-    local = LocalPlayback(enabled=args.local_audio, music_dir=args.music_dir)
-    air = AirEngine(
-        store,
-        config,
-        voice,
-        local_playback=local,
-        local_channel=args.local_channel,
-        wired_outputs=wired_outputs,
-    )
-    air.reconcile_on_boot()
-    worker = RadioWorker(store, config, search, air)
-
-    loop = asyncio.get_running_loop()
-    current_task = asyncio.current_task()
-    if current_task is not None:
-        with contextlib.suppress(NotImplementedError):
-            loop.add_signal_handler(signal.SIGTERM, current_task.cancel)
-
-    tasks = [
-        asyncio.create_task(air_loop(air)),
-        asyncio.create_task(signal_loop(store, workspace, args.masc_port, args.installation)),
-    ]
-
+    tasks: list[asyncio.Task] = []
     web_shutdown = None
-    if args.web_port:
-        try:
-            from web import start_web_servers
-        except ModuleNotFoundError as exc:
-            raise RuntimeError("Embedded web receiver requires web.py and aiohttp") from exc
-        web_shutdown = await start_web_servers(
-            store, config, search, air,
-            port=args.web_port,
-            origin=args.origin or f"http://127.0.0.1:{args.web_port}",
-            local_port=args.local_port,
-        )
-
+    air: AirEngine | None = None
     try:
+        if args.mode:
+            store.set_mode(PlaybackMode(args.mode))
+        config = LiveConfig(args.data_dir, dynamic_provider=store.list_dynamic_channels)
+        if config.seed_library_path and config.seed_library_path.exists():
+            store.seed_library(config.seed_library_path)
+
+        search = TrackSearcher(store, music_dir=args.music_dir, allow_youtube=not args.no_youtube)
+        if args.music_dir:
+            await search.scan_local_music_async()
+
+        voice = VoiceSynthesizer(
+            store.audio_dir,
+            voices_path=config.voices_path,
+            elevenlabs_key_file=args.elevenlabs_key_file,
+            voice_python=args.voice_python,
+            voice_model_dir=args.voice_model_dir,
+            ffmpeg=args.ffmpeg,
+        )
+        local = LocalPlayback(enabled=args.local_audio, music_dir=args.music_dir)
+        air = AirEngine(
+            store,
+            config,
+            voice,
+            local_playback=local,
+            local_channel=args.local_channel,
+            wired_outputs=wired_outputs,
+        )
+        air.reconcile_on_boot()
+        worker = RadioWorker(store, config, search, air)
+
+        loop = asyncio.get_running_loop()
+        current_task = asyncio.current_task()
+        if current_task is not None:
+            with contextlib.suppress(NotImplementedError):
+                loop.add_signal_handler(signal.SIGTERM, current_task.cancel)
+
+        if args.web_port:
+            try:
+                from web import start_web_servers
+            except ModuleNotFoundError as exc:
+                if exc.name in ("web", "aiohttp"):
+                    raise RuntimeError("Embedded web receiver requires web.py and aiohttp") from exc
+                raise
+            web_shutdown = await start_web_servers(
+                store, config, search, air,
+                port=args.web_port,
+                origin=args.origin or f"http://127.0.0.1:{args.web_port}",
+                local_port=args.local_port,
+            )
+
+        tasks = [
+            asyncio.create_task(air_loop(air)),
+            asyncio.create_task(signal_loop(store, workspace, args.masc_port, args.installation)),
+        ]
+
         await requests(worker, args.max_reply_bytes, args.installation, version)
     finally:
         for task in tasks:
             task.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
         if web_shutdown is not None:
             await web_shutdown()
-        await air.shutdown()
+        if air is not None:
+            await air.shutdown()
         store.close()
 
 

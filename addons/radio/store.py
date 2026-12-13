@@ -228,7 +228,15 @@ class RadioStore:
             else:
                 self._tx_depth = 0
                 if self.db.in_transaction:
-                    self.db.execute("COMMIT")
+                    try:
+                        self.db.execute("COMMIT")
+                    except BaseException:
+                        if self.db.in_transaction:
+                            try:
+                                self.db.execute("ROLLBACK")
+                            except sqlite3.Error:
+                                pass
+                        raise
         else:
             sp = f"sp_{self._tx_depth}"
             self.db.execute(f"SAVEPOINT {sp}")
@@ -237,12 +245,14 @@ class RadioStore:
                 yield
             except BaseException:
                 self._tx_depth -= 1
-                self.db.execute(f"ROLLBACK TO SAVEPOINT {sp}")
-                self.db.execute(f"RELEASE SAVEPOINT {sp}")
+                if self.db.in_transaction:
+                    self.db.execute(f"ROLLBACK TO SAVEPOINT {sp}")
+                    self.db.execute(f"RELEASE SAVEPOINT {sp}")
                 raise
             else:
                 self._tx_depth -= 1
-                self.db.execute(f"RELEASE SAVEPOINT {sp}")
+                if self.db.in_transaction:
+                    self.db.execute(f"RELEASE SAVEPOINT {sp}")
 
     # ---- Meta / Mode ----
 
@@ -610,6 +620,13 @@ class RadioStore:
         ).fetchone()
         return self._row_to_segment(row)
 
+    def playing_segments(self) -> list[dict]:
+        rows = self.db.execute(
+            "SELECT * FROM segments WHERE status = ? ORDER BY started_at DESC",
+            (SegmentStatus.PLAYING.value,),
+        ).fetchall()
+        return [self._row_to_segment(r) for r in rows]
+
     def queued_segments(self, channel: str = "main", limit: int = 20) -> list[dict]:
         cid = slug(channel, "channel")
         rows = self.db.execute(
@@ -741,14 +758,6 @@ class RadioStore:
             (cid, SegmentKind.TRACK.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value, cutoff),
         ).fetchall()
         return {r["track_id"] for r in rows if r["track_id"]}
-
-    def last_played_at(self, channel: str = "main") -> float | None:
-        cid = slug(channel, "channel")
-        row = self.db.execute(
-            "SELECT MAX(ends_at) AS t FROM segments WHERE channel = ? AND status IN (?, ?)",
-            (cid, SegmentStatus.FINISHED.value, SegmentStatus.SKIPPED.value),
-        ).fetchone()
-        return float(row["t"]) if row and row["t"] is not None else None
 
     def count_segments(self, status: SegmentStatus, channel: str | None = None) -> int:
         if channel is not None:

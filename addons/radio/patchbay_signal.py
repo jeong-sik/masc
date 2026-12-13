@@ -66,8 +66,10 @@ async def deliver(
     body = json.dumps({"delivery_id": delivery_id, "payload": {"kind": kind}}, separators=(",", ":"))
     try:
         key = signing_key(workspace, installation, binding)
-    except (OSError, ValueError):
+    except ValueError:
         return None, True
+    except OSError:
+        return None, False
     signature = hmac.digest(key, body.encode(), "sha256").hex()
     curl = shutil.which("curl", path=os.defpath)
     if curl is None:
@@ -91,7 +93,7 @@ async def deliver(
     payload, _, status = output.rpartition(b"\n")
     if child.returncode:
         return None, False
-    if status in (b"400", b"401", b"403", b"404", b"409"):
+    if status in (b"400", b"409"):
         return None, True
     if status != b"202":
         return None, False

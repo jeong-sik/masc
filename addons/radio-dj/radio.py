@@ -115,9 +115,17 @@ class MacPlayer:
         if afplay is None:
             raise InvalidInput("Radio DJ requires the macOS afplay player")
         self.afplay = afplay
-        self.guests = {name: guest.command(afplay) for name, guest in (panel or {}).items()}
         self.elevenlabs = isinstance(voice, ElevenLabsVoice)
         self.runtime_voice = isinstance(voice, RuntimeVoice)
+        guests = panel or {}
+        if not (self.elevenlabs or self.runtime_voice) and any(
+                isinstance(guest, (ElevenLabsVoice, RuntimeVoice)) for guest in guests.values()):
+            raise InvalidInput("Panel voices that require synthesis cannot run with local macOS say")
+        if self.runtime_voice and any(not isinstance(guest, RuntimeVoice) for guest in guests.values()):
+            raise InvalidInput("Panel voices must match the host runtime TTS player")
+        if self.elevenlabs and any(not isinstance(guest, ElevenLabsVoice) for guest in guests.values()):
+            raise InvalidInput("Panel voices must match the host ElevenLabs player")
+        self.guests = {name: guest.command(afplay) for name, guest in guests.items()}
         if self.elevenlabs or self.runtime_voice:
             self.speech = voice.command(afplay)
             return
@@ -135,8 +143,18 @@ class MacPlayer:
                 raise InvalidInput("Choose an installed voice from say -v '?'")
         self.speech = [say, "-f", "-"] if voice is None else [say, "-v", voice, "-f", "-"]
 
+    def speech_command(self, segment: Speech):
+        if segment.speaker is None:
+            return self.speech
+        command = self.guests.get(segment.speaker)
+        if command is None:
+            raise InvalidInput(f"Unknown panel speaker: {segment.speaker}")
+        return command
+
     def render(self, segment: Speech, log, *, output=None):
-        command = self.speech if segment.speaker is None else self.guests[segment.speaker]
+        if not (self.runtime_voice or self.elevenlabs):
+            raise InvalidInput("Prefetch rendering requires runtime TTS or ElevenLabs")
+        command = self.speech_command(segment)
         process = RuntimeVoiceProcess if self.runtime_voice else SpeechProcess
         with tempfile.TemporaryFile() as speech:
             speech.write(segment.text.encode("utf-8"))
@@ -147,13 +165,15 @@ class MacPlayer:
         stdio = {"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}
         match segment:
             case Speech() if self.runtime_voice or self.elevenlabs:
+                self.speech_command(segment)
                 with speech_log.open("wb") as log:
                     return self.render(segment, log)
             case Speech(value):
+                command = self.speech_command(segment)
                 with tempfile.TemporaryFile() as speech:
                     speech.write(value.encode("utf-8"))
                     speech.seek(0)
-                    return subprocess.Popen(self.speech, stdin=speech, **stdio)
+                    return subprocess.Popen(command, stdin=speech, **stdio)
             case Track():
                 return subprocess.Popen([self.afplay, str(catalog.audio_path(segment))],
                                         stdin=subprocess.DEVNULL, **stdio)

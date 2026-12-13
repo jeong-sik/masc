@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 
 from elevenlabs_player import SynthesisError
+from protocol import InvalidInput
 
 
 class SpeechQueue:
@@ -100,7 +101,7 @@ class SpeechQueue:
         self.stop()
         for job in self.jobs.values():
             # An unplayed cue cannot fail the show or overwrite its diagnostic.
-            with suppress(OSError, SynthesisError):
+            with suppress(OSError, SynthesisError, InvalidInput):
                 clip = await job
                 if clip is not None:
                     clip.close()

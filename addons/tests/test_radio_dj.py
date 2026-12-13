@@ -1398,5 +1398,170 @@ class ElevenLabsTest(unittest.TestCase):
                     voice.synthesize("안녕하세요", BytesIO())
 
 
+class MacPlayerTest(unittest.TestCase):
+    def run_in_package(self, body, *args):
+        script = (
+            "import sys\n"
+            "from pathlib import Path\n"
+            "pkg = Path(sys.argv.pop(1))\n"
+            "sys.path.insert(0, str(pkg))\n"
+            "sys.path.append(str(pkg.parent))\n"
+            + body
+        )
+        result = subprocess.run(
+            [sys.executable, "-B", "-c", script, str(PACKAGE), *args],
+            capture_output=True, text=True, timeout=10,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        return result.stdout
+
+    def test_local_say_selects_guest_command_and_preserves_host_command(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_in_package("""
+import os, sys
+from pathlib import Path
+from unittest.mock import patch
+from radio import MacPlayer, Speech
+
+root = Path(sys.argv[1])
+afplay = root / "afplay"
+say = root / "say"
+afplay.write_text("#!/bin/sh\\nexit 0\\n")
+say.write_text(f"#!{sys.executable}\\nimport os, sys\\nwith open(os.environ['SAY_LOG'], 'a') as out:\\n    out.write(' '.join(sys.argv[1:]) + '|' + sys.stdin.read() + '\\\\n')\\n")
+afplay.chmod(0o700)
+say.chmod(0o700)
+log = root / "calls.log"
+os.environ["SAY_LOG"] = str(log)
+
+class LocalVoice:
+    def __init__(self, name):
+        self.name = name
+    def command(self, _afplay):
+        return [str(say), "-v", self.name, "-f", "-"]
+
+def which(name, path=None):
+    return str(afplay if name == "afplay" else say)
+
+with patch("radio.shutil.which", side_effect=which):
+    player = MacPlayer(None, panel={"guest": LocalVoice("Guest")})
+    for segment in (Speech("guest hello", speaker="guest"), Speech("host hello")):
+        child = player.start(segment, None, speech_log=root / "speech.log")
+        assert child.wait(timeout=5) == 0
+
+assert log.read_text().splitlines() == [
+    "-v Guest -f -|guest hello",
+    "-f -|host hello",
+], log.read_text()
+""", directory)
+
+    def test_unknown_speaker_raises_without_spawning_or_falling_back_to_host(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_in_package("""
+import io, sys
+from pathlib import Path
+from unittest.mock import patch
+from protocol import InvalidInput
+from radio import ElevenLabsVoice, MacPlayer, RuntimeVoice, Speech
+
+root = Path(sys.argv[1])
+key = root / "key"
+key.write_text("secret", encoding="utf-8")
+key.chmod(0o600)
+masc = root / "masc"
+masc.write_text("#!/bin/sh\\nexit 0\\n")
+masc.chmod(0o700)
+speech_log = root / "speech.log"
+speech_log.write_text("keep", encoding="utf-8")
+
+def which(name, path=None):
+    return f"/usr/bin/{name}"
+
+with patch("radio.shutil.which", side_effect=which), patch("radio.subprocess.Popen") as popen:
+    for player in (
+        MacPlayer(None),
+        MacPlayer(ElevenLabsVoice(key, "host-voice")),
+        MacPlayer(RuntimeVoice(masc, root, "host-agent")),
+    ):
+        try:
+            player.start(Speech("line", speaker="missing"), None, speech_log=speech_log)
+        except InvalidInput:
+            pass
+        else:
+            raise AssertionError("expected InvalidInput for unknown speaker")
+        if player.elevenlabs or player.runtime_voice:
+            try:
+                player.render(Speech("line", speaker="missing"), io.BytesIO())
+            except InvalidInput:
+                pass
+            else:
+                raise AssertionError("expected InvalidInput in render for unknown speaker")
+    assert not popen.called
+    assert speech_log.read_text(encoding="utf-8") == "keep"
+""", directory)
+
+    def test_rejects_mismatched_host_and_panel_voice_backends(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_in_package("""
+import sys
+from pathlib import Path
+from unittest.mock import patch
+from protocol import InvalidInput
+from radio import ElevenLabsVoice, MacPlayer, RuntimeVoice
+
+root = Path(sys.argv[1])
+key = root / "key"
+key.write_text("secret", encoding="utf-8")
+key.chmod(0o600)
+masc = root / "masc"
+masc.write_text("#!/bin/sh\\nexit 0\\n")
+masc.chmod(0o700)
+el = ElevenLabsVoice(key, "guest-voice")
+rt = RuntimeVoice(masc, root, "guest-agent")
+
+class LocalVoice:
+    def command(self, _afplay):
+        return ["/usr/bin/say", "-v", "Guest", "-f", "-"]
+
+def which(name, path=None):
+    return f"/usr/bin/{name}"
+
+with patch("radio.shutil.which", side_effect=which):
+    local = LocalVoice()
+    for host, guest in ((None, el), (None, rt), (el, rt), (rt, el), (el, local), (rt, local)):
+        try:
+            MacPlayer(host, panel={"guest": guest})
+        except InvalidInput:
+            pass
+        else:
+            raise AssertionError(f"expected InvalidInput for {(host, guest)!r}")
+""", directory)
+
+    def test_speech_queue_close_suppresses_invalid_input_from_unplayed_cue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.run_in_package("""
+import asyncio, sys
+from pathlib import Path
+from unittest.mock import patch
+from radio import ElevenLabsVoice, MacPlayer, Speech
+from speech_queue import SpeechQueue
+
+root = Path(sys.argv[1])
+key = root / "key"
+key.write_text("secret", encoding="utf-8")
+key.chmod(0o600)
+
+async def check():
+    with patch("radio.shutil.which", side_effect=lambda name, path=None: f"/usr/bin/{name}"):
+        player = MacPlayer(ElevenLabsVoice(key, "host-voice"))
+    queue = SpeechQueue(player, root / "speech.log")
+    queue.prepare(Speech("unplayed", speaker="missing"))
+    await asyncio.sleep(0)
+    await queue.close()
+    assert not queue.jobs
+
+asyncio.run(check())
+""", directory)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -291,7 +291,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None
+    ; files = []; conversation = None; team_id = None; context_entities = []
     }
 ;;
 
@@ -727,7 +727,8 @@ let test_transport_refusal_and_exception_withhold_ack () =
     (match event with
      | Gw.Message_create {ts;_} -> check string "original source on retry" "1710000001.000001" ts
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Feedback_given _ | Gw.Ignored_event _ -> fail "changed original event");
+     | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
+     | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> fail "changed original event");
     if !attempts=1 then Error (Gw.Retryable_refusal "host storage refused")
     else Ok Gw.Durable_accepted
   in
@@ -1001,7 +1002,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
          ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
          ; mentions_bot = true; bot_id = None; files = []; conversation = Some conversation
-         ; team_id = Some "TAPP" })
+         ; team_id = Some "TAPP"; context_entities = [] })
     |> expect_ingress
   in
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
@@ -1299,7 +1300,7 @@ let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
   Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
     ; user_name = Some "operator"; text = "이어서 볼게요"; ts; parent_user_id
     ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
-    ; files = []; conversation = None; team_id = None }
+    ; files = []; conversation = None; team_id = None; context_entities = [] }
 
 let thread_lanes env sw base ~dispatched =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -1349,7 +1350,8 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
     Gw.Message_create { channel_id = "C123"; thread_ts = Some "1710000700.000001"; user_id = "U123"
       ; user_name = Some "operator"; text = "<@USANGSU> 봐 주세요"; ts = "1710000700.000002"
       ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "USANGSU" ]; mentions_bot = false
-      ; bot_id = None; files = []; conversation = None; team_id = None } in
+      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; context_entities = [] } in
   expect_ingress (reply to_other);
   check int "a reply to the other app's bot starts no turn here" 0 !dispatched;
   check int "it still wakes this Keeper" 1 (List.length (pending_queue base));
@@ -1369,7 +1371,8 @@ let test_a_dropped_mention_still_joins_its_thread () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
       ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
-      ; bot_id = None; files = []; conversation = None; team_id = None } in
+      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; context_entities = [] } in
   (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
    | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
    | Ok _ | Error _ -> fail "a mention over the limit is dropped");
@@ -1461,7 +1464,7 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text; ts; parent_user_id = None
       ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
-      ; files = []; conversation = None; team_id = None } in
+      ; files = []; conversation = None; team_id = None; context_entities = [] } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
@@ -1501,7 +1504,7 @@ let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts 
     ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
-    ; team_id = Some team_id }
+    ; team_id = Some team_id; context_entities = [] }
 
 let recording_dispatch () =
   let dispatched = ref [] in
@@ -1702,6 +1705,78 @@ let test_own_app_keeper_posts_by_id_and_refuses_names () =
     (Result.is_error
        (post ~channel_id:"D888"
           (Channel_gate_slack_state.Unreachable Slack_app.App_verifying)))
+
+let test_viewing_context_metadata_and_observational_agent_events () =
+  with_bound_slack @@ fun env sw base ->
+  bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let seen_metadata = ref [] in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_
+      ~channel_workspace_id:_ ~keeper_name ~idempotency_key ~metadata ~content:_ =
+    seen_metadata := metadata :: !seen_metadata;
+    queued_receipt ~channel ~keeper_name ~idempotency_key
+  in
+  let submit ev =
+    G.For_testing.submit_event ~app:G.Shared_gateway ~deliver:(fun () -> ()) ingress
+      ~dispatch_for_delivery:(fun _ -> dispatch)
+      ~clock:(Eio.Stdenv.clock env) ~base_dir:base ev
+  in
+  let dm_with_context =
+    Gw.Message_create
+      { channel_id = "D777"; thread_ts = None; user_id = "U123"
+      ; user_name = Some "operator"; text = "이 채널 봐줘"; ts = "1710000033.000001"
+      ; parent_user_id = None; mentioned_user_ids = []
+      ; mentions_bot = false; bot_id = None; files = []
+      ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+      ; context_entities =
+          [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+      }
+  in
+  expect_ingress (submit dm_with_context);
+  (match !seen_metadata with
+   | [ metadata ] ->
+     check (option string) "viewing context propagated to slack metadata"
+       (Some "channel:C999(team:T123)")
+       (List.assoc_opt "slack.viewing_context" metadata);
+     check (option string) "viewing context propagated to connector-neutral metadata"
+       (Some "channel:C999(team:T123)")
+       (List.assoc_opt "viewing_context" metadata);
+     (match Gate_keeper_backend.surface_context_for_metadata ~channel:"slack" metadata with
+      | Some surface_ctx ->
+        (match Keeper_turn.surface_context_to_instructions surface_ctx with
+         | Some text ->
+           check bool "surface_context renders viewing context into Keeper instructions" true
+             (let needle = "channel:C999(team:T123)" in
+              let nlen = String.length needle in
+              let hlen = String.length text in
+              let rec scan i =
+                if i + nlen > hlen then false
+                else if String.sub text i nlen = needle then true
+                else scan (i + 1)
+              in
+              scan 0)
+         | None -> fail "expected Keeper_turn.surface_context_to_instructions output")
+      | None -> fail "expected Gate_keeper_backend.surface_context_for_metadata output")
+   | _ -> fail "expected one dispatch with viewing context");
+  List.iter
+    (fun (name, ev) ->
+       match submit ev with
+       | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
+       | Ok _ | Error _ -> fail (name ^ " must be ACKed as Observational_event"))
+    [ ( "app_home_opened"
+      , Gw.App_home_opened
+          { channel_id = "D777"; user_id = "U123"; tab = "messages"
+          ; context_entities = []; team_id = Some "T123" } )
+    ; ( "app_context_changed"
+      , Gw.App_context_changed
+          { context_entities =
+              [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
+          ; team_id = Some "T123" } )
+    ; ( "agent_session_title_changed"
+      , Gw.Agent_session_title_changed
+          { channel_id = "D777"; thread_ts = "1710000033.000001"
+          ; title = "채널 검토"; team_id = Some "T123" } )
+    ]
 
 (* RFC a-slack-app-is-one-keepers-agent §3.3: the stop button of an agent
    session stops that thread's work and nothing else. Driven through
@@ -1958,6 +2033,8 @@ let () =
             test_a_dm_rows_turn_posts_back_into_its_dm
         ; test_case "an Own_app Keeper posts by id and refuses names" `Quick
             test_own_app_keeper_posts_by_id_and_refuses_names
+        ; test_case "viewing context metadata and observational agent_view events" `Quick
+            test_viewing_context_metadata_and_observational_agent_events
         ; test_case "a feedback click is counted" `Quick test_a_feedback_click_is_counted
         ; test_case "the stop button stops only its thread's work" `Quick
             test_the_stop_button_stops_only_its_threads_work

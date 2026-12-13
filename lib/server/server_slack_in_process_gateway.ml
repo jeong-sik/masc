@@ -412,8 +412,22 @@ type accepted_inbound =
   ; outcome : (Channel_gate.outbound_message, Channel_gate.gate_error) result
   }
 
+let viewing_context_metadata = function
+  | [] -> []
+  | entities ->
+    let formatted =
+      String.concat ", " (List.map Gw.format_app_context_entity entities)
+    in
+    (* Emit both the Slack-specific diagnostic key and the connector-neutral
+       [viewing_context] key projected into [surface_context] by
+       {!Gate_keeper_backend.accept_connector}. *)
+    [ "slack.viewing_context", formatted
+    ; "viewing_context", formatted
+    ]
+
 let accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ~channel_id
-    ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot ~is_app_mention ~conversation =
+    ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot ~is_app_mention ~conversation
+    ~context_entities =
   record_event_workspace app team_id;
   match resolved_binding with
   | None ->
@@ -438,6 +452,7 @@ let accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team
       @ binding_metadata resolution.State.matched
       @ metadata_opt "slack.team_id" team_id
       @ metadata_opt "slack.thread_ts" thread_ts
+      @ viewing_context_metadata context_entities
       @ metadata_bool "slack.mentions_bot" mentions_bot
       @ metadata_bool "slack.is_app_mention" is_app_mention
       (* Connector-neutral key consumed by the gate recorder: the message named
@@ -608,7 +623,7 @@ let accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_i
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
       ; bot_id; files; conversation; team_id = _; parent_user_id = _
-      ; mentioned_user_ids = _ } -> (
+      ; mentioned_user_ids = _; context_entities } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in
@@ -625,7 +640,7 @@ let accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_i
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
         ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot
-        ~is_app_mention:false ~conversation)
+        ~is_app_mention:false ~conversation ~context_entities)
   | Gw.App_mention { channel_id; thread_ts; user_id; text; ts; files } ->
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
@@ -633,7 +648,7 @@ let accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_i
     accept_inbound ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
       ~channel_id ~thread_ts ~user_id
       ~user_name:None ~text ~ts ~mentions_bot:true ~is_app_mention:true
-      ~conversation:None
+      ~conversation:None ~context_entities:[]
   | Gw.Reaction_added _ ->
     (* Unreachable from the FSM's triggered lane: reactions are emitted on the
        ambient lane only (see {!Slack_gateway_state.step}). Kept explicit for
@@ -641,11 +656,9 @@ let accept_event ~app ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_i
     Slack_observability.record_gateway_event ~route:Slack_observability.Ambient
       Slack_observability.Reaction_added;
     None
-  | Gw.Agent_session_stopped _ ->
-    (* [submit_event] stops the session itself; a stop starts no turn. *)
-    None
-  | Gw.Feedback_given _ ->
-    (* [submit_event] counts the click itself; a rating starts no turn. *)
+  | Gw.Agent_session_stopped _ | Gw.Feedback_given _ | Gw.App_home_opened _
+  | Gw.App_context_changed _ | Gw.Agent_session_title_changed _ ->
+    (* [submit_event] handles control/observational events directly; none start a turn. *)
     None
   | Gw.Ignored_event _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Control
@@ -672,7 +685,8 @@ let resolve_event_identity ?user_directory (ev : Gw.slack_event) =
        in
        Gw.Message_create { message with user_name }
      | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-     | Gw.Feedback_given _ | Gw.Ignored_event _ -> ev)
+     | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
+     | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev)
 
 (* Mention rendering (issues #28376, #28401): [<@U…>] escapes become [@label]
    before the text reaches keeper prompts and durable transcripts. It waits
@@ -706,7 +720,8 @@ let rewrite_event_mentions ?user_directory ?bot_user_id ~keeper_name
   | Gw.App_mention ({ text; _ } as mention) ->
     Gw.App_mention { mention with text = rewrite text }
   | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-  | Gw.Ignored_event _ -> ev
+  | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
 (* What the directory found, written down, and what it did not find, read back.
 
@@ -735,7 +750,8 @@ let remember_resolved_names ~base_dir (ev : Gw.slack_event) =
        | None -> ev
        | Some name -> Gw.Message_create { message with user_name = Some name }))
   | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Ignored_event _ -> ev
+  | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ev
 
 let accepted_receipt (accepted : accepted_inbound) =
   let* _ = accepted.attention_event_id |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
@@ -802,7 +818,9 @@ let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
   | Gw.Message_create { channel_id; thread_ts; ts; _ } | Gw.App_mention { channel_id; thread_ts; ts; _ } ->
     Server_slack_joined_threads.remember_turn ~base_dir ~keeper_name
       { channel_id; root_ts = Option.value thread_ts ~default:ts }
-  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _ | Gw.Ignored_event _ -> ()
+  | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
+  | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ()
 
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id ingress
     ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
@@ -847,7 +865,8 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
                    ~matched:accepted.matched ~conversation ~team_id
                    ~channel_id ~thread_ts ~ts:event_id ~user_id original
                | Gw.Reaction_added _ | Gw.Agent_session_stopped _ | Gw.Feedback_given _
-               | Gw.Ignored_event _ ->
+               | Gw.App_home_opened _ | Gw.App_context_changed _
+               | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
                  ingress_refusal "expected original Slack message")
         in
         (match receipt with
@@ -894,9 +913,13 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
        to; a direct message arrives as message.im instead. *)
     submit ~channel_id ~conversation:None ~event_team_id:None ~event_id:ts
   | Gw.Agent_session_stopped { channel_id; thread_ts; event_ts; team_id = event_team_id } ->
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.Agent_session_stopped;
     stop_agent_session ~app ~base_dir ~channel_id ~thread_ts ~pressed_at:event_ts
       ~event_team_id
   | Gw.Feedback_given { feedback; channel_id; message_ts; team_id = event_team_id } ->
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.Feedback_given;
     (* Counted, not stored: only operator metrics read a rating (RFC
        a-slack-app-is-one-keepers-agent §3.5). A bot can post buttons with
        any value, so a rating counts only for the Keeper the channel belongs
@@ -922,6 +945,24 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id in
          (Slack_feedback.rating_label feedback.rating)
          channel_id message_ts;
        Ok (Gw.Intentionally_ignored Gw.Observational_event))
+  | Gw.App_home_opened { channel_id; user_id; tab; context_entities; team_id = _ } ->
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.App_home_opened;
+    Log.Server.info "Slack app_home_opened tab=%s channel=%s user=%s context_entities=%d"
+      tab channel_id user_id (List.length context_entities);
+    Ok (Gw.Intentionally_ignored Gw.Observational_event)
+  | Gw.App_context_changed { context_entities; team_id = _ } ->
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.App_context_changed;
+    Log.Server.debug "Slack app_context_changed entities=%s"
+      (String.concat ", " (List.map Gw.format_app_context_entity context_entities));
+    Ok (Gw.Intentionally_ignored Gw.Observational_event)
+  | Gw.Agent_session_title_changed { channel_id; thread_ts; title; team_id = _ } ->
+    Slack_observability.record_gateway_event ~route:Slack_observability.Control
+      Slack_observability.Agent_session_title_changed;
+    Log.Server.info "Slack agent_session_title_changed channel=%s thread=%s title=%S"
+      channel_id thread_ts title;
+    Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
     ignore (accept_event ~app ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
@@ -982,15 +1023,17 @@ let on_ambient ~app ~recover_triggered ?binding ?team_id ?user_directory ?bot_us
   record_event_workspace app team_id;
   match ev with
   | Gw.Message_create {channel_id; thread_ts; user_id; user_name; text; ts; parent_user_id;
-      mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id} ->
+      mentioned_user_ids; mentions_bot; bot_id=None; files; conversation; team_id=event_team_id;
+      context_entities = _} ->
     handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id ~base_dir ~team_id
       ~channel_id ~thread_ts ~user_id ~user_name ~text ~files ~ts ~parent_user_id
       ~mentioned_user_ids ~mentions_bot ~conversation ~event_team_id ()
   | Gw.Message_create {bot_id=Some _;_} | Gw.App_mention _ ->
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
-  | Gw.Agent_session_stopped _ | Gw.Feedback_given _ ->
-    (* Unreachable: the FSM emits a stop and a rating on the triggered lane
-       only. *)
+  | Gw.Agent_session_stopped _ | Gw.Feedback_given _ | Gw.App_home_opened _
+  | Gw.App_context_changed _ | Gw.Agent_session_title_changed _ ->
+    (* Unreachable: the FSM emits control/observational events on the triggered
+       lane only. *)
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ ->
     Slack_observability.record_gateway_event ~route:Slack_observability.Ambient
@@ -1014,11 +1057,18 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id ing
       let* _, mentions_bot = restore_original_source ~keeper_name:original.keeper_name
         ~team_id:surface.team_id ~channel_id:surface.channel_id ~thread_ts:surface.thread_ts
         ~ts:message.message_id ~user_id original in
+      let recovered_context_entities =
+        match ev with
+        | Gw.Message_create { context_entities; _ } -> context_entities
+        | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+        | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
+        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> []
+      in
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
         text=original.content_preview; ts=message.message_id; parent_user_id;
         mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
-        team_id=event_team_id} in
+        team_id=event_team_id; context_entities=recovered_context_entities} in
       submit_event ~app ?binding ?team_id:surface.team_id ingress ~dispatch_for_delivery ~clock
         ~base_dir original_event
     | (Surface_ref.Slack _ | Surface_ref.Dashboard _ | Surface_ref.Discord _ | Surface_ref.Webhook _
@@ -1080,7 +1130,8 @@ let submit_thread_message ~app ?deliver ?team_id ?user_directory ?bot_user_id in
   | Gw.Message_create { thread_ts = None; _ }
   | Gw.Message_create { bot_id = Some _; _ }
   | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
-  | Gw.Feedback_given _ | Gw.Ignored_event _ ->
+  | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
+  | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ ->
     (* Unreachable: the FSM hands over only a person's channel thread reply
        ([Slack_gateway_state.Emit_thread_message]). *)
     Log.Server.error "Slack thread lane got an event that is not a person's thread reply";

@@ -83,6 +83,16 @@ type message_authorship =
 
 val message_authorship : string option -> message_authorship
 
+(** One context entity Slack sends inside [context.entities[]] /
+    [app_context.entities[]] on [app_context_changed], [app_home_opened], and
+    [message.im] (https://docs.slack.dev/reference/events/app_context_changed). *)
+type app_context_entity =
+  | Channel_context of { channel_id : string; team_id : string option }
+  | Message_context of { channel_id : string; message_ts : string; team_id : string option }
+  | Other_context of { entity_type : string }
+
+val format_app_context_entity : app_context_entity -> string
+
 (** A Slack event inside an [events_api] envelope ([payload.event]). Closed sum of
     the events this gateway surfaces to the caller; others are {!Ignored_event}.
 
@@ -118,6 +128,9 @@ type slack_event =
           (** The workspace the Events API wrapper names ([payload.team_id]).
               [None] when the wrapper names none, or the event was decoded
               without one. *)
+      ; context_entities : app_context_entity list
+          (** What the user is viewing in Slack when [app_context_changed] is
+              subscribed, from [context.entities[]] or [app_context.entities[]]. *)
       }
   | App_mention of
       { channel_id : string
@@ -161,6 +174,29 @@ type slack_event =
           {!Slack_feedback.action_id}). The click starts no turn; the host
           counts it when the channel still belongs to the Keeper the button
           names. *)
+  | App_home_opened of
+      { channel_id : string
+      ; user_id : string
+      ; tab : string
+      ; context_entities : app_context_entity list
+      ; team_id : string option
+      }
+      (** A user opened the app's Messages or Home tab ([app_home_opened]).
+          Observational: logged and counted, starts no turn. *)
+  | App_context_changed of
+      { context_entities : app_context_entity list
+      ; team_id : string option
+      }
+      (** The user's active viewing context changed ([app_context_changed]).
+          Observational: logged and counted, starts no turn. *)
+  | Agent_session_title_changed of
+      { channel_id : string
+      ; thread_ts : string
+      ; title : string
+      ; team_id : string option
+      }
+      (** A user renamed an agent session thread ([agent_session_title_changed]).
+          Observational: logged and counted, starts no turn. *)
   | Ignored_event of string  (** Known event type we deliberately don't surface. *)
 
 (** An envelope after JSON parse. [envelope_id] is present on every envelope that

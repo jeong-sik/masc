@@ -567,6 +567,7 @@ let test_message_body_preserves_reply_thread () =
 let session_status_name = function
   | Masc.Keeper_chat_slack.Session_processing -> "processing"
   | Masc.Keeper_chat_slack.Session_active -> "active"
+  | Masc.Keeper_chat_slack.Session_suspended -> "suspended"
 
 let test_native_activity_failure_does_not_affect_delivery () =
   let statuses = ref [] in
@@ -1311,6 +1312,424 @@ let test_an_interrupted_turn_stops_its_stream () =
   check (list string) "stopStream left the session active" [ "processing" ]
     (List.rev_map session_status_name !statuses)
 
+let test_awaiting_gate_approval_suspends_agent_session () =
+  let statuses = ref [] in
+  let calls =
+    stream_calls_of_run
+      (tool_call 0 "Bash"
+       @ [ reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
+             "approval needed"
+         ; Masc.Keeper_chat_events.Status_block
+             { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
+         ; run_finished
+         ])
+  in
+  check bool "stream stops with session_status=suspended" true
+    (List.exists (fun line -> contains line "stop s1 suspended:") calls);
+  let _ =
+    run_adapter
+      ~set_activity_status:(fun ~status ->
+        statuses := status :: !statuses;
+        Ok ())
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-wait"; thread_id = "t" }
+      ; reply_details ~turn_outcome:Masc.Keeper_turn_outcome.Awaiting_gate_approval
+          "approval needed"
+      ; Masc.Keeper_chat_events.Status_block
+          { kind = Masc.Keeper_chat_blocks.Awaiting_gate_approval }
+      ; run_finished
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+  in
+  check (list string) "non-stream turn transitions processing -> suspended"
+    [ "processing"; "suspended" ]
+    (List.rev_map session_status_name !statuses);
+  let live_statuses = ref [] in
+  let _ =
+    run_adapter
+      ~set_activity_status:(fun ~status ->
+        live_statuses := status :: !live_statuses;
+        Ok ())
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-live-approval"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.Tool_approval_requested
+          { tool_call_id = "tc-1"
+          ; approval_id = "ap-1"
+          ; tool_call_name = "keeper_shell"
+          ; args = "{}"
+          ; question = "allow?"
+          ; because = "policy"
+          }
+      ; Masc.Keeper_chat_events.Tool_approval_settled
+          { tool_call_id = "tc-1"
+          ; approval_id = "ap-1"
+          ; outcome = Masc.Keeper_chat_events.Answered_approve
+          }
+      ; reply_details "approved and finished"
+      ; run_finished
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+  in
+  check (list string) "live tool approval transitions processing -> suspended -> processing -> active"
+    [ "processing"; "suspended"; "processing"; "active" ]
+    (List.rev_map session_status_name !live_statuses);
+  let errored_statuses = ref [] in
+  let _ =
+    run_adapter
+      ~set_activity_status:(fun ~status ->
+        errored_statuses := status :: !errored_statuses;
+        Ok ())
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-err-approval"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.Tool_approval_requested
+          { tool_call_id = "tc-2"
+          ; approval_id = "ap-2"
+          ; tool_call_name = "keeper_shell"
+          ; args = "{}"
+          ; question = "allow?"
+          ; because = "policy"
+          }
+      ; Masc.Keeper_chat_events.Event_error { message = "turn failed" }
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+  in
+  check (list string) "error while suspended returns session to active"
+    [ "processing"; "suspended"; "active" ]
+    (List.rev_map session_status_name !errored_statuses);
+  let retried_statuses = ref [] in
+  let _ =
+    run_adapter
+      ~set_activity_status:(fun ~status ->
+        retried_statuses := status :: !retried_statuses;
+        Ok ())
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-retry-approval"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.Tool_approval_requested
+          { tool_call_id = "tc-3"
+          ; approval_id = "ap-3"
+          ; tool_call_name = "keeper_shell"
+          ; args = "{}"
+          ; question = "allow?"
+          ; because = "policy"
+          }
+      ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
+          { runtime_id = Some "failover-runtime"; attempt_index = Some 1 }
+      ; reply_details "retried and finished"
+      ; run_finished
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+  in
+  check (list string)
+    "runtime attempt restart while suspended resumes processing then active"
+    [ "processing"; "suspended"; "processing"; "active" ]
+    (List.rev_map session_status_name !retried_statuses)
+
+let count_utf8_codepoints text =
+  let len = String.length text in
+  let rec loop pos count =
+    if pos >= len then count
+    else
+      let dec = String.get_utf_8_uchar text pos in
+      let step = max 1 (Uchar.utf_decode_length dec) in
+      loop (pos + step) (count + 1)
+  in
+  loop 0 0
+
+let test_stream_plan_mode_and_session_title_builders () =
+  let start_body =
+    Slack_chat_stream.For_testing.build_start_body ~channel_id:"C123"
+      ~thread_ts:"1710000000.000001"
+      ~recipient:(Slack_chat_stream.Channel_member { user_id = "U1"; team_id = "T1" })
+      ~task_display_mode:Slack_chat_stream.Task_display_plan
+      ~chunks:
+        [ Slack_chat_stream.Task_update
+            { id = "t1"; title = "Read"; status = Slack_chat_stream.Task_in_progress }
+        ]
+      ()
+    |> Yojson.Safe.to_string
+  in
+  check bool "task_display_mode plan encoded" true
+    (contains start_body "\"task_display_mode\":\"plan\"");
+  let plain_start_body =
+    Slack_chat_stream.For_testing.build_start_body ~channel_id:"C123"
+      ~thread_ts:"1710000000.000001"
+      ~recipient:Slack_chat_stream.Direct_message
+      ~chunks:[ Slack_chat_stream.Markdown_text "Hello." ]
+      ()
+    |> Yojson.Safe.to_string
+  in
+  check bool "task_display_mode omitted when not supplied" false
+    (contains plain_start_body "\"task_display_mode\"");
+  let status_with_title =
+    S.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
+      ~title:"오늘 배포 체크" ~status:Masc.Keeper_chat_slack.Session_processing ()
+  in
+  check bool "setStatus body includes optional title on session creation" true
+    (contains status_with_title "\"status\":\"processing\""
+     && contains status_with_title "\"title\":\"오늘 배포 체크\"");
+  let status_without_title =
+    S.build_session_status_body ~channel:"D123" ~thread_ts:"1710000000.000001"
+      ~status:Masc.Keeper_chat_slack.Session_active ()
+  in
+  check bool "setStatus body omits title when absent" false
+    (contains status_without_title "\"title\"");
+  check (option string) "blank prompt produces no title" None
+    (Slack_chat_stream.session_title_of_prompt "   \n\t ");
+  check (option string) "multiline prompt collapses to single line"
+    (Some "배포 현황 정리해줘")
+    (Slack_chat_stream.session_title_of_prompt "  배포 현황\n  정리해줘  ");
+  let exact_80 = String.make 80 'a' in
+  check (option string) "exact 80 codepoints fits without ellipsis"
+    (Some exact_80)
+    (Slack_chat_stream.session_title_of_prompt exact_80);
+  (match Slack_chat_stream.session_title_of_prompt (String.make 81 'b') with
+   | Some truncated ->
+     check int "81 ASCII chars truncates to 80 codepoints" 80
+       (count_utf8_codepoints truncated);
+     check bool "truncated ASCII ends with ellipsis" true
+       (String.ends_with ~suffix:"…" truncated)
+   | None -> fail "expected truncated ASCII title");
+  let long_hangul = String.concat "" (List.init 85 (fun _ -> "가")) in
+  (match Slack_chat_stream.session_title_of_prompt long_hangul with
+   | Some truncated ->
+     check int "85 Hangul chars truncates to 80 codepoints" 80
+       (count_utf8_codepoints truncated);
+     check bool "truncated Hangul ends with ellipsis" true
+       (String.ends_with ~suffix:"…" truncated)
+   | None -> fail "expected truncated Hangul title")
+
+let test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity () =
+  let tool scope =
+    let name = Printf.sprintf "t%d" scope in
+    [ tool_started scope name; tool_result scope name ]
+  in
+  let approval_requested ~call_id ~approval_id =
+    Masc.Keeper_chat_events.Tool_approval_requested
+      { tool_call_id = call_id
+      ; approval_id
+      ; tool_call_name = "keeper_shell"
+      ; args = "{}"
+      ; question = "allow?"
+      ; because = "policy"
+      }
+  in
+  let approval_settled ~call_id ~approval_id =
+    Masc.Keeper_chat_events.Tool_approval_settled
+      { tool_call_id = call_id
+      ; approval_id
+      ; outcome = Masc.Keeper_chat_events.Answered_approve
+      }
+  in
+  let run_rollover ~reject_first_stop events =
+    let calls = ref [] in
+    let statuses = ref [] in
+    let started = ref 0 in
+    let rejected_once = ref false in
+    let outcomes =
+      run_adapter
+        ~stream_transport:
+          { S.start_stream =
+              (fun ~chunks ->
+                calls := ("start: " ^ chunks_line chunks) :: !calls;
+                incr started;
+                Ok (Printf.sprintf "s%d" !started))
+          ; append_stream =
+              (fun ~ts ~chunks ->
+                calls := Printf.sprintf "append %s: %s" ts (chunks_line chunks) :: !calls;
+                Ok ())
+          ; stop_stream =
+              (fun ~wait ~ts ~chunks ~blocks ~session_status ->
+                calls := stop_line ~wait ~ts ~chunks ~blocks ~session_status :: !calls;
+                if reject_first_stop && String.equal ts "s1" && not !rejected_once then begin
+                  rejected_once := true;
+                  Error (Slack_chat_stream.Rejected { error = "invalid_blocks" })
+                end
+                else Ok ())
+          ; delete_stream =
+              (fun ~ts:_ -> fail "rollover run with answer must not delete streams")
+          }
+        ~set_activity_status:(fun ~status ->
+          statuses := status :: !statuses;
+          Ok ())
+        (Masc.Keeper_chat_events.Run_started
+           { run_id = "run-rollover-suspended"; thread_id = "t" }
+         :: events)
+        ~send_plain:(fun ~content:_ -> fail "streamed rollover does not send plain")
+        ~send_blocks:(fun ~content:_ ~blocks:_ ->
+          fail "streamed rollover does not send fallback blocks")
+    in
+    check bool "rollover run settles once" true (outcomes = [ Ok () ]);
+    let start_stop_calls =
+      List.filter
+        (fun call ->
+          String.starts_with ~prefix:"start" call
+          || String.starts_with ~prefix:"stop" call)
+        (List.rev !calls)
+    in
+    start_stop_calls, List.rev_map session_status_name !statuses
+  in
+  let primary_calls, primary_statuses =
+    run_rollover ~reject_first_stop:false
+      (List.concat_map tool (List.init 50 Fun.id)
+       @ [ approval_requested ~call_id:"tc-50" ~approval_id:"ap-50"
+         ; tool_started 50 "t50"
+         ; approval_settled ~call_id:"tc-50" ~approval_id:"ap-50"
+         ; approval_requested ~call_id:"tc-51" ~approval_id:"ap-51"
+         ; approval_settled ~call_id:"tc-51" ~approval_id:"ap-51"
+         ; tool_result 50 "t50"
+         ; reply_details "Done."
+         ; run_finished
+         ])
+  in
+  check (list string) "rollover while approval open stops s1 as suspended"
+    [ "start: card tool-0-1 t0 in_progress"
+    ; "stop s1 suspended: "
+    ; "start: card tool-50-1 t50 in_progress"
+    ; "stop s2 active: text Done. +1 blocks"
+    ]
+    primary_calls;
+  check (list string)
+    "last_activity_status stays synced across suspended rollover and subsequent approvals"
+    [ "processing"; "suspended"; "processing"; "suspended"; "processing" ]
+    primary_statuses;
+  let fallback_calls, fallback_statuses =
+    run_rollover ~reject_first_stop:true
+      (List.concat_map tool (List.init 50 Fun.id)
+       @ [ approval_requested ~call_id:"tc-50" ~approval_id:"ap-50"
+         ; tool_started 50 "t50"
+         ; approval_settled ~call_id:"tc-50" ~approval_id:"ap-50"
+         ; tool_result 50 "t50"
+         ; reply_details "Done."
+         ; run_finished
+         ])
+  in
+  check (list string) "rejected primary rollover fallback also stops s1 as suspended"
+    [ "start: card tool-0-1 t0 in_progress"
+    ; "stop s1 suspended: "
+    ; "stop s1 suspended (no wait): "
+    ; "start: card tool-50-1 t50 in_progress"
+    ; "stop s2 active: text Done. +1 blocks"
+    ]
+    fallback_calls;
+  check (list string) "fallback rollover keeps last_activity_status synced for settle"
+    [ "processing"; "suspended"; "processing" ]
+    fallback_statuses
+
+let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () =
+  let sample_task =
+    Slack_chat_stream.Task_update
+      { id = "t1"; title = "Read"; status = Slack_chat_stream.Task_in_progress }
+  in
+  check bool "task card chunk selects Task_display_plan" true
+    (S.task_display_mode_of_chunks [ sample_task ]
+     = Some Slack_chat_stream.Task_display_plan);
+  check bool "mixed markdown and task card selects Task_display_plan" true
+    (S.task_display_mode_of_chunks
+       [ Slack_chat_stream.Markdown_text "hi"; sample_task ]
+     = Some Slack_chat_stream.Task_display_plan);
+  check bool "markdown-only stream omits task_display_mode" true
+    (S.task_display_mode_of_chunks [ Slack_chat_stream.Markdown_text "hi" ]
+     = None);
+  check bool "empty chunk list omits task_display_mode" true
+    (S.task_display_mode_of_chunks [] = None);
+  let sent_status_calls = ref [] in
+  let set_activity_status =
+    S.make_initial_title_status_sender ~initial_session_title:"배포 현황 정리"
+      ~send:(fun ?title ~status () ->
+        sent_status_calls := (session_status_name status, title) :: !sent_status_calls;
+        Ok ())
+      ()
+  in
+  let _ =
+    run_adapter
+      ~set_activity_status
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-title"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.Tool_approval_requested
+          { tool_call_id = "tc-t1"
+          ; approval_id = "ap-t1"
+          ; tool_call_name = "keeper_shell"
+          ; args = "{}"
+          ; question = "allow?"
+          ; because = "policy"
+          }
+      ; Masc.Keeper_chat_events.Tool_approval_settled
+          { tool_call_id = "tc-t1"
+          ; approval_id = "ap-t1"
+          ; outcome = Masc.Keeper_chat_events.Answered_approve
+          }
+      ; reply_details "완료했습니다."
+      ; run_finished
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+  in
+  check (list (pair string (option string)))
+    "pending_initial_title is consumed once on first processing setStatus"
+    [ "processing", Some "배포 현황 정리"
+    ; "suspended", None
+    ; "processing", None
+    ; "active", None
+    ]
+    (List.rev !sent_status_calls);
+  let direct_calls = ref [] in
+  let direct_sender =
+    S.make_initial_title_status_sender ~initial_session_title:"첫 질문"
+      ~send:(fun ?title ~status () ->
+        direct_calls := (session_status_name status, title) :: !direct_calls;
+        Ok ())
+      ()
+  in
+  check bool "suspended before processing succeeds" true
+    (direct_sender ~status:Masc.Keeper_chat_slack.Session_suspended = Ok ());
+  check bool "first processing succeeds" true
+    (direct_sender ~status:Masc.Keeper_chat_slack.Session_processing = Ok ());
+  check bool "second processing succeeds" true
+    (direct_sender ~status:Masc.Keeper_chat_slack.Session_processing = Ok ());
+  check (list (pair string (option string)))
+    "non-processing status does not consume pending_initial_title"
+    [ "suspended", None
+    ; "processing", Some "첫 질문"
+    ; "processing", None
+    ]
+    (List.rev !direct_calls);
+  check (option string) "root DM derives normalized initial session title"
+    (Some "배포 현황 정리해줘")
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:(Some "1710000001.000100")
+       ~prompt:"  배포 현황\n  정리해줘  ");
+  check (option string) "DM thread reply omits initial session title" None
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:(Some "1710000002.000200")
+       ~prompt:"추가 질문입니다");
+  check (option string) "channel message omits initial session title" None
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:None
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:(Some "1710000001.000100")
+       ~prompt:"채널 질문입니다");
+  check (option string) "root DM with blank prompt omits initial session title" None
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:(Some "1710000001.000100")
+       ~prompt:"   \t\n ");
+  check (option string) "DM missing thread_ts omits initial session title" None
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:None
+       ~external_message_id:(Some "1710000001.000100")
+       ~prompt:"질문");
+  check (option string) "DM missing external_message_id omits initial session title" None
+    (Masc.Keeper_chat_slack.initial_session_title_of_turn
+       ~direct_messages_team_id:(Some "T123")
+       ~thread_ts:(Some "1710000001.000100")
+       ~external_message_id:None
+       ~prompt:"질문")
+
 let () =
   run "keeper_chat_slack"
     [
@@ -1446,6 +1865,14 @@ let () =
             test_a_stream_the_person_stopped_takes_no_more_cards
         ; test_case "an interrupted turn stops its stream" `Quick
             test_an_interrupted_turn_stops_its_stream
+        ; test_case "awaiting approval suspends the Slack agent session" `Quick
+            test_awaiting_gate_approval_suspends_agent_session
+        ; test_case "50-card rollover preserves suspended status and syncs activity" `Quick
+            test_fifty_card_rollover_preserves_suspended_status_and_syncs_activity
+        ; test_case "plan display mode and session title builders match Slack wire" `Quick
+            test_stream_plan_mode_and_session_title_builders
+        ; test_case "production wiring selects plan mode, consumes initial title once, and derives root DM title" `Quick
+            test_production_wiring_task_display_mode_initial_title_and_dm_derivation
         ] )
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick

@@ -12,9 +12,18 @@
 
 (** The agent-session state a call leaves the thread in
     ([agents.sessions.setStatus], [chat.stopStream]'s [session_status]). *)
-type session_status = Session_processing | Session_active
+type session_status =
+  | Session_processing
+  | Session_active
+  | Session_suspended
 
 val session_status_wire : session_status -> string
+
+(** How [chat.startStream] displays [task_update] chunks: grouped inside a
+    collapsible plan block ([Task_display_plan]). Omit [task_display_mode] for
+    Slack's default interleaved timeline display. *)
+type task_display_mode =
+  | Task_display_plan
 
 (** A task card's state. Slack's [pending] is left out: the default
     [timeline] display does not show a pending card. *)
@@ -79,6 +88,7 @@ val start :
   channel_id:string ->
   thread_ts:string ->
   recipient:recipient ->
+  ?task_display_mode:task_display_mode ->
   chunks:chunk list ->
   unit ->
   (string, error) result
@@ -113,3 +123,20 @@ val stop :
 (** [chat.stopStream]: [chunks] are the stream's last content, [blocks] (at
     most 50) render under it, and the thread's agent session becomes
     [session_status]. *)
+
+val session_title_of_prompt : string -> string option
+(** Derive a compact single-line agent session title (at most 80 UTF-8
+    codepoints) from an opening user message. [None] when the message has no
+    non-whitespace text. *)
+
+module For_testing : sig
+  val build_start_body :
+    channel_id:string ->
+    thread_ts:string ->
+    recipient:recipient ->
+    ?task_display_mode:task_display_mode ->
+    chunks:chunk list ->
+    unit ->
+    Yojson.Safe.t
+  (** Pure [chat.startStream] JSON payload builder, exposed for unit tests. *)
+end

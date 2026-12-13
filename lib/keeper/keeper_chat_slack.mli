@@ -15,10 +15,11 @@
 
     @since 2.145.0 *)
 
-(** The two agent-session states a turn sets. *)
+(** The agent-session states a turn can set. *)
 type session_status = Slack_chat_stream.session_status =
   | Session_processing
   | Session_active
+  | Session_suspended
 
 type error =
   | Network of string
@@ -66,12 +67,25 @@ val stream_recipient :
     channel message names its sender and workspace; with either missing
     there is no stream. *)
 
+val initial_session_title_of_turn :
+  direct_messages_team_id:string option ->
+  thread_ts:string option ->
+  external_message_id:string option ->
+  prompt:string ->
+  string option
+(** Derive an initial agent session title only for a newly opened root DM
+    thread ([direct_messages_team_id = Some _] and
+    [thread_ts = external_message_id]). Thread replies, channel messages, and
+    blank prompts return [None] so existing session titles are never
+    overwritten. *)
+
 val adapter_loop :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
   token:string ->
   channel:string ->
   ?thread_ts:string ->
   ?recipient:Slack_chat_stream.recipient ->
+  ?initial_session_title:string ->
   keeper_name:string ->
   events:Keeper_chat_events.t ->
   ?base_url:string ->
@@ -156,6 +170,28 @@ module For_testing : sig
     content:string -> event_blocks:Yojson.Safe.t list -> Yojson.Safe.t list
   (** Merge text-derived blocks with explicitly emitted rich event blocks in
       final delivery order. *)
+
+  val build_session_status_body :
+    channel:string ->
+    thread_ts:string ->
+    ?title:string ->
+    status:session_status ->
+    unit ->
+    string
+  (** Pure agents.sessions.setStatus JSON builder used to prove session status
+      and optional initial session title encoding. *)
+
+  val task_display_mode_of_chunks :
+    Slack_chat_stream.chunk list -> Slack_chat_stream.task_display_mode option
+  (** Production [chat.startStream] task_display_mode selection helper. *)
+
+  val make_initial_title_status_sender :
+    ?initial_session_title:string ->
+    send:(?title:string -> status:session_status -> unit -> (unit, error) result) ->
+    unit ->
+    (status:session_status -> (unit, error) result)
+  (** Production once-only initial session title consumption wrapper used by
+      {!adapter_loop}. *)
 
   val build_message_body :
     channel:string ->

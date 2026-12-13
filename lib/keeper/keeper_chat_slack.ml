@@ -319,21 +319,30 @@ let build_message_body ~channel ~content ~blocks ?thread_ts () =
 type session_status = Slack_chat_stream.session_status =
   | Session_processing
   | Session_active
+  | Session_suspended
 
 (* [thread_ts] is required in a DM as well as in a channel: without it Slack
-   answers [thread_ts_required] (RFC a-slack-app-is-one-keepers-agent §6). *)
-let build_session_status_body ~channel ~thread_ts ~status =
+   answers [thread_ts_required] (RFC a-slack-app-is-one-keepers-agent §6).
+   [title] is optional and applies when [agents.sessions.setStatus] creates a
+   new thread session. *)
+let build_session_status_body ~channel ~thread_ts ?title ~status () =
+  let title_field =
+    match title with
+    | Some value when String.trim value <> "" -> [ "title", `String value ]
+    | Some _ | None -> []
+  in
   `Assoc
-    [ "channel_id", `String channel
-    ; "thread_ts", `String thread_ts
-    ; "status", `String (Slack_chat_stream.session_status_wire status)
-    ]
+    ([ "channel_id", `String channel
+     ; "thread_ts", `String thread_ts
+     ; "status", `String (Slack_chat_stream.session_status_wire status)
+     ]
+     @ title_field)
   |> Yojson.Safe.to_string
 
 let set_session_status ?clock
     ?(timeout_sec = Masc_http_client.default_request_timeout_sec)
-    ~token ~channel ~thread_ts ~status () =
-  let body = build_session_status_body ~channel ~thread_ts ~status in
+    ?title ~token ~channel ~thread_ts ~status () =
+  let body = build_session_status_body ~channel ~thread_ts ?title ~status () in
   match
     Masc_http_client.post_sync ?clock ~timeout_sec
       ~url:"https://slack.com/api/agents.sessions.setStatus"
@@ -774,6 +783,15 @@ let adapter_loop_with_transport
      delivered it, so the links, images and audio the turn produced stay out
      of this channel too. *)
   let settled_by_effect = ref false in
+  let awaiting_approval = ref false in
+  let open_approvals = ref [] in
+  let clear_approval_waits () =
+    awaiting_approval := false;
+    open_approvals := []
+  in
+  let terminal_session_status () =
+    if !awaiting_approval then Session_suspended else Session_active
+  in
   let activity_error_logged = ref false in
   let last_activity_status = ref None in
   let update_activity status =
@@ -793,16 +811,19 @@ let adapter_loop_with_transport
     end
   in
   (* The session stays [processing], and its stop button shown, until the
-     turn ends: Slack does not end it when a reply arrives. [setStatus]
-     creates a session it does not find, so only a turn that set
-     [processing] sets [active]. *)
+     turn ends: Slack does not end it when a reply arrives. While a mid-turn
+     tool approval is open the session moves to [suspended] and resumes
+     [processing] once settled. [setStatus] creates a session it does not
+     find, so only a turn that entered [processing] (or [suspended]) moves to
+     the terminal status on exit. *)
   let end_activity () =
     match !last_activity_status with
-    | Some Session_processing -> update_activity Session_active
+    | Some (Session_processing | Session_suspended) ->
+      update_activity (terminal_session_status ())
     | Some Session_active | None -> ()
   in
-  (* [chat.stopStream] left the session [active]. *)
-  let stopped_active () = last_activity_status := Some Session_active in
+  (* [chat.stopStream] left the session in [status]. *)
+  let stopped_as status = last_activity_status := Some status in
   let stream_failed ~call error =
     Log.Keeper.warn "keeper_chat_slack: %s failed: %s" call
       (Format.asprintf "%a" Slack_chat_stream.pp_error error)
@@ -869,9 +890,15 @@ let adapter_loop_with_transport
          then begin
            (* Slack would drop the card past its limit: this message ends,
               with its cards as they now are, and a new one carries the open
-              cards on. The session stays [processing]. *)
+              cards on. Keep the session [suspended] while an approval is
+              pending, otherwise [processing]. *)
            mark_unsent (List.filter on_message shown);
            let held = unsent_cards card_ids in
+           let rollover_status =
+             if !open_approvals <> [] || !awaiting_approval then
+               Session_suspended
+             else Session_processing
+           in
            let roll_over ~also =
              earlier_streams := ts :: !earlier_streams;
              start_with_cards transport ~also
@@ -879,9 +906,10 @@ let adapter_loop_with_transport
            match
              transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
                ~chunks:(task_chunks held) ~blocks:[]
-               ~session_status:Session_processing
+               ~session_status:rollover_status
            with
            | Ok () ->
+             stopped_as rollover_status;
              mark_sent held;
              roll_over ~also:[]
            | Error Slack_chat_stream.Stopped_by_user -> stream := Stopped_by_user { ts }
@@ -897,9 +925,9 @@ let adapter_loop_with_transport
              stream_failed ~call:"chat.stopStream" error;
              (match
                 transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
-                  ~chunks:[] ~blocks:[] ~session_status:Session_processing
+                  ~chunks:[] ~blocks:[] ~session_status:rollover_status
               with
-              | Ok () -> ()
+              | Ok () -> stopped_as rollover_status
               | Error error -> stream_failed ~call:"chat.stopStream" error);
              roll_over ~also:(closed_cards held)
            | Error
@@ -959,9 +987,9 @@ let adapter_loop_with_transport
              the run moved on from them. *)
           (match
              transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts ~chunks:[]
-               ~blocks:[] ~session_status:Session_active
+               ~blocks:[] ~session_status:(terminal_session_status ())
            with
-           | Ok () -> stopped_active ()
+           | Ok () -> stopped_as (terminal_session_status ())
            | Error error -> stream_failed ~call:"chat.stopStream" error);
           [ ts ]
         | None -> []
@@ -984,13 +1012,14 @@ let adapter_loop_with_transport
      whose latest state Slack has not taken, with [blocks] under them. *)
   let finish_stream transport ~ts ~card_ids ~chunks ~blocks =
     let held = task_chunks (unsent_cards card_ids) in
+    let final_status = terminal_session_status () in
     match
       transport.stop_stream ~wait:Slack_chat_stream.Wait_once ~ts
-        ~chunks:(held @ chunks) ~blocks ~session_status:Session_active
+        ~chunks:(held @ chunks) ~blocks ~session_status:final_status
     with
     | Ok () ->
       stream := Finished;
-      stopped_active ();
+      stopped_as final_status;
       Ended_as_asked
     | Error error ->
       stream_failed ~call:"chat.stopStream" error;
@@ -1004,11 +1033,11 @@ let adapter_loop_with_transport
             until Slack ends it. *)
          (match
             transport.stop_stream ~wait:Slack_chat_stream.Return_at_once ~ts
-              ~chunks:held ~blocks:[] ~session_status:Session_active
+              ~chunks:held ~blocks:[] ~session_status:final_status
           with
           | Ok () ->
             stream := Finished;
-            stopped_active ()
+            stopped_as final_status
           | Error error -> stream_failed ~call:"chat.stopStream" error);
          Refused
        | Maybe_applied error -> Failed error)
@@ -1134,6 +1163,7 @@ let adapter_loop_with_transport
      the session is set [active] either way. Nothing here waits out a rate
      limit: each call ends within its request timeout. *)
   let close_interrupted () =
+    clear_approval_waits ();
     (match stream_transport, current_stream () with
      | Some transport, Some (ts, card_ids) ->
        mark_unsent (Keeper_chat_slack_cards.fail_open !cards);
@@ -1144,7 +1174,7 @@ let adapter_loop_with_transport
         with
         | Ok () ->
           stream := Finished;
-          stopped_active ()
+          stopped_as Session_active
         | Error error -> stream_failed ~call:"chat.stopStream" error)
      | None, _ | Some _, None -> ());
     end_activity ()
@@ -1156,6 +1186,7 @@ let adapter_loop_with_transport
            reply to deliver, so the stream goes away, and the turn layer is
            waiting on this result. The settlement names the missing terminal
            whatever the cleanup returns; a failed cleanup is logged. *)
+        clear_approval_waits ();
         (match discard_streams () with
          | Ok () -> ()
          | Error error ->
@@ -1191,6 +1222,14 @@ let adapter_loop_with_transport
            | Keeper_turn_outcome.Continuation_checkpoint
            | Keeper_turn_outcome.Input_restart
            | Keeper_turn_outcome.Awaiting_gate_approval -> false);
+        (awaiting_approval :=
+           match details.turn_outcome with
+           | Keeper_turn_outcome.Awaiting_gate_approval -> true
+           | Keeper_turn_outcome.Terminal_effect_settled
+           | Keeper_turn_outcome.Visible_reply
+           | Keeper_turn_outcome.No_visible_reply
+           | Keeper_turn_outcome.Continuation_checkpoint
+           | Keeper_turn_outcome.Input_restart -> false);
         draft := Keeper_chat_reply_draft.settle !draft details;
         answer_turn := Some details.turn_ref;
         loop ()
@@ -1239,12 +1278,14 @@ let adapter_loop_with_transport
            leaves its status here. *)
         loop ()
     | Event_error { message } ->
+        clear_approval_waits ();
         let result = deliver_notice (Keeper_chat_run_signal.failure_notice message) in
         on_send_result result;
         on_visible_reply result;
         end_activity ();
         Keeper_chat_events.reader_gone events
     | Run_started { run_id = _; thread_id = _ } ->
+        clear_approval_waits ();
         (match discard_streams () with
          | Ok () -> ()
          | Error error ->
@@ -1265,6 +1306,11 @@ let adapter_loop_with_transport
     | Agent_core_runtime_attempt_started _ ->
         (* The interrupted attempt's text and blocks are dropped; its open
            cards ended as errors above. *)
+        clear_approval_waits ();
+        (match !last_activity_status with
+         | Some Session_suspended -> update_activity Session_processing
+         | Some (Session_processing | Session_active) | None -> ());
+        settled_by_effect := false;
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;
         acc_blocks := [];
@@ -1329,13 +1375,23 @@ let adapter_loop_with_transport
     | Native_tool_progress _ ->
         (* The task cards took these above. *)
         loop ()
-    (* An approval prompt has no operator on a connector channel: nobody is
-       sitting there to answer y/n, and posting the question would ask a room
-       to decide something it cannot. Approval is offered on the operator's
-       own surface, so this never arrives here -- it is spelled out rather
-       than left to a catch-all so a future surface has to make the same
-       decision deliberately. *)
-    | Tool_approval_requested _ | Tool_approval_settled _
+    (* An approval prompt is answered on the operator's own surface, never by
+       posting a y/n prompt into the Slack room. While the turn is parked
+       waiting on an operator decision, move Slack's agent session to
+       [suspended] and resume [processing] once every open approval settles. *)
+    | Tool_approval_requested { approval_id; _ } ->
+        if not (List.mem approval_id !open_approvals) then
+          open_approvals := approval_id :: !open_approvals;
+        update_activity Session_suspended;
+        loop ()
+    | Tool_approval_settled { approval_id; _ } ->
+        open_approvals :=
+          List.filter (fun id -> not (String.equal id approval_id)) !open_approvals;
+        (match !open_approvals, !last_activity_status with
+         | [], Some Session_suspended -> update_activity Session_processing
+         | [], (Some (Session_processing | Session_active) | None)
+         | _ :: _, (Some _ | None) -> ());
+        loop ()
     | Tool_transcript_committed _ ->
         loop ()
     | Link_block { url; title; description; image = _ } ->
@@ -1370,14 +1426,48 @@ let stream_recipient ~direct_messages_team_id ~team_id ~user_id =
     Some (Slack_chat_stream.Channel_member { user_id; team_id })
   | None, (Some _ | None) -> None
 
-let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~keeper_name ~events
-    ?base_url ?on_visible_reply ?on_send_result () =
+let initial_session_title_of_turn ~direct_messages_team_id ~thread_ts
+    ~external_message_id ~prompt =
+  match direct_messages_team_id, thread_ts, external_message_id with
+  | Some _, Some t_ts, Some msg_ts when String.equal t_ts msg_ts ->
+    Slack_chat_stream.session_title_of_prompt prompt
+  | (Some _ | None), (Some _ | None), (Some _ | None) -> None
+
+let task_display_mode_of_chunks chunks =
+  if
+    List.exists
+      (function
+        | Slack_chat_stream.Task_update _ -> true
+        | Slack_chat_stream.Markdown_text _ -> false)
+      chunks
+  then Some Slack_chat_stream.Task_display_plan
+  else None
+
+let make_initial_title_status_sender ?initial_session_title ~send () =
+  let pending_initial_title = ref initial_session_title in
+  fun ~status ->
+    let title =
+      match status, !pending_initial_title with
+      | Session_processing, Some value ->
+        pending_initial_title := None;
+        Some value
+      | (Session_active | Session_suspended), (Some _ | None)
+      | Session_processing, None ->
+        None
+    in
+    send ?title ~status ()
+
+let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient
+    ?initial_session_title ~keeper_name ~events ?base_url ?on_visible_reply
+    ?on_send_result () =
   let set_activity_status =
     match thread_ts with
     | Some thread_ts ->
         Some
-          (fun ~status ->
-             set_session_status ~clock ~token ~channel ~thread_ts ~status ())
+          (make_initial_title_status_sender ?initial_session_title
+             ~send:(fun ?title ~status () ->
+               set_session_status ~clock ~token ~channel ~thread_ts ?title ~status ())
+             ())
     | None ->
         Log.Keeper.debug
           "keeper_chat_slack: agent session status unavailable without thread_ts";
@@ -1389,8 +1479,9 @@ let adapter_loop ~clock ~token ~channel ?thread_ts ?recipient ~keeper_name ~even
       Some
         { start_stream =
             (fun ~chunks ->
+              let task_display_mode = task_display_mode_of_chunks chunks in
               Slack_chat_stream.start ~clock ~wait:Slack_chat_stream.Wait_once ~token
-                ~channel_id:channel ~thread_ts ~recipient ~chunks ())
+                ~channel_id:channel ~thread_ts ~recipient ?task_display_mode ~chunks ())
         ; append_stream =
             (fun ~ts ~chunks ->
               Slack_chat_stream.append ~clock ~wait:Slack_chat_stream.Wait_once
@@ -1444,6 +1535,9 @@ module For_testing = struct
   let content_blocks_of_text = content_blocks_of_text
   let message_blocks_of_text = message_blocks_of_text
   let final_message_blocks = final_message_blocks
+  let build_session_status_body = build_session_status_body
+  let task_display_mode_of_chunks = task_display_mode_of_chunks
+  let make_initial_title_status_sender = make_initial_title_status_sender
   let build_message_body = build_message_body
 
   let adapter_loop = adapter_loop_with_transport

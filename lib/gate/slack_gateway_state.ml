@@ -45,6 +45,21 @@ type conversation_kind =
   | Group_direct_message
   | App_home_messages
 
+type app_context_entity =
+  | Channel_context of { channel_id : string; team_id : string option }
+  | Message_context of { channel_id : string; message_ts : string; team_id : string option }
+  | Other_context of { entity_type : string }
+
+let format_app_context_entity = function
+  | Channel_context { channel_id; team_id = None } -> "channel:" ^ channel_id
+  | Channel_context { channel_id; team_id = Some team_id } ->
+    Printf.sprintf "channel:%s(team:%s)" channel_id team_id
+  | Message_context { channel_id; message_ts; team_id = None } ->
+    Printf.sprintf "message:%s@%s" channel_id message_ts
+  | Message_context { channel_id; message_ts; team_id = Some team_id } ->
+    Printf.sprintf "message:%s@%s(team:%s)" channel_id message_ts team_id
+  | Other_context { entity_type } -> entity_type
+
 type slack_event =
   | Message_create of
       { channel_id : string
@@ -60,6 +75,7 @@ type slack_event =
       ; files : inbound_file list
       ; conversation : conversation_kind option
       ; team_id : string option
+      ; context_entities : app_context_entity list
       }
   | App_mention of
       { channel_id : string
@@ -85,6 +101,23 @@ type slack_event =
       { feedback : Slack_feedback.t
       ; channel_id : string
       ; message_ts : string
+      ; team_id : string option
+      }
+  | App_home_opened of
+      { channel_id : string
+      ; user_id : string
+      ; tab : string
+      ; context_entities : app_context_entity list
+      ; team_id : string option
+      }
+  | App_context_changed of
+      { context_entities : app_context_entity list
+      ; team_id : string option
+      }
+  | Agent_session_title_changed of
+      { channel_id : string
+      ; thread_ts : string
+      ; title : string
       ; team_id : string option
       }
   | Ignored_event of string
@@ -247,6 +280,10 @@ let admission (cfg : config) = function
   | Feedback_given _ ->
     (* A rating starts no turn; whoever pressed it, it is counted. *)
     Turn
+  | App_home_opened _ | App_context_changed _ | Agent_session_title_changed _ ->
+    (* Observational agent_view events: routed to host for metrics/logging and
+       immediately ACKed; never start a turn. *)
+    Turn
   | Ignored_event _ -> Not_a_turn
 ;;
 
@@ -327,6 +364,9 @@ let step t ~now_mono input =
           | App_mention _
           | Agent_session_stopped _
           | Feedback_given _
+          | App_home_opened _
+          | App_context_changed _
+          | Agent_session_title_changed _
           | Ignored_event _ ->
             []))
     in
@@ -352,7 +392,10 @@ let step t ~now_mono input =
        (t, [ Emit_event { envelope_id; event = e } ])
      | Some (Ignored_event reason) ->
        (t, ack_effect env @ log `Info ("slack interactive payload ignored: " ^ reason))
-     | Some (Message_create _ | App_mention _ | Reaction_added _ | Agent_session_stopped _)
+     | Some
+         ( Message_create _ | App_mention _ | Reaction_added _
+         | Agent_session_stopped _ | App_home_opened _ | App_context_changed _
+         | Agent_session_title_changed _ )
      | None ->
        (t, ack_effect env))
   | Connected, Envelope_received ({ kind = Ignored_env _; envelope_id } as env) ->
@@ -508,6 +551,43 @@ let message_authorship = function
   | Some subtype -> Room_change subtype
 ;;
 
+(* Slack docs name the viewing context object [context] on event references
+   and [app_context] in migration guides; accept either key cleanly. *)
+let decode_context_entities payload =
+  let context_obj =
+    match Json_util.assoc_member_opt "context" payload with
+    | Some (`Assoc _ as obj) -> Some obj
+    | Some _ | None ->
+      (match Json_util.assoc_member_opt "app_context" payload with
+       | Some (`Assoc _ as obj) -> Some obj
+       | Some _ | None -> None)
+  in
+  match Option.bind context_obj (Json_util.assoc_member_opt "entities") with
+  | Some (`List items) ->
+    List.filter_map
+      (fun item ->
+         let entity_type = string_field "type" item in
+         let team_id = string_field_opt "team_id" item in
+         match entity_type with
+         | "" -> None
+         | "slack#/types/channel_id" ->
+           (match string_field_opt "value" item with
+            | Some channel_id when not (String.equal channel_id "") ->
+              Some (Channel_context { channel_id; team_id })
+            | Some _ | None -> None)
+         | "slack#/types/message_context" ->
+           (match object_field "value" item with
+            | Ok value ->
+              let channel_id = string_field "channel_id" value in
+              let message_ts = string_field "message_ts" value in
+              if String.equal channel_id "" || String.equal message_ts "" then None
+              else Some (Message_context { channel_id; message_ts; team_id })
+            | Error _ -> None)
+         | other -> Some (Other_context { entity_type = other }))
+      items
+  | Some _ | None -> []
+;;
+
 let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
@@ -533,6 +613,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
         Option.bind (string_field_opt "channel_type" payload)
           conversation_kind_of_channel_type
       in
+      let context_entities = decode_context_entities payload in
       if String.equal channel_id "" || String.equal ts "" then
         Error "message event missing channel/ts"
       else
@@ -551,6 +632,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; files
              ; conversation
              ; team_id
+             ; context_entities
              }))
   | "app_mention" ->
     let channel_id = string_field "channel" payload in
@@ -589,6 +671,26 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
        || String.equal event_ts "" then
       Error "agent_session_stopped event missing channel/thread_ts/event_ts"
     else Ok (Agent_session_stopped { channel_id; thread_ts; event_ts; team_id })
+  | "app_home_opened" ->
+    let channel_id = string_field "channel" payload in
+    let user_id = string_field "user" payload in
+    let tab = string_field "tab" payload in
+    let context_entities = decode_context_entities payload in
+    if String.equal (String.trim channel_id) "" || String.equal (String.trim user_id) "" then
+      Error "app_home_opened event missing channel/user"
+    else
+      Ok (App_home_opened { channel_id; user_id; tab; context_entities; team_id })
+  | "app_context_changed" ->
+    let context_entities = decode_context_entities payload in
+    Ok (App_context_changed { context_entities; team_id })
+  | "agent_session_title_changed" ->
+    let channel_id = string_field "channel" payload in
+    let thread_ts = string_field "thread_ts" payload in
+    let title = string_field "title" payload in
+    if String.equal (String.trim channel_id) "" || String.equal (String.trim thread_ts) "" then
+      Error "agent_session_title_changed event missing channel/thread_ts"
+    else
+      Ok (Agent_session_title_changed { channel_id; thread_ts; title; team_id })
   | other -> Ok (Ignored_event other)
 ;;
 

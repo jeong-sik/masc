@@ -663,6 +663,11 @@ let carrier_with_context ~base_path ~artifact_reader_available snapshot inline_c
 let carrier ~base_path ~artifact_reader_available snapshot =
   carrier_with_context ~base_path ~artifact_reader_available snapshot (developer_context snapshot)
 
+let prepare_carriers ~base_path ~read_media snapshot =
+  let context = prepared_context ~read_media snapshot in
+  fun ~artifact_reader_available ->
+    carrier_with_context ~base_path ~artifact_reader_available snapshot context
+
 let carrier_form carrier =
   match Atomic.get carrier.carried with
   | Carried_inline -> Inline
@@ -800,11 +805,10 @@ let run_carrier_load run =
   | None ->
     let* snapshot =
       load ~base_path:run.run_base_path ~keeper_name:run.run_keeper_name ~viewer:run.run_viewer in
-    let context = prepared_context ~read_media:run.run_read_media snapshot in
     let loaded =
       snapshot,
-      carrier_with_context ~base_path:run.run_base_path
-        ~artifact_reader_available:run.run_reader_available snapshot context in
+      prepare_carriers ~base_path:run.run_base_path ~read_media:run.run_read_media
+        snapshot ~artifact_reader_available:run.run_reader_available in
     Atomic.set run.run_loaded (Some loaded);
     Ok loaded
 

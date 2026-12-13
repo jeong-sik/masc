@@ -302,6 +302,14 @@ val carrier :
     keeper_artifact_read: the [By_address] text then says how to read the blob,
     and otherwise that the request cannot read it. *)
 
+val prepare_carriers :
+  base_path:string -> read_media:media_reader option -> snapshot ->
+  (artifact_reader_available:bool -> carrier)
+(** Prepare the inline data and attachment readings once on the owning
+    fiber. Each call of the returned function starts an independent inline
+    projection of those same bytes. Used when considering a resume must
+    not select a form for a fresh session, or a hook changes the reader. *)
+
 val carrier_form : carrier -> form
 
 val carrier_context : carrier -> string list

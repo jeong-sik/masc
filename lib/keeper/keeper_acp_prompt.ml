@@ -5,14 +5,12 @@ module Outbox = Keeper_client_tool_outbox
 module Fit = Keeper_acp_start_fit
 module Session_store = Keeper_official_client_session_store
 
-type start =
-  { prompt : string
-  ; system_prompt_append : string option
-  ; messages : Agent_core.Types.message list
+type results =
+  { snapshot : Outbox.snapshot
+  ; start_carrier : Outbox.carrier
+  ; resume_carrier : Outbox.carrier
+  ; record_delivery : Host.transmitted_model_input -> unit
   }
-
-(* The prompt has one text block. Images have their own validation. *)
-let prompt_bytes prompt = Acp.prompt_text_bytes [ Acp.Text_block prompt ]
 
 (* A failed write leaves the results inline. The history fit and final
    typed refusal remain authoritative. *)
@@ -25,6 +23,60 @@ let switch ~keeper_name carrier =
       "ACP retained results stay inline after address preparation failed: %s" detail;
     false
 ;;
+
+let results_for_run ~base_path ~keeper_name ~viewer ~read_media =
+  (* Serial attempts share the first successful read. A new receipt stays
+     outside the snapshot that the eventual acceptance will acknowledge. *)
+  let loaded = ref None in
+  let last_delivery = ref None in
+  let load () =
+    match !loaded with
+    | Some results -> Ok results
+    | None ->
+      let* snapshot = Outbox.load ~base_path ~keeper_name ~viewer in
+      let project = Outbox.prepare_carriers ~base_path ~read_media snapshot in
+      loaded := Some (snapshot, project);
+      Ok (snapshot, project)
+  in
+  fun (prepared : Host.prepared_turn) ->
+    let* snapshot, project = load () in
+    let artifact_reader_available =
+      Outbox.receipt_ids snapshot <> []
+      && Result.is_ok (Keeper_recovery_transmission.require_reader prepared.tools)
+    in
+    let start_carrier =
+      match !last_delivery with
+      | Some (reader, prior) when Bool.equal reader artifact_reader_available -> prior
+      | None -> project ~artifact_reader_available
+      | Some (_, prior) ->
+        (* Do this before a capacity retry reserves space for its results.
+           The inline form may exceed the new capacity on its own. *)
+        let current = project ~artifact_reader_available in
+        (match Outbox.carrier_form prior with
+         | Inline -> ()
+         | By_address -> ignore (switch ~keeper_name current));
+        current
+    in
+    let resume_carrier = project ~artifact_reader_available in
+    let record_delivery transmitted =
+      let carrier =
+        match transmitted with
+        | Host.Held_by_client_session -> resume_carrier
+        | Host.Whole_input_transmitted _ -> start_carrier
+      in
+      last_delivery := Some (artifact_reader_available, carrier)
+    in
+    Ok { snapshot; start_carrier; resume_carrier; record_delivery }
+;;
+
+type start =
+  { prompt : string
+  ; system_prompt_append : string option
+  ; messages : Agent_core.Types.message list
+  }
+
+(* The prompt has one text block. Images have their own validation. *)
+let prompt_bytes prompt = Acp.prompt_text_bytes [ Acp.Text_block prompt ]
 
 let with_results carrier (prepared : Host.prepared_turn) =
   match Outbox.carrier_message carrier with

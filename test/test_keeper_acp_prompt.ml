@@ -56,9 +56,12 @@ let start ?(driver = Acp.Antigravity) ?(use_meta_append = true)
   | Error (Keeper_acp_start_fit.Failed _) -> fail "start projection failed"
 ;;
 
-let check_address ~base_path ~inline carrier =
+let check_address ~base_path ~inline ~prompt carrier =
   check bool "results sent by address" true (Outbox.carrier_form carrier = By_address);
   let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  let first = String_util.find_substring prompt sha256 in
+  check bool "one copy of the address on the wire" true
+    (Option.is_some first && first = String_util.rfind_substring prompt sha256);
   let store = Tool_blob_store.create ~base_path in
   match Tool_blob_store.fetch store ~sha256 with
   | Ok (Some body) -> check string "all inline bytes recoverable" inline body
@@ -74,7 +77,7 @@ let test_start () =
        let history = [ Agent_core.Types.user_msg "retain this history" ] in
        let turn = { prepared with messages = history } in
        let sent = start ~use_meta_append carrier ~goal:"continue" turn in
-       check_address ~base_path ~inline carrier;
+       check_address ~base_path ~inline ~prompt:sent.prompt carrier;
        check bool "whole history and the selected results" true
          (sent.messages = history @ Option.to_list (Outbox.carrier_message carrier));
        check bool "opening is within the host limit" true (String.length sent.prompt <= limit);
@@ -140,7 +143,7 @@ let test_resume () =
     (unchanged.held_context = held && Outbox.carrier_form carrier = Inline);
   let notice = Some (String.make (limit - String.length original.prompt) 's') in
   let sent = resume [] notice in
-  check_address ~base_path ~inline carrier;
+  check_address ~base_path ~inline ~prompt:sent.prompt carrier;
   check bool "notice plus new delta fits" true (String.length sent.prompt <= limit);
   let messages = Option.to_list (Outbox.carrier_message carrier) in
   let addressed = Host.start_held_context ~turn_observation:None messages in
@@ -149,6 +152,119 @@ let test_resume () =
   let next = resume sent.held_context None in
   let empty = Host.resume_prompt ~goal:"continue" ~held:[] ~turn_observation:None [] in
   check string "same form omits unchanged results" empty.prompt next.prompt
+;;
+
+let test_new_run_still_over () =
+  with_receipt limit @@ fun ~base_path carrier ->
+  let goal = "continue" in
+  let start = start carrier ~goal prepared in
+  let held = Host.start_held_context ~turn_observation:None start.messages in
+  (* The new run must validate the address before omitting it. Offline
+     maintenance may have removed the temporary blob between runs. *)
+  let store = Tool_blob_store.create ~base_path in
+  Fs_compat.remove_tree (Tool_blob_store.root_dir store);
+  let run =
+    Outbox.run_carrier ~base_path ~keeper_name ~artifact_reader_available:true
+      ~viewer:Unowned_only ~read_media:None
+  in
+  let _, carrier = ok (Outbox.run_carrier_load run) in
+  let inline = String.concat "\n\n" (Outbox.carrier_context carrier) in
+  let next =
+    Prompt.resume ~keeper_name ~driver:Antigravity ~carrier ~held
+      ~system_notice:None ~goal prepared
+  in
+  let empty = Host.resume_prompt ~goal ~held:[] ~turn_observation:None [] in
+  check string "new run omits the already delivered address" empty.prompt next.prompt;
+  check bool "the pending receipt has the same digest" true (held = next.held_context);
+  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  check bool "the previously held blob is readable again" true
+    (Tool_blob_store.fetch store ~sha256 = Ok (Some inline))
+;;
+
+let test_resume_fallback () =
+  with_receipt 4096 @@ fun ~base_path _ ->
+  let results =
+    Prompt.results_for_run ~base_path ~keeper_name ~viewer:Unowned_only ~read_media:None
+  in
+  let attempt = ok (results prepared) in
+  let resume system_notice =
+    Prompt.resume ~keeper_name ~driver:Antigravity ~carrier:attempt.resume_carrier
+      ~held:[] ~system_notice ~goal:"continue" prepared
+  in
+  let delta = resume None in
+  let notice = String.make (limit - String.length delta.prompt) 's' in
+  ignore (resume (Some notice));
+  check bool "only the planned resume needed an address" true
+    (Outbox.carrier_form attempt.resume_carrier = By_address);
+  let fresh = start attempt.start_carrier ~goal:"continue" prepared in
+  let message = Outbox.context_message ~read_media:None attempt.snapshot in
+  check bool "fresh start still carries the original bytes" true
+    (fresh.messages = Option.to_list message);
+  attempt.record_delivery (Host.Whole_input_transmitted fresh.messages);
+  check bool "the discarded resume cannot affect a retry" true
+    (Outbox.carrier_form (ok (results prepared)).start_carrier = Inline)
+;;
+
+let test_reader_follows_hook () =
+  with_receipt limit @@ fun ~base_path _ ->
+  let schema = Keeper_runtime_schemas_toml.artifact_read in
+  let tool =
+    let wire =
+      Agent_core.Types.tool_schema_of_input_schema ~name:schema.name
+        ~description:schema.description ~input_schema:schema.input_schema ()
+      |> Result.get_ok
+    in
+    Agent_core.Tool.of_schema
+      ~descriptor:(Agent_core.Tool.ordinary_descriptor Agent_core.Tool_contract.Concurrent)
+      wire (fun _ _ -> fail "composition must not call the tool")
+  in
+  let results =
+    Prompt.results_for_run ~base_path ~keeper_name ~viewer:Unowned_only ~read_media:None
+  in
+  let enabled = { prepared with tools = [ tool ] } in
+  let first = ok (results enabled) in
+  let sent = start first.start_carrier ~goal:"continue" enabled in
+  first.record_delivery (Host.Whole_input_transmitted sent.messages);
+  let retry = ok (results enabled) in
+  check bool "same surface retains a dispatched address" true
+    (Outbox.carrier_form retry.start_carrier = By_address);
+  let disable _ =
+    Agent_core.Hooks.AdjustParams
+      { Agent_core.Hooks.default_turn_params with tool_choice = Some None_ }
+  in
+  let hooks = { Agent_core.Hooks.empty with before_turn_params = Some disable } in
+  let disabled =
+    Host.prepare_turn ~runtime_label:"Antigravity" ~keeper_name ~turn_count:1
+      ~system_prompt:prepared.system_prompt ~tools:[ tool ] ~initial_messages:[]
+      ~model_input_projection:None ~hooks:(Some hooks) ~composed_context:None
+      ~configured_reasoning_effort:None
+    |> Result.get_ok
+  in
+  let last = ok (results disabled) in
+  (* The retry reserves results before fitting the opening message. Once
+     delivered by address, the original inline data would not even pass
+     that range projection. *)
+  let admits carrier =
+    let reserved_bytes =
+      String.length disabled.system_prompt + String.length "continue"
+      + Option.fold ~none:0 ~some:Host.measure_message_bytes (Outbox.carrier_message carrier)
+    in
+    Runtime_model_input_tail_window.project ~allow_empty_history:true
+      ~measure_message_bytes:Host.measure_message_bytes ~capacity_bytes:limit
+      ~reserved_bytes []
+    |> Result.is_ok
+  in
+  check bool "retry can project history before rendering" true (admits last.start_carrier);
+  ignore (start last.start_carrier ~goal:"continue" disabled);
+  let without_reader =
+    Outbox.carrier ~base_path ~artifact_reader_available:false first.snapshot
+  in
+  check bool "an inline reservation would refuse the retry" false (admits without_reader);
+  ignore (ok (Outbox.switch_to_address without_reader));
+  check (list string) "no inaccessible reader in the selected carrier"
+    (Outbox.carrier_context without_reader) (Outbox.carrier_context last.start_carrier);
+  check bool "the earlier reader instruction was different" true
+    (Outbox.carrier_context first.start_carrier <> Outbox.carrier_context last.start_carrier)
 ;;
 
 let test_failed_write () =
@@ -191,6 +307,10 @@ let () =
       ; test_case "a held address is not the complete text" `Quick test_new_run_can_deliver_text
       ; test_case "only a measured overrun triggers a switch" `Quick test_boundaries
       ; test_case "resume uses the actual delta and settles the new digest" `Quick test_resume
+      ; test_case "a new run still over the limit revalidates the held address" `Quick
+          test_new_run_still_over
+      ; test_case "a fresh fallback ignores an oversized resume" `Quick test_resume_fallback
+      ; test_case "the reader follows the prepared tools" `Quick test_reader_follows_hook
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write
       ; test_case "history shrinks after results and the floor is refused" `Quick test_cuts_and_floor
       ]

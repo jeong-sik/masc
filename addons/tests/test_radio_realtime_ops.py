@@ -549,6 +549,65 @@ id = "lounge"''',
         )
         self.assertGreaterEqual(len(d_inbox["questions"][0]["thread_history"]), 3)
 
+    async def test_same_tick_callout_survives_an_already_queued_song_but_not_a_later_host_turn(self):
+        turn = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "What do you hear?", "consent": True,
+            "ask_guest": "guest-c", "track_id": self.track["id"],
+        })
+        ask = turn["structuredContent"]["panel_ask"]
+        reply = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask["ask_id"], "decision": "accept", "consent": True,
+            "text": "The bass. What about you?", "callout_guest": "guest-d",
+        })
+        self.assertFalse(reply.get("isError"))
+        status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        callout = status["structuredContent"]["channel"]["pending_panel_callout"]
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["suggested_call"]["ask_guest"], "guest-d")
+        self.assertEqual(callout["thread_id"], ask["thread_id"])
+        self.assertEqual([s["kind"] for s in self.store.queued_segments("main")], ["voice", "track"])
+
+        # A real host turn admitted later should clear the callout even at the same timestamp.
+        resumed = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "On to our next story.", "consent": True,
+        })
+        self.assertFalse(resumed.get("isError"))
+        status = await self._keeper("host-a", "radio_status", {"channel": "main"})
+        self.assertIsNone(status["structuredContent"]["channel"]["pending_panel_callout"])
+
+    def _issue_question(self, thread=None):
+        question = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, speaker="host-a", duration=1, now=self.clock())
+        return self.store.create_panel_ask(
+            host="host-a", guest="guest-c", prompt="Your take?", thread_id=thread,
+            ask_segment_id=question["id"], now=self.clock())
+
+    def _answer_with_callout(self, ask):
+        reply = self.store.enqueue_segment(
+            kind=SegmentKind.VOICE, speaker="guest-c", is_panel=True, duration=1, now=self.clock())
+        self.assertTrue(self.store.resolve_panel_ask(
+            ask["id"], AskState.ANSWERED, reply_segment_id=reply["id"],
+            callout_guest="guest-d", now=self.clock()))
+
+    def test_tied_callouts_use_the_latest_reply_across_threads(self):
+        first = self._issue_question()
+        self._answer_with_callout(first)
+        self._answer_with_callout(self._issue_question(first["thread_id"]))
+        latest = self._issue_question()
+        self._answer_with_callout(latest)
+        callout = self.store.latest_panel_callout("main")
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["ask_id"], latest["id"])
+
+    def test_out_of_order_answers_cannot_revive_an_earlier_turn_in_one_thread(self):
+        first = self._issue_question()
+        latest = self._issue_question(first["thread_id"])
+        self._answer_with_callout(latest)
+        self._answer_with_callout(first)
+        callout = self.store.latest_panel_callout("main")
+        self.assertIsNotNone(callout)
+        self.assertEqual(callout["ask_id"], latest["id"])
+
     async def test_callout_excludes_booked_shift_hosts(self):
         # Book guest-d onto lounge for the current 18-20 slot (via operator) -> guest-d is busy hosting lounge!
         op_book = await self._operator("radio_shifts", {
@@ -796,6 +855,21 @@ id = "lounge"''',
         })
         self.assertEqual(clr_ghost["structuredContent"]["status"], "confirmed")
         self.assertEqual(clr_ghost["structuredContent"]["result"]["cleared_slots"], 1)
+
+    async def test_stage_only_displaces_automatic_notices_and_keeps_an_editor_spot(self):
+        cue = await self._keeper("host-a", "radio_cue", {
+            "channel": "main", "mode": "talk_show", "title": "At the festival", "duration": 110,
+        })
+        self.assertFalse(cue.get("isError"), cue)
+        issued = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "channel": "main", "kind": "spot",
+            "title": "Now on stage", "body": "Welcome to the festival.", "air_now": True, "consent": True,
+        })
+        self.assertFalse(issued.get("isError"), issued)
+        current = self.store.current_segment("main")
+        self.assertIsNotNone(current)
+        self.assertEqual(current["id"], issued["structuredContent"]["segment"]["id"])
+        self.assertEqual(self.store.segment_role(current["id"]), "newsroom")
 
     async def test_newsroom_patchbay_submit_consent_and_live_airing(self):
         # Panelist without newsroom/host role cannot submit

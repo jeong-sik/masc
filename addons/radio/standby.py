@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 import logging
 import math
@@ -69,10 +70,13 @@ class Standby:
         elif self.pending:
             self.pending = None
 
-    def on_start(self, segment: dict):
+    def on_start(self, segment: dict, *, idle_notice: bool):
         self.at_boundary = False
         self._reset_track()
-        self.spot_streak = self.spot_streak + 1 if segment["kind"] == SegmentKind.SPOT else 0
+        if idle_notice:
+            self.spot_streak += 1
+        elif segment["kind"] != SegmentKind.SPOT:
+            self.spot_streak = 0
 
     def _reset_track(self):
         self.track = self.alternate = None
@@ -129,7 +133,7 @@ class Standby:
                 continue
         return None
 
-    def _plan_track(self, current: dict | None, now: float):
+    def _plan_track(self, current: dict | None, now: float, remaining: float | None):
         if self.track_task and self.track_task.done():
             task, self.track_task = self.track_task, None
             if not task.cancelled() and not task.cancelling():
@@ -147,6 +151,8 @@ class Standby:
         self.track = self.alternate = None
         files = []
         for track in self._candidates(current.get("track_id") if current else None):
+            if remaining is not None and max(1.0, track["seconds"]) > remaining:
+                continue
             if track["source"] in (TrackSource.LOCAL, TrackSource.VAULT):
                 files.append(track)
             else:
@@ -157,11 +163,12 @@ class Standby:
         elif not self.alternate:
             self._track_retry_at = now + 1.0
 
-    def _ready_track(self) -> dict | None:
+    def _ready_track(self, remaining: float | None) -> dict | None:
         for planned in (self.track, self.alternate):
             if planned:
                 current = self.store.get_track(planned["id"])
                 if (current and current["source"] == planned["source"] and current["seconds"] > 0
+                        and (remaining is None or max(1.0, current["seconds"]) <= remaining)
                         and current.get("local_path") == planned.get("local_path") and self._file_ready(current)):
                     return current
         if self.track or self.alternate:
@@ -180,7 +187,10 @@ class Standby:
             LOG.warning("Station audio unavailable on %s (%s)", self.channel, type(exc).__name__)
         return None
 
-    def prepare(self, current: dict | None, st: StationConfig, now: float, *, automatic: bool):
+    def prepare(
+        self, current: dict | None, st: StationConfig, now: float, *,
+        automatic: bool, remaining: float | None,
+    ):
         """Render off air. A prepared item never occupies a DJ's queue slot."""
         spots = tuple(self.config.spots)
         if self.pending and self.pending.done():
@@ -194,7 +204,7 @@ class Standby:
                       or not stat_voice_safe(self.store.audio_dir, ready.audio_file)):
             self.spot = None
         if automatic:
-            self._plan_track(current, now)
+            self._plan_track(current, now, remaining)
         elif self._planned_for or self.track_task or self.alternate or self.track:
             self._reset_track()
         if (spots and self.spot is None and self.pending is None
@@ -202,19 +212,22 @@ class Standby:
             choices = [s for s in spots if s.id not in self.recent_spots] or spots
             self.pending = asyncio.create_task(self._render(secrets.choice(choices), st.language))
 
-    def take(self, st: StationConfig, now: float, *, automatic: bool, until: float | None) -> dict | None:
+    def take(
+        self, st: StationConfig, now: float, *, automatic: bool, until: float | None,
+        panel_blocks: Callable[[str], bool], remaining: float | None,
+    ) -> dict | None:
         """Publish only after the host queue, panel and stage have had priority."""
         spot = self.spot if self.spot_streak < st.max_consecutive_spots else None
         if until is not None and spot and now + spot.duration > until:
             spot = None
         track = None
         if automatic and (not spot or self.spot_streak):
-            track = self._ready_track()
+            track = self._ready_track(remaining)
         if not spot and not track:
             return None
         with self.store.transaction():
             if (self.store.mode() != PlaybackMode.LIVE or self.store.current_segment(self.channel)
-                    or self.store.next_queued(self.channel) or self.store.count_open_panel_asks(self.channel)):
+                    or self.store.next_queued(self.channel) or panel_blocks(self.channel)):
                 return None
             if track:
                 duration = float(track["seconds"])
@@ -237,7 +250,7 @@ class Standby:
             started = self.store.start_segment(seg["id"], now)
             if started is None:
                 raise RuntimeError("Station segment did not acquire the channel")
-        self.on_start(started)
+        self.on_start(started, idle_notice=track is None)
         if track:
             self.source_index = (ROTATION.index(track["source"]) + 1) % len(ROTATION)
             self.recent_tracks = (self.recent_tracks + [track["id"]])[-16:]

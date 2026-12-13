@@ -528,6 +528,7 @@ def _render_manifest(
     no_youtube: bool,
     extra_outputs: str,
     dialogue_model: str | None = None,
+    dialogue_chime: bool = False,
 ) -> str:
     parsed = tomllib.loads(source)
     cmd = list(parsed["command"])
@@ -551,6 +552,8 @@ def _render_manifest(
         cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
     if dialogue_model is not None:
         cmd.extend(["--dialogue-model", DialogueModel(dialogue_model).value])
+    if dialogue_chime:
+        cmd.append("--dialogue-chime")
     if runtime_tts:
         cmd.append("--runtime-tts")
     if voice_python is not None:
@@ -703,6 +706,7 @@ def install_radio(args) -> dict:
         ffmpeg=ffmpeg_bin,
         elevenlabs_key_file=key_file,
         dialogue_model=getattr(args, "dialogue_model", None),
+        dialogue_chime=bool(getattr(args, "dialogue_chime", False)),
         runtime_tts=bool(getattr(args, "runtime_tts", False)),
         voice_python=voice_python,
         voice_model_dir=voice_model_dir,
@@ -818,6 +822,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
+    parser.add_argument("--dialogue-chime", action="store_true",
+                        help="Play one brief station ID when a question ends before its guest reply is ready")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),
                         help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")

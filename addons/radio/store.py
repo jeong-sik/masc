@@ -1194,6 +1194,19 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
         return dict(row) if row else None
 
+    def pending_reply_for(self, channel: str, question_id: str, host: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM panel_asks WHERE channel = ? AND ask_segment_id = ? AND host = ? AND state = ? LIMIT 1",
+            (channel, question_id, host, AskState.OPEN.value),
+        ).fetchone() is not None
+
+    def pending_question_ids(self, channel: str) -> list[str | None]:
+        rows = self.db.execute(
+            "SELECT ask_segment_id FROM panel_asks WHERE channel = ? AND state = ?",
+            (channel, AskState.OPEN.value),
+        )
+        return [row["ask_segment_id"] for row in rows]
+
     def open_panel_asks(
         self,
         *,
@@ -1349,10 +1362,17 @@ class RadioStore:
             params.append(float(since))
         row = self.db.execute(
             f"""
-            SELECT id, thread_id, host, guest, callout_guest, turn_index, updated_at
+            SELECT id, thread_id, host, guest, callout_guest, turn_index, updated_at,
+                   (SELECT rowid FROM segments WHERE id = panel_asks.reply_segment_id) AS reply_order
             FROM panel_asks
             WHERE {' AND '.join(clauses)}
-            ORDER BY updated_at DESC, turn_index DESC LIMIT 1
+              AND NOT EXISTS (
+                  SELECT 1 FROM panel_asks newer
+                  WHERE newer.thread_id = panel_asks.thread_id
+                    AND newer.channel = panel_asks.channel
+                    AND newer.turn_index > panel_asks.turn_index
+              )
+            ORDER BY updated_at DESC, reply_order DESC, turn_index DESC LIMIT 1
             """,
             params,
         ).fetchone()
@@ -1362,23 +1382,23 @@ class RadioStore:
         later_ask = self.db.execute(
             """
             SELECT 1 FROM panel_asks
-            WHERE channel = ? AND id != ?
-              AND ((thread_id = ? AND turn_index > ?) OR created_at > ?)
+            WHERE channel = ? AND id != ? AND created_at > ?
             LIMIT 1
             """,
-            (cid, row["id"], row["thread_id"], int(row["turn_index"]), float(row["updated_at"])),
+            (cid, row["id"], float(row["updated_at"])),
         ).fetchone()
         if later_ask is not None:
             return None
-        # Superseded if a music track OR a new non-panel host break was queued on this channel after the reply
+        # Follow queue admission order even for tied clocks and an intro's offset song.
+        # Older replies without a linked segment still use the decision time.
         later_host_or_track = self.db.execute(
             """
             SELECT 1 FROM segments
-            WHERE channel = ? AND created_at > ?
+            WHERE channel = ? AND COALESCE(rowid > ?, created_at > ?)
               AND (kind = ? OR (kind = ? AND is_panel = 0))
             LIMIT 1
             """,
-            (cid, float(row["updated_at"]), SegmentKind.TRACK.value, SegmentKind.VOICE.value),
+            (cid, row["reply_order"], float(row["updated_at"]), SegmentKind.TRACK.value, SegmentKind.VOICE.value),
         ).fetchone()
         if later_host_or_track is not None:
             return None

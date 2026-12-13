@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+from dataclasses import dataclass
 from enum import StrEnum
 import http.client
 import json
@@ -32,7 +33,7 @@ import urllib.error
 import urllib.request
 
 from models import identity, read_private_file
-from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood
+from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
 
 LOG = logging.getLogger("radio.voice")
 
@@ -222,6 +223,45 @@ def _atomic_write_mp3(dest: Path, data: bytes):
         except OSError:
             pass
         raise
+
+
+@dataclass(frozen=True)
+class DialogueChime:
+    """A short local station ID rendered once, outside the playout clock."""
+
+    audio: bytes
+    duration: float
+
+    @classmethod
+    def prepare(cls, ffmpeg: str | None) -> DialogueChime | None:
+        if not ffmpeg:
+            LOG.warning("Dialogue chime unavailable without FFmpeg")
+            return None
+        notes = station_chime_expression(stretch=2)
+        try:
+            result = subprocess.run(
+                [ffmpeg, "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                 f"aevalsrc='{notes}':s=44100:d=3", "-af", "afade=t=out:st=2.7:d=0.3",
+                 "-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3", "pipe:1"],
+                capture_output=True, check=True, timeout=5,
+            )
+            return cls(result.stdout, _mp3_frame_duration(result.stdout))
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            LOG.warning("Dialogue chime unavailable (%s)", type(exc).__name__)
+            return None
+
+    @staticmethod
+    def segment_id(question_id: str) -> str:
+        return identity("radio-dialogue-chime-v1", question_id)
+
+    @classmethod
+    def filename(cls, question_id: str) -> str:
+        return f"{cls.segment_id(question_id)}.mp3"
+
+    def publish(self, directory: Path, question_id: str) -> Path:
+        path = directory / self.filename(question_id)
+        _atomic_write_mp3(path, self.audio)
+        return path
 
 
 def _parse_retry_after(headers) -> float:

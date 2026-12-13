@@ -83,6 +83,33 @@ let test_start () =
     [ true; false ]
 ;;
 
+let test_new_run_can_deliver_text () =
+  with_receipt 4096 @@ fun ~base_path _ ->
+  let fresh () =
+    let run =
+      Outbox.run_carrier ~base_path ~keeper_name ~artifact_reader_available:false
+        ~viewer:Unowned_only ~read_media:None
+    in
+    snd (ok (Outbox.run_carrier_load run))
+  in
+  let resume carrier held system_notice =
+    Prompt.resume ~keeper_name ~driver:Antigravity ~carrier ~held ~system_notice
+      ~goal:"continue" prepared
+  in
+  let first = fresh () in
+  let original = resume first [] None in
+  let notice = String.make (limit - String.length original.prompt) 'n' in
+  let sent = resume first [] (Some notice) in
+  check bool "the notice required an address" true (Outbox.carrier_form first = By_address);
+  (* An address in the session does not prove that the model could read
+     its contents. Offline maintenance may also remove the temporary blob. *)
+  let store = Tool_blob_store.create ~base_path in
+  Fs_compat.remove_tree (Tool_blob_store.root_dir store);
+  let next = resume (fresh ()) sent.held_context None in
+  check string "deliver the fitting original" original.prompt next.prompt;
+  check bool "the session now holds the text" true (next.held_context = original.held_context)
+;;
+
 let test_boundaries () =
   with_receipt 4096 @@ fun ~base_path:_ carrier ->
   let first = start carrier ~goal:"x" prepared in
@@ -121,7 +148,7 @@ let test_resume () =
     (sent.held_context = addressed && addressed <> held);
   let next = resume sent.held_context None in
   let empty = Host.resume_prompt ~goal:"continue" ~held:[] ~turn_observation:None [] in
-  check string "next resume omits unchanged results" empty.prompt next.prompt
+  check string "same form omits unchanged results" empty.prompt next.prompt
 ;;
 
 let test_failed_write () =
@@ -161,6 +188,7 @@ let () =
   run "ACP retained results"
     [ "prompt",
       [ test_case "both start channels keep history and recoverable results" `Quick test_start
+      ; test_case "a held address is not the complete text" `Quick test_new_run_can_deliver_text
       ; test_case "only a measured overrun triggers a switch" `Quick test_boundaries
       ; test_case "resume uses the actual delta and settles the new digest" `Quick test_resume
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write

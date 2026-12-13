@@ -27,7 +27,9 @@ val start
     prompt sent on the separate metadata channel does not count towards the
     message limit. If the whole range still does not fit, [project_within]
     supplies shorter histories, excluding the carrier. Only a start that
-    passes the measured host limit is returned. *)
+    passes the measured host limit is returned. An error after a successful
+    switch leaves this candidate's carrier by address. A discarded plan
+    must not determine the form of another candidate. *)
 
 val resume
   :  keeper_name:string
@@ -38,6 +40,14 @@ val resume
   -> goal:string
   -> Keeper_official_client_host.prepared_turn
   -> Keeper_official_client_host.resume_delivery
-(** Measure the actual delta, including the system notice. A session already
-    holding the receipts need not receive them again. The returned digest
-    describes the form delivered, including on a switch. *)
+(** Measure the delta including [system_notice]. The caller removes the
+    standing system blocks replaced by that notice from [held], checks
+    the final message limit before dispatch and settles only the selected
+    input. The returned candidate may still be too large.
+
+    Only the same form counts as held. A new run starts inline even when
+    the previous run sent an address. If the text fits now, deliver it:
+    an address digest proves neither that a reader was available nor that
+    the temporary blob survived offline maintenance. When the text still
+    exceeds the limit, validate or republish the blob before a matching
+    address may be omitted (retained-results RFC sections 4.3 and 11.8). *)

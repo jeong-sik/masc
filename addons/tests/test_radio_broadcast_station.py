@@ -2676,6 +2676,71 @@ frequency = "FM 98.5"
         pub = self.air.public_on_air("main", now=self.now)
         self.assertEqual(pub["show"]["credit"], "DJ Alpha")
 
+    async def test_panel_ask_timeout_unblocks_booth_and_notifies_host(self):
+        # 1. Host invites guest-c -> PANEL_ASK payload carries explicit tool hints so guests never guess legacy tools
+        res = await self._keeper("host-a", "radio_speak", {
+            "channel": "main",
+            "text": "찰리 게스트, 오늘 밤 영화 한 편 추천해 주시죠!",
+            "consent": True,
+            "ask_guest": "guest-c",
+            "question": "오늘 밤 영화 한 편 추천해 주시죠!",
+        })
+        self.assertFalse(res.get("isError"), msg=res)
+        ask_id = res["structuredContent"]["panel_ask"]["ask_id"]
+        ask_sigs = [s for s in self.store.due_signals(self.now + 1) if s["kind"] == SignalKind.PANEL_ASK.value]
+        self.assertEqual(len(ask_sigs), 1)
+        ask_payload = json.loads(ask_sigs[0]["payload_json"])
+        self.assertEqual(ask_payload["tools"], ["radio_inbox", "radio_panel_reply"])
+        self.assertIn("radio_panel_reply", ask_payload["action_hint"])
+
+        # Advance past voice segment (6s) while ask is still fresh (< 120s): open panel holds back idle BREAK_DUE
+        self.now += 15.0
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.count_open_panel_asks("main"), 1)
+        idle_before = [
+            s for s in self.store.due_signals(self.now + 1)
+            if s["binding"] == "mic-host-a"
+            and s["kind"] == SignalKind.BREAK_DUE.value
+            and json.loads(s["payload_json"]).get("reason") == "idle"
+        ]
+        self.assertEqual(idle_before, [])
+
+        # 2. Advance past panel_ask_timeout_seconds (default 120s): stale ask expires and unblocks host immediately!
+        self.now += 110.0  # total 125s since ask creation
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.count_open_panel_asks("main"), 0)
+        expired_row = self.store.get_panel_ask(ask_id)
+        assert expired_row is not None
+        self.assertEqual(expired_row["state"], "expired")
+        self.assertEqual(expired_row["decline_reason"], "timeout")
+
+        # Guest's radio_inbox no longer lists the expired ask
+        inbox = await self._keeper("guest-c", "radio_inbox", {})
+        self.assertFalse(inbox.get("isError"))
+        self.assertEqual(inbox["structuredContent"]["questions"], [])
+
+        # Host receives BREAK_DUE with reason="panel_timeout" + panel_missed metadata + tool hints
+        due_after = self.store.due_signals(self.now + 1)
+        timeout_sigs = [
+            s for s in due_after
+            if s["kind"] == SignalKind.BREAK_DUE.value
+            and json.loads(s["payload_json"]).get("reason") == "panel_timeout"
+        ]
+        self.assertEqual(len(timeout_sigs), 1)
+        tp = json.loads(timeout_sigs[0]["payload_json"])
+        self.assertEqual(tp["panel_missed"]["guest"], "guest-c")
+        self.assertEqual(tp["panel_missed"]["ask_id"], ask_id)
+        self.assertIn("radio_speak", tp["tools"])
+
+        # Late panel reply on expired ask is cleanly refused
+        late = await self._keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask_id,
+            "decision": "accept",
+            "consent": True,
+            "text": "늦었지만 답변합니다!",
+        })
+        self.assertTrue(late.get("isError"))
+
 
 @unittest.skipIf(TestClient is None, "aiohttp not installed")
 class BroadcastStationHttpTests(unittest.IsolatedAsyncioTestCase):

@@ -448,6 +448,7 @@ class AirEngine:
                         "remaining_minutes": shift_remaining_min,
                         "duty": "stay_at_booth_for_full_shift",
                         "previous_show_handover": handover,
+                        "tools": ["radio_status", "radio_search", "radio_speak", "radio_shifts"],
                     },
                     dedup_key=skey,
                     coalesce_key=f"shift:{ch.id}:{active_host}",
@@ -469,11 +470,39 @@ class AirEngine:
                             "slot_end": slot_end,
                             "remaining_seconds": shift_remaining_sec,
                             "duty": "wrap_up_and_handover",
+                            "tools": ["radio_status", "radio_speak", "radio_shifts"],
                         },
                         dedup_key=ckey,
                         coalesce_key=f"shift:{ch.id}:{active_host}",
                         now=now,
                     )
+
+        expired_asks = self.store.expire_stale_panel_asks(
+            ch.id, now - st.panel_ask_timeout_seconds, now=now,
+        )
+        if expired_asks and active_host:
+            last_exp = expired_asks[-1]
+            self.store.enqueue_signal(
+                binding=self._host_binding(active_host),
+                kind=SignalKind.BREAK_DUE,
+                payload={
+                    "channel": ch.id,
+                    "host": active_host,
+                    "reason": "panel_timeout",
+                    "panel_missed": {
+                        "ask_id": last_exp["id"],
+                        "guest": last_exp["guest"],
+                        "guest_name": st.participant_credit(last_exp["guest"]),
+                        "thread_id": last_exp["thread_id"],
+                    },
+                    "shift_remaining_minutes": shift_remaining_min,
+                    "duty_mode": "committed_shift",
+                    "tools": ["radio_status", "radio_search", "radio_speak"],
+                },
+                dedup_key=f"panel-timeout:{ch.id}:{last_exp['id']}",
+                coalesce_key=f"break:{ch.id}:{active_host}",
+                now=now,
+            )
 
         has_queued = bool(self.store.queued_segments(ch.id, limit=1))
         has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
@@ -495,6 +524,7 @@ class AirEngine:
                             "remaining_seconds": int(remaining),
                             "shift_remaining_minutes": shift_remaining_min,
                             "duty_mode": "committed_shift",
+                            "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=bkey,
                         coalesce_key=f"break:{ch.id}:{active_host}",
@@ -522,6 +552,7 @@ class AirEngine:
                             "reason": "idle",
                             "shift_remaining_minutes": shift_remaining_min,
                             "duty_mode": "committed_shift",
+                            "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=ikey,
                         coalesce_key=f"idle:{ch.id}:{active_host}",
@@ -749,6 +780,11 @@ class AirEngine:
                             "thread_id": created_ask["thread_id"],
                             "host": speaker,
                             "guest": clean_guest,
+                            "tools": ["radio_inbox", "radio_panel_reply"],
+                            "action_hint": (
+                                "Call radio_inbox({}) then radio_panel_reply(ask_id=..., decision='accept', "
+                                "consent=true, text=...) — do NOT use legacy keeper_peer_* tools."
+                            ),
                         },
                         dedup_key=f"ask:{created_ask['id']}",
                         now=post_ts,

@@ -67,6 +67,7 @@ class AskState(StrEnum):
     ANSWERED = "answered"
     DECLINED = "declined"
     WITHDRAWN = "withdrawn"
+    EXPIRED = "expired"
 
 
 class RequestStatus(StrEnum):
@@ -561,6 +562,7 @@ class StationConfig:
     device_name: str = "MASC Radio"
     pre_break_seconds: int = 180
     idle_spot_delay_seconds: int = 12
+    panel_ask_timeout_seconds: int = 120
     max_consecutive_spots: int = 3
     trust_cf_headers: bool = False
     allow_open_hosting: bool = False
@@ -813,8 +815,8 @@ class StationConfig:
             raise ValueError("[station] must be a table")
         _strict_keys(st, {
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
-            "pre_break_seconds", "idle_spot_delay_seconds", "max_consecutive_spots",
-            "trust_cf_headers", "allow_open_hosting", "default_host",
+            "pre_break_seconds", "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
+            "max_consecutive_spots", "trust_cf_headers", "allow_open_hosting", "default_host",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -829,6 +831,9 @@ class StationConfig:
         device_name = plain(st.get("device_name", name), 64)
         pre_break = _strict_int(st.get("pre_break_seconds", 180), "pre_break_seconds", minimum=15, maximum=600)
         idle_delay = _strict_int(st.get("idle_spot_delay_seconds", 12), "idle_spot_delay_seconds", minimum=2, maximum=120)
+        panel_timeout = _strict_int(
+            st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
+        )
         max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
         trust_cf = st.get("trust_cf_headers", False)
         if type(trust_cf) is not bool:
@@ -897,6 +902,7 @@ class StationConfig:
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name,
             pre_break_seconds=pre_break, idle_spot_delay_seconds=idle_delay,
+            panel_ask_timeout_seconds=panel_timeout,
             max_consecutive_spots=max_spots, trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
             credits=credits, hosts=hosts, panelists=panelists, channels=ch_tuple,

@@ -993,6 +993,43 @@ class RadioStore:
             )
             return cur.rowcount
 
+    def expire_stale_panel_asks(
+        self,
+        channel_id: str,
+        cutoff_ts: float,
+        *,
+        now: float | None = None,
+    ) -> list[dict]:
+        """Expire unanswered OPEN panel asks older than cutoff_ts so a silent guest never deadlocks air."""
+        cid = slug(channel_id, "channel")
+        ts = time.time() if now is None else now
+        with self.transaction():
+            rows = self.db.execute(
+                """
+                SELECT * FROM panel_asks
+                WHERE channel = ? AND state = ? AND created_at <= ?
+                ORDER BY created_at ASC
+                """,
+                (cid, AskState.OPEN.value, float(cutoff_ts)),
+            ).fetchall()
+            if not rows:
+                return []
+            ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in ids)
+            self.db.execute(
+                f"UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
+                f"WHERE id IN ({placeholders}) AND state = ?",
+                (AskState.EXPIRED.value, "timeout", ts, *ids, AskState.OPEN.value),
+            )
+        expired: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            item["state"] = AskState.EXPIRED.value
+            item["decline_reason"] = "timeout"
+            item["updated_at"] = ts
+            expired.append(item)
+        return expired
+
     def thread_meta(self, thread_id: str) -> dict | None:
         row = self.db.execute(
             "SELECT channel, host, guest FROM panel_asks WHERE thread_id = ? ORDER BY turn_index ASC LIMIT 1",

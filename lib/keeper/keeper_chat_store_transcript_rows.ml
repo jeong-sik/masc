@@ -337,35 +337,9 @@ let captured_row_of_json = function
   | _ -> Error "unexpected captured chat row fields"
 ;;
 
-let parse_transcript_captures_result ~select ~path ~redaction rows =
-  rows
-  |> String.split_on_char '\n'
-  |> List.fold_left
-       (fun state line ->
-          let open Result.Syntax in
-          let* messages_rev, line_no = state in
-          let line_no = line_no + 1 in
-          match parse_transcript_row_strict ~path ~redaction ~position:(Line_number line_no) line with
-          | `Blank -> Ok (messages_rev, line_no)
-          | `Message message when not (Float.is_finite message.ts) ->
-            Error {location=Printf.sprintf "%s:%d" path line_no;
-              cause=Invalid_row_contract "captured chat timestamp is not finite"}
-          | `Message message when not (select message) -> Ok (messages_rev, line_no)
-          | `Message message ->
-            let projected_line = projected_row_line line message in
-            let row = {raw_line=line;projected_line;captured_message=message} in
-            (match captured_row_of_json (captured_row_to_json row) with
-             | Ok restored when restored.captured_message = message -> Ok (row :: messages_rev, line_no)
-             | Ok _ -> Error {location=Printf.sprintf "%s:%d" path line_no;
-                 cause=Invalid_row_contract "captured chat projection cannot preserve its complete typed row"}
-             | Error detail -> Error {location=Printf.sprintf "%s:%d" path line_no;
-                 cause=Invalid_row_contract detail})
-          | `Unreadable err -> Error err)
-       (Ok ([], 0))
-  |> Result.map (fun (messages_rev, _line_no) -> List.rev messages_rev)
-;;
-
-let parse_transcript_rows_result ~path ~redaction rows =
+(* Decoding uses the trimmed slice. A capture must instead keep all bytes
+   of its source line, including surrounding whitespace but excluding LF. *)
+let collect_strict_rows ~path ~redaction rows ~collect =
   let len = String.length rows in
   let rec loop pos line_no acc =
     if pos >= len
@@ -387,8 +361,32 @@ let parse_transcript_rows_result ~path ~redaction rows =
             ~position:(Line_number line_no)
             (decode_slice ~file_path:path rows ~off:left ~len:(right - left))
         with
-        | `Message message -> loop next_pos (line_no + 1) (message :: acc)
-        | `Unreadable error -> Error error))
+        | `Unreadable error -> Error error
+        | `Message message ->
+          (match collect ~start:pos ~stop:line_end message acc with
+           | Ok next -> loop next_pos (line_no + 1) next
+           | Error cause -> Error (unreadable ~path ~position:(Line_number line_no) cause))))
   in
   loop 0 1 []
+;;
+
+let parse_transcript_rows_result ~path ~redaction rows =
+  collect_strict_rows ~path ~redaction rows
+    ~collect:(fun ~start:_ ~stop:_ message acc -> Ok (message :: acc))
+;;
+
+let parse_transcript_captures_result ~select ~path ~redaction rows =
+  collect_strict_rows ~path ~redaction rows ~collect:(fun ~start ~stop message acc ->
+    if not (Float.is_finite message.ts)
+    then Error (Invalid_row_contract "captured chat timestamp is not finite")
+    else if not (select message) then Ok acc
+    else (
+      let raw_line = String.sub rows start (stop - start) in
+      let projected_line = projected_row_line raw_line message in
+      let row = { raw_line; projected_line; captured_message = message } in
+      match captured_row_of_json (captured_row_to_json row) with
+      | Ok restored when restored.captured_message = message -> Ok (row :: acc)
+      | Ok _ ->
+        Error (Invalid_row_contract "captured chat projection cannot preserve its complete typed row")
+      | Error detail -> Error (Invalid_row_contract detail)))
 ;;

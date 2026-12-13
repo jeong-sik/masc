@@ -156,6 +156,7 @@ CREATE INDEX IF NOT EXISTS idx_segments_recent_status
     ON segments(channel, COALESCE(started_at, created_at) DESC, status);
 CREATE INDEX IF NOT EXISTS idx_segments_airtime ON segments(channel, kind, started_at DESC)
     WHERE started_at IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_segments_started ON segments(channel, started_at) WHERE started_at IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_segments_thread ON segments(thread_id, created_at);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_segments_one_playing ON segments(channel) WHERE status = 'playing';
 
@@ -178,6 +179,7 @@ CREATE TABLE IF NOT EXISTS panel_asks (
 CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
+CREATE INDEX IF NOT EXISTS idx_asks_reply ON panel_asks(reply_segment_id) WHERE reply_segment_id IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
@@ -937,19 +939,35 @@ class RadioStore:
 
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0) -> list[dict]:
         cid = slug(channel, "channel")
+        # An accepted reply ready by the end of its question shares that
+        # question's place, before the song. A later reply keeps its own
+        # place, so it cannot split another DJ's introduction and track.
+        # Use the exact ask, since a thread can have several pending turns.
+        # After an upgrade an older player may already have moved past it.
+        # Only insertion order distinguishes consecutive admissions with
+        # identical timestamps. The question is always inserted before its reply.
         rows = self.db.execute(
-            "SELECT * FROM segments WHERE channel = ? AND status = ? ORDER BY created_at ASC, id ASC LIMIT ? OFFSET ?",
-            (cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100)), offset),
+            """
+            SELECT s.* FROM segments s
+            LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
+                AND a.channel = s.channel AND a.state = ?
+            LEFT JOIN segments q ON q.id = a.ask_segment_id AND q.channel = s.channel
+                AND (q.status IN (?, ?) OR (q.status = ? AND q.id = (
+                    SELECT id FROM segments WHERE channel = ? AND started_at IS NOT NULL
+                    ORDER BY started_at DESC, rowid DESC LIMIT 1
+                )))
+                AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
+            WHERE s.channel = ? AND s.status = ?
+            ORDER BY COALESCE(q.rowid, s.rowid), s.rowid
+            LIMIT ? OFFSET ?
+            """,
+            (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
+             SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100)), offset),
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
     def next_queued(self, channel: str = "main") -> dict | None:
-        cid = slug(channel, "channel")
-        row = self.db.execute(
-            "SELECT * FROM segments WHERE channel = ? AND status = ? ORDER BY created_at ASC, id ASC LIMIT 1",
-            (cid, SegmentStatus.QUEUED.value),
-        ).fetchone()
-        return self._row_to_segment(row)
+        return next(iter(self.queued_segments(channel, limit=1)), None)
 
     def start_segment(self, seg_id: str, now: float) -> dict | None:
         with self.transaction():

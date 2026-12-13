@@ -38,7 +38,12 @@ participating Keepers through Patchbay cables.
   Calling `radio_search(query=..., source="all")` interleaves live results round-robin across available sources while keeping queues, requests, reactions, and `recently_played` deduplication per-channel.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
-  before deciding when to play music or video.
+  before deciding when to play music or video. Prepare the question during
+  the current song. For an extended exchange, send `track_id` with the
+  wrap-up. For a question and song in one call, a consented reply ready by
+  the end of that question plays directly after it, before the song.
+  A late answer keeps its original queue position. Music continues if
+  the guest declines or withdraws.
 - **Keeper ↔ Human operator bridge (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`)**:
   Autonomous Keepers can request editorial approvals, rights clearances, custom
   assets, or live answers from the human operator; replies are strictly gated to

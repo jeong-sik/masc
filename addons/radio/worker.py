@@ -114,7 +114,8 @@ TOOL_SPECS = {
     "radio_speak": (
         "Speak live on air as host. Optionally invite a panel guest (ask_guest + question, continuing "
         "a multi-turn dialogue via thread_id without forcing a song) and/or queue a verified track "
-        "(track_id + optional listen_for). Requires consent=true.",
+        "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
+        "For sustained conversation, save the track for your wrap-up. Requires consent=true.",
         closed({
             "text": {**STR, "maxLength": 600},
             "queue_revision": QUEUE_REVISION,

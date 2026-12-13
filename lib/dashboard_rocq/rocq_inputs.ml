@@ -55,7 +55,13 @@ let inventory root =
 
 let hash bytes = Hash.to_hex (Hash.digest_string bytes)
 
-let verify ~root ~registry suites ~digest =
+type capture =
+  { root : string
+  ; observed : string list
+  ; snapshots : (string * Fs.owned_regular_file_snapshot) list
+  }
+
+let capture ~root ~registry suites ~digest =
   let* observed = inventory root in
   let* files = Rocq_registry.manifest suites observed |> Result.map_error (fun () -> Inventory) in
   let manifest = Buffer.create 16384 in
@@ -75,14 +81,19 @@ let verify ~root ~registry suites ~digest =
            collect (remaining - row.snapshot.file_size) ((path, row.snapshot) :: snapshots) rest))
   in
   let* snapshots = collect (32 * 1024 * 1024) [] files in
+  if String.equal (hash (Buffer.contents manifest)) digest
+  then Ok {root; observed; snapshots}
+  else Error Changed
+;;
+
+let confirm {root; observed; snapshots} =
   let stable (path, before) =
     match Fs.load_owned_regular_file_range ~ownership_root:root ~offset:0 ~max_bytes:0 path with
     | Ok (Some after) -> Fs.equal_owned_regular_file_snapshot before after.snapshot
     | Ok None | Error _ -> false
   in
-  if not (String.equal (hash (Buffer.contents manifest)) digest) then Error Changed
-  else
-    let* after = inventory root in
-    if List.equal String.equal observed after && List.for_all stable snapshots then Ok ()
-    else Error Changed
+  let* after = inventory root in
+  if not (List.equal String.equal observed after) then Error Inventory
+  else if List.for_all stable snapshots then Ok ()
+  else Error Changed
 ;;

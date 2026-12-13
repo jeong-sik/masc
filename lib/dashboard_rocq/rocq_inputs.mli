@@ -6,9 +6,14 @@ val report : root:string -> string -> (string option, unit) result
 
 type failure = Unreadable | Inventory | Changed
 
-val verify :
+type capture
+
+val capture :
   root:string -> registry:string -> Rocq_registry.suite list ->
-  digest:string -> (unit, failure) result
-(** Validate both sides of the inventory, read the files and recheck
-    their descriptor snapshots. Concurrent edits may require a fresh read.
+  digest:string -> (capture, failure) result
+(** Check the complete inventory and hash the bounded file contents.
+    Retain file metadata for confirmation, never the source text. *)
+
+val confirm : capture -> (unit, failure) result
+(** Re-enumerate the captured root and compare descriptor snapshots.
     No atomic snapshot of multiple mutable files is assumed. *)

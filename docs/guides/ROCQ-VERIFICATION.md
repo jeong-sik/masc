@@ -112,10 +112,14 @@ uses the same time within a request. The external directory is scanned
 only if the client requests `specsDir` or `entries`. A query that only
 selects `rocq` is independent of that scan.
 
-The reader checks file identities and the roster again after hashing.
-It reads the report again before returning counts. If publication
-changed the bytes, removed the file or made it unreadable, the result
-is `STALE` with `INVALID_REPORT`. Refresh to read the new report.
-A checkout can change during or after a read. Use an immutable checkout
+After hashing, the reader rechecks the report, the input roster and
+file identities, then the report once more. A change to the observed
+report bytes, a missing report or a failed report read at either recheck
+yields `STALE` with `INVALID_REPORT`. Refresh to read the new report.
+Identical report bytes are safe to republish. Replacing an input file
+can require another read even when its bytes are identical.
+
+The checks cannot detect every change between observations. A checkout
+can change during or after a read. Use an immutable checkout
 when comparing a release candidate. External TLA+ and TLC inputs, when
 configured, have separate entries and never supply Rocq results.

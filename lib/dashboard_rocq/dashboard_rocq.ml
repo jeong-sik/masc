@@ -101,7 +101,14 @@ let report_tokens raw =
   outside 0
 ;;
 
-let verify ~now ~compare_inputs suites raw =
+let failure : Evidence.failure -> problem = function
+  | Bad_report -> Invalid_report
+  | Unreadable -> Unreadable_source
+  | Different_inventory -> Inventory_changed
+  | Different_inputs -> Inputs_changed
+;;
+
+let verify ~now suites raw =
   let* () = require (report_tokens raw) in
   let* json =
     match Yojson.Safe.from_string raw with
@@ -123,24 +130,10 @@ let verify ~now ~compare_inputs suites raw =
   let* entries = match get "suites" with
     | `List entries -> rows [] entries
     | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ -> Error Invalid_report in
-  match Evidence.review String.equal Rocq_registry.descriptor Rocq_registry.count_limit
-          suites entries raw
-          (fun () -> compare_inputs inputs_sha256) with
+  match Evidence.Publication.prepare String.equal Rocq_registry.descriptor
+          Rocq_registry.count_limit suites entries with
   | Accept results -> Ok { verified_at; coqc; ocaml; inputs_sha256; results }
-  | Reject Bad_report -> Error Invalid_report
-  | Reject Unreadable -> Error Unreadable_source
-  | Reject Different_inventory -> Error Inventory_changed
-  | Reject Different_inputs -> Error Inputs_changed
-;;
-
-let compare_source ~after_hash ~root ~registry ~report suites digest =
-  match Rocq_inputs.verify ~root ~registry suites ~digest with
-  | Error Unreadable -> Evidence.Source_unreadable
-  | Error Inventory -> Evidence.Inventory_drift
-  | Error Changed -> Evidence.Digest_drift
-  | Ok () ->
-    after_hash ();
-    Evidence.Compared (Rocq_inputs.report ~root report |> Result.value ~default:None)
+  | Reject reason -> Error (failure reason)
 ;;
 
 (* Resolve leading parent components against the physical working
@@ -156,39 +149,68 @@ let absolute path =
   else path
 ;;
 
-let observe f =
+let observe ~on_error f =
   match f () with
   | result -> result
-  | exception (Sys_error _ | Unix.Unix_error _) -> Unavailable Unreadable_source
+  | exception (Sys_error _ | Unix.Unix_error _) -> on_error
 ;;
 
 let directory path = Filename.dirname (Filename.concat (absolute path) "proofs")
 
-let read_with ~after_hash ~root ~report ~now =
-  observe @@ fun () ->
+type scan =
+  | Resolved of t
+  | Pending of
+      { root : string
+      ; report : string
+      ; original : string
+      ; suites : suite list
+      ; run : run
+      ; inputs : Rocq_inputs.capture
+      }
+
+let scan ~root ~report ~now =
+  observe ~on_error:(Resolved (Unavailable Unreadable_source)) @@ fun () ->
   let root = directory root and report = absolute report in
   match Rocq_inputs.registry ~root with
-  | Ok None -> Unavailable No_registry
-  | Error () -> Unavailable Unreadable_source
+  | Ok None -> Resolved (Unavailable No_registry)
+  | Error () -> Resolved (Unavailable Unreadable_source)
   | Ok (Some registry) ->
-    (match Rocq_registry.decode registry with
-     | Error () -> Unavailable Invalid_registry
-     | Ok suites ->
-       match Rocq_inputs.report ~root report with
-       | Ok None -> Not_run suites
-       | Error () -> Stale (suites, Invalid_report)
-       | Ok (Some raw) ->
-         let compare_inputs = compare_source ~after_hash ~root ~registry ~report suites in
-         match verify ~now ~compare_inputs suites raw with
-         | Ok run -> Verified run
-         | Error reason -> Stale (suites, reason))
+    match Rocq_registry.decode registry with
+    | Error () -> Resolved (Unavailable Invalid_registry)
+    | Ok suites ->
+      let stale reason = Resolved (Stale (suites, reason)) in
+      match Rocq_inputs.report ~root report with
+      | Ok None -> Resolved (Not_run suites)
+      | Error () -> stale Invalid_report
+      | Ok (Some original) ->
+        match verify ~now suites original with
+        | Error reason -> stale reason
+        | Ok run ->
+          match Rocq_inputs.capture ~root ~registry suites ~digest:run.inputs_sha256 with
+          | Error Unreadable -> stale Unreadable_source
+          | Error Inventory -> stale Inventory_changed
+          | Error Changed -> stale Inputs_changed
+          | Ok inputs -> Pending { root; report; original; suites; run; inputs }
 ;;
 
-module For_testing = struct
-  let read = read_with
-end
+let finish = function
+  | Resolved observation -> observation
+  | Pending { root; report; original; suites; run; inputs } ->
+    observe ~on_error:(Stale (suites, Unreadable_source)) @@ fun () ->
+    let published () = Rocq_inputs.report ~root report |> Result.value ~default:None in
+    let confirm () =
+      match Rocq_inputs.confirm inputs with
+      | Error Unreadable -> Evidence.Source_unreadable
+      | Error Inventory -> Evidence.Inventory_drift
+      | Error Changed -> Evidence.Digest_drift
+      | Ok () -> Evidence.Compared (published ())
+    in
+    match Evidence.Publication.finish String.equal original run.results (published ()) confirm with
+    | Reject reason -> Stale (suites, failure reason)
+    | Accept results -> Verified {run with results}
+;;
 
-let read = read_with ~after_hash:Fun.id
+let read ~root ~report ~now = finish (scan ~root ~report ~now)
 
 let configured name ~default =
   match Sys.getenv_opt name with
@@ -201,7 +223,7 @@ let source_root () = directory (configured "MASC_LAUNCH_SOURCE_ROOT" ~default:Sy
 let report_path ~root = Filename.concat root "artifacts/rocq/verified.json"
 
 let snapshot_at ~now =
-  observe @@ fun () ->
+  observe ~on_error:(Unavailable Unreadable_source) @@ fun () ->
   let root = source_root () in
   read ~root ~report:(report_path ~root) ~now
 ;;

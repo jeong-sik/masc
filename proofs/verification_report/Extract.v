@@ -12,4 +12,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "verification_report_laws.ml"
-  review.
+  review
+  Publication.prepare Publication.finish.

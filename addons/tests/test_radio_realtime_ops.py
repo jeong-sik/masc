@@ -234,6 +234,64 @@ class RadioRealtimeOpsTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
+    def _arm_returns(self):
+        self.air.wired_outputs = {
+            "mic-host-a", "mic-host-b", "panel-guest-c",
+            "return-host-a", "return-host-b", "return-guest-c",
+        }
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+
+    async def _try_returns(self):
+        with patch("worker.deliver", return_value=("webhook:ok", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        return [(c.args[3], c.args[5]) for c in send.call_args_list if c.args[3].startswith("return-")]
+
+    async def test_queued_return_waits_for_actual_question_playout(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "First line.", "consent": True,
+        })
+        asked = await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "What did you hear?", "ask_guest": "guest-c", "consent": True,
+        })
+        self.assertFalse(asked.get("isError"), asked)
+        call = ("return-guest-c", SignalKind.PANEL_ASK)
+        self.assertNotIn(call, await self._try_returns())
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertIn(call, await self._try_returns())
+        self.assertNotIn(call, await self._try_returns())
+
+    async def test_steer_cannot_wake_an_expired_guest_or_yesterdays_host_between_ticks(self):
+        self._arm_returns()
+        await self._keeper("host-a", "radio_speak", {
+            "channel": "main", "text": "Tell me more.", "ask_guest": "guest-c", "consent": True,
+        })
+        self.clock.advance(self.config.station.panel_ask_timeout_seconds)
+        self.assertNotIn(("return-guest-c", SignalKind.PANEL_ASK), await self._try_returns())
+        self.assertFalse(self.store.db.execute(
+            "SELECT 1 FROM signals WHERE kind=? AND terminal_error IS NULL", (SignalKind.PANEL_ASK,)
+        ).fetchone())
+        self.clock.advance(86400)
+        await self.air.tick()
+        self.clock.advance(86400)
+        self.assertFalse(await self._try_returns())
+
+    async def test_withdrawn_return_wire_holds_the_original_retry(self):
+        self._arm_returns()
+        await self.air.tick()
+        self.air.wired_outputs.discard("return-host-a")
+        cue = ("return-host-a", SignalKind.SHIFT_START)
+        self.assertNotIn(cue, await self._try_returns())
+        row = self.store.db.execute(
+            "SELECT * FROM signals WHERE binding=? AND kind=?", ("mic-host-a", SignalKind.SHIFT_START),
+        ).fetchone()
+        self.assertIsNone(row["terminal_error"])
+        self.assertEqual(row["attempts"], 0)
+        self.air.wired_outputs.add("return-host-a")
+        self.clock.advance(2)
+        self.assertIn(cue, await self._try_returns())
+
     async def test_one_delivery_with_the_original_wire_across_reinstalls(self):
         from models import binding_id
         mic = binding_id("mic", "host-a")
@@ -1253,7 +1311,7 @@ id = "lounge"''',
                     return record(*args, **kwargs)
 
                 with patch("worker.deliver", deliver), patch.object(self.store, method, fail_once):
-                    task = asyncio.create_task(signal_loop(self.store, self.root, 8935, "radio"))
+                    task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
                     try:
                         await asyncio.wait_for(retried.wait(), timeout=2.0)
                     finally:

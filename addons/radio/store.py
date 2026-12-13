@@ -2335,6 +2335,14 @@ class RadioStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
+    def hold_return(self, signal_id: str, now: float, *, expired: bool):
+        """Waiting on playout does not consume a delivery attempt."""
+        self.db.execute(
+            """UPDATE signals SET terminal_error=?, next_attempt_at=?
+               WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""",
+            ("superseded" if expired else None, now + 1.0, signal_id),
+        )
+
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(

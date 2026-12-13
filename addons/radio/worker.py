@@ -12,6 +12,7 @@ import argparse
 import asyncio
 import contextlib
 from datetime import datetime, timedelta
+import json
 import logging
 import math
 import os
@@ -1830,6 +1831,7 @@ async def pump_signals_once(
     port: int,
     installation: str,
     *,
+    air: AirEngine | None = None,
     now: float | None = None,
     limit: int = 20,
     max_concurrency: int = SIGNAL_BATCH_CONCURRENCY,
@@ -1840,7 +1842,8 @@ async def pump_signals_once(
     with multiple queued signals from head-of-line blocking newly arrived urgent signals
     on other bindings while preserving strict per-binding priority order.
     """
-    ts = time.time() if now is None else now
+    clock = air.clock if air is not None else time.time
+    ts = float(clock()) if now is None else now
     due = store.due_signals(ts, limit=limit)
     if not due:
         return 0
@@ -1852,6 +1855,12 @@ async def pump_signals_once(
 
     async def _run_one(item: dict) -> None:
         async with sem:
+            if air is not None and item.get("return_binding"):
+                when = float(clock())
+                ready = air.return_ready(item, json.loads(item["payload_json"]), when)
+                if ready is not True:
+                    store.hold_return(item["id"], when, expired=ready is False)
+                    return
             await _deliver_one_signal(store, workspace, port, installation, item)
 
     results = await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
@@ -1862,7 +1871,8 @@ async def pump_signals_once(
     return len(first_per_binding)
 
 
-async def signal_loop(store: RadioStore, workspace: Path | None, port: int | None, installation: str):
+async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):
+    store = air.store
     if workspace is None or not port:
         return
     wake_event = asyncio.Event()
@@ -1871,7 +1881,7 @@ async def signal_loop(store: RadioStore, workspace: Path | None, port: int | Non
         while True:
             wake_event.clear()
             try:
-                sent = await pump_signals_once(store, workspace, port, installation)
+                sent = await pump_signals_once(store, workspace, port, installation, air=air)
                 if sent > 0:
                     continue
             except asyncio.CancelledError:
@@ -2017,7 +2027,7 @@ async def serve(args):
 
         tasks = [
             asyncio.create_task(air_loop(air)),
-            asyncio.create_task(signal_loop(store, workspace, args.masc_port, args.installation)),
+            asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
 
         await requests(worker, args.max_reply_bytes, args.installation, version)

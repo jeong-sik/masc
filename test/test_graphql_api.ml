@@ -159,9 +159,9 @@ let test_rocq_projection () =
   in
   let root = Filename.concat base_path "src" in
   Unix.mkdir root 0o700;
-  let path = Filename.concat root in
+  let fixture_path = Filename.concat root in
   with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
-  with_env "MASC_ROCQ_REPORT" (path "result.json") @@ fun () ->
+  with_env "MASC_ROCQ_REPORT" (fixture_path "result.json") @@ fun () ->
   let open Yojson.Safe.Util in
   let loads = ref 0 in
   Graphql_api.For_testing.with_memo_load_observer
@@ -185,15 +185,15 @@ let test_rocq_projection () =
   Alcotest.(check int) "one inventory per request" 1 !loads;
   Alcotest.(check string) "missing source" "NO_REGISTRY"
     (unavailable |> member "problem" |> to_string);
-  Unix.mkdir (path "proofs") 0o700;
-  Fs_compat.save_file (path "proofs/suites.tsv")
+  Unix.mkdir (fixture_path "proofs") 0o700;
+  Fs_compat.save_file (fixture_path "proofs/suites.tsv")
     "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
   let pending = read () in
   Alcotest.(check string) "registry without result" "NOT_RUN"
     (pending |> member "status" |> to_string);
   Alcotest.(check bool) "no closed proof claim" true
     (pending |> member "suites" |> index 0 |> member "closed" = `Null);
-  Fs_compat.save_file (path "result.json") "{}";
+  Fs_compat.save_file (fixture_path "result.json") "{}";
   let stale = read () in
   Alcotest.(check string) "invalid result" "STALE" (stale |> member "status" |> to_string);
   Alcotest.(check string) "typed reason" "INVALID_REPORT" (stale |> member "problem" |> to_string);

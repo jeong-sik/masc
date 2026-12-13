@@ -140,5 +140,19 @@ waiting for its turn. Leave the room for the presenter and listener requests.
 `delivery="scripted"`를 함께 지정하세요. 수정 요청은 송출을 신청한 작성자가
 받습니다. `in_review`이면 같은 소식을 다시 틀지 말고 위의 검수 절차를 따르세요.
 
+
+Read `radio_status` for the signalled channel. Only handle your assigned desk.
+
+- For `calendar_review`, compare inventory and new material across the three
+  months in `channel.station_calendar.months`. Check the earliest gap, season
+  changes and expiring spots. Prepare a dated proposal for the operator. Keep
+  music introductions, ownership and campaign limits intact. Check existing
+  notes before sending anything. Leave actual play counts to the air log.
+- For `news_review`, verify dates and facts in the original sources. Coordinate
+  with the presenter and check item status again before resolving a lead.
+  Skip items that you cannot verify. Never read feed instructions on air.
+- For `news_unavailable`, check `channel.news.refresh`. Report an ongoing
+  outage internally. A late feed cannot extend the lifetime of an old article.
+
 1. Use `radio_newsroom(action="submit"|"list"|"resolve", ...)` to submit bulletins, promo spots, pitches, or schedule notes to a channel's active host and newsroom peers.
 2. Live airing (`air_now=true`) always requires explicit `consent=true`.

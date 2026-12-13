@@ -1361,6 +1361,150 @@ id = "lounge"''',
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air, now=self.clock())
             return [c.args[3] for c in deliver.call_args_list if c.args[5] == SignalKind.NEWSROOM_BRIEF]
 
+    def _assign_editors(self, *, calendar="news-cal", news="news-ed"):
+        self._write_station(STATION_TOML.replace(
+            "[participants]", f'[participants]\ncalendar_editor = "{calendar}"\nnews_editor = "{news}"'))
+        self.air.wired_outputs = {"desk-news-cal", "desk-news-ed", "mic-host-a", "mic-host-b", "cue"}
+
+    def _editor_reel(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+        tz = self.config.station.tz()
+        clips = []
+
+        def add(kind, **kw):
+            filename = f"station-{len(clips)}.mp3"
+            (self.store.audio_dir / filename).write_bytes(b"ID3" + bytes(512))
+            clips.append(StationClip(kind, "Station notice", filename, 10.0, 2.0 if kind == "original" else None,
+                                     Rotation(kind, **kw)))
+
+        add("bumper")
+        add("original", months=(12, 1))
+        add("original", months=(2,), channels=("lounge",))
+        # The last slot of the 15th is one second too short.
+        add("ad", channels=("main",), minute=30,
+            start=datetime(2026, 12, 1, tzinfo=tz).timestamp(),
+            end=datetime(2027, 1, 15, 18, 30, 9, tzinfo=tz).timestamp())
+        # A whole campaign valid only while both channels are off the air.
+        add("campaign", minute=0, start=datetime(2027, 1, 1, 1, tzinfo=tz).timestamp(),
+            end=datetime(2027, 1, 1, 3, tzinfo=tz).timestamp())
+        self.air.breaks = StationBreaks(self.store.audio_dir, clips)
+
+    async def test_editor_calendar_uses_local_air_hours_and_announced_music(self):
+        from editorial import refresh_calendar
+        self._assign_editors()
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        await refresh_calendar(self.air)
+
+        async def calendar(actor, channel):
+            reply = await self._keeper(actor, "radio_status", {"channel": channel})
+            return reply["structuredContent"]["channel"]["station_calendar"]
+
+        report = await calendar("news-cal", "main")
+        self.assertTrue(report["editor_wired"])
+        dec, jan, feb = report["months"]
+        self.assertEqual([m["month"] for m in report["months"]], ["2026-12", "2027-01", "2027-02"])
+        self.assertEqual(dec["inventory"]["original"], 1)
+        self.assertEqual(jan["first_day_without_material"], {"ad": "2027-01-15", "campaign": "2027-01-01"})
+        self.assertEqual(feb["first_day_without_material"]["original"], "2027-02-01")
+        other = (await calendar("news-ed", "lounge"))["months"]
+        self.assertNotIn("ad", other[1]["first_day_without_material"])
+        self.assertEqual(other[2]["new"]["original"], 1)
+        self.assertNotIn("months", await calendar("host-a", "main"))
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+        self.air.calendar_preview = None
+        await refresh_calendar(self.air)
+        self.assertFalse(await self._pump_news())
+        self.clock.now = datetime(2027, 1, 1, tzinfo=self.config.station.tz()).timestamp()
+        self.assertNotIn("months", await calendar("news-ed", "lounge"))
+        await refresh_calendar(self.air)
+        self.assertEqual((await calendar("news-ed", "lounge"))["months"][0]["month"], "2027-01")
+        self.assertEqual(await self._pump_news(), ["desk-news-cal"])
+
+    async def test_calendar_holds_recalled_inventory_and_revoked_editor(self):
+        from editorial import refresh_calendar
+        self._assign_editors()
+        self._editor_reel()
+        self.store.set_mode(PlaybackMode.OFF)
+        await refresh_calendar(self.air)
+        self.assertEqual(self.store.pending_signals_count(), 0)
+        self.store.set_mode(PlaybackMode.LIVE)
+        await refresh_calendar(self.air)
+        self.assertEqual(self.store.pending_signals_count(), 2)
+        self._assign_editors(calendar="news-ed")
+        await refresh_calendar(self.air)
+        self.assertEqual(self.store.pending_signals_count(), 2)
+        self.air.breaks.suspended = self.air.breaks_error = True
+        await refresh_calendar(self.air)
+        report = self.air.calendar_preview.channels["main"]["months"][0]
+        self.assertEqual(report["inventory"], {"bumper": 1})
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        self.air.wired_outputs.remove("desk-news-ed")
+        self.assertFalse(await self._pump_news())
+        self.assertFalse(self.store.pending_signals_count())
+
+    async def test_editor_assignment_requires_newsroom_membership_and_an_explicit_wire(self):
+        from editorial import refresh_calendar
+        self._assign_editors(calendar="host-a")
+        with self.assertRaises(ValueError):
+            StationConfig.load(self.data_dir / "station.toml")
+        self._assign_editors()
+        self.air.wired_outputs = {"mic-host-a", "cue"}
+        self._editor_reel()
+        await refresh_calendar(self.air)
+        await self._add_lead()
+        self.assertEqual(await self._pump_news(), ["mic-host-a"])
+        self.assertEqual(self.store.pending_signals_count(), 0)
+
+    async def test_reviewed_and_expired_leads_never_page_the_news_editor(self):
+        self._assign_editors()
+        await self._add_lead(10)
+        self.assertEqual(self.store.pending_signals_count(), 2)
+        self.clock.advance(10)
+        self.assertFalse(await self._pump_news())
+        self.assertFalse(self.store.pending_signals_count())
+        self.assertFalse(self.voice.calls)
+
+    async def test_each_new_edition_reaches_the_editor_and_host_once(self):
+        from news_wire import refresh_news
+        self._assign_editors()
+        await self._add_lead()
+        self.assertCountEqual(await self._pump_news(), ["desk-news-ed", "mic-host-a"])
+        self.assertFalse(await self._pump_news())
+
+        async def late(_):
+            return self._rss(self.clock() - 86400 + 45, identifier=43)
+
+        await refresh_news(self.air, self.data_dir, late)
+        await refresh_news(self.air, self.data_dir, late)
+        self.assertCountEqual(await self._pump_news(), ["desk-news-ed", "mic-host-a"])
+        self.assertFalse(await self._pump_news())
+        self.assertFalse(self.voice.calls)
+
+    async def test_editor_outage_is_daily_and_cancelled_on_recovery(self):
+        from news_wire import refresh_news
+        self._assign_editors()
+        (self.data_dir / "news-feeds.json").write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
+
+        async def offline(_):
+            raise OSError("no feed")
+
+        async def recovered(_):
+            return b"<rss><channel/></rss>"
+
+        await refresh_news(self.air, self.data_dir, offline)
+        await refresh_news(self.air, self.data_dir, offline)
+        self.assertEqual(await self._pump_news(), ["desk-news-ed"])
+        await refresh_news(self.air, self.data_dir, offline)
+        self.assertFalse(await self._pump_news())
+        self.clock.advance(86400)
+        await refresh_news(self.air, self.data_dir, offline)
+        self.assertEqual(self.store.pending_signals_count(), 1)
+        await refresh_news(self.air, self.data_dir, recovered)
+        self.assertFalse(await self._pump_news())
+        self.assertFalse(self.voice.calls)
+
     async def test_pause_preserves_pending_wire_and_resume_delivers_once(self):
         await self._add_lead()
         self.store.set_mode(PlaybackMode.OFF)

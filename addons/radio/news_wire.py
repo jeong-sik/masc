@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 import json
 import logging
@@ -11,6 +12,7 @@ from pathlib import Path
 import re
 from xml.etree import ElementTree
 
+from editorial import brief, desk_binding
 from models import PlaybackMode, SignalKind, plain, read_private_file, slug
 
 
@@ -145,7 +147,7 @@ def notify_desk(air, channel: str, edition: str, now: float, item_ids: list[str]
 
 
 async def refresh_news(air, home, fetch=fetch_feed):
-    """No wake on an empty or repeated edition. Never wait in the air clock."""
+    """The mic only receives new editions. An assigned desk also sees outages."""
     sources = sync_feeds(air, home)
     requested = sorted({key for keys in sources.values() for key in keys})
     if not requested or air.store.mode() != PlaybackMode.LIVE:
@@ -185,6 +187,22 @@ async def refresh_news(air, home, fetch=fetch_feed):
             # Existing Patchbay mic cable. No separate periodic Keeper wake.
             if new_ids:
                 notify_desk(air, ch.id, new_ids[0], now, new_ids)
+            if binding := desk_binding(air, st.news_editor):
+                # Publication order and intake order can differ across feeds.
+                # Atomically page the new ids, or catch up a newly assigned desk.
+                key = f"news_desk:{ch.id}"
+                assigned = air.store.get_meta(key) == binding
+                items = new_ids
+                if not assigned:
+                    items = list(dict.fromkeys(new_ids + [
+                        lead["id"] for lead in air.store.unreported_leads(ch.id, now)
+                    ]))
+                    air.store.set_meta(key, binding)
+                if items:
+                    brief(air, ch.id, st.news_editor, "news_review", items[0], now, items=items)
+                if any(source not in by_source for source in keys):
+                    day = datetime.fromtimestamp(now, st.tz()).date().isoformat()
+                    brief(air, ch.id, st.news_editor, "news_unavailable", day, now)
         air.news_updates[ch.id] = {
             "checked_at": now,
             "available": [key for key in keys if key in by_source],
@@ -202,7 +220,7 @@ async def news_loop(air, home):
             # A new live slot or configuration should not wait a full refresh interval.
             now = float(air.clock())
             st = air.config.station
-            selection = (sources, air.store.mode(), tuple(
+            selection = (sources, air.store.mode(), st.news_editor, tuple(
                 (ch.id, host, start if ch.shows else None)
                 for ch in st.channels if ch.id in sources
                 for host, _, start, _ in [air.effective_host(ch, now, st.tz())]

@@ -26,6 +26,7 @@ import time
 
 from inputs import Refusal
 from media_vault import MediaVault
+from editorial import Preview, editorial_current
 from models import (
     AskState,
     ChannelConfig,
@@ -292,6 +293,8 @@ class AirEngine:
         # Remember an opted-in reel across restarts. A missing file is not
         # authorization to resume the generic catalogue or old commercials.
         self.breaks_error = store.station_reel_required()
+        self.calendar_preview: Preview | None = None
+        self.calendar_mode: PlaybackMode | None = None
         self.news_updates: dict[str, dict] = {}
         self.news_feeds: dict[str, tuple[str, ...]] | None = None
         self.news_config_error = False
@@ -544,6 +547,8 @@ class AirEngine:
             ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
             if not ch:
                 return False
+            if payload.get("source") == "editorial":
+                return editorial_current(self, st, ch, sig["binding"], payload, now)
             host, _, start, end = self.effective_host(ch, now, st.tz())
             if payload.get("source") == "wire":
                 return bool(host and host == payload["host"] and sig["binding"] == self._host_binding(host)

@@ -82,7 +82,8 @@ async def deliver(
         for field in ("slot_start", "slot_end"):
             if type(context.get(field)) is int:
                 payload[field] = context[field]
-        if context.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
+        if context.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle",
+                                     "calendar_review", "news_review", "news_unavailable"):
             payload["reason"] = context["reason"]
     body = json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
     try:

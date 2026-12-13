@@ -3611,7 +3611,7 @@ class FakeYTPlayer {
   constructor(_target, opts) {
     this.opts = opts;
     ytPlayers.push(this);
-    setTimeout(() => opts.events.onReady(), 0);
+    queueMicrotask(() => opts.events.onReady());
   }
   loadVideoById(arg) { ytLoads.push(arg); }
   setVolume() {}
@@ -3769,19 +3769,22 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     playing: { id, kind: "track", duration: 180, elapsed: 180 - remaining, remaining,
                track: { source: "apple_music", apple_song: id, fallback_video: id.repeat(11) } },
   });
-  const events = ytPlayers[0].opts.events;
+  const currentEvents = () => ytPlayers.at(-1).opts.events;
   const settle = () => new Promise(resolve => setImmediate(resolve));
   P.sync(apple("1"));
   await settle();
-  events.onError({ data: 5 });
+  currentEvents().onError({ data: 5 });
   P.sync(apple("1"));
   await settle();
-  events.onStateChange({ data: 1 });
+  const previous = currentEvents();
+  previous.onStateChange({ data: 1 });
   P.sync(apple("2"));
   await settle();
-  events.onError({ data: 150, target: { getVideoData: () => ({ video_id: "1".repeat(11) }) } });
+  assert.notEqual(currentEvents(), previous, "each song owns its iframe");
+  previous.onError({ data: 150 });
+  currentEvents().onError({ data: 150, target: { getVideoData: () => ({ video_id: "1".repeat(11) }) } });
   assert.equal(els["embed-stage"].hidden, true, "ignore an error for the previous video");
-  events.onError({ data: 5 });
+  currentEvents().onError({ data: 5 });
   const beforeRetry = ytLoads.length;
   P.sync(apple("2"));
   await settle();
@@ -3792,7 +3795,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   P.sync(apple("3", 0.1));
   await settle();
   fakeClock += 0.2;
-  events.onError({ data: 150 });
+  currentEvents().onError({ data: 150 });
   await settle();
   assert.equal(els["embed-stage"].hidden, true, "an expired song cannot start an autoplay embed");
 

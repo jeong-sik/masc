@@ -2661,6 +2661,45 @@ const withOriginal = snap => ({
   ...snap, playing: { ...snap.playing, station_music: original, remaining: 118 },
 });
 
+test("a late video match follows the selected player and a failed match stays retired", async () => {
+  let events;
+  const loads = [];
+  const { audio, radio, listening, embed, advance } = receiver({
+    location: { origin: "http://localhost" },
+    YT: {
+      Player: class {
+        constructor(el, options) { events = options.events; }
+        loadVideoById({ videoId }) { loads.push(videoId); }
+        stopVideo() {}
+      },
+    },
+  });
+  const state = withOriginal(apple("123"));
+  radio.sync(state);
+  assert.equal(audio.src, original.audio_url);
+  listening.select("apple_music");
+  const video = "y".repeat(11);
+  const matched = withOriginal(track("123", { apple_song: "123", fallback_video: video }));
+  radio.sync(matched);
+  await flush();
+  assert.match(embed.children[0].src, /apple/);
+  assert.equal(events, undefined);
+  listening.select("auto");
+  await flush();
+  events.onReady();
+  await flush();
+  assert.deepEqual(loads, [video]);
+  advance(3);
+  events.onError({ data: 150 });
+  await flush();
+  assert.equal(audio.src, original.audio_url);
+  assert.deepEqual(audio.plays, [2, 5]);
+  radio.sync(matched, 3);
+  assert.deepEqual(loads, [video]);
+  assert.deepEqual(audio.plays, [2, 5]);
+  radio.stop();
+});
+
 test("a resolved video participates in selection without overriding an explicit choice", () => {
   for (const [provider, song] of [["apple_music", apple("123")], ["spotify", spotify("A")]]) {
     const { radio, listening } = receiver();

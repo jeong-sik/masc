@@ -228,7 +228,7 @@ let claims store =
 
 let state_text (value : Machine.t) =
   match value.state with
-  | Idle { store; seen_length = (_ : int option) } -> "idle, holding: " ^ claims store
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) } -> "idle, holding: " ^ claims store
   | Asking { store; asking } -> Printf.sprintf "asking #%d, holding: %s" (Machine.Ticket.number asking.ask) (claims store)
   | Resting store -> "resting, holding: " ^ claims store
   | Refused_at_bottom store -> "refused at the bottom, holding: " ^ claims store
@@ -547,11 +547,11 @@ let test_idle_pulse () =
   let place = started_place () in
   let value = booted ~lane:(declared [ fast ]) place ~at:100.0 in
   (match value.state with
-   | Idle { seen_length; store = (_ : Store.t) } ->
-     check (option int) "the length it saw" (Some (length place)) seen_length
+   | Idle { seen_turns; store = (_ : Store.t) } ->
+     check bool "the log has a version" true (Option.is_some seen_turns)
    | Asking _ | Resting _ | Refused_at_bottom _ | Stopped _ -> fail "the writer is not idle");
   let value =
-    step "the same length" place value Pulse ~state:"idle, holding: " ~fiber:"keep"
+    step "the same file version" place value Pulse ~state:"idle, holding: " ~fiber:"keep"
   in
   close_turn place ~from:0 ~until:64;
   let (_ : Machine.t) =
@@ -771,16 +771,29 @@ let test_nothing_to_ask () =
 ;;
 
 let test_refused_snapshot_after_commit () =
-  let place, first = asking_place () in
+  let place = started_place () in
+  let empty = Envelope.empty ~at:50.0 ~turn_log in
+  write_file (snapshot_path place)
+    (Snapshot_codec.snapshot_bytes { empty with revision = Int.max_int });
+  close_turn place ~from:0 ~until:64;
+  let first = booted ~lane:(declared [ fast ]) place ~at:100.0 in
   let one = question place first in
   close_turn place ~from:64 ~until:128;
   let second = Machine.decide place first ~at:305.0 (ended first 1 (answered one [])) in
   let two = question place second in
+  let reply : Answer.t =
+    { question = two.id; working_state = Keep; ops = [ Add (stated owner) ] }
+  in
+  let answer =
+    match Answer.of_json ~asked:two.id (Answer.to_json reply) with
+    | Ok answer -> answer
+    | Error _ -> fail "a valid answer must pass the wire decoder"
+  in
   let parked =
     Machine.decide place second ~at:310.0
-      (ended second 2 (answered two [ Add (stated "") ]))
+      (ended second 2 (Answered { question = two; answer; slot = fast.id }))
   in
-  check string "one unread unit after the snapshot codec refused the proposal"
+  check string "one unread unit after the snapshot revision was exhausted"
     "resting, holding: " (state_text parked);
   check int "the second unit did not move the cursor"
     one.reach.turn_log_offset (last_commit parked).turn_log_offset;
@@ -2128,6 +2141,32 @@ let replace_turn_log ?until place ~id =
   Option.iter (fun until -> close_turn place ~from:0 ~until) until
 ;;
 
+let test_idle_pulse_after_equal_length_replacement () =
+  let place = started_place () in
+  let value = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let path = turns_path place in
+  let before = Unix.stat path in
+  Unix.rename path (path ^ ".old");
+  let (_ : int) =
+    append place ~at_end:0 (Turn_log.Log_started { id = other_log; at = 60.0; mark = mark 0 })
+  in
+  Unix.utimes path before.st_atime before.st_mtime;
+  check int "no append or length change" before.st_size (length place);
+  let probing =
+    step "the replacement itself wakes the reader" place value Pulse
+      ~state:"asking #1, holding: " ~fiber:"start #1"
+  in
+  let replacement =
+    match Masc.Librarian_question_units.units ~turns_path:path ~width:All
+            (Store.tail (open_store probing)) with
+    | Error (Turn_log_fault (Turn_log_replaced { observed = Some id; _ } as fault))
+      when Turn_log.Log_id.equal id other_log -> fault
+    | _ -> fail "an ask must see the new log id, without consulting a slot"
+  in
+  let rested = Machine.decide place probing ~at:102.0 (ended probing 1 (Input_fault replacement)) in
+  check (list string) "a lost cursor stays visible until operator recovery" [ "E3" ] (alarms_of rested)
+;;
+
 let restart place value ~observed = Machine.restart_reading place value ~at:400.0 ~observed
 
 let test_restart_on_another_turn_log () =
@@ -2792,6 +2831,7 @@ let () =
             test_first_item_before_gap
         ; test_case "idle, a closed turn" `Quick test_idle_turn_closed
         ; test_case "idle, the pulse" `Quick test_idle_pulse
+        ; test_case "idle, a same-length replacement" `Quick test_idle_pulse_after_equal_length_replacement
         ; test_case "idle, a new declaration" `Quick test_idle_declaration_changed
         ; test_case "asking, a closed turn and the pulse" `Quick test_asking_turn_closed_and_pulse
         ; test_case "asking, another question side" `Quick

@@ -429,7 +429,7 @@ let row_with_level ~config ~keeper
       | Stopped stop ->
         let ((reason, snapshot_file) as view) = stopped_view ~config ~keeper stop in
         None, stopped_fields view, State_stopped reason, Some snapshot_file
-      | Idle { store; seen_length = (_ : int option) } ->
+      | Idle { store; seen_turns = (_ : Machine.turn_version option) } ->
         Some store, open_fields store, State_idle, None
       | Asking { store; asking = (_ : Machine.asking) } ->
         Some store, open_fields store, State_asking, None

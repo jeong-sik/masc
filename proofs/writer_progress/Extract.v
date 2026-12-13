@@ -15,4 +15,5 @@ Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
 Extraction "librarian_progress_laws.ml"
-  alarms level.
+  alarms level
+  Pulse.changed.

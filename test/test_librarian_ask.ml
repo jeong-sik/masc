@@ -250,7 +250,7 @@ let boot fixture =
 let tail_of (state : Machine.t ref) () : Librarian_log.line option =
   let value = !state in
   match value.state with
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) }
   | Asking { store; asking = (_ : Machine.asking) }
   | Resting store
   | Refused_at_bottom store -> Some (Store.tail store)

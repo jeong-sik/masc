@@ -103,7 +103,7 @@ let machine ?(lane = Some (declared ())) ?last_read ?last_room ?(read_alone = fa
 ;;
 
 let resting () = Machine.Resting (Lazy.force store)
-let idle () = Machine.Idle { store = Lazy.force store; seen_length = None }
+let idle () = Machine.Idle { store = Lazy.force store; seen_turns = None }
 
 (* A reading ask that is out. The one a pulse starts from a rest asks for
    the unread range, with Memory. *)

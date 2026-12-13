@@ -140,7 +140,7 @@ let stop_text : Store.stop -> string = function
 ;;
 
 let store_of : Machine.state -> (Store.t, Store.stop) result = function
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) }
   | Asking { store; asking = (_ : Machine.asking) }
   | Resting store
   | Refused_at_bottom store -> Ok store
@@ -198,7 +198,7 @@ let publish t ~(was : Machine.t) (next : Machine.t) =
 (* The revision the snapshot file holds, when the store is open. *)
 let revision (value : Machine.t) =
   match value.state with
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) }
   | Asking { store; asking = (_ : Machine.asking) }
   | Resting store
   | Refused_at_bottom store -> Some (Store.memory store).revision
@@ -219,7 +219,7 @@ let safe_realpath dir =
 
 let store_of_machine (value : Machine.t) =
   match value.state with
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) }
   | Asking { store; asking = (_ : Machine.asking) }
   | Resting store
   | Refused_at_bottom store -> Some store

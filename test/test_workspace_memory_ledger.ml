@@ -752,7 +752,7 @@ let test_the_context_reads_molted_facts_from_the_commit_log () =
   let state, last = write state ~at:203.0 current_claim in
   let held =
     match state.Machine.state with
-    | Machine.Idle { store; seen_length = (_ : int option) } -> (Store.memory store).facts
+    | Machine.Idle { store; seen_turns = (_ : Machine.turn_version option) } -> (Store.memory store).facts
     | Machine.Asking _ | Machine.Resting _ | Machine.Refused_at_bottom _ | Machine.Stopped _ ->
       Alcotest.fail "the store of the fixture is not idle"
   in

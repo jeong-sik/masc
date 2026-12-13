@@ -32,7 +32,7 @@ type level = Laws.severity =
 (* The snapshot the store's last line names: what a verdict is compared
    with. A stopped store has none, and no verdict holds for it. *)
 let snapshot_now : Machine.state -> Digest.digest option = function
-  | Idle { store; seen_length = (_ : int option) }
+  | Idle { store; seen_turns = (_ : Machine.turn_version option) }
   | Asking { store; asking = (_ : Machine.asking) }
   | Resting store
   | Refused_at_bottom store -> Some (Librarian_log.snapshot_after (Store.tail store))

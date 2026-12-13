@@ -180,3 +180,118 @@ Theorem refused_after_progress :
   alarms e4 (Running Resting Committed None true false false false) = [].
 Proof. repeat split; reflexivity. Qed.
 End Verdicts.
+
+(** File versions are hints. Any doubt takes the checked reader path.
+    The version is sampled before the scan, including when no lane is
+    declared. A hint can be lost and an append can race the scan. *)
+Module Pulse.
+Section Observation.
+Context {V : Type} (same : V -> V -> bool).
+Definition changed (seen now : option V) :=
+  match seen, now with
+  | Some a, Some b => negb (same a b)
+  | _, _ => true
+  end.
+
+Theorem unknown_seen now : changed None now = true.
+Proof. reflexivity. Qed.
+
+Theorem unknown_now seen : changed seen None = true.
+Proof. now destruct seen. Qed.
+
+Theorem quiet_version seen now :
+  changed seen now = false <->
+  exists a b, seen = Some a /\ now = Some b /\ same a b = true.
+Proof.
+  destruct seen as [a|], now as [b|]; cbn;
+    try (split; [discriminate|intros [? [? [? [? ?]]]]; discriminate]).
+  rewrite negb_false_iff. split.
+  - intro H. exists a,b. auto.
+  - intros [x [y [E [F G]]]]. now injection E as ->; injection F as ->.
+Qed.
+
+Context {Byte : Type} (unread : list Byte -> bool).
+Record sample := Observe {
+  version : option V;
+  generation : nat;
+  contents : list Byte
+}.
+
+(** A matching version identifies a file incarnation and size. Within a
+    single incarnation, bytes can only be appended on the path modeled
+    here. A detected cut, replacement or timestamp change needs no such
+    assumption: its pulse goes to the authoritative reader. *)
+Definition interval before scanned now :=
+  forall a b, version before = Some a -> version now = Some b ->
+    same a b = true ->
+    generation before = generation now /\
+    length (contents before) = length (contents now) /\
+    exists during after, scanned = contents before ++ during /\ contents now = scanned ++ after.
+
+Theorem stable_bytes before scanned now :
+  interval before scanned now ->
+  changed (version before) (version now) = false ->
+  scanned = contents now.
+Proof.
+  intros I C. apply quiet_version in C as [a [b [A [B S]]]].
+  destruct (I a b A B S) as [_ [L [during [after [E F]]]]].
+  rewrite F, E, !length_app in L.
+  assert (after = []) by (apply length_zero_iff_nil; lia).
+  now rewrite F, H, app_nil_r.
+Qed.
+
+Theorem idle_observed before scanned now declared :
+  interval before scanned now ->
+  (declared = true -> unread scanned = false) ->
+  unread (contents now) = true ->
+  changed (version before) (version now) = false ->
+  declared = false.
+Proof.
+  intros I D U C. rewrite <- (stable_bytes I C) in U.
+  destruct declared; [specialize (D eq_refl); congruence|reflexivity].
+Qed.
+
+Theorem idle_no_silent_park e4 before scanned now last room declared behind alone :
+  interval before scanned now ->
+  (declared = true -> unread scanned = false) ->
+  unread (contents now) = true ->
+  changed (version before) (version now) = true \/
+  indicates_problem (alarms e4 (Running Idle last room declared true behind alone)).
+Proof.
+  intros I D U. destruct (changed _ _) eqn:C; [now left|right].
+  apply no_silent_park; [discriminate|]. intro.
+  exact (idle_observed I D U C).
+Qed.
+
+Theorem replacement_wakes before scanned now :
+  interval before scanned now -> generation before <> generation now ->
+  changed (version before) (version now) = true.
+Proof.
+  intros I N. destruct (changed _ _) eqn:E; auto.
+  apply quiet_version in E as [a [b [A [B S]]]]. now destruct (I a b A B S).
+Qed.
+
+Theorem missed_hint before scanned now :
+  interval before scanned now ->
+  unread scanned = false -> unread (contents now) = true ->
+  changed (version before) (version now) = true.
+Proof.
+  intros I N U. destruct (changed _ _) eqn:E; auto.
+  now rewrite (stable_bytes I E) in N; rewrite N in U.
+Qed.
+End Observation.
+
+Theorem sampling_too_late :
+  let before := Some 31 in
+  let after := Some 68 in
+  changed Nat.eqb before after = true /\ changed Nat.eqb after after = false.
+Proof. split; reflexivity. Qed.
+
+Theorem length_alone_is_insufficient :
+  let old := (10, 42) in let new := (11, 42) in
+  let by_size := fun a b => Nat.eqb (snd a) (snd b) in
+  let by_version := fun a b => Nat.eqb (fst a) (fst b) && by_size a b in
+  changed by_size (Some old) (Some new) = false /\
+  changed by_version (Some old) (Some new) = true.
+Proof. split; reflexivity. Qed.
+End Pulse.

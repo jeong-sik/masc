@@ -3253,6 +3253,7 @@
 
 (include stanzas/test_keeper_official_argument_window.inc)
 (include stanzas/test_keeper_official_client_host.inc)
+(include stanzas/test_keeper_official_demotion.inc)
 (include stanzas/test_official_client_canonical_source_digest.inc)
 (include stanzas/test_official_client_auth_boundary.inc)
 (include stanzas/test_official_client_result_time.inc)

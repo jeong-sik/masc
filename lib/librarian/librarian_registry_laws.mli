@@ -36,3 +36,20 @@ type ('stop, 'line) recovery =
 val recovery_stop : 'a1 -> ('a1, 'a2) recovery -> 'a1
 
 val recovered_line : ('a1, 'a2) recovery -> 'a2 option
+
+module Owner :
+ sig
+  type ('key, 'writer) work =
+  | Start of 'writer
+  | Retire of 'key * 'writer
+
+  type ('key, 'writer) action =
+  | Run of 'writer
+  | Wait of 'key * 'writer
+  | Abort of 'writer
+  | Release of 'key
+
+  val route : bool -> ('a1, 'a2) work -> ('a1, 'a2) action
+
+  val eligible : bool -> bool -> (unit -> bool) -> bool
+ end

@@ -2,6 +2,7 @@ module Digest = Agent_core.Checkpoint_objects
 module Machine = Librarian_machine
 module Registry = Librarian_registry_laws
 module Writer = Librarian_writer
+module Owner = Registry.Owner
 module By_keeper = Map.Make (String)
 module StringSet = Set_util.StringSet
 
@@ -19,7 +20,7 @@ type t =
   ; declared : Machine.declared option Atomic.t
   ; writers : Writer.t By_keeper.t Atomic.t
   ; retiring : StringSet.t Atomic.t
-  ; to_run : Writer.t Eio.Stream.t
+  ; to_run : (string, Writer.t) Owner.work Eio.Stream.t
   ; closed : bool Atomic.t
   }
 
@@ -27,65 +28,29 @@ let is_closed t =
   Atomic.get t.closed || Option.is_some (Eio.Switch.get_error t.sw)
 ;;
 
+let rec release_retiring t keeper =
+  let cur = Atomic.get t.retiring in
+  if not (StringSet.mem keeper cur)
+  then ()
+  else if Atomic.compare_and_set t.retiring cur (StringSet.remove keeper cur)
+  then ()
+  else release_retiring t keeper
+;;
+
+let drop t = function
+  | Owner.Start writer -> Writer.abort_unstarted writer
+  | Retire (keeper, _) -> release_retiring t keeper
+;;
+
 let drain_unstarted t =
   let rec loop () =
     match Eio.Stream.take_nonblocking t.to_run with
     | None -> ()
-    | Some writer ->
-      Writer.abort_unstarted writer;
+    | Some job ->
+      drop t job;
       loop ()
   in
   loop ()
-;;
-
-let create ~sw ~now ~registered ~place ~stores ~ask ~ask_room ~start_turn_log =
-  let t =
-    { sw
-    ; on_world_promotions = Atomic.make None
-    ; now
-    ; registered
-    ; place
-    ; stores
-    ; ask
-    ; ask_room
-    ; start_turn_log
-    ; declared = Atomic.make None
-    ; writers = Atomic.make By_keeper.empty
-    ; retiring = Atomic.make StringSet.empty
-    ; to_run = Eio.Stream.create max_int
-    ; closed = Atomic.make (Option.is_some (Eio.Switch.get_error sw))
-    }
-  in
-  if not (Atomic.get t.closed)
-  then (
-    Eio.Switch.on_release sw (fun () ->
-      Atomic.set t.closed true;
-      drain_unstarted t);
-    (* A writer is made wherever it is first asked for, in any domain. Its
-       fiber is forked here, where [sw] lives. *)
-    let spawner_started = Atomic.make false in
-    Eio.Fiber.fork_daemon ~sw (fun () ->
-      Atomic.set spawner_started true;
-      Fun.protect
-        ~finally:(fun () ->
-          Atomic.set t.closed true;
-          drain_unstarted t)
-        (fun () ->
-          let rec run_next () =
-            let writer = Eio.Stream.take t.to_run in
-            let writer_started = Atomic.make false in
-            Eio.Fiber.fork_daemon ~sw (fun () ->
-              Atomic.set writer_started true;
-              Writer.run writer;
-              `Stop_daemon);
-            if (not (Atomic.get writer_started)) && Option.is_some (Eio.Switch.get_error sw)
-            then Writer.abort_unstarted writer;
-            run_next ()
-          in
-          run_next ()));
-    if (not (Atomic.get spawner_started)) && Option.is_some (Eio.Switch.get_error sw)
-    then Atomic.set t.closed true);
-  t
 ;;
 
 let set_world_promotions_callback t cb = Atomic.set t.on_world_promotions cb
@@ -138,7 +103,7 @@ let start_reserved t keeper writer registered =
     abandon ();
     Error (miss closed)
   | true ->
-    Eio.Stream.add t.to_run writer;
+    Eio.Stream.add t.to_run (Owner.Start writer);
     if is_closed t
     then (
       drain_unstarted t;
@@ -261,46 +226,97 @@ let declaration_changed t declared =
     (Atomic.get t.writers)
 ;;
 
+let run_retirement t keeper writer =
+  Fun.protect ~finally:(fun () -> release_retiring t keeper) @@ fun () ->
+  try ignore (retire_writer t keeper writer : Writer.retirement) with
+  | exn ->
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    (* The retired entry retains unissued work. A later lookup can
+       confirm membership without stopping unrelated owners. *)
+    Log.Keeper.warn ~keeper_name:keeper
+      "librarian asynchronous retirement interrupted: %s" (Printexc.to_string exn)
+;;
+
+let spawn t job =
+  let started = ref false in
+  let run () =
+    started := true;
+    (match Owner.route (is_closed t) job with
+     | Run writer -> Writer.run writer
+     | Wait (keeper, writer) -> run_retirement t keeper writer
+     | Abort writer -> Writer.abort_unstarted writer
+     | Release keeper -> release_retiring t keeper);
+    `Stop_daemon
+  in
+  match Eio.Fiber.fork_daemon ~sw:t.sw run with
+  | () -> if not !started && is_closed t then drop t job
+  | exception exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    if not !started then drop t job;
+    Printexc.raise_with_backtrace exn bt
+;;
+
+let create ~sw ~now ~registered ~place ~stores ~ask ~ask_room ~start_turn_log =
+  let t =
+    { sw
+    ; on_world_promotions = Atomic.make None
+    ; now
+    ; registered
+    ; place
+    ; stores
+    ; ask
+    ; ask_room
+    ; start_turn_log
+    ; declared = Atomic.make None
+    ; writers = Atomic.make By_keeper.empty
+    ; retiring = Atomic.make StringSet.empty
+    ; to_run = Eio.Stream.create max_int
+    ; closed = Atomic.make (Option.is_some (Eio.Switch.get_error sw))
+    }
+  in
+  if not (Atomic.get t.closed)
+  then (
+    Eio.Switch.on_release sw (fun () ->
+      Atomic.set t.closed true;
+      drain_unstarted t);
+    (* The callers of [pulse] and [ensure] may be on a different
+       domain. Only the owner may fork on [sw]. *)
+    let spawner_started = Atomic.make false in
+    Eio.Fiber.fork_daemon ~sw (fun () ->
+      Atomic.set spawner_started true;
+      Fun.protect
+        ~finally:(fun () ->
+          Atomic.set t.closed true;
+          drain_unstarted t)
+        (fun () ->
+          let rec run_next () =
+            let job = Eio.Stream.take t.to_run in
+            spawn t job;
+            run_next ()
+          in
+          run_next ()));
+    if (not (Atomic.get spawner_started)) && Option.is_some (Eio.Switch.get_error sw)
+    then Atomic.set t.closed true);
+  t
+;;
+
 let rec claim_retiring t keeper =
   let cur = Atomic.get t.retiring in
-  if StringSet.mem keeper cur
+  let claimed = StringSet.mem keeper cur in
+  if not (Owner.eligible (is_closed t) claimed (fun () -> t.registered keeper))
   then false
   else if Atomic.compare_and_set t.retiring cur (StringSet.add keeper cur)
   then true
   else claim_retiring t keeper
 ;;
 
-let rec release_retiring t keeper =
-  let cur = Atomic.get t.retiring in
-  if not (StringSet.mem keeper cur)
-  then ()
-  else if Atomic.compare_and_set t.retiring cur (StringSet.remove keeper cur)
-  then ()
-  else release_retiring t keeper
-;;
-
 let pulse t keepers =
   List.iter (fun keeper -> Result.iter Writer.pulse (ensure t keeper)) keepers;
-  (* Never block the global maintenance loop waiting on one retiring writer:
-     fork each unregistered writer's retirement asynchronously on [t.sw]. *)
   By_keeper.iter
     (fun keeper writer ->
-       if (not (is_closed t)) && (not (t.registered keeper)) && claim_retiring t keeper
-       then (
-         let started = Atomic.make false in
-         try
-           Eio.Fiber.fork_daemon ~sw:t.sw (fun () ->
-             Atomic.set started true;
-             Fun.protect
-               ~finally:(fun () -> release_retiring t keeper)
-               (fun () -> ignore (retire_writer t keeper writer : Writer.retirement));
-             `Stop_daemon);
-           if (not (Atomic.get started)) && Option.is_some (Eio.Switch.get_error t.sw)
-           then release_retiring t keeper
-         with
-         | exn ->
-           if not (Atomic.get started) then release_retiring t keeper;
-           raise exn))
+       if claim_retiring t keeper then (
+         Eio.Stream.add t.to_run (Owner.Retire (keeper, writer));
+         if is_closed t then drain_unstarted t))
     (Atomic.get t.writers)
 ;;
 

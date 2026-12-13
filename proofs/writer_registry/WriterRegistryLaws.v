@@ -662,3 +662,107 @@ Proof.
   unfold result_of. intros E. rewrite E.
   pose proof Mailbox.interrupted_after_commit as H. tauto.
 Qed.
+
+(** Maintenance pulses can originate on any domain. Only the consumer
+    of this queue may start a fiber on the registry switch. A cancelled
+    command discharges its own reservation, never a different one. *)
+Module Owner.
+
+Inductive work (key writer : Type) :=
+| Start (w : writer)
+| Retire (k : key) (w : writer).
+Arguments Start {key writer} _.
+Arguments Retire {key writer} _ _.
+
+Inductive action (key writer : Type) :=
+| Run (w : writer)
+| Wait (k : key) (w : writer)
+| Abort (w : writer)
+| Release (k : key).
+Arguments Run {key writer} _.
+Arguments Wait {key writer} _ _.
+Arguments Abort {key writer} _.
+Arguments Release {key writer} _.
+
+Definition route {K W} (closed : bool) (job : work K W) : action K W :=
+  match job with
+  | Start w => if closed then Abort w else Run w
+  | Retire k w => if closed then Release k else Wait k w
+  end.
+
+Definition eligible (closed claimed : bool) (registered : unit -> bool) :=
+  negb closed && negb claimed && negb (registered tt).
+
+Theorem eligibility closed claimed registered :
+  eligible closed claimed registered = true <->
+  closed = false /\ claimed = false /\ registered tt = false.
+Proof.
+  unfold eligible. rewrite !andb_true_iff, !negb_true_iff. tauto.
+Qed.
+
+Theorem shutdown_pair {K W} (k : K) (w : W) :
+  route true (Start w) = @Abort K W w /\
+  route true (Retire k w) = Release k /\
+  route false (Start w) = @Run K W w /\
+  route false (Retire k w) = Wait k w.
+Proof. repeat split; reflexivity. Qed.
+
+(** Project all unstarted work onto the obligations that must be released.
+    On shutdown every job is either still queued or was removed by the
+    consumer. A failed fork must release the removed item as well. *)
+Definition cleanup {K W} (job : work K W) : K + W :=
+  match job with Start w => inr w | Retire k _ => inl k end.
+
+Definition released {K W} (a : action K W) : option (K + W) :=
+  match a with Abort w => Some (inr w) | Release k => Some (inl k) | _ => None end.
+
+Theorem owner_or_cleanup {K W} closed (job : work K W) :
+  released (route closed job) = if closed then Some (cleanup job) else None.
+Proof. destruct job, closed; reflexivity. Qed.
+
+Theorem shutdown_partition {K W} (taken queued : list (work K W)) :
+  map (fun job => released (route true job)) taken ++
+  map (fun job => released (route true job)) queued =
+  map (fun job => Some (cleanup job)) (taken ++ queued).
+Proof.
+  rewrite <- map_app. apply map_ext. intro a. exact (owner_or_cleanup true a).
+Qed.
+
+Inductive phase := Free | Queued | Running.
+Inductive event := Pulse (closed registered : bool) | Fork | Cancel | Finish.
+Definition claimed p := match p with Free => false | _ => true end.
+Definition step p e :=
+  match e with
+  | Pulse c r =>
+      if eligible c (claimed p) (fun _ => r) then (Queued,true) else (p,false)
+  | Fork => match p with Queued => (Running,false) | _ => (p,false) end
+  | Cancel => match p with Queued => (Free,false) | _ => (p,false) end
+  | Finish => match p with Running => (Free,false) | _ => (p,false) end
+  end.
+
+Theorem enqueue_exact p e :
+  snd (step p e) = true <-> p = Free /\ e = Pulse false false.
+Proof.
+  destruct p, e as [c r| | |]; try destruct c, r; cbn; intuition discriminate.
+Qed.
+
+Theorem dedup_until_release p (pulses : list (bool * bool)) :
+  claimed p = true ->
+  fold_left (fun state sample => fst (step state (Pulse (fst sample) (snd sample))))
+            pulses p = p.
+Proof.
+  intro C. induction pulses as [|[c r] rest IH]; [reflexivity|].
+  assert (stable : fst (step p (Pulse c r)) = p).
+  { destruct p, c, r; cbn in *; congruence. }
+  change (fold_left (fun state sample => fst (step state (Pulse (fst sample) (snd sample))))
+                    rest (fst (step p (Pulse c r))) = p).
+  now rewrite stable.
+Qed.
+
+Theorem reusable_after_drop_or_finish :
+  step Free (Pulse false false) = (Queued,true) /\
+  fst (step Queued Cancel) = Free /\
+  fst (step Queued Fork) = Running /\
+  fst (step Running Finish) = Free.
+Proof. repeat split; reflexivity. Qed.
+End Owner.

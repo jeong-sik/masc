@@ -115,8 +115,9 @@ val declaration_changed : t -> Librarian_machine.declared option -> unit
 
 (** The maintenance tick. Every Keeper of [keepers] that is registered gets
     its writer and a pulse, and the writer of every Keeper that is no longer
-    registered is retired asynchronously so a retiring writer never stalls the
-    maintenance loop. *)
+    registered is retired asynchronously. A pulse from another domain
+    queues both starts and retirements for the switch's own domain.
+    At most one retirement per Keeper is queued or waiting at a time. *)
 val pulse : t -> string list -> unit
 
 (** Notify a Keeper's writer that its anchored compaction epoch advanced. *)

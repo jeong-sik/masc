@@ -18,4 +18,5 @@ Extraction "librarian_registry_laws.ml"
   route start detach removal
   first_answer
   explain
-  recovery_stop recovered_line.
+  recovery_stop recovered_line
+  Owner.route Owner.eligible.

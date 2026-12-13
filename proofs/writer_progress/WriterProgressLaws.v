@@ -1286,7 +1286,7 @@ Qed.
 
 (** A racing offer is either in the old queue captured by seal or
     retried after the new reservation. Both outcomes agree, including
-    the total number of wake tokens needed by the successor. *)
+    the number of wake tokens before the successor's first take. *)
 Theorem both_linearizations p q i :
   let early := carry (seal p (Receiving (join q i))) in
   let late := carry (seal p (Receiving q)) in

@@ -42,3 +42,10 @@ Print Assumptions exact_journal_receipt.
 Print Assumptions recovery_retains_reason.
 Print Assumptions journaled_is_post_effect.
 Print Assumptions unconfirmed_is_ambiguous.
+Print Assumptions Owner.eligibility.
+Print Assumptions Owner.shutdown_pair.
+Print Assumptions Owner.owner_or_cleanup.
+Print Assumptions Owner.shutdown_partition.
+Print Assumptions Owner.enqueue_exact.
+Print Assumptions Owner.dedup_until_release.
+Print Assumptions Owner.reusable_after_drop_or_finish.

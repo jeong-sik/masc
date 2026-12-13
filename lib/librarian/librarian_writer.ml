@@ -686,7 +686,9 @@ let skip_item t ~by ~target = ask t (fun reply -> Skip_item { by; target; reply 
 let skip_line t ~offset = ask t (fun reply -> Skip_line { offset; reply })
 
 let retire t =
-  match ask t (fun reply -> Retire reply) with
-  | Answered retirement -> retirement
-  | Ended -> Retired_now
+  if Mailbox.sealed t.pending_molt_mailbox then Retired_now
+  else
+    match ask t (fun reply -> Retire reply) with
+    | Answered retirement -> retirement
+    | Ended -> Retired_now
 ;;

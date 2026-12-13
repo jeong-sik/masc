@@ -1596,7 +1596,8 @@
     async connectAppleMusic() {
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      if (tuned && lastSyncOnAir && !pendingAfterVoice) {
+      if (tuned && activeSource === "apple_music" && inst.isAuthorized
+          && !mkPlaying && lastSyncOnAir && !pendingAfterVoice) {
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
       }

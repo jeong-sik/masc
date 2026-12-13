@@ -1070,3 +1070,32 @@ test("Soloist only signals synchronization after success for the selected URI", 
     radio.stop();
   }
 });
+
+test("a late Apple authorization leaves the live Spotify controller alone", async () => {
+  let approve;
+  const events = [];
+  const { radio } = receiver({
+    fetch: async () => ({ ok: true, json: async () => ({ token: "fixture" }) }),
+    MusicKit: { configure: async () => ({
+      isAuthorized: false,
+      async authorize() { await new Promise(resolve => { approve = resolve; }); this.isAuthorized = true; },
+    }) },
+    SpotifyIframeApi: { createController(el, { uri }, ready) {
+      ready({
+        addListener(event, fn) { if (event === "ready") fn(); },
+        play() { events.push(["play", uri]); }, pause() { events.push(["stop"]); },
+      });
+    } },
+  });
+  radio.setCapabilities({ apple_music: true });
+  radio.sync(apple("111"));
+  await flush();
+  const connecting = radio.connectAppleMusic();
+  await flush();
+  radio.sync(spotify("A"));
+  await flush();
+  approve();
+  assert.ok(await connecting);
+  await flush();
+  assert.deepEqual(events, [["play", "spotify:track:" + "A".repeat(22)]]);
+});

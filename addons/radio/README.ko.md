@@ -86,6 +86,25 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
   송출할 수 있는 음원을 준비하세요. 같은 녹음의 로컬 파일을 쓰려면 `--music-dir`를 지정합니다.
   방송국 연주곡은 별도의 `intervals/catalog.json`에서 읽습니다. 새로 설치하면 이 목록은 비어 있습니다.
 
+### 계절 전환곡과 캠페인 추가하기
+
+이미 승인한 버전 2 편성표가 있다면 [기간 설정 예시](README.md#monthly-rotation-and-campaign-windows)를
+참고해 추가할 항목만 JSON 배열로 저장하세요. 캠페인과 광고에는 시작과 끝에 시간대를 넣고,
+매시 몇 분에 내보낼지도 적습니다. 자작곡은 방송국 소유를 확인하고 제목과 출처를 먼저 알립니다.
+
+```sh
+python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
+  --stage-additions --plan "$RADIO_HOME/new-campaigns.json" \
+  --elevenlabs-key-file "$RADIO_HOME/elevenlabs.key"
+```
+
+기존 음원을 확인한 뒤 새 항목만 제작합니다. `station-breaks.next.json`에는 기존 목록과 새 항목이
+함께 들어갑니다. 실제 송출은 승인된 `station-breaks.json`을 계속 사용합니다.
+다른 편집자가 먼저 후보를 저장했다면 해당 후보를 검토하고 다시 준비하세요.
+녹음과 기간을 검토하고 게시 직전에 기존 목록의 SHA-256이 명령이 출력한 값과 같은지 확인하세요.
+달라졌다면 새 목록을 기준으로 다시 준비하세요. 기존 항목을 내리거나 기간을 고칠 때는 전체 계획에
+`--stage-only`를 사용하세요.
+
 ### 검수자 연결
 
 수신자 확인을 지원하는 호스트에서 **Lanes → Workflows → 패치베이**를 엽니다.

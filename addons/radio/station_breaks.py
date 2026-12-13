@@ -239,7 +239,12 @@ def load_breaks(data_dir: Path | None, audio_dir: Path, *,
         raw = read_private_file(index)
     except FileNotFoundError:
         return None
-    doc = json.loads(raw)
+    return load_breaks_document(json.loads(raw), data_dir, audio_dir, measurements=measurements)
+
+
+def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *,
+                         measurements: dict[str, float] | None = None) -> StationBreaks:
+    """Validate and materialize a single snapshot for the worker or offline editor."""
     if (not isinstance(doc, dict) or type(doc.get("version")) is not int
             or doc["version"] not in (1, 2) or not isinstance(doc.get("clips"), list)):
         raise ValueError("Invalid station-breaks.json")

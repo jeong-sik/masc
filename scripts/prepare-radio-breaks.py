@@ -3,6 +3,7 @@
 
 import argparse
 import asyncio
+import fcntl
 import hashlib
 import json
 import math
@@ -18,9 +19,9 @@ import tomllib
 HERE = Path(__file__).resolve().parents[1] / "addons" / "radio"
 sys.path.insert(0, str(HERE))
 from listening import interval_seconds, master_path
-from models import directory, plain, read_private_file, spoken
+from models import MAX_CONFIG_BYTES, directory, plain, read_private_file, spoken
 from spot_mix import probe_audio_duration
-from station_breaks import Rotation
+from station_breaks import Rotation, load_breaks_document
 from voice import MAX_MP3_BYTES, VoiceSynthesizer, _atomic_write_mp3
 
 
@@ -73,19 +74,39 @@ def stage_master(path, data):
             os.link(tmp.name, path)
         except FileExistsError:
             if read_private_file(path, secret=True, max_bytes=MAX_MP3_BYTES) != data:
-                raise ValueError("Stored listener recording differs from its digest")
+                raise ValueError("Stored recording differs from its digest")
 
 
-def publish_json(path, value):
+def publish_json(path, value, *, before_replace=None):
     fd, temp = tempfile.mkstemp(dir=path.parent, prefix=".breaks-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as out:
             json.dump(value, out, ensure_ascii=False, indent=2)
             out.flush()
+            if os.fstat(out.fileno()).st_size > MAX_CONFIG_BYTES:
+                raise ValueError("Prepared library exceeds the worker's configuration size limit")
             os.fsync(out.fileno())
-        os.replace(temp, path)
+        # Lock a stable inode: the index itself is replaced by each publisher.
+        lock = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as exc:
+                raise ValueError("Another station editor is publishing. Review the current files and retry.") from exc
+            if before_replace is not None:
+                before_replace()
+            os.replace(temp, path)
+        finally:
+            os.close(lock)
     finally:
         Path(temp).unlink(missing_ok=True)
+
+
+def review_copy(path):
+    try:
+        return read_private_file(path)
+    except FileNotFoundError:
+        return None
 
 
 async def main():
@@ -95,6 +116,8 @@ async def main():
     parser.add_argument("--elevenlabs-key-file", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--stage-only", action="store_true", help="Write station-breaks.next.json for review")
+    mode.add_argument("--stage-additions", action="store_true",
+                      help="Review new items alongside all approved version 2 recordings without re-rendering them")
     mode.add_argument("--stage-listener-music", choices=("manual", "automatic"),
                       help="Stage full announced originals in intervals/catalog.next.json for review only")
     parser.add_argument("--voice-python")
@@ -113,12 +136,25 @@ async def main():
     )
     plan = json.loads(read_private_file(args.plan))
     language = tomllib.loads(read_private_file(root / "station.toml").decode()).get("station", {}).get("language", "ko")
-    if not isinstance(plan, list) or not all(isinstance(r, dict) for r in plan):
+    if not isinstance(plan, list) or not plan or not all(isinstance(r, dict) for r in plan):
         raise ValueError("Provide a list of station announcements")
     policies = [Rotation.parse(row) for row in plan]
-    if not any(p.evergreen_notice for p in policies) or not any(p.kind == "original" for p in policies):
-        raise ValueError("Supply an evergreen station ID and an announced station original")
     clips = []
+    active = root / "station-breaks.json"
+    stage = args.stage_only or args.stage_additions
+    target_index = root / "station-breaks.next.json" if stage else active
+    reviewing = review_copy(target_index) if stage else None
+    if args.stage_additions:
+        previous = read_private_file(active)
+        approved = json.loads(previous)
+        if not isinstance(approved, dict) or approved.get("version") != 2:
+            raise ValueError("Additions need an approved version 2 library")
+        with tempfile.TemporaryDirectory() as scratch:
+            load_breaks_document(approved, root, Path(scratch))
+        clips.extend(approved["clips"])
+        print("Base station-breaks.json SHA-256", hashlib.sha256(previous).hexdigest(), flush=True)
+    elif not any(p.evergreen_notice for p in policies) or not any(p.kind == "original" for p in policies):
+        raise ValueError("Supply an evergreen station ID and an announced station original")
     listener = args.stage_listener_music
     if listener:
         dest = directory(root / "intervals")
@@ -159,12 +195,11 @@ async def main():
             raise ValueError("Station break is not a playable size")
         sha = hashlib.sha256(raw).hexdigest()
         target = master_path(dest, sha, bool(listener))
-        if listener:
+        if listener or args.stage_additions:
             stage_master(target, raw)
-            length = interval_seconds(len(raw))
         else:
             _atomic_write_mp3(target, raw)
-            length = duration(ffmpeg, target)
+        length = interval_seconds(len(raw)) if listener else duration(ffmpeg, target)
         if offset is not None and length < offset + seconds - 0.2:
             raise ValueError("Original excerpt ended early")
         schedule = {k: row[k] for k in ("months", "channels", "starts_at", "ends_at", "minute") if k in row}
@@ -181,12 +216,23 @@ async def main():
             raise ValueError("Supply unique announced originals")
         publish_json(dest / "catalog.next.json", clips)
         return
-    if {c["music_after"] is None for c in clips} != {True, False}:
+    if {c.get("music_after") is None for c in clips} != {True, False}:
         raise ValueError("Both plain announcements and introduced music are required")
     if len({c["sha256"] for c in clips}) != len(clips):
         raise ValueError("Duplicate recording")
-    publish_json(root / ("station-breaks.next.json" if args.stage_only else "station-breaks.json"),
-                 dict(version=2, clips=clips))
+    candidate = dict(version=2, clips=clips)
+
+    def recheck():
+        # Files can change between the first checks and a long synthesis.
+        if args.stage_additions:
+            with tempfile.TemporaryDirectory() as scratch:
+                load_breaks_document(candidate, root, Path(scratch))
+            if read_private_file(active) != previous:
+                raise ValueError("Station library changed during preparation. Review the current files and retry.")
+        if review_copy(target_index) != reviewing:
+            raise ValueError("A different candidate is ready. Review the current files and retry.")
+
+    publish_json(target_index, candidate, before_replace=recheck if stage else None)
 
 
 if __name__ == "__main__":

@@ -55,11 +55,12 @@ let inspect (c : Librarian_log.commit) =
 
 let movement e = Inventory.movement e.edit
 let advance stock e = if e.consistent then Inventory.advance stock e.edit else None
-let undo ?observed_at stock e =
-  if e.consistent then Inventory.undo ?observed_at stock e.edit else None
+let undo ?image stock e =
+  if e.consistent then Inventory.undo ?image stock e.edit else None
 ;;
 
-type entry = Start of Row.t * bool | Commit of Row.t * t * bool
+type change = Stable | Rewrite | Adoption
+type entry = Start of Row.t * bool | Commit of Row.t * t * change
 
 let entry line =
   let row = Row.of_log line in
@@ -68,11 +69,13 @@ let entry line =
     let empty = Librarian_envelope.empty ~at:s.at ~turn_log:s.turn_log in
     Start (row, s.revision = empty.revision && Librarian_envelope.digest empty = s.snapshot)
   | Committed c ->
-    let replaces = match c.cause with
-      | Adopt _ -> c.basis <> c.after
-      | Direct _ | Read _ | Make_room _ | Molt_and_synthesize _ | Skip _ | Checkpoint _ -> false
+    let change =
+      if c.basis = c.after then Stable
+      else match c.cause with
+        | Adopt _ -> Adoption
+        | Direct _ | Read _ | Make_room _ | Molt_and_synthesize _ | Skip _ | Checkpoint _ -> Rewrite
     in
-    Commit (row, inspect c, replaces)
+    Commit (row, inspect c, change)
 ;;
 
 let ordinary_row = function Start (row, _) | Commit (row, _, _) -> row
@@ -84,25 +87,33 @@ let older_segment entries =
     | [] -> Inventory.possible ~starts_empty:false rows
     | Start (_, starts_empty) :: more ->
       Inventory.possible ~starts_empty rows && collect [] more
-    | Commit (_, e, replaces) :: more ->
-      e.consistent &&
-      if replaces then Inventory.possible ~starts_empty:false rows && collect [] more
-      else collect (e.edit :: rows) more
+    | Commit (_, e, Adoption) :: more ->
+      e.consistent && Inventory.possible ~starts_empty:false rows && collect [] more
+    | Commit (_, e, (Stable | Rewrite)) :: more ->
+      e.consistent && collect (e.edit :: rows) more
   in
   collect [] entries
 ;;
 
-let project ~current entries =
-  let rec verify stock = function
+let project ~(current : Keeper_memory_os_current_types.t) entries =
+  let rec verify image stock = function
     | [] -> true
     | Start (_, starts_empty) :: more ->
       (not starts_empty || Inventory.count stock = 0) && older_segment more
-    | Commit (_, e, true) :: more -> e.consistent && older_segment more
-    | Commit (_, e, false) :: more ->
-      match undo stock e with
-      | Some prior -> verify prior more
+    | Commit (_, e, Adoption) :: more -> e.consistent && older_segment more
+    | Commit (row, e, (Stable | Rewrite as change)) :: more ->
+      let witness = if change = Rewrite then image else None in
+      let agrees = match witness, row with
+        | Some (snap : Keeper_memory_os_current_types.t), Row.Committed c ->
+          Float.equal snap.updated_at c.at
+        | Some _, Row.Started _ -> false
+        | None, (Row.Committed _ | Row.Started _) -> true
+      in
+      agrees &&
+      match undo ?image:witness stock e with
+      | Some prior -> verify (if change = Rewrite then None else image) prior more
       | None -> false
   in
-  if verify (Inventory.snapshot current) entries
+  if verify (Some current) (Inventory.snapshot current.facts) entries
   then Some (List.rev_map ordinary_row entries) else None
 ;;

@@ -152,3 +152,22 @@ module Seen =
     else None
   | At_most last -> if le stamp last then Some (At_most last) else None
  end
+
+module Witness =
+ struct
+  (** val prior : 'a1 -> 'a1 option -> 'a1 **)
+
+  let prior latest = function
+  | Some value -> value
+  | None -> latest
+
+  (** val restore :
+      ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1
+      option -> 'a1 Seen.limit option **)
+
+  let restore le same stamp latest recorded =
+    let earlier = prior latest recorded in
+    if same (Seen.touch le earlier stamp) latest
+    then Some (Seen.Exact earlier)
+    else None
+ end

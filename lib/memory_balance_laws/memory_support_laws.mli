@@ -67,3 +67,12 @@ module Seen :
 
   val rewind : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 limit -> 'a1 limit option
  end
+
+module Witness :
+ sig
+  val prior : 'a1 -> 'a1 option -> 'a1
+
+  val restore :
+    ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 option
+    -> 'a1 Seen.limit option
+ end

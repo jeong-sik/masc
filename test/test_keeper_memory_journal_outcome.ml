@@ -350,6 +350,53 @@ let test_observed_before_replay h =
   expect "replay preserves the preceding snapshot's change as evidence" h [2; 2]
 ;;
 
+let test_pre_touch_evidence h =
+  let fact = List.hd h.second.effects.added in
+  let earlier = {fact with last_seen = 7301.} in
+  let wrong = {h.second with effects = {h.second.effects with added = [earlier]}} in
+  write_log h.journal [h.start; Committed h.first; Committed wrong; Committed h.third];
+  expect "the stored pre-touch time is exact" h [2; 2];
+  let touch = {h.second with at = 7400.;
+    effects = {h.second.effects with added = []; touched = [Types.memory_id fact]}} in
+  write_log h.journal [Committed h.first; Committed touch; Committed h.third];
+  expect "a previous touch cannot exceed the witnessed old value" h [2; 2]
+;;
+
+let test_same_time_touch h =
+  let _, same = commit (reopen h) 10900. "second observation" in
+  let changes earlier = write_log h.journal
+    [h.start; Committed h.first; Committed h.second; Committed earlier; Committed same] in
+  changes h.third;
+  expect "an unchanged reobservation preserves the preceding fact" h [1; 2; 2];
+  changes {h.third with at = 10799.};
+  expect "an unchanged payload does not imply a looser prior bound" h [2; 2]
+;;
+
+let test_invalidated_after_image h =
+  let id = Types.memory_id_of_claim "first observation" in
+  let store = add_derived (reopen h) 14500. "dependent" [[id]] in
+  let base = fst (Result.get_ok (Store.compact_log store ~at:18100.)) in
+  let _, row = commit_write base 21700. (Direct.Retract {id; reason = "gone"}) in
+  expect "the recorded invalidation matches the image" h [3; 1];
+  let removed = List.map (fun (fact, _) ->
+    fact, Masc.Librarian_effects.Dropped {reason = "gone"}) row.effects.removed in
+  let wrong = {row with cause = answering; effects = {row.effects with removed}} in
+  write_log h.journal [Store.tail base; Committed wrong];
+  expect "an answer cannot drop the recorded support invalidation" h [1]
+;;
+
+let test_previous_removal h =
+  let base = fst (Result.get_ok (Store.compact_log (reopen h) ~at:14500.)) in
+  let id = Types.memory_id_of_claim "first observation" in
+  let _, row = commit_write base 18100. (Direct.Retract {id; reason = "withdrawn"}) in
+  expect "a supported earlier count" h [2; 1];
+  let previous, why = List.hd row.effects.removed in
+  let removed = [{previous with category = Lesson}, why] in
+  let wrong = {row with effects = {row.effects with removed}} in
+  write_log h.journal [Store.tail base; Committed wrong];
+  expect "the snapshot also records the removed payload" h [1]
+;;
+
 let test_rewrite_time h =
   let wrong = { h.third with at = 3750. } in
   write_log h.journal [h.start; Committed h.first; Committed h.second; Committed wrong];
@@ -467,6 +514,10 @@ let () =
       ; case "wrong direct claim" test_wrong_direct
       ; case "repeated addition before a later rewrite" test_older_contradiction
       ; case "evidence before replay" test_observed_before_replay
+      ; case "time before a touch" test_pre_touch_evidence
+      ; case "untouched timestamp is exact" test_same_time_touch
+      ; case "recorded invalidation" test_invalidated_after_image
+      ; case "removed payload" test_previous_removal
       ; case "rewrite time" test_rewrite_time
       ; case "stable tail" test_stable_tail
       ; case "unchanged last_seen" test_repeated_touch

@@ -93,15 +93,12 @@ let inventory (image : Current.t) = Inventory.snapshot image.facts
 (* An unchanged line leaves the latest rewrite's image available.
    During replay we have both the resulting image and its predecessor. *)
 let undo images stock entry =
-  let previous ?observed_at rest =
-    Option.map (fun s -> rest, s) (Evidence.undo ?observed_at stock entry.evidence)
+  let previous ?image rest =
+    Option.map (fun s -> rest, s) (Evidence.undo ?image stock entry.evidence)
   in
   match images, entry.rewritten with
   | [], _ | _ :: _, false -> previous images
-  | snap :: rest, true ->
-    if Librarian_snapshot_change.agrees snap entry.movement
-    then previous ~observed_at:snap.updated_at rest
-    else None
+  | snap :: rest, true -> previous ~image:snap rest
 ;;
 
 let link images entry =

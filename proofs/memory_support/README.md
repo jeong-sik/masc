@@ -34,7 +34,10 @@ derivations outside the affected region. The adapter must start from a
 supported inventory, maintain the inverse edges, visit every dependent
 and supply the original rules. `Seen.rewind_iff` characterizes all possible
 times before a touch, including a touch that left a newer time unchanged.
-The clock comparison assumes a total, transitive order on decoded finite
+When the image retains the immediately preceding fact, `Witness.restore`
+checks the exact time instead. A touch with no payload change preserves
+the exact time, including a clock tie. A mismatched witness cannot fall
+back to a weaker bound. The clock comparison assumes a total, transitive order on decoded finite
 times. Comparing immutable fields relies on canonical encoding and SHA-256.
 
 The certificate is transient. The on-disk records and HTTP format stay

@@ -36,7 +36,7 @@ type formation =
     initial empty snapshot. Imported revision-one snapshots may hold facts. *)
 
 val read_with_formation
-  :  current:Keeper_memory_os_types.fact list
+  :  current:Keeper_memory_os_current_types.t option
   -> range:range
   -> max_bytes:int
   -> string
@@ -45,7 +45,7 @@ val read_with_formation
     any predecessor segments selected by its checkpoint. The live direct
     write and its recorded effects must agree before ordinary projection.
     The reader also checks recorded support loss against the ordinary IDs
-    in [current]. The optional rows run from the retention boundary to the
+    in [current], using the last recorded change to recover exact prior versions. The optional rows run from the retention boundary to the
     observed head.
     Each source is bounded. Failure to prove a balance leaves the diff intact. *)
 

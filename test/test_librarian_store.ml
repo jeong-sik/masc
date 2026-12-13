@@ -1771,7 +1771,7 @@ let test_first_projection_row () =
   let capture first =
     let content = String.concat "\n" [encoded (Committed first); encoded (Committed r2); ""] in
     write_file (log_path place) content;
-    match Masc.Librarian_formation_archive.capture ~current:(Store.memory two).facts
+    match Masc.Librarian_formation_archive.capture ~current:(Store.memory two)
             ~log_path:(log_path place) ~expected_rows_end:(String.length content)
             ~expected_tail:(Log.Committed r2) with
     | Ok receipt -> Option.is_some receipt
@@ -1857,6 +1857,26 @@ let test_inventory_before_adoption variant () =
   check bool "only a consistent inventory is published" consistent
     (Option.is_some (Masc.Librarian_formation_archive.previous_segment (Store.tail compacted)));
   check_total "the checkpoint keeps the same evidence" expected (read range)
+;;
+
+let test_exact_pre_touch () =
+  with_balance_store @@ fun place read ->
+  let path = log_path place in
+  let base, _ = Result.get_ok (Store.compact_log (booted place) ~at:200.5) in
+  let prefix = file_bytes path in
+  let one, first = committed base ~at:201. (remember port) in
+  let _, again = committed one ~at:202. (remember port) in
+  let range = revisions first.revision again.revision in
+  check_total "matching prior fact" (Some 1) (read range);
+  let fact = List.hd first.effects.added in
+  let added = [{fact with last_seen = 201.25}] in
+  let wrong = {first with effects = {first.effects with added}} in
+  write_file path (prefix ^ encoded (Committed wrong) ^ "\n" ^ encoded (Committed again) ^ "\n");
+  check_total "exact fact before reobservation" None (read range);
+  let checkpoint, _ = Result.get_ok (Store.compact_log (booted place) ~at:203.) in
+  check bool "preserve the contradiction" true
+    (Option.is_none (Masc.Librarian_formation_archive.previous_segment (Store.tail checkpoint)));
+  check_total "withhold the count after compaction" None (read range)
 ;;
 
 let test_imported_support variant () =
@@ -2353,6 +2373,7 @@ let () =
         ; test_case "support evidence survives compaction" `Quick (test_support_evidence false)
         ; test_case "a false missing premise cannot be archived" `Quick (test_support_evidence true)
         ; test_case "support loss before a new inventory" `Quick test_post_adoption_window
+        ; test_case "latest image witnesses the old fact" `Quick test_exact_pre_touch
         ; test_case "ordinary edits before adoption" `Quick (test_inventory_before_adoption `Real)
         ; test_case "ordinary reobservation before adoption" `Quick (test_inventory_before_adoption `Observation)
         ; test_case "duplicate gains before adoption" `Quick (test_inventory_before_adoption `Duplicate)

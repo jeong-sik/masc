@@ -101,19 +101,57 @@ let rec remove s = function
     | Some _ | None -> None
 ;;
 
-type direction = Forward | Backward
+type direction =
+  | Forward
+  | Backward
+  | Witnessed of { stamp : float; previous : item Keys.t }
+
+let same a b = String.equal a.digest b.digest && Float.equal a.seen b.seen
+
+(* The snapshot delta retains the complete old version of every changed
+   fact. A remove/add pair with byte-identical input and output is absent
+   from the delta, as is a reobservation that kept the same timestamp. *)
+let witnessed (image : Keeper_memory_os_current_types.t) e =
+  let index map (f : Types.fact) =
+    if Types.is_ordinary f then
+      let x = item f in Keys.add x.id x map
+    else map
+  in
+  let previous = List.fold_left index Keys.empty image.change.removed in
+  let incoming = List.fold_left (fun map x -> Keys.add x.id x map) Keys.empty e.added in
+  let agrees (x, _) =
+    match Keys.find_opt x.id previous with
+    | Some prior -> same prior x
+    | None -> Option.exists (same x) (Keys.find_opt x.id incoming)
+  in
+  let records = List.filter_map (fun (x, missing) ->
+    Option.map (fun ids -> x, ids) missing) e.removed in
+  let recorded (r : Keeper_memory_os_current_types.support_invalidation) =
+    item r.fact, r.missing_premise_ids in
+  let agrees_on_loss (x, ids) (y, expected) =
+    same x y && List.equal String.equal ids expected in
+  if image.revision = e.move.at_revision && Librarian_snapshot_change.agrees image e.move
+     && List.for_all agrees e.removed
+     && List.equal agrees_on_loss records (List.map recorded image.change.invalidated)
+  then Some (Witnessed {stamp = image.updated_at; previous}) else None
+;;
 
 let touch direction at known id =
   let* map = known in
-  match Keys.find_opt id map with
-  | None -> Some map (* An unconstrained ID in a hypothetical opening. *)
-  | Some (x, limit) ->
-    let* limit = match direction, limit with
-      | Backward, _ -> Seen.rewind le at limit
-      | Forward, Seen.Exact prior -> Some (Seen.Exact (Seen.touch le prior at))
-      | Forward, Seen.At_most _ -> None
-    in
-    Some (Keys.add id (x, limit) map)
+  match direction, Keys.find_opt id map with
+  | Forward, None -> Some map (* An unconstrained ID in a hypothetical opening. *)
+  | (Witnessed _ | Backward), None -> None
+  | Witnessed {stamp; previous}, Some (x, _) ->
+    let recorded = Keys.find_opt id previous in
+    let* limit = Memory_support_laws.Witness.restore le Float.equal stamp x.seen
+        (Option.map (fun old -> old.seen) recorded) in
+    Some (Keys.add id (Option.value ~default:x recorded, limit) map)
+  | Backward, Some (x, limit) ->
+    let* earlier = Seen.rewind le at limit in
+    Some (Keys.add id (x, earlier) map)
+  | Forward, Some (x, Seen.Exact prior) ->
+    Some (Keys.add id (x, Seen.Exact (Seen.touch le prior at)) map)
+  | Forward, Some (_, Seen.At_most _) -> None
 ;;
 
 (* Visit only changes and their transitive dependents. A surviving cycle
@@ -175,13 +213,13 @@ let apply direction s e =
   let removed = List.map fst e.removed in
   let move, out, into = match direction with
     | Forward -> e.move, removed, e.added
-    | Backward -> Stock.reverse e.move, e.added, removed
+    | Backward | Witnessed _ -> Stock.reverse e.move, e.added, removed
   in
   let* ids, size = Stock.update Ids.mem Ids.remove Ids.add Int.max_int (s.ids, s.size) move in
   let* kept = remove s out in
   let* known = List.fold_left (touch direction e.at) (Some kept.known) move.touches in
   let next = List.fold_left insert {kept with known; ids; size} into in
-  let before, after = match direction with Forward -> s, next | Backward -> next, s in
+  let before, after = match direction with Forward -> s, next | Backward | Witnessed _ -> next, s in
   let changed = List.fold_left (fun keys x ->
     match x.rules with [] -> keys | _ :: _ -> x.id :: keys) move.losses into in
   if reports before.ids after.ids e.removed && supported next (affected next changed)
@@ -189,9 +227,12 @@ let apply direction s e =
 ;;
 
 let advance = apply Forward
-let undo ?observed_at stock e =
-  let at = Option.value observed_at ~default:e.at in
-  apply Backward stock {e with at}
+let undo ?image stock e =
+  let* direction = match image with
+    | None -> Some Backward
+    | Some snapshot -> witnessed snapshot e
+  in
+  apply direction stock e
 ;;
 
 (* For an unknown opening, a withdrawal before any local gain also

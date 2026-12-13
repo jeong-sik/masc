@@ -35,3 +35,8 @@ Print Assumptions Seen.rewind_exact.
 Print Assumptions Seen.rewind_bound.
 Print Assumptions Seen.rewind_iff.
 Print Assumptions Seen.earlier_than_touch.
+Print Assumptions Witness.exact_iff.
+Print Assumptions Witness.unchanged.
+Print Assumptions Witness.retained_payload.
+Print Assumptions Witness.consistent.
+Print Assumptions Witness.same_time.

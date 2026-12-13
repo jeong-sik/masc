@@ -479,3 +479,50 @@ Proof. intro H. unfold rewind. now rewrite H. Qed.
 
 End Times.
 End Seen.
+
+Module Witness.
+Section Before.
+Context {T : Type}.
+Variables le same : T -> T -> bool.
+Hypothesis reflected : forall x y, same x y = true <-> x = y.
+
+(** On a matched image the old payload is available exactly when it
+    changed. No delta for a touch means equality, even at a clock tie. *)
+Definition prior (latest : T) (recorded : option T) :=
+  match recorded with Some value => value | None => latest end.
+
+Definition restore stamp latest recorded :=
+  let earlier := prior latest recorded in
+  if same (Seen.touch le earlier stamp) latest
+  then Some (Seen.Exact earlier) else None.
+
+Theorem exact_iff stamp latest recorded bound :
+  restore stamp latest recorded = Some bound <->
+  Seen.touch le (prior latest recorded) stamp = latest /\
+  bound = Seen.Exact (prior latest recorded).
+Proof.
+  unfold restore. rewrite <- reflected.
+  destruct (same _ _); intuition congruence.
+Qed.
+
+Theorem unchanged stamp latest bound :
+  restore stamp latest None = Some bound -> bound = Seen.Exact latest.
+Proof. rewrite exact_iff. now intros [_ H]. Qed.
+
+Theorem retained_payload stamp latest recorded bound :
+  restore stamp latest (Some recorded) = Some bound -> bound = Seen.Exact recorded.
+Proof. rewrite exact_iff. now intros [_ H]. Qed.
+
+Theorem consistent stamp latest recorded bound :
+  restore stamp latest recorded = Some bound ->
+  exists old, bound = Seen.Exact old /\ Seen.touch le old stamp = latest.
+Proof. rewrite exact_iff. intros [H E]. eauto. Qed.
+
+Theorem same_time latest :
+  restore latest latest None = Some (Seen.Exact latest).
+Proof. rewrite exact_iff. cbn [prior Seen.touch]. unfold Seen.touch.
+  now destruct (le latest latest).
+Qed.
+
+End Before.
+End Witness.

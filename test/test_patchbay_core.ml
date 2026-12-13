@@ -4753,6 +4753,144 @@ exclude_actor = false
 |}
     operator_authority
 
+(* task-4863: a group input queued over one jack pair stays with that pair
+   when the same patch and cable id are rewired before it is taken. *)
+let test_engine_rewired_cable_id_keeps_queued_activity_on_its_wiring () =
+  let pending = must_id "pending" in
+  let patch_with ~cable_id ~to_ =
+    must_parse_patch ~id:"rewire"
+      (Printf.sprintf
+         {|
+[patch]
+name = "Rewire"
+
+[[cables]]
+id = "%s"
+from = "domain:tasks.out.task_submitted"
+to = "%s"
+wake = "now"
+|}
+         cable_id to_)
+  in
+  let original = patch_with ~cable_id:"c" ~to_:"group:pending.in.dispatch_one" in
+  let rewired = patch_with ~cable_id:"c" ~to_:"keeper:review.in.inbox" in
+  let renamed = patch_with ~cable_id:"c-new" ~to_:"keeper:review.in.inbox" in
+  let resaved = patch_with ~cable_id:"c" ~to_:"group:pending.in.dispatch_one" in
+  let cable_of (patch : Patchbay_toml.patch_doc) = List.hd patch.cables in
+  let reading_testable =
+    Alcotest.testable
+      (fun fmt (r : Patchbay_engine.cable_activity_reading) ->
+        match r with
+        | Activity_unrecorded -> Format.pp_print_string fmt "unrecorded"
+        | Activity_on_other_wiring -> Format.pp_print_string fmt "other wiring"
+        | Activity_on_wiring { subject_key; digest; fired_at } ->
+            Format.fprintf fmt "on wiring (%s, %s, %s)" subject_key digest
+              (match fired_at with
+               | None -> "none"
+               | Some ts -> Printf.sprintf "%.1f" ts))
+      ( = )
+  in
+  let read st patch =
+    Patchbay_engine.cable_activity_on_wiring st ~patch_id:"rewire"
+      ~cable:(cable_of patch)
+  in
+  let on_wiring env ts =
+    Patchbay_engine.Activity_on_wiring
+      {
+        subject_key = env.Patchbay_signal.subject_key;
+        digest = Patchbay_signal.envelope_revision_digest env;
+        fired_at = Some ts;
+      }
+  in
+  let busy : Patchbay_engine.group_roster list =
+    [ { group_id = pending; members = [ ("rev-1", Patchbay_engine.Member_busy) ] } ]
+  in
+  let step ~patch ~now st env =
+    Patchbay_engine.step_trigger ~patches:[ patch ] ~eval_gate:(fun _ -> true)
+      ~rosters:busy ~owner_of_subject:(fun ~subject_key:_ -> None)
+      ~now_unix:now st env
+  in
+  let submitted id task : Patchbay_signal.trigger_envelope =
+    { causes = []; event_id = id; source = Patchbay_first_class.Mod_tasks;
+      subject_key = task; fact = Patchbay_signal.Task_submitted;
+      refs = [ task_ref task "r1" ]; actor = None }
+  in
+  let old_input = submitted "ev-old" "task-old" in
+  let new_input = submitted "ev-new" "task-new" in
+  let queued, _ = step ~patch:original ~now:100.0 Patchbay_engine.empty_state old_input in
+  Alcotest.(check int) "the original wiring queues its input" 1
+    (List.length (Patchbay_engine.group_inbox queued ~group_id:pending));
+  Alcotest.check reading_testable "before the take, the original wiring shows its input"
+    (on_wiring old_input 100.0) (read queued original);
+  Alcotest.check reading_testable "before the take, the rewired cable shows nothing"
+    Activity_on_other_wiring (read queued rewired);
+  Alcotest.check reading_testable "a different cable id has no record"
+    Activity_unrecorded (read queued renamed);
+  Alcotest.check reading_testable "saving the same wiring again keeps its record"
+    (on_wiring old_input 100.0) (read queued resaved);
+  let original_jacks = Some ((cable_of original).from_jack, (cable_of original).to_jack) in
+  let take ?(jacks = original_jacks) st =
+    match
+      Patchbay_engine.drain_group_on_member_idle ~group_id:pending
+        ~keeper_name:"rev-1" ~now_unix:200.0 st
+    with
+    | st', Some (Patchbay_engine.Wake_keeper { envelope; endpoints; keeper_name; _ }) ->
+        Alcotest.(check string) "the queued input is the one taken" "ev-old"
+          envelope.event_id;
+        Alcotest.(check string) "it goes to the group member" "rev-1" keeper_name;
+        Alcotest.(check bool) "delivery preserves the queued item's jacks" true
+          (endpoints = jacks);
+        st'
+    | _, (Some _ | None) -> Alcotest.fail "expected the queued input to wake rev-1"
+  in
+  (* The input is taken before the rewired cable carries anything. *)
+  let taken = take queued in
+  Alcotest.check reading_testable "after the take, the rewired cable still shows nothing"
+    Activity_on_other_wiring (read taken rewired);
+  Alcotest.check reading_testable "after the take, the original wiring shows the take"
+    (on_wiring old_input 200.0) (read taken original);
+  let first_new, _ = step ~patch:rewired ~now:300.0 taken new_input in
+  Alcotest.check reading_testable "the rewired cable's first dispatch is shown"
+    (on_wiring new_input 300.0) (read first_new rewired);
+  (* Reverse arrival: the rewired cable dispatches before the old input is taken. *)
+  let new_first, _ = step ~patch:rewired ~now:300.0 queued new_input in
+  Alcotest.check reading_testable "the rewired cable's dispatch is shown"
+    (on_wiring new_input 300.0) (read new_first rewired);
+  let late = take new_first in
+  Alcotest.check reading_testable "a late old input does not replace the new record"
+    (on_wiring new_input 300.0) (read late rewired);
+  Alcotest.check reading_testable "and is not shown as the original wiring's activity either"
+    Activity_on_other_wiring (read late original);
+  let restore json =
+    match Patchbay_engine.state_of_yojson json with
+    | Ok st -> st
+    | Error msg -> Alcotest.failf "state round-trip failed: %s" msg
+  in
+  (* Older state files omitted the jack pair from queued inputs and activity. *)
+  let rec without_jacks (json : Yojson.Safe.t) =
+    match json with
+    | `Assoc fields ->
+        `Assoc (List.filter_map (function
+          | ("from_jack" | "to_jack"), _ -> None
+          | key, value -> Some (key, without_jacks value)) fields)
+    | `List rows -> `List (List.map without_jacks rows)
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ -> json
+  in
+  let legacy = restore (without_jacks (Patchbay_engine.state_to_yojson queued)) in
+  Alcotest.check reading_testable "a legacy take still updates unlabelled activity"
+    (on_wiring old_input 200.0) (read (take ~jacks:None legacy) original);
+  let rerouted, _ = step ~patch:rewired ~now:150.0 legacy new_input in
+  let drained = take ~jacks:None rerouted in
+  Alcotest.check reading_testable "a legacy take cannot replace known wiring"
+    (on_wiring new_input 150.0) (read drained rewired);
+  Alcotest.check reading_testable "the new record stays specific to its wiring"
+    Activity_on_other_wiring (read drained original);
+  let restored = restore (Patchbay_engine.state_to_yojson late) in
+  Alcotest.check reading_testable "the recorded wiring survives a save"
+    (on_wiring new_input 300.0) (read restored rewired);
+  Alcotest.check reading_testable "the original wiring stays separate after a save"
+    Activity_on_other_wiring (read restored original)
+
 let test_first_class_modules_parse_route_and_persist () =
   let reviewers = must_id "reviewers" in
   let patch =
@@ -6349,6 +6487,9 @@ let () =
           Alcotest.test_case
             "cross-patch shared cable_id inbox drain activity" `Quick
             test_engine_cross_patch_shared_cable_id_drain;
+          Alcotest.test_case
+            "rewired cable id keeps a queued input's activity on its wiring"
+            `Quick test_engine_rewired_cable_id_keeps_queued_activity_on_its_wiring;
           Alcotest.test_case
             "first-class modules: TOML, fusion deliberate, goal port, state"
             `Quick test_first_class_modules_parse_route_and_persist;

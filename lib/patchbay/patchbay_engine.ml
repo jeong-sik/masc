@@ -219,11 +219,24 @@ end
 
 module Cable_map = Map.Make (Cable_key)
 
+(* [wiring] is the jack pair the recorded input travelled. [None] is a record
+   read from a state written before the pair was kept; it is shown on any
+   wiring, as it was then. *)
 type cable_activity_entry = {
+  wiring : cable_endpoints option;
   subject_key : string;
   digest : string;
   fired_at : float option;
 }
+
+type cable_activity_reading =
+  | Activity_unrecorded
+  | Activity_on_wiring of {
+      subject_key : string;
+      digest : string;
+      fired_at : float option;
+    }
+  | Activity_on_other_wiring
 
 module Group_key = struct
   type t = Patchbay_first_class.slug
@@ -469,6 +482,24 @@ let cable_last_activity st ~patch_id ~cable_id =
   match Cable_map.find_opt (patch_id, cable_id) st.cable_activity with
   | None -> None
   | Some entry -> Some (entry.subject_key, entry.digest, entry.fired_at)
+
+let equal_cable_endpoints
+    ((from_a, to_a) : cable_endpoints) ((from_b, to_b) : cable_endpoints) =
+  let open Patchbay_first_class in
+  equal_module_addr from_a.owner from_b.owner
+  && equal_out_port from_a.port from_b.port
+  && equal_module_addr to_a.target to_b.target
+  && equal_in_port to_a.port to_b.port
+
+let cable_activity_on_wiring st ~patch_id ~(cable : Patchbay_signal.cable) =
+  match Cable_map.find_opt (patch_id, cable.id) st.cable_activity with
+  | None -> Activity_unrecorded
+  | Some { wiring; subject_key; digest; fired_at } ->
+      let current = (cable.from_jack, cable.to_jack) in
+      (match wiring with
+       | Some recorded when not (equal_cable_endpoints recorded current) ->
+           Activity_on_other_wiring
+       | Some _ | None -> Activity_on_wiring { subject_key; digest; fired_at })
 
 let alloc_seq st = (st.next_seq, { st with next_seq = st.next_seq + 1 })
 
@@ -1483,15 +1514,42 @@ let sanitize_now_unix = function
   | Some ts when Float.is_finite ts -> Some ts
   | Some _ | None -> None
 
+(* Routing reads the cable as it is wired now, so its record replaces any
+   other. A queued group input carries the jack pair it was routed over. When
+   it is taken later, the cable may have been rewired under the same id and
+   may already carry a record of the new wiring; that record stays, and the
+   late input leaves no record. *)
+type activity_write =
+  | Routed_now of Patchbay_signal.cable
+  | Queued_input of cable_endpoints option
+
 let record_cable_activity st ~(patch_id : string) ~(cable_id : string)
-    ~(subject_key : string) ~(digest : string) ~(fired_at : float option) =
-  {
-    st with
-    cable_activity =
-      Cable_map.add (patch_id, cable_id)
-        { subject_key; digest; fired_at }
-        st.cable_activity;
-  }
+    ~(write : activity_write) ~(subject_key : string) ~(digest : string)
+    ~(fired_at : float option) =
+  let key = (patch_id, cable_id) in
+  let wiring, keep_existing =
+    match write with
+    | Routed_now cable -> (Some (endpoints_of cable), false)
+    | Queued_input wiring ->
+        let other_wiring_recorded =
+          match wiring, Cable_map.find_opt key st.cable_activity with
+          | Some carried, Some { wiring = Some recorded; _ } ->
+              not (equal_cable_endpoints carried recorded)
+          (* A restored input with no jack pair cannot identify the
+             wiring whose activity it would otherwise overwrite. *)
+          | None, Some { wiring = Some _; _ } -> true
+          | _, None | _, Some { wiring = None; _ } -> false
+        in
+        (wiring, other_wiring_recorded)
+  in
+  if keep_existing then st
+  else
+    {
+      st with
+      cable_activity =
+        Cable_map.add key { wiring; subject_key; digest; fired_at }
+          st.cable_activity;
+    }
 
 let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
     ~(env : Patchbay_signal.trigger_envelope) ~fired_at digest_opt =
@@ -1522,8 +1580,8 @@ let record_dispatch st ~patch_id ~(cable : Patchbay_signal.cable)
         let st = clear_changed_announcement st Subject_revision latest_revision in
         record_sample_hold st ~patch_id ~cable_id ~scope env ~latest_revision, digest
   in
-  record_cable_activity st ~patch_id ~cable_id ~subject_key:env.subject_key
-    ~digest ~fired_at
+  record_cable_activity st ~patch_id ~cable_id ~write:(Routed_now cable)
+    ~subject_key:env.subject_key ~digest ~fired_at
 
 let upsert_slot ~slot ~env arrivals =
   match
@@ -1985,7 +2043,8 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                   if eval_gate cond then
                     let st_act =
                       record_cable_activity st ~patch_id:patch.id
-                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        ~cable_id:cable.id ~write:(Routed_now cable)
+                        ~subject_key:env.subject_key
                         ~digest:(Patchbay_signal.envelope_revision_digest env)
                         ~fired_at
                     in
@@ -2030,7 +2089,8 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                   let st_final =
                     if matched then
                       record_cable_activity st_routed ~patch_id:patch.id
-                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        ~cable_id:cable.id ~write:(Routed_now cable)
+                        ~subject_key:env.subject_key
                         ~digest:(Patchbay_signal.envelope_revision_digest env)
                         ~fired_at
                     else
@@ -2057,7 +2117,8 @@ let step_trigger ?(require_membership=(fun ~group_id:_ _ -> ())) ?(require_roste
                     let key = (patch.id, Patchbay_first_class.slug_to_string uid, subject) in
                     let st_act =
                       record_cable_activity st ~patch_id:patch.id
-                        ~cable_id:cable.id ~subject_key:env.subject_key
+                        ~cable_id:cable.id ~write:(Routed_now cable)
+                        ~subject_key:env.subject_key
                         ~digest:(Patchbay_signal.envelope_revision_digest env)
                         ~fired_at
                     in
@@ -2368,7 +2429,8 @@ let drain_group_on_member_idle ~group_id ~keeper_name ?now_unix st =
               Patchbay_signal.envelope_revision_digest item.envelope
             in
             record_cable_activity st1 ~patch_id:item.patch_id
-              ~cable_id:item.cable_id ~subject_key:item.envelope.subject_key
+              ~cable_id:item.cable_id ~write:(Queued_input item.endpoints)
+              ~subject_key:item.envelope.subject_key
               ~digest ~fired_at:(Some ts)
       in
       let fx =
@@ -3138,15 +3200,17 @@ let decode_cable_activity_row i row =
   let* rf = expect_json_assoc ~ctx:rctx row in
   let* () =
     check_allowed_fields ~ctx:rctx
-      ~allowed:[ "patch_id"; "cable_id"; "subject_key"; "digest"; "fired_at" ]
+      ~allowed:[ "patch_id"; "cable_id"; "from_jack"; "to_jack"; "subject_key";
+                 "digest"; "fired_at" ]
       rf
   in
   let* patch_id = require_patch_id ~ctx:rctx rf "patch_id" in
   let* cable_id = require_non_blank_string ~ctx:rctx rf "cable_id" in
+  let* wiring = read_endpoints ~ctx:rctx rf in
   let* subject_key = require_non_blank_string ~ctx:rctx rf "subject_key" in
   let* digest = require_non_blank_string ~ctx:rctx rf "digest" in
   let+ fired_at = require_float_opt ~ctx:rctx rf "fired_at" in
-  ((patch_id, cable_id), { subject_key; digest; fired_at })
+  ((patch_id, cable_id), { wiring; subject_key; digest; fired_at })
 
 let decode_cursor_row i row =
   let rctx = Printf.sprintf "group_rr_cursor[%d]" i in
@@ -3641,16 +3705,15 @@ let state_to_yojson (st : state) : Yojson.Safe.t =
     Cable_map.bindings st.cable_activity
     |> List.map (fun ((patch_id, cable_id), (entry : cable_activity_entry)) ->
            `Assoc
-             [
-               ("patch_id", `String patch_id);
-               ("cable_id", `String cable_id);
-               ("subject_key", `String entry.subject_key);
-               ("digest", `String entry.digest);
-               ( "fired_at",
-                 match entry.fired_at with
-                 | None -> `Null
-                 | Some ts -> `Float ts );
-             ])
+             ([ ("patch_id", `String patch_id);
+                ("cable_id", `String cable_id) ]
+             @ endpoint_fields entry.wiring
+             @ [ ("subject_key", `String entry.subject_key);
+                 ("digest", `String entry.digest);
+                 ( "fired_at",
+                   match entry.fired_at with
+                   | None -> `Null
+                   | Some ts -> `Float ts ) ]))
   in
   let cursors =
     Group_map.bindings st.group_rr_cursor

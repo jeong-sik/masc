@@ -71,9 +71,12 @@ let available () =
 
 let malformed_registry () =
   let second = "proofs/two\tOther\tDemo.v\tother_laws\tlib/demo\t1\n" in
+  check bool "no trailing newline" true
+    (Result.is_ok (Rocq_registry.decode (String.trim registry)));
   check bool "ordered independent suites" true (Result.is_ok (Rocq_registry.decode (registry ^ second)));
   List.iter (fun body -> check bool "reject invalid TSV" true (Result.is_error (Rocq_registry.decode body)))
     [ ""; registry ^ "\n"; registry ^ registry
+    ; String.trim registry ^ "\000\n"; String.trim registry ^ "\r\n"
     ; registry ^ "proofs/two\tMascDemo\tDemo.v\tother_laws\tlib/demo\t1\n"
     ; registry ^ "proofs/two\tOther\tDemo.v\tdemo_laws\tlib/other\t1\n"
     ; "proofs/demo\tDemo\tComposition.v\tdemo_laws\tlib/demo\t1"
@@ -120,11 +123,12 @@ let changed () =
     Fs_compat.save_file (file name) "new";
     require_problem "inventory_changed" (read ());
     Unix.unlink (file name))
-    [ "proofs/demo/Extra.v"; "lib/demo/extra_laws.ml"; "lib/demo/extra_laws.ml.bak.ml"
-    ; "lib/demo/other_laws.mli.old.mli" ];
+    [ "proofs/demo/Extra.v"; "proofs/.v"; "lib/demo/extra_laws.ml" ];
+  List.iter (fun name -> Fs_compat.save_file (file name) "ignored")
+    ["lib/demo/extra_laws.ml.bak.ml"; "lib/demo/other_laws.mli.old.mli"];
   List.iter (fun name ->
     Unix.mkdir (file name) 0o700;
-    require_problem "inventory_changed" (read ());
+    (match read () with R.Verified _ -> () | _ -> fail "directories are not source files");
     Unix.rmdir (file name)) ["proofs/demo/Extra.v"; "lib/demo/extra_laws.ml"];
   Unix.chmod (file "proofs/demo") 0o775;
   Fs_compat.save_file (file "lib/demo/demo_laws.ml.bak") "ignored";
@@ -148,6 +152,13 @@ let non_regular () =
   Fs_compat.save_file report (String.make 1_048_577 ' ');
   require_problem "invalid_report" (read ());
   publish receipt;
+  let alias = file "lib/alias" in
+  Unix.symlink (file "lib/demo") alias;
+  require_problem "inventory_changed" (read ());
+  Unix.unlink alias;
+  Unix.mkfifo alias 0o600;
+  require_problem "inventory_changed" (read ());
+  Unix.unlink alias;
   let proof = file "proofs/demo/Demo.v" in
   Unix.unlink proof;
   Unix.mkfifo proof 0o600;

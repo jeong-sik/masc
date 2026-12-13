@@ -15,20 +15,11 @@ let read ~root ~limit path =
 
 let registry ~root = read ~root ~limit:65_536 (Filename.concat root registry_path)
 
-let report ~root path =
-  let parent =
-    if String.starts_with ~prefix:(Filename.concat root "") path then root
-    else Filename.dirname path
-  in
-  read ~root:parent ~limit:1_048_576 path
-;;
+let report ~root path = read ~root ~limit:1_048_576 path
 
 let relevant proofs name =
   if proofs then String.ends_with ~suffix:".v" name
-  else
-    (* Mirror the verifier's *_laws.ml* glob and final extension check. *)
-    (String.ends_with ~suffix:".ml" name || String.ends_with ~suffix:".mli" name)
-    && String_util.contains_substring name "_laws.ml"
+  else String.ends_with ~suffix:"_laws.ml" name || String.ends_with ~suffix:"_laws.mli" name
 ;;
 
 (* Walk these two trees only. Do not follow symlinks or use registry
@@ -48,11 +39,10 @@ let inventory root =
             match Unix.lstat (Filename.concat root file) with
             | exception Unix.Unix_error _ -> Error Unreadable
             | { st_kind = Unix.S_DIR; _ } ->
-              if relevant proofs name then Error Inventory
-              else visit proofs (depth + 1) file acc
+              visit proofs (depth + 1) file acc
             | { st_kind = S_REG; _ } -> Ok (if relevant proofs name then file :: acc else acc)
             | { st_kind = S_LNK | S_FIFO | S_CHR | S_BLK | S_SOCK; _ } ->
-              if relevant proofs name then Error Inventory else Ok acc
+              Error Inventory
           in
           entries acc rest
       in

@@ -138,9 +138,7 @@ let configured name ~default =
 
 let source_root () = directory (configured "MASC_LAUNCH_SOURCE_ROOT" ~default:Sys.getcwd)
 
-let report_path ~root =
-  absolute @@ configured "MASC_ROCQ_REPORT" ~default:(fun () -> Filename.concat root "artifacts/rocq/verified.json")
-;;
+let report_path ~root = Filename.concat root "artifacts/rocq/verified.json"
 
 let snapshot () =
   let root = source_root () in

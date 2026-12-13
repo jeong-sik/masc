@@ -30,7 +30,7 @@ val problem_code : problem -> string
 val read : root:string -> report:string -> now:float -> t
 (** A missing report exposes only the registered suites. Only a
     structurally complete report matching the current manifest can
-    return counts of closed proofs. The operator controls both inputs.
+    return counts of closed declarations. The operator controls both inputs.
     Relative paths resolve from the process working directory. This
     comparison does not attest to the installed executable. *)
 
@@ -38,4 +38,4 @@ val source_root : unit -> string
 val report_path : root:string -> string
 val snapshot : unit -> t
 (** [MASC_LAUNCH_SOURCE_ROOT] defaults to the process working directory.
-    [MASC_ROCQ_REPORT] defaults to [artifacts/rocq/verified.json] there. *)
+    Read [artifacts/rocq/verified.json] under that source root. *)

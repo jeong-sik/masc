@@ -22,14 +22,13 @@ let with_source f =
   Unix.mkdir root 0o700;
   let path = Filename.concat root in
   let write name data = Fs_compat.save_file (path name) data in
-  List.iter (fun name -> Unix.mkdir (path name) 0o700) ["proofs"; "proofs/demo"; "lib"; "lib/demo"];
+  List.iter (fun name -> Unix.mkdir (path name) 0o700) ["proofs"; "proofs/demo"; "lib"; "lib/demo"; "artifacts"; "artifacts/rocq"];
   List.iter (fun name -> write name name)
     [ "lib/demo/demo_laws.ml"; "lib/demo/demo_laws.mli"; "proofs/demo/Assumptions.v"
     ; "proofs/demo/Composition.v"; "proofs/demo/Demo.v"; "proofs/demo/Extract.v"
     ; "proofs/proof_inventory.py"; "proofs/verification_report.py"; "proofs/verify.sh" ];
   with_env "MASC_SPECS_DIR" (path "external") @@ fun () ->
   with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
-  with_env "MASC_ROCQ_REPORT" (path "result.json") @@ fun () ->
   let fetch () =
     let reply = Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
         ~allow_mutations:false ~query:Query.compact_query () in
@@ -61,7 +60,7 @@ let test_lifecycle () =
   write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
   (match read (fetch ()) with
    | R.Not_run [{ name = "demo"; listed = 2; _ }] -> () | _ -> fail "registry alone");
-  write "result.json" report;
+  write "artifacts/rocq/verified.json" report;
   (match read (fetch ()) with
    | R.Verified { results = [suite, n]; verified_at; _ } ->
      check string "decision" "proofs/demo/Demo.v" suite.proof;
@@ -72,7 +71,7 @@ let test_lifecycle () =
   write "lib/demo/demo_laws.ml" "newer bytes";
   (match read (fetch ()) with
    | R.Stale (INPUTS_CHANGED, [_]) -> () | _ -> fail "changed extraction");
-  write "result.json" "{";
+  write "artifacts/rocq/verified.json" "{";
   match read (fetch ()) with
   | R.Stale (INVALID_REPORT, [_]) -> () | _ -> fail "truncated report"
 ;;
@@ -86,15 +85,24 @@ let test_inconsistent () =
     check bool "discard incompatible proof evidence" true
       (Result.is_error (Work.decode_verification_specs reply))
   in
-  let item = `Assoc
+  let item closed = `Assoc
       [ "name", `String "demo"; "namespace", `String "Demo"; "proof", `String "Demo.v"
-      ; "extraction", `String "demo_laws"; "listed", `Int 3; "closed", `Int 2 ] in
+      ; "extraction", `String "demo_laws"; "listed", `Int 3; "closed", closed ] in
   let details =
     [ "problem", `Null; "coqc", `String "Coq"; "ocaml", `String "5.3"
     ; "verifiedAt", `String "2026-01-01T00:00:00Z"; "inputsSha256", `String (String.make 64 'a') ] in
-  malformed (("status", `String "VERIFIED") :: ("suites", `List [item]) :: details);
+  let good = item (`Int 3) in
+  malformed (("status", `String "VERIFIED") :: ("suites", `List [item (`Int 2)]) :: details);
+  malformed (("status", `String "VERIFIED") :: ("suites", `List [good; good]) :: details);
   malformed (("status", `String "VERIFIED") :: ("suites", `List []) :: details);
-  malformed (("status", `String "NOT_RUN") :: ("suites", `List []) :: details)
+  let no_run = [ "verifiedAt", `Null; "inputsSha256", `Null; "coqc", `Null; "ocaml", `Null ] in
+  let suite = "suites", `List [item `Null] in
+  malformed (("status", `String "NOT_RUN") :: suite :: details);
+  malformed (("status", `String "NOT_RUN") :: ("problem", `Null)
+             :: ("suites", `List [good]) :: no_run);
+  malformed (("status", `String "STALE") :: ("problem", `String "NO_REGISTRY") :: suite :: no_run);
+  malformed (("status", `String "UNAVAILABLE") :: ("problem", `String "INPUTS_CHANGED")
+             :: ("suites", `List []) :: no_run)
 ;;
 
 let () =

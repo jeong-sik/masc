@@ -60,10 +60,12 @@ let decode (input : Wire.rocq_snapshot) =
   in
   let* suites, results = collect Seen.empty Seen.empty Seen.empty [] [] input.suites in
   match input.status, input.problem, input.verified_at, input.coqc, input.ocaml, input.inputs_sha256 with
-  | UNAVAILABLE, Some code, None, None, None, None when List.is_empty suites ->
+  | UNAVAILABLE, Some ((NO_REGISTRY | INVALID_REGISTRY | UNREADABLE_SOURCE) as code),
+    None, None, None, None when List.is_empty suites ->
     Ok (Unavailable code)
   | NOT_RUN, None, None, None, None, None when not (List.is_empty suites) -> Ok (Not_run suites)
-  | STALE, Some code, None, None, None, None when not (List.is_empty suites) ->
+  | STALE, Some ((UNREADABLE_SOURCE | INPUTS_CHANGED | INVENTORY_CHANGED | INVALID_REPORT) as code),
+    None, None, None, None when not (List.is_empty suites) ->
     Ok (Stale (code, suites))
   | VERIFIED, None, Some verified_at, Some coqc, Some ocaml, Some inputs_sha256
     when not (List.is_empty results) && List.for_all present [verified_at; coqc; ocaml]

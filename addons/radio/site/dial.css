@@ -210,6 +210,7 @@ body {
   padding: 18px;
 }
 
+.main-col,
 .sidebar {
   display: flex;
   flex-direction: column;
@@ -646,4 +647,131 @@ body {
   border: 0;
   min-height: 152px;
   background: transparent;
+}
+
+/* Broadcast Script History */
+.script-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.script-head h3 {
+  margin: 0;
+}
+
+.script-filters {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.chip.is-selected {
+  border-color: var(--accent);
+  background: rgba(226, 168, 75, 0.16);
+  color: var(--text);
+}
+
+.script-log {
+  list-style: none;
+  margin: 0;
+  padding: 0 4px 0 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 460px;
+  overflow-y: auto;
+}
+
+.script-entry {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
+}
+
+.script-entry.is-panel {
+  border-left-color: #7aa2f7;
+}
+
+.script-entry.is-spot {
+  border-left-color: var(--ok);
+}
+
+.script-entry.is-live {
+  border-color: rgba(224, 79, 79, 0.55);
+  background: rgba(224, 79, 79, 0.06);
+}
+
+.script-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+  font-size: 0.78rem;
+}
+
+.script-badge {
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(226, 168, 75, 0.18);
+  color: var(--accent);
+}
+
+.script-entry.is-panel .script-badge {
+  background: rgba(122, 162, 247, 0.18);
+  color: #9ab8ff;
+}
+
+.script-entry.is-spot .script-badge {
+  background: rgba(78, 192, 122, 0.18);
+  color: #7ee2a8;
+}
+
+.script-live-tag {
+  font-size: 0.66rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(224, 79, 79, 0.22);
+  color: #ff8a8a;
+}
+
+.script-speaker {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.script-title {
+  color: var(--muted);
+}
+
+.script-time {
+  margin-left: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.74rem;
+  color: var(--muted);
+}
+
+.script-body {
+  margin: 0;
+  font-size: 0.89rem;
+  line-height: 1.55;
+  color: var(--text);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.script-empty {
+  margin: 4px 0;
+  font-size: 0.86rem;
 }

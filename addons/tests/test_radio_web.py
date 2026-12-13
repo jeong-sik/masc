@@ -861,7 +861,9 @@ async function run() {
       hidden: false,
       disabled: false,
       value: "",
-      textContent: "",
+      _tc: "",
+      get textContent() { return this._tc; },
+      set textContent(v) { this._tc = String(v); if (this._tc === "") this.children.length = 0; },
       className: "",
       href: "",
       dataset: {},
@@ -1418,6 +1420,336 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(req_body["model_id"], "eleven_multilingual_v2")
         self.assertLessEqual(req_body["voice_settings"]["stability"], 0.25)
         self.assertGreaterEqual(req_body["voice_settings"]["style"], 0.85)
+
+    async def test_script_history_endpoint_filters_paginates_and_renders_in_ui(self):
+        from models import SegmentStatus
+        # Seed DJ voice, panel reply, CM spot, a music track (must be excluded), and an unstarted queued voice (excluded)
+        s_dj = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.VOICE, duration=15.0,
+            speaker="host-a", speaker_name="Host Alpha",
+            text="Good evening listeners, welcome back to main!",
+            title="Evening", audio_file="voice_dj_hist1234.mp3", now=self.now - 300,
+        )
+        self.store.start_segment(s_dj["id"], self.now - 300)
+        self.store.finish_segment(s_dj["id"], SegmentStatus.FINISHED, self.now - 285)
+
+        s_track = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.TRACK, duration=180.0,
+            speaker="host-a", speaker_name="Host Alpha",
+            text="Listen for the piano intro",
+            title="Track Title", track_id=self.track["id"], now=self.now - 280,
+        )
+        self.store.start_segment(s_track["id"], self.now - 280)
+        self.store.finish_segment(s_track["id"], SegmentStatus.FINISHED, self.now - 100)
+
+        s_panel = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.VOICE, duration=12.0,
+            speaker="guest-c", speaker_name="Guest Charlie", is_panel=True,
+            text="That score always gives me chills.",
+            title="Panel", audio_file="voice_panel_1234.mp3", now=self.now - 90,
+        )
+        self.store.start_segment(s_panel["id"], self.now - 90)
+        self.store.finish_segment(s_panel["id"], SegmentStatus.FINISHED, self.now - 78)
+
+        s_spot = self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.SPOT, duration=18.0,
+            speaker="station", speaker_name="Test FM",
+            text="Midnight dumplings waiting for you!",
+            title="Midnight Mandu", audio_file="spot_mandu_12345.mp3", now=self.now - 40,
+        )
+        self.store.start_segment(s_spot["id"], self.now - 40)
+
+        # Queued (unstarted) voice must NOT appear in /scripts yet
+        self.store.enqueue_segment(
+            channel="main", kind=SegmentKind.VOICE, duration=10.0,
+            speaker="host-a", speaker_name="Host Alpha",
+            text="Not aired yet!", title="Future", now=self.now - 10,
+        )
+
+        # All scripts (newest first): spot -> panel -> dj (no track, no queued, no audio_file leak)
+        r_all = await self.client.get("/scripts?ch=main&limit=2")
+        self.assertEqual(r_all.status, 200)
+        d_all = await r_all.json()
+        self.assertEqual([x["id"] for x in d_all["items"]], [s_spot["id"], s_panel["id"]])
+        self.assertEqual(d_all["items"][0]["kind"], "spot")
+        self.assertTrue(d_all["items"][1]["is_panel"])
+        for item in d_all["items"]:
+            self.assertNotIn("audio_file", item)
+
+        # Cursor pagination via before= returns older DJ script
+        r_old = await self.client.get(f"/scripts?ch=main&limit=2&before={d_all['next_before']}")
+        self.assertEqual(r_old.status, 200)
+        d_old = await r_old.json()
+        self.assertEqual([x["id"] for x in d_old["items"]], [s_dj["id"]])
+
+        # kind=voice excludes spots; kind=spot excludes voice; invalid kind -> 400
+        r_voice = await self.client.get("/scripts?ch=main&kind=voice")
+        self.assertEqual(r_voice.status, 200)
+        self.assertEqual([x["id"] for x in (await r_voice.json())["items"]], [s_panel["id"], s_dj["id"]])
+
+        r_spot = await self.client.get("/scripts?ch=main&kind=spot")
+        self.assertEqual(r_spot.status, 200)
+        self.assertEqual([x["id"] for x in (await r_spot.json())["items"]], [s_spot["id"]])
+
+        r_bad = await self.client.get("/scripts?ch=main&kind=track")
+        self.assertEqual(r_bad.status, 400)
+
+        r_nan = await self.client.get("/scripts?ch=main&before=nan")
+        self.assertEqual(r_nan.status, 400)
+
+    async def test_script_history_cursor_includes_the_segment_id(self):
+        for sid in ("a", "c", "b"):
+            self.store.enqueue_segment(
+                channel="main", kind=SegmentKind.VOICE, duration=1.0, seg_id=sid,
+                speaker="host-a", text=sid, now=self.now,
+            )
+            self.store.start_segment(sid, self.now)
+            self.store.finish_segment(sid, now=self.now + 1)
+
+        page = await (await self.client.get("/scripts?ch=main&limit=2")).json()
+        self.assertEqual([row["id"] for row in page["items"]], ["c", "b"])
+        self.assertEqual(page.get("next_before_id"), "b")
+        params = {"limit": "2", "ch": "main", "before": str(page["next_before"])}
+        legacy = await (await self.client.get("/scripts", params=params)).json()
+        self.assertEqual(legacy["items"], [])
+        params["before_id"] = page["next_before_id"]
+        last = await (await self.client.get("/scripts", params=params)).json()
+        self.assertEqual([row["id"] for row in last["items"]], ["a"])
+        self.assertIsNone(last["next_before"])
+        self.assertIsNone(last["next_before_id"])
+        self.assertEqual((await self.client.get("/scripts?before_id=b")).status, 400)
+
+
+class RadioScriptHistoryUiTests(unittest.TestCase):
+    def test_scripts_follow_filter_channel_and_cursor(self):
+        node = shutil.which("node")
+        if node is None:
+            self.skipTest("Node.js is not installed")
+        script_harness = r"""
+const fs = require("fs");
+const vm = require("vm");
+const assert = require("assert");
+
+async function run() {
+  const els = new Map();
+  const makeEl = (id) => {
+    const classes = new Set();
+    const attrs = {};
+    const listeners = {};
+    const el = {
+      id,
+      hidden: false,
+      disabled: false,
+      value: "",
+      _tc: "",
+      get textContent() { return this._tc; },
+      set textContent(v) { this._tc = String(v); if (this._tc === "") this.children.length = 0; },
+      className: "",
+      href: "",
+      dataset: {},
+      style: {},
+      children: [],
+      classList: {
+        toggle(c, on) { if (on) classes.add(c); else classes.delete(c); },
+        remove(...cs) { cs.forEach((c) => classes.delete(c)); },
+        add(...cs) { cs.forEach((c) => classes.add(c)); },
+        contains(c) { return classes.has(c); },
+      },
+      setAttribute(k, v) { attrs[k] = String(v); },
+      getAttribute(k) { return attrs[k] ?? null; },
+      appendChild(c) { this.children.push(c); return c; },
+      addEventListener(ev, fn) { (listeners[ev] ||= []).push(fn); },
+      click() { (listeners.click || []).forEach((fn) => fn({ currentTarget: el })); },
+    };
+    els.set(id, el);
+    return el;
+  };
+  [
+    "channels", "shows", "schedule-heading", "playlist", "more", "script-log", "scripts-more",
+    "progress-fill", "time-elapsed", "time-total", "live-pill", "live-state", "channel-freq",
+    "show-title", "show-meta", "rc-enjoy", "rc-music", "rc-talk", "ext-link", "np-text",
+    "np-kind", "np-speaker", "np-title", "up-next-wrap", "up-next", "station-name",
+    "station-motto", "tune", "hear", "volume", "volume-pct", "mute", "req-query",
+    "req-track-id", "req-video", "discover-results", "request-form", "request-submit",
+    "req-feedback", "req-listener", "req-note",
+  ].forEach(makeEl);
+
+  const filterAll = makeEl("_f_all"); filterAll.setAttribute("data-script-filter", "all");
+  const filterVoice = makeEl("_f_voice"); filterVoice.setAttribute("data-script-filter", "voice");
+  const fetchedScripts = [];
+  const intervals = new Map();
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const requests = [];
+  let holdScripts = false;
+  let playingId = "seg-v1";
+
+  const ctx = {
+    window: null,
+    document: {
+      title: "",
+      getElementById: (id) => els.get(id) || makeEl(id),
+      querySelectorAll: (sel) => (sel === "[data-script-filter]" ? [filterAll, filterVoice] : []),
+      createElement: () => makeEl("_dyn_" + Math.random()),
+    },
+    location: { search: "", href: "http://127.0.0.1:19425/" },
+    history: { replaceState() {} },
+    URL, URLSearchParams, AbortController, Date, Math, Number, String, Array, Set, JSON, Promise, Error,
+    encodeURIComponent,
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: (fn, ms) => { intervals.set(ms, fn); return 1; },
+    RadioPlayer: { setOnTrackEnded() {}, sync() {}, stop() {} },
+    fetch: (path) => {
+      if (path.startsWith("/station")) {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({ station: { name: "Radio 24", motto: "" }, selected_channel: path.includes("ch=next") ? "next" : "main",
+            channels: [{ id: "main", name: "Main" }, { id: "next", name: "Next" }], schedule: [] }),
+        });
+      }
+      if (path.startsWith("/on-air")) {
+        return Promise.resolve({
+          ok: true, status: 200,
+          json: async () => ({
+            channel: { id: "main", name: "Main", frequency: "FM 91.9" },
+            state: "live",
+            show: { title: "Show", start: 100 },
+            playing: playingId && { id: playingId, kind: "voice", speaker: "Host", title: "Show", text: "Hello live!", duration: 15, elapsed: 2, remaining: 13 },
+            up_next: [], reactions: {},
+          }),
+        });
+      }
+      if (path.startsWith("/playlist")) {
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+      }
+      if (path.startsWith("/scripts")) {
+        fetchedScripts.push(path);
+        if (holdScripts) {
+          return new Promise(resolve => requests.push({
+            params: new URLSearchParams(path.split("?")[1]),
+            async respond(items, ok = true) {
+              const last = items.length === 20 ? items[items.length - 1] : null;
+              const data = { items, next_before: last && last.started_at, next_before_id: last && last.id };
+              resolve({ ok, status: ok ? 200 : 500, json: async () => data });
+              await settle();
+            },
+          }));
+        }
+        const isVoiceOnly = path.includes("kind=voice");
+        const items = isVoiceOnly
+          ? [{ id: "seg-v1", kind: "voice", is_panel: false, speaker: "Host", title: "Show", text: "Hello live!", started_at: 1700000000 }]
+          : [
+              { id: "seg-v1", kind: "voice", is_panel: false, speaker: "Host", title: "Show", text: "Hello live!", started_at: 1700000000 },
+              { id: "seg-s1", kind: "spot", is_panel: false, speaker: "Station", title: "Mandu CM", text: "Hot dumplings!", started_at: 1699999900 },
+            ];
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items, next_before: null }) });
+      }
+      return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
+    },
+  };
+  ctx.window = ctx;
+  vm.runInNewContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  await settle();
+
+  const log = els.get("script-log");
+  assert.strictEqual(log.children.length, 2, "expected 2 script entries rendered");
+  assert.ok(log.children[0].className.includes("is-live"), "active voice segment must be marked live");
+  assert.strictEqual(log.children[0].children[1].textContent, "Hello live!");
+  assert.ok(log.children[1].className.includes("is-spot"), "spot entry must have is-spot class");
+  assert.strictEqual(log.children[1].children[1].textContent, "Hot dumplings!");
+
+  // Click DJ & Panel filter chip -> fetches /scripts with kind=voice and updates list to 1 item
+  filterVoice.click();
+  await settle();
+  assert.ok(fetchedScripts.some((p) => p.includes("kind=voice")), "expected kind=voice fetch");
+  assert.strictEqual(log.children.length, 1);
+  assert.strictEqual(filterVoice.getAttribute("aria-pressed"), "true");
+
+  holdScripts = true;
+  const more = els.get("scripts-more");
+  const head = intervals.get(30000);
+  const poll = intervals.get(3000);
+  const page = (top, count = 20) => Array.from({ length: count }, (_, i) => ({
+    id: "voice-" + (top - i), text: String(top - i), kind: "voice", started_at: top - i,
+  }));
+  const values = () => log.children.map(li => li.children[1].textContent);
+  const expected = (top, count) => page(top, count).map(row => row.text);
+
+  filterAll.click();
+  assert.strictEqual(log.children.length, 0);
+  await requests.shift().respond(page(100));
+  more.click();
+  more.click();
+  assert.strictEqual(requests.length, 1);
+  const obsolete = requests.shift();
+  assert.strictEqual(obsolete.params.get("before_id"), "voice-81");
+  filterVoice.click();
+  const voice = requests.shift();
+  filterAll.click();
+  await requests.shift().respond(page(110));
+  await voice.respond(page(50));
+  await obsolete.respond(page(80));
+  assert.deepStrictEqual(values(), expected(110, 20));
+
+  // Read older rows and refresh the head while the page is in flight.
+  more.click();
+  const older = requests.shift();
+  assert.strictEqual(older.params.get("before"), "91");
+  head();
+  await older.respond(page(90));
+  await requests.shift().respond(page(115));
+  assert.deepStrictEqual(values(), expected(115, 45));
+
+  // Non-overlapping refresh must reset the cursor to reach skipped rows.
+  head();
+  const slow = requests.shift();
+  head();
+  await requests.shift().respond(page(140));
+  await slow.respond(page(120));
+  more.click();
+  const bridge = requests.shift();
+  assert.strictEqual(bridge.params.get("before_id"), "voice-121");
+  await bridge.respond(page(120));
+  assert.deepStrictEqual(values(), expected(140, 40));
+
+  // If pagination supersedes an in-flight head read, refresh again afterwards.
+  head();
+  const superseded = requests.shift();
+  more.click();
+  await requests.shift().respond(page(100));
+  await requests.shift().respond(page(142));
+  await superseded.respond(page(139));
+  assert.deepStrictEqual(values(), expected(142, 62));
+
+  playingId = null;
+  await poll();
+  playingId = "voice-143";
+  await poll();
+  await requests.shift().respond(page(143));
+  assert.ok(log.children[0].className.includes("is-live"));
+
+  more.click();
+  const previousChannel = requests.shift();
+  els.get("channels").children[1].click();
+  assert.strictEqual(log.children.length, 0);
+  assert.ok(more.hidden);
+  await settle();
+  const next = requests.shift();
+  assert.strictEqual(next.params.get("ch"), "next");
+  await next.respond([], false);
+  await previousChannel.respond(page(100));
+  assert.strictEqual(log.children.length, 0);
+  assert.ok(more.hidden);
+}
+
+run().then(() => console.log("SCRIPT_HISTORY_UI_OK")).catch((e) => { console.error(e); process.exit(1); });
+"""
+        proc = subprocess.run(
+            [node, "-e", script_harness, str(RADIO_DIR / "site" / "app.js")],
+            capture_output=True, text=True, timeout=15,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("SCRIPT_HISTORY_UI_OK", proc.stdout)
 
 
 if __name__ == "__main__":

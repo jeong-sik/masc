@@ -986,6 +986,55 @@ def build_app(
         next_before = items[-1]["started_at"] if items else None
         return web.json_response({"channel": cid, "items": items, "next_before": next_before})
 
+    async def handle_scripts(request: web.Request) -> web.Response:
+        cid = resolve_channel_id(request.query.get("ch"))
+        limit_raw = request.query.get("limit", "25")
+        try:
+            limit = max(1, min(int(limit_raw), 60))
+        except ValueError:
+            raise ValueError("Invalid limit")
+        kind = request.query.get("kind", "all").strip().lower()
+        if kind not in ("all", "voice", "spot"):
+            raise ValueError("kind must be 'all', 'voice', or 'spot'")
+        before = None
+        if "before" in request.query and request.query["before"]:
+            try:
+                before = float(request.query["before"])
+            except ValueError:
+                raise ValueError("Invalid before timestamp")
+            if not math.isfinite(before):
+                raise ValueError("before timestamp must be finite")
+        st = config.station
+        rows = store.script_history(
+            cid,
+            limit=limit + 1,
+            before=before,
+            before_id=request.query.get("before_id"),
+            kind=None if kind == "all" else kind,
+        )
+        items = []
+        for seg in rows[:limit]:
+            items.append({
+                "id": seg["id"],
+                "channel": seg["channel"],
+                "kind": seg["kind"],
+                "is_panel": bool(seg["is_panel"]),
+                "speaker": seg["speaker_name"] or st.participant_credit(seg["speaker"]),
+                "title": seg["title"],
+                "text": seg["text"],
+                "started_at": seg["started_at"],
+                "duration": float(seg["duration"]),
+                "thread_id": seg["thread_id"],
+            })
+        cursor = items[-1] if len(rows) > limit else None
+        return web.json_response({
+            "channel": cid,
+            "kind": kind,
+            "items": items,
+            "next_before": cursor["started_at"] if cursor else None,
+            "next_before_id": cursor["id"] if cursor else None,
+        })
+
     async def handle_songs(request: web.Request) -> web.Response:
         q = request.query.get("q", "").strip()[:160]
         try:
@@ -1185,6 +1234,7 @@ def build_app(
     app.router.add_get("/on-air", handle_on_air)
     app.router.add_get("/stage", handle_stage)
     app.router.add_get("/playlist", handle_playlist)
+    app.router.add_get("/scripts", handle_scripts)
     app.router.add_get("/songs", handle_songs)
     app.router.add_get("/discover", handle_discover)
     app.router.add_post("/request", handle_request)

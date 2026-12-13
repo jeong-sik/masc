@@ -6,6 +6,7 @@
   const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
   const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const PLAYLIST_PAGE_SIZE = 20;
+  const SCRIPT_PAGE_SIZE = 20;
   const ON_AIR_FAIL_STOP_THRESHOLD = 2;
 
   const params = new URLSearchParams(window.location.search);
@@ -15,6 +16,7 @@
   let onAirSeq = 0;
   let stationSeq = 0;
   let playlistSeq = 0;
+  let scriptRequest = null;
   let discoverSeq = 0;
   let activeAbort = null;
   let onAirAbort = null;
@@ -23,9 +25,13 @@
   let currentSlotStart = null;
   let lastOnAir = null;
   let lastOnAirReceivedAt = 0;
+  let lastPlayingSegId = null;
   let lastShowsKey = "";
   let playlistItems = [];
   let playlistNextBefore = null;
+  let scriptItems = [];
+  let scriptCursor = null;
+  let scriptFilter = "all";
   let discoverTimer = null;
   let handoverTimer = null;
 
@@ -123,9 +129,11 @@
     activeAbort = new AbortController();
     syncUrlChannel(chId);
     lastOnAir = null;
+    lastPlayingSegId = null;
     currentSlotStart = null;
     playlistItems = [];
     playlistNextBefore = null;
+    resetScripts();
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
     stopSpotifyIfEnabled(prevChannel);
@@ -294,6 +302,93 @@
     if (moreBtn) moreBtn.hidden = !playlistNextBefore;
   }
 
+  function resetScripts() {
+    scriptRequest = null;
+    scriptItems = [];
+    scriptCursor = null;
+    const list = $("script-log");
+    if (list) list.textContent = "";
+    const more = $("scripts-more");
+    if (more) {
+      more.hidden = true;
+      more.disabled = false;
+    }
+  }
+
+  function renderScripts() {
+    const list = $("script-log");
+    const moreBtn = $("scripts-more");
+    if (!list) return;
+    const liveId = (lastOnAir && lastOnAir.state === "live" && lastOnAir.playing)
+      ? lastOnAir.playing.id
+      : null;
+
+    list.textContent = "";
+    if (!scriptItems.length) {
+      const li = document.createElement("li");
+      li.className = "muted script-empty";
+      li.textContent = scriptFilter === "spot"
+        ? "No CM or station spots aired on this channel yet"
+        : (scriptFilter === "voice"
+          ? "No DJ or panel scripts on this channel yet"
+          : "No broadcast scripts recorded on this channel yet");
+      list.appendChild(li);
+    } else {
+      for (const item of scriptItems) {
+        const li = document.createElement("li");
+        const isSpot = item.kind === "spot";
+        const isPanel = !isSpot && Boolean(item.is_panel);
+        const isLive = Boolean(liveId && item.id === liveId);
+        li.className = "script-entry"
+          + (isSpot ? " is-spot" : (isPanel ? " is-panel" : " is-host"))
+          + (isLive ? " is-live" : "");
+
+        const meta = document.createElement("div");
+        meta.className = "script-meta";
+
+        const badge = document.createElement("span");
+        badge.className = "script-badge";
+        badge.textContent = isSpot ? "CM / SPOT" : (isPanel ? "PANEL" : "DJ");
+        meta.appendChild(badge);
+
+        const speaker = document.createElement("span");
+        speaker.className = "script-speaker";
+        speaker.textContent = item.speaker || (isSpot ? "Station" : "Host");
+        meta.appendChild(speaker);
+
+        if (isSpot && item.title && item.title !== item.speaker) {
+          const titleEl = document.createElement("span");
+          titleEl.className = "script-title";
+          titleEl.textContent = `· ${item.title}`;
+          meta.appendChild(titleEl);
+        }
+
+        if (isLive) {
+          const liveTag = document.createElement("span");
+          liveTag.className = "script-live-tag";
+          liveTag.textContent = "ON AIR";
+          meta.appendChild(liveTag);
+        }
+
+        const timeEl = document.createElement("time");
+        timeEl.className = "script-time";
+        timeEl.textContent = Number.isFinite(item.started_at)
+          ? new Date(item.started_at * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+          : "";
+        meta.appendChild(timeEl);
+
+        const body = document.createElement("p");
+        body.className = "script-body";
+        body.textContent = item.text || "";
+
+        li.appendChild(meta);
+        li.appendChild(body);
+        list.appendChild(li);
+      }
+    }
+    if (moreBtn) moreBtn.hidden = scriptCursor === null;
+  }
+
   function updateProgress() {
     if (!lastOnAir || lastOnAir.state !== "live" || (!lastOnAir.playing && !lastOnAir.stage)) {
       $("progress-fill").style.width = "0%";
@@ -407,6 +502,7 @@
   }
 
   function renderOnAir(data, forceResync) {
+    const firstObservation = lastOnAir === null;
     lastOnAir = data;
     lastOnAirReceivedAt = Date.now();
 
@@ -589,6 +685,14 @@
     if (window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
     }
+    const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
+    if (nextSegId !== lastPlayingSegId) {
+      const hadPrev = lastPlayingSegId !== null;
+      lastPlayingSegId = nextSegId;
+      if (scriptItems.length) renderScripts();
+      if (hadPrev && data.playing && data.playing.kind === "track") refreshPlaylist(null);
+      if (!firstObservation && nextSegId !== null) refreshScripts(null);
+    }
   }
 
   async function refreshStation() {
@@ -707,9 +811,70 @@
     } catch (_) {}
   }
 
+  async function refreshScripts(cursor) {
+    // Coalesce repeated More clicks. A timer tick during pagination can
+    // refresh the head as soon as that page has been appended.
+    if (scriptRequest && scriptRequest.cursor) {
+      if (!cursor) scriptRequest.refreshAgain = true;
+      return;
+    }
+    // If More displaces a head request, repeat that refresh after pagination.
+    const request = { cursor, refreshAgain: Boolean(cursor && scriptRequest) };
+    scriptRequest = request;
+    const more = $("scripts-more");
+    if (more) more.disabled = Boolean(cursor);
+    const sig = activeAbort ? activeAbort.signal : undefined;
+    try {
+      const q = new URLSearchParams();
+      if (activeChannel) q.set("ch", activeChannel);
+      q.set("limit", String(SCRIPT_PAGE_SIZE));
+      if (scriptFilter !== "all") q.set("kind", scriptFilter);
+      if (cursor) {
+        q.set("before", String(cursor.time));
+        if (cursor.id) q.set("before_id", cursor.id);
+      }
+      const data = await fetchJson(`/scripts?${q.toString()}`, sig);
+      if (request !== scriptRequest) return;
+      if (!Array.isArray(data.items)) throw new Error("Invalid scripts page");
+      const items = data.items;
+      const next = Number.isFinite(data.next_before) && items.length >= SCRIPT_PAGE_SIZE
+        ? { time: data.next_before, id: data.next_before_id }
+        : null;
+      if (cursor) {
+        const existing = new Set(scriptItems.map((item) => item.id));
+        for (const item of items) {
+          if (!existing.has(item.id)) scriptItems.push(item);
+        }
+        scriptCursor = next;
+      } else {
+        // Keep expanded pages only when the new page meets the old list.
+        // Otherwise its own cursor must bridge the gap after a long absence.
+        const oldest = items[items.length - 1];
+        const overlap = next ? scriptItems.findIndex((item) => item.id === oldest.id) : -1;
+        if (overlap >= 0 && overlap + 1 < scriptItems.length) {
+          scriptItems = [...items, ...scriptItems.slice(overlap + 1)];
+        } else {
+          scriptItems = items;
+          scriptCursor = next;
+        }
+      }
+      renderScripts();
+    } catch (err) {
+      if (request !== scriptRequest || (err && err.name === "AbortError")) return;
+      const list = $("script-log");
+      if (list && !scriptItems.length) list.textContent = "Could not load scripts. Retrying shortly.";
+    } finally {
+      if (request === scriptRequest) {
+        scriptRequest = null;
+        if (more) more.disabled = false;
+        if (request.refreshAgain) refreshScripts(null);
+      }
+    }
+  }
+
   async function refreshAll() {
     await refreshStation();
-    await Promise.all([refreshOnAir(), refreshPlaylist(null)]);
+    await Promise.all([refreshOnAir(), refreshPlaylist(null), refreshScripts(null)]);
   }
 
   // Live YouTube t= offset computed at click time
@@ -899,6 +1064,28 @@
     if (playlistNextBefore) refreshPlaylist(playlistNextBefore);
   });
 
+  const scriptsMoreBtn = $("scripts-more");
+  if (scriptsMoreBtn) {
+    scriptsMoreBtn.addEventListener("click", () => {
+      if (scriptCursor) refreshScripts(scriptCursor);
+    });
+  }
+
+  document.querySelectorAll("[data-script-filter]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const nextFilter = btn.getAttribute("data-script-filter") || "all";
+      if (nextFilter === scriptFilter) return;
+      scriptFilter = nextFilter;
+      resetScripts();
+      document.querySelectorAll("[data-script-filter]").forEach((b) => {
+        const active = (b.getAttribute("data-script-filter") || "all") === scriptFilter;
+        b.classList.toggle("is-selected", active);
+        b.setAttribute("aria-pressed", active ? "true" : "false");
+      });
+      refreshScripts(null);
+    });
+  });
+
   activeAbort = new AbortController();
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
     window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
@@ -908,6 +1095,7 @@
   window.setInterval(() => {
     refreshStation();
     refreshPlaylist(null);
+    refreshScripts(null);
   }, 30000);
   window.setInterval(updateProgress, 1000);
 })();

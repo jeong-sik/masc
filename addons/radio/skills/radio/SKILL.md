@@ -167,8 +167,11 @@ for the relevant local date. Keep publication and event dates explicit so
   Use the edition in that month’s row. Follow `next_offset` as
   `offset` until null. Restart on an edition change. Check notices, expiring
   windows and the earliest gap. Flag a null `first_playable_on` because no
-  scheduled programme can fit the recording that month. Prepare a dated
-  proposal for the operator. Keep
+  scheduled programme can fit the recording that month. For each
+  `timed_shortages` row, check the channel, hour and approval dates. Request
+  at least `missing` distinct replacements covering the affected period.
+  Do not relax the four-hour rest or count this as a missed broadcast.
+  Prepare a dated proposal for the operator. Keep
   music introductions, ownership and campaign limits intact. Check existing
   notes before sending anything. Leave actual play counts to the air log.
 - For `news_review`, verify dates and facts in the original sources. Coordinate

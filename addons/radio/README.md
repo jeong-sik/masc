@@ -537,6 +537,23 @@ before the only programme of the day leaves a gap. An on-demand channel
 without a schedule has no forecast. These counts describe available stock.
 Actual plays still depend on live requests, interviews, timing and rest periods.
 
+Check `timed_shortages` even when there is some stock for every day. For
+example, a campaign at the top of each hour needs four different recordings
+from midnight through 03:00. If only two fit those slots, the four-hour
+rest prevents at least two of the plays. The same pair can cover a channel
+that broadcasts only from 16:00 to 18:00.
+
+For each minute of the hour, the desk reports the largest proven deficit
+in a short run of scheduled slots ending in that month. A row gives the
+local `first_slot` and `last_slot`, `minute`, material `kinds`, number of
+`slots`, distinct `recordings` and the minimum number `missing`. A campaign
+and ad sharing one minute compete for one slot. The check starts on the
+current local date, carries across programme and month boundaries and allows
+for the whole eight-minute grace period. Only scheduled minutes with an
+eligible recording that fits at the start count. It makes no assumptions
+about which recording the presenter will hear. An empty list means the
+check found no definite shortage. Check the actual playout log for delivery.
+
 To check the actual titles and spoken notices, use the channel and a month
 from the current report. The newsroom and operator can read this view.
 

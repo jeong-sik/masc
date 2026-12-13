@@ -1471,3 +1471,116 @@ Theorem repeated_appearance fuel reason :
 Proof. intro H. apply exhausted. exact H. Qed.
 End Reads.
 End Sampling.
+
+(** The timestamp of a new row and both coordinates of every addition
+    must be representable. Existing rows and removed facts are historical
+    evidence, even when their timestamps cannot be displayed. *)
+Module Clock.
+Inductive problem := Row_time | First_seen | Last_seen.
+
+Section Times.
+Context {T : Type}.
+Variable valid : T -> bool.
+
+Definition boot {A B} at_time (journal : Opening.evidence A B) :=
+  match Opening.boot journal with
+  | Opening.Start => if valid at_time then Opening.Start else Opening.Retry
+  | state => state
+  end.
+
+Theorem start_exactly {A B} at_time (journal : Opening.evidence A B) :
+  boot at_time journal = Opening.Start <->
+  journal = Opening.Absent /\ valid at_time = true.
+Proof. destruct journal; unfold boot; cbn; destruct (valid at_time); intuition congruence. Qed.
+
+Theorem always_restore {A B} at_time (row : B) :
+  boot (A:=A) at_time (Opening.Readable row) = Opening.Restore row.
+Proof. reflexivity. Qed.
+
+Theorem bad_clock_keeps_evidence {A B} at_time (journal : Opening.evidence A B) :
+  journal <> Opening.Absent -> boot at_time journal = Opening.boot journal.
+Proof. destruct journal; intuition congruence. Qed.
+
+Context {F : Type}.
+Variables first last : F -> T.
+
+Fixpoint inspect (added : list F) : option problem :=
+  match added with
+  | [] => None
+  | fact :: rest =>
+    if valid (first fact) then
+      if valid (last fact) then inspect rest else Some Last_seen
+    else Some First_seen
+  end.
+
+Definition check at_time added :=
+  if valid at_time then inspect added else Some Row_time.
+
+Definition displayable fact := valid (first fact) = true /\ valid (last fact) = true.
+
+Theorem additions_exactly added :
+  inspect added = None <-> Forall displayable added.
+Proof.
+  induction added as [|a added IH]; cbn.
+  - split; constructor.
+  - rewrite Forall_cons_iff, <- IH. unfold displayable.
+    destruct (valid (first a)), (valid (last a)); intuition congruence.
+Qed.
+
+Theorem accept_exactly at_time added :
+  check at_time added = None <->
+  valid at_time = true /\ Forall displayable added.
+Proof. unfold check. rewrite <- additions_exactly. destruct (valid at_time); intuition congruence. Qed.
+
+Theorem later_fault at_time prefix a rest :
+  valid at_time = true -> Forall displayable prefix -> ~ displayable a ->
+  check at_time (prefix ++ a :: rest) =
+    Some (if valid (first a) then Last_seen else First_seen).
+Proof.
+  intros V P B. unfold check. rewrite V. unfold displayable in B.
+  induction P as [|f l [X Y] _ IH]; cbn.
+  - destruct (valid (first a)), (valid (last a)); intuition congruence.
+  - now rewrite X, Y.
+Qed.
+
+Theorem no_changes_still_needs_time at_time :
+  check at_time [] = None <-> valid at_time = true.
+Proof. rewrite accept_exactly. split; [tauto | auto]. Qed.
+
+(** Publication may fail before, during, or after IO. This relation only
+    tracks rows that reach the journal. Its initial prefix is unconstrained.
+    Admitted writes may also leave it unchanged. *)
+Definition row := (T * list F)%type.
+Definition good (r : row) :=
+  valid (fst r) = true /\ Forall displayable (snd r).
+
+Inductive append (old : list row) (attempt : row) : list row -> Prop :=
+  | No_row : append old attempt old
+  | Visible : check (fst attempt) (snd attempt) = None ->
+              append old attempt (old ++ [attempt]).
+
+Theorem rejected_unchanged old attempt after why :
+  check (fst attempt) (snd attempt) = Some why ->
+  append old attempt after -> after = old.
+Proof. intros H E. inversion E; congruence. Qed.
+
+Inductive trace (initial : list row) : list row -> Prop :=
+  | Existing : trace initial initial
+  | More : forall before attempt after,
+    trace initial before -> append before attempt after -> trace initial after.
+
+Theorem new_suffix initial final :
+  trace initial final ->
+  exists suffix, final = initial ++ suffix /\ Forall good suffix.
+Proof.
+  intro H. induction H as [|before attempt after _ [suffix [E G]] step].
+  - exists []. rewrite app_nil_r. auto.
+  - inversion step; subst.
+    + exists suffix. auto.
+    + exists (suffix ++ [attempt]). rewrite app_assoc.
+      split; [reflexivity|]. apply Forall_app. split; [assumption|].
+      constructor; [unfold good; apply accept_exactly; assumption|constructor].
+Qed.
+
+End Times.
+End Clock.

@@ -109,3 +109,12 @@ Print Assumptions Sampling.first_observation.
 Print Assumptions Sampling.no_false_absence.
 Print Assumptions Sampling.no_hidden_fault.
 Print Assumptions Sampling.repeated_appearance.
+Print Assumptions Clock.start_exactly.
+Print Assumptions Clock.always_restore.
+Print Assumptions Clock.bad_clock_keeps_evidence.
+Print Assumptions Clock.additions_exactly.
+Print Assumptions Clock.accept_exactly.
+Print Assumptions Clock.later_fault.
+Print Assumptions Clock.no_changes_still_needs_time.
+Print Assumptions Clock.rejected_unchanged.
+Print Assumptions Clock.new_suffix.

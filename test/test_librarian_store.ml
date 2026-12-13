@@ -869,6 +869,11 @@ let test_a_skip_moves_reading_only () =
   let hole : Log.hole =
     Content_missing [ { line = 200; parts = [ Chat_bytes { from = 64; until = 128 } ] } ]
   in
+  let before = file_bytes (log_path place) in
+  (match Store.commit_skip store ~at:1e18 ~hole inside with
+   | Error Store_unwritable -> ()
+   | _ -> fail "a skip consumed an unreadable time");
+  check string "skip did not move the journal" before (file_bytes (log_path place));
   match Store.commit_skip store ~at:203.0 ~hole inside with
   | Ok { store; line } ->
     check int "the next commit" (read.seq + 1) line.seq;
@@ -903,6 +908,12 @@ let test_a_restart_reads_the_new_file_from_its_first_line () =
     | None -> fail "the other log id is not 32 hexadecimal characters"
   in
   let start : Turn_store.start = { id = other; at = 202.5; mark = { mark with chat_bytes = 512 } } in
+  let before = file_bytes (log_path place) in
+  (match Store.commit_restart store ~at:(-1.) ~start
+           ~hole:(Turn_log_replaced { from = turn_log; to_ = other }) with
+   | Error Store_unwritable -> ()
+   | _ -> fail "a restart consumed an unreadable time");
+  check string "restart did not move the journal" before (file_bytes (log_path place));
   match
     Store.commit_restart store ~at:203.0
       ~hole:(Turn_log_replaced { from = turn_log; to_ = other })
@@ -1454,6 +1465,127 @@ let test_inconsistent_row () =
   check bool "bounded history excludes the row" true (List.is_empty window.changes)
 ;;
 
+let with_clock_store f =
+  let place = started_place () in
+  Fun.protect ~finally:(fun () ->
+      Fs_compat.remove_tree place.memory_dir;
+      Fs_compat.remove_tree place.turns_dir)
+    (fun () -> f place)
+;;
+
+let bad_times = [ 1e18; 253402300800.; -0.5; Float.nan; Float.infinity; Float.neg_infinity ]
+
+let test_start_time () =
+  with_clock_store @@ fun place ->
+  let denied at =
+    check string "clock refused" "store unwritable" (boot_text ~at place);
+    check bool "no start row" false (Sys.file_exists (log_path place))
+  in
+  List.iter denied bad_times;
+  check bool "no empty snapshot" false (Sys.file_exists (snapshot_path place));
+  let held = Snapshot_codec.snapshot_bytes (Envelope.empty ~at:0. ~turn_log) in
+  write_file (snapshot_path place) held;
+  List.iter denied bad_times;
+  check string "import intact" held (file_bytes (snapshot_path place));
+  let store = booted ~at:0. place in
+  let before = file_bytes (log_path place) in
+  List.iter (fun at ->
+    let restored = booted ~at place in
+    check bool "restoring does not use the clock" true
+      (Store.equal_tip (Store.tip store) (Store.tip restored))) bad_times;
+  check string "no duplicate start" before (file_bytes (log_path place))
+;;
+
+let test_write_times () =
+  with_clock_store @@ fun place ->
+  let store = booted place in
+  let before = file_bytes (log_path place) in
+  let snapshot = file_bytes (snapshot_path place) in
+  let write = remember port in
+  let effects = plan store ~at:200.25 write in
+  let fact = List.hd effects.added in
+  let denied = function
+    | Store.Not_a_snapshot (Not_encodable _) -> ()
+    | _ -> fail "unexpected outcome for a timestamp outside the supported range"
+  in
+  let unchanged = answer_plan store ~at:201. ~working_state:Keep [] in
+  List.iter (fun at ->
+    denied (commit store ~at write effects);
+    denied (Store.commit_read store ~at ~question ~slot:fast unchanged);
+    let second = List.hd (plan store ~at:200.25 (remember owner)).added in
+    let reject bad =
+      denied (commit store ~at:201. write { effects with added = [ fact; bad ] })
+    in
+    reject { second with first_seen = at };
+    reject { second with last_seen = at })
+    bad_times;
+  check string "no row or cursor movement" before (file_bytes (log_path place));
+  check string "same snapshot" snapshot (file_bytes (snapshot_path place));
+  let _, line = committed store ~at:253402300799.75 write in
+  check int "first valid retry" 1 line.seq;
+  let restarted = booted place in
+  check (float 0.) "fraction preserved" 253402300799.75 (Store.memory restarted).updated_at
+;;
+
+let test_compact_and_adopt_times () =
+  with_clock_store @@ fun place ->
+  let store, _ = committed (booted place) ~at:202. (remember port) in
+  let before = file_bytes (log_path place) in
+  let observed = digest_of_file (snapshot_path place) in
+  let archive = Log_store.archive_path_of_log_path (log_path place) in
+  let segments = Masc.Librarian_formation_archive.directory_for_keepers_dir
+      ~keepers_dir:place.memory_dir ~keeper_id in
+  List.iter (fun at ->
+    (match Store.compact_log store ~at with
+     | Error Store_unwritable -> ()
+     | _ -> fail "published an undated checkpoint");
+    check bool "no archive" false (Sys.file_exists archive);
+    check bool "no segment" false (Sys.file_exists segments);
+    (match adopt ~at place observed with
+     | Error (Not_adopted Store_unwritable) -> ()
+     | _ -> fail "wrote an invalid adoption");
+    check string "journal intact" before (file_bytes (log_path place))) bad_times;
+  let compacted = Result.get_ok (Store.compact_log store ~at:203.) |> fst in
+  let accepted = Result.get_ok (adopt ~at:204. place observed) in
+  check bool "valid adoption advances the compacted journal" true
+    (Store.log_end accepted > Store.log_end compacted)
+;;
+
+let test_strict_publish_legacy_replay () =
+  with_clock_store @@ fun place ->
+  let store = booted place in
+  let bytes = file_bytes (snapshot_path place) in
+  let before = file_bytes (log_path place) in
+  let at = 1e18 in
+  let write = remember port in
+  let effects = plan store ~at write in
+  let cause = Log.Direct { by = Keeper; trace = "turn"; write } in
+  let expected =
+    match Envelope.next ~previous:(Store.memory store) ~at cause effects with
+    | Ok (Rewritten { bytes; _ }) -> bytes
+    | _ -> fail "legacy replay bytes lost"
+  in
+  let line = Log.Committed
+    { seq = 1; at; basis = Digest.digest_of_bytes bytes; after = Digest.digest_of_bytes expected
+    ; revision = 2; cause; effects; turn_log; turn_log_offset = 0; covers_through = Before_first
+    ; covered = mark; working_state = None }
+  in
+  let refused = function
+    | Error (Log_store.Invalid_line _) -> ()
+    | _ -> fail "direct journal publication accepted an unrenderable row"
+  in
+  let path = log_path place and at_end = String.length before in
+  refused (Log_store.append ~path ~at_end line);
+  refused (Log_store.rewrite_compacted ~path ~at_end line);
+  check string "no raw mutation" before (file_bytes path);
+  append_raw path (encoded line ^ "\n");
+  let restored = booted place in
+  check string "historic bytes replay identically" expected (file_bytes (snapshot_path place));
+  check (list string) "historic fact accessible" [ port ] (claims (Store.memory restored));
+  let _, next = committed restored ~at:202. (remember owner) in
+  check int "old facts do not poison new writes" 2 next.seq
+;;
+
 let test_no_revision_wrap () =
   let place = started_place () in
   let empty = Envelope.empty ~at:10.0 ~turn_log in
@@ -1556,6 +1688,10 @@ let () =
         ; test_case "an uncertain checkpoint" `Quick test_checkpoint_lost_acknowledgement
         ; test_case "inconsistent row" `Quick test_inconsistent_row
         ; test_case "invalid snapshots cannot commit" `Quick test_undecodable_snapshot_is_never_committed
+        ; test_case "start time and restore" `Quick test_start_time
+        ; test_case "row and each addition" `Quick test_write_times
+        ; test_case "clock before checkpoint or adoption" `Quick test_compact_and_adopt_times
+        ; test_case "strict publication and legacy replay" `Quick test_strict_publish_legacy_replay
         ; test_case "no revision wrap" `Quick test_no_revision_wrap
         ; test_case "no sequence wrap" `Quick test_no_sequence_wrap
         ; test_case "a cursor cannot pass twice" `Quick test_accepted_cursor_cannot_pass_twice

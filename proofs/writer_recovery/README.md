@@ -112,6 +112,25 @@ before the rename.
   reissuing the write. `unknown_has_two_histories` keeps both outcomes of
   an unconfirmed I/O failure possible.
 
+## Times on new rows
+
+`Clock.boot` asks for a valid clock only for a new `Started` row.
+A readable tail still selects recovery when the clock is unusable.
+`Clock.check` checks the row even if the operation changes no facts.
+It checks both observations for every addition, including personal facts.
+`accept_exactly` characterizes the accepted rows. `new_suffix` applies
+to any sequence of attempts that either leaves the journal unchanged or
+appends the checked row. This argument applies separately to the new
+baseline of a checkpoint and to the segment appended after it.
+
+`Librarian_commit_time` supplies the OCaml predicate for nonnegative
+finite seconds for which the checked UTC formatter succeeds. The store
+applies the rule before creating a snapshot, stamping a promotion, or
+publishing a cold archive. Both raw journal writers check again before I/O.
+The caller's clock and the formatter are external inputs. This rule does
+not order observations, establish clock accuracy, or reinterpret a durable
+prefix. Replay and the recording of an old removal retain the old bytes.
+
 ## Boundaries
 
 The trace uses arbitrary positions and byte identities. It assumes one

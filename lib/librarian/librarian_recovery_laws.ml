@@ -15,6 +15,8 @@ let fst = function
 let snd = function
 | (_, y) -> y
 
+
+
 (** val eqb : bool -> bool -> bool **)
 
 let eqb b1 b2 =
@@ -305,4 +307,43 @@ module Sampling =
            fuel)
       | Fault reason -> Fault reason
     in poll0
+ end
+
+module Clock =
+ struct
+  type problem =
+  | Row_time
+  | First_seen
+  | Last_seen
+
+  (** val boot :
+      ('a1 -> bool) -> 'a1 -> ('a2, 'a3) Opening.evidence -> 'a3
+      Opening.startup **)
+
+  let boot valid at_time journal =
+    match Opening.boot journal with
+    | Opening.Start -> if valid at_time then Opening.Start else Opening.Retry
+    | Opening.Restore from -> Opening.Restore from
+    | Opening.Unreadable -> Opening.Unreadable
+    | Opening.Retry -> Opening.Retry
+
+  (** val inspect :
+      ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a1) -> 'a2 list -> problem
+      option **)
+
+  let inspect valid first0 last =
+    let rec inspect0 = function
+    | [] -> None
+    | fact :: rest ->
+      if valid (first0 fact)
+      then if valid (last fact) then inspect0 rest else Some Last_seen
+      else Some First_seen
+    in inspect0
+
+  (** val check :
+      ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list ->
+      problem option **)
+
+  let check valid first0 last at_time added =
+    if valid at_time then inspect valid first0 last added else Some Row_time
  end

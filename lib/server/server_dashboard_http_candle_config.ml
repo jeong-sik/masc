@@ -3109,7 +3109,12 @@ let validate_connector_runtime_ops ~ops toml =
     || ops_touch_runtime_key ~ops [ "imessage"; "self_chat_guid" ]
     || ops_touch_runtime_key ~ops [ "imessage"; "cursor_path" ]
   in
-  if not touched_any_imessage_config
+  let enabling_imessage =
+    ops_touch_runtime_key ~ops [ imessage_table; "enabled" ]
+    && Field_resolution.resolve_bool toml [ imessage_table; "enabled" ]
+       <> Field_resolution.Present false
+  in
+  if not (touched_any_imessage_config || enabling_imessage)
   then Ok ()
   else
     Server_connector_credentials.parse_imessage_runtime_config toml

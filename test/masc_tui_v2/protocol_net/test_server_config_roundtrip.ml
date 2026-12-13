@@ -555,6 +555,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
             [test_provider.test_model]\n\
             is-default = true\n\
             max-concurrent = 1\n";
+         let initial = Fs_compat.load_file runtime_toml_path in
          let raw_schema =
            Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
            |> ok_or_fail "GET /api/v1/config/schema?target=runtime"
@@ -667,12 +668,13 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "quoted spaces are part of the table name" true
            (Candle_cfg_api.classify_runtime_key_reload_scope {|" slack ".enabled|}
             = Candle_cfg_api.Restart_required);
-         let assert_patch_rejected label expected_needle ops =
+         let assert_patch_rejected ?(expected_sha256 = Some decoded.file_sha256)
+             label expected_needle ops =
            let req : Wc.patch_request =
              { target = Wc.Target_runtime
              ; keeper_name = None
              ; dry_run = true
-             ; expected_sha256 = Some decoded.file_sha256
+             ; expected_sha256
              ; ops
              }
            in
@@ -821,7 +823,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
              Unix.putenv "MASC_IMESSAGE_SELF_CHAT_GUID" raw_guid;
              Unix.putenv "MASC_IMESSAGE_CURSOR_PATH" "/tmp/env-cursor.json";
              let env_schema_json =
-               Candle_cfg_api.config_schema_json ~config ~target:Wc.Target_runtime ()
+               Candle_cfg_api.config_schema_json ~base_path ~target:Target_runtime ()
                |> ok_or_fail "GET /api/v1/config/schema (with MASC_IMESSAGE_* env)"
              in
              let env_schema_str = Yojson.Safe.to_string env_schema_json in
@@ -829,6 +831,14 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
                false (contains_substr ~needle:raw_guid env_schema_str);
              Alcotest.(check bool) "config/schema surfaces MASC_IMESSAGE_CURSOR_PATH env override"
                true (contains_substr ~needle:"/tmp/env-cursor.json" env_schema_str));
+         write_file_raw runtime_toml_path
+           (initial ^ "\n[imessage]\nenabled = false\npoll_interval_sec = 999.0\n");
+         assert_patch_rejected ~expected_sha256:None
+           "enable checks current iMessage settings" "imessage.poll_interval_sec"
+           [ Wc.Set_bool { table = "imessage"; key = "enabled"; value = true } ];
+         assert_patch_rejected ~expected_sha256:None
+           "removing enabled restores the default on" "imessage.poll_interval_sec"
+           [ Wc.Remove_key { table = "imessage"; key = "enabled" } ];
          (* iMessage Invalid_configuration fail-closed hot-enable & valid reload recovery. *)
          let base_path = config.Workspace.base_path in
          let runtime_path =
@@ -861,7 +871,26 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
          Alcotest.(check bool) "reload_config recovers iMessage to Enabled" true
            (Env_config_imessage.connector_state () = Env_config_imessage.Enabled);
          Alcotest.(check (option string)) "reload_config preserves source-chat reply_mode"
-           (Some "source-chat") (Env_config_imessage.reply_mode_opt ())))
+           (Some "source-chat") (Env_config_imessage.reply_mode_opt ());
+         let save cursor =
+           let text = initial ^ "\n[imessage]\ncursor_path = \"" ^ cursor ^ "\"\n" in
+           match Runtime.save_config_text ~runtime_config_path:runtime_path text with
+           | Ok receipt -> receipt.Runtime.order
+           | Error detail -> Alcotest.fail detail
+         in
+         let old = save "old-cursor" in
+         let newer = save "new-cursor" in
+         let check_applied = function Ok () -> () | Error detail -> Alcotest.fail detail in
+         Server_imessage_in_process_gateway.set_enabled
+           ~commit_order:newer ~base_path ~enabled:true ()
+         |> check_applied;
+         Server_imessage_in_process_gateway.reload_config ~commit_order:old ~base_path
+           ~runtime_config:
+             { Env_config_imessage.empty_runtime_config with cursor_path = Some "old-cursor" }
+           ()
+         |> check_applied;
+         Alcotest.(check (option string)) "a late edit cannot undo the newer enable"
+           (Some "new-cursor") (Env_config_imessage.runtime_config ()).cursor_path))
 ;;
 
 let () =

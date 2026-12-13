@@ -502,7 +502,14 @@ let set_enabled ?commit_order ?base_path ~enabled () =
           | Some bp ->
             (match reload_disk_imessage_config ~base_path:bp with
              | Ok (_disk_state, runtime_cfg) ->
-               Env_config_imessage.configure_runtime_config runtime_cfg;
+               (* Enabling also reads the full section. Fence delayed edits
+                  even when the active controller already has these settings. *)
+               if not (check_commit_order_superseded last_config_commit_order commit_order)
+                  && Env_config_imessage.runtime_config () <> runtime_cfg
+               then (
+                 stop_controller ();
+                 State.record_not_started ();
+                 Env_config_imessage.configure_runtime_config runtime_cfg);
                Ok ()
              | Error err ->
                let detail =
@@ -562,9 +569,10 @@ let reload_config ?commit_order ?base_path ?runtime_config () =
         let host_opt =
           Stdlib.Mutex.protect controller_mu (fun () -> !host_runtime_ref)
         in
-        Option.iter Env_config_imessage.configure_runtime_config runtime_config;
+        (* An in-flight poll must finish persisting its cursor to the old path. *)
         stop_controller ();
         State.record_not_started ();
+        Option.iter Env_config_imessage.configure_runtime_config runtime_config;
         (* When recovering from Invalid_configuration (e.g. an invalid
            [imessage] setting fixed via imessage/config or config/patch),
            re-read committed runtime.toml so valid configs transition out of

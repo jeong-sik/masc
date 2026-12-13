@@ -1512,6 +1512,16 @@ let commit_connector_enabled_config ~namespace ~runtime_path ~enabled =
                       ("runtime.toml edit refused: "
                        ^ Toml_line_editor.nested_edit_error_message err) )
               | Ok updated_text ->
+                let open Result.Syntax in
+                let* () =
+                  if enabled && namespace = Runtime_toml_namespace.Imessage then
+                    Result.bind (Otoml.Parser.from_string_result updated_text)
+                      Server_connector_credentials.parse_imessage_runtime_config
+                    |> Result.map ignore
+                    |> Result.map_error (fun detail ->
+                      (`Bad_request, Channel_gate.error_json detail))
+                  else Ok ()
+                in
                 (match
                    Runtime.commit_config_text_locked
                      ~runtime_config_path:runtime_path updated_text

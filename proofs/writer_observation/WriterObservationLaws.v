@@ -986,3 +986,64 @@ Theorem missing_journal n prior :
   standalone (Some 1) false = true /\
   standalone None false = true.
 Proof. repeat split. Qed.
+
+(** A folded counter prefix and the retained detail must partition
+    the current journal. A copy of an unconfirmed future generation
+    cannot even supply a lower bound for this one. *)
+Module Counts.
+Definition foreign (live : option nat) (archived folded counted : nat) :=
+  (folded <? counted) ||
+  match live with Some tip => tip <? archived | None => false end.
+
+Theorem foreign_iff live archived folded counted :
+  foreign live archived folded counted = true <->
+  folded < counted \/ exists tip, live = Some tip /\ tip < archived.
+Proof.
+  unfold foreign. rewrite orb_true_iff, Nat.ltb_lt.
+  destruct live as [tip|]; [rewrite Nat.ltb_lt|].
+  - split; intros [H|H]; [now left|right; now exists tip|now left|].
+    destruct H as [n [E H]]. inversion E. now right.
+  - split; intros [H|H]; [now left|discriminate|now left|].
+    destruct H as [? [E _]]. discriminate.
+Qed.
+
+Inductive plan := Live_only | Lower_bound | Complete.
+Definition select {A} (number : A -> nat) (detached intact : bool)
+    through tip (changes : list A) :=
+  if detached then Live_only
+  else if intact && covers number through tip changes then Complete else Lower_bound.
+
+Theorem detached_only {A} number detached intact through tip (rows : list A) :
+  select number detached intact through tip rows = Live_only <-> detached = true.
+Proof.
+  unfold select. destruct detached; [tauto|].
+  destruct (_ && _); intuition discriminate.
+Qed.
+
+Theorem exact_iff {A} number detached intact through tip (rows : list A) :
+  select number detached intact through tip rows = Complete <->
+  detached = false /\ intact = true /\
+  map number rows = seq (S through) (length rows) /\ tip = through + length rows.
+Proof.
+  rewrite <- (whole_suffix number rows through tip). unfold select.
+  destruct detached, intact, (covers number through tip rows); cbn; intuition discriminate.
+Qed.
+
+Theorem every_detail {A} number detached intact through tip (rows : list A) i :
+  select number detached intact through tip rows = Complete ->
+  through < i <= tip -> exists r, number r = i /\ In r rows.
+Proof.
+  rewrite exact_iff. intros [_ [_ Suf]].
+  apply no_missing_change. now apply whole_suffix.
+Qed.
+
+Theorem gap_persists {A} number through tip (rows : list A) i :
+  through < i <= tip -> ~ In i (map number rows) ->
+  select number false true through tip rows = Lower_bound.
+Proof.
+  intros B E. unfold select. cbn.
+  destruct (covers number through tip rows) eqn:C; [|reflexivity].
+  destruct (@no_missing_change A number rows through tip i C B) as [r [F G]].
+  exfalso. apply E. apply in_map_iff. now exists r.
+Qed.
+End Counts.

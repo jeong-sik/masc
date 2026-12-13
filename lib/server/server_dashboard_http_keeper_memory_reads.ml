@@ -174,11 +174,23 @@ let read_commit_lineage_from_log ~keepers_dir ~keeper_id =
   Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
     Librarian_archive.history log_path
     |> Result.map (fun history ->
+      let { Librarian_archive.active = history; counts; coverage } = Librarian_archive.lineage history in
       let old = List.fold_left (fun acc (entry : Librarian_archive.left) ->
         collect acc (entry.fact, entry.removal)) ([], []) history.Librarian_archive.unsequenced in
       let revisions, merges = List.fold_left (fun acc (c : Librarian_memory_change.t) ->
         List.fold_left collect acc c.removed) old history.changes in
-      List.rev revisions, List.rev merges, Librarian_archive.memory_id_counts history, history.unreadable)
+      let detail = match coverage with
+        | Live_only ->
+          Some "Memory archive does not match the active journal. Only active journal events were counted."
+        | Lower_bound when history.unreadable > 0 ->
+          Some (Printf.sprintf "%d unreadable or conflicting memory history records; retraction counts are lower bounds" history.unreadable)
+        | Lower_bound when Option.is_some history.folded || history.unsequenced <> [] ->
+          Some "older history was folded without complete retraction counts"
+        | Lower_bound ->
+          Some "Memory journal coverage is incomplete. Retraction counts are lower bounds."
+        | Complete -> None
+      in
+      List.rev revisions, List.rev merges, counts, detail)
     |> Result.map_error Private_jsonl_scan.error_to_string)
 ;;
 
@@ -362,14 +374,7 @@ let handle_facts_get state req reqd name =
     in
     let revisions, merges, counts, lineage_read_error =
       match read_commit_lineage_from_log ~keepers_dir ~keeper_id:name with
-      | Ok (revisions, merges, counts, unreadable) ->
-        let detail =
-          if unreadable > 0 then
-            Some (Printf.sprintf "%d unreadable or conflicting memory history records; retraction counts are lower bounds" unreadable)
-          else if counts.lower_bound then Some "older history was folded without complete retraction counts"
-          else None
-        in
-        revisions, merges, counts, detail
+      | Ok result -> result
       | Error detail ->
         [], [], Memory_id_clset.empty, Some ("memory commit log lineage read failed: " ^ detail)
     in

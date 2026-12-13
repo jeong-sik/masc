@@ -88,6 +88,17 @@ type history =
 val history_unlocked : string -> (history, Private_jsonl_scan.error) result
 val history : string -> (history, Private_jsonl_scan.error) result
 
+type lineage =
+  { active : history
+  ; counts : Memory_id_clset.t
+  ; coverage : Librarian_observation_laws.Counts.plan
+  }
+
+(** Counters and events for the active journal. An incompatible archive
+    stays available in the original history, but contributes neither
+    removals nor revisions to the active view. *)
+val lineage : history -> lineage
+
 (** Cumulative counts across both the folded prefix and detailed changes.
     A damaged or incompletely covered history yields lower bounds. *)
 val memory_id_counts : history -> Memory_id_clset.t

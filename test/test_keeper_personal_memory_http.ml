@@ -362,12 +362,65 @@ let test_searches_join_the_turn_that_returned_each_fact () =
   check string "unreadable log preserves current fact" "unavailable" (unavailable |> member "status" |> to_string)
 ;;
 
+let checkpoint_retraction_fixture ~base_path ~keepers_dir =
+  let turns_dir = Workspace.keepers_runtime_dir (Workspace.default_config base_path) in
+  let at = Time_compat.now () in
+  let store = require_ok (fun _ -> "open fixture store")
+      (Librarian_store.boot ~memory_dir:keepers_dir ~turns_dir ~keeper_id:keeper_name ~at) in
+  ignore (require_ok (fun _ -> "checkpoint fixture history") (Librarian_store.compact_log store ~at))
+;;
+
+let test_disconnected_retraction ~checkpoint () =
+  with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
+  let archive_path = Librarian_log_store.archive_path_of_log_path log_path in
+  if checkpoint then checkpoint_retraction_fixture ~base_path ~keepers_dir;
+  let read () = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
+  let h = read () in
+  let last = List.hd (List.rev h.changes) in
+  let fact = h.changes
+    |> List.concat_map (fun (c : Librarian_memory_change.t) -> c.added)
+    |> List.find Types.is_ordinary in
+  let later = { last with seq = last.seq + 1; revision = last.revision + 1; added = [];
+                         removed = [fact, Librarian_effects.Retracted { by = Keeper; reason = "foreign" }] } in
+  require_ok Fun.id (Librarian_archive.write_history ~archive_path { h with changes = h.changes @ [later] });
+  let before = Fs_compat.load_file archive_path in
+  let history = read () in
+  let status, raw = get ~router ~headers:admin facts_path in
+  check int "facts remain available" 200 status;
+  let open Yojson.Safe.Util in
+  let body = json_body raw in
+  let row = body |> member "ordinary" |> member "facts" |> to_list
+    |> List.find (fun row -> row |> member "claim" |> to_string = ordinary_claim) in
+  check int "cold-only retraction cannot be credited to the current journal" 0
+    (row |> member "events" |> member "retracted_count" |> to_int);
+  check bool "the missing proof is visible" true
+    (Option.is_some (body |> member "events_read_error" |> to_string_option));
+  let receipt = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) history in
+  check int "receipt omits the same foreign event" 0 receipt.retracted;
+  check bool "receipt marks partial evidence" true receipt.lower_bound;
+  let _, payload = Keeper_memory_id_history.receipt_field (Ok receipt) in
+  check bool "wire lower bound" true (payload |> member "counts_lower_bound" |> to_bool);
+  check bool "there is no verified fold" false receipt.folded;
+  check bool "checkpoint refused" true (Result.is_error (Librarian_archive.write_history ~archive_path history));
+  check string "evidence preserved" before (Fs_compat.load_file archive_path)
+;;
+
 let test_folded_retraction_on_facts_route () =
   with_fixture @@ fun ~base_path ~router ~fx:_ ~admin ~worker:_ ->
   let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
   let log_path = Librarian_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:keeper_name in
   let archive_path = Librarian_log_store.archive_path_of_log_path log_path in
-  let history = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
+  checkpoint_retraction_fixture ~base_path ~keepers_dir;
+  let read () = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
+  (* Keep the checkpoint after the synthetic archive. The checkpoint
+     itself belongs to the active file, not the detail being extended. *)
+  let cold () =
+    let h = read () in
+    { h with changes = List.rev (List.tl (List.rev h.changes)) }
+  in
+  let history = cold () in
   let last = List.hd (List.rev history.changes) in
   let fact = history.changes
     |> List.concat_map (fun (c : Librarian_memory_change.t) -> c.added)
@@ -376,8 +429,16 @@ let test_folded_retraction_on_facts_route () =
     { last with seq = last.seq + i; revision = last.revision + i; added; removed }
   in
   let retract = Librarian_effects.Retracted { by = Keeper; reason = "correct fact" } in
-  let read () = require_ok Private_jsonl_scan.error_to_string (Librarian_archive.history log_path) in
-  let write h = require_ok Fun.id (Librarian_archive.write_history ~archive_path h) in
+  let write h =
+    require_ok Fun.id (Librarian_archive.write_history ~archive_path h);
+    let newest = List.hd (List.rev h.changes) in
+    match require_ok (fun _ -> "read fixture checkpoint") (Librarian_log_store.read_tail log_path) with
+    | Written { last = Committed cp; rows_end; row_sha; _ } ->
+      let next = Librarian_log.Committed { cp with seq = newest.seq + 1 } in
+      ignore (require_ok (fun _ -> "advance fixture checkpoint")
+                (Librarian_log_store.rewrite_compacted ~previous:row_sha ~path:log_path ~at_end:rows_end next))
+    | Nothing_written | Written { last = Started _; _ } -> fail "missing fixture checkpoint"
+  in
   let check_receipt label expected =
     let status, raw = get ~router ~headers:admin facts_path in
     check int label 200 status;
@@ -388,13 +449,14 @@ let test_folded_retraction_on_facts_route () =
     let receipt = Keeper_memory_id_history.of_history ~memory_id:(Types.memory_id fact) (read ()) in
     check int (label ^ " receipt") expected receipt.retracted;
     check int (label ^ " HTTP") receipt.retracted (row |> member "events" |> member "retracted_count" |> to_int);
-    check bool (label ^ " exact") true (body |> member "events_read_error" = `Null)
+    check bool (label ^ " exact receipt") false receipt.lower_bound;
+    check (option string) (label ^ " exact HTTP") None (body |> member "events_read_error" |> to_string_option)
   in
   let width = Librarian_archive.max_detailed_rows in
   let filler first = List.init width (fun i -> change (first + i) [] []) in
   let readd first = [change first [] [fact, retract]; change (first + 1) [fact] []] in
   let append changes =
-    let h = read () in
+    let h = cold () in
     write { h with changes = h.changes @ changes }
   in
   append (readd 1);
@@ -405,7 +467,7 @@ let test_folded_retraction_on_facts_route () =
   check_receipt "second retraction" 2;
   append (filler (width + 5));
   check_receipt "second fold" 2;
-  let folded = read () in
+  let folded = cold () in
   let expected_partial_error =
     Some "older history was folded without complete retraction counts"
   in
@@ -2093,6 +2155,8 @@ let () =
     [ ( "route"
       , [ test_case "scene cache retains charged moment receipts" `Quick test_scene_raster_retention
         ; test_case "re-added fact after folding" `Quick test_folded_retraction_on_facts_route
+        ; test_case "foreign retraction after start" `Quick (test_disconnected_retraction ~checkpoint:false)
+        ; test_case "foreign retraction after checkpoint" `Quick (test_disconnected_retraction ~checkpoint:true)
         ; test_case "exact searched turns and private query" `Quick test_searches_join_the_turn_that_returned_each_fact
         ; test_case "only an admin token reads" `Quick test_only_an_admin_token_reads
         ; test_case "another workspace is refused" `Quick

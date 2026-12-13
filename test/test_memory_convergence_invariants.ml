@@ -251,7 +251,13 @@ let test_add_retract_add_survives_compaction () =
   let after = Masc.Keeper_memory_id_history.of_history ~memory_id:id folded in
   check int "after folding: still two inserts" 2 after.inserted;
   check int "after folding: still one retraction" 1 after.retracted;
-  check bool "after folding: the counts are exact, not a lower bound" false after.folded;
+  check bool "after folding: the counts are exact" false after.lower_bound;
+  check bool "no prefix was lost" false after.folded;
+  let damaged =
+    Masc.Keeper_memory_id_history.of_history ~memory_id:id { folded with unreadable = 1 }
+  in
+  check bool "damage limits counts" true damaged.lower_bound;
+  check bool "a damaged detail does not erase prefix coverage" false damaged.folded;
   check bool "after folding: the last retraction time survives" true (after.last_retracted_at = Some 2.0);
   (match folded.id_counts with
    | Some counts ->
@@ -273,7 +279,8 @@ let test_add_retract_add_survives_compaction () =
   let again = Masc.Keeper_memory_id_history.of_history ~memory_id:id refolded in
   check int "after a second fold: two inserts" 2 again.inserted;
   check int "after a second fold: one retraction" 1 again.retracted;
-  check bool "after a second fold: still exact" false again.folded;
+  check bool "after a second fold: still exact" false again.lower_bound;
+  check bool "second fold also retained the prefix" false again.folded;
   (* An older writer folded another commit without advancing the counter row. *)
   let boundary = Option.get folded.folded in
   let legacy_fold =
@@ -292,6 +299,42 @@ let test_add_retract_add_survives_compaction () =
       (Result.get_ok (Archive.history log_path))
   in
   check bool "folding later details preserves the lower bound" true after_refold.folded
+;;
+
+let test_partial_history () =
+  let module C = Masc.Memory_id_clset in
+  let module Receipt = Masc.Keeper_memory_id_history in
+  with_temp_dir @@ fun dir ->
+  let log_path = Filename.concat dir "partial.jsonl" in
+  let archive_path = Masc.Librarian_log_store.archive_path_of_log_path log_path in
+  let read () = Result.get_ok (Archive.history log_path) in
+  let base = read () in
+  let fact = mk_fact "incomplete" in
+  let memory_id = Types.memory_id fact in
+  let changes =
+    [ change ~seq:1 ~added:[fact] ()
+    ; change ~seq:3 ~removed:[fact, retraction] ()
+    ]
+  in
+  let publish history =
+    match Archive.write_history ~archive_path history with
+    | Error detail -> fail detail
+    | Ok () -> read ()
+  in
+  let gap = publish { base with changes } in
+  let receipt = Receipt.of_history ~memory_id gap in
+  check int "known insert" 1 receipt.inserted;
+  check int "known retraction" 1 receipt.retracted;
+  check bool "missing sequence despite a valid footer" true receipt.lower_bound;
+  check bool "a detail gap is not a fold" false receipt.folded;
+  check bool "both surfaces mark incomplete counts" true (Archive.memory_id_counts gap).lower_bound;
+  let ahead = C.record_commit C.empty ~seq:1 ~at:1. ~added:[memory_id] ~removed:[] in
+  let overlap = publish { base with changes; id_counts = Some ahead } in
+  let after = Receipt.of_history ~memory_id overlap in
+  check int "no count from a detached copy" 0 after.inserted;
+  check bool "a counter which overlaps detail is not exact" true after.lower_bound;
+  check bool "preserve the overlapping archive" true
+    (Result.is_error (Archive.write_history ~archive_path overlap))
 ;;
 
 let test_clset_join_laws () =
@@ -329,6 +372,7 @@ let () =
     ; ( "memory_id_clset"
       , [ test_case "add retract add survives compaction" `Quick
             test_add_retract_add_survives_compaction
+        ; test_case "detail gap and counter overlap" `Quick test_partial_history
         ; test_case "clset join laws" `Quick test_clset_join_laws
         ] )
     ]

@@ -128,3 +128,15 @@ module Turn :
  end
 
 val standalone : int option -> bool -> bool
+
+module Counts :
+ sig
+  val foreign : int option -> int -> int -> int -> bool
+
+  type plan =
+  | Live_only
+  | Lower_bound
+  | Complete
+
+  val select : ('a1 -> int) -> bool -> bool -> int -> int -> 'a1 list -> plan
+ end

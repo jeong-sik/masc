@@ -287,7 +287,9 @@ class AirEngine:
         # Per-channel runtime clocks & spot guards
         self.breaks: StationBreaks | None = None
         self._spot_streak: dict[str, int] = {}
-        self.breaks_error = False
+        # Remember an opted-in reel across restarts. A missing file is not
+        # authorization to resume the generic catalogue or old commercials.
+        self.breaks_error = store.station_reel_required()
         self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}

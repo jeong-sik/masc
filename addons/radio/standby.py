@@ -59,7 +59,10 @@ class Standby:
         self.recent_spots: list[str] = []
         self.spot_streak = 0
         for previous in store.recent_segments(channel, limit=20):
-            if previous["kind"] != SegmentKind.SPOT:
+            # Curated announcements and introduced station songs are their
+            # own rotation. They do not consume the emergency ID allowance.
+            if (previous["kind"] != SegmentKind.SPOT
+                    or (previous.get("audio_file") or "").startswith("station-")):
                 break
             self.spot_streak += 1
         self.at_boundary = False

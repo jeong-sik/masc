@@ -31,19 +31,23 @@ import time
 import urllib.error
 import urllib.request
 
-from audio_files import stat_voice_safe as voice_stamp
+from audio_files import AudioStamp, stat_voice_safe
 from models import identity, read_private_file
 from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
 
 LOG = logging.getLogger("radio.voice")
 
-VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
 VOICE_ID_RE = re.compile(r"[A-Za-z0-9]{10,48}")
 MAX_MP3_BYTES = 16 * 1024 * 1024
 ELEVENLABS_BASE = "https://api.elevenlabs.io/v1/text-to-speech"
 DEFAULT_ELEVENLABS_MODEL = "eleven_multilingual_v2"
 DIALOGUE_FIRST_AUDIO_TIMEOUT = 5.0
 SUPERTONIC_STYLES = ("F1", "M1", "F2", "M2")
+
+
+def voice_stamp(audio_dir: Path, name: str) -> AudioStamp | None:
+    """Share the receiver's file identity check with playout and the station reel."""
+    return stat_voice_safe(audio_dir, name)
 
 
 class DialogueModel(StrEnum):

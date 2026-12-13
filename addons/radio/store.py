@@ -539,6 +539,15 @@ class RadioStore:
                 (key, value),
             )
 
+    def station_reel_required(self) -> bool:
+        if self.get_meta("station_reel_required") == "yes":
+            return True
+        # Upgrade a station with playout history predating the durable flag.
+        return bool(self.db.execute(
+            "SELECT 1 FROM segments WHERE speaker='station' AND kind='spot' "
+            "AND audio_file GLOB 'station-*.mp3' AND started_at IS NOT NULL LIMIT 1",
+        ).fetchone())
+
     def stopped_at(self, channel: str) -> float | None:
         value = self.get_meta(f"stopped_at:{channel}")
         return None if value is None else float(value)
@@ -1256,7 +1265,7 @@ class RadioStore:
         songs = []
         for row in rows:
             item = self._row_to_segment(row)
-            for field in ("music_at", "song_start", "insertion"):
+            for field in ("song_start", "insertion"):
                 item.pop(field)
             if row["music_at"] is not None:
                 item["started_at"] = row["music_at"]
@@ -2254,7 +2263,7 @@ class RadioStore:
             """,
             (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
         ).fetchone()
-        # A handover uses the last completed or still playing song. For
+        # A station excerpt counts once the music actually started. For
         # simultaneous starts keep the historical handover order, which
         # differs from the playlist's insertion order.
         track_row = self.db.execute(
@@ -2266,7 +2275,7 @@ class RadioStore:
             ), originals AS (
                 SELECT s.title, i.music_at AS aired, s.status, s.created_at, s.id
                 FROM interludes AS i CROSS JOIN segments AS s ON s.id=i.segment_id
-                WHERE s.channel=?1 AND s.status IN (?3, ?4) AND i.music_at < ?5
+                WHERE s.channel=?1 AND i.music_at < ?5
                   AND s.started_at IS NOT NULL AND i.music_at < s.ends_at
                 ORDER BY i.music_at DESC, s.status, s.created_at, s.id LIMIT 1
             )

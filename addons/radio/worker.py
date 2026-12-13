@@ -2190,7 +2190,11 @@ async def serve(args):
         air.reconcile_on_boot()
         try:
             air.breaks = await asyncio.to_thread(load_breaks, args.data_dir, store.audio_dir)
+            if air.breaks is not None:
+                store.set_meta("station_reel_required", "yes")
+                air.breaks_error = False
         except (OSError, ValueError, KeyError, TypeError) as exc:
+            store.set_meta("station_reel_required", "yes")
             air.breaks_error = True
             LOG.error("Station breaks unavailable (%s). Continuing live service.", type(exc).__name__)
         worker = RadioWorker(store, config, search, air, hub=hub)

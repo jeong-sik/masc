@@ -1981,6 +1981,29 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(loaded.available(target.name))
         self.assertEqual(target.read_bytes(), raw_music)
 
+    async def test_reboot_without_the_reel_keeps_station_policy_and_can_identify_itself(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        for _ in range(2):
+            playing = self.store.current_segment("main")
+            self.assertEqual(playing["kind"], "spot")
+            self.now = playing["ends_at"]
+            if not self.store.music_offset(playing):
+                await self.air.tick(self.now)
+        await self.air.shutdown()
+        self.air = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.air.reconcile_on_boot()
+        self.assertTrue(self.air.uses_station_breaks)
+        await self.air.tick(self.now)
+        self.assertIsNone(self.store.current_segment("main"))
+        self.now += self.config.station.idle_spot_delay_seconds
+        await self.air.tick(self.now)
+        await self.air._standby["main"].pending
+        await self.air.tick(self.now)
+        item = self.store.current_segment("main")
+        self.assertEqual(item["kind"], "spot")
+        self.assertEqual(item["text"], self.config.station.name)
+
     async def test_station_breaks_fallback_respects_delay_panel_cooldown_and_clock(self):
         self._add_substitute()
         self.air.breaks = None

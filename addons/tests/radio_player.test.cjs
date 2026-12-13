@@ -849,9 +849,10 @@ function videoReceiver(options = {}) {
   const loads = [], seeks = [], stops = [];
   let at = 0, events;
   const receiverState = receiver({
+    ...options.timers,
     location: { origin: "http://localhost" },
     YT: {
-      PlayerState: { PLAYING: 1, PAUSED: 2, ENDED: 0 },
+      PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 },
       Player: class {
         constructor(el, opts) {
           events = opts.events;
@@ -863,7 +864,7 @@ function videoReceiver(options = {}) {
         seekTo(seconds, ahead) {
           seeks.push([seconds, ahead]);
           // Some players post a second state change after accepting a seek.
-          events.onStateChange({ data: 1 });
+          for (const data of options.seekEvents || [1]) events.onStateChange({ data });
         }
       },
     },
@@ -953,6 +954,67 @@ test("a pending seek just before focus is not sent twice, but a new live positio
     r.advance(0.5);
     r.radio.sync({ ...clip, playing: { ...clip.playing, elapsed: target } });
     assert.deepEqual(r.seeks, target === 58 ? [[48, true], [58, true]] : [[48, true]]);
+    r.radio.stop();
+  }
+});
+
+test("a live seek can buffer across refocus without reloading or losing a changed clock", async () => {
+  for (const target of [48.5, 58]) {
+    const r = videoReceiver({ seekEvents: [3] });
+    const clip = track("live", { video: "B".repeat(11) });
+    r.radio.sync(clip);
+    await flush();
+    r.advance(46);
+    r.playing(10);
+    r.radio.onVisible();
+    r.advance(0.5);
+    r.radio.sync({ ...clip, playing: { ...clip.playing, elapsed: target, remaining: 120 - target } });
+    await flush();
+    r.playing(48);
+    assert.deepEqual(r.loads, [2]);
+    assert.deepEqual(r.stops, []);
+    assert.deepEqual(r.seeks, target === 58 ? [[48, true], [58, true]] : [[48, true]]);
+    r.radio.stop();
+  }
+});
+
+test("a seek finishing past the latest cutoff hands the deck back once", async () => {
+  for (const [remaining, seekEvents] of [[4, [3]], [118, [2, 3]], [118, [3, 2, 3]]]) {
+    const r = videoReceiver({ seekEvents });
+    const clip = track("cut", { video: "B".repeat(11) });
+    let ended = 0;
+    r.radio.setOnTrackEnded(() => { ended++; });
+    r.radio.sync({ ...clip, playing: { ...clip.playing, remaining } });
+    await flush();
+    r.advance(3);
+    r.playing(0);
+    assert.deepEqual(r.seeks, [[5, true]]);
+    if (remaining === 118) r.radio.sync({ ...clip, playing: { ...clip.playing, elapsed: 5, remaining: 1 } });
+    r.advance(2);
+    r.playing(5);
+    assert.equal(ended, 1);
+    assert.equal(r.stops.length, 1);
+    assert.equal(r.radio.youtubePlayback(), null);
+    r.radio.stop();
+  }
+});
+
+test("a buffered seek offers retry without playing a backup over a manual pause", async () => {
+  for (const seekEvents of [[3, 2], [2, 3]]) {
+    const timers = new Set();
+    const r = videoReceiver({ seekEvents, timers: {
+      setTimeout(fn) { timers.add(fn); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    } });
+    const clip = track("buffer", { video: "B".repeat(11) });
+    clip.playing.station_music = { title: "Station", audio_url: "/interval/" + "a".repeat(64) + ".mp3", seconds: 180 };
+    r.radio.sync(clip);
+    await flush();
+    r.playing(0);
+    for (const expire of [...timers]) expire();
+    await flush();
+    assert.deepEqual(r.audio.plays, []);
+    assert.equal(r.radio.youtubePlayback() === "retry", seekEvents.at(-1) === 3);
     r.radio.stop();
   }
 });

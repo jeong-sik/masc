@@ -1778,10 +1778,59 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
     def _with_campaign(self):
         self._add_breaks()
         campaign = StationClip("Campaign", "Station campaign", "station-campaign.mp3", 9, None,
-                               Rotation("campaign", (6,), ("main",), self.now - 60, self.now + 86400, 30))
+                               Rotation("campaign", (6,), ("main",), self.now - 8 * 60, self.now + 86400, 30))
         (self.store.audio_dir / campaign.filename).write_bytes(b"ID3CAMPAIGN")
         self.air.breaks = StationBreaks(self.store.audio_dir,
                                          self.air.breaks.short + self.air.breaks.music + [campaign])
+
+    async def test_valid_calendar_reload_keeps_current_campaign_on_air_during_validation(self):
+        from worker import reload_station_breaks
+        self.now = _kst_ts(16, 30)
+        self._with_campaign()
+        current = self.air.breaks
+        await self.air.tick(self.now)
+        segment = self.store.current_segment("main")
+        self.assertEqual(segment["title"], "Campaign")
+        replacement = StationBreaks(self.store.audio_dir, current.short + current.music)
+        (self.data_dir / "station-breaks.json").write_text("new revision")
+        observations = []
+
+        async def validate(*args, **kwargs):
+            self.now += 1
+            observations.append(current.suspended)
+            await self.air.tick(self.now)
+            return replacement
+
+        with patch("worker.asyncio.to_thread", side_effect=validate):
+            await reload_station_breaks(self.air, self.data_dir, None)
+        self.assertEqual(observations, [False])
+        self.assertIs(self.air.breaks, replacement)
+        self.assertEqual(self.store.current_segment("main")["id"], segment["id"])
+        self.assertEqual(self.store.get_segment(segment["id"])["status"], "playing")
+
+    def test_campaign_slot_must_belong_to_its_start_and_month(self):
+        tz = ZoneInfo("Asia/Seoul")
+        now = _kst_ts(16, 37)
+        fresh = Rotation("campaign", (), (), now - 60, now + 7200, 30)
+        self.assertIsNone(fresh.due_at(now, tz))
+        self.assertEqual(fresh.due_at(now + 53 * 60, tz), now + 53 * 60)
+        midnight = datetime(2027, 1, 1, tzinfo=tz).timestamp()
+        january = Rotation("ad", (1,), (), midnight - 86400, midnight + 86400, 59)
+        self.assertIsNone(january.due_at(midnight, tz))
+
+    def test_rounded_microsecond_does_not_change_the_campaign_slot(self):
+        import math
+        tz = ZoneInfo("Asia/Seoul")
+        slot = _kst_ts(16, 30)
+        ad = Rotation("ad", (), (), slot - 3600, slot + 3600, 30)
+        self.assertEqual(ad.due_at(math.nextafter(slot + 60, -math.inf), tz), slot)
+        self.assertEqual(ad.due_at(slot + 60, tz), slot)
+
+    def test_broken_calendar_link_is_a_load_error(self):
+        self.assertIsNone(load_breaks(self.data_dir, self.store.audio_dir))
+        (self.data_dir / "station-breaks.json").symlink_to("removed-calendar")
+        with self.assertRaises((OSError, ValueError)):
+            load_breaks(self.data_dir, self.store.audio_dir)
 
     async def test_campaign_waits_for_song_and_gives_the_mic_back_without_splitting_the_pair(self):
         self.now = _kst_ts(16, 27)

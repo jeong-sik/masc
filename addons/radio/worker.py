@@ -2119,8 +2119,7 @@ async def reload_station_breaks(air: AirEngine, data_dir: Path | None, previous)
         revision = _break_revision(data_dir)
         if revision == previous and not air.breaks_error:
             return previous
-        if air.breaks:
-            air.breaks.suspended = True
+        # Validate against the still-playing reel. Suspend it only on failure.
         replacement = await asyncio.to_thread(load_breaks, data_dir, air.store.audio_dir)
         if replacement is None and air.uses_station_breaks:
             raise ValueError("Active station library was removed")

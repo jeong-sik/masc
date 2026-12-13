@@ -97,10 +97,20 @@ class Rotation:
     def due_at(self, now: float, tz) -> float | None:
         if self.minute is None:
             return None
-        local = datetime.fromtimestamp(now, tz)
+        # Use the same whole second for the local minute and the slot key.
+        second = math.floor(now)
+        local = datetime.fromtimestamp(second, tz)
         elapsed = ((local.minute - self.minute) % 60) * 60 + local.second
-        # Wait for a natural handoff. Never pile up late spots.
-        return math.floor(now) - elapsed if elapsed < 8 * 60 else None
+        if elapsed >= 8 * 60:
+            return None
+        slot = second - elapsed
+        # A late handoff cannot backdate an ad into the previous campaign.
+        if self.start is not None and slot < self.start:
+            return None
+        scheduled = datetime.fromtimestamp(slot, tz)
+        if scheduled.minute != self.minute or (self.months and scheduled.month not in self.months):
+            return None
+        return slot
 
 
 @dataclass(frozen=True)
@@ -216,9 +226,11 @@ def load_breaks(data_dir: Path | None, audio_dir: Path) -> StationBreaks | None:
     if data_dir is None:
         return None
     index = data_dir / "station-breaks.json"
-    if not index.exists():
+    try:
+        raw = read_private_file(index)
+    except FileNotFoundError:
         return None
-    doc = json.loads(read_private_file(index))
+    doc = json.loads(raw)
     if not isinstance(doc, dict) or doc.get("version") not in (1, 2) or not isinstance(doc.get("clips"), list):
         raise ValueError("Invalid station-breaks.json")
     clips: list[StationClip] = []

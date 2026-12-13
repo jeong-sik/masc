@@ -116,6 +116,7 @@ let asking ?(asked = Masc.Librarian_read_result.Read_range Masc.Librarian_width.
         ; lane = declared ()
         ; removed_rev = []
         ; asked = Machine.Read asked
+        ; checking_empty = Initial
         ; bottom = Masc.Librarian_bottom.empty
         }
     }
@@ -250,6 +251,25 @@ let test_w3_an_item_read_alone () =
 
 let test_a_retired_writer_has_no_alarm () = check_alarms "retired" [] Retired
 
+let test_recheck_before_resting () =
+  let module A = Masc.Librarian_progress_laws.Advance in
+  let decide previous before work after count expected =
+    let calls = ref 0 in
+    let got = A.confirm Int.equal previous before work (fun () -> incr calls; after) in
+    check bool "the version determines the next action" true (got = expected);
+    check int "sample after scanning only when about to rest" count !calls
+  in
+  let old = Some (A.Checking (Some 7)) and retry = A.Ask (Checking (Some 8)) in
+  decide old (Some 7) true (Some 8) 1 retry;
+  decide old None true (Some 8) 1 retry;
+  decide old None true (Some 7) 1 Rest;
+  decide old (Some 7) true None 1 Rest;
+  decide old (Some 8) true None 0 retry;
+  decide old (Some 7) false None 0 Caught_up;
+  decide (Some Initial) (Some 8) true None 0 retry;
+  decide None (Some 7) true None 0 (Ask Initial)
+;;
+
 let test_the_level () =
   let level alarms = level_text (Level.level alarms) in
   check string "no alarm" "ok" (level []);
@@ -276,6 +296,7 @@ let () =
         ; test_case "W3, an item read alone" `Quick test_w3_an_item_read_alone
         ; test_case "a retired writer has none" `Quick test_a_retired_writer_has_no_alarm
         ] )
-    ; "level", [ test_case "of the alarms" `Quick test_the_level ]
+    ; "level", [ test_case "recheck before resting" `Quick test_recheck_before_resting
+        ; test_case "of the alarms" `Quick test_the_level ]
     ]
 ;;

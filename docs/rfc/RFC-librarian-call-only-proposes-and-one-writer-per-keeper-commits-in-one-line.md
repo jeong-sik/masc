@@ -744,7 +744,7 @@ Agent-Core 는 다섯 곳을 고친다. 이 스택의 작은 층 하나이고 #5
 | 결과 | 조건 | 하는 일 |
 |---|---|---|
 | `Answered` | – | 반영한다(§8). 폭 기억에 반영한 수를 알린다. 다시 묻는다 |
-| `Nothing_to_ask` | – | 다시 묻는다. fiber 가 읽은 뒤에 턴이 닫혔을 수 있다 |
+| `Nothing_to_ask` | – | 기록을 다시 확인한다. 그사이 턴이 닫힐 수 있어 읽을 것이 있으면 한 번 바로 묻는다. 재시도도 빈 결과이면 스캔 전후에 새 버전이 확인될 때만 다시 묻는다. 버전 확인 실패만으로는 더 묻지 않는다 |
 | `Refused_by_lane` | 질문이 한 항목보다 넓다 | 폭 기억에 거절을 알리고, 줄인 폭으로 바로 다시 묻는다 |
 | `Refused_by_lane` | 한 항목이다 | §7.4 |
 | `Silent_lane` | – | `Resting`. 다음 pulse 에 같은 폭으로 묻는다 |
@@ -1298,7 +1298,7 @@ lane 값이 없는 때가 있다. 표가 없다, 꺼져 있다, 받아들인 slo
 
 | 물은 것 | 결과 | 하는 일 |
 |---|---|---|
-| 읽는 질문 | `Nothing_to_ask` | 다음 묻기 |
+| 읽는 질문 | `Nothing_to_ask` | 다음 묻기. 즉시 재시도도 빈 결과이고 읽을 일이 남았으나 스캔 전후로 새 버전을 확인하지 못하면 `Ask_failed Read_failed` 로 쉬고 E3 을 켠다 |
 | 읽는 질문 | `Nothing_readable` | `Skip (Content_missing _)` 을 반영한다 → 다음 묻기 |
 | 읽는 질문 | `Span_unknown` | `Skip (Unknown_span _)` 을 반영한다. 모델을 부르지 않았다 → 다음 묻기 |
 | 읽는 질문 | `Memory_diverged` | `Stopped (Log_diverged _)` |

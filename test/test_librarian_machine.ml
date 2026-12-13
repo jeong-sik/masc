@@ -770,6 +770,51 @@ let test_nothing_to_ask () =
   ()
 ;;
 
+let test_repeated_empty_while_unread () =
+  let place, first = asking_place () in
+  let second = Machine.decide place first ~at:300.0 (ended first 1 Nothing_to_ask) in
+  let resting =
+    step "a repeated empty response cannot spin on the same unread head"
+      place second (ended second 2 Nothing_to_ask) ~state:"resting, holding: " ~fiber:"cancel"
+  in
+  check bool "a repeated contradiction is visible as a read failure" true
+    (Level.alarms (Running { machine = resting; unread = true; request_behind = false })
+     = [ Level.E3 ]);
+  let third =
+    step "a pulse retries without spending an extra ticket"
+      place resting Pulse ~state:"asking #3, holding: " ~fiber:"start #3"
+  in
+  let value =
+    Machine.decide place third ~at:400.0 (ended third 3 (answered (question place third) []))
+  in
+  check int "one commit, no skipped head" 1 (last_commit value).seq
+;;
+
+let test_empty_results_across_cuts () =
+  let place = started_place () in
+  let path = turns_path place in
+  let header = file_bytes path in
+  let replaced_before_delivery state n size =
+    write_file path header;
+    (match Masc.Librarian_question_units.units ~turns_path:path ~width:All
+             (Store.tail (open_store state)) with
+     | Error (No_head Exhausted) -> ()
+     | _ -> fail "the worker did not see an empty log");
+    close_turn place ~from:0 ~until:size;
+    Machine.decide place state ~at:(300.0 +. float_of_int n) (ended state n Nothing_to_ask)
+  in
+  close_turn place ~from:0 ~until:1;
+  let first = booted ~lane:(declared [ fast ]) place ~at:100.0 in
+  let second = replaced_before_delivery first 1 10 in
+  let third = replaced_before_delivery second 2 100 in
+  check string "a new input gets a new read, without an error or a pulse"
+    "asking #3, holding: " (state_text third);
+  let value =
+    Machine.decide place third ~at:400.0 (ended third 3 (answered (question place third) []))
+  in
+  check int "the current input is credited" 100 (last_commit value).covered.chat_bytes
+;;
+
 let test_refused_snapshot_after_commit () =
   let place = started_place () in
   let empty = Envelope.empty ~at:50.0 ~turn_log in
@@ -2867,6 +2912,8 @@ let () =
       , [ test_case "an answer" `Quick test_an_answer
         ; test_case "snapshot refusal after a read" `Quick test_refused_snapshot_after_commit
         ; test_case "nothing to ask" `Quick test_nothing_to_ask
+        ; test_case "repeated empty while unread" `Quick test_repeated_empty_while_unread
+        ; test_case "empty results across cuts" `Quick test_empty_results_across_cuts
         ; test_case "no answer" `Quick test_no_answer
         ; test_case "a refusal narrows" `Quick test_a_refusal_narrows
         ; test_case "nothing readable" `Quick test_nothing_readable

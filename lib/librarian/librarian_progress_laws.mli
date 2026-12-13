@@ -76,3 +76,28 @@ module Completion :
     ('a2 -> bool) -> (unit -> 'a1) -> ('a1, 'a2) outcome -> ('a1, 'a2)
     decision
  end
+
+module Advance :
+ sig
+  type 'v attempt =
+  | Initial
+  | Checking of 'v option
+
+  type 'v action =
+  | Caught_up
+  | Ask of 'v attempt
+  | Rest
+
+  val no_new_version :
+    ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool
+
+  val probe :
+    ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> 'a1
+    action
+
+  val confirm :
+    ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> (unit
+    -> 'a1 option) -> 'a1 action
+
+  val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option
+ end

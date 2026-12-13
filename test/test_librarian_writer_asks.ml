@@ -498,6 +498,41 @@ let test_worker_exception_ends_only_its_ask () =
   check int "only the pulse retry reached the provider" 1 (List.length (requests fixture))
 ;;
 
+let test_real_empty_reads_across_changes () =
+  with_fixture ~reply:echo
+  @@ fun fixture ->
+  let path = turn_log_path fixture in
+  let header = size path in
+  let calls = Atomic.make 0 and empty = Atomic.make 0 in
+  let ask input =
+    let call = Atomic.fetch_and_add calls 1 in
+    if call >= 2
+    then Ask.run fixture.env input
+    else (
+      Unix.truncate path header;
+      let result = Ask.run fixture.env input in
+      (match result with Nothing_to_ask -> Atomic.incr empty | _ -> ());
+      Unix.truncate (chat_path fixture) 0;
+      let n = if call = 0 then 22 else 333 in
+      let (_ : int) = close_turn fixture n (Printf.sprintf "new turn %d" n) in
+      result)
+  in
+  let writers = table fixture ask in
+  Writers.declaration_changed writers (Some (declared ()));
+  write writers "seed";
+  let (_ : int) = close_turn fixture 1 chat_text in
+  Writers.turn_closed writers keeper_id;
+  until fixture "the replacement head is read without a pulse" (fun () ->
+    match List.assoc_opt keeper_id (Writers.held writers) with
+    | Some (Writer.Held { state = Resting _; _ }) -> fail "rested on a different input"
+    | Some (Writer.Held { state = Idle _; _ }) when Atomic.get calls > 0 -> Some ()
+    | _ -> None);
+  check int "two honest empty observations" 2 (Atomic.get empty);
+  check int "only the third worker saw the final unit" 3 (Atomic.get calls);
+  check int "one provider call" 1 (List.length (requests fixture));
+  check (list string) "the new turn was read once" [ "direct"; "read" ] (causes fixture)
+;;
+
 let test_worker_interrupt_propagates () =
   with_fixture ~reply:echo
   @@ fun fixture ->
@@ -511,7 +546,7 @@ let test_worker_interrupt_propagates () =
   match Eio.Time.with_timeout_exn fixture.clock wait_s (fun () -> Writer.run owner) with
   | () -> fail "a reserved exception was swallowed"
   | exception Sys.Break ->
-    check bool "the cancelled owner released the store" true (Writer.status owner = Retired);
+    check bool "the interrupted owner retired" true (Writer.status owner = Retired);
     check (list string) "the interrupted read did not commit" [] (causes fixture)
 ;;
 
@@ -989,6 +1024,7 @@ let () =
             test_three_closed_turns_are_one_question_and_one_commit
         ; test_case "worker exception ends only its ask" `Quick test_worker_exception_ends_only_its_ask
         ; test_case "worker interruption propagates" `Quick test_worker_interrupt_propagates
+        ; test_case "real empty reads across changes" `Quick test_real_empty_reads_across_changes
         ; test_case "one unknown name leaves one op out" `Quick test_one_unknown_name_leaves_one_op_out
         ; test_case "a write does not wait for a ten-minute call" `Quick
             test_a_write_does_not_wait_for_a_ten_minute_call

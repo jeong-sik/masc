@@ -193,3 +193,60 @@ module Completion =
   | Returned answer -> Send answer
   | Threw x -> if reserved x then Interrupt x else Send (failed ())
  end
+
+module Advance =
+ struct
+  type 'v attempt =
+  | Initial
+  | Checking of 'v option
+
+  type 'v action =
+  | Caught_up
+  | Ask of 'v attempt
+  | Rest
+
+  (** val no_new_version :
+      ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 option -> bool **)
+
+  let no_new_version same before now =
+    match before with
+    | Some a -> (match now with
+                 | Some b -> same a b
+                 | None -> true)
+    | None -> (match now with
+               | Some _ -> false
+               | None -> true)
+
+  (** val probe :
+      ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool -> 'a1
+      action **)
+
+  let probe same previous0 now = function
+  | true ->
+    (match previous0 with
+     | Some a ->
+       (match a with
+        | Initial -> Ask (Checking now)
+        | Checking old ->
+          if no_new_version same old now then Rest else Ask (Checking now))
+     | None -> Ask Initial)
+  | false -> Caught_up
+
+  (** val confirm :
+      ('a1 -> 'a1 -> bool) -> 'a1 attempt option -> 'a1 option -> bool ->
+      (unit -> 'a1 option) -> 'a1 action **)
+
+  let confirm same previous0 before work after =
+    match probe same previous0 before work with
+    | Caught_up -> Caught_up
+    | Ask why -> Ask why
+    | Rest -> probe same previous0 (after ()) work
+
+  (** val take : ('a1 -> bool) -> 'a1 list -> ('a1 * 'a1 list) option **)
+
+  let take nonempty =
+    let rec take0 = function
+    | [] -> None
+    | x :: rest -> if nonempty x then Some (x, rest) else take0 rest
+    in take0
+ end

@@ -2545,6 +2545,25 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-wiz-error').textContent).toContain('git_watch')
   })
 
+  it('offers a separate module for a second device and retains the canonical port on explicit reuse', () => {
+    const occupied = { ...multiPortWebhookDecl, bindings: [
+      { ...multiPortWebhookDecl.bindings[0]!, id: 'git-watch', port: 'git_watch', protocol: 'masc_v1' },
+    ] }
+    const wizard = (loading: boolean) => html`
+      <${PatchbayTriggerWizard} initialChoiceId="sig-git_watch" loading=${loading}
+        declarations=${loading ? [] : [occupied]} keepers=${['maker']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(wizard(true))
+    view.rerender(wizard(false))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/signal-hub.out.git_watch')
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: 'webhook' } })
+    const route = view.getByTestId('pb-wiz-route-preview')
+    expect(route.textContent).toContain('addon:ops/webhook.out.git_watch')
+    expect(route.textContent).not.toContain('git_watch_2')
+    expect(view.getByRole('status').textContent).toContain('배선을 공유합니다')
+  })
+
   it('keeps the wizard argument on the new binding when switching tabs and does not confuse a dotted keeper name', async () => {
     const git = (id: string) => ({
       ...multiPortWebhookDecl.bindings[0]!, id, port: 'git_watch', protocol: 'masc_v1' as const,

@@ -24,8 +24,10 @@ import urllib.parse
 import urllib.request
 
 from models import (
+    APPLE_SONG_RE,
     VIDEO_RE,
     TrackSource,
+    apple_song_id,
     identity,
     normalize_text,
     plain,
@@ -405,6 +407,16 @@ class TrackSearcher:
                 return [{**existing, "recently_played": existing["id"] in recently}]
             return []
 
+        # Direct Apple Music URL / apple:<id> lookup
+        direct_apple = apple_song_id(q) or (
+            q.removeprefix("apple:") if q.startswith("apple:") and APPLE_SONG_RE.fullmatch(q.removeprefix("apple:")) else None
+        )
+        if direct_apple and source in ("all", "apple_music"):
+            existing = self.store.get_track(f"apple:{direct_apple}")
+            if existing:
+                return [{**existing, "recently_played": existing["id"] in recently}]
+            return []
+
         # 1. Local catalog matches (shared station catalog)
         results: list[dict] = []
         seen_ids: set[str] = set()
@@ -463,17 +475,20 @@ class TrackSearcher:
             except ValueError:
                 continue
             sec = int(round(int(millis) / 1000.0)) if isinstance(millis, (int, float)) and millis > 0 else 210
+            raw_tid = item.get("trackId")
+            apple_sid = str(raw_tid) if isinstance(raw_tid, int) and APPLE_SONG_RE.fullmatch(str(raw_tid)) else None
             out.append({
                 "id": None,
                 "video": None,
+                "apple_song": apple_sid,
                 "source": "itunes",
                 "provider": "itunes",
                 "artist": clean_artist,
                 "title": clean_title,
                 "seconds": max(30, min(sec, 1200)),
                 "channel": "",
-                "url": "",
-                "store": "iTunes",
+                "url": f"https://music.apple.com/us/song/{apple_sid}" if apple_sid else "",
+                "store": "Apple Music" if apple_sid else "iTunes",
                 "ref": f"{clean_artist} - {clean_title}",
             })
         return out

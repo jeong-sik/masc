@@ -536,3 +536,68 @@ body {
   font-size: 0.82rem;
   color: var(--muted);
 }
+
+.broadcast-stage {
+  margin-top: 14px;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0c0e13;
+}
+
+.stage-video,
+.stage-image {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #080a0e;
+}
+
+.chyron {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 14px;
+  background: linear-gradient(90deg, rgba(226, 168, 75, 0.16), rgba(23, 26, 33, 0.96));
+  border-top: 1px solid var(--border);
+}
+
+.chyron-badge {
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--live);
+  color: #fff;
+}
+
+.chyron-headline {
+  font-size: 0.95rem;
+}
+
+.chyron-ticker {
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.speaker-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 14px 10px;
+  border-top: 1px solid var(--border);
+  background: rgba(15, 17, 21, 0.72);
+}
+
+.speaker-chip {
+  font-size: 0.76rem;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  color: var(--text);
+}

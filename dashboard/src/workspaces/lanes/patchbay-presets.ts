@@ -343,6 +343,47 @@ const AUDIO_PRESET: PatchbayPresetMetadata = {
   ],
 }
 
+const BROADCAST_STATION_PRESET: PatchbayPresetMetadata = {
+  id: 'preset-broadcast-station',
+  code: '11',
+  category: 'pipeline',
+  shortLabel: '방송국 운영',
+  name: '방송국 · 멀티채널 제작·라이브·요청 송출',
+  summary: '외부 Agent·사람 요청이 제작 PD와 편성 국장을 깨우고, 생성 미디어·스테이지 큐는 진행자에게, 라이브 멘트는 패널에게 이어집니다. 편성 승인 시 라디오 Add-on을 갱신합니다.',
+  archetype: 'pipeline',
+  cover: 'goal-campaign',
+  groups: [
+    {
+      id: 'broadcast-producers',
+      name: '제작 PD',
+      role: '기획·미디어 제작·외부 요청 선별',
+      description: '기획·미디어 제작·외부 요청 선별',
+      instructions: '외부 Agent 요청 접수, 영상·이미지·음악 생성, 대본 및 큐시트 제출',
+    },
+    {
+      id: 'broadcast-directors',
+      name: '편성·송출 국장',
+      role: '편성 QC·사람 승인 브리지',
+      description: '편성 QC·사람 승인 브리지',
+      instructions: '제작 PD 제출물 검수, 사람 운영자 승인 요청 조율 및 송출 허가',
+    },
+    {
+      id: 'broadcast-hosts',
+      name: '진행자 (DJ)',
+      role: '라이브 멘트·영상/음원 진행',
+      description: '라이브 멘트·영상/음원 진행',
+      instructions: '준비된 미디어·큐시트와 즉흥 라이브 멘트를 조합해 채널 진행',
+    },
+    {
+      id: 'broadcast-panel',
+      name: '패널 게스트',
+      role: '다중 키퍼 대담 응답',
+      description: '다중 키퍼 대담 응답',
+      instructions: '진행자의 라이브 질문에 자연스러운 구어체 대담으로 응답',
+    },
+  ],
+}
+
 export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   STARTER_HANDOFF_PRESET,
   SOLO_WORKBENCH_PRESET,
@@ -354,6 +395,7 @@ export const PATCHBAY_PRESET_CATALOG: readonly PatchbayPresetMetadata[] = [
   IT_DEV_PRESET,
   PRESS_PRESET,
   AUDIO_PRESET,
+  BROADCAST_STATION_PRESET,
 ]
 
 /** Resolve display metadata against the server's authoritative patch document. */

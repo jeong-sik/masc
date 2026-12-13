@@ -1,11 +1,11 @@
 # Radio Lane Add-on
 
-A single, station-agnostic, multi-channel live broadcast engine for MASC.
+A single, station-agnostic, multi-channel live multimedia broadcast station for MASC.
 
-MASC ships the transmission engine—never a specific station. Station identity,
-multi-channel schedules, hosts, panelists, voice IDs, station spots, and seed
-libraries live in an external operator data directory (`--data-dir`) and connect
-to participating Keepers through Patchbay cables.
+MASC ships the transmission engine and Patchbay preset—never a specific station. Station identity,
+multi-channel schedules, hosts, panelists, voice IDs, station spots, seed libraries, and external
+agent credentials live in an external operator data directory (`--data-dir`) and connect to
+participating Keepers through Patchbay cables.
 
 ## Key Capabilities
 
@@ -16,19 +16,48 @@ to participating Keepers through Patchbay cables.
   the same Keeper as simultaneous main host on two channels at the same hour,
   and automatically excludes a Keeper actively hosting another channel from
   being invited as a panelist elsewhere during that hour.
+- **Multimedia vault & auto-generation (`radio_media`, `radio_generate`)**:
+  Content-addressed SHA-256 verified vault storing both existing media (allowed
+  local images/videos/audio or official YouTube/Apple Music/Spotify links) and
+  auto-generated media (16:9 broadcast scene cards, FFmpeg station music clips,
+  FFmpeg H.264 `+faststart` MP4 videos, or pluggable `--image-gen` / `--video-gen`
+  / `--music-gen` hooks), served over RFC 7233 range-capable `GET /media/{id}`
+  with `sandbox` CSP for SVG assets.
+- **Live video/visual stage director (`radio_cue`)**: Per-channel stage cues
+  combining vault `<video>`/`<img>`/audio, YouTube video, Apple Music / Spotify
+  references, lower-third chyron (`badge`, `headline`, `ticker`), speaker strips,
+  pre-scripted segments, and live `interrupt=true` ad-lib breaks.
 - **Dynamic live track search (`radio_search`)**: Hosts discover and verify
-  tracks in real time (YouTube official channels, local audio directory, or
-  Spotify URIs) into a shared station catalog while keeping playout queues,
-  listener requests, reactions, and `recently_played` deduplication per-channel.
+  tracks in real time (YouTube official channels, Apple Music, local audio
+  directory, catalog, or Spotify URIs) into a shared station catalog while
+  keeping playout queues, listener requests, reactions, and `recently_played`
+  deduplication per-channel.
 - **Multi-turn host ↔ panelist conversations**: Hosts can invite available
   panel Keepers (`ask_guest`, `question`, `thread_id`) for multi-turn banter
-  before deciding when to play music.
-- **Voice synthesis fallback chain**: ElevenLabs API → local Supertonic ONNX
-  (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg`.
+  before deciding when to play music or video.
+- **Keeper ↔ Human operator bridge (`radio_ask_human`, `radio_human_requests`, `radio_human_reply`)**:
+  Autonomous Keepers can request editorial approvals, rights clearances, custom
+  assets, or live answers from the human operator; replies are strictly gated to
+  the authenticated `lane_operator` port (`scripts/radio-ctl.py human-reply`).
+- **External Agent intake (`POST /agent/request`, `GET /agent/request/{ticket}`, `radio_agent_requests`, `radio_agent_resolve`)**:
+  HMAC-SHA256 authenticated, timestamp-checked (`±300s`), scope-enforced,
+  rate-limited intake for external Agents submitting song/video requests, topic
+  pitches, news tips, or media. All external content is sanitized and fenced as
+  `untrusted_content: true`.
+- **Voice mastering & synthesis fallback chain**: ElevenLabs API → optional MASC
+  Runtime TTS (`--runtime-tts` via `masc voice-render`) → local Supertonic ONNX
+  (`say_live.py`) → macOS `say` (via stdin) + `ffmpeg` lead-in/tail padding
+  (`adelay=350`, `apad=0.55s`) so spoken intros/outros never clip at segment edges.
 - **Embedded multi-channel web receiver**: Optional HTTP listener serving a
   station-agnostic web player with a top FM frequency channel bar (`?ch=<id>`),
-  Web Audio `AnalyserNode` live VU volume meter & gain control, synchronized
-  YouTube playback, live song discovery, requests, and reactions.
+  multimedia stage (`<video>`, `<img>`, chyron, speaker strip), Web Audio
+  `AnalyserNode` live VU meter & gain control, synchronized YouTube playback,
+  optional Apple MusicKit (`GET /apple-token`), loopback-only Spotify Soloist
+  (`POST /spotify/sync`, `POST /spotify/stop`), live discovery, requests, and reactions.
+- **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
+  wires external Agent and human requests, media generation, stage cues, live host
+  speech, panel wakes, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
+  `reject` → producer revision), and stall escalation.
 
 ## External Data Directory Layout
 
@@ -42,56 +71,19 @@ Create an owner-only directory (`chmod 700 /path/to/radio-data`) containing:
   for idle-air fallback.
 - `library.json` (`chmod 600`, optional): Initial seed YouTube tracks imported
   into the shared catalog.
+- `agent-clients.json` (`chmod 600`, optional): HMAC-SHA256 credentials for
+  external Agent clients (`{"agent-id": {"name": "...", "secret": "<64-hex>", "scopes": [...], "rpm": 12}}`).
+- `apple-music.jwt` (`chmod 600`, optional): Apple MusicKit developer JWT.
 
-### Example `station.toml`
+### External Agent HTTP Signature Protocol
 
-```toml
-[station]
-name = "Example FM"
-motto = "Two signals, one engine"
-timezone = "UTC"
-language = "en"
-country = "US"
-pre_break_seconds = 180
-idle_spot_delay_seconds = 12
-max_consecutive_spots = 3
+When `--agent-clients` is configured, external Agents sign requests with:
 
-[participants]
-hosts = ["host-a", "host-b"]
-panelists = ["host-b", "guest-c"]
-
-[participants.credits]
-host-a = "DJ Alpha"
-host-b = "DJ Beta"
-guest-c = "Guest Charlie"
-
-[[channels]]
-id = "main"
-name = "Main Channel"
-frequency = "FM 91.9"
-default_host = "host-a"
-
-  [[channels.shows]]
-  start_hour = 0
-  end_hour = 24
-  title = "All-Day Stream"
-  host = "host-a"
-  concept = "Continuous curated music and conversation"
-  panelists = ["host-b", "guest-c"]
-
-[[channels]]
-id = "cinema"
-name = "Cinema Wave"
-frequency = "FM 98.5"
-
-  [[channels.shows]]
-  start_hour = 16
-  end_hour = 18
-  title = "Afternoon Film Scores"
-  host = "host-b"
-  concept = "Soundtracks and cinema stories"
-  panelists = ["guest-c"]
-```
+- `X-Radio-Agent`: `<client_id>`
+- `X-Radio-Timestamp`: Unix epoch seconds (must be within `±300s`)
+- `X-Radio-Signature`: `sha256=<hmac_sha256_hex(secret, f"{ts}.".encode() + payload)>`
+  - For `POST /agent/request`, `payload` is the raw JSON request body.
+  - For `GET /agent/request/{ticket}`, `payload` is the UTF-8 request path (`/agent/request/<ticket>`).
 
 ## Installation & Patchbay Wiring
 
@@ -103,25 +95,35 @@ python3 scripts/install-radio.py \
   --base-path /path/to/masc-workspace \
   --masc-port 8935 \
   --data-dir /path/to/radio-data \
+  --media-dir /path/to/station-media \
   --web-port 19424 \
   --local-port 19425 \
   --origin https://radio.example.org \
   --python /path/to/web-venv/bin/python \
   --ffmpeg /opt/homebrew/bin/ffmpeg \
-  --elevenlabs-key-file /path/to/radio-data/elevenlabs.key
+  --elevenlabs-key-file /path/to/radio-data/elevenlabs.key \
+  --agent-clients /path/to/radio-data/agent-clients.json
 ```
 
-Every host receives a `mic-<handle>` wake cable (`wake = "now"`), every
-panelist receives a `panel-<handle>` wake cable (`wake = "now"`), and listener
-requests arrive via `requests` (`wake = "carry"`). Adding shows or rotating
-channels among already-wired Keepers requires no reinstall—just edit
-`station.toml` or run `scripts/radio-ctl.py reload`.
+To inspect the shipped Patchbay preset template (`11 · 방송국 운영`):
+
+```bash
+python3 scripts/install-radio.py --print-preset
+```
 
 ## Operator CLI (`scripts/radio-ctl.py`)
 
 ```bash
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 status
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 reload
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-requests --status pending
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-reply \
+  --ticket <ticket> --decision approve --message "Approved for prime time"
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 agent-requests --status pending
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 generate \
+  --kind image --title "Late Night Cinema" --prompt "Warm amber studio skyline" --channel cinema
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 cue \
+  --channel cinema --mode video --title "Opening Feature" --show-video --interrupt
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 open-channel \
   --channel-id jazz-night --name "Jazz Night" --frequency "FM 104.3" \
   --host guest-c --title "Late Jazz" --start-hour 21 --end-hour 24

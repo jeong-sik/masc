@@ -6646,7 +6646,7 @@ describe('patchbay-presets cartridge invariants', () => {
     expect(resolvePatchbayPresets([{ ...template, templateId: 'unknown-server-template' }])).toEqual([])
   })
 
-  it('validates all 10 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
+  it('validates all 11 categorized presets: valid non-cyclic cables, canonical TOML, operator_authority = false, and cycle-safe signal flow', () => {
     expect(PATCHBAY_PRESETS.map((p) => [p.code, p.id, p.category, p.shortLabel])).toEqual([
       ['01', 'preset-starter-handoff', 'starter', '입문 · 그룹 바통 터치'],
       ['02', 'preset-solo-workbench', 'starter', '단독 · 개인 작업대'],
@@ -6658,6 +6658,7 @@ describe('patchbay-presets cartridge invariants', () => {
       ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
       ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
       ['10', 'preset-music-studio', 'pipeline', '음악 제작'],
+      ['11', 'preset-broadcast-station', 'pipeline', '방송국 운영'],
     ])
 
     const seenArchetypes = new Set<string>()
@@ -6704,7 +6705,7 @@ describe('patchbay-presets cartridge invariants', () => {
 
     // A preset cannot name a workspace Goal, so none carries the goal kind.
     expect(seenArchetypes).toEqual(new Set(['solo', 'watch', 'pipeline']))
-    expect(seenCovers.size).toBe(10)
+    expect(seenCovers.size).toBe(11)
   })
 })
 
@@ -7480,6 +7481,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       ['preset-it-studio', 'pipeline', 'it-studio'],
       ['preset-publishing-house', 'pipeline', 'publishing-house'],
       ['preset-music-studio', 'pipeline', 'music-studio'],
+      ['preset-broadcast-station', 'pipeline', 'goal-campaign'],
     ])
     for (const preset of PATCHBAY_PRESETS) {
       expect(preset.patch.toml).toContain('operator_authority = false')
@@ -7831,7 +7833,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(10)
+    expect(container.querySelectorAll('[data-testid="pb-preset-deck"] img.lh-cover-img')).toHaveLength(11)
     expect(container.querySelector('[data-testid="pb-preset-cat-starter"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-tools_addons"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-preset-cat-operations"]')).not.toBeNull()

@@ -1,0 +1,94 @@
+# Full Keeper-operated multimedia broadcast station: external-agent/human requests,
+# media generation, stage cues, live host/panel dialogue, director QC switch, and radio refresh.
+[patch]
+name = "방송국 · 멀티채널 제작·라이브·요청 송출"
+description = "External agent and human requests wake producers and directors; generated media and stage cues wake hosts; live speech wakes panel; producer task submissions route to directors with approve->radio refresh or reject->revise owner, and stalled review escalates to hosts."
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "goal-campaign"
+
+[[utilities]]
+id = "air-sw"
+kind = "switch"
+branches = ["air=verdict:approved", "revise=verdict:rejected"]
+
+[[cables]]
+id = "agent-req-to-prod"
+from = "addon:radio/radio.out.external_requests"
+to = "group:broadcast-producers.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "human-req-to-dir"
+from = "addon:radio/radio.out.human_requests"
+to = "group:broadcast-directors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "gen-media-to-host"
+from = "tool:radio_generate.out.succeeded"
+to = "group:broadcast-hosts.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "cue-to-host"
+from = "tool:radio_cue.out.succeeded"
+to = "group:broadcast-hosts.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "live-speak-to-panel"
+from = "tool:radio_speak.out.succeeded"
+to = "group:broadcast-panel.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "prod-to-dir-review"
+from = "group:broadcast-producers.out.task_submitted"
+to = "group:broadcast-directors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "prod-to-air-sw"
+from = "group:broadcast-producers.out.all"
+to = "utility:air-sw.in.trigger"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "sw-revise-owner"
+from = "utility:air-sw.out.branch:revise"
+to = "group:broadcast-producers.in.route_owner"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "sw-air-refresh"
+from = "utility:air-sw.out.branch:air"
+to = "addon:radio/radio.in.refresh"
+wake = "now"
+when = "any"
+exclude_actor = false
+
+[[cables]]
+id = "dir-stall-hosts"
+from = "group:broadcast-directors.out.stalled"
+to = "group:broadcast-hosts.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

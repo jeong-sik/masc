@@ -23,16 +23,24 @@ from urllib.parse import urlsplit
 from aiohttp import web
 
 from air import AirEngine
+from external_intake import AgentAuthenticator
+from hub import BroadcastHub
+from inputs import Refusal
+from media_vault import HEX64_RE
 from models import (
     LiveConfig,
     PlaybackMode,
     ReactionKind,
+    SignalKind,
     plain,
     public_track,
+    read_private_file,
     slug,
+    spotify_track_uri,
     video_id,
 )
 from search import TrackSearcher
+from spotify_bridge import SpotifySync
 from store import RadioStore
 
 LOG = logging.getLogger("radio.web")
@@ -40,8 +48,10 @@ LOG = logging.getLogger("radio.web")
 SITE_DIR = Path(__file__).resolve().parent / "site"
 VOICE_FILE_RE = re.compile(r"[A-Za-z0-9_-]{8,80}\.mp3")
 RANGE_RE = re.compile(r"bytes=(\d{0,18})-(\d{0,18})")
+JWT_RE = re.compile(r"[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}")
 MAX_VOICE_BYTES = 16 * 1024 * 1024
 MAX_JSON_BODY = 4096
+MAX_AGENT_BODY = 8192
 VOICE_CACHE_MAX = 16
 RATE_MAP_MAX = 4096
 
@@ -66,6 +76,21 @@ CSP = (
     "base-uri 'none'; "
     "frame-ancestors 'none'"
 )
+
+CSP_WITH_APPLE = (
+    "default-src 'self'; "
+    "script-src 'self' https://www.youtube.com https://s.ytimg.com https://js-cdn.music.apple.com; "
+    "frame-src https://www.youtube.com https://www.youtube-nocookie.com https://*.music.apple.com; "
+    "img-src 'self' data: https://i.ytimg.com https://*.mzstatic.com; "
+    "media-src 'self' blob: https://*.apple.com https://*.mzstatic.com; "
+    "connect-src 'self' https://api.music.apple.com https://*.apple.com; "
+    "style-src 'self'; "
+    "object-src 'none'; "
+    "base-uri 'none'; "
+    "frame-ancestors 'none'"
+)
+
+SVG_SANDBOX_CSP = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
 
 SECURITY_HEADERS = {
     "Content-Security-Policy": CSP,
@@ -104,11 +129,19 @@ class RateLimiter:
         return True
 
 
-def _apply_security_headers(resp: web.StreamResponse) -> web.StreamResponse:
+def _apply_security_headers(resp: web.StreamResponse, *, csp: str = CSP) -> web.StreamResponse:
     for k, v in SECURITY_HEADERS.items():
         if k not in resp.headers:
-            resp.headers[k] = v
+            resp.headers[k] = csp if k == "Content-Security-Policy" else v
     return resp
+
+
+def _read_apple_token_safe(path: Path) -> str | None:
+    try:
+        raw = read_private_file(path, max_bytes=8192, secret=True).decode("ascii").strip()
+    except (OSError, UnicodeDecodeError, ValueError):
+        return None
+    return raw if JWT_RE.fullmatch(raw) else None
 
 
 def _parse_range(header: str, total: int) -> tuple[int, int] | None:
@@ -199,8 +232,14 @@ def build_app(
     *,
     allowed_origin: str,
     local_only: bool = False,
+    hub: BroadcastHub | None = None,
+    agent_auth: AgentAuthenticator | None = None,
+    apple_token_file: Path | None = None,
+    spotify: SpotifySync | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
+    effective_csp = CSP_WITH_APPLE if apple_token_file is not None else CSP
+    spotify_active = bool(local_only and spotify is not None)
     parsed_allowed = urlsplit(origin_norm)
     allowed_hosts: set[str] = set()
     if parsed_allowed.netloc:
@@ -301,19 +340,58 @@ def build_app(
                 exc.force_close()
                 raise exc
             resp = await handler(request)
-            return _apply_security_headers(resp)
+            return _apply_security_headers(resp, csp=effective_csp)
         except web.HTTPException as exc:
-            _apply_security_headers(exc)
+            _apply_security_headers(exc, csp=effective_csp)
             raise
         except (ValueError, UnicodeDecodeError, RecursionError) as exc:
             resp = web.json_response({"error": str(exc)[:180]}, status=400)
-            return _apply_security_headers(resp)
+            return _apply_security_headers(resp, csp=effective_csp)
         except Exception:
             LOG.exception("Unhandled error on %s %s", request.method, request.path)
             resp = web.json_response({"error": "Internal server error"}, status=500)
-            return _apply_security_headers(resp)
+            return _apply_security_headers(resp, csp=effective_csp)
 
-    app = web.Application(middlewares=[security_middleware], client_max_size=MAX_JSON_BODY * 2)
+    app = web.Application(middlewares=[security_middleware], client_max_size=MAX_AGENT_BODY * 2)
+
+    def _public_stage_cue(cid: str) -> dict | None:
+        if hub is None or store.mode() != PlaybackMode.LIVE:
+            return None
+        cue = hub.stage.active_cue(cid, now=float(air.clock()))
+        if cue is None:
+            return None
+        visual_kind = None
+        visual_mime = None
+        if cue.get("visual_asset"):
+            meta = hub.vault.lookup_file_meta(cue["visual_asset"])
+            if meta is not None:
+                visual_mime = meta[1]
+                visual_kind = "video" if visual_mime.startswith("video/") else "image"
+        vid = video_id(cue["video_url"]) if cue.get("video_url") else None
+        return {
+            "id": cue["id"],
+            "channel": cue["channel"],
+            "mode": cue["mode"],
+            "title": cue["title"],
+            "subtitle": cue["subtitle"],
+            "audio_asset": cue["audio_asset"],
+            "audio_url": f"/media/{cue['audio_asset']}" if cue.get("audio_asset") else None,
+            "visual_asset": cue["visual_asset"],
+            "visual_url": f"/media/{cue['visual_asset']}" if cue.get("visual_asset") else None,
+            "visual_kind": visual_kind,
+            "visual_mime": visual_mime,
+            "video_url": cue["video_url"],
+            "video": vid,
+            "apple_music": cue["apple_music"],
+            "spotify_uri": cue["spotify_uri"],
+            "show_video": bool(cue["show_video"]),
+            "speakers": cue["speakers"],
+            "chyron": cue["chyron"],
+            "started": cue["started"],
+            "until": cue["until"],
+            "elapsed": cue.get("elapsed", 0.0),
+            "remaining": cue.get("remaining", 0.0),
+        }
 
     async def handle_static(request: web.Request) -> web.StreamResponse:
         entry = STATIC_FILES.get(request.path)
@@ -366,6 +444,11 @@ def build_app(
                 "outlet": st.outlet,
                 "mode": mode_val,
             },
+            "capabilities": {
+                "stage": hub is not None,
+                "apple_music": apple_token_file is not None,
+                "spotify_soloist": spotify_active,
+            },
             "selected_channel": selected.id,
             "channels": channels_out,
             "schedule": selected.day_schedule(now, tz, st.credits, for_keeper=False),
@@ -373,7 +456,187 @@ def build_app(
 
     async def handle_on_air(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
-        return web.json_response(air.public_on_air(cid))
+        payload = air.public_on_air(cid)
+        if hub is not None:
+            payload["stage"] = _public_stage_cue(cid)
+        return web.json_response(payload)
+
+    async def handle_stage(request: web.Request) -> web.Response:
+        cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
+        mode_val = store.mode().value
+        return web.json_response({
+            "channel": cid,
+            "mode": mode_val,
+            "stage": _public_stage_cue(cid),
+        })
+
+    async def handle_media(request: web.Request) -> web.StreamResponse:
+        if hub is None or store.mode() != PlaybackMode.LIVE:
+            raise web.HTTPNotFound()
+        asset_id = request.match_info.get("asset_id", "")
+        if not HEX64_RE.fullmatch(asset_id):
+            raise web.HTTPNotFound()
+        meta = hub.vault.lookup_file_meta(asset_id)
+        if meta is None:
+            raise web.HTTPNotFound()
+        filename, mime, expected_bytes = meta
+        loaded = await asyncio.to_thread(
+            hub.vault.read_verified_file, filename, mime, expected_bytes, asset_id
+        )
+        if loaded is None:
+            raise web.HTTPNotFound()
+        data, content_type = loaded
+        total = len(data)
+        extra_headers = {"Accept-Ranges": "bytes", "Cache-Control": "no-store"}
+        if content_type == "image/svg+xml":
+            extra_headers["Content-Security-Policy"] = SVG_SANDBOX_CSP
+
+        range_hdr = request.headers.get("Range")
+        if range_hdr:
+            parsed = _parse_range(range_hdr, total)
+            if parsed is None:
+                resp = web.Response(status=416)
+                resp.headers["Content-Range"] = f"bytes */{total}"
+                resp.headers.update(extra_headers)
+                return resp
+            start, end = parsed
+            resp = web.Response(status=206, body=data[start : end + 1], content_type=content_type)
+            resp.headers["Content-Range"] = f"bytes {start}-{end}/{total}"
+            resp.headers.update(extra_headers)
+            return resp
+
+        resp = web.Response(status=200, body=data, content_type=content_type)
+        resp.headers.update(extra_headers)
+        return resp
+
+    async def handle_apple_token(request: web.Request) -> web.Response:
+        if apple_token_file is None:
+            raise web.HTTPNotFound()
+        tok = await asyncio.to_thread(_read_apple_token_safe, apple_token_file)
+        if tok is None:
+            raise web.HTTPNotFound()
+        return web.json_response({"token": tok})
+
+    async def handle_spotify_sync(request: web.Request) -> web.Response:
+        if not spotify_active or spotify is None:
+            raise web.HTTPNotFound()
+        check_write_origin(request)
+        body = await read_json_body(request)
+        raw_uri = body.get("uri")
+        sync_key = body.get("key")
+        if sync_key is not None and (not isinstance(sync_key, str) or not sync_key.strip() or len(sync_key) > 128):
+            raise ValueError("key must be a non-empty string up to 128 chars")
+        if raw_uri is None:
+            if store.mode() != PlaybackMode.LIVE:
+                raise ValueError("Station is not live")
+            cid = resolve_channel_id(body.get("channel"), require_enabled=True)
+            cur = store.current_segment(cid)
+            tr = cur.get("track") if cur else None
+            if tr and tr.get("source") == "spotify":
+                raw_uri = tr.get("id")
+                sync_key = sync_key or f"seg:{cur['id']}"
+            elif hub is not None:
+                cue = hub.stage.active_cue(cid, now=float(air.clock()))
+                if cue and cue.get("spotify_uri"):
+                    raw_uri = cue["spotify_uri"]
+                    sync_key = sync_key or f"cue:{cue['id']}"
+        uri = spotify_track_uri(raw_uri) if isinstance(raw_uri, str) else None
+        if not uri:
+            raise ValueError("No active or valid Spotify track URI")
+        result = await asyncio.to_thread(spotify.sync, sync_key or uri, uri)
+        return web.json_response(result)
+
+    async def handle_spotify_stop(request: web.Request) -> web.Response:
+        if not spotify_active or spotify is None:
+            raise web.HTTPNotFound()
+        check_write_origin(request)
+        await read_json_body(request)
+        result = await asyncio.to_thread(spotify.stop)
+        return web.json_response(result)
+
+    async def handle_agent_submit(request: web.Request) -> web.Response:
+        if hub is None or agent_auth is None or not agent_auth.enabled():
+            raise web.HTTPNotFound()
+        if (request.content_type or "").lower() != "application/json":
+            return web.json_response({"error": "Expected application/json"}, status=400)
+        try:
+            raw = await asyncio.wait_for(request.content.read(MAX_AGENT_BODY + 1), timeout=5.0)
+        except TimeoutError:
+            return web.json_response({"error": "Request body read timed out"}, status=408)
+        if len(raw) > MAX_AGENT_BODY:
+            return web.json_response({"error": "Request body too large"}, status=413)
+        try:
+            client = agent_auth.verify(request.headers, raw)
+        except PermissionError as exc:
+            return web.json_response({"error": str(exc)}, status=401)
+        except OverflowError:
+            return web.json_response({"error": "rate_limited"}, status=429)
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            return web.json_response({"error": "Invalid JSON body"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response({"error": "Expected JSON object"}, status=400)
+        ch_raw = body.get("channel")
+        if ch_raw is not None and not isinstance(ch_raw, str):
+            return web.json_response({"error": "channel must be a string"}, status=400)
+        cid = resolve_channel_id(ch_raw, require_enabled=True)
+        payload = {
+            **body,
+            "agent_id": client["id"],
+            "agent_name": body.get("agent_name") or client["name"],
+            "channel": cid,
+        }
+        try:
+            submitted = hub.external.submit(payload, allowed_scopes=client["scopes"], vault=hub.vault)
+        except Refusal as exc:
+            status = 403 if exc.code == "scope_forbidden" else 400
+            return web.json_response({"error": exc.code, "message": str(exc)[:200]}, status=status)
+        if not submitted.get("duplicate"):
+            binding = (
+                "external_requests"
+                if (not air.wired_outputs or "external_requests" in air.wired_outputs)
+                else "requests"
+            )
+            store.enqueue_signal(
+                binding=binding,
+                kind=SignalKind.EXTERNAL_AGENT_REQUEST,
+                payload={
+                    "ticket": submitted["ticket"],
+                    "agent_id": submitted["agent_id"],
+                    "channel": submitted["channel"],
+                    "kind": submitted["kind"],
+                },
+                dedup_key=f"ext:{submitted['ticket']}",
+                coalesce_key=f"ext:{submitted['channel']}",
+                now=float(air.clock()),
+            )
+        return web.json_response(
+            {
+                "accepted": True,
+                "duplicate": bool(submitted.get("duplicate")),
+                "ticket": submitted["ticket"],
+                "channel": submitted["channel"],
+                "status": submitted["status"],
+            },
+            status=200 if submitted.get("duplicate") else 201,
+        )
+
+    async def handle_agent_status(request: web.Request) -> web.Response:
+        if hub is None or agent_auth is None or not agent_auth.enabled():
+            raise web.HTTPNotFound()
+        try:
+            client = agent_auth.verify(request.headers, request.path.encode("utf-8"))
+        except PermissionError as exc:
+            return web.json_response({"error": str(exc)}, status=401)
+        except OverflowError:
+            return web.json_response({"error": "rate_limited"}, status=429)
+        ticket = request.match_info.get("ticket", "")
+        try:
+            item = hub.external.get(ticket, agent_id=client["id"])
+        except Refusal:
+            raise web.HTTPNotFound()
+        return web.json_response(item)
 
     async def handle_playlist(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"))
@@ -579,12 +842,19 @@ def build_app(
         app.router.add_get(route_path, handle_static)
     app.router.add_get("/station", handle_station)
     app.router.add_get("/on-air", handle_on_air)
+    app.router.add_get("/stage", handle_stage)
     app.router.add_get("/playlist", handle_playlist)
     app.router.add_get("/songs", handle_songs)
     app.router.add_get("/discover", handle_discover)
     app.router.add_post("/request", handle_request)
     app.router.add_post("/react", handle_react)
     app.router.add_get("/voice/{name}", handle_voice)
+    app.router.add_get("/media/{asset_id}", handle_media)
+    app.router.add_get("/apple-token", handle_apple_token)
+    app.router.add_post("/spotify/sync", handle_spotify_sync)
+    app.router.add_post("/spotify/stop", handle_spotify_stop)
+    app.router.add_post("/agent/request", handle_agent_submit)
+    app.router.add_get("/agent/request/{ticket}", handle_agent_status)
 
     return app
 
@@ -598,6 +868,10 @@ async def start_web_servers(
     port: int,
     origin: str,
     local_port: int | None = None,
+    hub: BroadcastHub | None = None,
+    agent_auth: AgentAuthenticator | None = None,
+    apple_token_file: Path | None = None,
+    spotify: SpotifySync | None = None,
 ):
     runners: list[web.AppRunner] = []
     try:
@@ -606,6 +880,10 @@ async def start_web_servers(
             store, config, search, air,
             allowed_origin=origin,
             local_only=parsed_origin.hostname in ("127.0.0.1", "localhost", "::1"),
+            hub=hub,
+            agent_auth=agent_auth,
+            apple_token_file=apple_token_file,
+            spotify=spotify,
         )
         primary_runner = web.AppRunner(primary_app, access_log=None, auto_decompress=False)
         await primary_runner.setup()
@@ -619,6 +897,10 @@ async def start_web_servers(
                 store, config, search, air,
                 allowed_origin=local_origin,
                 local_only=True,
+                hub=hub,
+                agent_auth=agent_auth,
+                apple_token_file=apple_token_file,
+                spotify=spotify,
             )
             local_runner = web.AppRunner(local_app, access_log=None, auto_decompress=False)
             await local_runner.setup()

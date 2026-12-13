@@ -4,11 +4,13 @@
 
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const PLAYLIST_PAGE_SIZE = 20;
   const ON_AIR_FAIL_STOP_THRESHOLD = 2;
 
   const params = new URLSearchParams(window.location.search);
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
+  let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false };
   let channelSeq = 0;
   let onAirSeq = 0;
   let stationSeq = 0;
@@ -238,6 +240,90 @@
     $("time-total").textContent = formatTime(dur);
   }
 
+  function renderStage(data) {
+    const stageWrap = $("broadcast-stage");
+    const stageImg = $("stage-image");
+    const chyronEl = $("chyron");
+    const badgeEl = $("chyron-badge");
+    const headlineEl = $("chyron-headline");
+    const tickerEl = $("chyron-ticker");
+    const stripEl = $("speaker-strip");
+    const spotifyBtn = $("spotify-sync-btn");
+    const stage = (data && data.state === "live") ? data.stage : null;
+
+    if (spotifyBtn) {
+      const segTrack = data && data.playing ? data.playing.track : null;
+      const hasSpotify = Boolean(
+        stationCapabilities.spotify_soloist
+        && data && data.state === "live"
+        && ((segTrack && segTrack.spotify_uri) || (stage && stage.spotify_uri))
+      );
+      spotifyBtn.hidden = !hasSpotify;
+    }
+
+    if (!stageWrap) return;
+    if (!stage) {
+      stageWrap.hidden = true;
+      if (stageImg) stageImg.hidden = true;
+      if (chyronEl) chyronEl.hidden = true;
+      if (stripEl) stripEl.hidden = true;
+      return;
+    }
+
+    let visible = false;
+    if (stageImg) {
+      if (stage.visual_kind === "image" && typeof stage.visual_url === "string" && MEDIA_PATH_RE.test(stage.visual_url)) {
+        if (stageImg.getAttribute("src") !== stage.visual_url) {
+          stageImg.src = stage.visual_url;
+        }
+        stageImg.alt = stage.title || "Broadcast visual";
+        stageImg.hidden = false;
+        visible = true;
+      } else {
+        stageImg.hidden = true;
+      }
+    }
+    if (stage.visual_kind === "video" && stage.visual_url) {
+      visible = true;
+    }
+
+    const ch = stage.chyron || {};
+    if (chyronEl) {
+      const hasChyron = Boolean(ch.badge || ch.headline || ch.ticker);
+      chyronEl.hidden = !hasChyron;
+      if (hasChyron) {
+        visible = true;
+        if (badgeEl) {
+          badgeEl.textContent = ch.badge || stage.mode.toUpperCase();
+          badgeEl.hidden = !badgeEl.textContent;
+        }
+        if (headlineEl) headlineEl.textContent = ch.headline || stage.title || "";
+        if (tickerEl) tickerEl.textContent = ch.ticker || stage.subtitle || "";
+      }
+    }
+
+    if (stripEl) {
+      stripEl.textContent = "";
+      if (Array.isArray(stage.speakers) && stage.speakers.length) {
+        for (const sp of stage.speakers) {
+          const chip = document.createElement("span");
+          chip.className = "speaker-chip";
+          const label = typeof sp === "string"
+            ? sp
+            : [sp.name, sp.role].filter(Boolean).join(" · ");
+          chip.textContent = label;
+          stripEl.appendChild(chip);
+        }
+        stripEl.hidden = false;
+        visible = true;
+      } else {
+        stripEl.hidden = true;
+      }
+    }
+
+    stageWrap.hidden = !visible;
+  }
+
   function renderOnAir(data, forceResync) {
     lastOnAir = data;
     lastOnAirReceivedAt = Date.now();
@@ -321,6 +407,7 @@
       upWrap.hidden = true;
     }
 
+    renderStage(data);
     updateProgress();
     if (window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
@@ -343,6 +430,13 @@
       if (data.station && data.station.name) {
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
+      }
+      if (data.capabilities && typeof data.capabilities === "object") {
+        stationCapabilities = {
+          stage: Boolean(data.capabilities.stage),
+          apple_music: Boolean(data.capabilities.apple_music),
+          spotify_soloist: Boolean(data.capabilities.spotify_soloist),
+        };
       }
       $("station-motto").textContent = (data.station && data.station.motto) || "";
       if (!activeChannel && data.selected_channel) {
@@ -574,6 +668,20 @@
       submitBtn.disabled = false;
     }
   });
+
+  const spotifyBtn = $("spotify-sync-btn");
+  if (spotifyBtn) {
+    spotifyBtn.addEventListener("click", async () => {
+      try {
+        await fetch("/spotify/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ channel: activeChannel || undefined }),
+        });
+      } catch (_) {}
+    });
+  }
 
   $("more").addEventListener("click", () => {
     if (playlistNextBefore) refreshPlaylist(playlistNextBefore);

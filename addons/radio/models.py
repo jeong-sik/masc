@@ -42,6 +42,7 @@ class TrackSource(StrEnum):
     YOUTUBE = "youtube"
     LOCAL = "local"
     SPOTIFY = "spotify"
+    APPLE_MUSIC = "apple_music"
 
 
 class SegmentKind(StrEnum):
@@ -102,6 +103,9 @@ class SignalKind(StrEnum):
     PANEL_ASK = "radio_panel_ask"
     PANEL_REPLY = "radio_panel_reply"
     LISTENER_REQUEST = "radio_listener_request"
+    HUMAN_REQUEST = "radio_human_request"
+    HUMAN_REPLY = "radio_human_reply"
+    EXTERNAL_AGENT_REQUEST = "radio_external_agent_request"
 
 
 def canonical(value) -> bytes:
@@ -213,6 +217,30 @@ def video_id(value: str) -> str | None:
     return vid if VIDEO_RE.fullmatch(vid) else None
 
 
+APPLE_SONG_RE = re.compile(r"[1-9][0-9]{0,19}")
+
+
+def apple_song_id(value: str) -> str | None:
+    """Extract only a numeric Apple Music song ID from an official music.apple.com link."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or parsed.netloc.lower() != "music.apple.com":
+        return None
+    params = parse_qs(parsed.query, keep_blank_values=True).get("i", [])
+    if len(params) == 1 and APPLE_SONG_RE.fullmatch(params[0]):
+        return params[0]
+    if len(params) > 1:
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) >= 2 and "song" in parts[:-1] and APPLE_SONG_RE.fullmatch(parts[-1]):
+        return parts[-1]
+    return None
+
+
 def spotify_track_uri(value: str) -> str | None:
     if not isinstance(value, str) or len(value) > 2048:
         return None
@@ -292,6 +320,15 @@ def public_track(track: dict | None) -> dict | None:
         "channel": track.get("channel"),
         "url": track.get("url", ""),
     }
+    if track.get("source") == TrackSource.APPLE_MUSIC and isinstance(track.get("id"), str):
+        raw_id = track["id"].removeprefix("apple:")
+        if APPLE_SONG_RE.fullmatch(raw_id):
+            out["apple_song"] = raw_id
+    elif track.get("apple_song"):
+        out["apple_song"] = track["apple_song"]
+    if track.get("source") == TrackSource.SPOTIFY and isinstance(track.get("id"), str):
+        if suri := spotify_track_uri(track["id"]):
+            out["spotify_uri"] = suri
     for extra in ("provider", "store", "ref"):
         if extra in track and track[extra] is not None:
             out[extra] = track[extra]

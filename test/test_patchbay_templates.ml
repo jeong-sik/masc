@@ -569,7 +569,20 @@ let dispatch_walks =
       [P.Addon_output_committed {event_id = "probe"; parents = None; run_id = "telemetry";
          installation_id = "metrics-probe"; output_id = "anomaly_detected";
          output_ref = {kind = FC.Addon_output_ref; id = "telemetry/metrics-probe:anomaly_detected";
-           revision_digest = "sample"}}; approve; reject] ]
+           revision_digest = "sample"}}; approve; reject];
+    walk "preset-broadcast-station"
+      [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
+       roster "broadcast-hosts" ["host"]; roster "broadcast-panel" ["panelist"]]
+      [P.Addon_output_committed {event_id = "ext-req"; parents = None; run_id = "radio";
+         installation_id = "radio"; output_id = "external_requests";
+         output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:external_requests";
+           revision_digest = "ext-1"}};
+       P.Addon_output_committed {event_id = "human-req"; parents = None; run_id = "radio";
+         installation_id = "radio"; output_id = "human_requests";
+         output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:human_requests";
+           revision_digest = "hum-1"}};
+       tool "radio_generate"; tool "radio_cue"; tool "radio_speak";
+       submit; resubmit; reject; approve] ]
 
 let test_every_template_has_a_walk () =
   Alcotest.(check (list string)) "one dispatch walk per shipped template"
@@ -606,7 +619,10 @@ let test_repeat_escalates_at_the_blocked_reviewer () =
      roster "sre-release" ["lead"]] ["reviewer"];
   check "preset-music-studio"
     [roster "mix-bus" ["maker"]; roster "master-qc" ["a"; "b"];
-     roster "studio-leads" ["lead"]] ["a"; "b"]
+     roster "studio-leads" ["lead"]] ["a"; "b"];
+  check "preset-broadcast-station"
+    [roster "broadcast-producers" ["maker"]; roster "broadcast-directors" ["director"];
+     roster "broadcast-hosts" ["lead"]; roster "broadcast-panel" ["panelist"]] ["director"]
 
 let test_campaign_joins_only_the_same_task () =
   let groups = [roster "campaign-squad" ["maker"]; roster "campaign-leads" ["lead"]] in
@@ -739,6 +755,46 @@ let test_tool_failure_rescue_gate () =
   check_only_wake "a successful transition is carried to the chronicle" "scribe" FC.Wake_carry
     (step Member_busy (tool "masc_transition"))
 
+let test_broadcast_station_routes_requests_media_speech_and_qc () =
+  let groups = [
+    roster "broadcast-producers" ["maker"];
+    roster "broadcast-directors" ["director"];
+    roster "broadcast-hosts" ["host"];
+    roster "broadcast-panel" ["panelist"];
+  ] in
+  let step = route_preset "preset-broadcast-station" groups in
+  let ext_req = P.Addon_output_committed {
+    event_id = "radio-ext-1"; parents = None; run_id = "radio";
+    installation_id = "radio"; output_id = "external_requests";
+    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:external_requests";
+      revision_digest = "ext-1"} } in
+  let human_req = P.Addon_output_committed {
+    event_id = "radio-human-1"; parents = None; run_id = "radio";
+    installation_id = "radio"; output_id = "human_requests";
+    output_ref = {kind = FC.Addon_output_ref; id = "radio/radio:human_requests";
+      revision_digest = "hum-1"} } in
+  let state, fx = step Patchbay_engine.empty_state ext_req in
+  check_wakes "external agent request wakes a producer" ["maker"] fx;
+  let state, fx = step state human_req in
+  check_wakes "human request wakes a director" ["director"] fx;
+  let state, fx = step state (tool "radio_generate") in
+  check_wakes "generated media wakes a host" ["host"] fx;
+  let state, fx = step state (tool "radio_cue") in
+  check_wakes "stage cue wakes a host" ["host"] fx;
+  let state, fx = step state (tool "radio_speak") in
+  check_wakes "live host speech wakes a panelist" ["panelist"] fx;
+  let state, fx = step state (task ~actor:"maker" "show-task" P.Submitted) in
+  check_wakes "producer submission reaches director review" ["director"] fx;
+  let _, fx = step state (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_rejected) in
+  check_wakes "rejection returns to the producer" ["maker"] fx;
+  let _, fx = step state (judged ~task_id:"show-task" ~producer:"maker" S.Verdict_approved) in
+  Alcotest.(check bool) "approval refreshes the radio add-on" true
+    (List.exists (function
+      | Patchbay_engine.Trigger_addon_refresh {run_id; installation_id; _} ->
+        String.equal run_id "radio" && String.equal installation_id "radio"
+      | Wake_keeper _ | Enqueued_group_inbox _ | Emit_derived_trigger _ | Quorum_understaffed _
+      | Trigger_addon_act _ | Trigger_fusion_deliberate _ -> false) fx)
+
 let () =
   Alcotest.run "Patchbay_templates"
     [
@@ -768,6 +824,8 @@ let () =
           Alcotest.test_case "music tools and mix task verdict" `Quick test_music_independent_tools_and_mix_task_verdict;
           Alcotest.test_case "add-on triage verdict switch" `Quick test_addon_triage_verdict_switch;
           Alcotest.test_case "tool failure rescue gate" `Quick test_tool_failure_rescue_gate;
+          Alcotest.test_case "broadcast station requests, media, speech, and QC" `Quick
+            test_broadcast_station_routes_requests_media_speech_and_qc;
         ] );
       ( "scan",
         [

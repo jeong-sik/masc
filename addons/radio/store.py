@@ -27,6 +27,7 @@ import stat
 import time
 
 from models import (
+    APPLE_SONG_RE,
     AskState,
     PlaybackMode,
     ReactionKind,
@@ -35,6 +36,7 @@ from models import (
     SegmentStatus,
     SignalKind,
     TrackSource,
+    apple_song_id,
     directory,
     handle,
     https_url,
@@ -183,9 +185,9 @@ CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, deliver
 
 def _signal_priority(kind: SignalKind | str) -> int:
     k = str(kind)
-    if k in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+    if k in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.HUMAN_REQUEST, SignalKind.HUMAN_REPLY):
         return 10
-    if k == SignalKind.LISTENER_REQUEST:
+    if k in (SignalKind.LISTENER_REQUEST, SignalKind.EXTERNAL_AGENT_REQUEST):
         return 5
     return 1
 
@@ -209,7 +211,18 @@ class RadioStore:
                 (PlaybackMode.LIVE.value,),
             )
 
+        self._close_callbacks: list = []
+
+    def register_close(self, callback) -> None:
+        self._close_callbacks.append(callback)
+
     def close(self):
+        for cb in reversed(self._close_callbacks):
+            try:
+                cb()
+            except Exception:
+                pass
+        self._close_callbacks.clear()
         self.db.close()
 
     @contextmanager
@@ -410,6 +423,15 @@ class RadioStore:
                 raise ValueError("Spotify track requires a valid spotify:track URI")
             clean_id = uri
             clean_url = https_url(url) if url else f"https://open.spotify.com/track/{uri.split(':')[-1]}"
+            clean_local = None
+        elif source == TrackSource.APPLE_MUSIC:
+            aid = apple_song_id(track_id) or (
+                track_id.removeprefix("apple:") if isinstance(track_id, str) and APPLE_SONG_RE.fullmatch(track_id.removeprefix("apple:")) else None
+            )
+            if not aid:
+                raise ValueError("Apple Music track requires a valid song ID or music.apple.com URL")
+            clean_id = f"apple:{aid}"
+            clean_url = https_url(url) if url else f"https://music.apple.com/us/song/{aid}"
             clean_local = None
         else:
             if not isinstance(track_id, str) or not track_id.startswith("local:") or not local_path or "\x00" in local_path:

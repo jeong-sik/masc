@@ -2,8 +2,12 @@
 
 Fallback chain:
 1. ElevenLabs REST API (when voice ID + key are available and not cooling down)
-2. Local Supertonic ONNX (`say_live.py` with configured venv + model)
-3. macOS `say` via stdin (`-f -`, never argv) + `ffmpeg` to MP3
+2. MASC Runtime TTS (`masc voice-render` — OpenAI/MLX/ElevenLabs configured in runtime.toml)
+3. Local Supertonic ONNX (`say_live.py` with configured venv + model)
+4. macOS `say` via stdin (`-f -`, never argv) + `ffmpeg` to MP3
+
+When FFmpeg is available, rendered speech is mastered with brief lead-in and
+tail silence padding so browser Web Audio transitions never clip spoken ments.
 """
 
 from __future__ import annotations
@@ -96,6 +100,8 @@ class VoiceSynthesizer:
         elevenlabs_model: str = DEFAULT_ELEVENLABS_MODEL,
         voice_python: str | None = None,
         voice_model_dir: Path | None = None,
+        runtime_tts: str | None = None,
+        base_path: Path | None = None,
         ffmpeg: str | None = None,
         ffprobe: str | None = None,
     ):
@@ -105,12 +111,36 @@ class VoiceSynthesizer:
         self.elevenlabs_model = elevenlabs_model
         self.voice_python = voice_python
         self.voice_model_dir = Path(voice_model_dir) if voice_model_dir else None
+        self.runtime_tts = runtime_tts
+        self.base_path = Path(base_path) if base_path else None
         self.ffmpeg = ffmpeg or shutil.which("ffmpeg")
         self.ffprobe = ffprobe or shutil.which("ffprobe")
         self.say_live_script = Path(__file__).resolve().parent / "say_live.py"
         self._cooldown_until: float = 0.0
+        self._runtime_cooldown_until: float = 0.0
         self._voices_mtime: tuple[int, int] | None = None
         self._voices_map: dict[str, str] = {}
+
+    def _master_audio_bytes(self, raw: bytes, suffix: str) -> bytes:
+        """Apply brief lead-in (0.35s) and tail (0.55s) silence padding via FFmpeg when available."""
+        if not self.ffmpeg or len(raw) < 64:
+            return raw
+        self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with tempfile.TemporaryDirectory(prefix="radio-pad-", dir=self.audio_dir) as tmpdir:
+            src = (Path(tmpdir) / f"in{suffix}").resolve()
+            out = (Path(tmpdir) / "out.mp3").resolve()
+            src.write_bytes(raw)
+            enc = subprocess.run(
+                [
+                    self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(src),
+                    "-af", "adelay=350:all=1,apad=pad_dur=0.55",
+                    "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(out),
+                ],
+                capture_output=True, timeout=20, check=False,
+            )
+            if enc.returncode == 0 and out.is_file() and out.stat().st_size > 128:
+                return out.read_bytes()
+        return raw
 
     def _load_voices(self) -> dict[str, str]:
         if self.voices_path is None or not self.voices_path.exists():
@@ -187,7 +217,7 @@ class VoiceSynthesizer:
                 if not data or len(data) > MAX_MP3_BYTES:
                     LOG.warning("ElevenLabs returned empty or oversized audio (%d bytes)", len(data))
                     return False
-                _atomic_write_mp3(dest, data)
+                _atomic_write_mp3(dest, self._master_audio_bytes(data, ".mp3"))
                 return True
         except urllib.error.HTTPError as exc:
             if exc.code in (401, 402, 403, 429) or exc.code >= 500:
@@ -197,6 +227,26 @@ class VoiceSynthesizer:
             return False
         except (OSError, urllib.error.URLError) as exc:
             LOG.warning("ElevenLabs request error: %s", exc)
+            return False
+
+    def _synth_runtime_tts_sync(self, speaker: str, words: str, dest: Path) -> bool:
+        if not (self.runtime_tts and self.base_path):
+            return False
+        if time.time() < self._runtime_cooldown_until:
+            return False
+        try:
+            proc = subprocess.run(
+                [str(self.runtime_tts), "voice-render", "--base-path", str(self.base_path), "--agent", speaker],
+                input=words.encode("utf-8"), capture_output=True, timeout=30, check=False,
+            )
+            if proc.returncode != 0 or not proc.stdout or len(proc.stdout) > MAX_MP3_BYTES:
+                self._runtime_cooldown_until = time.time() + 60.0
+                return False
+            _atomic_write_mp3(dest, self._master_audio_bytes(proc.stdout, ".mp3"))
+            return True
+        except (OSError, subprocess.SubprocessError) as exc:
+            LOG.warning("MASC runtime TTS failed: %s", exc)
+            self._runtime_cooldown_until = time.time() + 60.0
             return False
 
     def _synth_supertonic_sync(self, speaker: str, words: str, dest: Path, language: str) -> bool:
@@ -228,8 +278,9 @@ class VoiceSynthesizer:
                 wav_path.write_bytes(proc.stdout)
                 enc = subprocess.run(
                     [
-                        self.ffmpeg, "-y", "-v", "error", "-i", str(wav_path.resolve()),
-                        "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp.resolve()),
+                        self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(wav_path.resolve()),
+                        "-af", "adelay=350:all=1,apad=pad_dur=0.55",
+                        "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp.resolve()),
                     ],
                     capture_output=True, timeout=20, check=False,
                 )
@@ -258,8 +309,9 @@ class VoiceSynthesizer:
                     return False
                 enc = subprocess.run(
                     [
-                        self.ffmpeg, "-y", "-v", "error", "-i", str(aiff_path),
-                        "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
+                        self.ffmpeg, "-y", "-v", "error", "-nostdin", "-i", str(aiff_path),
+                        "-af", "adelay=350:all=1,apad=pad_dur=0.55",
+                        "-ar", "44100", "-codec:a", "libmp3lame", "-b:a", "128k", str(mp3_tmp),
                     ],
                     capture_output=True, timeout=20, check=False,
                 )
@@ -282,6 +334,7 @@ class VoiceSynthesizer:
             return filename, _probe_mp3_duration(self.ffprobe, dest)
         for backend in (
             lambda: self._synth_elevenlabs_sync(speaker, words, dest, language),
+            lambda: self._synth_runtime_tts_sync(speaker, words, dest),
             lambda: self._synth_supertonic_sync(speaker, words, dest, language),
             lambda: self._synth_macos_say_sync(words, dest),
         ):

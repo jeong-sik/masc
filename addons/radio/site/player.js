@@ -4,6 +4,7 @@
 
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const VOICE_PATH_RE = /^\/voice\/[A-Za-z0-9_-]{8,80}\.mp3$/;
+  const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const LED_COUNT = 24;
   const VOICE_FETCH_TIMEOUT_MS = 12000;
 
@@ -12,6 +13,7 @@
   let volume = 0.85;
   let activeSegId = null;
   let activeKind = null;
+  let activeStageVideoId = null;
   let seq = 0;
 
   let audioCtx = null;
@@ -41,6 +43,7 @@
   const vuModeEl = document.getElementById("vu-mode");
   const vuDbEl = document.getElementById("vu-db");
   const ytStage = document.getElementById("yt-stage");
+  const vaultVideo = document.getElementById("vault-video");
   const hearBtn = document.getElementById("hear");
 
   function decodeAudioCompat(ctx, buf) {
@@ -106,6 +109,18 @@
     if (ytStage) ytStage.hidden = true;
   }
 
+  function stopVaultVideo() {
+    activeStageVideoId = null;
+    if (vaultVideo) {
+      try {
+        vaultVideo.pause();
+        vaultVideo.removeAttribute("src");
+        if (typeof vaultVideo.load === "function") vaultVideo.load();
+      } catch (_) {}
+      vaultVideo.hidden = true;
+    }
+  }
+
   function stopAll() {
     seq += 1;
     activeSegId = null;
@@ -115,6 +130,7 @@
     ytRetryCount = 0;
     stopVoice();
     stopYouTube();
+    stopVaultVideo();
     if (hearBtn) hearBtn.hidden = true;
   }
 
@@ -291,6 +307,12 @@
     if (gainNode && audioCtx) {
       gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
     }
+    if (vaultVideo) {
+      try {
+        vaultVideo.volume = volume;
+        vaultVideo.muted = muted;
+      } catch (_) {}
+    }
     if (ytPlayer) {
       try {
         if (typeof ytPlayer.setVolume === "function") {
@@ -306,7 +328,7 @@
   }
 
   async function playVoice(url, offsetSec, mySeq) {
-    if (!VOICE_PATH_RE.test(url)) return;
+    if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopYouTube();
     stopVoice();
     const ctx = ensureAudioContext();
@@ -383,6 +405,35 @@
     }, 1800);
   }
 
+  function playVaultVideo(stageId, url, offsetSec) {
+    if (!vaultVideo || !MEDIA_PATH_RE.test(url)) return;
+    if (activeStageVideoId === stageId) return;
+    stopYouTube();
+    activeStageVideoId = stageId;
+    vaultVideo.hidden = false;
+    vaultVideo.src = url;
+    vaultVideo.volume = volume;
+    vaultVideo.muted = muted;
+    const seek = Math.max(0, Number(offsetSec) || 0);
+    const startPlay = () => {
+      try {
+        if (seek > 0 && Number.isFinite(vaultVideo.duration) && seek < vaultVideo.duration - 0.5) {
+          vaultVideo.currentTime = seek;
+        }
+      } catch (_) {}
+      const pr = vaultVideo.play();
+      if (pr && typeof pr.catch === "function") {
+        pr.catch(() => {
+          if (hearBtn) hearBtn.hidden = false;
+        });
+      }
+    };
+    if (vaultVideo.readyState >= 1) {
+      startPlay();
+    } else {
+      vaultVideo.addEventListener("loadedmetadata", startPlay, { once: true });
+    }
+  }
   function renderMeterFrame() {
     if (!canvas) return;
     const ctx2d = canvas.getContext("2d");
@@ -534,12 +585,60 @@
       lastSyncAt = performance.now();
       lastSyncExtraDrift = Math.max(0, Number(extraDriftSec) || 0);
       if (!tuned) return;
-      if (!onAir || onAir.state !== "live" || !onAir.playing) {
+      if (!onAir || onAir.state !== "live") {
         stopAll();
         return;
       }
-      const seg = onAir.playing;
+      const seg = onAir.playing || null;
+      const stage = onAir.stage || null;
       const force = Boolean(opts && opts.force);
+
+      if (stage && stage.visual_kind === "video" && stage.visual_url) {
+        playVaultVideo(stage.id, stage.visual_url, (Number(stage.elapsed) || 0) + lastSyncExtraDrift);
+      } else {
+        stopVaultVideo();
+      }
+
+      if (!seg) {
+        if (stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url)) {
+          const stKey = `stage-audio:${stage.id}`;
+          if (!force && stKey === activeSegId) return;
+          seq += 1;
+          const mySeq = seq;
+          activeSegId = stKey;
+          activeKind = "stage_audio";
+          startMeterLoop();
+          playVoice(stage.audio_url, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(() => {
+            if (mySeq === seq) {
+              activeSegId = null;
+              activeKind = null;
+            }
+          });
+          return;
+        }
+        if (stage && stage.show_video && stage.video && VIDEO_RE.test(stage.video)) {
+          const ytKey = `stage-yt:${stage.id}`;
+          if (!force && ytKey === activeSegId) return;
+          seq += 1;
+          const mySeq = seq;
+          activeSegId = ytKey;
+          activeKind = "track";
+          startMeterLoop();
+          playYouTube(stage.video, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(() => {
+            if (mySeq === seq) {
+              activeSegId = null;
+              activeKind = null;
+            }
+          });
+          return;
+        }
+        stopVoice();
+        stopYouTube();
+        activeSegId = null;
+        activeKind = null;
+        return;
+      }
+
       if (!force && seg.id === activeSegId) return;
       seq += 1;
       const mySeq = seq;
@@ -559,6 +658,9 @@
         playVoice(seg.audio_url, offset, mySeq).catch(clearOnError);
       } else if (seg.kind === "track" && seg.track && seg.track.video) {
         playYouTube(seg.track.video, offset, mySeq).catch(clearOnError);
+      } else if (stage && stage.show_video && stage.video && VIDEO_RE.test(stage.video)) {
+        activeKind = "track";
+        playYouTube(stage.video, (Number(stage.elapsed) || 0) + lastSyncExtraDrift, mySeq).catch(clearOnError);
       } else {
         stopVoice();
         stopYouTube();

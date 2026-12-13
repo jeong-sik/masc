@@ -53,7 +53,19 @@
           </div>
           <div class="np-links">
             <a id="ext-link" class="ext-link" target="_blank" rel="noopener noreferrer" hidden>Open on YouTube</a>
+            <button type="button" id="spotify-sync-btn" class="btn-secondary" hidden>Sync Spotify</button>
           </div>
+        </div>
+
+        <div id="broadcast-stage" class="broadcast-stage" hidden>
+          <video id="vault-video" class="stage-video" playsinline preload="metadata" hidden></video>
+          <img id="stage-image" class="stage-image" alt="Broadcast visual" hidden>
+          <div id="chyron" class="chyron" hidden>
+            <span id="chyron-badge" class="chyron-badge"></span>
+            <strong id="chyron-headline" class="chyron-headline"></strong>
+            <span id="chyron-ticker" class="chyron-ticker"></span>
+          </div>
+          <div id="speaker-strip" class="speaker-strip" hidden></div>
         </div>
 
         <div class="console">

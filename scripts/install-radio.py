@@ -34,12 +34,18 @@ from patchbay_signal import signing_key
 
 PACKAGE_FILES = (
     "air.py",
+    "external_intake.py",
+    "hub.py",
+    "human_bridge.py",
     "inputs.py",
+    "media_vault.py",
     "models.py",
     "patchbay_signal.py",
     "radio_mcp.py",
     "say_live.py",
     "search.py",
+    "spotify_bridge.py",
+    "stage.py",
     "store.py",
     "voice.py",
     "web.py",
@@ -99,14 +105,16 @@ def _ensure_safe_subdir(parent: Path, name: str) -> Path:
     return parent / name
 
 
-def _validate_regular_no_symlink(path: Path, label: str, *, executable: bool = False, secret: bool = False) -> Path:
+def _validate_regular_no_symlink(
+    path: Path, label: str, *, executable: bool = False, secret: bool = False, max_bytes: int = 4096
+) -> Path:
     if path.is_symlink():
         raise ValueError(f"{label} must not be a symlink")
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):
         raise ValueError(f"{label} must be a regular file")
     if secret:
-        read_private_file(path, max_bytes=4096, secret=True)
+        read_private_file(path, max_bytes=max_bytes, secret=True)
     if executable and not os.access(path, os.X_OK):
         raise ValueError(f"{label} must be executable")
     return path.resolve(strict=True)
@@ -158,7 +166,7 @@ def _render_outputs_and_cables(installation: str, station: StationConfig) -> tup
     output_blocks: list[str] = []
     webhook_blocks: list[str] = []
     cable_blocks: list[str] = []
-    bindings: list[str] = ["cue", "requests"]
+    bindings: list[str] = ["cue", "requests", "human_requests", "external_requests"]
 
     for h in hosts:
         b = binding_id("mic", h)
@@ -192,6 +200,13 @@ def _render_outputs_and_cables(installation: str, station: StationConfig) -> tup
             f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
             'wake = "carry"\nwhen = "any"\nexclude_actor = false\n'
         )
+        ext_cid = binding_id("external-requests", h)
+        cable_blocks.append(
+            f'\n[[cables]]\nid = {_quote(ext_cid)}\n'
+            f'from = {_quote(f"addon:{installation}/{installation}.out.external_requests")}\n'
+            f'to = {_quote(f"keeper:{h}.in.inbox")}\n'
+            'wake = "carry"\nwhen = "any"\nexclude_actor = false\n'
+        )
 
     for b in bindings:
         webhook_blocks.append(
@@ -221,13 +236,21 @@ def _render_manifest(
     masc_port: int,
     data_dir: Path | None,
     music_dir: Path | None,
+    media_dir: Path | None,
     web_port: int | None,
     local_port: int | None,
     origin: str | None,
     ffmpeg: str | None,
     elevenlabs_key_file: Path | None,
+    runtime_tts: bool,
     voice_python: str | None,
     voice_model_dir: Path | None,
+    apple_music_token_file: Path | None,
+    spotify_soloist: Path | None,
+    image_gen: Path | None,
+    video_gen: Path | None,
+    music_gen: Path | None,
+    agent_clients: Path | None,
     local_audio: bool,
     local_channel: str | None,
     no_youtube: bool,
@@ -242,6 +265,8 @@ def _render_manifest(
         cmd.extend(["--data-dir", str(data_dir)])
     if music_dir is not None:
         cmd.extend(["--music-dir", str(music_dir)])
+    if media_dir is not None:
+        cmd.extend(["--media-dir", str(media_dir)])
     if web_port is not None:
         cmd.extend(["--web-port", str(web_port)])
     if local_port is not None:
@@ -252,10 +277,24 @@ def _render_manifest(
         cmd.extend(["--ffmpeg", ffmpeg])
     if elevenlabs_key_file is not None:
         cmd.extend(["--elevenlabs-key-file", str(elevenlabs_key_file)])
+    if runtime_tts:
+        cmd.append("--runtime-tts")
     if voice_python is not None:
         cmd.extend(["--voice-python", voice_python])
     if voice_model_dir is not None:
         cmd.extend(["--voice-model-dir", str(voice_model_dir)])
+    if apple_music_token_file is not None:
+        cmd.extend(["--apple-music-token-file", str(apple_music_token_file)])
+    if spotify_soloist is not None:
+        cmd.extend(["--spotify-soloist", str(spotify_soloist)])
+    if image_gen is not None:
+        cmd.extend(["--image-gen", str(image_gen)])
+    if video_gen is not None:
+        cmd.extend(["--video-gen", str(video_gen)])
+    if music_gen is not None:
+        cmd.extend(["--music-gen", str(music_gen)])
+    if agent_clients is not None:
+        cmd.extend(["--agent-clients", str(agent_clients)])
     if local_audio:
         cmd.append("--local-audio")
     if local_channel is not None:
@@ -328,6 +367,20 @@ def install_radio(args) -> dict:
     voice_model_dir = _validate_data_dir(args.voice_model_dir) if args.voice_model_dir else None
     data_dir = _validate_data_dir(args.data_dir) if args.data_dir else None
     music_dir = _validate_data_dir(args.music_dir) if args.music_dir else None
+    media_dir_raw = getattr(args, "media_dir", None)
+    media_dir = _validate_data_dir(media_dir_raw) if media_dir_raw else None
+    apple_raw = getattr(args, "apple_music_token_file", None)
+    apple_token_file = _validate_regular_no_symlink(apple_raw, "apple-music-token-file", secret=True, max_bytes=8192) if apple_raw else None
+    soloist_raw = getattr(args, "spotify_soloist", None)
+    spotify_soloist = _validate_data_dir(soloist_raw) if soloist_raw else None
+    image_gen_raw = getattr(args, "image_gen", None)
+    image_gen = _validate_regular_no_symlink(image_gen_raw, "image-gen", executable=True) if image_gen_raw else None
+    video_gen_raw = getattr(args, "video_gen", None)
+    video_gen = _validate_regular_no_symlink(video_gen_raw, "video-gen", executable=True) if video_gen_raw else None
+    music_gen_raw = getattr(args, "music_gen", None)
+    music_gen = _validate_regular_no_symlink(music_gen_raw, "music-gen", executable=True) if music_gen_raw else None
+    clients_raw = getattr(args, "agent_clients", None)
+    agent_clients = _validate_regular_no_symlink(clients_raw, "agent-clients", secret=True, max_bytes=256 * 1024) if clients_raw else None
 
     base_path = Path(args.base_path).resolve(strict=True)
     workspace = workspace_root(base_path)
@@ -346,13 +399,21 @@ def install_radio(args) -> dict:
         masc_port=masc_port,
         data_dir=data_dir,
         music_dir=music_dir,
+        media_dir=media_dir,
         web_port=web_port,
         local_port=local_port,
         origin=origin,
         ffmpeg=ffmpeg_bin,
         elevenlabs_key_file=key_file,
+        runtime_tts=bool(getattr(args, "runtime_tts", False)),
         voice_python=voice_python,
         voice_model_dir=voice_model_dir,
+        apple_music_token_file=apple_token_file,
+        spotify_soloist=spotify_soloist,
+        image_gen=image_gen,
+        video_gen=video_gen,
+        music_gen=music_gen,
+        agent_clients=agent_clients,
         local_audio=bool(args.local_audio),
         local_channel=local_channel,
         no_youtube=bool(args.no_youtube),
@@ -440,23 +501,36 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--config-dir", type=Path, help="Override MASC config dir (default <base>/.masc/config)")
     parser.add_argument("--data-dir", type=Path, help="External station config dir (station.toml, voices.json, spots.json)")
     parser.add_argument("--music-dir", type=Path, help="Optional local audio files directory")
+    parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio directory allowed for Keeper vault registration")
     parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
+    parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic model directory")
+    parser.add_argument("--apple-music-token-file", type=Path, help="Optional chmod 600 Apple MusicKit developer JWT file")
+    parser.add_argument("--spotify-soloist", type=Path, help="Optional chmod 700 Spotify Soloist pairing dir (loopback only)")
+    parser.add_argument("--image-gen", type=Path, help="Optional executable image generator hook")
+    parser.add_argument("--video-gen", type=Path, help="Optional executable video generator hook")
+    parser.add_argument("--music-gen", type=Path, help="Optional executable music generator hook")
+    parser.add_argument("--agent-clients", type=Path, help="Optional chmod 600 JSON file of external Agent HMAC credentials")
     parser.add_argument("--web-port", type=int, help="Embedded web receiver port")
     parser.add_argument("--local-port", type=int, help="Optional secondary loopback web port")
     parser.add_argument("--origin", type=str, help="Public web origin URL (e.g. https://radio.example.org)")
     parser.add_argument("--local-audio", action="store_true", help="Enable local host speaker output")
     parser.add_argument("--local-channel", type=str, help="Channel slug played on local speaker")
     parser.add_argument("--no-youtube", action="store_true", help="Disable live YouTube search")
+    parser.add_argument("--print-preset", action="store_true", help="Print the shipped broadcast-station Patchbay preset TOML and exit")
     parser.add_argument("--dry-run", action="store_true", help="Stage package and print summary without writing declaration/patch")
     return parser
 
 
 def main():
     os.umask(0o077)
+    if "--print-preset" in sys.argv[1:]:
+        preset_path = REPO_ROOT / "config" / "patch-templates" / "preset-broadcast-station.toml"
+        print(preset_path.read_text(encoding="utf-8"), end="")
+        return
     args = build_parser().parse_args()
     result = install_radio(args)
     summary = {k: v for k, v in result.items() if k not in ("declaration_toml", "patch_toml")}

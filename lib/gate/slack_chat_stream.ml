@@ -162,23 +162,21 @@ let task_display_mode_field = function
   | None -> []
   | Some mode -> [ "task_display_mode", `String (task_display_mode_wire mode) ]
 
+let start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks () =
+  [ "channel", `String channel_id; "thread_ts", `String thread_ts ]
+  @ recipient_fields recipient
+  @ task_display_mode_field task_display_mode
+  @ chunks_field chunks
+
 let build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode
     ~chunks () =
   `Assoc
-    ([ "channel", `String channel_id; "thread_ts", `String thread_ts ]
-     @ recipient_fields recipient
-     @ task_display_mode_field task_display_mode
-     @ chunks_field chunks)
+    (start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ())
 
 let start ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts ~recipient
     ?task_display_mode ~chunks () =
   let fields =
-    match
-      build_start_body ~channel_id ~thread_ts ~recipient ?task_display_mode
-        ~chunks ()
-    with
-    | `Assoc fields -> fields
-    | _ -> []
+    start_fields ~channel_id ~thread_ts ~recipient ?task_display_mode ~chunks ()
   in
   match call ?clock ?timeout_sec ~wait ~token ~meth:"chat.startStream" fields with
   | Error _ as error -> error
@@ -214,21 +212,18 @@ let stop ?clock ?timeout_sec ~wait ~token ~channel_id ~ts ~chunks ~blocks
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"chat.stopStream" fields)
 
+let rename_session_fields ~channel_id ~thread_ts ~title =
+  [ "channel_id", `String channel_id
+  ; "thread_ts", `String thread_ts
+  ; "title", `String title
+  ]
+
 let build_rename_session_body ~channel_id ~thread_ts ~title =
-  `Assoc
-    [ "channel_id", `String channel_id
-    ; "thread_ts", `String thread_ts
-    ; "title", `String title
-    ]
+  `Assoc (rename_session_fields ~channel_id ~thread_ts ~title)
 
 let rename_session ?clock ?timeout_sec ~wait ~token ~channel_id ~thread_ts
     ~title () =
-  let fields =
-    [ "channel_id", `String channel_id
-    ; "thread_ts", `String thread_ts
-    ; "title", `String title
-    ]
-  in
+  let fields = rename_session_fields ~channel_id ~thread_ts ~title in
   Result.map ignore
     (call ?clock ?timeout_sec ~wait ~token ~meth:"agents.sessions.rename" fields)
 

@@ -1397,7 +1397,34 @@ let test_awaiting_gate_approval_suspends_agent_session () =
   in
   check (list string) "error while suspended returns session to active"
     [ "processing"; "suspended"; "active" ]
-    (List.rev_map session_status_name !errored_statuses)
+    (List.rev_map session_status_name !errored_statuses);
+  let retried_statuses = ref [] in
+  let _ =
+    run_adapter
+      ~set_activity_status:(fun ~status ->
+        retried_statuses := status :: !retried_statuses;
+        Ok ())
+      [ Masc.Keeper_chat_events.Run_started { run_id = "run-retry-approval"; thread_id = "t" }
+      ; Masc.Keeper_chat_events.Tool_approval_requested
+          { tool_call_id = "tc-3"
+          ; approval_id = "ap-3"
+          ; tool_call_name = "keeper_shell"
+          ; args = "{}"
+          ; question = "allow?"
+          ; because = "policy"
+          }
+      ; Masc.Keeper_chat_events.Agent_core_runtime_attempt_started
+          { runtime_id = Some "failover-runtime"; attempt_index = Some 1 }
+      ; reply_details "retried and finished"
+      ; run_finished
+      ]
+      ~send_plain:(fun ~content:_ -> Ok ())
+      ~send_blocks:(fun ~content:_ ~blocks:_ -> Ok ())
+  in
+  check (list string)
+    "runtime attempt restart while suspended resumes processing then active"
+    [ "processing"; "suspended"; "processing"; "active" ]
+    (List.rev_map session_status_name !retried_statuses)
 
 let count_utf8_codepoints text =
   let len = String.length text in

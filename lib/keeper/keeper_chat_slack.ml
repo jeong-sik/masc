@@ -1301,6 +1301,9 @@ let adapter_loop_with_transport
         (* The interrupted attempt's text and blocks are dropped; its open
            cards ended as errors above. *)
         clear_approval_waits ();
+        (match !last_activity_status with
+         | Some Session_suspended -> update_activity Session_processing
+         | Some (Session_processing | Session_active | Session_closed) | None -> ());
         settled_by_effect := false;
         ownership := Keeper_chat_response_ownership.retire_attempt !ownership;
         draft := Keeper_chat_reply_draft.attempt_restarted !draft;

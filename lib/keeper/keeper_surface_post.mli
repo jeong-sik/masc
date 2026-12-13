@@ -119,6 +119,28 @@ val discord_files_to_fields : discord_files -> (string * Yojson.Safe.t) list
 (** The approved-input fields that {!discord_files_of_fields} reads back;
     none for [Text_only]. *)
 
+type slack_files =
+  | Slack_text_only
+  | Slack_files of string * string list
+      (** Canonical attachment ids uploaded to Slack, in order. *)
+
+val slack_files_of_fields :
+  (string * Yojson.Safe.t) list -> (slack_files, string) result
+(** Read [attachment_ids] from a Slack post's fields: absent is
+    [Slack_text_only]; a non-empty list of up to
+    {!Slack_rest_client.max_files_per_upload} canonical, unique attachment ids
+    is [Slack_files]. Rejects [as_voice_message] (Discord-only), repeated
+    keys, empty arrays, malformed ids, or duplicates. *)
+
+val slack_files_of_args :
+  surface:string -> Yojson.Safe.t -> (slack_files, string) result
+(** The tool arguments' {!slack_files}. Slack-only: refuses [as_voice_message]
+    on Slack and refuses [attachment_ids] on surfaces outside Slack. *)
+
+val slack_files_to_fields : slack_files -> (string * Yojson.Safe.t) list
+(** The approved-input fields that {!slack_files_of_fields} reads back; none
+    for [Slack_text_only]. *)
+
 val blocks_of_args :
   surface:string -> Yojson.Safe.t -> (rich_block list option, string) result
 (** Decode the optional [blocks] tool argument: Slack Block Kit blocks for

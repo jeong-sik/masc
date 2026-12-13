@@ -88,6 +88,11 @@ module For_testing : sig
        title:string option ->
        prompts:Slack_chat_stream.suggested_prompt list ->
        (unit, Slack_chat_stream.error) result) ->
+    ?download_file:
+      (token:string ->
+       url:string ->
+       max_bytes:int ->
+       (Slack_rest_client.downloaded_file, Slack_rest_client.error) result) ->
     Connector_ingress_lane.t ->
     dispatch_for_delivery:
       (Gate_keeper_backend.connector_delivery -> Channel_gate.dispatch_fn) ->

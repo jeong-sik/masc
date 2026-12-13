@@ -1930,6 +1930,227 @@ let test_production_wiring_task_display_mode_initial_title_and_dm_derivation () 
        ~external_message_id:None
        ~prompt:"질문")
 
+let test_local_media_uploads_and_fallback () =
+  let tiny_png =
+    Base64.decode_exn
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jpTcAAAAASUVORK5CYII="
+  in
+  let base_path = Filename.temp_dir "keeper-chat-slack-media-" "" in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Fun.protect
+    ~finally:(fun () ->
+      Fs_compat.remove_tree base_path;
+      Fs_compat.clear_fs ())
+    (fun () ->
+       let store = Attachment_store.create ~base_path in
+       let meta =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename:"chart.png"
+             ~origin:Attachment_store.Model_generated ~created_by:"keeper"
+             ~retention:Attachment_store.Durable store ~bytes:tiny_png
+         with
+         | Ok meta -> meta
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let audio_dir =
+         Filename.concat
+           (Common.masc_dir_from_base_path ~base_path)
+           Voice_bridge_core.audio_dirname
+       in
+       Fs_compat.mkdir_p audio_dir;
+       let audio_bytes = "ID3\x03\x00\x00\x00\x00\x00\x00test-mp3" in
+       Fs_compat.save_file (Filename.concat audio_dir "voice_tok.mp3") audio_bytes;
+       let run_with ~upload_file events =
+         let sent_blocks = ref [] in
+         let outcomes = ref [] in
+         let stream = Masc.Keeper_chat_events.create () in
+         List.iter (Masc.Keeper_chat_events.publish stream) events;
+         Masc.Keeper_chat_events.close stream;
+         S.adapter_loop ~keeper_name:feedback_keeper ~events:stream
+           ~send_plain:(fun ~content:_ -> Ok ())
+           ~send_blocks:(fun ~content:_ ~blocks ->
+             sent_blocks := blocks @ !sent_blocks;
+             Ok ())
+           ~base_path ~upload_file
+           ~on_send_result:(fun r -> outcomes := r :: !outcomes)
+           ();
+         (!sent_blocks, List.rev !outcomes)
+       in
+       (* 1. Local Image_block, Audio_block, Agent_core_media_delta + duplicate
+          Attachment_emitted upload directly; Attachment_user is never re-uploaded. *)
+       let uploads = ref [] in
+       let local_url = Attachment_store.url_of_id meta.id in
+       let blocks, outcomes =
+         run_with
+           ~upload_file:(fun ~filename ~title:_ ~content_type ~bytes ->
+             uploads := (filename, content_type, String.length bytes) :: !uploads;
+             Ok "F_UP")
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r1"; thread_id = "t1" }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = local_url; caption = Some "Chart" }
+           ; Masc.Keeper_chat_events.Agent_core_media_delta
+               { index = 0
+               ; media_type = "image/png"
+               ; source_type = Agent_core.Types.Base64_kind
+               ; media_ref = local_url
+               ; response = { response_generation = 0; response_scope = 0 }
+               }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_assistant
+               ; tool_call_id = None
+               ; caption = Some "dup"
+               }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_user
+               ; tool_call_id = None
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Audio_block
+               { token = "voice_tok"
+               ; mime = "audio/mpeg"
+               ; message_text = "Spoken reply"
+               ; duration_sec = Some 1.2
+               }
+           ; reply_details "Here are your files."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r1" }
+           ]
+       in
+       check bool "turn settled Ok" true (outcomes = [ Ok () ]);
+       check (list (triple string string int))
+         "local image deduped once and local audio uploaded"
+         [ ("chart.png", "image/png", String.length tiny_png)
+         ; ("voice_tok.mp3", "audio/mpeg", String.length audio_bytes)
+         ]
+         (List.rev !uploads);
+       check bool "no fallback image URL block emitted when upload succeeded" false
+         (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"") blocks);
+       (* 2. Upload failure falls back gracefully to URL image/audio blocks. *)
+       let fallback_blocks, fallback_outcomes =
+         run_with
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r2"; thread_id = "t2" }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = local_url; caption = Some "Chart" }
+           ; Masc.Keeper_chat_events.Audio_block
+               { token = "voice_tok"
+               ; mime = "audio/mpeg"
+               ; message_text = "Spoken reply"
+               ; duration_sec = None
+               }
+           ; reply_details "Fallback reply."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r2" }
+           ]
+       in
+       check bool "fallback turn settled Ok" true (fallback_outcomes = [ Ok () ]);
+       check bool "image fallback block retained on upload failure" true
+         (List.exists (fun b -> contains (json_string b) "\"type\":\"image\"") fallback_blocks);
+       check bool "audio fallback block retained on upload failure" true
+         (List.exists (fun b -> contains (json_string b) "Voice message") fallback_blocks);
+       (* 3. External URL (even with /api/v1/attachments/<id> path) stays a URL
+          block without calling upload_file, and audio traversal tokens are
+          never resolved outside the audio directory. *)
+       let ext_uploads = ref 0 in
+       let ext_blocks, _ =
+         run_with
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             incr ext_uploads;
+             Ok "F_EXT")
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r3"; thread_id = "t3" }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = "https://example.com/remote.png"; caption = None }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = "https://evil.example.com" ^ local_url; caption = None }
+           ; Masc.Keeper_chat_events.Audio_block
+               { token = "../audio/voice_tok"
+               ; mime = "audio/mpeg"
+               ; message_text = "Traversal probe"
+               ; duration_sec = None
+               }
+           ; reply_details "Remote image."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r3" }
+           ]
+       in
+       check int "external URLs and traversal tokens never call upload_file" 0
+         !ext_uploads;
+       check bool "external image stays URL block" true
+         (List.exists
+            (fun b -> contains (json_string b) "https://example.com/remote.png")
+            ext_blocks);
+       (* 4. Attachment_emitted (no title/fallback) before Image_block merges
+          both title and fallback_block so a failed upload still emits the
+          image URL block. *)
+       let merged_titles = ref [] in
+       let merged_blocks, merged_outcomes =
+         run_with
+           ~upload_file:(fun ~filename:_ ~title ~content_type:_ ~bytes:_ ->
+             merged_titles := title :: !merged_titles;
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r4"; thread_id = "t4" }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_tool
+               ; tool_call_id = Some "tc-1"
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = local_url; caption = Some "Merged caption" }
+           ; reply_details "Merged fallback."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r4" }
+           ]
+       in
+       check bool "merged fallback turn settled Ok" true
+         (merged_outcomes = [ Ok () ]);
+       check (list (option string)) "title merged from later Image_block"
+         [ Some "Merged caption" ] !merged_titles;
+       check bool "fallback image block preserved after Attachment_emitted dedup"
+         true
+         (List.exists
+            (fun b ->
+               contains (json_string b) "\"type\":\"image\""
+               && contains (json_string b) "Merged caption")
+            merged_blocks);
+       (* 5. Another keeper's ephemeral attachment is denied by can_keeper_read
+          and never uploaded to Slack. *)
+       let other_png = tiny_png ^ "other-keeper-bytes" in
+       let other_meta =
+         match
+           Attachment_store.put ~declared_mime:"image/png" ~filename:"secret.png"
+             ~origin:Attachment_store.Tool_capture ~created_by:"other-keeper"
+             ~retention:(Attachment_store.Ephemeral { keeper = "other-keeper" })
+             store ~bytes:other_png
+         with
+         | Ok m -> m
+         | Error err -> fail (Attachment_store.put_error_to_string err)
+       in
+       let other_url = Attachment_store.url_of_id other_meta.id in
+       let other_uploads = ref 0 in
+       let _other_blocks, other_outcomes =
+         run_with
+           ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
+             incr other_uploads;
+             Ok "F_LEAK")
+           [ Masc.Keeper_chat_events.Run_started { run_id = "r5"; thread_id = "t5" }
+           ; Masc.Keeper_chat_events.Attachment_emitted
+               { attachment_id = other_meta.id
+               ; role = Masc.Keeper_chat_events.Attachment_tool
+               ; tool_call_id = Some "tc-2"
+               ; caption = None
+               }
+           ; Masc.Keeper_chat_events.Image_block
+               { url = other_url; caption = Some "Other keeper secret" }
+           ; reply_details "Denied cross-keeper upload."
+           ; Masc.Keeper_chat_events.Run_finished { run_id = "r5" }
+           ]
+       in
+       check bool "cross-keeper turn settled Ok" true
+         (other_outcomes = [ Ok () ]);
+       check int "other keeper ephemeral attachment is never uploaded" 0
+         !other_uploads)
+
 let () =
   run "keeper_chat_slack"
     [
@@ -2089,5 +2310,7 @@ let () =
     ; ( "thread-routing"
       , [ test_case "deferred reply keeps thread_ts" `Quick
             test_message_body_preserves_reply_thread
+        ; test_case "local media uploads directly with graceful URL fallback" `Quick
+            test_local_media_uploads_and_fallback
         ] )
     ]

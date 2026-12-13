@@ -225,7 +225,7 @@ let slack_continuation ~matched ~conversation ~team_id ~channel_id ~thread_ts ~u
       channel ())
 
 let slack_delivery ~matched ~conversation ~team_id ~channel_id ~channel_name
-    ~reply_to_thread_ts ~user_id ~ts
+    ~reply_to_thread_ts ~user_id ~ts ~attachments
   : (Gate_keeper_backend.connector_delivery, string) result
   =
   Result.map
@@ -240,7 +240,7 @@ let slack_delivery ~matched ~conversation ~team_id ~channel_id ~channel_name
              }
        ; conversation_id = Some (slack_conversation_id ~channel_id)
        ; external_message_id = Some ts
-       ; attachments = []
+       ; attachments
        ; workspace_id = team_id
        })
     (slack_continuation ~matched ~conversation
@@ -580,9 +580,153 @@ let schedule_suggested_prompts ~app ?set_suggested_prompts ~ingress ~clock
             (Connector_ingress_lane.submit_error_to_string error))
      | Ok (No_row | Row_names_own_app_keeper _) | Error _ -> ())
 
-let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir
-    ~team_id ~event_team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts
-    ~mentions_bot ~is_app_mention ~conversation ~context_entities =
+let supported_image_file (file : Gw.inbound_file) =
+  match file.Gw.if_mimetype, Gw.inbound_file_download_url file with
+  | Some mime, Some url ->
+    (match Keeper_vision_tool.validate_media_type mime with
+     | Ok _ -> Some (file, url)
+     | Error _ -> None)
+  | Some _, None | None, (Some _ | None) -> None
+
+let short_rest_error = function
+  | Slack_rest_client.Network msg -> "network: " ^ msg
+  | Slack_rest_client.Http_status { code; _ } -> Printf.sprintf "http %d" code
+  | Slack_rest_client.Slack_api { error } -> "slack api: " ^ error
+  | Slack_rest_client.Other msg -> msg
+
+(* Shared cumulative download deadline for all inbound image attachments on
+   one Slack Socket Mode event so slow CDN fetches fall back to text metadata
+   within Slack's 3-second Socket Mode ACK window. *)
+let inbound_image_download_budget_sec = 2.0
+
+(* Download supported inbound Slack image files with the owning app's bot
+   token and persist them durably into {!Attachment_store}. Any failure
+   (missing [files:read] scope, HTML login redirect, non-Slack host, byte
+   budget overflow, cumulative ingress deadline, or store I/O failure) logs a
+   warning and degrades cleanly so the text message and its [text_with_files]
+   metadata line are never dropped. *)
+let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
+    ~(download_file :
+       timeout_sec:float ->
+       token:string ->
+       url:string ->
+       max_bytes:int ->
+       (Slack_rest_client.downloaded_file, Slack_rest_client.error) result)
+    (files : Gw.inbound_file list) =
+  let candidates = List.filter_map supported_image_file files in
+  match candidates with
+  | [] -> []
+  | _ :: _ ->
+    (match gateway_bot_token app with
+     | None ->
+       Log.Server.warn
+         "slack inbound image download skipped (%d file(s), no bot token); \
+          keeping text metadata fallback"
+         (List.length candidates);
+       []
+     | Some token ->
+       let store = Attachment_store.create ~base_path:base_dir in
+       let max_budget = Keeper_vision_tool.max_image_bytes () in
+       let deadline = Eio.Time.now clock +. inbound_image_download_budget_sec in
+       let rec collect remaining_budget seen_ids acc = function
+         | [] -> List.rev acc
+         | (file, url) :: rest ->
+           let remaining_sec = deadline -. Eio.Time.now clock in
+           if remaining_sec <= 0.0 then (
+             Log.Server.warn
+               "slack inbound image %s skipped (ingress download deadline \
+                exceeded); keeping text metadata fallback"
+               file.Gw.if_id;
+             List.rev acc)
+           else if remaining_budget <= 0 then (
+             Log.Server.warn
+               "slack inbound image %s skipped (image byte budget exhausted); \
+                keeping text metadata fallback"
+               file.Gw.if_id;
+             collect remaining_budget seen_ids acc rest)
+           else
+             (match file.Gw.if_size with
+              | Some size when size <= 0 ->
+                Log.Server.warn
+                  "slack inbound image %s has non-positive size (%d); \
+                   keeping text metadata fallback"
+                  file.Gw.if_id size;
+                collect remaining_budget seen_ids acc rest
+              | Some size when size > remaining_budget ->
+                Log.Server.warn
+                  "slack inbound image %s (%d bytes) exceeds remaining image \
+                   budget (%d bytes); keeping text metadata fallback"
+                  file.Gw.if_id size remaining_budget;
+                collect remaining_budget seen_ids acc rest
+              | Some _ | None ->
+                (match
+                   download_file ~timeout_sec:remaining_sec ~token ~url
+                     ~max_bytes:remaining_budget
+                 with
+                 | Error err ->
+                   Log.Server.warn
+                     "slack inbound image %s download failed (%s); keeping \
+                      text metadata fallback"
+                     file.Gw.if_id (short_rest_error err);
+                   collect remaining_budget seen_ids acc rest
+                 | Ok ({ bytes; content_type } : Slack_rest_client.downloaded_file) ->
+                   let len = String.length bytes in
+                   if len = 0 || len > remaining_budget then (
+                     Log.Server.warn
+                       "slack inbound image %s size out of bounds (%d bytes); \
+                        keeping text metadata fallback"
+                       file.Gw.if_id len;
+                     collect remaining_budget seen_ids acc rest)
+                   else
+                     (match Keeper_vision_tool.sniff_image_media_type bytes with
+                      | Error reason ->
+                        (* Without [files:read], Slack often answers with an
+                           HTML login redirect instead of image bytes; magic-
+                           byte sniffing catches this and falls back cleanly. *)
+                        Log.Server.warn
+                          "slack inbound image %s rejected after download \
+                           (content_type=%s): %s; keeping text metadata fallback"
+                          file.Gw.if_id
+                          (Option.value content_type ~default:"unknown")
+                          reason;
+                        collect remaining_budget seen_ids acc rest
+                      | Ok sniffed_mime ->
+                        (match
+                           Attachment_store.put
+                             ~max_bytes:remaining_budget
+                             ~declared_mime:sniffed_mime
+                             ?filename:file.Gw.if_name
+                             ~origin:Attachment_store.Connector_inbound
+                             ~created_by:user_id
+                             ~retention:Attachment_store.Durable
+                             store
+                             ~bytes
+                         with
+                         | Ok (meta : Attachment_store.meta) ->
+                           if List.mem meta.id seen_ids then
+                             collect remaining_budget seen_ids acc rest
+                           else
+                             collect
+                               (max 0 (remaining_budget - meta.bytes))
+                               (meta.id :: seen_ids)
+                               (Keeper_chat_operation_payload.Slack_image
+                                  { attachment_id = meta.id }
+                                :: acc)
+                               rest
+                         | Error err ->
+                           Log.Server.warn
+                             "slack inbound image %s persist failed (%s); \
+                              keeping text metadata fallback"
+                             file.Gw.if_id
+                             (Attachment_store.put_error_to_string err);
+                           collect remaining_budget seen_ids acc rest))))
+       in
+       collect max_budget [] [] candidates)
+
+let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+    ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+    ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
+    ~is_app_mention ~conversation ~context_entities =
   record_event_workspace app team_id;
   match resolved_binding with
   | None ->
@@ -704,10 +848,14 @@ let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery 
                metadata=metadata @ metadata_opt "slack.team_id" stored_team
                  @ metadata_bool "slack.mentions_bot" stored_mentioned
                  @ metadata_bool "mentions_bound_keeper" stored_mentioned } in
+             let attachments =
+               download_and_persist_slack_images ~base_dir ~clock ~app
+                 ~user_id:stored_user ~download_file files
+             in
              match slack_delivery ~matched:resolution.State.matched ~conversation
                ~team_id:stored_team ~channel_id:stored_channel
                ~channel_name:stored_channel_name ~reply_to_thread_ts
-               ~user_id:stored_user ~ts:stored_message with
+               ~user_id:stored_user ~ts:stored_message ~attachments with
              | Error detail -> Error (Channel_gate.Internal detail)
              | Ok delivery -> Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg)
     in
@@ -789,8 +937,8 @@ let deliver_inbound ~app ~clock accepted =
            Log.Server.error "slack send_message failed (channel=%s): %s"
              channel_id detail
 
-let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
-    (ev : Gw.slack_event) =
+let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+    ~download_file ~clock ~base_dir ~team_id (ev : Gw.slack_event) =
   match ev with
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
@@ -810,16 +958,18 @@ let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~b
     | None ->
       Slack_observability.record_gateway_event
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
-      accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
-        ~event_team_id ~channel_id ~thread_ts ~user_id ~user_name ~text ~ts ~mentions_bot
+      accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+        ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
+        ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
         ~is_app_mention:false ~conversation ~context_entities)
   | Gw.App_mention { channel_id; thread_ts; user_id; text; ts; files } ->
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
-    accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id
-      ~event_team_id:None ~channel_id ~thread_ts ~user_id
-      ~user_name:None ~text ~ts ~mentions_bot:true ~is_app_mention:true
+    accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
+      ~download_file ~clock ~base_dir ~team_id ~event_team_id:None ~channel_id
+      ~thread_ts ~user_id ~user_name:None ~text ~files ~ts ~mentions_bot:true
+      ~is_app_mention:true
       ~conversation:None ~context_entities:[]
   | Gw.Reaction_added _ ->
     (* Unreachable from the FSM's triggered lane: reactions are emitted on the
@@ -995,8 +1145,17 @@ let remember_joined_thread ~base_dir ~keeper_name (ev : Gw.slack_event) =
   | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ()
 
 let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
-    ?(context_cache = default_context_cache) ?set_suggested_prompts ingress
-    ~dispatch_for_delivery ~clock ~base_dir (ev : Gw.slack_event) =
+    ?(context_cache = default_context_cache) ?set_suggested_prompts
+    ?download_file ingress ~dispatch_for_delivery ~clock ~base_dir
+    (ev : Gw.slack_event) =
+  let download_file =
+    match download_file with
+    | Some f -> fun ~timeout_sec:_ ~token ~url ~max_bytes -> f ~token ~url ~max_bytes
+    | None ->
+      fun ~timeout_sec ~token ~url ~max_bytes ->
+        Slack_rest_client.download_private_file ~clock ~timeout_sec ~token ~url
+          ~max_bytes ()
+  in
   let ev = resolve_event_identity ?user_directory ev in
   let ev = remember_resolved_names ~base_dir ev in
   (* A direct message is found by the workspace its own Events API wrapper
@@ -1018,7 +1177,10 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
           rewrite_event_mentions ?user_directory ?bot_user_id
             ~keeper_name:resolution.State.keeper_name ev
       in
-      match accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery ~base_dir ~team_id ev with
+      match
+        accept_event ~app ~context_cache ~resolved_binding
+          ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev
+      with
       | None -> Ok (Gw.Intentionally_ignored Gw.Unbound_channel)
       | Some accepted ->
         let* receipt = match accepted.attention_event_id with
@@ -1076,7 +1238,9 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
   in
   match ev with
   | Gw.Message_create { bot_id = Some _; _ } ->
-    ignore (accept_event ~app ~context_cache ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
+    ignore
+      (accept_event ~app ~context_cache ~resolved_binding:None
+         ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Bot_echo)
   | Gw.Message_create
       { channel_id; ts; bot_id = None; conversation; team_id = event_team_id; _ } ->
@@ -1154,7 +1318,9 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
       channel_id thread_ts title;
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
   | Gw.Reaction_added _ | Gw.Ignored_event _ ->
-    ignore (accept_event ~app ~context_cache ~resolved_binding:None ~dispatch_for_delivery ~base_dir ~team_id ev);
+    ignore
+      (accept_event ~app ~context_cache ~resolved_binding:None
+         ~dispatch_for_delivery ~download_file ~clock ~base_dir ~team_id ev);
     Ok (Gw.Intentionally_ignored Gw.Observational_event)
 ;;
 
@@ -1248,17 +1414,19 @@ let submit_ambient_event ~app ?binding ?team_id ?user_directory ?bot_user_id
       let* _, mentions_bot = restore_original_source ~keeper_name:original.keeper_name
         ~team_id:surface.team_id ~channel_id:surface.channel_id ~thread_ts:surface.thread_ts
         ~ts:message.message_id ~user_id original in
-      let recovered_context_entities =
+      let recovered_context_entities, recovered_files =
         match ev with
-        | Gw.Message_create { context_entities; _ } -> context_entities
-        | Gw.App_mention _ | Gw.Reaction_added _ | Gw.Agent_session_stopped _
+        | Gw.Message_create { context_entities; files; _ } ->
+          (context_entities, files)
+        | Gw.App_mention { files; _ } -> ([], files)
+        | Gw.Reaction_added _ | Gw.Agent_session_stopped _
         | Gw.Feedback_given _ | Gw.App_home_opened _ | Gw.App_context_changed _
-        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> []
+        | Gw.Agent_session_title_changed _ | Gw.Ignored_event _ -> ([], [])
       in
       let original_event = Gw.Message_create {channel_id=surface.channel_id;
         thread_ts=surface.thread_ts; user_id; user_name=original.actor.display_name;
         text=original.content_preview; ts=message.message_id; parent_user_id;
-        mentioned_user_ids; mentions_bot; bot_id=None; files=[]; conversation;
+        mentioned_user_ids; mentions_bot; bot_id=None; files=recovered_files; conversation;
         team_id=event_team_id; context_entities=recovered_context_entities} in
       submit_event ~app ?binding ?team_id:surface.team_id ~context_cache ingress
         ~dispatch_for_delivery ~clock ~base_dir original_event

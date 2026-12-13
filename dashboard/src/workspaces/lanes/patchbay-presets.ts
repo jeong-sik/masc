@@ -349,7 +349,7 @@ const BROADCAST_STATION_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: '방송국 운영',
   name: '방송국 · 멀티채널 제작·라이브·요청 송출',
-  summary: '외부 Agent·사람 요청이 제작 PD와 편성 국장을 깨우고, 생성 미디어·스테이지 큐는 진행자에게, 라이브 멘트는 패널에게 이어집니다. 편성 승인 시 라디오 Add-on을 갱신합니다.',
+  summary: '진행자가 보낸 원고를 검수 Keeper가 읽고 수정을 요청하거나 승인합니다. 수정 의견은 작성자에게 돌아가고 승인한 멘트는 소개할 곡과 함께 등록됩니다. 패널은 초대가 있을 때 참여합니다.',
   archetype: 'pipeline',
   cover: 'goal-campaign',
   groups: [
@@ -368,11 +368,18 @@ const BROADCAST_STATION_PRESET: PatchbayPresetMetadata = {
       instructions: '제작 PD 제출물 검수, 사람 운영자 승인 요청 조율 및 송출 허가',
     },
     {
+      id: 'broadcast-editors',
+      name: '방송 원고 검수',
+      role: '한국어 말맛과 선곡 확인',
+      description: '원고를 듣고 다듬을 Keeper를 배정합니다. 담당자는 패치 연결과 그룹 편성에 따라 달라집니다.',
+      instructions: '받은 webhook_event_id로 radio_scripts를 호출해 원고와 선곡을 확인하세요. 귀로 듣기 어색한 표현은 이유와 대안을 담아 radio_script_review로 돌려보내고, 방송할 수 있는 버전만 승인하세요.',
+    },
+    {
       id: 'broadcast-hosts',
       name: '진행자 (DJ)',
       role: '라이브 멘트·영상/음원 진행',
       description: '라이브 멘트·영상/음원 진행',
-      instructions: '준비된 미디어·큐시트와 즉흥 라이브 멘트를 조합해 채널 진행',
+      instructions: '준비한 원고와 곡을 함께 제출하고, 수정 요청은 radio_script_revise로 반영하세요. 즉석에서 답할 때는 ad_lib을 사용하세요.',
     },
     {
       id: 'broadcast-panel',

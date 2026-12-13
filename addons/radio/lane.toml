@@ -16,6 +16,10 @@ export = [
   "radio_status",
   "radio_search",
   "radio_speak",
+  "radio_scripts",
+  "radio_script_review",
+  "radio_script_revise",
+  "radio_script_cancel",
   "radio_play",
   "radio_inbox",
   "radio_panel_reply",
@@ -43,6 +47,12 @@ lanes = ["radio/air"]
 
 [world.outputs.cue]
 lanes = ["radio/cue"]
+
+[world.outputs.script_review]
+lanes = ["radio/script_review"]
+
+[world.outputs.panel_ask]
+lanes = ["radio/panel_ask"]
 
 [world.outputs.requests]
 lanes = ["radio/requests"]

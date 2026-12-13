@@ -1,0 +1,285 @@
+"""Exercise script review via the installed radio tools and their signed outbox."""
+
+import asyncio
+import json
+from pathlib import Path
+import sys
+import tempfile
+import tomllib
+import unittest
+from unittest.mock import AsyncMock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
+from test_radio_web import _load_script
+from air import AirEngine
+from models import LiveConfig, SignalKind, TrackSource
+from patchbay_signal import event_id
+from search import TrackSearcher
+from store import RadioStore
+from worker import RadioWorker, signal_loop
+
+
+EDITOR = "copy-editor"
+STATION = MULTI_CHANNEL_TOML.replace("[station]", '[station]\nscript_delivery = "scripted"')
+WORDS = "이제 노래에 있어서는 주파수를 넘어가겠습니다. {song}."
+REVISION = "편지를 다 썼는데, 보낼 데가 없더라고요. 오늘은 이 노래에 부칠게요. 하늘의 먼 바다."
+NOTE = "첫 문장이 번역투예요. 편지를 쓰던 순간에서 곡 소개로 바로 이어 주세요."
+
+
+class CopyTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.cfg = self.root / "station.toml"
+        self.cfg.write_text(STATION, encoding="utf-8")
+        self.cfg.chmod(0o600)
+        self.now = _kst_ts(16, 12)
+        self.open_worker()
+        self.track = self.store.upsert_track(
+            track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE, artist="하늘", title="먼 바다", seconds=181,
+        )
+        self.speech = {"text": WORDS, "consent": True, "channel": "main", "track_id": self.track["id"]}
+
+    def open_worker(self):
+        self.store = RadioStore(self.root / "state")
+        self.addCleanup(self.store.close)
+        self.cfg_live = LiveConfig(self.root)
+        self.voice = FakeVoice(self.store.audio_dir)
+        self.air = AirEngine(self.store, self.cfg_live, self.voice, clock=lambda: self.now,
+                             wired_outputs={"script_review", "script-host-a", "script-host-b", "panel-guest-c"})
+        self.addAsyncCleanup(self.air.shutdown)
+        self.worker = RadioWorker(self.store, self.cfg_live, TrackSearcher(self.store), self.air)
+
+    def event(self, ref):
+        for signal in self.store.due_signals(self.now, limit=50):
+            if signal["kind"] != SignalKind.SCRIPT_REVIEW:
+                continue
+            payload = json.loads(signal["payload_json"])
+            if (payload["script_id"], payload["revision"]) == (ref["script_id"], ref["revision"]):
+                return event_id("radio", signal["binding"], signal["id"])
+        return None
+
+    async def call(self, who, tool, *, rejected=False, grant=None, **args):
+        envelope = {"tool": tool, "arguments": args}
+        if grant:
+            envelope["webhook_event_id"] = grant
+            args.setdefault("webhook_event_id", grant)
+        if who:
+            envelope["caller"] = {"kind": "keeper", "name": who}
+        response = await self.worker.call("lane_call" if who else "lane_operator", envelope)
+        result = response["structuredContent"]
+        if who:
+            self.assertEqual(response["isError"], rejected, result)
+            return result
+        self.assertEqual(result["status"], "failed_before_effect" if rejected else "confirmed", result)
+        return result["result"]
+
+    async def review(self, who, *, decision, rejected=False, **ref):
+        return await self.call(who, "radio_script_review", decision=decision, grant=self.event(ref),
+                               rejected=rejected, **ref)
+
+    async def draft(self, **kwargs):
+        item = await self.call("host-a", "radio_speak", **{**self.speech, **kwargs})
+        return {"script_id": item["script_id"], "revision": item["revision"]}
+
+    async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
+        ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")
+        self.assertEqual(self.voice.calls, [])
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(self.store.current_segment())
+        self.assertNotIn("주파수", json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+        todo = await self.call("host-a", "radio_scripts")
+        self.assertTrue(todo["scripts"][0]["next_for_review"])
+        first_event = self.event(ref)
+        script = await self.call(EDITOR, "radio_scripts", grant=first_event)
+        self.assertIn("하늘 - 먼 바다", script["history"][0]["copy"]["text"])
+        self.assertEqual(script["programme"]["language"], "ko")
+        self.assertEqual(script["history"][0]["copy"]["recording"]["id"], self.track["id"])
+        returned = await self.review(EDITOR, **ref, decision="revise",
+                                   feedback=NOTE, suggestion=REVISION)
+        self.assertEqual(returned["state"], "changes_requested")
+        self.assertFalse(self.voice.calls)
+        self.open_worker()
+        history = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(history["history"][0]["feedback"], NOTE)
+        self.assertEqual(history["history"][0]["suggestion"], REVISION)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=False, rejected=True)
+        updated = await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        self.assertEqual(updated["revision"], 2)
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        ref["revision"] = 2
+        await self.call(EDITOR, "radio_scripts", grant=first_event, rejected=True)
+        await self.call(EDITOR, "radio_script_review", grant=first_event, **ref, decision="approve", rejected=True)
+        approved = await self.review("night-editor", **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("host-a", REVISION)])
+        self.assertEqual(approved["state"], "queued")
+        self.assertEqual((approved["voice_status"], approved["track_status"]), ("playing", "queued"))
+        self.assertEqual(self.air.public_on_air("main")["playing"]["text"], REVISION)
+        self.assertEqual(self.store.next_queued()["track_id"], self.track["id"])
+        self.assertEqual(self.store.next_queued()["id"], approved["track_segment_id"])
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertEqual(len(self.voice.calls), 1)
+        self.now += 6
+        await self.air.tick()
+        result = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual((await self.call("host-a", "radio_scripts", include_closed=True))["scripts"][0]["script_id"],
+                         ref["script_id"])
+        self.assertEqual([r["reviewer"] for r in result["history"]], ["night-editor", EDITOR])
+        self.assertEqual([r["decision"] for r in result["history"]], ["approve", "revise"])
+        self.assertEqual((result["voice_status"], result["track_status"]), ("finished", "playing"))
+        signals = [r for r in self.store.due_signals(self.now) if r["kind"] in (
+            SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED)]
+        self.assertCountEqual([(r["binding"], r["kind"], json.loads(r["payload_json"])["revision"])
+                              for r in signals], [
+            ("script_review", SignalKind.SCRIPT_REVIEW, 1), ("script-host-a", SignalKind.SCRIPT_CHANGES, 1),
+            ("script_review", SignalKind.SCRIPT_REVIEW, 2), ("script-host-a", SignalKind.SCRIPT_QUEUED, 2),
+        ])
+
+    async def test_auto_dj_does_not_steal_song_while_copy_is_in_review(self):
+        other = self.store.upsert_track(
+            track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE, artist="저녁", title="밖으로", seconds=190,
+        )
+        await self.draft()
+        await self.air.tick()
+        self.now += 15
+        await self.air.tick()
+        self.assertEqual(self.air.public_on_air("main")["playing"]["track"]["id"], other["id"])
+
+    async def test_host_context_is_requested_on_the_two_script_receiver_tools(self):
+        opted = [t["name"] for t in self.worker.tools
+                 if t["inputSchema"].get("x-io.github.jeong-sik/masc.webhook-recipient") is True]
+        self.assertCountEqual(opted, ["radio_script_review", "radio_scripts"])
+
+    async def test_authority_cancellation_and_incomplete_decisions(self):
+        ref = await self.draft()
+        for who in ("guest-c", "host-a", None):
+            await self.call(who, "radio_script_review", **ref, webhook_event_id=self.event(ref),
+                            decision="approve", rejected=True)
+        await self.review("host-a", **ref, decision="approve", rejected=True)
+        other = "webhook:" + "a" * 64
+        await self.call(EDITOR, "radio_scripts", grant=other, rejected=True)
+        await self.call(EDITOR, "radio_script_review", **ref, grant=other, decision="approve", rejected=True)
+        await self.call(EDITOR, "radio_script_review", **ref, webhook_event_id=other, grant=self.event(ref),
+                        decision="approve", rejected=True)
+        await self.call("host-b", "radio_scripts", script_id=ref["script_id"], rejected=True)
+        await self.call(EDITOR, "radio_play", track_id=self.track["id"], rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", rejected=True)
+        await self.review(EDITOR, **ref, decision="approve", suggestion=REVISION, rejected=True)
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        await self.call("host-b", "radio_script_revise", **ref, text=REVISION, consent=True, rejected=True)
+        await self.call("host-b", "radio_script_cancel", **ref, rejected=True)
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True, rejected=True)
+        self.assertEqual((await self.call("host-a", "radio_scripts"))["count"], 0)
+        self.assertFalse(self.voice.calls)
+
+    async def test_fifo_and_explicit_ad_lib(self):
+        ref = await self.draft()
+        another = await self.call("host-a", "radio_play", intro=REVISION, track_id=self.track["id"], consent=True)
+        self.assertFalse(another["next_for_review"])
+        second = {"script_id": another["script_id"], "revision": 1}
+        await self.review(EDITOR, **second, decision="approve", rejected=True)
+        await self.call("host-a", "radio_speak", text="방금 도착한 소식입니다.", delivery="ad_lib", consent=True)
+        self.assertEqual(self.voice.calls, [("host-a", "방금 도착한 소식입니다.")])
+        await self.call("host-a", "radio_script_cancel", **ref)
+        await self.review(EDITOR, **second, decision="approve")
+        self.assertEqual(self.voice.calls[-1], ("host-a", REVISION))
+        self.assertEqual([s["kind"] for s in self.store.queued_segments()], ["voice", "track"])
+
+    async def test_panel_invitation_does_not_escape_before_approval(self):
+        ref = await self.draft(ask_guest="guest-c", question="어느 대목이 좋았나요?")
+        self.assertFalse(self.store.open_panel_asks(channel="main"))
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.store.open_panel_asks(channel="main")[0]["guest"], "guest-c")
+
+    async def test_explicit_review_does_not_fall_through_without_binding(self):
+        self.air.wired_outputs.remove("script_review")
+        await self.call("host-a", "radio_speak", **self.speech, rejected=True)
+        self.cfg.write_text(MULTI_CHANNEL_TOML, encoding="utf-8")
+        self.cfg_live.reload_strict()
+        await self.call("host-a", "radio_speak", delivery="scripted", **self.speech, rejected=True)
+        await self.call("host-a", "radio_play", delivery="scripted", track_id=self.track["id"], rejected=True)
+        self.assertFalse(self.voice.calls)
+        await self.call("host-a", "radio_speak", **self.speech)
+        self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_stop_and_show_change_during_synthesis_cancel_release(self):
+        ref = await self.draft()
+        self.voice.on_before_finish = lambda: setattr(self, "now", self.now + 86400)
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+        self.voice.on_before_finish = None
+        fresh = await self.draft()
+        await self.call("host-a", "radio_control", command="stop", channel="main")
+        await self.review(EDITOR, **fresh, decision="approve", rejected=True)
+        self.assertFalse(self.store.current_segment())
+
+    async def test_changed_recording_and_no_audio_keep_review_pending(self):
+        ref = await self.draft()
+        original = self.voice.synthesize
+        self.voice.synthesize = AsyncMock(return_value=(None, 4))
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.voice.synthesize = original
+        self.voice.on_before_finish = lambda: self.store.upsert_track(
+            track_id=self.track["id"], source=TrackSource.YOUTUBE, artist="다른 가수", title="다른 곡", seconds=181)
+        await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertEqual((await self.call("host-a", "radio_scripts"))["scripts"][0]["state"], "in_review")
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+
+    async def test_outbox_failure_rolls_back_approval_and_audio(self):
+        ref = await self.draft()
+        with patch.object(self.store, "enqueue_signal", side_effect=ValueError("delivery failed")):
+            await self.review(EDITOR, **ref, decision="approve", rejected=True)
+        self.assertFalse(self.store.current_segment())
+        self.assertFalse(self.store.queued_segments())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+        self.assertEqual((await self.call("host-a", "radio_scripts"))["count"], 1)
+
+    async def test_installation_and_signed_webhook_send_only_script_reference(self):
+        installer = _load_script("install-radio.py")
+        ws = self.root / "workspace"
+        (ws / ".masc").mkdir(parents=True, mode=0o700)
+        args = installer.build_parser().parse_args([
+            "--base-path", str(ws), "--masc-port", "8935", "--data-dir", str(self.root),
+            "--review-to", "group:evening-desk.in.dispatch_one",
+        ])
+        res = installer.install_radio(args)
+        installed = Path(res["manifest_path"])
+        self.assertTrue((installed.parent / "script_desk.py").is_file())
+        manifest = tomllib.loads(installed.read_text())
+        self.assertIn("radio_script_review", manifest["world"]["tools"]["export"])
+        self.assertIn("script_review", manifest["world"]["outputs"])
+        cables = tomllib.loads(res["patch_toml"])["cables"]
+        endpoints = {c["from"]: c["to"] for c in cables}
+        self.assertEqual(endpoints["addon:radio/radio.out.script_review"], "group:evening-desk.in.dispatch_one")
+        self.assertEqual(endpoints["addon:radio/radio.out.script-host-a"], "keeper:host-a.in.inbox")
+
+        patch_path = Path(res["patch_path"])
+        rewired = patch_path.read_text().replace("group:evening-desk.in.dispatch_one", "keeper:another.in.inbox")
+        patch_path.write_text(rewired, encoding="utf-8")
+        again = installer.install_radio(args)
+        self.assertTrue(again["patch_preserved"])
+        self.assertEqual(patch_path.read_text(), rewired)
+        self.assertEqual(again["digest"], res["digest"])
+
+        ref = await self.draft()
+        sent = []
+        class FakeCurl:
+            returncode = 0
+            async def communicate(self, data):
+                sent.append(data)
+                return b"body\n503", b""
+        with patch("patchbay_signal.asyncio.create_subprocess_exec", return_value=FakeCurl()), \
+             patch("worker.asyncio.sleep", side_effect=asyncio.CancelledError), \
+             patch("worker.time.time", return_value=self.now):
+            with self.assertRaises(asyncio.CancelledError):
+                await signal_loop(self.store, ws / ".masc", 8935, "radio")
+        self.assertEqual(len(sent), 1)
+        body = json.loads(json.loads(sent[0].decode().split("data-binary = ")[1]))
+        self.assertEqual(body["payload"], {"kind": SignalKind.SCRIPT_REVIEW, "channel": "main", **ref})
+        self.assertEqual(len(self.store.due_signals(self.now + 30)), 1)

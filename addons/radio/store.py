@@ -263,6 +263,33 @@ CREATE TABLE IF NOT EXISTS newsroom_items (
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
 
+CREATE TABLE IF NOT EXISTS radio_scripts (
+    script_id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL,
+    author TEXT NOT NULL,
+    programme TEXT NOT NULL,
+    context_json TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    state TEXT NOT NULL,
+    voice_segment_id TEXT REFERENCES segments(id),
+    track_segment_id TEXT REFERENCES segments(id)
+);
+CREATE INDEX IF NOT EXISTS idx_radio_scripts_programme ON radio_scripts(programme, state);
+
+CREATE TABLE IF NOT EXISTS radio_script_versions (
+    script_id TEXT NOT NULL REFERENCES radio_scripts(script_id),
+    revision INTEGER NOT NULL,
+    copy_json TEXT NOT NULL,
+    submitted_at REAL NOT NULL,
+    review_event_id TEXT UNIQUE,
+    reviewer TEXT,
+    decision TEXT,
+    feedback TEXT,
+    suggestion TEXT,
+    reviewed_at REAL,
+    PRIMARY KEY(script_id, revision)
+);
+
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,
@@ -285,6 +312,7 @@ CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, deliver
 def _signal_priority(kind: SignalKind | str) -> int:
     k = str(kind)
     if k in (
+        SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED,
         SignalKind.PANEL_ASK,
         SignalKind.PANEL_REPLY,
         SignalKind.STANDBY_OFFER,

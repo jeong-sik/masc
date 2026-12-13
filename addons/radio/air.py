@@ -29,6 +29,7 @@ from models import (
     AskState,
     ChannelConfig,
     ControlCommand,
+    Delivery,
     LiveConfig,
     NewsroomKind,
     NewsroomStatus,
@@ -54,6 +55,7 @@ from models import (
     spoken,
     token,
 )
+from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from store import RadioStore
@@ -257,6 +259,7 @@ class AirEngine:
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
+        installation: str = "radio",
         stage_active_fn=None,
         search=None,
         vault: MediaVault | None = None,
@@ -276,6 +279,7 @@ class AirEngine:
         self.vault = vault
         self._incarnation = secrets.token_hex()
         self.clock = clock or time.time
+        self.scripts = ScriptDesk(self, installation)
         self._tick_lock = asyncio.Lock()
         self._host_turns: dict[str, _Booth] = {}
         self._shutting_down = False
@@ -446,7 +450,7 @@ class AirEngine:
         specific = binding_id("panel", guest)
         if not self.wired_outputs or specific in self.wired_outputs:
             return specific
-        return "cue"
+        return "panel_ask" if "panel_ask" in self.wired_outputs else "cue"
 
     def return_ready(self, sig: dict, payload: dict, now: float) -> bool | None:
         """True for the current recipient, False for stale work, None while waiting."""
@@ -543,10 +547,11 @@ class AirEngine:
         return recovered
 
     def _standby_reserved(self, channel: str, now: float) -> set[str]:
+        reserved = self.scripts.reserved_tracks(channel, now)
         turn = self._host_turns.get(channel)
         if turn is not None and turn.preparing_track is not None:
-            return {turn.preparing_track}
-        return set()
+            reserved.add(turn.preparing_track)
+        return reserved
 
     def _buffer(self, channel: str) -> Standby:
         if channel not in self._standby:
@@ -1237,6 +1242,8 @@ class AirEngine:
         actor: str | None,
         text: str,
         consent: bool,
+        delivery: Delivery | None = None,
+        approval: Approval | None = None,
         channel: str | None = None,
         track_id: str | None = None,
         listen_for: str | None = None,
@@ -1253,6 +1260,7 @@ class AirEngine:
         async with self._host_turn(cid, track_id) as turn:
             return await self._speak_in_turn(
                 turn=turn, actor=actor, text=text, consent=consent, channel=cid,
+                delivery=delivery, approval=approval,
                 track_id=track_id, listen_for=listen_for, ask_guest=ask_guest,
                 question=question, thread_id=thread_id, request_id=request_id,
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
@@ -1265,6 +1273,8 @@ class AirEngine:
         actor: str | None,
         text: str,
         consent: bool,
+        delivery: Delivery | None = None,
+        approval: Approval | None = None,
         channel: str,
         track_id: str | None = None,
         listen_for: str | None = None,
@@ -1338,6 +1348,19 @@ class AirEngine:
                 "ask_guest": clean_guest,
             }
 
+        if approval is None:
+            if delivery is None:
+                delivery = st.script_delivery if actor else Delivery.AD_LIB
+            if delivery == Delivery.SCRIPTED:
+                result = self.scripts.submit(actor, ch.id, {
+                    "text": words, "track_id": track_id, "listen_for": clean_listen_for,
+                    "ask_guest": clean_guest, "question": clean_prompt if question is not None else None,
+                    "thread_id": thread_id, "request_id": request_id,
+                }, track, ts)
+                if mark_effect is not None:
+                    mark_effect()
+                return result
+
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         if self.dialogue_voice and effective_thread_id is not None:
@@ -1408,6 +1431,8 @@ class AirEngine:
                         thread_id=effective_thread_id,
                         now=post_ts,
                     )
+                if approval is not None:
+                    self.scripts.commit(approval, voice_seg, track_seg, post_ts)
                 if clean_guest is not None:
                     created_ask = self.store.create_panel_ask(
                         channel=ch_post.id,
@@ -1487,6 +1512,7 @@ class AirEngine:
         track_id: str,
         channel: str | None = None,
         intro: str | None = None,
+        delivery: Delivery | None = None,
         consent: bool = False,
         request_id: str | None = None,
         queue_revision: str | None = None,
@@ -1495,9 +1521,11 @@ class AirEngine:
     ) -> dict:
         if intro is not None:
             return await self.speak(
-                actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id,
+                actor=actor, text=intro, consent=consent, channel=channel, track_id=track_id, delivery=delivery,
                 request_id=request_id, now=now, mark_effect=mark_effect, queue_revision=queue_revision,
             )
+        if delivery is not None:
+            raise ValueError("delivery requires an introduction")
         ts = float(self.clock()) if now is None else now
         cid = self._resolve_channel(channel, actor, ts).id
         async with self._host_turn(cid, track_id):
@@ -1849,6 +1877,7 @@ class AirEngine:
         async with self._tick_lock:
             ts = float(self.clock())
             self._host_turns.pop(channel_id, None)
+            self.scripts.cancel_channel(channel_id)
             self._fallback_channels.pop(channel_id, None)
             self._retire_fallbacks()
             await self._discard_standby([channel_id])
@@ -2316,6 +2345,7 @@ class AirEngine:
                 ts = float(self.clock()) if now is None else now
                 with self.store.transaction():
                     self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
+                    self.scripts.cancel_channel(ch.id)
                     cancelled = self.store.cancel_queued(ch.id)
                     self.store.close_channel_asks(ch.id, reason="stopped", now=ts)
                     self.store.cancel_open_standby_offers(ch.id, reason="stopped", now=ts)

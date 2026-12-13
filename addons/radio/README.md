@@ -141,7 +141,7 @@ participating Keepers through Patchbay cables.
   **Back to Latest Scripts** to resume live updates.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
-  speech, panel wakes, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
+  script review, panel invitations, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
   `reject` → producer revision), and stall escalation.
 
 ## External Data Directory Layout
@@ -347,11 +347,63 @@ Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with thi
 python3 scripts/install-radio.py --print-preset
 ```
 
+### Route broadcast copy through Patchbay
+
+The patch chooses who edits the programme. A Keeper can review one revision
+when the host has verified the recipient grant for its signed webhook.
+The radio worker needs the host-context recipient support described in the
+[webhook guide](../../docs/guides/lane-webhooks.md#act-on-a-delivery-as-its-recipient).
+Upgrade the host before enabling scripted delivery. An old host cannot
+authorize a review. No editor name or group membership belongs in station data.
+
+1. Wire `addon:<installation>/<installation>.out.script_review` to your
+   editorial input. A direct Keeper inbox, a group's `dispatch_one` input,
+   or a pipeline preserving the original webhook reference can supply the
+   receiving Keeper. Preset 11 illustrates a group. Assign someone other
+   than the author. If multiple recipients act, the first committed decision
+   closes that revision.
+2. Connect each `script-<host>` return output to its writer. The installer
+   creates those cables and the panel invitation outputs. Use the output
+   names printed at install time for handles that require encoding.
+   To seed a review cable on a new patch add, for example,
+   `--review-to group:evening-desk.in.dispatch_one` or
+   `--review-to keeper:copy-editor.in.inbox` to the install command.
+   Subsequent installs preserve an existing patch, including manual edits.
+   Add the new outputs to existing wiring in Patchbay. Use `--replace-patch`
+   only to deliberately regenerate the whole patch.
+3. Send prepared introductions with `delivery="scripted"` on `radio_speak`
+   or `radio_play` with an intro. To make that the station default set
+   `script_delivery = "scripted"` under `[station]` in `station.toml`.
+   Without that setting the default is `ad_lib`. Live improvisation
+   can explicitly use `delivery="ad_lib"`. A music-only play and a live
+   panel reply remain separate operations.
+4. On a review wake, pass the receipt's `webhook_event_id` to `radio_scripts`.
+   Check the programme, language, recording and actual copy. Call
+   `radio_script_review` with that ID, `script_id`, `revision`, and either
+   `decision="revise"` plus specific `feedback` and optional `suggestion`,
+   or `decision="approve"`. The host reconsents to the changed wording via
+   `radio_script_revise`. Each revision gets a new Patchbay event.
+5. Approval commits the exact wording, track, optional panel invitation and
+   playout references in one transaction. Only the first pending script in a
+   programme is assigned, so a later approval cannot overtake a rewrite.
+   A disconnected patch leaves work pending. After rewiring, withdraw an
+   undelivered script and resubmit to issue a fresh event. A channel stop
+   cancels outstanding copy. Old-show decisions cannot air in another show.
+
+Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
+revisions and separate voice and track states. Request earlier versions
+with `before_revision`, or inspect past work with `include_closed=true`
+and `before`. The signed wake contains references only. The public player
+receives no unapproved copy. A stored receipt, a decision, a queue entry,
+on-air state and audio heard at a receiver are separate observations.
+
 ## Operator CLI (`scripts/radio-ctl.py`)
 
 ```bash
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 status
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 reload
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --channel main --include-closed
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --script-id <id>
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-requests --status pending
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-reply \
   --ticket <ticket> --decision approve --message "Approved for prime time"

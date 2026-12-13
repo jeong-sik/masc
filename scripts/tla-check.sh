@@ -27,6 +27,31 @@ cleanup_tlc_artifacts() {
 
 trap 'rc=$?; trap - EXIT; cleanup_tlc_artifacts; exit "$rc"' EXIT
 
+# Validate .cfg pairings and short-circuit cleanly when no runnable specs exist,
+# before requiring Java or downloading TLC. The EXIT trap still cleans up any
+# leftover TLC artefacts unless KEEP_TLC_ARTIFACTS=1.
+runnable_cfgs=0
+for spec_dir in "$REPO_ROOT"/specs/*/; do
+  [ -d "$spec_dir" ] || continue
+  dir="${spec_dir%/}"
+  for cfg_path in "$dir"/*.cfg; do
+    [ -e "$cfg_path" ] || continue
+    cfg="$(basename "$cfg_path")"
+    spec="${cfg%.cfg}"
+    spec="${spec%%-*}"
+    if [ ! -f "$dir/$spec.tla" ] || [ -L "$dir/$spec.tla" ]; then
+      echo "FAIL: $cfg_path names no spec in $dir that this script runs."
+      exit 1
+    fi
+    runnable_cfgs=$((runnable_cfgs + 1))
+  done
+done
+
+if [ "$runnable_cfgs" -eq 0 ]; then
+  echo "No runnable TLA+ specs with .cfg files found under $REPO_ROOT/specs/; skipping TLC."
+  exit 0
+fi
+
 # Download TLC if not present
 if [ ! -f "$TLC_JAR" ]; then
   mkdir -p "$TLC_DIR"
@@ -170,6 +195,7 @@ run_spec_dir() {
 }
 
 for spec_dir in "$REPO_ROOT"/specs/*/; do
+  [ -d "$spec_dir" ] || continue
   run_spec_dir "${spec_dir%/}"
 done
 

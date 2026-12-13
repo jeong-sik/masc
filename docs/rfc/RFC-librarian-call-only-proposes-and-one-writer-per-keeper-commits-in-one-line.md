@@ -2352,14 +2352,14 @@ purge 규칙(§5.6, #54283)은 이 stack 에 들지 않는다. 컷 앞에 따로
 
 ## 21. 모델 검사
 
-순서와 되풀이에 달린 규칙은 아래 모델에서 확인한다. 폭 기억과 한 항목 판정은 Rocq에서 추출한 OCaml을 제품에서 쓴다. 쓰는 쪽과 턴 기록의 기존 모델은 `specs/bug-models/`에 있다.
+순서와 되풀이에 달린 규칙은 모두 Rocq 증명으로 옮겨 추출한 OCaml을 제품에서 쓴다([proofs/README.md](../../proofs/README.md)). 네 모델의 이전 TLA+ 파일은 모두 은퇴했고, 아래 표와 하위 절에는 전환 당시의 유한 모델 검사 기록을 남긴다.
 
 | 모델 | 다루는 것 | 절 |
 |---|---|---|
-| `LibrarianWidth` | 폭 기억. 거절, 반영, 다음 폭 | §7.6 |
+| [LibrarianWidth](../../proofs/librarian_width/LibrarianWidthLaws.v) | 폭 기억. 거절, 반영, 다음 폭 | §7.6 |
 | [LibrarianBottom](../../proofs/librarian_bottom/LibrarianBottomLaws.v) | 슬롯별 크기 근거, 항목만 묻기, 크기 초과 건너뛰기, E4 | §7.4, §12.2 |
-| `LibrarianWriter` | 쓰는 쪽의 상태 기계, 등록부와 `ensure`, boot, 묻기의 끝, 운영자 행동, 경보 | §8, §9, §12 |
-| `LibrarianTurnLog` | 턴 기록의 줄, reset, purge, sweep, 읽는 쪽의 결함 | §5 |
+| [LibrarianWriter](../../proofs/writer_progress/README.md) | 쓰는 쪽의 상태 기계, 등록부와 `ensure`, boot, 묻기의 끝, 운영자 행동, 경보 | §8, §9, §12 |
+| [LibrarianTurnLog](../../proofs/turn_delivery/README.md) | 턴 기록의 줄, reset, purge, sweep, 읽는 쪽의 결함 | §5 |
 
 ### 21.1 읽는 법
 
@@ -2416,6 +2416,10 @@ purge 규칙(§5.6, #54283)은 이 stack 에 들지 않는다. 컷 앞에 따로
 다루지 않는 것: 어느 slot 에도 안 들어가는 한 항목(§21.5), slot, Memory, 기억을 비우는 사건(boot, 선언 변경).
 
 ### 21.3 `LibrarianWriter`
+
+현재의 쓰는 쪽 상태 기계·등록부·복구·묻기·관측·경보 규칙과 이전 31개 설정(정상 7, 오류 주입 18, 도달 예제 6)의 대응은 [Rocq 검증 안내](../../proofs/writer_progress/README.md)와 [Composition.v](../../proofs/writer_progress/Composition.v)에 있다. `ReadsAllOnceRunning`은 실행 중인 쓰는 쪽 주기에서의 약한 공정성 추적으로 증명했고, 운영자 행동의 티켓 결합, 창-장부·장부-포괄·등록부-우편함 결합 불변식, 즉시 재시도 상계(`NoAskLoop`), 모든 오류 주입 반례와 도달 예제를 함께 닫았다.
+
+아래 표는 이전 유한 모델의 검사 기록이다.
 
 Keeper 하나와 그 쓰는 쪽이다. Memory 는 fact 이름의 집합이고, 턴 기록은 종류가 붙은 단위의 줄이다.
 걸음은 사건이다. 턴이 닫힌다, 묻기가 끝난다, 쓰기가 온다, pulse 가 돈다, Keeper 를 끄고 켠다, 프로세스가 죽는다, 운영자가 행동한다.

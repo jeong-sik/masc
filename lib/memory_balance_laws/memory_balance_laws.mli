@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 module Nat :
  sig
  end
@@ -56,4 +60,52 @@ module World :
 
   val contribution :
     operation -> visibility -> visibility -> (int * int) option
+ end
+
+module Hour :
+ sig
+  val next : int -> int -> bool
+
+  type edge = { serial : int; version : int; base_matches : bool;
+                unchanged : bool }
+
+  val serial : edge -> int
+
+  val version : edge -> int
+
+  val base_matches : edge -> bool
+
+  val unchanged : edge -> bool
+
+  val follows : int -> int -> edge -> bool
+
+  type attachment =
+  | Extend
+  | Genesis
+  | Cut
+
+  val attach : (int * int) option -> bool -> edge -> attachment
+
+  type observation =
+  | Exact
+  | Preceding
+  | Different of int
+  | Missing
+  | Invalid
+
+  type plan =
+  | Snapshot
+  | Apply_tail
+  | Inspect_successor
+  | From_zero
+  | Uncertain
+
+  val choose : bool -> int -> observation -> plan
+ end
+
+module Projection :
+ sig
+  val after_count : int -> int -> change -> int option
+
+  val successor : (int * int) -> Hour.observation -> bool -> Hour.edge -> bool
  end

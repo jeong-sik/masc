@@ -116,3 +116,39 @@ revision. A contradictory version or scope withholds the affected
 claim changes. Legacy data without corroboration cannot certify a
 total. A backfill from the feed cannot independently check what
 happened before migration. The database itself remains trusted.
+
+## Keeper health by clock hour
+
+`Keeper_memory_journal_outcome.read` projects the count of ordinary
+facts at the last commit of each clock hour. It walks the journal in
+commit order. A row with an unusable clock still changes the balance.
+Only dated rows enter the time buckets. Separate observations report
+unreadable rows and the latest dated Librarian success.
+
+`Keeper_memory_journal_trend.append` calls `Hour.attach` on each commit.
+The next sequence must name the preceding image. An unchanged image
+keeps its revision. A rewrite takes exactly the next revision. A gap,
+adoption or checkpoint cuts the prefix. A `Started` header can certify
+an empty opening through the digest of the initial image. For legacy
+logs without a header the opening convention is a first rewrite at
+sequence and revision one.
+
+`Hour.choose` separates five ways to handle the scanned tail.
+
+- Use the ordinary count of an exact match on revision and file digest.
+- Apply one pending line to the image it was written against.
+- When the file is one revision newer and the opening is unknown,
+  read the tail again. Undo a matching, linked successor, leaving
+  that later commit out of the series.
+- Count forward through a segment that begins empty if there is no
+  readable image or an unrelated image at the same or a later revision.
+- Omit the trend when the evidence is insufficient. In particular, a
+  conflicting replay base blocks applying the pending line.
+
+`Composition.v` ties the two ways to use an image directly to
+`writer_recovery`. `Projection.inverse` checks the two directions of
+the bounded stock calculation. The adapter supplies decoded commits,
+compares the exact stored bytes through their SHA-256 digest and
+projects effects onto ordinary facts. It assumes the journal owner
+writes truthful effects and the digest identifies the bytes. Reading
+the two files is not an atomic operation.

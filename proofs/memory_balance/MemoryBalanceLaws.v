@@ -419,3 +419,190 @@ Proof. intros [->| ->]; reflexivity. Qed.
 Theorem unknown_denied old new : contribution Unresolved old new = None.
 Proof. reflexivity. Qed.
 End World.
+
+Module Hour.
+
+(** Compare with the predecessor of the observed number so that even
+    the maximum native integer can be observed without incrementing it. *)
+Definition next previous observed :=
+  match observed with 0 => false | S p => previous =? p end.
+
+Theorem next_iff p n : next p n = true <-> n = S p.
+Proof. destruct n; cbn; [intuition discriminate|rewrite Nat.eqb_eq; intuition congruence]. Qed.
+
+Record edge := {
+  serial : nat;
+  version : nat;
+  base_matches : bool;
+  unchanged : bool
+}.
+
+Definition follows seq rev e :=
+  next seq (serial e) && negb (rev =? 0) && base_matches e &&
+  (if unchanged e then rev =? version e else next rev (version e)).
+
+Theorem follows_iff seq rev e :
+  follows seq rev e = true <->
+  serial e = S seq /\ rev <> 0 /\ base_matches e = true /\
+  ((unchanged e = true /\ version e = rev) \/
+   (unchanged e = false /\ version e = S rev)).
+Proof.
+  unfold follows. rewrite !andb_true_iff, negb_true_iff, Nat.eqb_neq, next_iff.
+  destruct (unchanged e); [rewrite Nat.eqb_eq|rewrite next_iff]; intuition congruence.
+Qed.
+
+Inductive attachment := Extend | Genesis | Cut.
+
+(** A Started line is a predecessor at sequence zero. A legacy log
+    without that header can start from zero only at its first rewrite.
+    Adoption and compaction establish a new, unknown opening stock. *)
+Definition attach (prior : option (nat * nat)) (reset : bool) e :=
+  if reset then Cut else
+  match prior with
+  | Some (s, r) => if follows s r e then Extend else Cut
+  | None => if (serial e =? 1) && (version e =? 1) && negb (unchanged e)
+            then Genesis else Cut
+  end.
+
+Theorem extend_iff prior reset e :
+  attach prior reset e = Extend <->
+  reset = false /\ exists s r, prior = Some (s, r) /\ follows s r e = true.
+Proof.
+  destruct reset; [cbn; intuition discriminate|].
+  destruct prior as [[s r]|]; cbn [attach].
+  - destruct (follows s r e) eqn:F.
+    + split; [intros; split; [auto|eauto]|auto].
+    + split; [discriminate|intros [_ [? [? [E H]]]]; inversion E; subst; congruence].
+  - destruct (_ && _); split; try discriminate; intros [_ [? [? [E _]]]]; discriminate.
+Qed.
+
+Theorem genesis_iff prior reset e :
+  attach prior reset e = Genesis <->
+  reset = false /\ prior = None /\ serial e = 1 /\ version e = 1 /\ unchanged e = false.
+Proof.
+  destruct reset; [cbn; intuition discriminate|].
+  destruct prior as [[s r]|]; cbn [attach].
+  - destruct (follows s r e); intuition discriminate.
+  - destruct (_ && _) eqn:E.
+    + rewrite !andb_true_iff, !Nat.eqb_eq, negb_true_iff in E. intuition.
+    + split; [discriminate|]. intros [_ [_ [S [V U]]]]. rewrite S, V, U in E. discriminate.
+Qed.
+
+Theorem no_bridge s r reset e :
+  base_matches e = false \/ serial e <> S s \/ version e < r ->
+  attach (Some (s,r)) reset e = Cut.
+Proof.
+  intro gap. destruct reset; [reflexivity|].
+  cbn [attach]. destruct (follows s r e) eqn:F; [|reflexivity].
+  apply follows_iff in F. intuition (congruence || lia).
+Qed.
+
+Inductive observation :=
+| Exact | Preceding | Different (seen : nat) | Missing | Invalid.
+Inductive plan := Snapshot | Apply_tail | Inspect_successor | From_zero | Uncertain.
+
+(** An unequal file is never itself evidence about a previous stock.
+    Inspect_successor requires independent evidence from the next line.
+    Never mask a conflicting base during the publication interval. *)
+Definition choose (empty_opening : bool) named file :=
+  match file with
+  | Exact => Snapshot
+  | Preceding => Apply_tail
+  | Different seen =>
+    if named <=? seen then
+      if empty_opening then From_zero
+      else if next named seen then Inspect_successor else Uncertain
+    else Uncertain
+  | Missing => if empty_opening then From_zero else Uncertain
+  | Invalid => Uncertain
+  end.
+
+Theorem snapshot_iff b n file : choose b n file = Snapshot <-> file = Exact.
+Proof.
+  destruct file, b; cbn [choose]; repeat (destruct (_ <=? _) || destruct (next _ _));
+    intuition discriminate.
+Qed.
+
+Theorem apply_iff b n file : choose b n file = Apply_tail <-> file = Preceding.
+Proof.
+  destruct file, b; cbn [choose]; repeat (destruct (_ <=? _) || destruct (next _ _));
+    intuition discriminate.
+Qed.
+
+Theorem zero_iff b n file :
+  choose b n file = From_zero <->
+  b = true /\ (file = Missing \/ exists r, file = Different r /\ n <= r).
+Proof.
+  destruct file as [| |r| |], b; cbn [choose];
+    try (split; [discriminate|intros [E [F|[? [G _]]]]; discriminate]);
+    try solve [intuition eauto].
+  - destruct (Nat.leb_spec0 n r).
+    + split; [intros; split; [auto|right; eauto]|auto].
+    + split; [discriminate|intros [_ [E|[r' [E L]]]]; inversion E; subst; lia].
+  - destruct (n <=? r), (next n r); intuition discriminate.
+Qed.
+
+Theorem inspect_iff b n file :
+  choose b n file = Inspect_successor <-> b = false /\ file = Different (S n).
+Proof.
+  destruct file as [| |r| |], b; cbn [choose]; try solve [intuition discriminate].
+  - destruct (n <=? r); intuition discriminate.
+  - destruct (Nat.leb_spec0 n r).
+    + destruct (next n r) eqn:N.
+      * apply next_iff in N. subst. intuition.
+      * split; [discriminate|intros [_ E]]. injection E as E.
+        apply (proj2 (next_iff _ _)) in E. congruence.
+    + split; [discriminate|intros [_ E]]. injection E as E. lia.
+Qed.
+
+Theorem earlier_conflict b n r : r < n -> choose b n (Different r) = Uncertain.
+Proof. intro L. cbn [choose]. destruct (Nat.leb_spec0 n r); [lia|reflexivity]. Qed.
+
+Theorem gap_mutant :
+  let x := {|serial := 3; version := 4; base_matches := false; unchanged := false|} in
+  next 2 (serial x) = true /\ attach (Some (2,3)) false x = Cut.
+Proof. split; reflexivity. Qed.
+End Hour.
+
+Module Projection.
+
+Definition after_count cap before row :=
+  before_count cap before
+    {| revision := revision row; placed := placed row;
+       added := removed row; removed := added row |}.
+
+Theorem after_iff cap before row after :
+  after_count cap before row = Some after <-> transition cap before row after.
+Proof. unfold after_count. rewrite before_iff. unfold transition. cbn. lia. Qed.
+
+Theorem inverse cap before row after :
+  after_count cap before row = Some after <-> before_count cap after row = Some before.
+Proof. now rewrite after_iff, before_iff. Qed.
+
+(** A later snapshot can close a suffix with no known opening only if
+    an independently observed immediate successor links it to the cut. *)
+Definition successor prior (file : Hour.observation) reset e :=
+  match file, Hour.attach (Some prior) reset e with
+  | Hour.Exact, Hour.Extend => true
+  | _, _ => false
+  end.
+
+Theorem successor_iff s r file reset e :
+  successor (s,r) file reset e = true <->
+  file = Hour.Exact /\ reset = false /\ Hour.follows s r e = true.
+Proof.
+  assert (E : Hour.attach (Some (s,r)) reset e = Hour.Extend <->
+              reset = false /\ Hour.follows s r e = true).
+  { rewrite Hour.extend_iff. split.
+    - intros [A [? [? [B C]]]]. inversion B. subst. auto.
+    - intros [A B]. split; [auto|eauto]. }
+  unfold successor. rewrite <- E. destruct file, (Hour.attach _ _ _); intuition discriminate.
+Qed.
+
+Theorem invalid_withdrawal cap n row :
+  n < removed row -> after_count cap n row = None.
+Proof.
+  intro L. destruct (after_count _ _ _) eqn:E; [|reflexivity].
+  apply after_iff in E. unfold transition in E. lia.
+Qed.
+End Projection.

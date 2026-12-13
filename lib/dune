@@ -5,6 +5,7 @@
  (flags :standard -open Masc_sqlite3)
  (public_name masc)
  (private_modules
+  keeper_memory_journal_trend
   world_memory_history_check
   keeper_mcp_image_preview
   keeper_raster_payload
@@ -252,6 +253,7 @@
   masc.keeper_types_profile_sandbox
   masc.keeper_heartbeat_laws
   masc.keeper_scheduling_laws
+  masc.memory_balance_laws
   masc.keeper_board_attention_laws
   masc.server_state_product_laws
   masc.keeper_usage_trust

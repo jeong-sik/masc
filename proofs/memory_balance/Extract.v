@@ -14,4 +14,6 @@ Extraction Language OCaml.
 Extraction "memory_balance_laws.ml"
   reconstruct
   Window.end_total
-  World.contribution.
+  World.contribution
+  Hour.follows Hour.attach Hour.choose
+  Projection.after_count Projection.successor.

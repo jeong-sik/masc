@@ -33,13 +33,19 @@ type t =
 
 val read : keepers_dir:string -> keeper_id:string -> t
 (** Read the Keeper's commit log and project its hourly fact trend. A missing
-    commit log returns no commits and no read error. Match the snapshot
-    count to the last scanned revision. If the two cannot be aligned, or
-    the snapshot is missing and a contiguous log from an empty starting
-    balance cannot be established, the hourly list is empty. The last
-    dated success and any skipped-row report remain available. A gap in
-    commit sequence numbers or adoption of a different snapshot prevents
-    the newer count from being projected onto earlier lines. *)
+    commit log returns no commits and no read error. Use the ordinary
+    stock of the exact snapshot named by the tail, a confirmed one-step
+    replay, or the tail's stock proved by a linked successor. If an equal
+    or newer revision lacks that evidence, a contiguous journal rooted in
+    empty memory can supply its own counts. A conflicting replay base
+    never justifies applying the pending line. An unreadable or absent
+    snapshot also requires an independently known empty opening.
+
+    Only the newest segment linked by sequence, revision and snapshot
+    digests can contribute. Adoption and compaction start a new segment.
+    A point with no justified count is omitted. A count of zero means
+    the Keeper held no ordinary facts. Read errors, skipped rows and the
+    last dated success are independent of the available counts. *)
 
 val within : now:float -> facts_at_hour list -> facts_at_hour list
 (** The points in the {!trend_hours} clock hours that end with [now]'s hour.

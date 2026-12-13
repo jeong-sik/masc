@@ -6,22 +6,20 @@ import asyncio
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
-import math
 
 from models import TIMED_REST_SECONDS, TIMED_WINDOW_SECONDS, PlaybackMode, SignalKind, identity, programme_window
 
 
-def _first_slot(clip, channel, begin, end, tz, *, continuous):
+def _first_slot(clip, channel, begin, end, tz, scheduled, *, continuous):
     """Could one full play fit this programme, before other live obligations?"""
     rule = clip.rotation
     at = max(begin, rule.start) if rule.start is not None else begin
     if at >= end:
         return False
     if rule.minute is not None and rule.due_at(at, tz) is None:
-        local = datetime.fromtimestamp(at, tz)
-        # Move forward to the next due minute. Never backdate into a campaign.
-        minutes = (rule.minute - local.minute) % 60 or 60
-        at = math.floor(at) - local.second + minutes * 60
+        # A programme may open inside the grace period. Otherwise try the
+        # next real wall-clock slot, even when the offset changes by 30 minutes.
+        at = next((slot for slot in scheduled[rule.minute] if slot >= at), end)
         if at >= end or rule.due_at(at, tz) is None:
             return False
     # A continuous channel can finish a play past midnight on the next day.
@@ -73,11 +71,11 @@ def _scheduled_times(day, minute, tz):
     return sorted(instants)
 
 
-def _timed_shortages(ch, tz, day, slots, timed, recent, shortages):
+def _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages):
     """Find groups of scheduled minutes that cannot all be filled, even if every break is free."""
     for minute, clips in timed.items():
         history = recent[minute]
-        for at in _scheduled_times(day, minute, tz):
+        for at in scheduled[minute]:
             end = next((b for a, b in slots if a <= at < b), None)
             if end is None:
                 continue
@@ -130,9 +128,11 @@ def _preview(ch, tz, today, library, available):
         while day < end:
             midnight = datetime.combine(day, time(), tz)
             slots = [programme_window(midnight, a, b) for a, b in periods]
+            scheduled = {minute: _scheduled_times(day, minute, tz) for minute in timed}
             kinds = set()
             for clip in candidates:
-                if any(_first_slot(clip, ch.id, a, b, tz, continuous=not ch.shows) for a, b in slots):
+                if any(_first_slot(clip, ch.id, a, b, tz, scheduled, continuous=not ch.shows)
+                       for a, b in slots):
                     used[clip.filename] = clip.rotation.kind
                     kinds.add(clip.rotation.kind)
                     if offset >= 0:
@@ -141,7 +141,7 @@ def _preview(ch, tz, today, library, available):
                         else:
                             dates[clip.filename][1] = day.isoformat()
             if day >= today:
-                _timed_shortages(ch, tz, day, slots, timed, recent, shortages)
+                _timed_shortages(ch, tz, scheduled, slots, timed, recent, shortages)
                 for kind in sorted(expected - kinds):
                     gaps.setdefault(kind, day.isoformat())
             day += timedelta(days=1)

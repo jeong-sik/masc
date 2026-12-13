@@ -1,6 +1,6 @@
 """Capacity of timed radio spots over real on-air hours."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -81,3 +81,29 @@ class TimedRotationTests(unittest.TestCase):
         hit, = november["timed_shortages"]
         self.assertEqual((hit["first_slot"], hit["last_slot"]),
                          ("2026-11-01T01:00:00-04:00", "2026-11-01T01:00:00-05:00"))
+
+    def test_inventory_and_shortage_use_the_same_local_minutes_after_a_half_hour_change(self):
+        tz = ZoneInfo("Australia/Lord_Howe")
+        for day, minute, first in [(date(2026, 10, 4), 10, "03:10"),
+                                   (date(2026, 10, 4), 40, "02:40"),
+                                   (date(2026, 4, 5), 10, "02:10")]:
+            with self.subTest(day=day, minute=minute):
+                start = datetime(2026, day.month, day.day, 1, 55, tzinfo=tz)
+                end = start.replace(hour=4)
+                clip = self.clip("local", minute=minute, start=start.timestamp(), end=end.timestamp())
+                month = self.months([clip], day=day, tz=tz, periods=[(1, 5)])[0]
+                hit, = month["timed_shortages"]
+                self.assertEqual(datetime.fromisoformat(hit["first_slot"]).strftime("%H:%M"), first)
+                self.assertEqual(month["inventory"].get("campaign", 0), hit["recordings"])
+                self.assertEqual(month["materials"][0]["first_playable_on"], day.isoformat())
+                self.assertEqual(month["first_day_without_material"]["campaign"], (day + timedelta(days=1)).isoformat())
+
+    def test_programme_can_join_a_grace_window_but_a_new_campaign_cannot_backdate(self):
+        start = datetime(2026, 12, 14, 1, tzinfo=self.seoul).timestamp()
+        old = self.clip("approved", minute=55, start=start - 300, end=start + 60)
+        new = self.clip("later", minute=55, start=start, end=start + 60)
+        month = self.months([old, new], periods=[(1, 2)])[0]
+        self.assertEqual(month["inventory"]["campaign"], 1)
+        dates = {row["title"]: row["first_playable_on"] for row in month["materials"]}
+        self.assertEqual(dates, {"approved": "2026-12-14", "later": None})
+        self.assertFalse(month["timed_shortages"])

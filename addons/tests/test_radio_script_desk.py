@@ -152,6 +152,19 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.call("host-a", "radio_control", command="stop", channel="main")
         self.assertFalse([s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_CHANGES])
 
+    async def test_late_delivery_receipt_cannot_restore_a_withdrawn_review(self):
+        ref = await self.draft()
+
+        async def arrive(*args, **kwargs):
+            self.air.scripts.cancel("host-a", ref["script_id"], ref["revision"])
+            return "retained-before-withdrawal", False
+
+        with patch("worker.deliver", side_effect=arrive):
+            await pump_signals_once(self.store, self.root, 8935, "radio", now=self.now)
+        current = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(current["delivery"]["status"], "withdrawn")
+        self.assertEqual(current["state"], "cancelled")
+
     async def test_sending_a_batch_rechecks_cancellation_after_network_wait(self):
         first = await self.draft()
         other = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)

@@ -2392,7 +2392,8 @@ class RadioStore:
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(
-                "UPDATE signals SET delivered_at = ?, receipt_id = ? WHERE id = ?",
+                """UPDATE signals SET delivered_at = ?, receipt_id = ?
+                   WHERE id = ? AND delivered_at IS NULL AND terminal_error IS NULL""",
                 (now, receipt_id, signal_id),
             )
 

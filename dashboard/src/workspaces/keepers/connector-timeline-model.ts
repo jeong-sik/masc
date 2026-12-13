@@ -242,7 +242,10 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   for (const [id, label] of tools) {
     if (singleService && (names.get(label) ?? 0) > 1) tools.set(id, label + ' · ' + id.slice(singleService.length + 1))
   }
-  if (filters.tool && !tools.has(filters.tool)) tools.set(filters.tool, filters.tool)
+  if (filters.tool && !tools.has(filters.tool)) {
+    const receipt = Object.entries(actions).find(([kind]) => 'receipt:' + kind === filters.tool)
+    tools.set(filters.tool, receipt?.[1] ?? connectorTemplate(filters.tool)?.operation ?? filters.tool)
+  }
   results.sort((a, b) => filters.oldest && a.instant && b.instant ? newestFirst(b, a) : newestFirst(a, b))
   // Place the services behind the most recent activity within thumb reach,
   // regardless of which Keeper's history completed first.

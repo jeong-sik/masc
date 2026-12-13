@@ -406,9 +406,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     && (!pickedScopes.length || pickedScopes.some(s => s.webhook))
     && (filters.services?.length === 1 || (pickedScopes.length > 0 && pickedScopes.every(s => s.webhook)))
   const visibility = preferences?.view.webhooks
+  // Successful inbound receipts have their own operation. A rejection is a
+  // separate operation and must remain selectable under the problems view.
+  const successfulOnly = filters.outcome === 'succeeded' || filters.tool === 'receipt:webhook_in'
   const webhookConflict = !onlyWebhooks ? null
     : visibility === 'hidden' ? 'Webhook 숨김 설정으로 선택한 기록을 볼 수 없습니다.'
-    : visibility === 'problems' && filters.outcome === 'succeeded' ? 'Webhook 문제만 표시하면 완료된 기록은 보이지 않습니다.'
+    : visibility === 'problems' && successfulOnly ? 'Webhook 문제만 표시하면 완료된 기록은 보이지 않습니다.'
     : null
   const showWebhooks = (webhooks: WebhookVisibility) => {
     preferences?.update({ webhooks })
@@ -522,7 +525,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
         ${(active || target) && html`
           <div className="ct-picked">
             ${filters.keepers?.map(name => chip('keeper:' + name, name, () => patch({ keepers: toggle(filters.keepers, name) })))}
-            ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? id, () => patch({ services: toggle(filters.services, id) })))}
+            ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? (Object.hasOwn(providers, id) ? providers[id as keyof typeof providers] : id), () => patch({ services: toggle(filters.services, id) })))}
             ${pickedScopes.map(({ key, label }) =>
               chip('scope:' + key, label, () => patch({ scopes: toggle(filters.scopes, key) })))}
             ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}

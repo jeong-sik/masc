@@ -672,6 +672,27 @@ describe('Keeper workspace connector timeline', () => {
     expect(activity.mock.calls.at(-1)![0].searchParams.get('webhooks')).toBe('hidden')
   })
 
+  it('recovers an inbound operation that cannot appear under Webhook problems even with no outcome selection', async () => {
+    const received = { ...hook, id: 'e'.repeat(64), ts: 310, kind: 'webhook_in', state: 'received', http_status: null }
+    const activity = vi.fn((url: URL) => url.searchParams.has('webhooks')
+      ? activityPage([incoming], incoming.id)
+      : activityPage([incoming, received, hook], hook.id))
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    fireEvent.click((await view.findAllByRole('button', { name: 'Webhook만 보기' }))[0]!)
+    fireEvent.change(view.getByRole('combobox', { name: '작업' }), { target: { value: 'receipt:webhook_in' } })
+    fireEvent.change(view.getByRole('combobox', { name: 'Webhook 표시' }), { target: { value: 'problems' } })
+    const restore = await view.findByRole('button', { name: 'Webhook 모두로 변경' })
+    expect(view.getByRole('button', { name: '수신 필터 해제' })).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Webhook 필터 해제' })).toBeTruthy()
+    expect(view.queryByText(/이전 수발신 더 보기로/)).toBeNull()
+    fireEvent.click(restore)
+    await view.findByText('수신됨')
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    expect(view.queryByText('HTTP 202')).toBeNull()
+  })
+
   it.each([
     ['Webhook만 보기', 'hidden'],
     ['Webhook만 보기', 'problems'],

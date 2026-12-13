@@ -417,6 +417,10 @@ def public_track(track: dict | None) -> dict | None:
         if KEY_RE.fullmatch(asset_id):
             out["audio_url"] = f"/media/{asset_id}"
             out["vault_asset"] = asset_id
+    if track.get("source") in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
+        fv = video_id(track.get("fallback_video") or "")
+        if fv:
+            out["fallback_video"] = fv
     for extra in ("provider", "store", "ref"):
         if extra in track and track[extra] is not None:
             out[extra] = track[extra]

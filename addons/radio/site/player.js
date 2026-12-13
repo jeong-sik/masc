@@ -13,6 +13,7 @@
   const TRACK_PATH_RE = /^\/track\/local:[A-Za-z0-9_-]{8,80}$/;
   const LED_COUNT = 24;
   const VOICE_FETCH_TIMEOUT_MS = 12000;
+  const VOICE_CACHE_MAX = 4;
   const PROVIDER_READY_MS = 8000;
 
   let tuned = false;
@@ -21,8 +22,11 @@
   let activeSegId = null;
   let activeKind = null;
   let activeSource = null;
+  let activeDeckKey = null;
+  let activeFallbackMeta = null;
   let hadLiveSegment = false;
   let onTrackEndedCb = null;
+  let onPendingFlushedCb = null;
   let activeStageVideoId = null;
   let activeStageYtId = null;
   let vaultVideoMuteOverride = false;
@@ -41,6 +45,26 @@
   let voiceSource = null;
   let voiceData = null;
   let voiceAbort = null;
+  let voiceSpeechEndsAt = null;
+  let voiceChannelId = null;
+  let pendingAfterVoice = null;
+  let voiceTailTimer = null;
+  const voiceBufferCache = Object.create(null);
+  const voiceCacheOrder = [];
+  const failedFallbackVideos = Object.create(null);
+  let failedFallbackCount = 0;
+
+  function markFallbackVideoFailed(vid) {
+    if (!vid) return;
+    if (!Object.prototype.hasOwnProperty.call(failedFallbackVideos, vid)) {
+      if (failedFallbackCount >= 64) {
+        for (const k of Object.keys(failedFallbackVideos)) delete failedFallbackVideos[k];
+        failedFallbackCount = 0;
+      }
+      failedFallbackVideos[vid] = true;
+      failedFallbackCount += 1;
+    }
+  }
 
   let lastSyncOnAir = null;
   let lastSyncAt = 0;
@@ -109,22 +133,126 @@
     return null;
   }
 
-  function detectSpeechOnset(decoded) {
-    if (!decoded || typeof decoded.getChannelData !== "function"
-        || !Number.isFinite(decoded.sampleRate) || decoded.sampleRate <= 0) {
-      return null;
-    }
-    const samples = decoded.getChannelData(0);
-    if (!samples || !samples.length) return null;
-    const sr = decoded.sampleRate;
-    const limit = Math.min(samples.length, Math.floor(sr * 4.5));
-    const step = Math.max(1, Math.floor(sr * 0.005));
-    for (let i = 0; i < limit; i += step) {
-      if (Math.abs(samples[i]) >= 0.008) {
-        return Math.max(0, (i / sr) - 0.08);
+  function getCachedVoiceBuffer(url) {
+    return Object.prototype.hasOwnProperty.call(voiceBufferCache, url)
+      ? voiceBufferCache[url]
+      : null;
+  }
+
+  function setCachedVoiceBuffer(url, decoded) {
+    if (!url || !decoded) return;
+    if (!Object.prototype.hasOwnProperty.call(voiceBufferCache, url)) {
+      voiceCacheOrder.push(url);
+      while (voiceCacheOrder.length > VOICE_CACHE_MAX) {
+        const oldest = voiceCacheOrder.shift();
+        if (oldest) delete voiceBufferCache[oldest];
       }
     }
-    return null;
+    voiceBufferCache[url] = decoded;
+  }
+
+  function clearPendingAfterVoice() {
+    if (voiceTailTimer) {
+      window.clearTimeout(voiceTailTimer);
+      voiceTailTimer = null;
+    }
+    pendingAfterVoice = null;
+  }
+
+  function isHostSpotifyActive() {
+    return Boolean(
+      capabilities.spotify_soloist
+      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
+    );
+  }
+
+  function isAppleMusicReady() {
+    return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
+  }
+
+  function remainingVoiceTailSec(onAir) {
+    if (!tuned || !onAir || onAir.state !== "live") return null;
+    const seg = onAir.playing || null;
+    if (!seg || seg.kind !== "track" || seg.id === activeSegId) return null;
+    if (!voiceSource || (activeKind !== "voice" && activeKind !== "spot")) return null;
+    const nextCh = (onAir.channel && typeof onAir.channel.id === "string") ? onAir.channel.id : activeChannelId;
+    const sameChannel = !voiceChannelId || !nextCh || voiceChannelId === nextCh;
+    if (!sameChannel || !audioCtx || !Number.isFinite(audioCtx.currentTime) || voiceSpeechEndsAt === null) {
+      return null;
+    }
+    const remSpeech = voiceSpeechEndsAt - audioCtx.currentTime;
+    return (remSpeech > 0.15 && remSpeech <= 6.5) ? remSpeech : null;
+  }
+
+  function expiredTrack(seg, drift) {
+    if (!seg || seg.kind !== "track") return false;
+    if (Number.isFinite(seg.remaining)) return drift >= seg.remaining;
+    return Number.isFinite(seg.duration) && (Number(seg.elapsed) || 0) + drift >= seg.duration;
+  }
+
+  // Re-enter the normal provider selection with the latest poll and clock.
+  // A failed video must not restart a previous song or inherit stale offsets.
+  function useOriginalTrack(mySeq) {
+    const fallback = activeFallbackMeta;
+    const seg = lastSyncOnAir?.playing;
+    if (!tuned || mySeq !== seq || !fallback || seg?.id !== fallback.segId) return;
+    activeFallbackMeta = null;
+    const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
+    if (expiredTrack(seg, drift)) {
+      retireAudio();
+      return;
+    }
+    markFallbackVideoFailed(fallback.videoId);
+    window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
+  }
+
+  function flushPendingAfterVoice(expectedSeq) {
+    const p = pendingAfterVoice;
+    if (!p || expectedSeq !== seq) return false;
+    const extra = p.extraDrift + Math.max(0, (performance.now() - p.receivedAt) / 1000);
+    // The Web Audio clock can be suspended. Release the voice even on expiry.
+    stopVoice();
+    if (expiredTrack(p.onAir.playing, extra)) {
+      stopAll();
+      if (typeof onTrackEndedCb === "function") onTrackEndedCb({ discardSnapshot: true });
+      return true;
+    }
+    // Stop also hands the receiver the newest snapshot for the next Tune In.
+    if (typeof onPendingFlushedCb === "function") onPendingFlushedCb(p.onAir, extra);
+    if (!tuned) return true;
+    window.RadioPlayer.sync(p.onAir, extra, { force: true });
+    return true;
+  }
+
+  function speechBounds(decoded) {
+    const sr = decoded.sampleRate;
+    const duration = decoded.duration;
+    let first = Infinity;
+    let last = -1;
+    if (Number.isFinite(sr) && sr > 0 && typeof decoded.getChannelData === "function") {
+      for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel++) {
+        const samples = decoded.getChannelData(channel);
+        if (!samples) continue;
+        const limit = Math.min(samples.length, Math.floor(sr * 4.5), first);
+        for (let i = 0; i < limit; i++) {
+          if (Math.abs(samples[i]) >= 0.003) {
+            first = i;
+            break;
+          }
+        }
+        for (let i = samples.length - 1; i > last; i--) {
+          if (Math.abs(samples[i]) >= 0.003) {
+            last = i;
+            break;
+          }
+        }
+      }
+    }
+    return {
+      onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
+      end: last < 0 ? duration : Math.min(duration, last / sr + 0.15),
+      lastSample: last,
+    };
   }
 
   // Capture this response's airtime. Later polls can arrive before metadata or
@@ -147,20 +275,6 @@
     } catch (_) {
       return false;
     }
-  }
-
-  // A late join may skip trailing padding, but never borrow airtime from
-  // the next segment to finish an intro. Check all channels of the tail.
-  function hasAudioAfter(decoded, offset) {
-    if (offset >= decoded.duration) return false;
-    const start = Math.floor(offset * decoded.sampleRate);
-    for (let channel = 0; channel < (decoded.numberOfChannels || 1); channel++) {
-      const samples = decoded.getChannelData(channel);
-      for (let i = samples.length - 1; i >= start; i--) {
-        if (Math.abs(samples[i]) >= 0.008) return true;
-      }
-    }
-    return false;
   }
 
   function decodeAudioCompat(ctx, buf) {
@@ -206,6 +320,9 @@
   }
 
   function stopVoice() {
+    clearPendingAfterVoice();
+    voiceSpeechEndsAt = null;
+    voiceChannelId = null;
     if (voiceAbort) {
       try { voiceAbort.abort(); } catch (_) {}
       voiceAbort = null;
@@ -323,6 +440,7 @@
   }
 
   function stopTrackDecks() {
+    activeFallbackMeta = null;
     stopDirectAudio();
     stopYouTube();
     stopSpotify();
@@ -347,11 +465,13 @@
     }
   }
 
-  function stopAll() {
+  function retireAudio() {
     seq += 1;
     activeSegId = null;
     activeKind = null;
     activeSource = null;
+    activeDeckKey = null;
+    activeFallbackMeta = null;
     hadLiveSegment = false;
     activeStageYtId = null;
     lastSyncOnAir = null;
@@ -359,8 +479,12 @@
     ytRetryCount = 0;
     stopVoice();
     stopTrackDecks();
-    stopVaultVideo();
     if (hearBtn) hearBtn.hidden = true;
+  }
+
+  function stopAll() {
+    retireAudio();
+    stopVaultVideo();
   }
 
   function loadYouTubeAPI() {
@@ -497,7 +621,15 @@
               }
             }
           },
-          onError: () => {
+          onError: (ev) => {
+            if (settled && p !== ytPlayer) return;
+            // Some API events identify the previous video on the same player.
+            if (activeFallbackMeta && ev?.target?.getVideoData) {
+              try {
+                const id = ev.target.getVideoData()?.video_id;
+                if (id && id !== activeFallbackMeta.videoId) return;
+              } catch (_) {}
+            }
             ytPlaying = false;
             if (ytBlockTimer) {
               window.clearTimeout(ytBlockTimer);
@@ -517,11 +649,18 @@
                 ytRetrySegId = failedSegId;
                 ytRetryCount = 0;
               }
+              const errCode = ev && typeof ev.data === "number" ? ev.data : null;
+              const fbMeta = activeFallbackMeta;
+              if (fbMeta && (errCode === 101 || errCode === 150 || ytRetryCount >= 1)) {
+                useOriginalTrack(seq);
+                return;
+              }
               if (ytRetryCount < 1) {
                 ytRetryCount += 1;
                 activeSegId = null;
                 activeKind = null;
                 activeSource = null;
+                activeDeckKey = null;
               } else if (hearBtn) {
                 hearBtn.hidden = false;
               }
@@ -642,24 +781,29 @@
     const uri = `spotify:track:${spotifyId}`;
     if (spotifyStage) spotifyStage.hidden = false;
 
-    const hostHandlesSpotify = Boolean(
-      capabilities.spotify_soloist
-      && (!capabilities.local_channel || !activeChannelId || activeChannelId === capabilities.local_channel)
-    );
-
     const current = () => mySeq === seq && tuned && activeSource === "spotify" && !outputSilent();
-    if (hostHandlesSpotify) {
+    if (isHostSpotifyActive()) {
       spSoloistOwned = true;
       spPlaying = true;
       sendSoloist("/spotify/sync", { uri, key: syncKey || uri },
         () => current() && clock.position() < clock.end);
       // Display visual card paused so host Spotify desktop app & browser iframe never double-play
-      if (spController) {
+      if (spController || spInitPromise) {
         try {
-          spController.loadUri(uri);
-          if (typeof spController.pause === "function") spController.pause();
-        } catch (_) {}
-      } else if (!spInitPromise) {
+          const ctrl = spController || await spInitPromise;
+          if (!current()) return;
+          if (clock.position() >= clock.end) {
+            stopSpotify();
+            return;
+          }
+          ctrl.loadUri(uri);
+          if (typeof ctrl.pause === "function") ctrl.pause();
+        } catch (_) {
+          if (!current()) return;
+          if (clock.position() >= clock.end) stopSpotify();
+          else mountSpotifyFallbackIframe(spotifyId);
+        }
+      } else {
         mountSpotifyFallbackIframe(spotifyId);
       }
       return;
@@ -671,7 +815,11 @@
     }
     try {
       const api = await loadSpotifyAPI();
-      if (!current() || clock.position() >= clock.end) return;
+      if (!current()) return;
+      if (clock.position() >= clock.end) {
+        stopSpotify();
+        return;
+      }
       // A second segment can join a pending controller initialized for the first.
       const creating = !spController && !spInitPromise;
       const ctrl = await ensureSpotifyController(api, uri);
@@ -691,11 +839,16 @@
       }
     } catch (_) {
       if (!current()) return;
-      spController = null;
-      if (clock.position() < clock.end) {
-        mountSpotifyFallbackIframe(spotifyId);
-        spPlaying = true;
+      if (clock.position() >= clock.end) {
+        stopSpotify();
+        return;
       }
+      if (spController) {
+        try { spController.pause(); } catch (_) {}
+      }
+      spController = null;
+      mountSpotifyFallbackIframe(spotifyId);
+      spPlaying = true;
     }
   }
 
@@ -795,7 +948,7 @@
       stopAppleMusic();
       return;
     }
-    if (capabilities.apple_music && mkInstance && mkInstance.isAuthorized) {
+    if (isAppleMusicReady()) {
       mkOwner = mySeq;
       const superseded = () => {
         if (current()) return false;
@@ -919,28 +1072,32 @@
     stopVoice();
     const ctx = ensureAudioContext();
     if (!ctx) return;
-    const controller = new AbortController();
-    voiceAbort = controller;
-    const timeoutId = window.setTimeout(() => {
-      try { controller.abort(); } catch (_) {}
-    }, VOICE_FETCH_TIMEOUT_MS);
-    let buf;
-    try {
-      const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
+    let decoded = getCachedVoiceBuffer(url);
+    if (!decoded) {
+      const controller = new AbortController();
+      voiceAbort = controller;
+      const timeoutId = window.setTimeout(() => {
+        try { controller.abort(); } catch (_) {}
+      }, VOICE_FETCH_TIMEOUT_MS);
+      let buf;
+      try {
+        const resp = await fetch(url, { credentials: "same-origin", signal: controller.signal });
+        if (mySeq !== seq || !tuned) return;
+        if (!resp.ok) {
+          throw new Error(`Voice fetch HTTP ${resp.status}`);
+        }
+        buf = await resp.arrayBuffer();
+      } finally {
+        window.clearTimeout(timeoutId);
+        if (voiceAbort === controller) {
+          voiceAbort = null;
+        }
+      }
       if (mySeq !== seq || !tuned) return;
-      if (!resp.ok) {
-        throw new Error(`Voice fetch HTTP ${resp.status}`);
-      }
-      buf = await resp.arrayBuffer();
-    } finally {
-      window.clearTimeout(timeoutId);
-      if (voiceAbort === controller) {
-        voiceAbort = null;
-      }
+      decoded = await decodeAudioCompat(ctx, buf);
+      if (mySeq !== seq || !tuned) return;
+      setCachedVoiceBuffer(url, decoded);
     }
-    if (mySeq !== seq || !tuned) return;
-    const decoded = await decodeAudioCompat(ctx, buf);
-    if (mySeq !== seq || !tuned) return;
 
     if (ctx.state !== "running") {
       if (hearBtn) hearBtn.hidden = false;
@@ -948,6 +1105,7 @@
         activeSegId = null;
         activeKind = null;
         activeSource = null;
+        activeDeckKey = null;
       }
       if (typeof ctx.resume === "function") {
         ctx.resume().then(() => {
@@ -966,8 +1124,11 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const onset = detectSpeechOnset(decoded);
-    const maxCatchup = isTransition ? 4.0 : 2.5;
+    const { onset, end: speechEnd, lastSample } = speechBounds(decoded);
+    // Handover can preserve the tail across music, but the next voice
+    // or an idle station replaces this audio immediately.
+    const canDeferTrack = lastSyncOnAir?.up_next?.[0]?.kind === "track";
+    const maxCatchup = isTransition ? 6.0 : 5.5;
     if (onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
@@ -976,7 +1137,7 @@
         const rate = 1 + Math.min(0.06, Math.max(0.03, lag / (span * 0.75)));
         const airtime = clock.end - liveOffset;
         const speedup = Math.min(lag, airtime * (rate - 1));
-        if (!hasAudioAfter(decoded, onset + airtime + speedup)) {
+        if (canDeferTrack || lastSample < Math.floor((onset + airtime + speedup) * decoded.sampleRate)) {
           startOffset = onset;
           catchupRate = rate;
           catchupSec = lag / (rate - 1);
@@ -988,15 +1149,38 @@
     }
     const src = ctx.createBufferSource();
     src.buffer = decoded;
-    const at = Number.isFinite(ctx.currentTime) ? ctx.currentTime : 0;
+    const hasCtxClock = Number.isFinite(ctx.currentTime);
+    const at = hasCtxClock ? ctx.currentTime : 0;
     if (catchupRate > 1.0 && src.playbackRate && typeof src.playbackRate.setValueAtTime === "function") {
       src.playbackRate.setValueAtTime(catchupRate, at);
       src.playbackRate.setValueAtTime(1.0, at + catchupSec);
+    }
+    if (hasCtxClock && Number.isFinite(decoded.duration)) {
+      const targetEnd = Math.max(startOffset, speechEnd);
+      const remSpeechAudio = Math.max(0, targetEnd - startOffset);
+      let speechPlaySec = remSpeechAudio;
+      if (catchupRate > 1.0 && catchupSec > 0) {
+        const audioDuringCatchup = catchupSec * catchupRate;
+        speechPlaySec = remSpeechAudio <= audioDuringCatchup
+          ? (remSpeechAudio / catchupRate)
+          : (catchupSec + (remSpeechAudio - audioDuringCatchup));
+      }
+      voiceSpeechEndsAt = at + speechPlaySec;
+      voiceChannelId = activeChannelId;
+    } else {
+      voiceSpeechEndsAt = null;
+      voiceChannelId = null;
     }
     src.connect(gainNode);
     src.onended = () => {
       if (voiceSource === src) {
         voiceSource = null;
+        voiceSpeechEndsAt = null;
+        voiceChannelId = null;
+        if (pendingAfterVoice) {
+          flushPendingAfterVoice(mySeq);
+          return;
+        }
         if (tuned && mySeq === seq && typeof onTrackEndedCb === "function") {
           try { onTrackEndedCb(); } catch (_) {}
         }
@@ -1075,13 +1259,16 @@
     if (mySeq !== seq || !tuned || activeSource !== "youtube") return;
     const offset = clock.position();
     if (offset >= clock.end) {
-      stopYouTube();
+      retireAudio();
       return;
     }
     applyVolume();
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
     if (!muted && typeof p.unMute === "function") {
       p.unMute();
+    }
+    if (typeof p.playVideo === "function") {
+      try { p.playVideo(); } catch (_) {}
     }
     if (ytBlockTimer) window.clearTimeout(ytBlockTimer);
     ytBlockTimer = window.setTimeout(() => {
@@ -1218,6 +1405,11 @@
 
   renderMeterFrame();
 
+  // Pre-load YouTube IFrame API script in real browsers so first Tune In click plays immediately
+  if (ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
+    loadYouTubeAPI().catch(() => {});
+  }
+
   window.addEventListener("pagehide", () => {
     tuned = false;
     stopAll();
@@ -1242,6 +1434,12 @@
     setOnTrackEnded(fn) {
       onTrackEndedCb = typeof fn === "function" ? fn : null;
     },
+    setOnPendingFlushed(fn) {
+      onPendingFlushedCb = typeof fn === "function" ? fn : null;
+    },
+    shouldDefer(onAir) {
+      return remainingVoiceTailSec(onAir) !== null;
+    },
     setCapabilities(caps) {
       if (caps && typeof caps === "object") {
         capabilities = {
@@ -1255,7 +1453,7 @@
     async connectAppleMusic() {
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
-      if (tuned && lastSyncOnAir) {
+      if (tuned && lastSyncOnAir && !pendingAfterVoice) {
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
       }
@@ -1267,6 +1465,7 @@
         ensureAudioContext();
         startMeterLoop();
       } else {
+        flushPendingAfterVoice(seq);
         stopAll();
       }
       return tuned;
@@ -1293,10 +1492,17 @@
       const ctx = ensureAudioContext();
       applyVolume();
       if (hearBtn) hearBtn.hidden = true;
+      const resumeSeq = seq;
       const resync = () => {
-        if (!tuned || !lastSyncOnAir || lastSyncOnAir.state !== "live") return;
+        if (!tuned || resumeSeq !== seq || flushPendingAfterVoice(resumeSeq)) return;
+        if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
+        const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
+        if (clock.position() >= clock.end) {
+          retireAudio();
+          return;
+        }
         if (activeStageVideoId && vaultVideo && vaultVideo.paused) {
           activeStageVideoId = null;
         }
@@ -1318,6 +1524,7 @@
         activeSegId = null;
         activeKind = null;
         activeSource = null;
+        activeDeckKey = null;
         activeStageYtId = null;
         window.RadioPlayer.sync(lastSyncOnAir, drift);
       };
@@ -1329,9 +1536,26 @@
       return muted;
     },
     sync(onAir, extraDriftSec, opts) {
+      const receivedAt = performance.now();
+      const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
+      const remSpeech = remainingVoiceTailSec(onAir);
+      if (remSpeech !== null) {
+        // Keep the current stage and audio together. New polls can refresh the
+        // next song, but cannot extend the timeout when Web Audio is suspended.
+        pendingAfterVoice = { onAir, receivedAt, extraDrift };
+        if (!voiceTailTimer) {
+          const deferSeq = seq;
+          voiceTailTimer = window.setTimeout(() => {
+            voiceTailTimer = null;
+            flushPendingAfterVoice(deferSeq);
+          }, Math.ceil(remSpeech * 1000) + 60);
+        }
+        return;
+      }
+      clearPendingAfterVoice();
       lastSyncOnAir = onAir || null;
-      lastSyncAt = performance.now();
-      lastSyncExtraDrift = Math.max(0, Number(extraDriftSec) || 0);
+      lastSyncAt = receivedAt;
+      lastSyncExtraDrift = extraDrift;
       activeChannelId = (onAir && onAir.channel && typeof onAir.channel.id === "string")
         ? onAir.channel.id
         : activeChannelId;
@@ -1349,12 +1573,19 @@
       );
       const tr = seg && seg.kind === "track" ? seg.track : null;
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
+      const fallbackYt = tr && typeof tr.fallback_video === "string"
+        && VIDEO_RE.test(tr.fallback_video)
+        && !Object.prototype.hasOwnProperty.call(failedFallbackVideos, tr.fallback_video)
+        ? tr.fallback_video
+        : null;
       const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
       const apId = tr && typeof tr.apple_song === "string" && APPLE_SONG_RE.test(tr.apple_song) ? tr.apple_song : null;
       const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
       const directUrl = tr && typeof tr.audio_url === "string" && (TRACK_PATH_RE.test(tr.audio_url) || MEDIA_PATH_RE.test(tr.audio_url))
         ? tr.audio_url
         : null;
+      const useSpotifyFallbackYt = Boolean(spId && !isHostSpotifyActive() && fallbackYt);
+      const useAppleFallbackYt = Boolean(apId && !isAppleMusicReady() && fallbackYt);
       const segHasAudio = Boolean(
         segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl
       );
@@ -1396,6 +1627,8 @@
 
       if (!seg) {
         activeStageYtId = null;
+        activeDeckKey = null;
+        activeFallbackMeta = null;
         if (stageAudioUrl) {
           const stKey = `stage-audio:${stage.id}`;
           if (!force && stKey === activeSegId) return;
@@ -1467,12 +1700,33 @@
         return;
       }
 
-      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId) return;
+      if (expiredTrack(seg, lastSyncExtraDrift)) {
+        // A forced resync may use a stale response while the next poll is pending.
+        retireAudio();
+        return;
+      }
+
+      const desiredDeckKey = segHasVoice ? `voice:${seg.audio_url}`
+        : directUrl ? `direct:${directUrl}`
+        : segHasYouTube ? `yt:${tr.video}`
+        : useSpotifyFallbackYt ? `yt-fb:${fallbackYt}`
+        : spId ? `sp:${spId}`
+        : useAppleFallbackYt ? `yt-fb:${fallbackYt}`
+        : apId ? `am:${apId}`
+        : scUrl ? `sc:${scUrl}`
+        : stageYtKey ? `stage-yt:${stageYtKey}`
+        : null;
+
+      if (!force && seg.id === activeSegId && stageYtKey === activeStageYtId && desiredDeckKey === activeDeckKey) return;
+
       seq += 1;
       const mySeq = seq;
       activeSegId = seg.id;
       activeKind = seg.kind;
       activeStageYtId = stageYtKey;
+      activeDeckKey = desiredDeckKey;
+      activeFallbackMeta = null;
+      const clock = playbackClock(seg);
       startMeterLoop();
 
       const clearOnError = () => {
@@ -1480,6 +1734,8 @@
           activeSegId = null;
           activeKind = null;
           activeSource = null;
+          activeDeckKey = null;
+          activeFallbackMeta = null;
           activeStageYtId = null;
         }
       };
@@ -1488,22 +1744,26 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, playbackClock(seg), mySeq, isTransition).catch(clearOnError);
+        playVoice(seg.audio_url, clock, mySeq, isTransition).catch(clearOnError);
       } else if (directUrl) {
         activeSource = tr.source || "local";
-        playDirectAudio(directUrl, playbackClock(seg), mySeq);
+        playDirectAudio(directUrl, clock, mySeq);
       } else if (segHasYouTube) {
         activeSource = "youtube";
-        playYouTube(tr.video, playbackClock(seg), mySeq).catch(clearOnError);
+        playYouTube(tr.video, clock, mySeq).catch(clearOnError);
+      } else if (useSpotifyFallbackYt || useAppleFallbackYt) {
+        activeSource = "youtube";
+        activeFallbackMeta = { segId: seg.id, videoId: fallbackYt };
+        playYouTube(fallbackYt, clock, mySeq).catch(() => useOriginalTrack(mySeq));
       } else if (spId) {
         activeSource = "spotify";
-        playSpotify(spId, playbackClock(seg), mySeq, `seg:${seg.id}`);
+        playSpotify(spId, clock, mySeq, `seg:${seg.id}`);
       } else if (apId) {
         activeSource = "apple_music";
-        playAppleMusic(apId, playbackClock(seg), mySeq);
+        playAppleMusic(apId, clock, mySeq);
       } else if (scUrl) {
         activeSource = "soundcloud";
-        playSoundCloud(scUrl, playbackClock(seg), mySeq);
+        playSoundCloud(scUrl, clock, mySeq);
       } else if (stageYtKey && stage && stage.video) {
         activeKind = "track";
         activeSource = "youtube";

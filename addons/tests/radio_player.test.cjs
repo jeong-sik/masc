@@ -314,6 +314,7 @@ test("a delayed Soloist stop completes before the next sync", async () => {
 test("a pending browser controller survives a switch to Soloist and back", async () => {
   let connect;
   const played = [];
+  const cards = [];
   const { radio } = receiver({
     SpotifyIframeApi: {
       createController(el, { uri }, ready) {
@@ -321,7 +322,7 @@ test("a pending browser controller survives a switch to Soloist and back", async
         el.appendChild(frame);
         connect = () => {
           assert.ok(el.children.includes(frame));
-          ready({ loadUri(next) { uri = next; }, pause() {}, play() { played.push(uri); } });
+          ready({ loadUri(next) { uri = next; cards.push(next); }, pause() {}, play() { played.push(uri); } });
         };
       },
     },
@@ -335,6 +336,8 @@ test("a pending browser controller survives a switch to Soloist and back", async
   await flush();
   connect();
   await flush();
+  assert.deepEqual(cards, ["spotify:track:" + "B".repeat(22)]);
+  assert.deepEqual(played, []);
   radio.stop();
   play("C", "other");
   await flush();
@@ -423,4 +426,153 @@ test("late YouTube readiness skips the expired track and permits the next one", 
   await flush();
   assert.deepEqual(loaded, ["b".repeat(11)]);
   radio.stop();
+});
+
+test("Spotify expires during startup without leaving the previous song playing", async () => {
+  const { radio, events, connect, advance } = spotifySetup();
+  radio.sync(spotify("A"));
+  await flush();
+  connect();
+  await flush();
+  assert.equal(events.at(-1)[0], "play");
+  const next = spotify("B");
+  next.playing.remaining = 0.1;
+  radio.sync(next);
+  advance(0.25);
+  await flush();
+  assert.deepEqual(events.at(-1), ["pause"]);
+});
+
+test("an expired Spotify API failure hides the stage instead of leaving an idle player", async () => {
+  const stage = mount();
+  let fail;
+  const { radio, advance } = receiver({
+    document: {
+      getElementById: id => id === "spotify-stage" ? stage : null,
+      createElement: mount,
+      head: { appendChild(tag) { fail = tag.onerror; } },
+    },
+  });
+  const song = spotify("A");
+  song.playing.remaining = 0.1;
+  radio.sync(song);
+  assert.equal(stage.hidden, false);
+  advance(0.25);
+  fail();
+  await flush();
+  assert.equal(stage.hidden, true);
+});
+
+async function finishingVoice() {
+  const r = receiver();
+  r.radio.sync({ state: "live", playing: voice(8, 0), up_next: [{ kind: "track" }] });
+  await flush();
+  r.decodes.shift()(speech(8));
+  await flush();
+  r.advance(5);
+  r.next = { state: "live", playing: { ...song(1), remaining: 7 }, stage: stage(2) };
+  assert.equal(r.radio.shouldDefer(r.next), true);
+  r.displays = [];
+  r.radio.setOnPendingFlushed((snapshot, drift) => r.displays.push({ snapshot, drift }));
+  r.radio.sync(r.next);
+  return r;
+}
+
+test("Stop during the voice outro leaves Tune In the latest song, without playing it on Stop", async () => {
+  const { radio, next, displays, audio, advance, starts } = await finishingVoice();
+  advance(0.5);
+  assert.equal(radio.toggleTune(), false);
+  assert.deepEqual(audio.plays, []);
+  assert.deepEqual(displays, [{ snapshot: next, drift: 0.5 }]);
+  assert.equal(radio.toggleTune(), true);
+  radio.sync(displays[0].snapshot, displays[0].drift);
+  assert.deepEqual(audio.plays, [1.5]);
+  assert.equal(starts.length, 1);
+  radio.stop();
+});
+
+test("unmute during an outro advances the card, stage and song together at live offsets", async () => {
+  const { radio, next, displays, audio, video, advance } = await finishingVoice();
+  assert.deepEqual(video.plays, []);
+  advance(0.75);
+  radio.unmuteNow();
+  assert.deepEqual(displays, [{ snapshot: next, drift: 0.75 }]);
+  assert.deepEqual(video.plays, [2.75]);
+  assert.deepEqual(audio.plays, [1.75]);
+  radio.stop();
+});
+
+test("an expired fallback is retired even if Hear is pressed before the next poll", async () => {
+  let events;
+  let plays = 0;
+  const stageNode = mount();
+  const { radio, advance } = receiver({
+    location: { origin: "http://localhost" },
+    document: {
+      getElementById: id => id === "yt-stage" ? stageNode : id === "yt-player" ? mount() : null,
+      createElement: mount,
+    },
+    YT: { Player: class {
+      constructor(el, options) { events = options.events; }
+      loadVideoById() {}
+      playVideo() { plays++; }
+      stopVideo() {}
+    } },
+  });
+  const snapshot = track("short", { apple_song: "123", fallback_video: "a".repeat(11) });
+  snapshot.playing.remaining = 0.25;
+  radio.sync(snapshot);
+  await flush();
+  events.onReady();
+  await flush();
+  assert.equal(plays, 1);
+  assert.equal(stageNode.hidden, false);
+  advance(0.5);
+  events.onError({ data: 150 });
+  radio.unmuteNow();
+  assert.equal(stageNode.hidden, true);
+  assert.equal(plays, 1);
+  radio.stop();
+});
+
+test("a deferred song that expired while suspended retires the previous video and requests one poll", async () => {
+  const { radio, decodes, video, advance, audio } = receiver();
+  radio.sync({ state: "live", playing: voice(8, 0), stage: stage(1) });
+  await flush();
+  decodes.shift()(speech(8));
+  await flush();
+  advance(5);
+  let ended = 0, displayed = 0;
+  radio.setOnPendingFlushed(() => { displayed++; });
+  radio.setOnTrackEnded(() => { ended++; });
+  const next = { state: "live", playing: { ...song(4), remaining: 0.25 } };
+  assert.equal(radio.shouldDefer(next), true);
+  radio.sync(next);
+  advance(0.5);
+  radio.unmuteNow();
+  radio.unmuteNow();
+  assert.equal(displayed, 0);
+  assert.equal(ended, 1);
+  assert.equal(video.hidden, true);
+  assert.deepEqual(audio.plays, []);
+  radio.stop();
+});
+
+test("an intro and outro carried on the other stereo channel still determine the handover", async () => {
+  for (const side of [0, 1]) {
+    const { radio, decodes, starts, advance } = receiver();
+    const short = new Float32Array(8000).fill(0.2, 2500, 3500);
+    const long = new Float32Array(8000).fill(0.2, 1000, 7500);
+    radio.sync({ state: "live", playing: voice(8, 2), up_next: [{ kind: "track" }] });
+    await flush();
+    decodes.shift()({
+      duration: 8, sampleRate: 1000, numberOfChannels: 2,
+      getChannelData: i => i === side ? long : short,
+    });
+    await flush();
+    assert.equal(starts[0].offset, 0.92);
+    advance(4);
+    assert.equal(radio.shouldDefer({ state: "live", playing: song(0) }), true);
+    radio.stop();
+  }
 });

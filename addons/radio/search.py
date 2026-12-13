@@ -3,7 +3,7 @@
 Provides live search so hosts are never trapped inside a static track list:
 1. Local verified catalog (SQLite `tracks`, shared across channels)
 2. Local music directory scan (`music_dir`, safe non-escaping files)
-3. Live YouTube search via `yt-dlp` (subprocess in worker thread, SQLite commits on main loop)
+3. Live YouTube search via `yt-dlp` (cancellable subprocess, SQLite commits on main loop)
 4. Live public listener discovery via iTunes Search + YouTube oEmbed (strictly sanitized)
 """
 
@@ -47,6 +47,7 @@ AUDIO_EXTS = {".mp3", ".m4a", ".flac", ".wav", ".ogg", ".opus", ".aac"}
 MIN_TRACK_SECONDS = 45
 MAX_TRACK_SECONDS = 900
 YOUTUBE_CACHE_TTL = 600.0
+YOUTUBE_QUERY_TIMEOUT = 12.0
 DISCOVER_CACHE_TTL = 300.0
 MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
@@ -183,6 +184,7 @@ class TrackSearcher:
         self._spotify_cache: dict[str, tuple[float, list[dict]]] = {}
         self._apple_cache: dict[str, tuple[float, list[dict]]] = {}
         self._discover_cache: dict[str, tuple[float, list[dict]]] = {}
+        self._fallback_cache: dict[str, tuple[float, str | None]] = {}
         self._spotify_token: tuple[str, float] | None = None
         self._spotify_cooldown_until: float = 0.0
         self._spotify_lock = threading.Lock()
@@ -272,8 +274,8 @@ class TrackSearcher:
         entries = await asyncio.to_thread(self._scan_local_files_sync)
         return self._commit_local_entries(entries)
 
-    def _fetch_youtube_candidates_sync(self, query: str, count: int) -> list[dict]:
-        """Pure subprocess yt-dlp lookup run in worker thread (never touches SQLite)."""
+    async def _fetch_youtube_candidates(self, query: str, count: int) -> list[dict]:
+        """One bounded yt-dlp lookup. Cancellation must also reap the child."""
         if not self.yt_dlp:
             return []
         fetch_n = max(4, min(count * 2, 12))
@@ -288,7 +290,22 @@ class TrackSearcher:
             f"ytsearch{fetch_n}:{query}",
         ]
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=12, check=False)
+            proc = await asyncio.create_subprocess_exec(
+                *cmd, stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            try:
+                output, _ = await asyncio.wait_for(proc.communicate(), timeout=YOUTUBE_QUERY_TIMEOUT)
+            finally:
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    await proc.communicate()
+        except TimeoutError:
+            LOG.warning("yt-dlp search exceeded %ss", YOUTUBE_QUERY_TIMEOUT)
+            return []
         except (OSError, subprocess.SubprocessError) as exc:
             LOG.warning("yt-dlp search failed: %s", exc)
             return []
@@ -296,7 +313,7 @@ class TrackSearcher:
             return []
         candidates: list[dict] = []
         seen: set[str] = set()
-        for line in proc.stdout.splitlines():
+        for line in output.decode("utf-8", errors="replace").splitlines():
             line = line.strip()
             if not line:
                 continue
@@ -825,7 +842,7 @@ class TrackSearcher:
             cached = self._yt_cache.get(cache_key)
             if cached and now - cached[0] <= YOUTUBE_CACHE_TTL:
                 return [dict(c) for c in cached[1]]
-            cands = await asyncio.to_thread(self._fetch_youtube_candidates_sync, q, lim)
+            cands = await self._fetch_youtube_candidates(q, lim)
             if cands:
                 self._yt_cache[cache_key] = (now, [dict(c) for c in cands])
             return cands
@@ -882,6 +899,109 @@ class TrackSearcher:
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]
+
+    @staticmethod
+    def _pick_fallback_candidate(
+        candidates: list[dict],
+        artist: str,
+        title: str,
+        target_seconds: int,
+    ) -> str | None:
+        if not candidates:
+            return None
+        title_norm = normalize_text(title)
+        artist_norm = normalize_text(artist)
+        if not title_norm or not artist_norm:
+            return None
+
+        # A fallback replaces a specific recording and is stored across restarts.
+        # Only strip presentation labels. A different version is a different song.
+        labels = ("audio", "officialaudio", "officialvideo", "officialmusicvideo", "lyricvideo", "lyrics")
+        accepted_titles = {title_norm, *(title_norm + label for label in labels)}
+        tolerance = max(45, int(target_seconds * 0.35))
+        ranked = []
+        for candidate in candidates:
+            vid = video_id(candidate.get("id") or "")
+            seconds = int(candidate.get("seconds") or 0)
+            if not vid or not MIN_TRACK_SECONDS <= seconds <= MAX_TRACK_SECONDS:
+                continue
+            difference = abs(seconds - target_seconds)
+            if target_seconds > 0 and difference > tolerance:
+                continue
+            candidate_artist = normalize_text(candidate.get("artist") or "")
+            candidate_title = normalize_text(candidate.get("title") or "")
+            if candidate_artist != artist_norm or candidate_title not in accepted_titles:
+                continue
+            topic, official = _is_official_channel(candidate.get("channel") or "")
+            rank = (not topic, not candidate.get("channel_is_verified"), not official, difference)
+            ranked.append((rank, vid))
+        return min(ranked)[1] if ranked else None
+
+    async def _find_fallback_video(self, artist: str, title: str, target_seconds: int) -> str | None:
+        if not self.yt_dlp:
+            return None
+        for q in (f"{artist} {title} audio", f"{artist} {title}"):
+            cands = await self._fetch_youtube_candidates(q, 5)
+            vid = self._pick_fallback_candidate(cands, artist, title, target_seconds)
+            if vid:
+                return vid
+        return None
+
+    async def resolve_fallback_video(self, track: dict) -> str | None:
+        """Resolve and cache a full-length playable YouTube video ID for Apple Music / Spotify tracks."""
+        if not isinstance(track, dict):
+            return None
+        if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
+            return None
+        existing_fv = video_id(track.get("fallback_video") or "")
+        if existing_fv:
+            return existing_fv
+        tid = track.get("id")
+        artist = str(track.get("artist") or "").strip()
+        title = str(track.get("title") or "").strip()
+        if not (isinstance(tid, str) and tid and artist and title):
+            return None
+        # SQLite `tracks.fallback_video` is the canonical SSOT even if caller passed a stale dict
+        stored = self.store.get_track(tid)
+        if stored is not None:
+            stored_fv = video_id(stored.get("fallback_video") or "")
+            if stored_fv:
+                track["fallback_video"] = stored_fv
+                return stored_fv
+        target_sec = int(track.get("seconds") or 0)
+
+        local_yt = self.store.list_tracks(query=f"{artist} {title}", source=TrackSource.YOUTUBE.value, limit=6)
+        local_match = self._pick_fallback_candidate(local_yt, artist, title, target_sec)
+        if local_match:
+            self.store.set_track_fallback_video(tid, local_match)
+            track["fallback_video"] = local_match
+            return local_match
+
+        if not (self.allow_youtube and self.allow_live_network and self.yt_dlp):
+            return None
+
+        now = time.time()
+        expired = [k for k, (ts, _) in self._fallback_cache.items() if now - ts > YOUTUBE_CACHE_TTL]
+        for k in expired:
+            self._fallback_cache.pop(k, None)
+        while len(self._fallback_cache) > MAX_CACHE_ENTRIES:
+            oldest = min(self._fallback_cache.items(), key=lambda kv: kv[1][0])[0]
+            self._fallback_cache.pop(oldest, None)
+
+        cached = self._fallback_cache.get(tid)
+        if cached is not None and now - cached[0] <= YOUTUBE_CACHE_TTL:
+            vid = cached[1]
+            if vid:
+                self.store.set_track_fallback_video(tid, vid)
+                track["fallback_video"] = vid
+            return vid
+
+        vid = await self._find_fallback_video(artist, title, target_sec)
+        self._fallback_cache[tid] = (now, vid)
+        if vid:
+            self.store.set_track_fallback_video(tid, vid)
+            track["fallback_video"] = vid
+        return vid
 
     def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
         for cc in _itunes_storefronts(country):

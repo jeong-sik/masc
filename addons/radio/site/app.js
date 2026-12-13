@@ -685,10 +685,16 @@
     stageWrap.hidden = !visible;
   }
 
-  function renderOnAir(data, forceResync) {
+  function renderOnAir(data, forceResync, skipPlayerSync, extraDrift = 0) {
+    if (!skipPlayerSync && window.RadioPlayer
+        && typeof window.RadioPlayer.shouldDefer === "function"
+        && window.RadioPlayer.shouldDefer(data)) {
+      window.RadioPlayer.sync(data, 0);
+      return;
+    }
     const firstObservation = lastOnAir === null;
     lastOnAir = data;
-    lastOnAirReceivedAt = Date.now();
+    lastOnAirReceivedAt = Date.now() - Math.round(extraDrift * 1000);
 
     const pill = $("live-pill");
     const stateEl = $("live-state");
@@ -860,20 +866,25 @@
       handoverTimer = null;
     }
     const remSec = (data.state === "live" && data.playing && typeof data.playing.remaining === "number")
-      ? data.playing.remaining
+      ? data.playing.remaining - extraDrift
       : null;
-    const waitingForHandover = (remSec !== null && remSec <= 3.5)
-      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0);
+    const tunedWaiting = data.state === "waiting"
+      && window.RadioPlayer
+      && typeof window.RadioPlayer.isTuned === "function"
+      && window.RadioPlayer.isTuned();
+    const waitingForHandover = (remSec !== null && remSec <= 12.0)
+      || (data.state === "live" && !data.playing && Array.isArray(data.up_next) && data.up_next.length > 0)
+      || tunedWaiting;
     if (waitingForHandover) {
       const waitMs = (remSec !== null && remSec > 0)
         ? Math.max(120, Math.ceil(remSec * 1000) + 180)
-        : 220;
+        : (tunedWaiting && lastPlayingSegId === null ? 1000 : 220);
       handoverTimer = window.setTimeout(() => {
         handoverTimer = null;
         refreshOnAir();
       }, waitMs);
     }
-    if (window.RadioPlayer) {
+    if (!skipPlayerSync && window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
     }
     const nextSegId = (data.state === "live" && data.playing && data.playing.id) ? data.playing.id : null;
@@ -1109,6 +1120,9 @@
     if (isNowTuned && lastOnAir) {
       const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
       window.RadioPlayer.sync(lastOnAir, drift);
+      if (drift > 2.5) {
+        refreshOnAir();
+      }
     } else if (!isNowTuned) {
       stopSpotifyIfEnabled();
     }
@@ -1305,7 +1319,29 @@
 
   activeAbort = new AbortController();
   if (window.RadioPlayer && typeof window.RadioPlayer.setOnTrackEnded === "function") {
-    window.RadioPlayer.setOnTrackEnded(() => refreshOnAir());
+    window.RadioPlayer.setOnTrackEnded((event) => {
+      if (event?.discardSnapshot) {
+        lastOnAir = null;
+        if (handoverTimer) window.clearTimeout(handoverTimer);
+        handoverTimer = null;
+        $("np-title").textContent = "Tuning...";
+        $("np-kind").textContent = "";
+        $("np-speaker").textContent = "";
+        $("np-text").hidden = true;
+        $("ext-link").hidden = true;
+        $("up-next-wrap").hidden = true;
+        renderStage(null);
+        updateProgress();
+      }
+      return refreshOnAir();
+    });
+  }
+  if (window.RadioPlayer && typeof window.RadioPlayer.setOnPendingFlushed === "function") {
+    window.RadioPlayer.setOnPendingFlushed((deferredData, extraDrift) => {
+      if (deferredData && (!activeChannel || !deferredData.channel || deferredData.channel.id === activeChannel)) {
+        renderOnAir(deferredData, false, true, extraDrift);
+      }
+    });
   }
   refreshAll();
   window.setInterval(() => {

@@ -645,11 +645,23 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         # order of whole question/song pairs even when the second guest answers first.
         second = await self.ask_before_music(thread_id=first["panel_ask"]["thread_id"])
         other = await self.ask_before_music(channel="cinema")
+
+        # Restore a historical queue that already contains decisions for
+        # both upcoming questions. Live invitations can have a later opening time.
+        def restore_answer(turn):
+            ask = turn["panel_ask"]
+            seg = self.store.enqueue_segment(
+                channel="main", kind=SegmentKind.VOICE, duration=6, is_panel=True,
+                speaker="guest-c", thread_id=ask["thread_id"], now=self.now)
+            self.assertTrue(self.store.resolve_panel_ask(
+                ask["ask_id"], AskState.ANSWERED, reply_segment_id=seg["id"], now=self.now))
+            return seg
+
         self.now += 1.0
-        last_reply = await self.answer_panel(second)
+        last_reply = restore_answer(second)
         other_reply = await self.answer_panel(other)
         self.now += 1.0
-        first_reply = await self.answer_panel(first)
+        first_reply = restore_answer(first)
         wanted = [first["voice_segment"]["id"], first_reply["id"], first["track_segment"]["id"],
                   second["voice_segment"]["id"], last_reply["id"], second["track_segment"]["id"]]
         reopened = RadioStore(self.root / "state")
@@ -657,10 +669,13 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([s["id"] for s in reopened.queued_segments("main")], wanted)
             self.assertEqual([s["id"] for s in reopened.queued_segments("main", limit=2)], wanted[:2])
             self.assertEqual(reopened.next_queued("cinema")["id"], other_reply["id"])
+            for segment_id in wanted:
+                current = reopened.current_segment("main")
+                reopened.finish_segment(current["id"], now=current["ends_at"])
+                self.assertEqual(reopened.next_queued("main")["id"], segment_id)
+                reopened.start_segment(segment_id, current["ends_at"])
         finally:
             reopened.close()
-        for segment_id in wanted:
-            self.assertEqual((await self.finish_current())["id"], segment_id)
 
     async def test_upgrade_does_not_move_old_replies_across_another_introduction(self):
         first = await self.ask_before_music()
@@ -668,13 +683,14 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         second = await self.ask_before_music()
         self.now += 1
         old_reply = await self.answer_panel(first)
-        current_reply = await self.answer_panel(second)
         # The old player ran the first song despite having its reply.
         first_seg = self.store.current_segment("main")
         self.store.finish_segment(first_seg["id"])
         song = self.store.start_segment(first["track_segment"]["id"], first_seg["ends_at"])
         self.store.finish_segment(song["id"])
         current = self.store.start_segment(second["voice_segment"]["id"], song["ends_at"])
+        self.now = current["started_at"] + 1
+        current_reply = await self.answer_panel(second)
         reopened = RadioStore(self.root / "state")
         try:
             wanted = [current_reply["id"], second["track_segment"]["id"], old_reply["id"]]
@@ -768,6 +784,9 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         ask2_id = t2["structuredContent"]["panel_ask"]["ask_id"]
         self.assertEqual(t2["structuredContent"]["panel_ask"]["turn_index"], 2)
 
+        await self.finish_current("cinema")
+        on_air = await self.finish_current("cinema")
+        self.assertEqual(on_air["id"], t2["structuredContent"]["voice_segment"]["id"])
         # Simulate TOCTOU race: host withdraws ask2 DURING guest's TTS synthesis!
         def withdraw_mid_tts():
             self.store.resolve_panel_ask(ask2_id, AskState.WITHDRAWN, decline_reason="host moved on", now=self.now)
@@ -782,6 +801,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         })
         self.voice.on_before_finish = None
         self.assertTrue(race["isError"])
+        self.assertEqual(self.store.get_panel_ask(ask2_id)["decline_reason"], "host moved on")
         # Transaction rolled back AND synthesized mp3 unlinked -> no orphan audio left behind!
         self.assertEqual(set(self.store.audio_dir.iterdir()), audio_before)
 

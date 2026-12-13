@@ -41,6 +41,16 @@ export const keeperChannelBindingsQuery = graphql`
           reason
         }
       }
+      gateway {
+        slackApps {
+          apps {
+            kind
+            keeperName
+            phase
+            connected
+          }
+        }
+      }
     }
   }
 `
@@ -75,6 +85,8 @@ export interface KeeperChannel {
   readonly servers: number
   /** Workspaces whose direct messages go to the Keeper. */
   readonly directMessages: number
+  /** True when this Keeper uses its own dedicated Slack app rather than shared rows. */
+  readonly ownApp?: true
 }
 
 /** A connector whose bindings the server could not read: none of its Keepers can be marked. */
@@ -112,6 +124,42 @@ function decodeConnection(row: ConnectorPayload): Result<ChannelConnection, stri
 
 type TargetCounts = { channels: number; servers: number; directMessages: number }
 
+type SlackAppPayload = NonNullable<NonNullable<ConnectorPayload['gateway']>['slackApps']>['apps'][number]
+
+function decodeOwnSlackAppConnection(app: SlackAppPayload): Result<ChannelConnection | null, string> {
+  switch (app.phase) {
+    case 'OPEN':
+      return ok(app.connected ? 'connected' : 'disconnected')
+    case 'VERIFYING':
+      return ok('disconnected')
+    case 'CLOSED':
+      return ok('unavailable')
+    case 'NOT_CONFIGURED':
+    case 'ROWS_REMAIN':
+    case 'REFUSED':
+      return ok(null)
+    default:
+      return err(`slack: unknown GateConnectorSlackAppPhase ${app.phase}`)
+  }
+}
+
+function decodeSharedSlackAppConnection(app: SlackAppPayload): Result<ChannelConnection, string> {
+  switch (app.phase) {
+    case 'OPEN':
+      return ok(app.connected ? 'connected' : 'disconnected')
+    case 'VERIFYING':
+      return ok('disconnected')
+    case 'CLOSED':
+    case 'REFUSED':
+      return ok('unavailable')
+    case 'NOT_CONFIGURED':
+      return ok('offline')
+    case 'ROWS_REMAIN':
+    default:
+      return err(`slack: unexpected shared GateConnectorSlackAppPhase ${app.phase}`)
+  }
+}
+
 /** A row the client cannot read fails the whole read: a shorter list would look like a Keeper bound to less. */
 export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChannelBindings, string> {
   const byKeeper = new Map<string, KeeperChannel[]>()
@@ -119,39 +167,78 @@ export function decodeKeeperChannelBindings(payload: Payload): Result<KeeperChan
   for (const row of payload) {
     const connection = decodeConnection(row)
     if (!connection.ok) return connection
+    const ownAppKeepers = new Map<string, ChannelConnection>()
+    let sharedAppConnection: ChannelConnection | null = null
+    const slackApps = row.gateway?.slackApps?.apps ?? []
+    for (const app of slackApps) {
+      if (app.kind === 'SHARED') {
+        if (sharedAppConnection !== null) {
+          return err(`${row.connectorId}: duplicate SHARED Slack app row`)
+        }
+        const sharedConn = decodeSharedSlackAppConnection(app)
+        if (!sharedConn.ok) return sharedConn
+        sharedAppConnection = sharedConn.value
+        continue
+      }
+      if (app.kind !== 'KEEPER') {
+        return err(`${row.connectorId}: unknown GateConnectorSlackAppKind ${app.kind}`)
+      }
+      if (app.keeperName == null || app.keeperName.trim() === '') {
+        return err(`${row.connectorId}: KEEPER Slack app row is missing keeperName`)
+      }
+      const appConnection = decodeOwnSlackAppConnection(app)
+      if (!appConnection.ok) return appConnection
+      if (appConnection.value !== null) {
+        ownAppKeepers.set(app.keeperName, appConnection.value)
+      }
+    }
+    const rowConnection = sharedAppConnection ?? connection.value
     const bindings = row.bindings
     if (bindings.__typename === 'GateConnectorBindingsUnreadable') {
       unread.push({ connectorId: row.connectorId, displayName: row.displayName, reason: bindings.reason })
-      continue
-    }
-    if (bindings.__typename !== 'GateConnectorBindingsRead') {
+    } else if (bindings.__typename !== 'GateConnectorBindingsRead') {
       return err(`${row.connectorId}: unknown GateConnectorBindings ${bindings.__typename}`)
-    }
-    const counts = new Map<string, TargetCounts>()
-    for (const target of bindings.targets) {
-      const count = counts.get(target.keeperName) ?? { channels: 0, servers: 0, directMessages: 0 }
-      switch (target.kind) {
-        case 'CHANNEL':
-          count.channels += 1
-          break
-        case 'SERVER':
-          count.servers += 1
-          break
-        case 'DIRECT_MESSAGES':
-          count.directMessages += 1
-          break
-        default:
-          return err(`${row.connectorId}: unknown GateConnectorTargetKind ${target.kind}`)
+    } else {
+      const counts = new Map<string, TargetCounts>()
+      for (const target of bindings.targets) {
+        const count = counts.get(target.keeperName) ?? { channels: 0, servers: 0, directMessages: 0 }
+        switch (target.kind) {
+          case 'CHANNEL':
+            count.channels += 1
+            break
+          case 'SERVER':
+            count.servers += 1
+            break
+          case 'DIRECT_MESSAGES':
+            count.directMessages += 1
+            break
+          default:
+            return err(`${row.connectorId}: unknown GateConnectorTargetKind ${target.kind}`)
+        }
+        counts.set(target.keeperName, count)
       }
-      counts.set(target.keeperName, count)
+      for (const [keeperName, count] of counts) {
+        if (ownAppKeepers.has(keeperName)) continue
+        const channels = byKeeper.get(keeperName) ?? []
+        channels.push({
+          connectorId: row.connectorId,
+          displayName: row.displayName,
+          connection: rowConnection,
+          ...count,
+        })
+        byKeeper.set(keeperName, channels)
+      }
     }
-    for (const [keeperName, count] of counts) {
+    for (const [keeperName, appConnection] of ownAppKeepers) {
       const channels = byKeeper.get(keeperName) ?? []
       channels.push({
         connectorId: row.connectorId,
         displayName: row.displayName,
-        connection: connection.value,
-        ...count,
+        connection: appConnection,
+        channels: 0,
+        servers: 0,
+        directMessages: 0,
+        ownApp: true,
       })
       byKeeper.set(keeperName, channels)
     }

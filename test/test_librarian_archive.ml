@@ -888,6 +888,32 @@ let test_v1_fold ?(frontier = `Current) ?(state = `Interrupted) repeat () =
     replace (tip + 2);
     no_exits "a missing checkpoint cannot back an exit";
     replace (tip + 1);
+    let replace_field name value = function
+      | `Assoc fields -> `Assoc ((name, value) :: List.remove_assoc name fields)
+      | _ -> fail "expected an object in the archive"
+    in
+    let tamper label change =
+      let lines = String.split_on_char '\n' original |> List.filter (fun s -> s <> "") in
+      let damaged = List.mapi change lines |> String.concat "\n" |> fun s -> s ^ "\n" in
+      Fs_compat.save_file archive_path damaged;
+      no_exits label;
+      check bool "contradictory backups must not be sealed" true
+        (Result.is_error (Archive.write_history ~archive_path (read ())));
+      check string "keep both sides of the contradiction" damaged (Fs_compat.load_file archive_path)
+    in
+    let edit_exit f i raw =
+      if i <> 0 then raw else Yojson.Safe.from_string raw |> f |> Yojson.Safe.to_string
+    in
+    tamper "another id with the same timestamp" (edit_exit (fun left ->
+      let fact = Yojson.Safe.Util.member "fact" left |> replace_field "claim" (`String owner) in
+      replace_field "fact" fact left));
+    tamper "wrong exit time" (edit_exit (replace_field "at" (`Float 101.5)));
+    tamper "wrong kind of exit" (edit_exit (replace_field "removal"
+      (Codec.removal_to_json (Effects.Dropped { reason = "capacity" }))));
+    tamper "a checkpoint cannot change the revision" (fun i raw ->
+      if i <> List.length rows - 2 then raw
+      else Yojson.Safe.from_string raw |> replace_field "revision" (`Int (last.revision + 1))
+           |> Yojson.Safe.to_string);
     let footer = List.hd (List.rev rows) in
     Fs_compat.save_file archive_path (original ^ footer ^ "\n");
     no_exits "two footers cannot establish coverage";
@@ -1065,7 +1091,11 @@ let test_witness_after_an_imported_fold legacy =
   | old :: recent :: rest ->
     Out_channel.with_open_bin archive_path (fun oc ->
       output_string oc (String.concat "\n" (recent :: old :: rest) ^ "\n"));
-    check bool "swapping two valid rows cannot change the witness" false (snd (ledger ())).suffix_covered
+    check bool "swapping two valid rows cannot change the witness" false (snd (ledger ())).suffix_covered;
+    check bool "do not return an invalid witness" true ((fst (ledger ())).left = []);
+    let rejected = Result.get_ok (Archive.history live) in
+    check bool "a failed witness check blocks republication" true
+      (Result.is_error (Archive.write_history ~archive_path rejected))
   | _ -> fail "expected both inherited and newer removals"
 ;;
 

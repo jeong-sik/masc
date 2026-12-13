@@ -401,10 +401,14 @@ let compact_details (history : history) =
                       retained = { retained with witnessed } }
 ;;
 
-let coverage_of_history (history : history) =
-  let unsequenced_time = List.fold_left (fun range (e : left) ->
+let removal_times rows =
+  List.fold_left (fun range (e : left) ->
       Some (match range with None -> e.at, e.at | Some (lo, hi) -> min lo e.at, max hi e.at))
-      None history.unsequenced in
+      None rows
+;;
+
+let coverage_of_history (history : history) =
+  let unsequenced_time = removal_times history.unsequenced in
   let conflict_seqs = List.fold_left (fun seqs (c : Change.t) -> Seqs.add c.seq seqs)
       Seqs.empty history.retained.conflicts in
   let last_seq = Option.fold ~none:0 ~some:(fun f -> f.through_seq) history.folded in
@@ -541,6 +545,42 @@ let replay_counts ~fresh ~cut prefix = function
       if agrees then
         Ok (Some (List.fold_left count_change (C.join counts replay) after))
       else Error ()
+;;
+
+(* The old header never bound its rows cryptographically. Reject
+   contradictions that can still be checked against independent evidence.
+   A repeated withdrawal can predate an earlier one on a wall clock. *)
+let exits_match (boundary : folded) counts exits =
+  let in_range at = boundary.min_at <= at && at <= boundary.max_at in
+  let rec check seen = function
+    | [] -> true
+    | (e : left) :: rest ->
+      let id = Types.memory_id e.fact in
+      let c = Memory_id_clset.find counts id in
+      let backed =
+        match clset_removal_kind e.removal with
+        | Other_removal -> c.removed_otherwise > 0
+        | Retraction ->
+          (match c.last_retracted_at with
+           | Some last ->
+             in_range last && (if c.retracted = 1 then Float.equal last e.at
+                               else c.retracted > 1 && last >= e.at)
+           | None -> false)
+      in
+      e.line_at >= 0 && in_range e.at && backed && not (By_id.mem id seen)
+      && check (By_id.add id () seen) rest
+  in
+  check By_id.empty exits
+;;
+
+let checkpoint_joins versions live =
+  (* The archive may already include a later copy of live. Otherwise
+     the replacing checkpoint advances seq but preserves revision. *)
+  match By_seq.max_binding_opt versions, List.rev live with
+  | Some (seq, [last]), (first : Change.t) :: _ ->
+    if seq = first.seq - 1 then last.Change.revision = first.revision
+    else List.exists (fun (c : Change.t) -> c.seq = seq && Change.same_event c last) live
+  | Some _, _ | None, _ -> false
 ;;
 
 let scan_unlocked path =
@@ -721,7 +761,17 @@ let scan_unlocked path =
       Some (first.seq - 1)
     | None, _ -> if !origin_known && exact_prefix then None else Some 0
   in
-  let witnessed, counts_match =
+  let contradictory =
+    match cut, legacy, folded, id_counts, !footer with
+    | None, Some n, Some boundary, Some counts, Some (coverage, _)
+      when !checkpoint_first && n = boundary.through_seq && n > 0 ->
+      coverage.folded_detail <> folded
+      || coverage.unsequenced_time <> removal_times unsequenced
+      || not (exits_match boundary counts unsequenced && checkpoint_joins cold_versions live)
+    | _ -> false
+  in
+  let invalid_metadata = invalid_metadata || contradictory in
+  let witnessed, invalid_metadata =
     match cut with
     | None ->
       (* A completed v1 fold no longer has a live prefix to replay. Its
@@ -734,11 +784,11 @@ let scan_unlocked path =
         && Option.fold ~none:false ~some:(fun (coverage, _) ->
              Option.is_some folded && coverage.folded_detail = folded) !footer
         && Laws.covers sequence boundary generation.tip changes in
-      Laws.LegacyFold.exits completed intact legacy boundary unsequenced, counts_match
+      Laws.LegacyFold.exits completed intact legacy boundary unsequenced, invalid_metadata
     | Some { since; witness_count = rows; digest } ->
       let stated = Laws.witnessed false (Some rows) old in
       let valid = List.length stated = rows && String.equal digest (witness_digest since stated) in
-      List.filter not_copied stated, counts_match && valid
+      (if valid then List.filter not_copied stated else []), invalid_metadata || not valid
   in
   (* An undecodable final line invalidates [last] for ledger matching.
      Its presence does not erase the last known sequence of this start. *)
@@ -810,7 +860,7 @@ let scan_unlocked path =
     | Some (seq, _) -> max folded_end seq
   in
   let counted = Option.fold ~none:0 ~some:(fun (c : Memory_id_clset.t) -> c.through_seq) id_counts in
-  let detached = detached || Laws.Counts.foreign live_tip archived_end folded_end counted in
+  let detached = detached || contradictory || Laws.Counts.foreign live_tip archived_end folded_end counted in
   let live_only, live_unreadable =
     if not detached then [], unreadable
     else

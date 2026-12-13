@@ -5,11 +5,15 @@ val fst : ('a1 * 'a2) -> 'a1
 
 val snd : ('a1 * 'a2) -> 'a2
 
+
+
 val eqb : bool -> bool -> bool
 
 module Nat :
  sig
  end
+
+val fold_left : ('a1 -> 'a2 -> 'a1) -> 'a2 list -> 'a1 -> 'a1
 
 type 'd image = int * 'd
 
@@ -149,4 +153,41 @@ module Sampling :
   val miss : leaf -> bool -> 'a2 -> ('a1, 'a2) observation
 
   val poll : (int -> ('a1, 'a2) observation) -> int -> ('a1, 'a2) observation
+ end
+
+module Clock :
+ sig
+  type problem =
+  | Row_time
+  | First_seen
+  | Last_seen
+
+  val boot :
+    ('a1 -> bool) -> 'a1 -> ('a2, 'a3) Opening.evidence -> 'a3 Opening.startup
+
+  val inspect :
+    ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a1) -> 'a2 list -> problem
+    option
+
+  val check :
+    ('a1 -> bool) -> ('a2 -> 'a1) -> ('a2 -> 'a1) -> 'a1 -> 'a2 list ->
+    problem option
+ end
+
+module Inheritance :
+ sig
+  val extend :
+    ('a1 -> 'a1 -> 'a1) -> ('a1 -> 'a1 -> 'a1) -> ('a1 * 'a1) -> ('a1 * 'a1)
+    -> 'a1 * 'a1
+
+  val expected :
+    ('a1 -> 'a1 -> 'a1) -> ('a1 -> 'a1 -> 'a1) -> 'a1 -> bool -> ('a1 * 'a1)
+    list -> ('a1 * 'a1) option
+
+  val accepts :
+    ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> (unit -> 'a1 option) ->
+    bool
+
+  val check :
+    ('a1 -> bool) -> ('a1 -> bool) -> bool -> 'a1 list -> Clock.problem option
  end

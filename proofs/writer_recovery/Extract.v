@@ -21,4 +21,6 @@ Extraction "librarian_recovery_laws.ml"
   Row.check Row.position
   Snapshot.read Snapshot.confirm
   Opening.permitted Opening.boot Opening.adopt Opening.inspect
-  Sampling.miss Sampling.poll.
+  Sampling.miss Sampling.poll
+  Clock.boot Clock.check
+  Inheritance.expected Inheritance.accepts Inheritance.check.

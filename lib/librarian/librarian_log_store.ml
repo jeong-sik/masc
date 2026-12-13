@@ -241,9 +241,17 @@ let validate_previous expected row =
   else Error "Memory journal predecessor changed at the same offset"
 ;;
 
-(* Typed callers can still supply malformed coordinates or non-finite
-   times. Validate the actual encoding before any journal I/O. *)
-let prepare line =
+(* Both raw publication calls, including skips and adoptions, pass here.
+   Keep clock admission separate from the decoder used by recovery. *)
+let prepare ?(prior = []) (line : Log.line) =
+  let times =
+    match line with
+    | Started { at; _ } -> Librarian_commit_time.clock at
+    | Committed { at; cause; effects; _ } ->
+      Librarian_commit_time.check ~prior ~at ~cause ~effects
+  in
+  let open Result.Syntax in
+  let* () = Result.map_error (fun detail -> Invalid_line detail) times in
   try
     let bytes = Yojson.Safe.to_string (Codec.to_json line) in
     match decode bytes with
@@ -255,9 +263,10 @@ let prepare line =
   | Invalid_argument detail | Yojson.Json_error detail -> Error (Invalid_line detail)
 ;;
 
-let append ?previous ~path ~at_end line =
+let append ?previous ?prior_facts ~path ~at_end line =
   let open Result.Syntax in
-  let* row, row_sha = prepare line in
+  let prior = if Option.is_some previous then prior_facts else None in
+  let* row, row_sha = prepare ?prior line in
   let dir = Filename.dirname path in
   (* The offset-checked append does not create its directory. *)
   match Fs_compat.mkdir_p dir with

@@ -4,6 +4,7 @@ module Snapshot_codec = Keeper_memory_os_snapshot_codec
 module Envelope = Librarian_envelope
 module Recovery = Librarian_recovery_laws
 module Opening = Recovery.Opening
+module Commit_time = Librarian_commit_time
 module Log = Librarian_log
 module Log_store = Librarian_log_store
 module Turn_store = Keeper_turn_log_store
@@ -179,8 +180,8 @@ let reconcile ~path ~at_end ~previous ~row_sha ~observed candidate =
 
 type append_failure = Refused_line | Unconfirmed of stop
 
-let append_at ~path ~at_end ~previous ~row_sha ~observed line =
-  match Log_store.append ~path ~at_end ?previous:row_sha line with
+let append_at ?prior_facts ~path ~at_end ~previous ~row_sha ~observed line =
+  match Log_store.append ~path ~at_end ?previous:row_sha ?prior_facts line with
   | Ok { new_end; row_sha; at = (_ : int) } -> Ok (new_end, row_sha)
   | Error (Log_store.Invalid_line _) -> Error Refused_line
   | Error (End_moved _ | Directory_unavailable _ | Write_failed _) ->
@@ -191,7 +192,6 @@ let append_at ~path ~at_end ~previous ~row_sha ~observed line =
 let first_boot ~location ~log_path ~snapshot_path ~turn_log_path ~at =
   let ( let* ) = Result.bind in
   let* start = turn_log_start turn_log_path in
-  let* () = if Float.is_finite at then Ok () else Error Store_unwritable in
   let* memory, digest =
     match read_snapshot snapshot_path with
     | Ok ((_, digest) as found) ->
@@ -279,7 +279,7 @@ let boot ~memory_dir ~turns_dir ~keeper_id ~at =
   let snapshot_path =
     Keeper_memory_os_current_layout.path_for_keepers_dir ~keepers_dir:memory_dir ~keeper_id
   in
-  match Opening.boot (journal log_path) with
+  match Recovery.Clock.boot Commit_time.valid at (journal log_path) with
   | Unreadable -> Error Log_unreadable
   | Retry -> Error Store_unwritable
   | Start ->
@@ -384,7 +384,7 @@ let prepare (tail : Log.line) reading =
 ;;
 
 let append t (line : Log.commit) =
-  append_at ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail)
+  append_at ~prior_facts:t.memory.facts ~path:t.log_path ~at_end:t.log_end ~previous:(Some t.tail)
     ~row_sha:(Some t.row_sha) ~observed:t.digest
     (Log.Committed line)
 ;;
@@ -500,12 +500,14 @@ let stamp_promotions location question (line : Log.commit) =
 (* Steps 2 to 5 of §8.2: the file holds the snapshot the last line names,
    the line follows that one, it is appended and synced, and the snapshot is
    written when the line changes it. *)
-let commit ?promotion t ~at ~cause ~effects ~reading =
-  let ( let* ) result next = match result with Ok x -> next x | Error stop -> Stopped stop in
-  let* make = prepare t.tail reading in
+let commit ?promotion t ~at ~cause ~(effects : Librarian_effects.t) ~reading =
+  let ( let* ) result next = match result with Ok x -> next x | Error outcome -> outcome in
+  let* make = prepare t.tail reading |> Result.map_error (fun stop -> Stopped stop) in
   match snapshot_held t with
   | Error stop -> Stopped stop
   | Ok () ->
+    let* () = Commit_time.check ~prior:t.memory.facts ~at ~cause ~effects
+      |> Result.map_error (fun detail -> Not_a_snapshot (Not_encodable detail)) in
     (match Envelope.next ~previous:t.memory ~at cause effects with
      | Error refusal -> Not_a_snapshot refusal
      | Ok next ->
@@ -544,10 +546,15 @@ let commit_read t ~at ~(question : Librarian_read_result.question) ~slot (plan :
   =
   (* The plan read what the question showed, and keeps a working state the
      question did not show. *)
-  let shown : Log.shown =
-    match plan.working_state with
-    | Kept | Replaced (_ : string) -> With_memory
-    | Alone state -> Item_alone state
+  let ( let* ) result next =
+    match result with Ok shown -> next shown | Error reason -> Not_a_snapshot reason
+  in
+  let* shown =
+    match question.shown, plan.working_state with
+    | Range _, (Kept | Replaced _) -> Ok Log.With_memory
+    | Item_alone _, Alone state -> Ok (Log.Item_alone state)
+    | Range _, Alone _ | Item_alone _, (Kept | Replaced _) ->
+      Error (Envelope.Facts_inconsistent "the plan and question disagree on memory visibility")
   in
   let cause =
     Log.Read
@@ -604,8 +611,10 @@ let compact_log t ~at =
   match snapshot_held t with
   | Error stop -> Error stop
   | Ok () ->
+    (* A rejected checkpoint must not publish an archive or a formation segment. *)
+    let ( let* ) = Result.bind in
+    let* () = Commit_time.clock at |> Result.map_error (fun _ -> Store_unwritable) in
     Librarian_archive.with_path_lock ~log_path:t.log_path (fun () ->
-      let ( let* ) = Result.bind in
       let* make = prepare t.tail Stays in
       (* Reject stale handles before publishing even the cold copy.
          The final replacement checks again under its write lock. *)

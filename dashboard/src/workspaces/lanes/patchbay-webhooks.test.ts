@@ -2036,6 +2036,87 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(false)
   })
 
+  const tenantA = { ...multiPortWebhookDecl, installationId: 'tenant-a' }
+  const tenantB = { ...multiPortWebhookDecl, installationId: 'tenant-b' }
+  function namedGithubWizard(declarations?: WebhookDeclarationInventory[]) {
+    return html`
+      <${PatchbayTriggerWizard} declarations=${declarations ?? []} loading=${declarations === undefined}
+        initialChoiceId="wh-github" preferredInstallationId="tenant-b" keepers=${['maker', 'reviewer']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+  }
+
+  it('keeps a hidden Keeper key owner when changing direction on the same module', async () => {
+    const changes: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) === '/api/v1/lane-addons/declaration/edit') {
+        changes.push(JSON.parse(String(init?.body)).change)
+      }
+      return jsonResponse({ error: 'stop after the draft' }, 400)
+    }) as typeof fetch
+    const view = render(coldGithubWizard(false))
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: '__create_new__' } })
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    fireEvent.change(view.getByRole('combobox', { name: '키 소유 주체' }), { target: { value: 'keeper' } })
+    fireEvent.input(view.getByLabelText('소유 Keeper'), { target: { value: 'maker' } })
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    fireEvent.click(view.getByTestId('pb-wiz-dir-outbound'))
+    fireEvent.input(view.getByTestId('pb-wiz-destination'), { target: { value: 'https://example.test/events' } })
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(changes).toMatchObject([{
+      kind: 'add_webhook',
+      fields: { direction: 'outbound', identity: { kind: 'keeper', keeper: 'maker' } },
+    }])
+  })
+
+  it('resolves the named installation after picking a Keeper target while the inventory loads', () => {
+    const view = render(namedGithubWizard())
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    const installation = view.getByRole('combobox', { name: '저장할 모듈' }) as HTMLSelectElement
+    expect(installation.value).toBe('tenant-b')
+    expect(installation.selectedOptions[0]?.textContent).toContain('확인 중')
+    expect(view.queryByTestId('pb-wiz-route-preview')).toBeNull()
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(namedGithubWizard([tenantA, tenantB]))
+    expect(installation.value).toBe('tenant-b')
+    const route = view.getByTestId('pb-wiz-route-preview').textContent
+    expect(route).toContain('addon:ops/tenant-b.out.github_event_2')
+    expect(route).toContain('@reviewer')
+  })
+
+  it('keeps an unnamed draft separate after a Keeper target was explicitly chosen', () => {
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    view.rerender(coldGithubWizard(false))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+  })
+
+  it('keeps explicit ownership in a new module even when a shared installation was named', () => {
+    const view = render(namedGithubWizard())
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    const owner = view.getByRole('combobox', { name: '키 소유 주체' }) as HTMLSelectElement
+    fireEvent.change(owner, { target: { value: 'keeper' } })
+    view.rerender(namedGithubWizard([tenantA, tenantB]))
+    expect(owner.value).toBe('keeper')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    expect(view.getByRole('status').textContent).toMatch(/tenant-b.*새 모듈/)
+  })
+
+  it.each(['missing', 'private'])('explains the new module fallback when the requested installation is %s', (reason) => {
+    const view = render(namedGithubWizard())
+    fireEvent.click(view.getByTestId('pb-wiz-target-keeper-reviewer'))
+    const privateB: WebhookDeclarationInventory = {
+      ...tenantB,
+      bindings: tenantB.bindings.map(b => ({ ...b, identity: { kind: 'keeper', keeper: 'maker' } })),
+    }
+    view.rerender(namedGithubWizard(reason === 'missing' ? [tenantA] : [tenantA, privateB]))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    const notice = view.getByRole('status').textContent
+    expect(notice).toMatch(/tenant-b.*새 모듈/)
+    expect(notice).toContain(reason === 'missing' ? '찾을 수 없' : 'Keeper 전용')
+  })
+
   it('builds and strictly parses Patchbay trigger deep-link paths', () => {
     expect(patchbayTriggersPath('wizard', 'webhook')).toBe('/lanes?view=patchbay&triggers=wizard&install=webhook')
     expect(patchbayTriggersPath('logs')).toBe('/lanes?view=patchbay&triggers=logs')

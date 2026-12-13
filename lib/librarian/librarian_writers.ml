@@ -37,9 +37,10 @@ let rec release_retiring t keeper =
   else release_retiring t keeper
 ;;
 
-let drop t = function
-  | Owner.Start writer -> Writer.abort_unstarted writer
-  | Retire (keeper, _) -> release_retiring t keeper
+let drop t job =
+  match Owner.cleanup job with
+  | Either.Right writer -> Writer.abort_unstarted writer
+  | Either.Left keeper -> release_retiring t keeper
 ;;
 
 let drain_unstarted t =
@@ -51,6 +52,16 @@ let drain_unstarted t =
       loop ()
   in
   loop ()
+;;
+
+let enqueue t job =
+  match Eio.Stream.add t.to_run job with
+  | () ->
+    if is_closed t then (drain_unstarted t; false) else true
+  | exception exn ->
+    let bt = Printexc.get_raw_backtrace () in
+    drop t job;
+    Printexc.raise_with_backtrace exn bt
 ;;
 
 let set_world_promotions_callback t cb = Atomic.set t.on_world_promotions cb
@@ -103,12 +114,7 @@ let start_reserved t keeper writer registered =
     abandon ();
     Error (miss closed)
   | true ->
-    Eio.Stream.add t.to_run (Owner.Start writer);
-    if is_closed t
-    then (
-      drain_unstarted t;
-      Error Machine.Writers_closed)
-    else Ok writer
+    if enqueue t (Owner.Start writer) then Ok writer else Error Machine.Writers_closed
 ;;
 
 let rec ensure t keeper =
@@ -311,12 +317,24 @@ let rec claim_retiring t keeper =
 ;;
 
 let pulse t keepers =
-  List.iter (fun keeper -> Result.iter Writer.pulse (ensure t keeper)) keepers;
+  let failed keeper operation exn =
+    Llm_provider.Reserved_exn.reraise_if_reserved exn;
+    Log.Keeper.warn ~keeper_name:keeper "librarian pulse %s failed: %s"
+      operation (Printexc.to_string exn)
+  in
+  List.iter
+    (fun keeper ->
+       match ensure t keeper with
+       | Ok writer -> Writer.pulse writer
+       | Error _ -> ()
+       | exception exn -> failed keeper "lookup" exn)
+    keepers;
   By_keeper.iter
     (fun keeper writer ->
-       if claim_retiring t keeper then (
-         Eio.Stream.add t.to_run (Owner.Retire (keeper, writer));
-         if is_closed t then drain_unstarted t))
+       match claim_retiring t keeper with
+       | false -> ()
+       | true -> ignore (enqueue t (Owner.Retire (keeper, writer)) : bool)
+       | exception exn -> failed keeper "retirement lookup" exn)
     (Atomic.get t.writers)
 ;;
 

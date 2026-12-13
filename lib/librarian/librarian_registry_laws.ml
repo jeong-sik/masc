@@ -101,4 +101,10 @@ module Owner =
 
   let eligible closed claimed registered =
     (&&) ((&&) (negb closed) (negb claimed)) (negb (registered ()))
+
+  (** val cleanup : ('a1, 'a2) work -> ('a1, 'a2) Either.t **)
+
+  let cleanup = function
+  | Start w -> Either.Right w
+  | Retire (k, _) -> Either.Left k
  end

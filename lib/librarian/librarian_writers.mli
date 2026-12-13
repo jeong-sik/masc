@@ -117,7 +117,9 @@ val declaration_changed : t -> Librarian_machine.declared option -> unit
     its writer and a pulse, and the writer of every Keeper that is no longer
     registered is retired asynchronously. A pulse from another domain
     queues both starts and retirements for the switch's own domain.
-    At most one retirement per Keeper is queued or waiting at a time. *)
+    At most one retirement per Keeper is queued or waiting at a time.
+    A failed lookup is logged for that Keeper and retried on another
+    pulse. Cancellation and reserved exceptions propagate. *)
 val pulse : t -> string list -> unit
 
 (** Notify a Keeper's writer that its anchored compaction epoch advanced. *)

@@ -525,6 +525,36 @@ let test_retirement_lookup_interrupted () =
     gone ())
 ;;
 
+let test_pulse_isolates_membership_failures () =
+  with_clock_switch (fun ~clock sw ->
+    Eio.Time.with_timeout_exn clock 10. @@ fun () ->
+    let failure = ref None in
+    let before_lookup () =
+      match !failure with
+      | None -> ()
+      | Some exn -> failure := None; raise exn
+    in
+    let f = fixture ~sw ~before_lookup [ "keeper-a"; "keeper-b" ] in
+    let keys () = List.map fst (Writers.statuses f.writers) in
+    failure := Some (Failure "first boot lookup");
+    Writers.pulse f.writers [ "keeper-a"; "keeper-b" ];
+    check (list string) "a later boot still runs" [ "keeper-b" ] (keys ());
+    check string "retry recovers the skipped Keeper" "written as commit 1" (write f "keeper-a" port);
+    check string "other owner remains available" "written as commit 1" (write f "keeper-b" port);
+    f.registered := [];
+    failure := Some (Failure "first removal lookup");
+    Writers.pulse f.writers [];
+    let rec await_keys wanted =
+      if keys () <> wanted then (Eio.Fiber.yield (); await_keys wanted)
+    in
+    await_keys [ "keeper-a" ];
+    Writers.pulse f.writers [];
+    await_keys [];
+    failure := Some Sys.Break;
+    check_raises "reserved exceptions are still visible" Sys.Break
+      (fun () -> Writers.pulse f.writers [ "keeper-a" ]))
+;;
+
 let test_retire_before_the_files_go () =
   with_switch (fun sw ->
     let f = fixture ~sw [ "keeper-a" ] in
@@ -879,6 +909,8 @@ let () =
         ; test_case "retire from another domain" `Quick test_pulse_from_another_domain
         ; test_case "retirement lookup raises after release" `Quick
             test_retirement_lookup_interrupted
+        ; test_case "a membership lookup cannot block the batch" `Quick
+            test_pulse_isolates_membership_failures
         ; test_case "a closed workspace does not unregister a Keeper" `Quick
             test_closed_table_is_not_retirement
         ; test_case "closure during reservation also releases a queued waiter" `Quick

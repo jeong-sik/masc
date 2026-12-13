@@ -17,3 +17,13 @@ Print Assumptions Routing.moved_store.
 Print Assumptions Routing.unavailable.
 Print Assumptions Routing.replacement.
 Print Assumptions Routing.two_roots.
+Print Assumptions Publication.primary_result.
+Print Assumptions Publication.no_false_success.
+Print Assumptions Publication.two_failures.
+Print Assumptions Publication.only_after_save.
+Print Assumptions Publication.at_most_once.
+Print Assumptions Publication.no_publication_before_rename.
+Print Assumptions Publication.cleanup_failed.
+Print Assumptions Publication.notified_when_saved.
+Print Assumptions Publication.signal_after_cancellation.
+Print Assumptions Publication.reentry.

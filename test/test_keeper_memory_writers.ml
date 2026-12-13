@@ -355,6 +355,38 @@ let test_source_notifies_only_its_workspace () =
   | _ -> fail "source growth was not latched"
 ;;
 
+let test_source_wake_survives_callback_failure () =
+  let exercise interrupt_notification =
+    with_writer_pair @@ fun ~keeper_id ~left ~right:_ ~active ~stopped ~save ->
+    let module Events = Masc.Keeper_memory_commit_notifications in
+    let cancelled = Eio.Cancel.Cancelled Exit in
+    let observed = ref 0 in
+    let unsubscribe =
+      Events.subscribe (fun event ->
+        if event.store = Source_bound && String.equal event.keeper_id keeper_id then (
+          incr observed;
+          if interrupt_notification then raise cancelled))
+    in
+    let release =
+      Source.install_commit_observer (fun ~keepers_dir:_ ~keeper_id:_ ->
+        if not interrupt_notification then raise Exit)
+    in
+    Fun.protect ~finally:(fun () -> release (); unsubscribe ()) @@ fun () ->
+    check_raises "callback exception is preserved" (if interrupt_notification then cancelled else Exit)
+      (fun () -> ignore (save left 600));
+    check int "one committed notification" 1 !observed;
+    check (list string) "a committed source still wakes its writer"
+      [ keeper_id ] (List.map fst (Writers.statuses active));
+    check bool "no other mailbox" true (List.is_empty (Writers.statuses stopped));
+    let _ = Writers.resume active keeper_id in
+    match List.assoc_opt keeper_id (Writers.held active) with
+    | Some (Held { pending_molt = { growth = Some _; _ }; _ }) -> ()
+    | _ -> fail "a saved signal was dropped on unwind"
+  in
+  exercise false;
+  exercise true
+;;
+
 let test_backstop_is_local () =
   with_writer_pair @@ fun ~keeper_id ~left ~right ~active:_ ~stopped ~save ->
   check string "other writer cannot open" "store stopped" (write right keeper_id "unavailable");
@@ -394,6 +426,7 @@ let () =
     [ ( "table"
       , [ test_case "lives with its switch" `Quick test_table_lives_with_its_switch
         ; test_case "one growth receiver" `Quick test_source_notifies_only_its_workspace
+        ; test_case "source wake on callback failure" `Quick test_source_wake_survives_callback_failure
         ; test_case "source location required" `Quick test_source_location_required
         ; test_case "local backstop" `Quick test_backstop_is_local
         ; test_case "a second start replaces it" `Quick test_a_second_start_replaces_the_table

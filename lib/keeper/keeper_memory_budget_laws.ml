@@ -55,3 +55,37 @@ module Routing =
       else None
     | None -> None
  end
+
+module Publication =
+ struct
+  type ('a, 'e) completion =
+  | Returned of 'a
+  | Threw of 'e
+
+  (** val finish :
+      ('a2 -> 'a2 -> 'a2) -> ('a1, 'a2) completion -> (unit, 'a2) completion
+      -> ('a1, 'a2) completion **)
+
+  let finish combine primary cleanup =
+    match primary with
+    | Returned a ->
+      (match cleanup with
+       | Returned _ -> Returned a
+       | Threw e -> Threw e)
+    | Threw a ->
+      (match cleanup with
+       | Returned _ -> Threw a
+       | Threw b -> Threw (combine a b))
+
+  type 'receipt boundary =
+  | Not_written
+  | Saved of 'receipt
+  | Dispatched
+
+  (** val publish : 'a1 boundary -> 'a1 boundary * 'a1 option **)
+
+  let publish = function
+  | Not_written -> (Dispatched, None)
+  | Saved row -> (Dispatched, (Some row))
+  | Dispatched -> (Dispatched, None)
+ end

@@ -25,3 +25,21 @@ module Routing :
     ('a2 -> 'a2 -> bool) -> ('a1, 'a2, 'a4) registry -> ('a4 -> 'a3 -> bool)
     -> 'a1 -> 'a2 -> 'a3 -> 'a4 option
  end
+
+module Publication :
+ sig
+  type ('a, 'e) completion =
+  | Returned of 'a
+  | Threw of 'e
+
+  val finish :
+    ('a2 -> 'a2 -> 'a2) -> ('a1, 'a2) completion -> (unit, 'a2) completion ->
+    ('a1, 'a2) completion
+
+  type 'receipt boundary =
+  | Not_written
+  | Saved of 'receipt
+  | Dispatched
+
+  val publish : 'a1 boundary -> 'a1 boundary * 'a1 option
+ end

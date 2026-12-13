@@ -27,14 +27,18 @@ import stat
 import time
 
 from models import (
+    APPLE_SONG_RE,
+    KEY_RE,
     AskState,
     PlaybackMode,
     ReactionKind,
     RequestStatus,
     SegmentKind,
     SegmentStatus,
+    ShiftStatus,
     SignalKind,
     TrackSource,
+    apple_song_id,
     directory,
     handle,
     https_url,
@@ -43,6 +47,7 @@ from models import (
     plain,
     read_private_file,
     slug,
+    soundcloud_track_url,
     spotify_track_uri,
     token,
     video_id,
@@ -162,6 +167,24 @@ CREATE TABLE IF NOT EXISTS reactions (
     PRIMARY KEY (channel, slot_start, kind)
 );
 
+CREATE TABLE IF NOT EXISTS shifts (
+    id TEXT PRIMARY KEY,
+    channel TEXT NOT NULL DEFAULT 'main',
+    slot_start INTEGER NOT NULL,
+    slot_end INTEGER NOT NULL,
+    show_title TEXT NOT NULL DEFAULT '',
+    host TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'committed',
+    note TEXT NOT NULL DEFAULT '',
+    breaks_delivered INTEGER NOT NULL DEFAULT 0,
+    missed_breaks INTEGER NOT NULL DEFAULT 0,
+    last_checkin_at REAL,
+    created_at REAL NOT NULL,
+    updated_at REAL NOT NULL,
+    UNIQUE(channel, slot_start)
+);
+CREATE INDEX IF NOT EXISTS idx_shifts_host_window ON shifts(host, slot_start, slot_end, status);
+
 CREATE TABLE IF NOT EXISTS signals (
     id TEXT PRIMARY KEY,
     binding TEXT NOT NULL,
@@ -183,9 +206,13 @@ CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, deliver
 
 def _signal_priority(kind: SignalKind | str) -> int:
     k = str(kind)
-    if k in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY):
+    if k in (SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.HUMAN_REQUEST, SignalKind.HUMAN_REPLY):
         return 10
-    if k == SignalKind.LISTENER_REQUEST:
+    if k in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING):
+        return 9
+    if k == SignalKind.SHIFT_INVITE:
+        return 6
+    if k in (SignalKind.LISTENER_REQUEST, SignalKind.EXTERNAL_AGENT_REQUEST):
         return 5
     return 1
 
@@ -209,7 +236,18 @@ class RadioStore:
                 (PlaybackMode.LIVE.value,),
             )
 
+        self._close_callbacks: list = []
+
+    def register_close(self, callback) -> None:
+        self._close_callbacks.append(callback)
+
     def close(self):
+        for cb in reversed(self._close_callbacks):
+            try:
+                cb()
+            except Exception:
+                pass
+        self._close_callbacks.clear()
         self.db.close()
 
     @contextmanager
@@ -402,14 +440,37 @@ class RadioStore:
             if not vid:
                 raise ValueError("YouTube track requires a valid 11-character video ID")
             clean_id = vid
-            clean_url = https_url(url) if url else f"https://www.youtube.com/watch?v={vid}"
+            clean_url = f"https://www.youtube.com/watch?v={vid}"
             clean_local = None
         elif source == TrackSource.SPOTIFY:
             uri = spotify_track_uri(track_id)
             if not uri:
                 raise ValueError("Spotify track requires a valid spotify:track URI")
             clean_id = uri
-            clean_url = https_url(url) if url else f"https://open.spotify.com/track/{uri.split(':')[-1]}"
+            clean_url = f"https://open.spotify.com/track/{uri.split(':')[-1]}"
+            clean_local = None
+        elif source == TrackSource.APPLE_MUSIC:
+            aid = apple_song_id(track_id) or (
+                track_id.removeprefix("apple:") if isinstance(track_id, str) and APPLE_SONG_RE.fullmatch(track_id.removeprefix("apple:")) else None
+            )
+            if not aid:
+                raise ValueError("Apple Music track requires a valid song ID or music.apple.com URL")
+            clean_id = f"apple:{aid}"
+            clean_url = f"https://music.apple.com/us/song/{aid}"
+            clean_local = None
+        elif source == TrackSource.SOUNDCLOUD:
+            sc_url = soundcloud_track_url(url or track_id)
+            if not sc_url:
+                raise ValueError("SoundCloud track requires a valid https://soundcloud.com/<user>/<track> URL")
+            clean_id = f"sc:{identity('radio-sc-v1', sc_url)[:32]}"
+            clean_url = sc_url
+            clean_local = None
+        elif source == TrackSource.VAULT:
+            asset_id = track_id.removeprefix("vault:") if isinstance(track_id, str) else ""
+            if not KEY_RE.fullmatch(asset_id):
+                raise ValueError("Vault track requires a valid vault:<sha256> ID")
+            clean_id = f"vault:{asset_id}"
+            clean_url = ""
             clean_local = None
         else:
             if not isinstance(track_id, str) or not track_id.startswith("local:") or not local_path or "\x00" in local_path:
@@ -530,16 +591,53 @@ class RadioStore:
             for entry in raw:
                 if not isinstance(entry, dict):
                     continue
-                vid = entry.get("video") or entry.get("id")
+                raw_source = entry.get("source")
+                explicit_src = (
+                    TrackSource(raw_source)
+                    if isinstance(raw_source, str) and raw_source in {s.value for s in TrackSource}
+                    else None
+                )
+                vid: str | None = None
+                inferred_src: TrackSource | None = None
+                if isinstance(entry.get("spotify_uri"), str) and entry["spotify_uri"].strip():
+                    vid = entry["spotify_uri"].strip()
+                    inferred_src = TrackSource.SPOTIFY
+                elif isinstance(entry.get("apple_song"), str) and entry["apple_song"].strip():
+                    raw_ap = entry["apple_song"].strip()
+                    vid = f"apple:{raw_ap}" if APPLE_SONG_RE.fullmatch(raw_ap) else raw_ap
+                    inferred_src = TrackSource.APPLE_MUSIC
+                elif isinstance(entry.get("soundcloud_url"), str) and entry["soundcloud_url"].strip():
+                    vid = entry["soundcloud_url"].strip()
+                    inferred_src = TrackSource.SOUNDCLOUD
+                elif isinstance(entry.get("video"), str) and entry["video"].strip():
+                    vid = entry["video"].strip()
+                    inferred_src = TrackSource.YOUTUBE
+                else:
+                    fallback = entry.get("id") or entry.get("url")
+                    if isinstance(fallback, str) and fallback.strip():
+                        vid = fallback.strip()
+                        if spotify_track_uri(vid):
+                            inferred_src = TrackSource.SPOTIFY
+                        elif apple_song_id(vid) or vid.startswith("apple:"):
+                            inferred_src = TrackSource.APPLE_MUSIC
+                        elif soundcloud_track_url(vid):
+                            inferred_src = TrackSource.SOUNDCLOUD
+                        elif vid.startswith("vault:"):
+                            inferred_src = TrackSource.VAULT
+                        else:
+                            inferred_src = TrackSource.YOUTUBE
                 artist = entry.get("artist")
                 title = entry.get("title")
                 seconds = entry.get("seconds")
                 if not (isinstance(vid, str) and isinstance(artist, str) and isinstance(title, str) and type(seconds) is int):
                     continue
+                src = explicit_src or inferred_src or TrackSource.YOUTUBE
+                if src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(vid):
+                    vid = f"apple:{vid}"
                 try:
                     self.upsert_track(
                         track_id=vid,
-                        source=TrackSource.YOUTUBE,
+                        source=src,
                         artist=artist,
                         title=title,
                         seconds=seconds,
@@ -895,6 +993,43 @@ class RadioStore:
             )
             return cur.rowcount
 
+    def expire_stale_panel_asks(
+        self,
+        channel_id: str,
+        cutoff_ts: float,
+        *,
+        now: float | None = None,
+    ) -> list[dict]:
+        """Expire unanswered OPEN panel asks older than cutoff_ts so a silent guest never deadlocks air."""
+        cid = slug(channel_id, "channel")
+        ts = time.time() if now is None else now
+        with self.transaction():
+            rows = self.db.execute(
+                """
+                SELECT * FROM panel_asks
+                WHERE channel = ? AND state = ? AND created_at <= ?
+                ORDER BY created_at ASC
+                """,
+                (cid, AskState.OPEN.value, float(cutoff_ts)),
+            ).fetchall()
+            if not rows:
+                return []
+            ids = [r["id"] for r in rows]
+            placeholders = ",".join("?" for _ in ids)
+            self.db.execute(
+                f"UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
+                f"WHERE id IN ({placeholders}) AND state = ?",
+                (AskState.EXPIRED.value, "timeout", ts, *ids, AskState.OPEN.value),
+            )
+        expired: list[dict] = []
+        for r in rows:
+            item = dict(r)
+            item["state"] = AskState.EXPIRED.value
+            item["decline_reason"] = "timeout"
+            item["updated_at"] = ts
+            expired.append(item)
+        return expired
+
     def thread_meta(self, thread_id: str) -> dict | None:
         row = self.db.execute(
             "SELECT channel, host, guest FROM panel_asks WHERE thread_id = ? ORDER BY turn_index ASC LIMIT 1",
@@ -1042,6 +1177,280 @@ class RadioStore:
                 counts[row["kind"]] = int(row["count"])
         return counts
 
+    # ---- DJ Shift Commitments (2-Hour Booth Continuity) ----
+
+    def _row_to_shift(self, row: sqlite3.Row | None) -> dict | None:
+        return dict(row) if row is not None else None
+
+    def find_shift_conflict(
+        self,
+        host: str,
+        channel: str,
+        slot_start: int,
+        slot_end: int,
+        *,
+        exclude_id: str | None = None,
+    ) -> dict | None:
+        clean_host = handle(host)
+        cid = slug(channel, "channel")
+        if exclude_id is not None:
+            row = self.db.execute(
+                """
+                SELECT id, channel, slot_start, slot_end FROM shifts
+                WHERE host = ? AND channel != ? AND id != ?
+                  AND status IN (?, ?)
+                  AND slot_start < ? AND slot_end > ?
+                LIMIT 1
+                """,
+                (
+                    clean_host, cid, exclude_id,
+                    ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value,
+                    int(slot_end), int(slot_start),
+                ),
+            ).fetchone()
+        else:
+            row = self.db.execute(
+                """
+                SELECT id, channel, slot_start, slot_end FROM shifts
+                WHERE host = ? AND channel != ?
+                  AND status IN (?, ?)
+                  AND slot_start < ? AND slot_end > ?
+                LIMIT 1
+                """,
+                (
+                    clean_host, cid,
+                    ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value,
+                    int(slot_end), int(slot_start),
+                ),
+            ).fetchone()
+        return dict(row) if row is not None else None
+
+    def upsert_shift(
+        self,
+        *,
+        channel: str,
+        slot_start: int,
+        slot_end: int,
+        show_title: str,
+        host: str,
+        status: ShiftStatus = ShiftStatus.COMMITTED,
+        note: str = "",
+        now: float | None = None,
+    ) -> dict:
+        cid = slug(channel, "channel")
+        clean_host = handle(host)
+        if not isinstance(slot_start, int) or not isinstance(slot_end, int) or slot_end <= slot_start:
+            raise ValueError("Shift requires valid slot_start < slot_end")
+        clean_title = plain(show_title, 120) if show_title else cid
+        clean_note = plain(note, 200) if note else ""
+        ts = time.time() if now is None else now
+        shift_id = identity("radio-shift-v1", cid, slot_start)
+        with self.transaction():
+            if status in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
+                conflict = self.db.execute(
+                    """
+                    SELECT id, channel, slot_start, slot_end FROM shifts
+                    WHERE host = ? AND channel != ?
+                      AND status IN (?, ?)
+                      AND slot_start < ? AND slot_end > ?
+                    LIMIT 1
+                    """,
+                    (clean_host, cid, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, slot_end, slot_start),
+                ).fetchone()
+                if conflict is not None:
+                    raise ValueError(
+                        f"Host '{clean_host}' already has an overlapping shift commitment on channel '{conflict['channel']}'"
+                    )
+            self.db.execute(
+                """
+                INSERT INTO shifts(
+                    id, channel, slot_start, slot_end, show_title, host, status,
+                    note, breaks_delivered, missed_breaks, last_checkin_at, created_at, updated_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 0, 0, NULL, ?, ?)
+                ON CONFLICT(channel, slot_start) DO UPDATE SET
+                    slot_end = excluded.slot_end,
+                    show_title = excluded.show_title,
+                    host = excluded.host,
+                    status = excluded.status,
+                    note = CASE WHEN excluded.note != '' THEN excluded.note ELSE shifts.note END,
+                    updated_at = excluded.updated_at
+                """,
+                (shift_id, cid, slot_start, slot_end, clean_title, clean_host, status.value, clean_note, ts, ts),
+            )
+            row = self.db.execute("SELECT * FROM shifts WHERE channel = ? AND slot_start = ?", (cid, slot_start)).fetchone()
+        return dict(row)
+
+    def get_shift(self, channel: str, slot_start: int) -> dict | None:
+        cid = slug(channel, "channel")
+        row = self.db.execute(
+            "SELECT * FROM shifts WHERE channel = ? AND slot_start = ?",
+            (cid, int(slot_start)),
+        ).fetchone()
+        return self._row_to_shift(row)
+
+    def get_shift_by_id(self, shift_id: str) -> dict | None:
+        if not isinstance(shift_id, str):
+            return None
+        row = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
+        return self._row_to_shift(row)
+
+    def active_shift_for_host(self, host: str, now: float) -> dict | None:
+        clean_host = handle(host)
+        row = self.db.execute(
+            """
+            SELECT * FROM shifts
+            WHERE host = ? AND status IN (?, ?) AND slot_start <= ? AND slot_end > ?
+            ORDER BY slot_start DESC LIMIT 1
+            """,
+            (clean_host, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, now),
+        ).fetchone()
+        return self._row_to_shift(row)
+
+    def list_shifts(
+        self,
+        *,
+        channel: str | None = None,
+        host: str | None = None,
+        since: float | None = None,
+        until: float | None = None,
+        limit: int = 40,
+    ) -> list[dict]:
+        clauses: list[str] = []
+        params: list = []
+        if channel is not None:
+            clauses.append("channel = ?")
+            params.append(slug(channel, "channel"))
+        if host is not None:
+            clauses.append("host = ?")
+            params.append(handle(host))
+        if since is not None:
+            clauses.append("slot_end > ?")
+            params.append(float(since))
+        if until is not None:
+            clauses.append("slot_start < ?")
+            params.append(float(until))
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        lim = max(1, min(int(limit), 100))
+        rows = self.db.execute(
+            f"SELECT * FROM shifts {where} ORDER BY slot_start ASC LIMIT ?",
+            (*params, lim),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def transition_shift(
+        self,
+        shift_id: str,
+        status: ShiftStatus,
+        *,
+        expected_host: str | None = None,
+        note: str | None = None,
+        now: float | None = None,
+    ) -> dict:
+        ts = time.time() if now is None else now
+        clean_note = plain(note, 200) if note else None
+        with self.transaction():
+            row = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
+            if row is None:
+                raise ValueError("Shift not found")
+            if expected_host is not None and row["host"] != expected_host:
+                raise ValueError(f"Shift is assigned to '{row['host']}', not '{expected_host}'")
+            if status in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
+                conflict = self.db.execute(
+                    """
+                    SELECT id, channel FROM shifts
+                    WHERE host = ? AND channel != ? AND id != ?
+                      AND status IN (?, ?)
+                      AND slot_start < ? AND slot_end > ?
+                    LIMIT 1
+                    """,
+                    (
+                        row["host"], row["channel"], shift_id,
+                        ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value,
+                        row["slot_end"], row["slot_start"],
+                    ),
+                ).fetchone()
+                if conflict is not None:
+                    raise ValueError(
+                        f"Host '{row['host']}' already has an overlapping shift commitment on channel '{conflict['channel']}'"
+                    )
+            self.db.execute(
+                """
+                UPDATE shifts
+                SET status = ?, note = COALESCE(?, note), updated_at = ?
+                WHERE id = ?
+                """,
+                (status.value, clean_note, ts, shift_id),
+            )
+            updated = self.db.execute("SELECT * FROM shifts WHERE id = ?", (shift_id,)).fetchone()
+        return dict(updated)
+
+    def complete_expired_shifts(self, channel: str, now: float) -> int:
+        cid = slug(channel, "channel")
+        with self.transaction():
+            cur = self.db.execute(
+                """
+                UPDATE shifts SET status = ?, updated_at = ?
+                WHERE channel = ? AND status IN (?, ?) AND slot_end <= ?
+                """,
+                (ShiftStatus.COMPLETED.value, now, cid, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now),
+            )
+            return cur.rowcount
+
+    def record_shift_break(self, channel: str, slot_start: int, now: float) -> None:
+        cid = slug(channel, "channel")
+        with self.transaction():
+            self.db.execute(
+                """
+                UPDATE shifts
+                SET breaks_delivered = breaks_delivered + 1,
+                    last_checkin_at = ?,
+                    status = CASE WHEN status = ? THEN ? ELSE status END,
+                    updated_at = ?
+                WHERE channel = ? AND slot_start = ?
+                """,
+                (now, ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value, now, cid, int(slot_start)),
+            )
+
+    def record_shift_miss(self, channel: str, slot_start: int, now: float) -> None:
+        cid = slug(channel, "channel")
+        with self.transaction():
+            self.db.execute(
+                """
+                UPDATE shifts
+                SET missed_breaks = missed_breaks + 1, updated_at = ?
+                WHERE channel = ? AND slot_start = ? AND status IN (?, ?)
+                """,
+                (now, cid, int(slot_start), ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value),
+            )
+
+    def previous_show_handover(self, channel: str, before_ts: float) -> dict | None:
+        """Return the last spoken segment and track before `before_ts` for smooth baton-pass continuity."""
+        cid = slug(channel, "channel")
+        voice_row = self.db.execute(
+            """
+            SELECT speaker, speaker_name, text, started_at FROM segments
+            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
+            ORDER BY started_at DESC LIMIT 1
+            """,
+            (cid, SegmentKind.VOICE.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
+        ).fetchone()
+        track_row = self.db.execute(
+            """
+            SELECT title, started_at FROM segments
+            WHERE channel = ? AND kind = ? AND status IN (?, ?) AND started_at < ?
+            ORDER BY started_at DESC LIMIT 1
+            """,
+            (cid, SegmentKind.TRACK.value, SegmentStatus.FINISHED.value, SegmentStatus.PLAYING.value, before_ts),
+        ).fetchone()
+        if voice_row is None and track_row is None:
+            return None
+        return {
+            "previous_host": voice_row["speaker"] if voice_row else None,
+            "previous_host_name": voice_row["speaker_name"] if voice_row else None,
+            "closing_words": (voice_row["text"] or "")[:240] if voice_row else None,
+            "last_track": track_row["title"] if track_row else None,
+        }
+
     # ---- Patchbay Signal Outbox ----
 
     def enqueue_signal(
@@ -1058,6 +1467,8 @@ class RadioStore:
         sig_id = identity("radio-sig-v2", binding, kind.value, dedup_key)
         prio = _signal_priority(kind)
         with self.transaction():
+            if self.db.execute("SELECT 1 FROM signals WHERE id = ?", (sig_id,)).fetchone() is not None:
+                return sig_id
             if coalesce_key:
                 self.db.execute(
                     """

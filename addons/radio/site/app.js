@@ -4,11 +4,13 @@
 
   const VIDEO_RE = /^[A-Za-z0-9_-]{11}$/;
   const SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+  const MEDIA_PATH_RE = /^\/media\/[0-9a-f]{64}$/;
   const PLAYLIST_PAGE_SIZE = 20;
   const ON_AIR_FAIL_STOP_THRESHOLD = 2;
 
   const params = new URLSearchParams(window.location.search);
   let activeChannel = (params.get("ch") && SLUG_RE.test(params.get("ch"))) ? params.get("ch") : "";
+  let stationCapabilities = { stage: false, apple_music: false, spotify_soloist: false, local_channel: null };
   let channelSeq = 0;
   let onAirSeq = 0;
   let stationSeq = 0;
@@ -77,8 +79,36 @@
     return resp.json();
   }
 
+  function stopSpotifyIfEnabled(channelId) {
+    if (!stationCapabilities.spotify_soloist) return;
+    const ch = typeof channelId === "string" ? channelId : activeChannel;
+    if (stationCapabilities.local_channel && ch && ch !== stationCapabilities.local_channel) {
+      return;
+    }
+    const payload = ch ? { channel: ch } : {};
+    fetch("/spotify/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      credentials: "same-origin",
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  }
+
+  function extLinkLabel(urlStr) {
+    if (typeof urlStr !== "string") return "Open link";
+    try {
+      const host = new URL(urlStr).hostname.toLowerCase();
+      if (host === "youtube.com" || host.endsWith(".youtube.com") || host === "youtu.be") return "Open on YouTube";
+      if (host === "music.apple.com") return "Open in Apple Music";
+      if (host === "open.spotify.com") return "Open in Spotify";
+      if (host === "soundcloud.com" || host === "www.soundcloud.com") return "Open on SoundCloud";
+    } catch (_) {}
+    return "Open link";
+  }
+
   function switchChannel(chId) {
     if (chId === activeChannel) return;
+    const prevChannel = activeChannel;
     channelSeq += 1;
     onAirSeq += 1;
     stationSeq += 1;
@@ -99,6 +129,7 @@
     playlistNextBefore = null;
     lastShowsKey = "";
     if (window.RadioPlayer) window.RadioPlayer.stop();
+    stopSpotifyIfEnabled(prevChannel);
     refreshAll();
   }
 
@@ -206,6 +237,14 @@
           a.rel = "noopener noreferrer";
           a.textContent = item.title || `${tr.artist} - ${tr.title}`;
           left.appendChild(a);
+        } else if (tr && safeHttpsUrl(tr.url)) {
+          const a = document.createElement("a");
+          a.className = "ext-link";
+          a.href = safeHttpsUrl(tr.url);
+          a.target = "_blank";
+          a.rel = "noopener noreferrer";
+          a.textContent = item.title || `${tr.artist} - ${tr.title}`;
+          left.appendChild(a);
         } else {
           left.textContent = item.title || "Track";
         }
@@ -223,19 +262,115 @@
   }
 
   function updateProgress() {
-    if (!lastOnAir || lastOnAir.state !== "live" || !lastOnAir.playing) {
+    if (!lastOnAir || lastOnAir.state !== "live" || (!lastOnAir.playing && !lastOnAir.stage)) {
       $("progress-fill").style.width = "0%";
       $("time-elapsed").textContent = "0:00";
       $("time-total").textContent = "0:00";
       return;
     }
-    const seg = lastOnAir.playing;
-    const dur = Math.max(1, Number(seg.duration) || 1);
     const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
-    const elapsed = Math.min(dur, Math.max(0, (Number(seg.elapsed) || 0) + drift));
+    let dur;
+    let baseElapsed;
+    if (lastOnAir.playing) {
+      const seg = lastOnAir.playing;
+      dur = Math.max(1, Number(seg.duration) || 1);
+      baseElapsed = Number(seg.elapsed) || 0;
+    } else {
+      const stage = lastOnAir.stage;
+      const span = (typeof stage.until === "number" && typeof stage.started === "number")
+        ? (stage.until - stage.started)
+        : ((Number(stage.elapsed) || 0) + (Number(stage.remaining) || 0));
+      dur = Math.max(1, Number(span) || 1);
+      baseElapsed = Number(stage.elapsed) || 0;
+    }
+    const elapsed = Math.min(dur, Math.max(0, baseElapsed + drift));
     $("progress-fill").style.width = `${Math.min(100, (elapsed / dur) * 100).toFixed(1)}%`;
     $("time-elapsed").textContent = formatTime(elapsed);
     $("time-total").textContent = formatTime(dur);
+  }
+
+  function renderStage(data) {
+    const stageWrap = $("broadcast-stage");
+    const stageImg = $("stage-image");
+    const chyronEl = $("chyron");
+    const badgeEl = $("chyron-badge");
+    const headlineEl = $("chyron-headline");
+    const tickerEl = $("chyron-ticker");
+    const stripEl = $("speaker-strip");
+    const spotifyBtn = $("spotify-sync-btn");
+    const stage = (data && data.state === "live") ? data.stage : null;
+
+    if (spotifyBtn) {
+      const segTrack = data && data.playing ? data.playing.track : null;
+      const hasSpotify = Boolean(
+        stationCapabilities.spotify_soloist
+        && data && data.state === "live"
+        && ((segTrack && segTrack.spotify_uri) || (stage && stage.spotify_uri))
+      );
+      spotifyBtn.hidden = !hasSpotify;
+    }
+
+    if (!stageWrap) return;
+    if (!stage) {
+      stageWrap.hidden = true;
+      if (stageImg) stageImg.hidden = true;
+      if (chyronEl) chyronEl.hidden = true;
+      if (stripEl) stripEl.hidden = true;
+      return;
+    }
+
+    let visible = false;
+    if (stageImg) {
+      if (stage.visual_kind === "image" && typeof stage.visual_url === "string" && MEDIA_PATH_RE.test(stage.visual_url)) {
+        if (stageImg.getAttribute("src") !== stage.visual_url) {
+          stageImg.src = stage.visual_url;
+        }
+        stageImg.alt = stage.title || "Broadcast visual";
+        stageImg.hidden = false;
+        visible = true;
+      } else {
+        stageImg.hidden = true;
+      }
+    }
+    if (stage.visual_kind === "video" && stage.visual_url) {
+      visible = true;
+    }
+
+    const ch = stage.chyron || {};
+    if (chyronEl) {
+      const hasChyron = Boolean(ch.badge || ch.headline || ch.ticker);
+      chyronEl.hidden = !hasChyron;
+      if (hasChyron) {
+        visible = true;
+        if (badgeEl) {
+          badgeEl.textContent = ch.badge || stage.mode.toUpperCase();
+          badgeEl.hidden = !badgeEl.textContent;
+        }
+        if (headlineEl) headlineEl.textContent = ch.headline || stage.title || "";
+        if (tickerEl) tickerEl.textContent = ch.ticker || stage.subtitle || "";
+      }
+    }
+
+    if (stripEl) {
+      stripEl.textContent = "";
+      if (Array.isArray(stage.speakers) && stage.speakers.length) {
+        for (const sp of stage.speakers) {
+          const chip = document.createElement("span");
+          chip.className = "speaker-chip";
+          const label = typeof sp === "string"
+            ? sp
+            : [sp.name, sp.role].filter(Boolean).join(" · ");
+          chip.textContent = label;
+          stripEl.appendChild(chip);
+        }
+        stripEl.hidden = false;
+        visible = true;
+      } else {
+        stripEl.hidden = true;
+      }
+    }
+
+    stageWrap.hidden = !visible;
   }
 
   function renderOnAir(data, forceResync) {
@@ -265,7 +400,19 @@
     const npText = $("np-text");
     if (data.state === "live" && data.playing) {
       const seg = data.playing;
-      const kindMap = { voice: seg.is_panel ? "PANEL" : "HOST", track: "MUSIC", spot: "SPOT" };
+      const srcLabelMap = {
+        youtube: "MUSIC · YOUTUBE",
+        spotify: "MUSIC · SPOTIFY",
+        apple_music: "MUSIC · APPLE",
+        soundcloud: "MUSIC · SOUNDCLOUD",
+        local: "MUSIC · LOCAL",
+        vault: "MUSIC · VAULT",
+      };
+      const kindMap = {
+        voice: seg.is_panel ? "PANEL" : "HOST",
+        track: (seg.track && srcLabelMap[seg.track.source]) || "MUSIC",
+        spot: "SPOT",
+      };
       $("np-kind").textContent = kindMap[seg.kind] || "LIVE";
       $("np-speaker").textContent = seg.speaker || "";
       $("np-title").textContent = seg.title || (seg.track ? `${seg.track.artist} - ${seg.track.title}` : "On Air");
@@ -279,17 +426,50 @@
 
       if (seg.track && seg.track.video && VIDEO_RE.test(seg.track.video)) {
         extLink.href = `https://www.youtube.com/watch?v=${seg.track.video}`;
+        extLink.textContent = "Open on YouTube";
         extLink.dataset.video = seg.track.video;
         extLink.hidden = false;
       } else {
         const safe = seg.track ? safeHttpsUrl(seg.track.url) : null;
         if (safe) {
           extLink.href = safe;
+          extLink.textContent = extLinkLabel(safe);
           delete extLink.dataset.video;
           extLink.hidden = false;
         } else {
+          delete extLink.dataset.video;
           extLink.hidden = true;
         }
+      }
+    } else if (data.state === "live" && data.stage) {
+      const stage = data.stage;
+      $("np-kind").textContent = (stage.mode || "STAGE").toUpperCase();
+      $("np-speaker").textContent = (stage.chyron && stage.chyron.credit) || "";
+      $("np-title").textContent = stage.title || "Live Stage";
+      if (stage.subtitle) {
+        npText.textContent = stage.subtitle;
+        npText.hidden = false;
+      } else {
+        npText.hidden = true;
+      }
+      if (stage.video && VIDEO_RE.test(stage.video)) {
+        extLink.href = `https://www.youtube.com/watch?v=${stage.video}`;
+        extLink.textContent = "Open on YouTube";
+        extLink.dataset.video = stage.video;
+        extLink.hidden = false;
+      } else if (stage.apple_music) {
+        extLink.href = `https://music.apple.com/us/song/${stage.apple_music}`;
+        extLink.textContent = "Open in Apple Music";
+        delete extLink.dataset.video;
+        extLink.hidden = false;
+      } else if (stage.spotify_uri && stage.spotify_uri.startsWith("spotify:track:")) {
+        extLink.href = `https://open.spotify.com/track/${stage.spotify_uri.split(":").pop()}`;
+        extLink.textContent = "Open in Spotify";
+        delete extLink.dataset.video;
+        extLink.hidden = false;
+      } else {
+        delete extLink.dataset.video;
+        extLink.hidden = true;
       }
     } else {
       $("np-kind").textContent = data.state === "off" ? "OFF AIR" : "STANDBY";
@@ -298,6 +478,7 @@
         ? "Broadcast paused"
         : "Waiting for host or next track";
       npText.hidden = true;
+      delete extLink.dataset.video;
       extLink.hidden = true;
     }
 
@@ -321,6 +502,7 @@
       upWrap.hidden = true;
     }
 
+    renderStage(data);
     updateProgress();
     if (window.RadioPlayer) {
       window.RadioPlayer.sync(data, 0, forceResync ? { force: true } : undefined);
@@ -343,6 +525,21 @@
       if (data.station && data.station.name) {
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;
+      }
+      if (data.capabilities && typeof data.capabilities === "object") {
+        stationCapabilities = {
+          stage: Boolean(data.capabilities.stage),
+          apple_music: Boolean(data.capabilities.apple_music),
+          spotify_soloist: Boolean(data.capabilities.spotify_soloist),
+          local_channel: typeof data.capabilities.local_channel === "string" ? data.capabilities.local_channel : null,
+        };
+        if (window.RadioPlayer && typeof window.RadioPlayer.setCapabilities === "function") {
+          window.RadioPlayer.setCapabilities(stationCapabilities);
+        }
+        const appleBtn = $("apple-connect-btn");
+        if (appleBtn) {
+          appleBtn.hidden = !stationCapabilities.apple_music;
+        }
       }
       $("station-motto").textContent = (data.station && data.station.motto) || "";
       if (!activeChannel && data.selected_channel) {
@@ -431,10 +628,13 @@
   // Live YouTube t= offset computed at click time
   $("ext-link").addEventListener("click", (ev) => {
     const vid = ev.currentTarget.dataset.video;
-    if (vid && VIDEO_RE.test(vid) && lastOnAir && lastOnAir.playing) {
-      const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
-      const t = Math.max(0, Math.floor((lastOnAir.playing.elapsed || 0) + drift));
-      ev.currentTarget.href = `https://www.youtube.com/watch?v=${vid}&t=${t}s`;
+    if (vid && VIDEO_RE.test(vid) && lastOnAir && lastOnAir.state === "live") {
+      const source = lastOnAir.playing || lastOnAir.stage;
+      if (source) {
+        const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
+        const t = Math.max(0, Math.floor((Number(source.elapsed) || 0) + drift));
+        ev.currentTarget.href = `https://www.youtube.com/watch?v=${vid}&t=${t}s`;
+      }
     }
   });
 
@@ -448,6 +648,8 @@
     if (isNowTuned && lastOnAir) {
       const drift = (Date.now() - lastOnAirReceivedAt) / 1000;
       window.RadioPlayer.sync(lastOnAir, drift);
+    } else if (!isNowTuned) {
+      stopSpotifyIfEnabled();
     }
   });
 
@@ -523,8 +725,16 @@
           b.textContent = item.store ? `${label} [${item.store}]` : label;
           b.addEventListener("click", () => {
             discoverSeq += 1;
-            $("req-query").value = label;
-            $("req-track-id").value = item.provider === "catalog" && item.id ? item.id : "";
+            const isCatalog = item.provider === "catalog" && item.id;
+            const directRef = !isCatalog && (
+              item.provider === "spotify"
+              || item.provider === "apple_music"
+              || item.provider === "soundcloud"
+            ) && typeof item.ref === "string" && item.ref.trim()
+              ? item.ref.trim()
+              : "";
+            $("req-query").value = directRef || label;
+            $("req-track-id").value = isCatalog ? item.id : "";
             $("req-video").value = item.video && VIDEO_RE.test(item.video) ? item.video : "";
             box.hidden = true;
           });
@@ -574,6 +784,36 @@
       submitBtn.disabled = false;
     }
   });
+
+  const appleBtn = $("apple-connect-btn");
+  if (appleBtn) {
+    appleBtn.addEventListener("click", async () => {
+      if (!window.RadioPlayer || typeof window.RadioPlayer.connectAppleMusic !== "function") return;
+      appleBtn.disabled = true;
+      try {
+        const ok = await window.RadioPlayer.connectAppleMusic();
+        appleBtn.textContent = ok ? "Apple Music Connected" : "Connect Apple Music";
+      } catch (_) {
+        appleBtn.textContent = "Apple Music Unavailable";
+      } finally {
+        appleBtn.disabled = false;
+      }
+    });
+  }
+
+  const spotifyBtn = $("spotify-sync-btn");
+  if (spotifyBtn) {
+    spotifyBtn.addEventListener("click", async () => {
+      try {
+        await fetch("/spotify/sync", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "same-origin",
+          body: JSON.stringify({ channel: activeChannel || undefined, force: true }),
+        });
+      } catch (_) {}
+    });
+  }
 
   $("more").addEventListener("click", () => {
     if (playlistNextBefore) refreshPlaylist(playlistNextBefore);

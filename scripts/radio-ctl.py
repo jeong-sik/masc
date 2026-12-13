@@ -124,10 +124,11 @@ def verify_workspace_server(base: Path, port: int) -> None:
 
 
 class RadioOperatorClient:
-    def __init__(self, base: Path, port: int, installation: str = "radio"):
+    def __init__(self, base: Path, port: int, installation: str = "radio", *, timeout: int = OPERATOR_TIMEOUT):
         self.base = base.resolve(strict=True)
         self.port = _port(port)
         self.installation = _slug(installation, "installation")
+        self.timeout = max(5, min(int(timeout), 300))
         verify_workspace_server(self.base, self.port)
         try:
             cookie = read_session_cookie(self.base)
@@ -149,7 +150,7 @@ class RadioOperatorClient:
 
     def http(self, path: str, data: dict | None = None) -> dict:
         try:
-            with closing(HTTPConnection("127.0.0.1", self.port, timeout=OPERATOR_TIMEOUT)) as conn:
+            with closing(HTTPConnection("127.0.0.1", self.port, timeout=self.timeout)) as conn:
                 conn.request(
                     "GET" if data is None else "POST",
                     path,
@@ -187,6 +188,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-path", type=Path, required=True)
     parser.add_argument("--masc-port", type=int, required=True)
     parser.add_argument("--installation", default="radio")
+    parser.add_argument("--timeout", type=int, default=None, help="HTTP request timeout in seconds (default 10, or 130 for generate)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Show station, channels, tracks, and revision")
@@ -212,6 +214,78 @@ def build_parser() -> argparse.ArgumentParser:
     for ctl in ("pause", "resume", "skip", "stop"):
         p = sub.add_parser(ctl, help=f"Send {ctl} control command")
         p.add_argument("--channel", default="")
+
+    hreq = sub.add_parser("human-requests", help="List Keeper-to-Human operator requests")
+    hreq.add_argument("--status", choices=("pending", "answered", "expired", "withdrawn"), default="")
+    hreq.add_argument("--channel", default="")
+    hreq.add_argument("--keeper", default="")
+    hreq.add_argument("--limit", type=int, default=30)
+
+    hrep = sub.add_parser("human-reply", help="Answer or approve/reject a Keeper's human request")
+    hrep.add_argument("--ticket", required=True)
+    hrep.add_argument("--decision", choices=("approve", "reject", "answer"), required=True)
+    hrep.add_argument("--message", required=True)
+    hrep.add_argument("--option", default="")
+    hrep.add_argument("--asset-id", default="")
+    hrep.add_argument("--url", default="")
+
+    areq = sub.add_parser("agent-requests", help="List external Agent intake requests")
+    areq.add_argument("--status", choices=("pending", "accepted", "queued", "aired", "declined"), default="")
+    areq.add_argument("--channel", default="")
+    areq.add_argument("--kind", default="")
+    areq.add_argument("--limit", type=int, default=30)
+
+    asub = sub.add_parser("agent-submit", help="Submit an external Agent request via operator authority")
+    asub.add_argument("--agent-id", required=True)
+    asub.add_argument("--agent-name", default="")
+    asub.add_argument("--channel", default="main")
+    asub.add_argument("--kind", required=True)
+    asub.add_argument("--title", required=True)
+    asub.add_argument("--message", required=True)
+    asub.add_argument("--media-url", default="")
+    asub.add_argument("--asset-id", default="")
+    asub.add_argument("--request-id", default="")
+
+    media_p = sub.add_parser("media", help="Register, list, or inspect multimedia vault assets")
+    media_p.add_argument("--action", choices=("list", "get", "register"), default="list")
+    media_p.add_argument("--title", default="")
+    media_p.add_argument("--file-path", default="")
+    media_p.add_argument("--url", default="")
+    media_p.add_argument("--artist", default="")
+    media_p.add_argument("--channel", default="")
+    media_p.add_argument("--asset-id", default="")
+    media_p.add_argument("--kind", default="")
+    media_p.add_argument("--query", default="")
+    media_p.add_argument("--limit", type=int, default=30)
+
+    gen_p = sub.add_parser("generate", help="Auto-generate a broadcast image, video, or audio asset")
+    gen_p.add_argument("--kind", choices=("image", "video", "audio"), required=True)
+    gen_p.add_argument("--title", required=True)
+    gen_p.add_argument("--prompt", required=True)
+    gen_p.add_argument("--subtitle", default="")
+    gen_p.add_argument("--channel", default="main")
+    gen_p.add_argument("--mood", default="amber")
+    gen_p.add_argument("--duration", type=float, default=None)
+    gen_p.add_argument("--source-image", default="")
+    gen_p.add_argument("--source-audio", default="")
+
+    cue_p = sub.add_parser("cue", help="Direct a live multimedia stage cue on a channel")
+    cue_p.add_argument("--channel", default="main")
+    cue_p.add_argument("--mode", required=True)
+    cue_p.add_argument("--title", required=True)
+    cue_p.add_argument("--subtitle", default="")
+    cue_p.add_argument("--duration", type=float, default=180.0)
+    cue_p.add_argument("--visual-asset", default="")
+    cue_p.add_argument("--audio-asset", default="")
+    cue_p.add_argument("--video-url", default="")
+    cue_p.add_argument("--apple-music", default="")
+    cue_p.add_argument("--spotify-uri", default="")
+    cue_p.add_argument("--show-video", action=argparse.BooleanOptionalAction, default=None)
+    cue_p.add_argument("--interrupt", action=argparse.BooleanOptionalAction, default=None)
+    cue_p.add_argument("--headline", default="")
+    cue_p.add_argument("--ticker", default="")
+    cue_p.add_argument("--badge", default="")
+    cue_p.add_argument("--speaker", action="append", default=[])
     return parser
 
 
@@ -219,7 +293,8 @@ def main():
     os.umask(0o077)
     args = build_parser().parse_args()
     try:
-        client = RadioOperatorClient(args.base_path, args.masc_port, args.installation)
+        effective_timeout = args.timeout if args.timeout is not None else (130 if args.cmd == "generate" else OPERATOR_TIMEOUT)
+        client = RadioOperatorClient(args.base_path, args.masc_port, args.installation, timeout=effective_timeout)
         if args.cmd == "status":
             out = client.invoke("radio_configure", {"action": "status"})
         elif args.cmd == "reload":
@@ -257,6 +332,123 @@ def main():
                 "action": "close_channel",
                 "channel_id": _slug(args.channel_id, "channel-id"),
             })
+        elif args.cmd == "human-requests":
+            payload = {"limit": args.limit}
+            if args.status:
+                payload["status"] = args.status
+            if args.channel:
+                payload["channel"] = _slug(args.channel, "channel")
+            if args.keeper:
+                if not HANDLE_RE.fullmatch(args.keeper) or ".." in args.keeper:
+                    raise RadioCtlError(f"Invalid keeper handle: {args.keeper}")
+                payload["keeper"] = args.keeper
+            out = client.invoke("radio_human_requests", payload)
+        elif args.cmd == "human-reply":
+            payload = {
+                "ticket": args.ticket,
+                "decision": args.decision,
+                "message": args.message,
+            }
+            if args.option:
+                payload["selected_option"] = args.option
+            if args.asset_id:
+                payload["asset_id"] = args.asset_id
+            if args.url:
+                payload["url"] = args.url
+            out = client.invoke("radio_human_reply", payload)
+        elif args.cmd == "agent-requests":
+            payload = {"limit": args.limit}
+            if args.status:
+                payload["status"] = args.status
+            if args.channel:
+                payload["channel"] = _slug(args.channel, "channel")
+            if args.kind:
+                payload["kind"] = args.kind
+            out = client.invoke("radio_agent_requests", payload)
+        elif args.cmd == "agent-submit":
+            payload = {
+                "agent_id": args.agent_id,
+                "channel": _slug(args.channel, "channel"),
+                "kind": args.kind,
+                "title": args.title,
+                "message": args.message,
+            }
+            for k, v in (
+                ("agent_name", args.agent_name),
+                ("media_url", args.media_url),
+                ("asset_id", args.asset_id),
+                ("request_id", args.request_id),
+            ):
+                if v:
+                    payload[k] = v
+            out = client.invoke("radio_agent_submit", payload)
+        elif args.cmd == "media":
+            payload = {"action": args.action}
+            if args.action == "list":
+                payload["limit"] = args.limit
+                for k, v in (("kind", args.kind), ("query", args.query)):
+                    if v:
+                        payload[k] = v
+                if args.channel:
+                    payload["channel"] = _slug(args.channel, "channel")
+            elif args.action == "get":
+                if not args.asset_id:
+                    raise RadioCtlError("--asset-id is required for media --action get")
+                payload["asset_id"] = args.asset_id
+            else:
+                if not args.title:
+                    raise RadioCtlError("--title is required for media --action register")
+                payload["title"] = args.title
+                for k, v in (("file_path", args.file_path), ("url", args.url), ("artist", args.artist)):
+                    if v:
+                        payload[k] = v
+                if args.channel:
+                    payload["channel"] = _slug(args.channel, "channel")
+            out = client.invoke("radio_media", payload)
+        elif args.cmd == "generate":
+            payload = {
+                "kind": args.kind,
+                "title": args.title,
+                "prompt": args.prompt,
+                "channel": _slug(args.channel, "channel"),
+                "mood": args.mood,
+            }
+            if args.subtitle:
+                payload["subtitle"] = args.subtitle
+            if args.duration is not None:
+                payload["duration"] = args.duration
+            if args.source_image:
+                payload["source_image"] = args.source_image
+            if args.source_audio:
+                payload["source_audio"] = args.source_audio
+            out = client.invoke("radio_generate", payload)
+        elif args.cmd == "cue":
+            payload = {
+                "channel": _slug(args.channel, "channel"),
+                "mode": args.mode,
+                "title": args.title,
+                "duration": args.duration,
+            }
+            if args.show_video is not None:
+                payload["show_video"] = bool(args.show_video)
+            if args.interrupt is not None:
+                payload["interrupt"] = bool(args.interrupt)
+            for k, v in (
+                ("subtitle", args.subtitle),
+                ("visual_asset", args.visual_asset),
+                ("audio_asset", args.audio_asset),
+                ("video_url", args.video_url),
+                ("apple_music", args.apple_music),
+                ("spotify_uri", args.spotify_uri),
+            ):
+                if v:
+                    payload[k] = v
+            if args.speaker:
+                payload["speakers"] = args.speaker
+            chyron = {k: v for k, v in (("headline", args.headline), ("ticker", args.ticker), ("badge", args.badge)) if v}
+            if chyron:
+                payload["chyron"] = chyron
+            out = client.invoke("radio_cue", payload)
         else:
             payload = {"command": args.cmd}
             if args.channel:

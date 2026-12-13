@@ -9,9 +9,11 @@ with concurrent web streams.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import threading
@@ -27,6 +29,7 @@ from models import (
     RequestStatus,
     SegmentKind,
     SegmentStatus,
+    ShiftStatus,
     SignalKind,
     StationConfig,
     TrackSource,
@@ -55,25 +58,47 @@ def _safe_unlink(path: Path):
 
 
 class LocalPlayback:
-    """Optional synchronized local speaker output (macOS `afplay`) for one monitored channel."""
+    """Optional synchronized local speaker & host Spotify output for one monitored channel."""
 
-    def __init__(self, *, enabled: bool = False, music_dir: Path | None = None):
+    def __init__(
+        self,
+        *,
+        enabled: bool = False,
+        music_dir: Path | None = None,
+        vault_root: Path | None = None,
+        vault_file_fn=None,
+        spotify_sync=None,
+    ):
         self.enabled = enabled
         self.music_dir = music_dir.resolve() if music_dir and music_dir.exists() else None
+        self.vault_root = vault_root.resolve() if vault_root and vault_root.exists() else None
+        self.vault_file_fn = vault_file_fn
+        self.spotify_sync = spotify_sync
         self.afplay = shutil.which("afplay", path=os.defpath)
-        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._op_lock = threading.Lock()
+        self._gen: int = 0
         self._proc: subprocess.Popen | None = None
         self._playing_channel: str | None = None
 
     @property
     def playing_channel(self) -> str | None:
-        with self._lock:
+        with self._state_lock:
             return self._playing_channel
 
-    def _stop_locked(self):
+    def _bump_gen(self, channel: str | None) -> int:
+        with self._state_lock:
+            self._gen += 1
+            self._playing_channel = channel
+            return self._gen
+
+    def _current_gen(self) -> int:
+        with self._state_lock:
+            return self._gen
+
+    def _stop_proc_locked(self):
         proc = self._proc
         self._proc = None
-        self._playing_channel = None
         if proc is None:
             return
         if proc.poll() is None:
@@ -89,19 +114,36 @@ class LocalPlayback:
             except OSError:
                 pass
 
-    def _stop_sync(self):
-        with self._lock:
-            self._stop_locked()
+    def _stop_sync(self, gen: int):
+        with self._op_lock:
+            if gen != self._current_gen():
+                return
+            self._stop_proc_locked()
+            if self.spotify_sync is not None and gen == self._current_gen():
+                try:
+                    self.spotify_sync.stop()
+                except Exception as exc:
+                    LOG.warning("Spotify Soloist stop failed: %s", exc)
 
     async def stop_async(self):
-        if not self.enabled and self._proc is None and self._playing_channel is None:
+        with self._state_lock:
+            had_state = self._playing_channel is not None or self._proc is not None
+        if not self.enabled and self.spotify_sync is None and not had_state:
             return
-        await asyncio.to_thread(self._stop_sync)
+        gen = self._bump_gen(None)
+        await asyncio.to_thread(self._stop_sync, gen)
 
-    def _start_file_sync(self, target: Path, allowed_root: Path, channel: str | None = None):
-        with self._lock:
-            self._stop_locked()
-            if not self.enabled or not self.afplay:
+    def _start_file_sync(self, gen: int, target: Path, allowed_root: Path):
+        with self._op_lock:
+            if gen != self._current_gen():
+                return
+            if self.spotify_sync is not None:
+                try:
+                    self.spotify_sync.stop()
+                except Exception:
+                    pass
+            self._stop_proc_locked()
+            if gen != self._current_gen() or not self.enabled or not self.afplay:
                 return
             try:
                 resolved = target.resolve(strict=True)
@@ -117,22 +159,69 @@ class LocalPlayback:
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
-                self._playing_channel = channel
             except OSError as exc:
                 LOG.warning("Local audio playback failed: %s", exc)
                 self._proc = None
-                self._playing_channel = None
+                with self._state_lock:
+                    if self._gen == gen:
+                        self._playing_channel = None
+
+    def _start_spotify_sync(self, gen: int, sync_key: str, uri: str):
+        with self._op_lock:
+            if gen != self._current_gen():
+                return
+            self._stop_proc_locked()
+            if self.spotify_sync is None or gen != self._current_gen():
+                return
+            try:
+                self.spotify_sync.sync(sync_key, uri)
+            except Exception as exc:
+                LOG.warning("Spotify Soloist sync failed: %s", exc)
+                return
+            # If stop_async() or another segment superseded us while soloist ran, stop immediately
+            if gen != self._current_gen():
+                try:
+                    self.spotify_sync.stop()
+                except Exception:
+                    pass
 
     async def play_segment_async(self, seg: dict, audio_dir: Path):
-        if not self.enabled:
+        if not self.enabled and self.spotify_sync is None:
             return
         ch_id = seg.get("channel")
         if seg.get("audio_file"):
-            await asyncio.to_thread(self._start_file_sync, audio_dir / seg["audio_file"], audio_dir, ch_id)
+            gen = self._bump_gen(ch_id)
+            await asyncio.to_thread(self._start_file_sync, gen, audio_dir / seg["audio_file"], audio_dir)
             return
         tr = seg.get("track")
+        if tr and tr.get("source") == TrackSource.SPOTIFY and self.spotify_sync is not None:
+            gen = self._bump_gen(ch_id)
+            await asyncio.to_thread(self._start_spotify_sync, gen, f"seg:{seg['id']}", tr["id"])
+            return
         if tr and tr.get("source") == TrackSource.LOCAL and tr.get("local_path") and self.music_dir:
-            await asyncio.to_thread(self._start_file_sync, Path(tr["local_path"]), self.music_dir, ch_id)
+            gen = self._bump_gen(ch_id)
+            await asyncio.to_thread(self._start_file_sync, gen, Path(tr["local_path"]), self.music_dir)
+            return
+        if tr and tr.get("source") == TrackSource.VAULT and self.vault_root and self.vault_file_fn:
+            asset_id = str(tr["id"]).removeprefix("vault:")
+            gen = self._bump_gen(ch_id)
+            try:
+                res = self.vault_file_fn(asset_id)
+                vpath = await res if inspect.isawaitable(res) else res
+            except BaseException:
+                with self._state_lock:
+                    if self._gen == gen:
+                        self._playing_channel = None
+                raise
+            if gen != self._current_gen():
+                return
+            if vpath is not None:
+                await asyncio.to_thread(self._start_file_sync, gen, vpath, self.vault_root)
+                return
+            with self._state_lock:
+                if self._gen == gen:
+                    self._playing_channel = None
+            await asyncio.to_thread(self._stop_sync, gen)
             return
         await self.stop_async()
 
@@ -147,6 +236,7 @@ class AirEngine:
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
+        stage_active_fn=None,
         clock=None,
     ):
         self.store = store
@@ -155,17 +245,23 @@ class AirEngine:
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
+        self.stage_active_fn = stage_active_fn
         self.clock = clock or time.time
         self._tick_lock = asyncio.Lock()
+        self._shutting_down = False
 
         # Per-channel runtime clocks & spot guards
         self._idle_since: dict[str, float] = {}
         self._spot_streak: dict[str, int] = {}
         self._recent_spots: dict[str, list[str]] = {}
+        self._recent_auto_tracks: dict[str, list[str]] = {}
+        self._auto_dj_source_idx: dict[str, int] = {}
         self._spot_tasks: dict[str, asyncio.Task] = {}
         self._spot_backoff_until: dict[str, float] = {}
         self._last_break_key: dict[str, str] = {}
         self._last_idle_key: dict[str, str] = {}
+        self._last_shift_start_key: dict[str, str] = {}
+        self._last_shift_closing_key: dict[str, str] = {}
         self._last_retire: float = 0.0
 
     @property
@@ -201,13 +297,27 @@ class AirEngine:
         ts = float(self.clock()) if now is None else now
         return self.store.reconcile_orphaned_playing(ts)
 
+    async def _apply_local_action(self, action: tuple[str, dict | None] | None):
+        if action is None:
+            return
+        if self._shutting_down:
+            await self.local.stop_async()
+            return
+        kind, seg = action
+        if kind == "play" and seg is not None:
+            await self.local.play_segment_async(seg, self.store.audio_dir)
+        elif kind == "stop":
+            await self.local.stop_async()
+
     async def shutdown(self):
-        tasks = [t for t in self._spot_tasks.values() if not t.done()]
-        for task in tasks:
-            task.cancel()
+        async with self._tick_lock:
+            self._shutting_down = True
+            tasks = [t for t in self._spot_tasks.values() if not t.done()]
+            for task in tasks:
+                task.cancel()
+            self._spot_tasks.clear()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
-        self._spot_tasks.clear()
         await self.local.stop_async()
 
     def _resolve_channel(self, channel_id: str | None, actor: str | None, now: float) -> ChannelConfig:
@@ -216,6 +326,18 @@ class AirEngine:
             return st.channel(channel_id)
         return st.default_channel_for(actor, now)
 
+    def effective_host(self, ch: ChannelConfig, now: float, tz) -> tuple[str | None, dict | None, int, int]:
+        """Resolve the committed/on-air DJ for the current show slot, honoring booked 2-hour shifts."""
+        show, slot_start, slot_end = ch.current_show(now, tz)
+        shift = self.store.get_shift(ch.id, slot_start)
+        sched_host = ch.active_host(now, tz)
+        if shift is not None:
+            if shift["status"] in (ShiftStatus.COMMITTED.value, ShiftStatus.ON_AIR.value):
+                return shift["host"], shift, slot_start, slot_end
+            if shift["status"] == ShiftStatus.RELEASED.value and shift["host"] == sched_host:
+                return None, shift, slot_start, slot_end
+        return sched_host, shift, slot_start, slot_end
+
     def _check_host_authority(self, st: StationConfig, ch: ChannelConfig, actor: str | None, now: float):
         if actor is None:
             return
@@ -223,7 +345,7 @@ class AirEngine:
             raise ValueError(f"'{actor}' is not configured as a broadcast host")
         if not ch.enabled:
             raise ValueError(f"Channel '{ch.id}' is currently disabled")
-        active_host = ch.active_host(now, st.tz())
+        active_host, _, _, _ = self.effective_host(ch, now, st.tz())
         if active_host is not None and active_host != actor and not st.allow_open_hosting:
             raise ValueError(
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
@@ -231,37 +353,42 @@ class AirEngine:
 
     async def tick(self, now: float | None = None):
         async with self._tick_lock:
-            await self._tick_locked(now)
+            action = await self._tick_locked(now)
+        await self._apply_local_action(action)
 
-    async def _tick_locked(self, now: float | None = None):
+    async def _tick_locked(self, now: float | None = None) -> tuple[str, dict | None] | None:
         ts = float(self.clock()) if now is None else now
         if self.store.mode() != PlaybackMode.LIVE:
-            await self.local.stop_async()
-            return
+            return ("stop", None)
         st = self.config.station
         enabled_ids = {c.id for c in st.channels if c.enabled}
+        pending_action: tuple[str, dict | None] | None = None
         # Close out any lingering PLAYING rows for channels disabled or removed via hot-reload
         for lingering in self.store.playing_segments():
             if lingering["channel"] not in enabled_ids:
                 self.store.finish_segment(lingering["id"], SegmentStatus.SKIPPED, ts)
                 if lingering["channel"] == self.local.playing_channel:
-                    await self.local.stop_async()
+                    pending_action = ("stop", None)
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
-            await self.local.stop_async()
+            pending_action = ("stop", None)
         for ch in st.channels:
             if not ch.enabled:
                 continue
-            await self._tick_channel(ch, st, ts)
+            ch_action = await self._tick_channel(ch, st, ts)
+            if ch_action is not None:
+                pending_action = ch_action
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
             self.store.retire_expired_audio(now=ts)
+        return pending_action
 
-    async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float):
+    async def _tick_channel(self, ch: ChannelConfig, st: StationConfig, now: float) -> tuple[str, dict | None] | None:
+        local_action: tuple[str, dict | None] | None = None
         cur = self.store.current_segment(ch.id)
         if cur is not None and cur["ends_at"] is not None and now >= cur["ends_at"]:
             self.store.finish_segment(cur["id"], SegmentStatus.FINISHED, now)
             if ch.id == self.local.playing_channel:
-                await self.local.stop_async()
+                local_action = ("stop", None)
             cur = None
 
         if cur is None and self.store.mode() == PlaybackMode.LIVE:
@@ -274,11 +401,112 @@ class AirEngine:
                     if started["kind"] != SegmentKind.SPOT:
                         self._spot_streak[ch.id] = 0
                     if ch.id == self.local_channel:
-                        await self.local.play_segment_async(started, self.store.audio_dir)
+                        local_action = ("play", started)
                     cur = started
 
         tz = st.tz()
-        active_host = ch.active_host(now, tz)
+        self.store.complete_expired_shifts(ch.id, now)
+        show, slot_start, slot_end = ch.current_show(now, tz)
+        active_host, shift_row, _, _ = self.effective_host(ch, now, tz)
+        shift_remaining_sec = max(0, int(slot_end - now))
+        shift_remaining_min = max(1, (shift_remaining_sec + 59) // 60) if shift_remaining_sec > 0 else 0
+
+        if active_host:
+            # Materialize or promote the 2-hour DJ shift commitment to ON_AIR
+            if shift_row is None or shift_row["status"] in (ShiftStatus.DECLINED.value, ShiftStatus.RELEASED.value):
+                try:
+                    shift_row = self.store.upsert_shift(
+                        channel=ch.id,
+                        slot_start=slot_start,
+                        slot_end=slot_end,
+                        show_title=show.title if show else ch.name,
+                        host=active_host,
+                        status=ShiftStatus.ON_AIR,
+                        note="scheduled",
+                        now=now,
+                    )
+                except ValueError as exc:
+                    LOG.warning("Could not materialize shift on %s for %s: %s", ch.id, active_host, exc)
+            elif shift_row["status"] == ShiftStatus.COMMITTED.value:
+                try:
+                    shift_row = self.store.transition_shift(shift_row["id"], ShiftStatus.ON_AIR, now=now)
+                except ValueError as exc:
+                    LOG.warning("Could not promote shift %s to on_air: %s", shift_row["id"], exc)
+
+            # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
+            skey = f"shift-start:{ch.id}:{slot_start}:{active_host}"
+            if self._last_shift_start_key.get(ch.id) != skey:
+                self._last_shift_start_key[ch.id] = skey
+                handover = self.store.previous_show_handover(ch.id, slot_start)
+                self.store.enqueue_signal(
+                    binding=self._host_binding(active_host),
+                    kind=SignalKind.SHIFT_START,
+                    payload={
+                        "channel": ch.id,
+                        "host": active_host,
+                        "show_title": show.title if show else ch.name,
+                        "slot_start": slot_start,
+                        "slot_end": slot_end,
+                        "duration_minutes": max(1, int((slot_end - slot_start) // 60)),
+                        "remaining_minutes": shift_remaining_min,
+                        "duty": "stay_at_booth_for_full_shift",
+                        "previous_show_handover": handover,
+                        "tools": ["radio_status", "radio_search", "radio_speak", "radio_shifts"],
+                    },
+                    dedup_key=skey,
+                    coalesce_key=f"shift:{ch.id}:{active_host}",
+                    now=now,
+                )
+
+            # Wake the committed DJ during the final 4 minutes of their 2-hour shift for a clean handover
+            if 0 < shift_remaining_sec <= 240:
+                ckey = f"shift-close:{ch.id}:{slot_start}:{active_host}"
+                if self._last_shift_closing_key.get(ch.id) != ckey:
+                    self._last_shift_closing_key[ch.id] = ckey
+                    self.store.enqueue_signal(
+                        binding=self._host_binding(active_host),
+                        kind=SignalKind.SHIFT_CLOSING,
+                        payload={
+                            "channel": ch.id,
+                            "host": active_host,
+                            "show_title": show.title if show else ch.name,
+                            "slot_end": slot_end,
+                            "remaining_seconds": shift_remaining_sec,
+                            "duty": "wrap_up_and_handover",
+                            "tools": ["radio_status", "radio_speak", "radio_shifts"],
+                        },
+                        dedup_key=ckey,
+                        coalesce_key=f"shift:{ch.id}:{active_host}",
+                        now=now,
+                    )
+
+        expired_asks = self.store.expire_stale_panel_asks(
+            ch.id, now - st.panel_ask_timeout_seconds, now=now,
+        )
+        if expired_asks and active_host:
+            last_exp = expired_asks[-1]
+            self.store.enqueue_signal(
+                binding=self._host_binding(active_host),
+                kind=SignalKind.BREAK_DUE,
+                payload={
+                    "channel": ch.id,
+                    "host": active_host,
+                    "reason": "panel_timeout",
+                    "panel_missed": {
+                        "ask_id": last_exp["id"],
+                        "guest": last_exp["guest"],
+                        "guest_name": st.participant_credit(last_exp["guest"]),
+                        "thread_id": last_exp["thread_id"],
+                    },
+                    "shift_remaining_minutes": shift_remaining_min,
+                    "duty_mode": "committed_shift",
+                    "tools": ["radio_status", "radio_search", "radio_speak"],
+                },
+                dedup_key=f"panel-timeout:{ch.id}:{last_exp['id']}",
+                coalesce_key=f"break:{ch.id}:{active_host}",
+                now=now,
+            )
+
         has_queued = bool(self.store.queued_segments(ch.id, limit=1))
         has_open_panel = self.store.count_open_panel_asks(ch.id) > 0
 
@@ -297,6 +525,9 @@ class AirEngine:
                             "host": active_host,
                             "reason": "pre_break",
                             "remaining_seconds": int(remaining),
+                            "shift_remaining_minutes": shift_remaining_min,
+                            "duty_mode": "committed_shift",
+                            "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=bkey,
                         coalesce_key=f"break:{ch.id}:{active_host}",
@@ -304,28 +535,120 @@ class AirEngine:
                     )
 
         if cur is None and not has_queued:
+            if self.stage_active_fn is not None and self.stage_active_fn(ch.id, now):
+                self._idle_since.pop(ch.id, None)
+                return local_action
             idle_start = self._idle_since.setdefault(ch.id, now)
             if active_host and not has_open_panel:
                 bucket = int(now // 60)
                 ikey = f"idle:{ch.id}:{active_host}:{bucket}"
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
+                    if now - idle_start >= st.idle_spot_delay_seconds:
+                        self.store.record_shift_miss(ch.id, slot_start, now)
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
-                        payload={"channel": ch.id, "host": active_host, "reason": "idle"},
+                        payload={
+                            "channel": ch.id,
+                            "host": active_host,
+                            "reason": "idle",
+                            "shift_remaining_minutes": shift_remaining_min,
+                            "duty_mode": "committed_shift",
+                            "tools": ["radio_status", "radio_search", "radio_speak"],
+                        },
                         dedup_key=ikey,
                         coalesce_key=f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
-            if (not has_open_panel
-                    and now - idle_start >= st.idle_spot_delay_seconds
+            if not has_open_panel and now - idle_start >= st.idle_spot_delay_seconds:
+                streak = self._spot_streak.get(ch.id, 0)
+                spots_ready = (
+                    bool(self.config.spots)
                     and now >= self._spot_backoff_until.get(ch.id, 0.0)
-                    and self._spot_streak.get(ch.id, 0) < st.max_consecutive_spots
-                    and self.config.spots):
-                existing = self._spot_tasks.get(ch.id)
-                if existing is None or existing.done():
-                    self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                    and streak < st.max_consecutive_spots
+                )
+                # Alternate 1 bumper spot -> 1 multi-source Auto-DJ song whenever host is delayed/rate-limited
+                if spots_ready and (streak < 1 or not st.auto_dj_enabled or active_host is None):
+                    existing = self._spot_tasks.get(ch.id)
+                    if existing is None or existing.done():
+                        self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                elif st.auto_dj_enabled and active_host is not None:
+                    started_auto = self._start_auto_dj_track(ch.id, st, now)
+                    if started_auto is not None:
+                        cur = started_auto
+                        self._idle_since.pop(ch.id, None)
+                        self._spot_streak[ch.id] = 0
+                        if ch.id == self.local_channel:
+                            local_action = ("start", started_auto)
+                    elif spots_ready:
+                        existing = self._spot_tasks.get(ch.id)
+                        if existing is None or existing.done():
+                            self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+                elif spots_ready:
+                    existing = self._spot_tasks.get(ch.id)
+                    if existing is None or existing.done():
+                        self._spot_tasks[ch.id] = asyncio.create_task(self._enqueue_spot(ch.id))
+        return local_action
+
+    def _pick_auto_dj_track(self, channel_id: str) -> dict | None:
+        tracks = self.store.list_tracks(limit=200)
+        if not tracks:
+            return None
+        recent = set(self._recent_auto_tracks.get(channel_id, [])[-16:])
+        rotation = (
+            TrackSource.YOUTUBE.value,
+            TrackSource.LOCAL.value,
+            TrackSource.SPOTIFY.value,
+            TrackSource.APPLE_MUSIC.value,
+            TrackSource.VAULT.value,
+            TrackSource.SOUNDCLOUD.value,
+        )
+        by_source: dict[str, list[dict]] = {}
+        for tr in tracks:
+            if float(tr.get("seconds") or 0) <= 0:
+                continue
+            by_source.setdefault(str(tr.get("source") or ""), []).append(tr)
+        if not by_source:
+            return None
+
+        start_idx = self._auto_dj_source_idx.get(channel_id, 0) % len(rotation)
+        for offset in range(len(rotation)):
+            idx = (start_idx + offset) % len(rotation)
+            src = rotation[idx]
+            pool = by_source.get(src)
+            if not pool:
+                continue
+            fresh = [t for t in pool if t["id"] not in recent] or pool
+            chosen = secrets.choice(fresh)
+            self._auto_dj_source_idx[channel_id] = (idx + 1) % len(rotation)
+            hist = self._recent_auto_tracks.setdefault(channel_id, [])
+            hist.append(chosen["id"])
+            if len(hist) > 32:
+                del hist[:-32]
+            return chosen
+        all_pool = [t for group in by_source.values() for t in group]
+        fresh_all = [t for t in all_pool if t["id"] not in recent] or all_pool
+        return secrets.choice(fresh_all) if fresh_all else None
+
+    def _start_auto_dj_track(self, channel_id: str, st: StationConfig, now: float) -> dict | None:
+        track = self._pick_auto_dj_track(channel_id)
+        if track is None:
+            return None
+        with self.store.transaction():
+            if self.store.current_segment(channel_id) is not None or self.store.queued_segments(channel_id, limit=1):
+                return None
+            seg = self.store.enqueue_segment(
+                channel=channel_id,
+                kind=SegmentKind.TRACK,
+                duration=float(track["seconds"]),
+                speaker="station",
+                speaker_name=f"{st.name} Auto-DJ",
+                title=f"{track['artist']} - {track['title']}",
+                track_id=track["id"],
+                now=now,
+            )
+            return self.store.start_segment(seg["id"], now)
 
     async def _enqueue_spot(self, channel_id: str):
         try:
@@ -333,8 +656,9 @@ class AirEngine:
             if not spots:
                 return
             recent = self._recent_spots.setdefault(channel_id, [])
-            choices = [s for s in spots if s.id not in recent[-4:]] or spots
-            spot = choices[int(time.time()) % len(choices)]
+            window = min(max(4, len(spots) - 2), 10)
+            choices = [s for s in spots if s.id not in recent[-window:]] or spots
+            spot = secrets.choice(choices)
             st = self.config.station
             audio_file, dur = await self.voice.synthesize(
                 "station", spot.words, key=f"spot:{spot.id}", language=st.language
@@ -342,17 +666,19 @@ class AirEngine:
             if audio_file is None:
                 self._spot_backoff_until[channel_id] = time.time() + 60.0
                 return
-            # Re-verify channel still exists, is enabled, and remains idle with no open panel
+            # Re-verify channel still exists, is enabled, and remains idle with no open panel or live stage cue
             st_now = self.config.station
             try:
                 ch_now = st_now.channel(channel_id)
             except ValueError:
                 return
+            now_ts = float(self.clock())
             if (not ch_now.enabled
                     or self.store.mode() != PlaybackMode.LIVE
                     or self.store.current_segment(channel_id) is not None
                     or self.store.queued_segments(channel_id, limit=1)
-                    or self.store.count_open_panel_asks(channel_id) > 0):
+                    or self.store.count_open_panel_asks(channel_id) > 0
+                    or (self.stage_active_fn is not None and self.stage_active_fn(channel_id, now_ts))):
                 return
             self.store.enqueue_segment(
                 channel=channel_id,
@@ -363,7 +689,7 @@ class AirEngine:
                 text=spot.words,
                 title=spot.title,
                 audio_file=audio_file,
-                now=float(self.clock()),
+                now=now_ts,
             )
             recent.append(spot.id)
             if len(recent) > 12:
@@ -400,7 +726,8 @@ class AirEngine:
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
 
-        speaker = actor or ch.active_host(ts, st.tz()) or st.default_host or "station"
+        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        speaker = actor or eff_host or st.default_host or "station"
         speaker_name = st.participant_credit(speaker)
 
         track = None
@@ -536,6 +863,11 @@ class AirEngine:
                             "thread_id": created_ask["thread_id"],
                             "host": speaker,
                             "guest": clean_guest,
+                            "tools": ["radio_inbox", "radio_panel_reply"],
+                            "action_hint": (
+                                "Call radio_inbox({}) then radio_panel_reply(ask_id=..., decision='accept', "
+                                "consent=true, text=...) — do NOT use legacy keeper_peer_* tools."
+                            ),
                         },
                         dedup_key=f"ask:{created_ask['id']}",
                         now=post_ts,
@@ -548,6 +880,8 @@ class AirEngine:
                         reply_segment_id=voice_seg["id"],
                         now=post_ts,
                     )
+                _, slot_s, _ = ch_post.current_show(post_ts, st_post.tz())
+                self.store.record_shift_break(ch_post.id, slot_s, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -607,7 +941,8 @@ class AirEngine:
         if mode == PlaybackMode.REHEARSAL:
             return {"rehearsal": True, "channel": ch.id, "track": keeper_track(track)}
 
-        speaker = actor or ch.active_host(ts, st.tz()) or st.default_host or "station"
+        eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
+        speaker = actor or eff_host or st.default_host or "station"
         if mark_effect is not None:
             mark_effect()
         with self.store.transaction():
@@ -621,6 +956,8 @@ class AirEngine:
                 track_id=track["id"],
                 now=ts,
             )
+            _, slot_s, _ = ch.current_show(ts, st.tz())
+            self.store.record_shift_break(ch.id, slot_s, ts)
             if req_row is not None:
                 self.store.update_listener_request(
                     req_row["id"],
@@ -823,19 +1160,21 @@ class AirEngine:
                     mark_effect()
                 if audio_to_remove:
                     _safe_unlink(self.store.audio_dir / audio_to_remove)
-                if stopped_local:
-                    await self.local.stop_async()
-                return {
+                result = {
                     "channel": ask["channel"],
                     "ask_id": aid,
                     "thread_id": ask["thread_id"],
                     "state": AskState.WITHDRAWN.value,
                     "retracted_segment": seg_id,
                 }
-
-            raise ValueError(f"Panel ask is already {ask['state']}")
+            else:
+                raise ValueError(f"Panel ask is already {ask['state']}")
+        if stopped_local:
+            await self._apply_local_action(("stop", None))
+        return result
 
     async def close_channel_runtime(self, channel_id: str) -> dict:
+        stop_local = False
         async with self._tick_lock:
             ts = float(self.clock())
             task = self._spot_tasks.pop(channel_id, None)
@@ -852,14 +1191,17 @@ class AirEngine:
             if cur is not None:
                 self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                 if channel_id == self.local.playing_channel:
-                    await self.local.stop_async()
-            return {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+                    stop_local = True
+            result = {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+        if stop_local:
+            await self._apply_local_action(("stop", None))
+        return result
 
     def notify_listener_request(self, channel_id: str, req: dict, now: float | None = None):
         ts = float(self.clock()) if now is None else now
         st = self.config.station
         ch = st.channel(channel_id)
-        host = ch.active_host(ts, st.tz())
+        host, _, _, _ = self.effective_host(ch, ts, st.tz())
         self.store.enqueue_signal(
             binding=self._requests_binding(host),
             kind=SignalKind.LISTENER_REQUEST,
@@ -875,6 +1217,7 @@ class AirEngine:
         ch = st.channel(channel_id)
         tz = st.tz()
         show, slot_start, slot_end = ch.current_show(ts, tz)
+        eff_host, _, _, _ = self.effective_host(ch, ts, tz)
         mode = self.store.mode()
         cur = self.store.current_segment(ch.id)
         queued = self.store.queued_segments(ch.id, limit=5)
@@ -920,10 +1263,19 @@ class AirEngine:
             "state": state,
             "mode": mode.value,
             "now": ts,
-            "show": show.to_public(slot_start, slot_end, st.credits) if show else {
-                "start": slot_start, "end": slot_end, "title": ch.name,
-                "credit": st.participant_credit(ch.active_host(ts, tz)),
-            },
+            "show": (
+                {
+                    **show.to_public(slot_start, slot_end, st.credits),
+                    **(
+                        {"credit": st.participant_credit(eff_host)}
+                        if eff_host != show.host else {}
+                    ),
+                }
+                if show else {
+                    "start": slot_start, "end": slot_end, "title": ch.name,
+                    "credit": st.participant_credit(eff_host),
+                }
+            ),
             "playing": playing,
             "up_next": [
                 {
@@ -956,31 +1308,38 @@ class AirEngine:
         if command in (ControlCommand.PAUSE, ControlCommand.RESUME) and actor is not None:
             raise ValueError("Station-wide pause and resume require operator authority")
 
+        local_action: tuple[str, dict | None] | None = None
+        result: dict | None = None
         async with self._tick_lock:
             if mark_effect is not None:
                 mark_effect()
             if command == ControlCommand.PAUSE:
                 self.store.set_mode(PlaybackMode.OFF)
-                await self.local.stop_async()
-                return {"channel": ch.id, "mode": PlaybackMode.OFF.value}
-            if command == ControlCommand.RESUME:
+                local_action = ("stop", None)
+                result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
+            elif command == ControlCommand.RESUME:
                 self.store.set_mode(PlaybackMode.LIVE)
-                await self._tick_locked(ts)
-                return {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
-            if command == ControlCommand.SKIP:
+                local_action = await self._tick_locked(ts)
+                result = {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
+            elif command == ControlCommand.SKIP:
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                     if ch.id == self.local.playing_channel:
-                        await self.local.stop_async()
-                await self._tick_locked(ts)
-                return {"channel": ch.id, "skipped": cur["id"] if cur else None}
-            if command == ControlCommand.STOP:
+                        local_action = ("stop", None)
+                tick_action = await self._tick_locked(ts)
+                if tick_action is not None:
+                    local_action = tick_action
+                result = {"channel": ch.id, "skipped": cur["id"] if cur else None}
+            elif command == ControlCommand.STOP:
                 cancelled = self.store.cancel_queued(ch.id)
                 cur = self.store.current_segment(ch.id)
                 if cur is not None:
                     self.store.finish_segment(cur["id"], SegmentStatus.SKIPPED, ts)
                     if ch.id == self.local.playing_channel:
-                        await self.local.stop_async()
-                return {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
-        raise ValueError(f"Unknown control command: {command}")
+                        local_action = ("stop", None)
+                result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
+        if result is None:
+            raise ValueError(f"Unknown control command: {command}")
+        await self._apply_local_action(local_action)
+        return result

@@ -42,6 +42,9 @@ class TrackSource(StrEnum):
     YOUTUBE = "youtube"
     LOCAL = "local"
     SPOTIFY = "spotify"
+    APPLE_MUSIC = "apple_music"
+    SOUNDCLOUD = "soundcloud"
+    VAULT = "vault"
 
 
 class SegmentKind(StrEnum):
@@ -64,6 +67,7 @@ class AskState(StrEnum):
     ANSWERED = "answered"
     DECLINED = "declined"
     WITHDRAWN = "withdrawn"
+    EXPIRED = "expired"
 
 
 class RequestStatus(StrEnum):
@@ -91,6 +95,15 @@ class ReplyDecision(StrEnum):
     DECLINE = "decline"
 
 
+class ShiftStatus(StrEnum):
+    INVITED = "invited"
+    COMMITTED = "committed"
+    ON_AIR = "on_air"
+    COMPLETED = "completed"
+    DECLINED = "declined"
+    RELEASED = "released"
+
+
 class ReactionKind(StrEnum):
     ENJOY = "enjoy"
     MUSIC = "music"
@@ -99,9 +112,15 @@ class ReactionKind(StrEnum):
 
 class SignalKind(StrEnum):
     BREAK_DUE = "radio_break_due"
+    SHIFT_START = "radio_shift_start"
+    SHIFT_CLOSING = "radio_shift_closing"
+    SHIFT_INVITE = "radio_shift_invite"
     PANEL_ASK = "radio_panel_ask"
     PANEL_REPLY = "radio_panel_reply"
     LISTENER_REQUEST = "radio_listener_request"
+    HUMAN_REQUEST = "radio_human_request"
+    HUMAN_REPLY = "radio_human_reply"
+    EXTERNAL_AGENT_REQUEST = "radio_external_agent_request"
 
 
 def canonical(value) -> bytes:
@@ -213,6 +232,65 @@ def video_id(value: str) -> str | None:
     return vid if VIDEO_RE.fullmatch(vid) else None
 
 
+APPLE_SONG_RE = re.compile(r"[1-9][0-9]{0,19}")
+
+
+def apple_song_id(value: str) -> str | None:
+    """Extract only a numeric Apple Music song ID from an official music.apple.com link."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or parsed.netloc.lower() != "music.apple.com":
+        return None
+    params = parse_qs(parsed.query, keep_blank_values=True).get("i", [])
+    if len(params) == 1 and APPLE_SONG_RE.fullmatch(params[0]):
+        return params[0]
+    if len(params) > 1:
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) >= 2 and "song" in parts[:-1] and APPLE_SONG_RE.fullmatch(parts[-1]):
+        return parts[-1]
+    return None
+
+
+SOUNDCLOUD_SEG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
+SOUNDCLOUD_RESERVED = {
+    "discover", "stream", "search", "upload", "you", "settings", "charts",
+    "pages", "terms-of-use", "imprint", "jobs", "pro", "go", "stations",
+    "popular", "tags", "people", "messages", "notifications",
+}
+
+
+def soundcloud_track_url(value: str) -> str | None:
+    """Validate and canonicalize an official https://soundcloud.com/<user>/<track> URL."""
+    if not isinstance(value, str) or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value.strip())
+    except ValueError:
+        return None
+    if parsed.scheme != "https" or parsed.netloc.lower() not in ("soundcloud.com", "www.soundcloud.com", "m.soundcloud.com"):
+        return None
+    if parsed.username is not None or parsed.password is not None:
+        return None
+    parts = [part for part in parsed.path.split("/") if part]
+    if len(parts) != 2:
+        return None
+    user, track = parts
+    user_l, track_l = user.lower(), track.lower()
+    if user_l in SOUNDCLOUD_RESERVED or track_l in (
+        "sets", "likes", "tracks", "albums", "reposts",
+        "popular-tracks", "following", "followers", "comments",
+    ):
+        return None
+    if not (SOUNDCLOUD_SEG_RE.fullmatch(user_l) and SOUNDCLOUD_SEG_RE.fullmatch(track_l)):
+        return None
+    return f"https://soundcloud.com/{user_l}/{track_l}"
+
+
 def spotify_track_uri(value: str) -> str | None:
     if not isinstance(value, str) or len(value) > 2048:
         return None
@@ -292,6 +370,26 @@ def public_track(track: dict | None) -> dict | None:
         "channel": track.get("channel"),
         "url": track.get("url", ""),
     }
+    if track.get("source") == TrackSource.APPLE_MUSIC and isinstance(track.get("id"), str):
+        raw_id = track["id"].removeprefix("apple:")
+        if APPLE_SONG_RE.fullmatch(raw_id):
+            out["apple_song"] = raw_id
+    elif track.get("apple_song"):
+        out["apple_song"] = track["apple_song"]
+    if track.get("source") == TrackSource.SPOTIFY and isinstance(track.get("id"), str):
+        if suri := spotify_track_uri(track["id"]):
+            out["spotify_uri"] = suri
+            out["spotify_id"] = suri.split(":")[-1]
+    if track.get("source") == TrackSource.SOUNDCLOUD and isinstance(track.get("url"), str):
+        if sc_url := soundcloud_track_url(track["url"]):
+            out["soundcloud_url"] = sc_url
+    if track.get("source") == TrackSource.LOCAL and isinstance(track.get("id"), str) and track["id"].startswith("local:"):
+        out["audio_url"] = f"/track/{track['id']}"
+    if track.get("source") == TrackSource.VAULT and isinstance(track.get("id"), str) and track["id"].startswith("vault:"):
+        asset_id = track["id"].removeprefix("vault:")
+        if KEY_RE.fullmatch(asset_id):
+            out["audio_url"] = f"/media/{asset_id}"
+            out["vault_asset"] = asset_id
     for extra in ("provider", "store", "ref"):
         if extra in track and track[extra] is not None:
             out[extra] = track[extra]
@@ -464,7 +562,9 @@ class StationConfig:
     device_name: str = "MASC Radio"
     pre_break_seconds: int = 180
     idle_spot_delay_seconds: int = 12
+    panel_ask_timeout_seconds: int = 120
     max_consecutive_spots: int = 3
+    auto_dj_enabled: bool = True
     trust_cf_headers: bool = False
     allow_open_hosting: bool = False
     default_host: str | None = None
@@ -716,8 +816,9 @@ class StationConfig:
             raise ValueError("[station] must be a table")
         _strict_keys(st, {
             "name", "motto", "timezone", "outlet", "language", "country", "device_name",
-            "pre_break_seconds", "idle_spot_delay_seconds", "max_consecutive_spots",
-            "trust_cf_headers", "allow_open_hosting", "default_host",
+            "pre_break_seconds", "idle_spot_delay_seconds", "panel_ask_timeout_seconds",
+            "max_consecutive_spots", "auto_dj_enabled", "trust_cf_headers",
+            "allow_open_hosting", "default_host",
         }, "[station]")
 
         name = plain(st.get("name", "MASC Radio"), 80)
@@ -727,10 +828,18 @@ class StationConfig:
         outlet = https_url(st["outlet"], allow_empty=True) if "outlet" in st else ""
         language = plain(st.get("language", "ko"), 12)
         country = plain(st.get("country", "US"), 8).upper()
+        if not (len(country) == 2 and country.isascii() and country.isalpha()):
+            raise ValueError("station.country must be a 2-letter ISO country code (e.g. US, KR, JP)")
         device_name = plain(st.get("device_name", name), 64)
         pre_break = _strict_int(st.get("pre_break_seconds", 180), "pre_break_seconds", minimum=15, maximum=600)
         idle_delay = _strict_int(st.get("idle_spot_delay_seconds", 12), "idle_spot_delay_seconds", minimum=2, maximum=120)
+        panel_timeout = _strict_int(
+            st.get("panel_ask_timeout_seconds", 120), "panel_ask_timeout_seconds", minimum=30, maximum=900,
+        )
         max_spots = _strict_int(st.get("max_consecutive_spots", 3), "max_consecutive_spots", minimum=0, maximum=20)
+        auto_dj = st.get("auto_dj_enabled", True)
+        if type(auto_dj) is not bool:
+            raise ValueError("auto_dj_enabled must be a boolean")
         trust_cf = st.get("trust_cf_headers", False)
         if type(trust_cf) is not bool:
             raise ValueError("trust_cf_headers must be a boolean")
@@ -798,7 +907,9 @@ class StationConfig:
             name=name, motto=motto, timezone=tz_name, outlet=outlet,
             language=language, country=country, device_name=device_name,
             pre_break_seconds=pre_break, idle_spot_delay_seconds=idle_delay,
-            max_consecutive_spots=max_spots, trust_cf_headers=trust_cf,
+            panel_ask_timeout_seconds=panel_timeout,
+            max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj,
+            trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
             credits=credits, hosts=hosts, panelists=panelists, channels=ch_tuple,
         )

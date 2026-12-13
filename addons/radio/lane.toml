@@ -1,6 +1,6 @@
 id = "radio"
-revision = "0.1.0"
-title = "Multi-channel radio broadcast transmitter"
+revision = "0.2.0"
+title = "Multi-channel multimedia broadcast station"
 ui_category = "voice_media"
 runtime = "host_process"
 contributions = ["observe"]
@@ -22,6 +22,14 @@ export = [
   "radio_requests",
   "radio_request_reply",
   "radio_control",
+  "radio_media",
+  "radio_generate",
+  "radio_cue",
+  "radio_ask_human",
+  "radio_human_requests",
+  "radio_agent_requests",
+  "radio_agent_resolve",
+  "radio_shifts",
 ]
 
 [world.skills]
@@ -36,17 +44,26 @@ lanes = ["radio/cue"]
 [world.outputs.requests]
 lanes = ["radio/requests"]
 
+[world.outputs.human_requests]
+lanes = ["radio/human_requests"]
+
+[world.outputs.external_requests]
+lanes = ["radio/external_requests"]
+
 [resources]
 max_reply_bytes = 524288
 
 [interface]
-presentation = '''{"description":"Multi-channel live broadcast clock, panel conversations, and dynamic music queue","readings":[
+presentation = '''{"description":"Multi-channel live multimedia broadcast station with video/image/audio vault, panel conversations, human approval bridge, and external agent intake","readings":[
   {"lane_id":"radio/air","path":["mode"],"label":"Mode","format":"text"},
   {"lane_id":"radio/air","path":["channels_active"],"label":"Active channels","format":"number"},
   {"lane_id":"radio/air","path":["playing_segments"],"label":"On air","format":"number"},
   {"lane_id":"radio/air","path":["queued_segments"],"label":"Queued","format":"number"},
   {"lane_id":"radio/air","path":["open_panel_asks"],"label":"Panel asks","format":"number"},
-  {"lane_id":"radio/air","path":["pending_requests"],"label":"Requests","format":"number"},
-  {"lane_id":"radio/air","path":["catalog_tracks"],"label":"Tracks","format":"number"}
+  {"lane_id":"radio/air","path":["pending_requests"],"label":"Listener requests","format":"number"},
+  {"lane_id":"radio/air","path":["catalog_tracks"],"label":"Tracks","format":"number"},
+  {"lane_id":"radio/air","path":["media_assets"],"label":"Media vault","format":"number"},
+  {"lane_id":"radio/air","path":["human_requests_pending"],"label":"Human asks","format":"number"},
+  {"lane_id":"radio/air","path":["external_requests_pending"],"label":"Agent intake","format":"number"}
 ]}'''
 binding_schema = '''{"type":"object","additionalProperties":false,"required":["sources"],"properties":{"sources":{"type":"array","maxItems":0,"items":{"type":"object","properties":{},"additionalProperties":false}}}}'''

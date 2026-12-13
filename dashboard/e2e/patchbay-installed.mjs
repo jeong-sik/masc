@@ -88,7 +88,7 @@ try {
     await menu.waitFor({ state: 'visible', timeout: 60000 })
     await menu.click()
     const catalogCount = await page.locator('[data-testid^="pb-preset-preset-"]').count()
-    assert.equal(catalogCount, 10, 'the shipped preset categories are present')
+    assert.equal(catalogCount, 11, 'the shipped preset categories are present')
     stage = 'preset-preview'
     check = 'preset-preview-eight-cables'
     await page.getByTestId('pb-preset-preset-it-studio').click()

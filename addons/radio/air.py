@@ -1016,12 +1016,34 @@ class AirEngine:
             if ch.enabled and (cur := self.current_air(ch, now)):
                 yield cur
 
-    def queued_air(self, ch: ChannelConfig, now: float, limit: int) -> list[dict]:
+    def queued_air_count(self, ch: ChannelConfig, now: float) -> int:
         key = self._programme_key(ch, now)
         if key is None:
+            return 0
+        return sum(self._matches_programme(seg, ch, key, now) for seg in self.store.queued_ownership(ch.id))
+
+    def queued_air(self, ch: ChannelConfig, now: float, limit: int, *, offset: int = 0) -> list[dict]:
+        key = self._programme_key(ch, now)
+        if key is None or limit <= 0:
             return []
-        return [seg for seg in self.store.queued_segments(ch.id, limit=100)
-                if self._matches_programme(seg, ch, key, now)][:limit]
+        # A handoff can invalidate a whole page before the next clock tick.
+        # Offsets count only what this programme can actually play.
+        result = []
+        cursor = 0
+        while True:
+            batch = self.store.queued_segments(ch.id, limit=100, offset=cursor)
+            for seg in batch:
+                if not self._matches_programme(seg, ch, key, now):
+                    continue
+                if offset:
+                    offset -= 1
+                    continue
+                result.append(seg)
+                if len(result) == limit:
+                    return result
+            if len(batch) < 100:
+                return result
+            cursor += len(batch)
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:

@@ -668,11 +668,10 @@ class RadioWorker:
         now = float(self.air.clock())
         tz = st.tz()
         ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
-        revision, count = self.air.queue_snapshot(actor, ch.id, now, st)
-        queued = self.store.queued_segments(ch.id, limit=10, offset=min(offset, count))
+        revision, raw_count = self.air.queue_snapshot(actor, ch.id, now, st)
+        count = self.air.queued_air_count(ch, now) if raw_count else 0
+        queued = self.air.queued_air(ch, now, limit=10, offset=offset) if offset < count else []
         next_offset = offset + len(queued)
-        key = self.air._programme_key(ch, now)
-        queued = [s for s in queued if self.air._matches_programme(s, ch, key, now)]
         show, slot_start, slot_end = ch.current_show(now, tz)
         active_host, shift_row, _, _ = self.air.effective_host(ch, now, tz)
         cur = self.air.current_air(ch, now)
@@ -742,7 +741,7 @@ class RadioWorker:
                 "active_host": c_host,
                 "show_title": c_show.title if c_show else c.name,
                 "playing_kind": c_cur["kind"] if c_cur else "idle",
-                "queued_count": len(self.air.queued_air(c, now, limit=100)),
+                "queued_count": count if c.id == ch.id else self.air.queued_air_count(c, now),
             })
 
         recently = self.store.recently_played_track_ids(ch.id, now=now)

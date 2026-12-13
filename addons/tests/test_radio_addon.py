@@ -525,12 +525,17 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         return await self.worker.call("lane_operator", {"tool": tool, "arguments": arguments})
 
     async def test_status_can_inspect_later_queue_entries_without_writing(self):
+        # Stale items still participate in the revision, not in visible offsets.
+        for i in range(101):
+            self.store.enqueue_segment(channel="main", kind=SegmentKind.VOICE, text="old", duration=5,
+                                       speaker="host-b", programme_key="prior", now=self.now - i)
         rows = [self.store.enqueue_segment(
             channel="main", kind=SegmentKind.VOICE, text=str(i), duration=5, now=self.now + i,
         ) for i in range(11)]
         before = self.store.db.total_changes
         first = (await self._call_keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]
         self.assertEqual(first["channel"]["queued_count"], 11)
+        self.assertEqual(next(c["queued_count"] for c in first["channels"] if c["id"] == "main"), 11)
         page = first["channel"]["next_queue_offset"]
         second = (await self._call_keeper("host-a", "radio_status", {
             "channel": "main", "queue_offset": page,

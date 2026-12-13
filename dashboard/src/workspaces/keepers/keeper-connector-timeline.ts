@@ -157,7 +157,7 @@ function ConnectedTimeline(props: ConnectedProps) {
         <${Plus} size=${15} aria-hidden="true" /><span>연결 추가</span>
       </button>
       ${adding && html`<${Suspense} fallback=${html`<span role="status">설정 여는 중…</span>`}>
-        <${setup.Component} operators=${props.operators} sources=${props.sources} onClose=${() => setAdding(false)} />
+        <${setup.Component} operators=${props.operators} onClose=${() => setAdding(false)} />
       <//>`}
     `}
     <button type="button" disabled=${busy || !!external.pending || patchRead.kind === 'loading'} onClick=${() => { external.refresh(); patches.refresh(); refresh(read.limit) }} aria-label="새로고침" title="새로고침">

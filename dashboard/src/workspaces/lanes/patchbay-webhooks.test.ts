@@ -806,7 +806,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[]}
         keepers=${['maker']}
         groups=${[{ id: 'ops', name: 'Ops Team' }]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
         onWireCable=${onWireCable}
@@ -874,7 +873,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[privateKeeperDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -945,7 +943,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[privateWebhookOnly]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -974,7 +971,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -1016,7 +1012,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${onRefreshAll}
       />
@@ -1086,7 +1081,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${onRefreshAll}
       />
@@ -1118,6 +1112,26 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
       await Promise.resolve()
     })
     expect(onRefreshAll).toHaveBeenCalledTimes(1)
+
+    // Changing patches between the declaration and wiring must not redirect a cable.
+    const wire = vi.fn()
+    const open = (id: string) => html`
+      <${PatchbayTriggerWizard} declarations=${[multiPortWebhookDecl]} keepers=${['maker']} groups=${[]}
+        initialChoiceId="sig-udp" wirePatch=${{ kind: 'saved', id, name: '방송', enabled: true }}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} onWireCable=${wire} />
+    `
+    resolveKeyProvision = null
+    const moved = render(open('north'))
+    expect(moved.getByTestId('pb-wiz-route-preview').textContent).toContain('방송 (north)')
+    fireEvent.submit(moved.getByTestId('pb-trigger-wizard-step2'))
+    await vi.waitFor(() => expect(resolveKeyProvision).not.toBeNull())
+    moved.rerender(open('south'))
+    await act(async () => {
+      resolveKeyProvision?.(jsonResponse({ state: 'provisioned', installation_id: 'webhook', binding_id: 'udp-in' }))
+    })
+    expect(wire).not.toHaveBeenCalled()
+    expect(moved.getByTestId('pb-wiz-wire-status').textContent).toContain('자동 연결을 건너뛰었습니다')
+    moved.unmount()
 
     // Unsaved already_wired draft renders honest warn banner instead of ok.
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -1169,7 +1183,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${'unsaved-flow'}
+        wirePatch=${{ kind: 'draft', id: 'unsaved-flow', name: '', enabled: true }}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
         onWireCable=${async (fromJack: string, toJack: string): Promise<WizardWireOutcome> => ({
@@ -1390,7 +1404,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName="Webhook Flow"
+        wirePatch=${{ kind: 'saved', id: 'wh-flow', name: 'Webhook Flow', enabled: true }}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -1528,7 +1542,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName="Webhook Flow"
+        wirePatch=${{ kind: 'saved', id: 'wh-flow', name: 'Webhook Flow', enabled: true }}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -1561,7 +1575,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName="Webhook Flow"
+        wirePatch=${{ kind: 'saved', id: 'wh-flow', name: 'Webhook Flow', enabled: true }}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -1617,7 +1631,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${nineKeepers}
         groups=${[]}
-        activePatchName="Webhook Flow"
+        wirePatch=${{ kind: 'saved', id: 'wh-flow', name: 'Webhook Flow', enabled: true }}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -1649,7 +1663,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         declarations=${[multiPortWebhookDecl]}
         keepers=${nineKeepers}
         groups=${[]}
-        activePatchName="Webhook Flow"
+        wirePatch=${{ kind: 'saved', id: 'wh-flow', name: 'Webhook Flow', enabled: true }}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -1902,7 +1916,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const renderPicker = (id: string, declarations: WebhookDeclarationInventory[]) => html`
       <${PatchbayTriggerWizard} declarations=${declarations} loading=${!declarations.length}
         initialChoiceId=${id} preferredInstallationId="second" keepers=${['maker']} groups=${[]}
-        activePatchName=${null} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
     `
     const view = render(renderPicker('unknown', []))
     expect(view.getByTestId('pb-wiz-search')).toBeTruthy()
@@ -1910,6 +1924,116 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
     view.rerender(renderPicker('wh-github', [multiPortWebhookDecl, { ...multiPortWebhookDecl, installationId: 'second' }]))
     expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/second.out.github_event_2')
+  })
+
+  it('starts a fresh wizard for a new navigation, even when only the installation changes', () => {
+    const declarations = [multiPortWebhookDecl, { ...multiPortWebhookDecl, installationId: 'second' }]
+    const drawer = (seq: number, choice: string, install: string) => html`
+      <${PatchbayWebhooksDrawer} open=${true} initialTab="wizard" tabRequestSeq=${seq} initialChoiceId=${choice}
+        selectedInstallationId=${install} declarations=${declarations} error=${null} loading=${false}
+        keepers=${['maker']} onSelectInstallation=${vi.fn()} onClose=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(drawer(1, 'wh-github', 'webhook'))
+    const route = () => view.getByTestId('pb-wiz-route-preview').textContent
+    expect(route()).toContain('addon:ops/webhook.out.github_event_2')
+    view.rerender(drawer(2, 'wh-github', 'second'))
+    expect(route()).toContain('addon:ops/second.out.github_event_2')
+    view.rerender(drawer(3, 'wh-slack', 'webhook'))
+    expect(route()).toContain('addon:ops/webhook.in.act:')
+    expect(view.getByTestId('pb-wiz-destination')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '다른 트리거 고르기' }))
+    view.rerender(drawer(3, 'wh-slack', 'webhook'))
+    expect(view.getByTestId('pb-wiz-search')).toBeTruthy()
+  })
+
+  it('keeps group identity across duplicate names, renames and removal before submission', () => {
+    const wizard = (name: string | null) => html`
+      <${PatchbayTriggerWizard} declarations=${[]} initialChoiceId="wh-github" keepers=${[]}
+        groups=${[{ id: 'south', name: '운영' }, ...(name ? [{ id: 'north', name }] : [])]}
+        wirePatch=${{ kind: 'saved', id: 'news', name: '새 소식', enabled: true }} onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(wizard('운영'))
+    fireEvent.click(view.getByRole('radio', { name: '그룹 · 운영 (north)' }))
+    view.rerender(wizard('긴급 운영'))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('긴급 운영 (north)')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('group:north.in.')
+    view.rerender(wizard(null))
+    expect(view.queryByTestId('pb-wiz-route-preview')).toBeNull()
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  function coldGithubWizard(loading: boolean) {
+    const declarations = loading ? [] : [{ ...multiPortWebhookDecl, installationId: 'tenant-a' }]
+    return html`
+      <${PatchbayTriggerWizard} declarations=${declarations} loading=${loading}
+        initialChoiceId="wh-github" keepers=${['reviewer']} groups=${[]}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+  }
+
+  it('keeps an explicitly chosen Keeper when a shared installation arrives during setup', async () => {
+    const requests: unknown[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      requests.push({ url: String(input), body: init?.body ? JSON.parse(String(init.body)) : null })
+      return jsonResponse({ error: 'stop after the draft' }, 400)
+    }) as typeof fetch
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    const owner = view.getByRole('combobox', { name: '키 소유 주체' }) as HTMLSelectElement
+    fireEvent.change(owner, { target: { value: 'keeper' } })
+
+    view.rerender(coldGithubWizard(false))
+    expect(owner.value).toBe('keeper')
+    expect(owner.disabled).toBe(false)
+    expect((view.getByLabelText('소유 Keeper') as HTMLInputElement).value).toBe('reviewer')
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:default/webhook-hub.out.github_event')
+    await act(async () => { fireEvent.submit(view.getByTestId('pb-trigger-wizard-step2')) })
+    expect(requests).toEqual([{
+      url: '/api/v1/lane-addons/declaration/edit',
+      body: {
+        source_text: expect.stringContaining('id = "webhook-hub"'),
+        change: expect.objectContaining({
+          kind: 'add_webhook',
+          fields: expect.objectContaining({ identity: { kind: 'keeper', keeper: 'reviewer' } }),
+        }),
+      },
+    }])
+  })
+
+  it.each([
+    ['연결 ID (binding id)', 'gh-pr', 'github_event'],
+    ['Patchbay 포트 이름', 'alerts', 'alerts'],
+  ])('keeps the new module after editing %s before inventory arrives', (label, value, port) => {
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    const field = view.getByLabelText(label) as HTMLInputElement
+    fireEvent.input(field, { target: { value } })
+
+    view.rerender(coldGithubWizard(false))
+    expect(field.value).toBe(value)
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain(`addon:default/webhook-hub.out.${port}`)
+    fireEvent.change(view.getByRole('combobox', { name: '저장할 모듈' }), { target: { value: 'tenant-a' } })
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/tenant-a.out.github_event_2')
+  })
+
+  it('still suggests the only shared module when the operator only inspected the advanced settings', () => {
+    const view = render(coldGithubWizard(true))
+    fireEvent.click(view.getByTestId('pb-wiz-advanced-toggle'))
+    view.rerender(coldGithubWizard(false))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('addon:ops/tenant-a.out.github_event_2')
+  })
+
+  it('distinguishes an unresolved patch from a proposed new enabled patch before saving', () => {
+    const wizard = (kind: 'loading' | 'create') => html`
+      <${PatchbayTriggerWizard} declarations=${[]} initialChoiceId="wh-github" keepers=${['maker']} groups=${[]}
+        wirePatch=${kind === 'create' ? { kind, id: 'trigger-flow-2' } : { kind }}
+        onSelectInstallation=${vi.fn()} onRefreshAll=${vi.fn()} />
+    `
+    const view = render(wizard('loading'))
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(true)
+    view.rerender(wizard('create'))
+    expect(view.getByTestId('pb-wiz-route-preview').textContent).toContain('trigger-flow-2 생성 및 활성화')
+    expect((view.getByTestId('pb-wiz-submit') as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('builds and strictly parses Patchbay trigger deep-link paths', () => {
@@ -2085,7 +2209,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         preferredInstallationId="webhook"
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -2104,7 +2227,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         preferredInstallationId="webhook"
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -2287,7 +2409,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         loading=${false}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />
@@ -2305,7 +2426,6 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         loading=${false}
         keepers=${['maker']}
         groups=${[]}
-        activePatchName=${null}
         onSelectInstallation=${vi.fn()}
         onRefreshAll=${vi.fn()}
       />

@@ -1,13 +1,14 @@
-import { useId, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronRight, MessagesSquare, Radio, Search, Webhook, Wrench, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
-import { keeperPath, patchbayTriggerSetupPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { keeperToolsPath, patchbayTriggerSetupPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { filterWizardTriggers, type WizardTriggerChoice } from '../lanes/patchbay-trigger-wizard'
 import { providerAliases, providers } from './external-activity'
-import type { TimelineSource } from './connector-timeline-model'
+import { fetchKeeperOAuthAttachedToolsApi } from './keepers-api'
+import type { KeeperAttachedProvider } from './types'
 import './connector-setup.css'
 
 const groups = [
@@ -20,7 +21,6 @@ const messengers = (Object.keys(providers) as (keyof typeof providers)[])
 
 interface SetupProps {
   readonly operators: readonly string[]
-  readonly sources: readonly TimelineSource[]
   readonly onClose: () => void
 }
 
@@ -51,7 +51,37 @@ function TriggerGroup({ choices, type }: {
   `
 }
 
-export function ConnectorSetup({ operators, sources, onClose }: SetupProps) {
+// Query a single operator's available services, never every Keeper's OAuth
+// settings. The key on this component drops the previous selection immediately.
+function ToolChoices({ keeper, tokens }: { keeper: string; tokens: readonly string[] }) {
+  const [catalog, setCatalog] = useState<readonly KeeperAttachedProvider[] | 'error' | null>(null)
+  useEffect(() => {
+    const abort = new AbortController()
+    void fetchKeeperOAuthAttachedToolsApi(keeper, abort.signal).then(res => {
+      if (!abort.signal.aborted) setCatalog(res.ok ? res.value.providers : 'error')
+    })
+    return () => abort.abort()
+  }, [keeper])
+  if (catalog === null) return html`<p role="status">연결 가능한 서비스 확인 중…</p>`
+  if (catalog === 'error') return html`<p role="alert">목록을 읽지 못했습니다. 도구 설정에서 다시 확인하세요.</p>`
+  const matches = catalog.filter(c => {
+    const alias = messengers.find(id => id === c.provider)
+    const label = `${c.provider} ${c.provider_label} ${alias ? providerAliases[alias] : ''} 외부 도구 OAuth Keeper 검색`.toLowerCase()
+    return tokens.every(t => label.includes(t))
+  })
+  if (!matches.length) return html`<p role="status">이 Keeper의 서비스 목록에서 찾지 못했습니다.</p>`
+  return html`<div className="cs-grid cs-tools">
+    ${matches.map(c => html`
+      <a className="cs-item" key=${c.provider} href=${'#' + keeperToolsPath(keeper, c.provider)}>
+        <${IdentityMark} providerId=${c.provider} providerLabel=${c.provider_label} />
+        <strong>${c.provider_label}</strong>
+        <small>${c.problem || c.switch_problem ? '확인 필요' : c.attached ? c.enabled === false ? '꺼짐' : '연결됨' : '설정'}</small>
+      </a>
+    `)}
+  </div>`
+}
+
+export function ConnectorSetup({ operators, onClose }: SetupProps) {
   const title = useId()
   const search = useRef<HTMLInputElement>(null)
   const [query, setQuery] = useState('')
@@ -62,12 +92,11 @@ export function ConnectorSetup({ operators, sources, onClose }: SetupProps) {
   const matches = (text: string) => tokens.every(tok => text.toLowerCase().includes(tok))
   const choices = filterWizardTriggers(query, 'all').filter(c => show(c.source))
   const chats = messengers.filter(id => show('chat') && matches(`메신저 대화 채팅방 채널 ${providers[id]} ${providerAliases[id]}`))
-  const toolText = '외부 도구 OAuth Keeper 검색 문서 도구 호출'
-  const toolMatch = show('tools') && tokens.length ? sources
-    .filter(source => operators.includes(source.name))
-    .flatMap(source => source.connections)
-    .find(c => matches(`${toolText} ${c.providerId} ${c.providerLabel}`)) : undefined
-  const tools = show('tools') && (matches(toolText) || !!toolMatch)
+  // A match need not exist in activity history to be a first connection.
+  const tools = show('tools') && (group === 'tools' || !choices.length || !!chats.length
+    || !tokens.length || choices.some(c => c.source === 'webhook'))
+  const results = useRef<HTMLDivElement>(null)
+  useEffect(() => { if (results.current) results.current.scrollTop = 0 }, [query, group])
   const activeKeeper = operators.includes(keeper) ? keeper : operators.length === 1 ? operators[0] : undefined
   const empty = !choices.length && !chats.length && !tools
 
@@ -91,7 +120,7 @@ export function ConnectorSetup({ operators, sources, onClose }: SetupProps) {
           `)}
         </div>
       </header>
-      <div className="cs-results" key=${JSON.stringify([group, query])}>
+      <div className="cs-results" ref=${results}>
         ${empty && html`<div className="cs-empty">
           <span role="status">조건에 맞는 연결이 없습니다.</span>
           <button type="button" onClick=${() => { setGroup('all'); setQuery(''); search.current?.focus() }}>전체 보기</button>
@@ -113,7 +142,7 @@ export function ConnectorSetup({ operators, sources, onClose }: SetupProps) {
         ${tools && html`
           <section className="cs-section">
             <h3><${Wrench} size=${16} aria-hidden="true" />외부 도구</h3>
-            <p>${toolMatch ? toolMatch.providerLabel : '서비스'} 계정과 사용할 도구를 Keeper별로 설정합니다.</p>
+            <p>Keeper를 선택하면 처음 연결할 수 있는 서비스도 확인할 수 있습니다.</p>
             <div className="cs-keeper">
               ${operators.length > 0 && html`
                 <select aria-label="외부 도구를 사용할 Keeper" value=${activeKeeper ?? ''}
@@ -123,11 +152,14 @@ export function ConnectorSetup({ operators, sources, onClose }: SetupProps) {
                 </select>
               `}
               ${activeKeeper || !operators.length
-                ? html`<a href=${'#' + (activeKeeper ? keeperPath(activeKeeper, 'config') : ROUTE.keepers)}>
+                ? html`<a href=${'#' + (activeKeeper ? keeperToolsPath(activeKeeper) : ROUTE.keepers)}>
                     ${activeKeeper ? '도구 설정' : 'Keeper 목록'} <${ArrowRight} size=${14} aria-hidden="true" />
                   </a>`
                 : html`<button type="button" disabled>도구 설정 <${ArrowRight} size=${14} aria-hidden="true" /></button>`}
             </div>
+            ${activeKeeper && (group === 'tools' || tokens.length > 0) && html`
+              <${ToolChoices} key=${activeKeeper} keeper=${activeKeeper} tokens=${tokens} />
+            `}
           </section>
         `}
         <${TriggerGroup} type="webhook" choices=${choices.filter(c => c.source === 'webhook')} />

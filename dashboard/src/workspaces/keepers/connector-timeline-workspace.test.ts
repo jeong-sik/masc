@@ -50,6 +50,7 @@ const hook = {
 function network(options: {
   truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void>
   activity?: (url: URL) => Response | Promise<Response>
+  catalog?: (url: URL) => Response | Promise<Response>
   patchbay?: () => Response | Promise<Response>
 } = {}) {
   const calls: string[] = []
@@ -65,6 +66,7 @@ function network(options: {
       } } })
     }
     if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
+    if (pathname === '/api/v1/keepers/oauth/attached-tools') return options.catalog?.(url) ?? Response.json({ providers: [] })
     if (pathname === '/api/v1/gate/keepers') {
       const name = url.searchParams.get('name')
       const roster = options.roster ?? keepers
@@ -148,11 +150,43 @@ describe('Keeper workspace connector timeline', () => {
     const keeper = view.getByRole('combobox', { name: '외부 도구를 사용할 Keeper' }) as HTMLSelectElement
     expect([...keeper.options].map(option => option.value).filter(Boolean).sort()).toEqual(['art', 'offline', 'studio', 'unattached'])
     fireEvent.change(keeper, { target: { value: 'studio' } })
-    expect(view.getByRole('link', { name: '도구 설정' }).getAttribute('href')).toBe('#/keepers/studio/config')
+    expect(view.getByRole('link', { name: '도구 설정' }).getAttribute('href')).toBe('#/keepers/studio/config?section=oauth')
     fireEvent.keyDown(search, { key: 'Escape' })
     expect(view.queryByRole('dialog')).toBeNull()
     expect(document.activeElement).toBe(add)
     expect(calls).toEqual(before)
+  })
+
+  it('looks up first connections only for the selected Keeper and retires results on switch', async () => {
+    vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
+    const catalog = vi.fn((url: URL) => Response.json({ providers: url.searchParams.get('keeper') === 'art'
+      ? [{ provider: 'slack', provider_label: 'Slack', attached: false }]
+      : [{ provider: 'googledrive', provider_label: 'Google Drive', attached: false }] }))
+    network({ catalog })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '연결 추가' }))
+    const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
+    fireEvent.click(view.getByRole('button', { name: '외부 도구' }))
+    fireEvent.change(search, { target: { value: '슬랙' } })
+    const keeper = view.getByRole('combobox', { name: '외부 도구를 사용할 Keeper' })
+    expect(catalog).not.toHaveBeenCalled()
+    fireEvent.change(keeper, { target: { value: 'art' } })
+    const slack = await view.findByRole('link', { name: 'Slack 설정' })
+    expect(slack.getAttribute('href')).toBe('#/keepers/art/config?section=oauth&provider=slack')
+    fireEvent.change(keeper, { target: { value: 'studio' } })
+    expect(view.queryByRole('link', { name: 'Slack 설정' })).toBeNull()
+    fireEvent.change(search, { target: { value: 'Google Drive' } })
+    expect((await view.findByRole('link', { name: 'Google Drive 설정' })).getAttribute('href'))
+      .toBe('#/keepers/studio/config?section=oauth&provider=googledrive')
+    expect(catalog.mock.calls.map(([url]) => url.searchParams.get('keeper'))).toEqual(['art', 'studio'])
+    const destination = view.getByRole('link', { name: 'Google Drive 설정' }).getAttribute('href')!.slice(1)
+    view.unmount()
+    resetRouterForTests(destination)
+    const { KeeperConfigTab } = await import('./keeper-config-tab')
+    const settings = render(html`<${KeeperConfigTab} keeperName="studio" ownership=${operator} onMutated=${vi.fn()} />`)
+    await settings.findByRole('button', { name: 'Google Drive 연결' })
+    expect(settings.getAllByRole('group', { name: 'Google Drive' })).toHaveLength(1)
   })
 
   it('keeps the timeline readable without offering setup in a shared read-only session', async () => {

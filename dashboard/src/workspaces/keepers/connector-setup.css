@@ -74,6 +74,9 @@
 .cs-section p { color: var(--fg-2); font-size: var(--fs-13); margin: 3px 0 10px; }
 .cs-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: var(--sp-2); }
 .cs-chat { grid-template-columns: repeat(4, minmax(0,1fr)); }
+.cs-tools { margin-top: var(--sp-2); }
+.cs-tools small { margin-inline-start: auto; flex: none; }
+.cs-keeper + p { margin-top: 8px; }
 .cs-item, .cs-keeper select, .cs-keeper :is(button, a) {
   padding: 10px 12px;
   color: var(--fg-1);

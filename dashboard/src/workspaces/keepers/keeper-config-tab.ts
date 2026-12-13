@@ -234,6 +234,13 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   }, [keeperName, adminLocked])
 
   const routeSection = currentRoute.value.query.section
+  const preferredProvider = routeSection === 'oauth' ? currentRoute.value.query.provider : undefined
+  const oauthHeading = oauthFocus.heading
+  useEffect(() => {
+    if (routeSection !== 'oauth') return
+    oauthHeading.current?.focus({ preventScroll: true })
+    oauthHeading.current?.scrollIntoView?.({ block: 'start' })
+  }, [oauthHeading, routeSection, preferredProvider])
   useEffect(() => {
     if (!routeSection) {
       lastAppliedSectionRef.current = undefined
@@ -628,6 +635,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               : html`
                 <${OAuthServiceList}
                   providers=${providers}
+                  preferredProvider=${preferredProvider}
                   renderActions=${canMutateOAuth ? (prov: KeeperAttachedProvider) => html`
                     <div className="ap-service-actions">
                       ${prov.provider !== 'github' && html`

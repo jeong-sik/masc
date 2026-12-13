@@ -16,20 +16,23 @@ interface Service {
 
 interface Props<T extends Service> {
   readonly providers: readonly T[]
+  readonly preferredProvider?: string
   readonly renderActions?: (provider: T) => ReactElement
 }
 
 // A connection that needs attention must remain visible even while the
 // operator is searching for an unrelated service.
-export function OAuthServiceList<T extends Service>({ providers, renderActions }: Props<T>) {
+export function OAuthServiceList<T extends Service>({ providers, preferredProvider, renderActions }: Props<T>) {
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
   const toggle = useRef<HTMLButtonElement>(null)
   const search = useRef<HTMLInputElement>(null)
   const id = useId()
+  const preferred = preferredProvider ? providers.find(p => p.provider === preferredProvider) : undefined
   const current: T[] = []
   const available: T[] = []
   for (const provider of providers) {
+    if (provider === preferred) continue
     if (provider.attached || provider.problem || provider.switch_problem) current.push(provider)
     else available.push(provider)
   }
@@ -77,6 +80,7 @@ export function OAuthServiceList<T extends Service>({ providers, renderActions }
   }
 
   return html`
+    ${preferred && renderRow(preferred)}
     ${current.map(renderRow)}
     ${available.length > 0 && html`
       <div className="ap-disclosure ap-service-picker">

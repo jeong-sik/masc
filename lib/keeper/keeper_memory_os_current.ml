@@ -30,21 +30,7 @@ let parse path content =
 type file_stamp =
   (Unix.file_kind * int * int * int * float * float) option
 
-type absence_check =
-  | Absent
-  | Appeared_regular
-
-let confirm_snapshot_absence path : (absence_check, string) result =
-  match Unix.lstat path with
-  | { Unix.st_kind = Unix.S_REG; _ } -> Ok Appeared_regular
-  | { Unix.st_kind =
-        (Unix.S_LNK | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK)
-    ; _
-    } ->
-    Error (path ^ ": current snapshot entry has no readable target")
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok Absent
-  | exception (Unix.Unix_error _ as exn) -> Error (Printexc.to_string exn)
-;;
+module Snapshot_file = Keeper_memory_snapshot_file
 
 (* A post-save budget observation cannot wait for a writer on a pipe.
    Check the opened descriptor even when stat saw a regular file. *)
@@ -53,26 +39,6 @@ let load_snapshot_bytes path =
   |> Result.map_error (fun failure ->
        Printf.sprintf "current Memory OS read failed path=%s: %s" path
          (Fs_compat.regular_file_read_error_to_string failure))
-;;
-
-let max_locked_absence_retries = 4
-
-let read_snapshot_bytes_locked path =
-  File_lock_eio.with_lock path (fun () ->
-    let rec read attempt =
-      let* bytes = load_snapshot_bytes path in
-      match bytes with
-      | Some _ as bytes -> Ok bytes
-      | None ->
-        let* check = confirm_snapshot_absence path in
-        (match check with
-         | Absent -> Ok None
-         | Appeared_regular when attempt < max_locked_absence_retries ->
-           read (attempt + 1)
-         | Appeared_regular ->
-           Error (path ^ ": current snapshot changed while confirming absence"))
-    in
-    read 0)
 ;;
 
 type stat_observation =
@@ -92,9 +58,9 @@ let stat_identity_result path : (stat_observation, string) result =
             , st.Unix.st_mtime
             , st.Unix.st_ctime )))
   | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    let+ check = confirm_snapshot_absence path in
+    let+ check = Snapshot_file.confirm_absence path in
     (match check with
-     | Absent -> Stable_stamp None
+     | Snapshot_file.Absent -> Stable_stamp None
      | Appeared_regular -> Concurrent_appearance)
   | exception Unix.Unix_error (code, fn, arg) ->
     Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
@@ -175,21 +141,7 @@ let read_classified_with ~from_content ~keepers_dir ~keeper_id =
       optimistic (attempt + 1)
     | `Changed -> locked_fallback ()
   and locked_fallback () =
-    let copied =
-      try
-        read_snapshot_bytes_locked snapshot_path
-      with
-      | Eio.Cancel.Cancelled _ as exn -> raise exn
-      | Sys_error message ->
-        Error
-          (Printf.sprintf
-             "current Memory OS read failed path=%s: %s"
-             snapshot_path
-             message)
-      | Unix.Unix_error (code, fn, arg) ->
-        Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))
-    in
-    match copied with
+    match Snapshot_file.read_locked snapshot_path with
     | Ok bytes ->
       Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
         classify_bytes bytes)
@@ -234,7 +186,7 @@ let read_with_content ~keepers_dir ~keeper_id =
     | Ok `Changed -> locked_fallback ()
     | Error _ as err -> err
   and locked_fallback () =
-    let* bytes = read_snapshot_bytes_locked snapshot_path in
+    let* bytes = Snapshot_file.read_locked snapshot_path in
     Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
       decode_bytes bytes)
   in
@@ -308,25 +260,6 @@ let list_keeper_ids_for_keepers_dir ~keepers_dir =
     |> List.sort String.compare
 ;;
 
-let rec missing_directory_or_broken_ancestor path =
-  match Unix.lstat path with
-  | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-    let parent = Filename.dirname path in
-    if String.equal path parent
-    then Error (path ^ ": directory ancestry is absent")
-    else missing_directory_or_broken_ancestor parent
-  | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-  | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-    Error (path ^ ": " ^ Printexc.to_string exn)
-  | _ ->
-    (match Unix.stat path with
-     | stat when stat.Unix.st_kind = Unix.S_DIR -> Ok ()
-     | _ -> Error (path ^ ": not a directory")
-     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-     | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-       Error (path ^ ": " ^ Printexc.to_string exn))
-;;
-
 let list_keeper_ids_with_suffix ~keepers_dir ~suffix =
   try
     let stat = Unix.stat keepers_dir in
@@ -342,7 +275,7 @@ let list_keeper_ids_with_suffix ~keepers_dir ~suffix =
   | Unix.Unix_error (Unix.ENOENT, _, _) ->
     (match Unix.lstat keepers_dir with
      | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-       let+ () = missing_directory_or_broken_ancestor (Filename.dirname keepers_dir) in
+       let+ () = Snapshot_file.check_directory (Filename.dirname keepers_dir) in
        []
      | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
      | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
@@ -397,73 +330,6 @@ let unused_rejected_path ~snapshot_path ~now =
     next 2)
 ;;
 
-(* Open without blocking on special files and inspect the opened descriptor,
-   not a path that may be replaced between a stat and an open. *)
-let preflight_file_unix path =
-  let rec inspect_parent parent =
-    match Unix.lstat parent with
-    | stat ->
-      (match stat.Unix.st_kind with
-       | Unix.S_DIR -> Ok None
-       | Unix.S_LNK ->
-         (match Unix.stat parent with
-          | target when target.Unix.st_kind = Unix.S_DIR -> Ok None
-          | _ -> Error (parent ^ ": not a directory")
-          | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-          | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-            Error (parent ^ ": " ^ Printexc.to_string exn))
-       | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK ->
-         Error (parent ^ ": not a directory"))
-    | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-    | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-      Error (parent ^ ": " ^ Printexc.to_string exn)
-  in
-  let rec open_or_inspect attempts_left =
-    try
-      let fd =
-        Unix.openfile path [ Unix.O_RDONLY; Unix.O_NONBLOCK; Unix.O_CLOEXEC ] 0
-      in
-      let channel = Unix.in_channel_of_descr fd in
-      Fun.protect ~finally:(fun () -> close_in_noerr channel) (fun () ->
-        if (Unix.fstat fd).Unix.st_kind <> Unix.S_REG
-        then Error (path ^ ": not a regular file")
-        else Ok (Some (In_channel.input_all channel)))
-    with
-    | Unix.Unix_error (Unix.ENOENT, _, _) ->
-      (match Unix.lstat path with
-       | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
-         inspect_parent (Filename.dirname path)
-       | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
-       | exception ((Unix.Unix_error _ | Sys_error _) as exn) ->
-         Error (path ^ ": " ^ Printexc.to_string exn)
-       | { Unix.st_kind = Unix.S_REG; _ } ->
-         if attempts_left > 0
-         then open_or_inspect (attempts_left - 1)
-         else inspect_parent (Filename.dirname path)
-       | { Unix.st_kind = Unix.S_LNK; _ } -> Error (path ^ ": file target is absent")
-       | { Unix.st_kind =
-             Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK
-         ; _
-         } ->
-         Error (path ^ ": not a regular file"))
-    | Eio.Cancel.Cancelled _ as exn -> raise exn
-    | (Unix.Unix_error _ | Sys_error _) as exn ->
-      Error (path ^ ": " ^ Printexc.to_string exn)
-  in
-  open_or_inspect 8
-;;
-
-let preflight_file path =
-  let result =
-    Systhread_host.run ~label:"memory-current-observe-file" (fun () ->
-      preflight_file_unix path)
-  in
-  (match Eio_guard.execution_context () with
-   | Eio_guard.Eio_fiber -> Eio.Fiber.check ()
-   | Eio_guard.Non_eio -> ());
-  result
-;;
-
 let quarantine_regular_path path =
   try
     match (Unix.lstat path).Unix.st_kind with
@@ -489,7 +355,7 @@ type boot_observation =
 let inspect_for_boot ~keepers_dir ~keeper_id =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   let observed =
-    let* content = preflight_file path in
+    let* content = Snapshot_file.preflight path in
     match content with
     | None -> Ok Boot_absent
     | Some content ->
@@ -516,7 +382,7 @@ let move_aside_for_keepers_dir
   let snapshot_path = path_for_keepers_dir ~keepers_dir ~keeper_id in
   File_lock_eio.with_lock ?clock snapshot_path (fun () ->
     let* () = quarantine_regular_path snapshot_path in
-    let* content = preflight_file snapshot_path in
+    let* content = Snapshot_file.preflight snapshot_path in
     let* content =
       Option.to_result ~none:"snapshot disappeared before quarantine" content
     in

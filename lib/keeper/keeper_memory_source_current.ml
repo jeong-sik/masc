@@ -363,46 +363,14 @@ let parse path content =
     Error (Printf.sprintf "%s: invalid JSON: %s" path message)
 ;;
 
-let max_absence_retries = 4
-
 let read_for_keepers_dir ~keepers_dir ~keeper_id =
   let path = path_for_keepers_dir ~keepers_dir ~keeper_id in
-  let rec read attempt =
-    match Fs_compat.load_regular_file_opt path with
-    | Ok None ->
-      (match Fs_compat.exact_path_kind ~follow:false path with
-       | Fs_compat.Exact_missing -> Ok None
-       | Fs_compat.Exact_kind Unix.S_REG when attempt < max_absence_retries ->
-         read (attempt + 1)
-       | Fs_compat.Exact_kind Unix.S_REG ->
-         Error
-           (Printf.sprintf
-              "source-bound memory read failed path=%s: snapshot changed during absence check"
-              path)
-       | Fs_compat.Exact_kind
-           (Unix.S_LNK | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK) ->
-         Error
-           (Printf.sprintf
-              "source-bound memory read failed path=%s: current snapshot entry has no readable target"
-              path)
-       | Fs_compat.Exact_unknown ->
-         Error
-           (Printf.sprintf
-              "source-bound memory read failed path=%s: unable to verify absence"
-              path)
-       | exception (Unix.Unix_error _ | Sys_error _ | Eio.Io _ as exn) ->
-         Error
-           (Printf.sprintf "source-bound memory read failed path=%s: %s" path
-              (Printexc.to_string exn)))
-    | Ok (Some content) ->
-      let+ snapshot = parse path content in
-      Some snapshot
-    | Error failure ->
-      Error
-        (Printf.sprintf "source-bound memory read failed path=%s: %s" path
-           (Fs_compat.regular_file_read_error_to_string failure))
-  in
-  read 0
+  match Keeper_memory_snapshot_file.read path with
+  | Ok (Some content) ->
+    let+ snapshot = parse path content in
+    Some snapshot
+  | Ok None -> Ok None
+  | Error detail -> Error ("source-bound memory read failed path=" ^ detail)
 ;;
 
 let read_budget_lines ~keepers_dir ~keeper_id =

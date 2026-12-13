@@ -100,3 +100,12 @@ Print Assumptions Composition.Call.journaled_exactly_after_settle.
 Print Assumptions Composition.Call.handler_exit.
 Print Assumptions Composition.Call.both_races.
 Print Assumptions Composition.denied_adoption.
+Print Assumptions Sampling.absence_requires_parent.
+Print Assumptions Sampling.broken_link_stops.
+Print Assumptions Sampling.recheck_only_regular.
+Print Assumptions Sampling.settled_first.
+Print Assumptions Sampling.exhausted.
+Print Assumptions Sampling.first_observation.
+Print Assumptions Sampling.no_false_absence.
+Print Assumptions Sampling.no_hidden_fault.
+Print Assumptions Sampling.repeated_appearance.

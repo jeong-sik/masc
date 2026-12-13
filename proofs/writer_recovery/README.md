@@ -12,12 +12,26 @@ The Writer stops on uncertainty. An operator can reopen it with
 | --- | --- | --- |
 | `Opening.boot` | `Librarian_store.boot` | Only the absence of a complete journal row permits first boot. Start at the turn log's initial mark even when turns have already closed. |
 | `recover`, `matches` | `Librarian_store.recover` | Reuse requires the named revision and bytes. Replay requires the exact basis and next revision. Rebuilt bytes must identify the named snapshot. |
+| `Sampling.miss`, `Sampling.poll` | `Keeper_memory_snapshot_file` | Only a confirmed missing leaf under a usable directory ancestry permits empty data. A new regular entry calls for another read. Exhaustion leaves the read unresolved. |
 | `Snapshot.read`, `Snapshot.confirm` | `Librarian_store.read_snapshot_bytes` and `confirm_snapshot` | A dangling link cannot create an empty snapshot. Before importing, reusing or adopting a snapshot, sync its file and parent and recheck its original digest. |
 | `Row.check` and `Row.position` | `Librarian_log_store.decode` | Check the sequence, cursor, cause, permitted effects and digests. Reopen the proposed encoding before writing. Full and bounded history and formation capture use this decoder too. |
 | `Tail.accepts` | `Librarian_log_store.append` and `rewrite_compacted` | The expected end and the digest of the last complete row must still match. Validate the raw bytes before cutting a torn suffix. |
 | `Receipt.check` | `Librarian_store.reconcile` | To acknowledge an ambiguous append, confirm its slot, decoded row and the preceding raw row under a single data lock. The slot and candidate checks use `TurnDeliveryLaws.reconcile`. |
 | `Receipt.baseline` | `Librarian_log_store.confirm_checkpoint` | After an uncertain rename, require the exact intended checkpoint at byte zero. On failure, the machine can continue only after confirming the old snapshot and journal. |
 | `Opening.permitted`, `inspect`, `adopt` | `Librarian_machine.adopt` and `Librarian_store.adopt` | Only log divergence and an unreadable log permit adoption. Require the operator's exact digest and a decodable snapshot. The newly confirmed row determines the position. |
+
+The ordinary reader can sample a moving file optimistically before it
+falls back to a locked read. A lock error is an I/O error. Source-bound
+reads and boot preflight also use the extracted retry decision. Boot
+requires its enumerated directory to remain present. On-demand reads
+allow a fresh directory tree if the closest existing ancestor resolves
+to a directory. A broken directory link stops both paths.
+
+`Sampling.first_observation` covers an arbitrary trace of samples in
+descending order of the remaining retries. Only changes may precede a
+returned result. `Sampling.exhausted` characterizes the all-changed trace.
+The host supplies the descriptor kind, errno and parent checks. These
+checks do not freeze the path against later external edits.
 
 A repaired position is carried forward, including its working state.
 A missing or undecodable position starts over. The damaged row stays in

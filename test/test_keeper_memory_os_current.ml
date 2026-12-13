@@ -120,6 +120,30 @@ let test_snapshot_reads_preserve_missing_directories () =
   check_snapshot_revisions ~keepers_dir:(Filename.concat parent "fresh/keepers") None
 ;;
 
+let test_snapshot_read_attempts () =
+  let module S = Masc.Librarian_recovery_laws.Sampling in
+  let read attempts =
+    let remaining = ref attempts in
+    let observe _ =
+      match !remaining with
+      | [] -> fail "read past a terminal observation"
+      | next :: rest -> remaining := rest; next
+    in
+    S.poll observe 2
+  in
+  let appeared = S.miss Appeared false "appeared" in
+  check bool "the first bytes stop the retry"
+    true (read [ appeared; appeared; Found "new" ] = Found "new");
+  check bool "a later file cannot erase a read error"
+    true (read [ appeared; Fault "denied"; Found "later" ] = Fault "denied");
+  check bool "a broken path cannot stand for missing bytes"
+    true (read [ S.miss Gone false "broken" ] = Fault "broken");
+  check bool "a confirmed miss can follow a short-lived file"
+    true (read [ appeared; S.miss Gone true "unused" ] = Empty);
+  check bool "exhausted attempts remain unresolved"
+    true (read [ appeared; appeared; appeared; Found "too late" ] = Changed)
+;;
+
 let test_snapshot_reads_preserve_missing_files () =
   with_temp_keepers @@ fun keepers_dir ->
   check_snapshot_revisions ~keepers_dir None
@@ -145,6 +169,39 @@ let test_snapshot_reads_preserve_file_aliases () =
     Unix.rename path target;
     Unix.symlink target path) paths;
   check_snapshot_revisions ~keepers_dir (Some 1)
+;;
+
+let test_snapshot_reads_reject_broken_directory_bindings () =
+  with_temp_keepers @@ fun root ->
+  let link = Filename.concat root "bound" in
+  Unix.symlink (Filename.concat root "missing-target") link;
+  Fun.protect ~finally:(fun () -> Unix.unlink link) @@ fun () ->
+  List.iter
+    (fun keepers_dir ->
+      check_snapshot_read_errors ~keepers_dir;
+      (match Current.read_classified_with_fingerprint ~keepers_dir ~keeper_id:"keeper" with
+       | Current.Io_unreadable _, None -> ()
+       | _ -> fail "broken ancestry cannot give an absent or fingerprinted snapshot");
+      (match Current.inspect_for_boot ~keepers_dir ~keeper_id:"keeper" with
+       | Current.Boot_unreadable _ -> ()
+       | _ -> fail "boot cannot admit broken ancestry"))
+    [ link; Filename.concat link "fresh/keepers" ]
+;;
+
+let test_snapshot_fallback_preserves_lock_failure () =
+  with_readable_memory_stores @@ fun keepers_dir ->
+  let open Masc in
+  let path = Keeper_memory_os_current.path_for_keepers_dir ~keepers_dir ~keeper_id:"keeper" in
+  let sidecar = File_lock_eio.lock_file_path path in
+  Unix.mkdir sidecar 0o700;
+  Fun.protect ~finally:(fun () -> Unix.rmdir sidecar) (fun () ->
+    match Keeper_memory_snapshot_file.read_locked path with
+    | Error _ -> ()
+    | Ok _ -> fail "a directory at the lock cannot authorize a read");
+  (match Keeper_memory_snapshot_file.read_locked path with
+   | Ok (Some _) -> ()
+   | Error detail -> fail detail
+   | Ok None -> fail "successful fallback must not lose the existing snapshot")
 ;;
 
 let test_snapshot_reads_reject_non_directory_parents () =
@@ -332,6 +389,8 @@ let snapshot_read_cases =
   ; "directory aliases remain readable", test_snapshot_reads_follow_the_writer_directory_alias
   ; "file aliases remain readable", test_snapshot_reads_preserve_file_aliases
   ; "dangling symlinks are errors", test_snapshot_reads_reject_dangling_symlinks
+  ; "dangling parent aliases are unreadable", test_snapshot_reads_reject_broken_directory_bindings
+  ; "unavailable fallback lock is an error", test_snapshot_fallback_preserves_lock_failure
   ; "non-directory parents are errors", test_snapshot_reads_reject_non_directory_parents
   ; "parent permission failure is an error", test_snapshot_reads_preserve_parent_permission_failure
   ; "leaf permission failure remains an error", test_snapshot_reads_preserve_leaf_permission_failure
@@ -863,6 +922,9 @@ let () =
     "keeper_memory_os_current"
     [ ( "dynamic categories"
       , [ test_case "new category survives persistence" `Quick test_dynamic_category_roundtrip ] )
+    ; ( "snapshot sampling"
+      , [ test_case "changing membership ends at the first conclusive sample" `Quick
+            test_snapshot_read_attempts ] )
     ; ( "snapshot read failures"
       , List.map (fun (name, test) -> test_case name `Quick (with_memory_read_fs None test))
           snapshot_read_cases )

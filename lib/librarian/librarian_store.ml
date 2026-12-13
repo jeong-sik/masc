@@ -68,10 +68,9 @@ let read_snapshot_bytes path : (string, Snapshot_fault.t) result =
   | Ok data ->
     let absent =
       Option.is_none data &&
-      match Fs_compat.exact_path_kind ~follow:false path with
-      | Exact_missing -> true
-      | Exact_kind _ | Exact_unknown -> false
-      | exception (Unix.Unix_error _ | Sys_error _ | Eio.Io _) -> false
+      match Keeper_memory_snapshot_file.confirm_absence path with
+      | Ok Absent -> true
+      | Ok Appeared_regular | Error _ -> false
     in
     (match Recovery.Snapshot.read absent data with
      | Missing -> Error Snapshot_fault.Absent

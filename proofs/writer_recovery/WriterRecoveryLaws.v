@@ -1350,3 +1350,124 @@ Qed.
 
 End Runs.
 End Ledger.
+
+(** A failed open with ENOENT is not enough to authorize empty state.
+    [reachable] means that the closest existing parent resolves to a
+    directory. The host distinguishes a new directory tree from a
+    dangling link. A newly appeared file requires a new descriptor. *)
+Module Sampling.
+Inductive leaf := Gone | Appeared | Obstructed.
+Inductive observation (A E : Type) :=
+  | Found (bytes : A)
+  | Empty
+  | Changed
+  | Fault (reason : E).
+Arguments Found {A E} _.
+Arguments Empty {A E}.
+Arguments Changed {A E}.
+Arguments Fault {A E} _.
+
+Section Reads.
+Context {A E : Type}.
+
+Definition miss entry (reachable : bool) (reason : E) : observation A E :=
+  match entry with
+  | Gone => if reachable then Empty else Fault reason
+  | Appeared => Changed
+  | Obstructed => Fault reason
+  end.
+
+Theorem absence_requires_parent entry reachable reason :
+  miss entry reachable reason = Empty <-> entry = Gone /\ reachable = true.
+Proof. destruct entry, reachable; cbn; intuition congruence. Qed.
+
+Theorem broken_link_stops reachable reason :
+  miss Obstructed reachable reason = Fault reason.
+Proof. reflexivity. Qed.
+
+Theorem recheck_only_regular entry reachable reason :
+  miss entry reachable reason = Changed <-> entry = Appeared.
+Proof. destruct entry, reachable; cbn; intuition congruence. Qed.
+
+(** The callback argument is the remaining retry count. Each index is
+    sampled once, in descending order. No repeatability of I/O between
+    two different attempts is assumed. *)
+Variable take : nat -> observation A E.
+
+Fixpoint poll fuel :=
+  match take fuel with
+  | Changed =>
+    match fuel with
+    | O => Changed
+    | S remaining => poll remaining
+    end
+  | final => final
+  end.
+
+Theorem settled_first fuel result :
+  take fuel = result -> result <> Changed -> poll fuel = result.
+Proof.
+  intros H N. subst result. destruct fuel; cbn; destruct (take _); congruence.
+Qed.
+
+Theorem exhausted fuel :
+  poll fuel = Changed <-> forall n, n <= fuel -> take n = Changed.
+Proof.
+  induction fuel as [|fuel IH].
+  - cbn. split.
+    + intros H n L. assert (n = 0) by lia. subst n. destruct (take 0); congruence.
+    + intros H. rewrite (H 0) by lia. reflexivity.
+  - split.
+    + cbn. destruct (take (S fuel)) eqn:T; try discriminate.
+      intros P n L. destruct (Nat.eq_dec n (S fuel)) as [->|D]; auto.
+      apply IH; auto. lia.
+    + intros H. cbn. rewrite (H (S fuel)) by lia. apply IH.
+      intros n L. apply H. lia.
+Qed.
+
+Theorem first_observation fuel result :
+  result <> Changed ->
+  (poll fuel = result <->
+   exists n, n <= fuel /\ take n = result /\
+     forall i, n < i <= fuel -> take i = Changed).
+Proof.
+  intro N. split.
+  - induction fuel as [|fuel IH].
+    + intro H. exists 0. repeat split; try lia.
+      cbn in H. destruct (take 0); congruence.
+    + intro H. destruct (take (S fuel)) eqn:T.
+      * exists (S fuel). cbn in H. rewrite T in H. repeat split; try lia; congruence.
+      * exists (S fuel). cbn in H. rewrite T in H. repeat split; try lia; congruence.
+      * cbn in H. rewrite T in H.
+        destruct (IH H) as [n [L [R P]]]. exists n. repeat split; auto; try lia.
+        intros i B. destruct (Nat.eq_dec i (S fuel)) as [->|D]; auto. apply P. lia.
+      * exists (S fuel). cbn in H. rewrite T in H. repeat split; try lia; congruence.
+  - intros [n [L [R P]]]. induction fuel as [|fuel IH].
+    + assert (n = 0) by lia. subst n. now apply settled_first.
+    + destruct (Nat.eq_dec n (S fuel)) as [->|D].
+      * now apply settled_first.
+      * cbn. rewrite P by lia. apply IH; try lia. intros i B. apply P. lia.
+Qed.
+
+Theorem no_false_absence fuel :
+  (forall n, n <= fuel -> take n <> Empty) -> poll fuel <> Empty.
+Proof.
+  intros Never Answer.
+  apply first_observation in Answer; [|discriminate].
+  destruct Answer as [n [L [T _]]]. exact (Never n L T).
+Qed.
+
+Theorem no_hidden_fault fuel n reason :
+  n <= fuel -> take n = Fault reason ->
+  (forall i, n < i <= fuel -> take i = Changed) ->
+  poll fuel = Fault reason.
+Proof.
+  intros L R P. apply first_observation; [discriminate|]. now exists n.
+Qed.
+
+Theorem repeated_appearance fuel reason :
+  (forall n, n <= fuel -> take n = miss Appeared true reason) ->
+  poll fuel = Changed.
+Proof. intro H. apply exhausted. exact H. Qed.
+End Reads.
+End Sampling.

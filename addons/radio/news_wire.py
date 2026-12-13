@@ -1,0 +1,173 @@
+"""Opt-in newsroom leads from dated publisher feeds. Never produces speech."""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+from email.utils import parsedate_to_datetime
+import json
+import logging
+from pathlib import Path
+import re
+from xml.etree import ElementTree
+
+from models import PlaybackMode, SignalKind, plain, read_private_file, slug
+
+
+LOG = logging.getLogger("radio.news")
+MAX_FEED_BYTES = 2 * 1024 * 1024
+REFRESH_SECONDS = 15 * 60
+
+
+@dataclass(frozen=True)
+class Feed:
+    url: str
+    label: str
+    lifetime: int
+
+
+# The operator selects publishers, never a URL supplied by a listener or Keeper.
+FEEDS = {
+    "seoul": Feed("https://mediahub.seoul.go.kr/news/rss/", "내 손안에 서울", 24 * 3600),
+    "seoul-culture": Feed("https://mediahub.seoul.go.kr/news/rss/06", "내 손안에 서울 문화", 72 * 3600),
+}
+ARTICLE = re.compile(r"https://mediahub\.seoul\.go\.kr/archives/[0-9]+")
+CONFIG = "news-feeds.json"
+
+
+def load_sources(home: Path | None) -> dict[str, tuple[str, ...]]:
+    if home is None:
+        return {}
+    try:
+        data = json.loads(read_private_file(home / CONFIG))
+    except FileNotFoundError:
+        return {}
+    if (not isinstance(data, dict) or set(data) != {"version", "channels"} or data["version"] != 1
+            or not isinstance(data["channels"], dict)):
+        raise ValueError("Invalid news feed configuration")
+    sources = {}
+    for channel, keys in data["channels"].items():
+        if (not isinstance(keys, list) or not keys or not all(isinstance(k, str) and k in FEEDS for k in keys)
+                or len(keys) != len(set(keys))):
+            raise ValueError("Choose distinct feeds for each channel")
+        sources[slug(channel, "channel")] = tuple(keys)
+    return sources
+
+
+def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
+    """Discard bodies, images, markup and invalid timestamps at intake."""
+    if len(raw) > MAX_FEED_BYTES:
+        raise ValueError("News response too large")
+    xml = raw.decode("utf-8-sig")
+    if "\0" in xml or "<!DOCTYPE" in xml or "<!ENTITY" in xml:
+        raise ValueError("Not a plain RSS feed")
+    root = ElementTree.fromstring(xml)
+    if root.tag != "rss" or root.find("channel") is None:
+        raise ValueError("Missing RSS channel")
+    publisher = FEEDS[key]
+    latest = {}
+    for item in root.iterfind("./channel/item"):
+        url = (item.findtext("link") or "").strip()
+        if not ARTICLE.fullmatch(url):
+            continue
+        try:
+            at = parsedate_to_datetime((item.findtext("pubDate") or "").strip())
+            if at.tzinfo is None:
+                continue
+            published = at.timestamp()
+            expires = published + publisher.lifetime
+            if not published <= now < expires:
+                continue
+            title = plain(item.findtext("title") or "", 140)
+        except (ValueError, TypeError, OverflowError, OSError):
+            continue
+        if not title or any(c in title for c in "<>"):
+            continue
+        latest.setdefault(url, {
+            "source_id": key, "publisher": publisher.label, "url": url, "published_at": published,
+            "expires_at": expires, "title": title,
+        })
+    return sorted(latest.values(), key=lambda v: v["published_at"], reverse=True)
+
+
+async def fetch_feed(key: str) -> bytes:
+    import aiohttp
+
+    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10), trust_env=False) as client:
+        async with client.get(FEEDS[key].url, allow_redirects=False) as resp:
+            if resp.status != 200:
+                raise ValueError("News publisher unavailable")
+            raw = bytearray()
+            async for part in resp.content.iter_chunked(16384):
+                if len(raw) + len(part) > MAX_FEED_BYTES:
+                    raise ValueError("News response too large")
+                raw.extend(part)
+            return bytes(raw)
+
+
+async def refresh_news(air, home, fetch=fetch_feed):
+    """No wake on an empty or repeated edition. Never wait in the air clock."""
+    sources = load_sources(home)
+    requested = sorted({key for keys in sources.values() for key in keys})
+    if not requested or air.store.mode() != PlaybackMode.LIVE:
+        return
+    results = await asyncio.gather(*(fetch(k) for k in requested), return_exceptions=True)
+    if load_sources(home) != sources or air.store.mode() != PlaybackMode.LIVE:
+        return
+    now = float(air.clock())
+    by_source = {}
+    for key, raw in zip(requested, results):
+        try:
+            if isinstance(raw, BaseException):
+                raise ValueError("News source unavailable")
+            by_source[key] = await asyncio.to_thread(parse_feed, key, raw, now)
+        except (ElementTree.ParseError, ValueError, RecursionError):
+            LOG.warning("No usable RSS edition from %s", key)
+    if load_sources(home) != sources or air.store.mode() != PlaybackMode.LIVE:
+        return
+    now = float(air.clock())
+    st = air.config.station
+    for ch in st.channels:
+        keys = sources.get(ch.id)
+        if not ch.enabled or not keys:
+            continue
+        host, _, start, end = air.effective_host(ch, now, st.tz())
+        if not host or not start <= now < end:
+            continue
+        new_ids = []
+        with air.store.transaction():
+            for key in keys:
+                for article in by_source.get(key, []):
+                    if not article["published_at"] <= now < article["expires_at"]:
+                        continue
+                    saved = air.store.accept_lead(ch.id, article, now)
+                    if saved is not None:
+                        new_ids.append(saved)
+            # Existing Patchbay mic cable. No separate periodic Keeper wake.
+            if new_ids:
+                air.store.enqueue_signal(
+                    binding=air._host_binding(host),
+                    kind=SignalKind.NEWSROOM_BRIEF,
+                    payload={"channel": ch.id, "host": host, "slot_start": start, "slot_end": end,
+                             "source": "wire", "tools": ["radio_status", "radio_newsroom"]},
+                    dedup_key=f"wire:{ch.id}:{new_ids[0]}",
+                    coalesce_key=f"wire:{ch.id}:{host}",
+                    now=now,
+                )
+        air.news_updates[ch.id] = {
+            "checked_at": now,
+            "available": [key for key in keys if key in by_source],
+            "unavailable": [key for key in keys if key not in by_source],
+            "new_items": len(new_ids),
+        }
+
+
+async def news_loop(air, home):
+    while True:
+        try:
+            await refresh_news(air, home)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            LOG.warning("News desk refresh failed (%s)", type(exc).__name__)
+        await asyncio.sleep(REFRESH_SECONDS)

@@ -1241,6 +1241,7 @@ def build_app(
                 "started_at": seg["started_at"],
                 "duration": float(seg["duration"]),
                 "thread_id": seg["thread_id"],
+                "source": store.bulletin_source(seg["id"]),
             })
         cursor = items[-1] if len(rows) > limit else None
         return web.json_response({

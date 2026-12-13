@@ -1115,6 +1115,107 @@ id = "lounge"''',
         self.assertEqual(current["id"], issued["structuredContent"]["segment"]["id"])
         self.assertEqual(self.store.segment_role(current["id"]), "newsroom")
 
+    @staticmethod
+    def _rss(at, identifier=42, title="Concert update"):
+        from email.utils import formatdate
+        return (f"<rss><channel><item><link>https://mediahub.seoul.go.kr/archives/{identifier}</link>"
+                f"<title>{title}</title><pubDate>{formatdate(at, usegmt=True)}</pubDate>"
+                "<description>Do not read me on air</description></item></channel></rss>").encode()
+
+    async def _add_lead(self, ttl=600):
+        from news_wire import FEEDS, refresh_news
+        cfg = self.data_dir / "news-feeds.json"
+        cfg.write_text(json.dumps(dict(version=1, channels={"main": ["seoul"]})))
+        published = self.clock() - FEEDS["seoul"].lifetime + ttl
+
+        async def fetch(_):
+            return self._rss(published)
+
+        await refresh_news(self.air, self.data_dir, fetch)
+        await refresh_news(self.air, self.data_dir, fetch)
+        item, = self.store.list_newsroom_items(channel="main")
+        self.assertEqual(self.store.pending_newsroom_count("lounge"), 0)
+        self.assertEqual(item["source"]["published_at"], published)
+        self.assertNotIn("Do not read", str(item))
+        return item
+
+    def test_news_uses_original_date_and_strict_publisher_links(self):
+        from news_wire import parse_feed
+        now = self.clock()
+        good = self._rss(now)
+        self.assertEqual(len(parse_feed("seoul", good, now)), 1)
+        self.assertFalse(parse_feed("seoul", good, now-1))
+        self.assertFalse(parse_feed("seoul", good, now+86400))
+        self.assertEqual(len(parse_feed("seoul-culture", good, now+86400)), 1)
+        self.assertFalse(parse_feed("seoul-culture", good, now+72*3600))
+        self.assertFalse(parse_feed("seoul", good.replace(b"seoul.go.kr", b"seoul.go.kr.example"), now))
+        self.assertFalse(parse_feed("seoul", good.replace(b"GMT", b"").replace(b"-0000", b""), now))
+        with self.assertRaises(ValueError):
+            parse_feed("seoul", b"<!DOCTYPE rss>" + good, now)
+
+    async def test_wire_intake_is_private_until_verified_script_starts(self):
+        item = await self._add_lead()
+        signals = [s for s in self.store.due_signals(self.clock()) if s["kind"] == SignalKind.NEWSROOM_BRIEF]
+        self.assertEqual(len(signals), 1)
+        sig = signals[0]
+        self.assertEqual(sig["binding"], "mic-host-a")
+        self.assertNotIn("Concert", sig["payload_json"])
+        self.assertTrue(self.air.signal_current(sig, json.loads(sig["payload_json"]), self.clock()))
+        first = await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
+        self.assertFalse(first["isError"])
+        args = {"action": "resolve", "item_id": item["id"], "air_now": True, "consent": True}
+        for bad in ({}, {"verified_source": True}, {"verified_source": True, "spoken_text": item["title"]}):
+            denied = await self._keeper("host-a", "radio_newsroom", {**args, **bad})
+            self.assertTrue(denied["isError"])
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", {
+            "action": "resolve", "item_id": item["id"], "status": "aired",
+        }))["isError"])
+        approved = {**args, "verified_source": True,
+                    "spoken_text": "The city published a new concert schedule this morning."}
+        result = await self._keeper("host-a", "radio_newsroom", approved)
+        self.assertFalse(result["isError"], result)
+        saved = result["structuredContent"]["item"]
+        self.assertEqual(saved["status"], "queued")
+        self.assertIsNone(self.store.bulletin_source(saved["aired_segment_id"]))
+        self.assertFalse(self.air.signal_current(sig, json.loads(sig["payload_json"]), self.clock()))
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", approved))["isError"])
+        self.clock.advance(8)
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "aired")
+        playing = self.air.public_on_air("main")["playing"]
+        self.assertEqual(playing["source"]["url"], item["source"]["url"])
+        self.assertEqual(playing["text"], approved["spoken_text"])
+        self.assertNotIn("Concert update", str(playing))
+
+    async def test_source_expiry_after_synthesis_or_delay_prevents_airing(self):
+        item = await self._add_lead(20)
+        args = {"action": "resolve", "item_id": item["id"], "air_now": True,
+                "consent": True, "verified_source": True, "spoken_text": "From the city desk."}
+        first = await self._keeper("host-a", "radio_speak", {"channel": "main", "text": "Welcome", "consent": True})
+        self.assertFalse(first["isError"])
+        result = await self._keeper("host-a", "radio_newsroom", args)
+        self.assertEqual(result["structuredContent"]["item"]["status"], "queued")
+        self.clock.advance(14)
+        await self.air.tick()
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "expired")
+        self.assertFalse(self.store.bulletin_source(result["structuredContent"]["item"]["aired_segment_id"]))
+        self.assertTrue((await self._keeper("host-a", "radio_newsroom", args))["isError"])
+
+    async def test_wire_network_outage_does_not_reissue_or_extend_headlines(self):
+        from news_wire import refresh_news
+        item = await self._add_lead(10)
+
+        async def offline(_):
+            raise OSError("Publisher offline")
+
+        self.clock.advance(11)
+        await refresh_news(self.air, self.data_dir, offline)
+        await self.air.tick()
+        self.assertFalse(self.store.unreported_leads("main", self.clock()))
+        self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], "expired")
+        self.assertEqual(self.air.news_updates["main"]["unavailable"], ["seoul"])
+        self.assertTrue(all(s["kind"] != SegmentKind.VOICE for s in self.store.playing_segments()))
+
     async def test_newsroom_patchbay_submit_consent_and_live_airing(self):
         # Panelist without newsroom/host role cannot submit
         unauth = await self._keeper("guest-c", "radio_newsroom", {

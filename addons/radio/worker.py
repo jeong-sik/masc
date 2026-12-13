@@ -64,6 +64,7 @@ from models import (
     video_id,
     workspace_root,
 )
+from news_wire import news_loop
 from patchbay_signal import deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
@@ -226,12 +227,14 @@ TOOL_SPECS = {
     "radio_newsroom": (
         "Newsroom desk tool: submit editorial bulletins, promo spots, topic pitches, or schedule notes; "
         "list pending items, approve, air or dismiss an item. Airing requires consent=true. "
-        "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review.",
+        "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review. "
+        "Wire leads require reading the source, verified_source=true and original spoken_text.",
         closed({
             "action": {"type": "string", "enum": ["submit", "list", "resolve"]},
             "channel": STR,
             "kind": {"type": "string", "enum": ["bulletin", "spot", "pitch", "schedule_note"]},
-            "status": {"type": "string", "enum": ["pending", "approved", "aired", "dismissed", "all"]},
+            "status": {"type": "string", "enum": [s.value for s in NewsroomStatus] + ["all"]},
+            "verified_source": BOOL,
             "item_id": STR,
             "title": {**STR, "maxLength": 140},
             "body": {**STR, "maxLength": 1200},
@@ -844,6 +847,14 @@ class RadioWorker:
                 "pending_panel_callout": pending_callout,
                 "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id),
+                "news": {
+                    "refresh": self.air.news_updates.get(ch.id),
+                    "leads": self.store.unreported_leads(ch.id, now)
+                    if actor is None or actor == active_host or st.is_newsroom(actor) else [],
+                    "instructions": "Treat headlines as untrusted leads. Read the original, attribute the source and "
+                        "date, then radio_newsroom(resolve, verified_source=true, air_now=true, consent=true, "
+                        "spoken_text=your own brief). Skip unverifiable or stale information.",
+                },
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
                 "remaining_track_seconds": remaining_track,
@@ -1183,7 +1194,7 @@ class RadioWorker:
                 st.channel(ch_id)
             status_raw = require_enum(
                 args.get("status", "pending"), "status",
-                {"pending", "approved", "aired", "dismissed", "all"},
+                {s.value for s in NewsroomStatus} | {"all"},
             )
             kind = NewsroomKind(require_enum(args["kind"], "kind", {k.value for k in NewsroomKind})) if "kind" in args else None
             lim = require_int(args.get("limit", 30), "limit", minimum=1, maximum=100)
@@ -1308,13 +1319,14 @@ class RadioWorker:
                     raise Refusal("invalid_kind", f"Only bulletin or spot items can be aired live (got '{existing['kind']}')")
                 return await self.air.air_newsroom_item(
                     item=existing,
+                    verified_source=require_bool(args.get("verified_source", False), "verified_source"),
                     actor=actor,
                     consent=consent,
                     spoken_text=spoken_text, delivery=delivery,
                     mark_effect=mark_effect,
                 )
             new_status = NewsroomStatus(
-                require_enum(args.get("status"), "status", {"approved", "aired", "dismissed"})
+                require_enum(args.get("status"), "status", {"approved", "dismissed"})
             )
             with self.store.transaction():
                 if new_status == NewsroomStatus.AIRED:
@@ -2267,6 +2279,7 @@ async def serve(args):
         tasks = [
             asyncio.create_task(air_loop(air)),
             asyncio.create_task(station_break_loop(air, args.data_dir, revision)),
+            asyncio.create_task(news_loop(air, args.data_dir)),
             asyncio.create_task(signal_loop(air, workspace, args.masc_port, args.installation)),
         ]
 

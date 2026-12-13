@@ -131,6 +131,8 @@ class NewsroomKind(StrEnum):
 class NewsroomStatus(StrEnum):
     PENDING = "pending"
     APPROVED = "approved"
+    QUEUED = "queued"
+    EXPIRED = "expired"
     AIRED = "aired"
     DISMISSED = "dismissed"
 

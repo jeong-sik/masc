@@ -290,8 +290,25 @@ CREATE TABLE IF NOT EXISTS newsroom_items (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS news_sources (
+    item_id TEXT PRIMARY KEY REFERENCES newsroom_items(id),
+    channel TEXT NOT NULL,
+    source_id TEXT NOT NULL,
+    publisher TEXT NOT NULL,
+    url TEXT NOT NULL,
+    published_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    verified_at REAL,
+    UNIQUE(channel, url)
+);
 CREATE INDEX IF NOT EXISTS idx_newsroom_ch_status ON newsroom_items(channel, status, priority DESC, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_newsroom_seg ON newsroom_items(aired_segment_id);
+CREATE TRIGGER IF NOT EXISTS close_cancelled_news AFTER UPDATE OF status ON segments
+WHEN OLD.status='queued' AND NEW.status IN ('cancelled','failed','skipped')
+BEGIN
+    UPDATE newsroom_items SET status='dismissed', updated_at=coalesce(NEW.ends_at,updated_at)
+        WHERE aired_segment_id=NEW.id AND status='queued';
+END;
 
 CREATE TABLE IF NOT EXISTS radio_scripts (
     script_id TEXT PRIMARY KEY,
@@ -1177,6 +1194,10 @@ class RadioStore:
             if cur.rowcount != 1:
                 return None
             self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
+            self.db.execute(
+                """UPDATE newsroom_items SET status='aired', updated_at=?
+                     WHERE aired_segment_id=? AND status='queued'""", (now, seg_id),
+            )
             self.db.execute(
                 """UPDATE listener_requests SET status=?, handled_by=?, updated_at=?
                    WHERE reply_segment_id=? AND status=?""",
@@ -2504,6 +2525,88 @@ class RadioStore:
 
     # ---- Newsroom Editorial Briefs & Live Spots ----
 
+    def accept_lead(self, channel: str, article: dict, now: float) -> str | None:
+        with self.transaction():
+            if self.db.execute("SELECT 1 FROM news_sources WHERE channel=? AND url=?",
+                               (channel, article["url"])).fetchone():
+                return None
+            row = self.create_newsroom_item(
+                channel=channel, kind=NewsroomKind.BULLETIN, author="station-wire",
+                title=article["title"], body="Unverified headline. Read the source and write your own live update.",
+                now=now,
+            )
+            self.db.execute(
+                """INSERT INTO news_sources(item_id,channel,source_id,publisher,url,published_at,expires_at)
+                   VALUES (?,?,?,?,?,?,?)""",
+                (row["id"], channel, article["source_id"], article["publisher"], article["url"],
+                 article["published_at"], article["expires_at"]),
+            )
+            return row["id"]
+
+    def record_verification(self, item_id: str, words: str, now: float):
+        self.db.execute("UPDATE news_sources SET verified_at=? WHERE item_id=?", (now, item_id))
+        self.db.execute("UPDATE newsroom_items SET spoken_text=? WHERE id=?", (words, item_id))
+
+    def bulletin_source(self, seg_id: str) -> dict | None:
+        row = self.db.execute(
+            """SELECT s.publisher, s.url, s.published_at, s.expires_at, s.verified_at
+                 FROM news_sources s JOIN newsroom_items n ON n.id=s.item_id
+                WHERE n.aired_segment_id=? AND n.status='aired' AND s.verified_at IS NOT NULL""", (seg_id,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def unreported_leads(self, channel: str, now: float, limit: int = 3) -> list[dict]:
+        rows = self.db.execute(
+            """SELECT n.id, n.title, s.publisher, s.url, s.published_at, s.expires_at
+                 FROM newsroom_items n JOIN news_sources s ON n.id=s.item_id
+                WHERE n.channel=? AND n.status IN ('pending','approved')
+                  AND s.published_at<=? AND ?<s.expires_at
+                ORDER BY s.published_at DESC, n.id DESC LIMIT ?""", (channel, now, now, limit),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+    def retire_news(self, now: float):
+        # Keep expired leads and their provenance while closing the live queue.
+        expired = self.db.execute(
+            """SELECT n.id, n.aired_segment_id FROM newsroom_items n
+                LEFT JOIN news_sources s ON n.id=s.item_id
+                WHERE n.kind='bulletin' AND n.status IN ('pending','approved','queued')
+                  AND coalesce(s.expires_at,n.created_at+7200)<=?""", (now,),
+        ).fetchall()
+        if not expired:
+            return
+        with self.transaction():
+            for row in expired:
+                self.db.execute(
+                    "UPDATE newsroom_items SET status='expired', updated_at=? WHERE id=?", (now, row["id"]),
+                )
+                if row["aired_segment_id"]:
+                    self.db.execute(
+                        """UPDATE segments SET status='cancelled' WHERE id=? AND status='queued'""",
+                        (row["aired_segment_id"],),
+                    )
+
+    def expire_bulletin(self, segment_id: str, now: float):
+        with self.transaction():
+            self.db.execute(
+                """UPDATE newsroom_items SET status='expired',updated_at=?
+                   WHERE aired_segment_id=? AND status IN ('queued','aired')""", (now, segment_id),
+            )
+            self.finish_segment(segment_id, SegmentStatus.CANCELLED, now)
+
+    def newsroom_allows_start(self, seg_id: str, now: float, duration: float) -> bool:
+        item = self.db.execute(
+            """SELECT n.status, n.kind, n.created_at, s.expires_at, s.verified_at FROM newsroom_items n
+                LEFT JOIN news_sources s ON n.id=s.item_id WHERE n.aired_segment_id=?""", (seg_id,),
+        ).fetchone()
+        if item is None or item["kind"] != NewsroomKind.BULLETIN:
+            return True
+        if item["status"] not in (NewsroomStatus.QUEUED, NewsroomStatus.AIRED):
+            return False
+        if item["expires_at"] is not None:
+            return item["verified_at"] is not None and now + duration <= item["expires_at"]
+        return now + duration <= item["created_at"] + 7200
+
     def create_newsroom_item(
         self,
         *,
@@ -2545,8 +2648,19 @@ class RadioStore:
     def get_newsroom_item(self, item_id: str) -> dict | None:
         if not isinstance(item_id, str):
             return None
-        row = self.db.execute("SELECT * FROM newsroom_items WHERE id = ?", (item_id,)).fetchone()
-        return dict(row) if row is not None else None
+        row = self.db.execute(self._NEWS_QUERY + " WHERE n.id = ?", (item_id,)).fetchone()
+        return self._news_detail(row) if row else None
+
+    _NEWS_QUERY = """SELECT n.*, s.source_id, s.publisher, s.url, s.published_at, s.expires_at, s.verified_at
+                      FROM newsroom_items n LEFT JOIN news_sources s ON n.id=s.item_id"""
+
+    @staticmethod
+    def _news_detail(row) -> dict:
+        item = dict(row)
+        source = {k: item.pop(k) for k in ("source_id", "publisher", "url", "published_at", "expires_at", "verified_at")}
+        if source["source_id"] is not None:
+            item["source"] = source
+        return item
 
     def list_newsroom_items(
         self,
@@ -2559,7 +2673,7 @@ class RadioStore:
         clauses: list[str] = []
         params: list = []
         if channel is not None:
-            clauses.append("channel = ?")
+            clauses.append("n.channel = ?")
             params.append(slug(channel, "channel"))
         if status is not None:
             clauses.append("status = ?")
@@ -2570,10 +2684,10 @@ class RadioStore:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(max(1, min(int(limit), 100)))
         rows = self.db.execute(
-            f"SELECT * FROM newsroom_items {where} ORDER BY priority DESC, created_at DESC LIMIT ?",
+            self._NEWS_QUERY + f" {where} ORDER BY priority DESC, created_at DESC LIMIT ?",
             params,
         ).fetchall()
-        return [dict(r) for r in rows]
+        return [self._news_detail(r) for r in rows]
 
     def update_newsroom_item(
         self,

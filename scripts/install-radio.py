@@ -48,6 +48,7 @@ PACKAGE_FILES = (
     "listening.py",
     "media_vault.py",
     "models.py",
+    "news_wire.py",
     "patchbay_signal.py",
     "radio_mcp.py",
     "say_live.py",

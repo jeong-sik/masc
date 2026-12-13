@@ -550,7 +550,7 @@
 
         const badge = document.createElement("span");
         badge.className = "script-badge";
-        badge.textContent = speechLabel(item, "DJ", "CM / SPOT");
+        badge.textContent = item.source ? "NEWS" : speechLabel(item, "DJ", "CM / SPOT");
         meta.appendChild(badge);
 
         const speaker = document.createElement("span");
@@ -585,6 +585,17 @@
 
         li.appendChild(meta);
         li.appendChild(body);
+        if (item.source && /^https:\/\/mediahub\.seoul\.go\.kr\/archives\/[0-9]+$/.test(item.source.url)
+            && Number.isFinite(item.source.published_at)) {
+          const source = document.createElement("a");
+          source.className = "script-title";
+          source.href = item.source.url;
+          source.target = "_blank";
+          source.rel = "noopener noreferrer";
+          const published = new Date(item.source.published_at * 1000).toLocaleDateString();
+          source.textContent = item.source.publisher + " · " + published;
+          li.appendChild(source);
+        }
         list.appendChild(li);
       }
     }

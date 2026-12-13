@@ -291,6 +291,7 @@ class AirEngine:
         # Remember an opted-in reel across restarts. A missing file is not
         # authorization to resume the generic catalogue or old commercials.
         self.breaks_error = store.station_reel_required()
+        self.news_updates: dict[str, dict] = {}
         self._programme_keys: dict[str, str] = {}
         self._idle_since: dict[str, float] = {}
         self._standby: dict[str, Standby] = {}
@@ -304,6 +305,7 @@ class AirEngine:
         self._last_shift_closing_key: dict[str, str] = {}
         self._roster: StationConfig | None = None
         self._last_retire: float = 0.0
+        self._last_news_check = 0.0
 
         # Real-time telemetry, adaptive host-latency lookahead, mid-window reminders, and SSE hooks
         self._started_at: float = float(self.clock())
@@ -531,6 +533,17 @@ class AirEngine:
     def signal_current(self, sig: dict, payload: dict, now: float) -> bool:
         """Recheck delayed Patchbay wakes against the current speaker and slot."""
         kind = sig["kind"]
+        if kind == SignalKind.NEWSROOM_BRIEF and payload.get("source") == "wire":
+            if self.store.mode() != PlaybackMode.LIVE:
+                return False
+            st = self.config.station
+            ch = next((c for c in st.channels if c.id == payload.get("channel") and c.enabled), None)
+            if not ch:
+                return False
+            host, _, start, end = self.effective_host(ch, now, st.tz())
+            return bool(host and host == payload["host"] and sig["binding"] == self._host_binding(host)
+                        and (start, end) == (payload["slot_start"], payload["slot_end"])
+                        and self.store.unreported_leads(ch.id, now, 1))
         if kind not in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.SHIFT_INVITE,
                         SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY,
                         SignalKind.STANDBY_OFFER, SignalKind.LISTENER_REQUEST):
@@ -962,6 +975,9 @@ class AirEngine:
             self._retire_fallbacks()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
+        if ts - self._last_news_check >= 10.0:
+            self._last_news_check = ts
+            self.store.retire_news(ts)
         if ts - self._last_retire >= 300.0:
             self._last_retire = ts
             self.store.expire_old_queue(ts)
@@ -1264,6 +1280,9 @@ class AirEngine:
                 )
                 if stale_notice or not self._matches_programme(seg, ch, key, now):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    continue
+                if not self.store.newsroom_allows_start(seg["id"], now, seg["duration"]):
+                    self.store.expire_bulletin(seg["id"], now)
                     continue
                 if not self._audio_ready(seg):
                     self.store.finish_segment(seg["id"], SegmentStatus.FAILED, now)
@@ -2691,6 +2710,7 @@ class AirEngine:
         *,
         item: dict | None = None,
         create_spec: dict | None = None,
+        verified_source: bool = False,
         actor: str | None,
         consent: bool,
         spoken_text: str | None = None,
@@ -2725,6 +2745,18 @@ class AirEngine:
         issued = self._programme_key(ch, ts)
         if issued is None:
             raise ValueError("Channel is off schedule")
+        source = src.get("source")
+        expires = None
+        if kind == NewsroomKind.BULLETIN:
+            expires = src.get("created_at", ts) + 7200
+        if source:
+            if not verified_source or not spoken_text or spoken(spoken_text, 480) in (src["body"], src["title"]):
+                raise ValueError("Read the linked source, confirm verified_source and supply original spoken_text")
+            if source["published_at"] > ts:
+                raise ValueError("Publication is in the future")
+            expires = source["expires_at"]
+        if expires is not None and ts >= expires:
+            raise ValueError("This bulletin has expired")
         raw_words = spoken_text or src.get("spoken_text") or src["body"]
         words = spoken(raw_words, 480)
         speaker = actor or src["author"] or "station"
@@ -2763,6 +2795,12 @@ class AirEngine:
                 raise ValueError(f"Channel '{ch.id}' is no longer live")
             if not audio_file or self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Missing newsroom audio or programme changed during synthesis")
+            if expires is not None:
+                active = self.current_air(ch_post, post_ts)
+                earliest = active["ends_at"] if active else post_ts
+                deadline = min(expires, ch_post.current_show(post_ts, st_post.tz())[2]) if ch_post.shows else expires
+                if earliest + self.store.reserved_seconds(ch.id) + max(1.0, dur) > deadline:
+                    raise ValueError("Bulletin cannot finish before its deadline")
             if actor is not None and not st_post.is_newsroom(actor):
                 if st.is_newsroom(actor):
                     raise ValueError("Newsroom assignment was withdrawn")
@@ -2778,7 +2816,7 @@ class AirEngine:
                     speaker=speaker,
                     speaker_name=speaker_name,
                     text=words,
-                    title=src["title"],
+                    title=source["publisher"] if source else src["title"],
                     audio_file=audio_file,
                     now=post_ts,
                 )
@@ -2795,7 +2833,7 @@ class AirEngine:
                         body=create_spec["body"],
                         spoken_text=words,
                         priority=int(create_spec.get("priority", 2)),
-                        status=NewsroomStatus.AIRED,
+                        status=NewsroomStatus.QUEUED,
                         handled_by=actor or "operator",
                         aired_segment_id=seg["id"],
                         now=post_ts,
@@ -2804,13 +2842,15 @@ class AirEngine:
                     assert item is not None
                     updated = self.store.update_newsroom_item(
                         item["id"],
-                        status=NewsroomStatus.AIRED,
+                        status=NewsroomStatus.QUEUED,
                         handled_by=actor or "operator",
                         aired_segment_id=seg["id"],
                         now=post_ts,
                     )
                     if updated is None:
-                        raise ValueError("Newsroom item was already aired or dismissed")
+                        raise ValueError("Newsroom item was already queued, aired or dismissed")
+                    if source:
+                        self.store.record_verification(item["id"], words, post_ts)
         except BaseException:
             if audio_file:
                 _safe_unlink(self.store.audio_dir / audio_file)
@@ -2823,7 +2863,8 @@ class AirEngine:
             await self._play_takeover(takeover)
         if self.store.current_segment(ch.id) is None and self.store.mode() == PlaybackMode.LIVE:
             await self.tick(post_ts)
-        return {"item": updated, "segment": keeper_segment(seg)}
+        return {"item": self.store.get_newsroom_item(updated["id"]),
+                "segment": keeper_segment(self.store.get_segment(seg["id"]))}
 
     def notify_listener_request(self, channel_id: str, req: dict, now: float | None = None):
         ts = float(self.clock()) if now is None else now
@@ -2899,6 +2940,7 @@ class AirEngine:
                 "is_panel": bool(cur["is_panel"]),
                 "is_standby": seg_role == "standby",
                 "is_newsroom": seg_role == "newsroom",
+                "source": self.store.bulletin_source(cur["id"]) if seg_role == "newsroom" else None,
                 "title": cur["title"],
                 "text": cur["text"],
                 "started_at": started,

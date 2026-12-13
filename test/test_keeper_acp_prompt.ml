@@ -154,25 +154,31 @@ let test_resume () =
   check string "same form omits unchanged results" empty.prompt next.prompt
 ;;
 
-let test_next_run () =
+let test_new_run_still_over () =
   with_receipt limit @@ fun ~base_path carrier ->
   let goal = "continue" in
   let start = start carrier ~goal prepared in
   let held = Host.start_held_context ~turn_observation:None start.messages in
-  (* The prior result is still pending, but the session already holds its
-     address. A new run starts inline and must derive the same address. *)
+  (* The new run must validate the address before omitting it. Offline
+     maintenance may have removed the temporary blob between runs. *)
+  let store = Tool_blob_store.create ~base_path in
+  Fs_compat.remove_tree (Tool_blob_store.root_dir store);
   let run =
     Outbox.run_carrier ~base_path ~keeper_name ~artifact_reader_available:true
       ~viewer:Unowned_only ~read_media:None
   in
   let _, carrier = ok (Outbox.run_carrier_load run) in
+  let inline = String.concat "\n\n" (Outbox.carrier_context carrier) in
   let next =
     Prompt.resume ~keeper_name ~driver:Antigravity ~carrier ~held
       ~system_notice:None ~goal prepared
   in
   let empty = Host.resume_prompt ~goal ~held:[] ~turn_observation:None [] in
   check string "new run omits the already delivered address" empty.prompt next.prompt;
-  check bool "the pending receipt has the same digest" true (held = next.held_context)
+  check bool "the pending receipt has the same digest" true (held = next.held_context);
+  let sha256 = Agent_core_sha256.(to_hex (digest_string inline)) in
+  check bool "the previously held blob is readable again" true
+    (Tool_blob_store.fetch store ~sha256 = Ok (Some inline))
 ;;
 
 let test_resume_fallback () =
@@ -301,7 +307,8 @@ let () =
       ; test_case "a held address is not the complete text" `Quick test_new_run_can_deliver_text
       ; test_case "only a measured overrun triggers a switch" `Quick test_boundaries
       ; test_case "resume uses the actual delta and settles the new digest" `Quick test_resume
-      ; test_case "a fresh run reuses an address already held" `Quick test_next_run
+      ; test_case "a new run still over the limit revalidates the held address" `Quick
+          test_new_run_still_over
       ; test_case "a fresh fallback ignores an oversized resume" `Quick test_resume_fallback
       ; test_case "the reader follows the prepared tools" `Quick test_reader_follows_hook
       ; test_case "a failed blob write keeps the results inline" `Quick test_failed_write

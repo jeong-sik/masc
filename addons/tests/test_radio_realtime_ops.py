@@ -931,13 +931,17 @@ const assert = require("assert");
 async function run() {
   const els = new Map();
   const makeEl = (id) => {
+    const listeners = {};
     const el = {
-      id, hidden: false, disabled: false, value: "", textContent: "", href: "",
+      id, hidden: false, disabled: false, value: "", href: "", text: "",
+      get textContent() { return this.text; },
+      set textContent(value) { this.text = String(value); this.children.length = 0; },
       dataset: {}, style: {}, children: [],
       classList: { toggle() {}, remove() {}, add() {} },
       setAttribute() {}, getAttribute() { return null; },
       appendChild(c) { this.children.push(c); },
-      addEventListener() {},
+      addEventListener(type, fn) { listeners[type] = fn; },
+      click() { return listeners.click(); },
     };
     els.set(id, el);
     return el;
@@ -970,13 +974,18 @@ async function run() {
     close() { this.closed = true; this.readyState = 2; }
   }
 
-  let onAirCalls = 0;
+  const react = makeEl("react");
+  react.getAttribute = () => "enjoy";
+  const events = {}, intervals = {};
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  let onAirCalls = 0, playlistCalls = 0;
+  let failNext = false, holdAir = false, releaseAir, releaseReact;
   const ctx = {
     window: null,
     document: {
       title: "",
       getElementById: (id) => els.get(id) || makeEl(id),
-      querySelectorAll: () => [],
+      querySelectorAll: (selector) => selector === "[data-react]" ? [react] : [],
       createElement: () => makeEl("_dyn_" + Math.random()),
     },
     location: { search: "", href: "http://127.0.0.1:19425/" },
@@ -984,18 +993,27 @@ async function run() {
     EventSource: FakeEventSource,
     URL, URLSearchParams, AbortController, Date, Math, Number, String, Array, Set, JSON, Promise, Error,
     encodeURIComponent, setTimeout, clearTimeout,
-    setInterval: () => 1,
-    addEventListener: () => {},
-    RadioPlayer: { sync() {}, stop() {} },
+    setInterval(fn, ms) { intervals[ms] = fn; },
+    addEventListener(type, fn) { events[type] = fn; },
+    RadioPlayer: { sync() {}, stop() {}, setOnTrackEnded(fn) { this.ended = fn; } },
     fetch: (path) => {
+      const channel = new URL(path, ctx.location.href).searchParams.get("ch") || "main";
+      if (path === "/react") {
+        return Promise.resolve({ ok: true, json: () => new Promise((resolve) => {
+          releaseReact = () => resolve({ reactions: { enjoy: 3 } });
+        }) });
+      }
       if (path.startsWith("/station")) {
         return Promise.resolve({
           ok: true, status: 200,
           json: async () => ({
             station: { name: "Test FM", motto: "" },
             capabilities: { sse: true },
-            selected_channel: "main",
-            channels: [{ id: "main", name: "Main FM", frequency: "FM 91.9", state: "live", schedule_mode: "scheduled" }],
+            selected_channel: channel,
+            channels: [
+              { id: "main", name: "Main FM", frequency: "FM 91.9", state: "live", schedule_mode: "scheduled" },
+              { id: "next", name: "Next FM", frequency: "FM 92.1", state: "live" },
+            ],
             schedule: [{
               start: 100, end: 200, start_hour: 18, end_hour: 20, title: "Evening Talk",
               credit: "Host Alpha", panelist_credits: ["Panel Charlie", "Panel Delta"], is_current: true,
@@ -1004,18 +1022,26 @@ async function run() {
         });
       }
       if (path.startsWith("/playlist")) {
-        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [], next_before: null }) });
+        playlistCalls += 1;
+        return Promise.resolve({ ok: true, status: 200, json: async () => ({ items: [{ id: 1, title: channel }], next_before: null }) });
       }
       if (path.startsWith("/on-air")) {
         onAirCalls += 1;
+        if (failNext) {
+          failNext = false;
+          return Promise.resolve({ ok: false, status: 503 });
+        }
         return Promise.resolve({
           ok: true, status: 200,
-          json: async () => ({
-            channel: { id: "main", name: "Main FM", frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
-            state: "live", show: { title: "Evening Talk", start: 100 },
-            playing: { id: "s" + onAirCalls, kind: "voice", is_standby: onAirCalls > 1, title: "Break " + onAirCalls, duration: 10, elapsed: 1 },
-            up_next: [], reactions: {},
-          }),
+          json: async () => {
+            if (holdAir) await new Promise((resolve) => { releaseAir = resolve; });
+            return {
+              channel: { id: channel, name: channel, frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
+              state: "live", show: { title: "Evening Talk", start: 100 },
+              playing: { id: "s" + onAirCalls, kind: "voice", is_standby: onAirCalls > 1, title: "Break " + onAirCalls, duration: 10, elapsed: 1 },
+              up_next: [{ title: channel, duration: 5 }], reactions: { enjoy: 1 },
+            };
+          },
         });
       }
       return Promise.resolve({ ok: true, status: 200, json: async () => ({}) });
@@ -1049,12 +1075,6 @@ async function run() {
   assert.strictEqual(onAirCalls, before + 1, "burst SSE cue events must coalesce into one /on-air refresh");
   assert.strictEqual(els.get("np-kind").textContent, "STANDBY RELIEF");
 
-  // P2-2 regression: terminal CLOSED (readyState=2) error must schedule reconnect
-  openedSources[0].readyState = 2;
-  openedSources[0].emit("error", {});
-  assert.strictEqual(openedSources[0].closed, true);
-  assert.strictEqual(els.get("sse-state").textContent, "RECONNECT");
-
   // Schedule summary highlights current slot + NOW tag + public panelist chips
   const showsBox = els.get("shows");
   const firstDetails = showsBox.children[0];
@@ -1063,6 +1083,78 @@ async function run() {
   const sumChildren = firstDetails.children[0].children;
   assert.strictEqual(sumChildren[0].textContent, "NOW");
   assert.ok(sumChildren[1].textContent.includes("Panel: Panel Charlie, Panel Delta"), "schedule must render panelist_credits");
+
+  // Keep playback from the delayed snapshot but prefer newer pushed counters.
+  holdAir = true;
+  const air = ctx.RadioPlayer.ended();
+  const post = react.click();
+  await turn();
+  openedSources[0].emit("cue", { data: JSON.stringify({ category: "reaction", reactions: { enjoy: 8 } }) });
+  holdAir = false;
+  releaseAir();
+  await air;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "8");
+  assert.strictEqual(els.get("np-title").textContent, "Break " + onAirCalls);
+  releaseReact();
+  await post;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "8");
+
+  // End and start arrive in the same server tick. A non-segment cue may arrive first.
+  const beforeList = playlistCalls;
+  const beforeAir = onAirCalls;
+  for (const reason of ["speak", "segment_end", "segment_start"]) {
+    openedSources[0].emit("cue", { data: JSON.stringify({ reason }) });
+  }
+  await new Promise((r) => setTimeout(r, 220));
+  assert.strictEqual(playlistCalls, beforeList + 1);
+  assert.strictEqual(onAirCalls, beforeAir + 1);
+  assert.strictEqual(els.get("rc-enjoy").textContent, "1", "later snapshots still update counters");
+
+  // A new station has no usable snapshot until its first successful response.
+  const oldPost = react.click();
+  await turn();
+  failNext = true;
+  els.get("channels").children[1].click();
+  assert.strictEqual(openedSources[0].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "POLLING");
+  assert.strictEqual(els.get("np-title").textContent, "");
+  assert.strictEqual(els.get("playlist").children.length, 0);
+  assert.strictEqual(els.get("up-next").children.length, 0);
+  await turn();
+  assert.strictEqual(openedSources[1].url, "/events?ch=next");
+  openedSources[1].emit("hello", {});
+  releaseReact();
+  await oldPost;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "0");
+  const afterFailure = onAirCalls;
+  await intervals[3000]();
+  assert.strictEqual(onAirCalls, afterFailure + 1);
+  assert.strictEqual(els.get("up-next").children[0].children[0].textContent, "next");
+  await intervals[3000]();
+  assert.strictEqual(onAirCalls, afterFailure + 1, "healthy push should suppress polling");
+
+  const cachedPost = react.click();
+  await turn();
+  events.pagehide({ persisted: true });
+  assert.strictEqual(openedSources[1].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "POLLING");
+  events.pageshow({ persisted: true });
+  await turn();
+  assert.strictEqual(openedSources.length, 3);
+  assert.strictEqual(openedSources[2].url, "/events?ch=next");
+  assert.strictEqual(onAirCalls, afterFailure + 2, "recover changes missed while cached");
+  openedSources[2].emit("hello", {});
+  assert.strictEqual(els.get("sse-state").textContent, "LIVE PUSH");
+  releaseReact();
+  await cachedPost;
+  assert.strictEqual(els.get("rc-enjoy").textContent, "1", "pre-cache response must not rewind the restored page");
+
+  // P2-2 regression: terminal CLOSED (readyState=2) error must schedule reconnect
+  openedSources[2].readyState = 2;
+  openedSources[2].emit("error", {});
+  assert.strictEqual(openedSources[2].closed, true);
+  assert.strictEqual(els.get("sse-state").textContent, "RECONNECT");
+  events.pagehide({ persisted: false });
 }
 
 run().then(() => console.log("SSE_APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });

@@ -40,6 +40,15 @@
   let sseReconnectTimer = null;
   let sseReconnectDelay = 1500;
   let sseRefreshTimer = null;
+  let ssePlaylistPending = false;
+  let pageSuspended = false;
+  let reactionPushSeq = 0;
+
+  function renderReactions(r) {
+    $("rc-enjoy").textContent = String(r.enjoy || 0);
+    $("rc-music").textContent = String(r.music || 0);
+    $("rc-talk").textContent = String(r.talk || 0);
+  }
 
   function syncSseUi(mode) {
     const pill = $("sse-pill");
@@ -57,6 +66,7 @@
   function closeEvents() {
     sseOpen = false;
     sseChannel = null;
+    ssePlaylistPending = false;
     if (sseReconnectTimer) {
       window.clearTimeout(sseReconnectTimer);
       sseReconnectTimer = null;
@@ -71,12 +81,17 @@
     }
   }
 
-  function scheduleSseRefresh(mySeq) {
+  function scheduleSseRefresh(mySeq, reason) {
+    if (reason === "segment_start" || reason === "segment_end") ssePlaylistPending = true;
     if (sseRefreshTimer) return;
     sseRefreshTimer = window.setTimeout(() => {
       sseRefreshTimer = null;
       if (mySeq !== channelSeq) return;
       refreshOnAir();
+      if (ssePlaylistPending) {
+        ssePlaylistPending = false;
+        refreshPlaylist(null);
+      }
     }, 150);
   }
 
@@ -131,18 +146,13 @@
         const category = parsed && typeof parsed.category === "string" ? parsed.category : "playback";
         const reason = parsed && typeof parsed.reason === "string" ? parsed.reason : "";
         if (category === "reaction" && parsed && parsed.reactions && typeof parsed.reactions === "object") {
-          const r = parsed.reactions;
-          $("rc-enjoy").textContent = String(r.enjoy || 0);
-          $("rc-music").textContent = String(r.music || 0);
-          $("rc-talk").textContent = String(r.talk || 0);
+          reactionPushSeq += 1;
+          renderReactions(parsed.reactions);
           return;
         }
-        scheduleSseRefresh(mySeq);
+        scheduleSseRefresh(mySeq, reason);
         if (category === "config") {
           refreshStation();
-        }
-        if (reason === "segment_start" || reason === "segment_end") {
-          refreshPlaylist(null);
         }
       });
     } catch (_) {
@@ -222,6 +232,26 @@
     return "Open link";
   }
 
+  function clearChannelDisplay() {
+    $("live-pill").classList.remove("is-live", "is-waiting", "is-off-schedule");
+    $("live-state").textContent = "CONNECTING";
+    $("show-title").textContent = "Tuning...";
+    $("np-kind").classList.remove("is-panel", "is-standby", "is-newsroom");
+    for (const id of [
+      "channel-freq", "show-meta", "np-kind", "np-speaker", "np-title",
+      "np-text", "up-next", "playlist", "shows", "schedule-heading",
+    ]) {
+      const el = $(id);
+      if (el) el.textContent = "";
+    }
+    for (const id of ["up-next-wrap", "np-text", "ext-link", "more"]) $(id).hidden = true;
+    delete $("ext-link").dataset.video;
+    renderReactions({});
+    renderStage(null);
+    updateProgress();
+    syncSseUi("polling");
+  }
+
   function switchChannel(chId) {
     if (chId === activeChannel) return;
     const prevChannel = activeChannel;
@@ -244,6 +274,7 @@
     activeAbort = new AbortController();
     syncUrlChannel(chId);
     lastOnAir = null;
+    lastOnAirReceivedAt = 0;
     lastPlayingSegId = null;
     currentSlotStart = null;
     playlistItems = [];
@@ -253,6 +284,7 @@
     if (window.RadioPlayer) window.RadioPlayer.stop();
     stopSpotifyIfEnabled(prevChannel);
     closeEvents();
+    clearChannelDisplay();
     refreshAll();
   }
 
@@ -684,11 +716,6 @@
     $("show-meta").textContent = metaParts.join(" · ");
     currentSlotStart = (data.show && typeof data.show.start === "number") ? data.show.start : null;
 
-    const r = data.reactions || {};
-    $("rc-enjoy").textContent = String(r.enjoy || 0);
-    $("rc-music").textContent = String(r.music || 0);
-    $("rc-talk").textContent = String(r.talk || 0);
-
     const extLink = $("ext-link");
     const npText = $("np-text");
     const npKindEl = $("np-kind");
@@ -906,6 +933,7 @@
 
   async function refreshOnAir() {
     const mySeq = channelSeq;
+    const pushSeqAtRequest = reactionPushSeq;
     onAirSeq += 1;
     const myOnAirSeq = onAirSeq;
     if (onAirAbort) {
@@ -919,6 +947,8 @@
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
       const recovering = onAirFailures > 0;
       onAirFailures = 0;
+      // A newer reaction cue supersedes only the counters, not the playback snapshot.
+      if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});
       renderOnAir(data, recovering);
     } catch (err) {
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
@@ -1029,7 +1059,7 @@
   async function refreshAll() {
     const mySeq = channelSeq;
     await refreshStation();
-    if (mySeq !== channelSeq) return;
+    if (mySeq !== channelSeq || pageSuspended) return;
     connectEvents();
     await Promise.all([refreshOnAir(), refreshPlaylist(null), refreshScripts(null)]);
   }
@@ -1084,6 +1114,8 @@
     btn.addEventListener("click", async () => {
       const kind = btn.getAttribute("data-react");
       const mySeq = channelSeq;
+      const mySlot = currentSlotStart;
+      const pushSeqAtRequest = reactionPushSeq;
       try {
         const body = { channel: activeChannel || undefined, kind };
         if (typeof currentSlotStart === "number") body.start = currentSlotStart;
@@ -1093,12 +1125,10 @@
           credentials: "same-origin",
           body: JSON.stringify(body),
         });
-        if (resp.ok && mySeq === channelSeq) {
+        if (resp.ok) {
           const data = await resp.json();
-          const r = data.reactions || {};
-          $("rc-enjoy").textContent = String(r.enjoy || 0);
-          $("rc-music").textContent = String(r.music || 0);
-          $("rc-talk").textContent = String(r.talk || 0);
+          if (mySeq !== channelSeq || mySlot !== currentSlotStart || pushSeqAtRequest !== reactionPushSeq) return;
+          renderReactions(data.reactions || {});
         }
       } catch (_) {}
     });
@@ -1249,7 +1279,7 @@
   }
   refreshAll();
   window.setInterval(() => {
-    if (!sseOpen || (Date.now() - lastOnAirReceivedAt) >= 10000) {
+    if (!sseOpen || !lastOnAir || onAirFailures > 0 || (Date.now() - lastOnAirReceivedAt) >= 10000) {
       return refreshOnAir();
     }
     return undefined;
@@ -1261,7 +1291,16 @@
   }, 30000);
   window.setInterval(updateProgress, 1000);
   if (typeof window.addEventListener === "function") {
-    window.addEventListener("pagehide", closeEvents);
-    window.addEventListener("beforeunload", closeEvents);
+    window.addEventListener("pagehide", () => {
+      pageSuspended = true;
+      channelSeq += 1; // Ignore responses started before this page was cached.
+      closeEvents();
+      syncSseUi("polling");
+    });
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted || !pageSuspended) return;
+      pageSuspended = false;
+      refreshAll();
+    });
   }
 })();

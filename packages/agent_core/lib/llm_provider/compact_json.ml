@@ -159,29 +159,39 @@ let read_string s off limit (state : Yojson.lexer_state) (lexer : Lexing.lexbuf)
     lexer.lex_curr_pos <- stop + 1 - off;
     String.sub s start (stop - start))
   else (
-    let resume i =
+    (* This lexer's buffer is a private copy of the slice. Each short
+       escape consumes two bytes and emits one, so the write cursor can
+       never overtake the input. The prefix before [stop] is in place.
+       Only hand the decoded prefix to Yojson for a longer escape or an
+       unusual byte. The returned string must not retain the slice. *)
+    let buffer = lexer.lex_buffer in
+    let base = start - off in
+    let resume dst i =
+      Buffer.clear state.buf;
+      Buffer.add_subbytes state.buf buffer base (dst - base);
       lexer.lex_curr_pos <- i - off;
       Yojson.Safe.finish_string state lexer
     in
-    let rec finish first last =
-      if first < last then Buffer.add_substring state.buf s first (last - first);
-      if last = limit then resume last
+    let rec finish dst last =
+      if last = limit then resume dst last
       else
         match s.[last] with
         | '"' ->
           lexer.lex_curr_pos <- last + 1 - off;
-          Buffer.contents state.buf
+          Bytes.sub_string buffer base (dst - base)
         | '\\' when last + 1 < limit ->
           (match short_escapes.(Char.code s.[last + 1]) with
-           | None -> resume last
+           | None -> resume dst last
            | Some c ->
-             Buffer.add_char state.buf c;
+             Bytes.set buffer dst c;
              let first = last + 2 in
-             finish first (next_escape_before s limit first))
-        | _ -> resume last
+             let stop = next_escape_before s limit first in
+             let run = stop - first in
+             if run > 0 then String.blit s first buffer (dst + 1) run;
+             finish (dst + 1 + run) stop)
+        | _ -> resume dst last
     in
-    Buffer.clear state.buf;
-    finish start stop)
+    finish (stop - off) stop)
 ;;
 
 let lexer_for buffer =
@@ -191,7 +201,7 @@ let lexer_for buffer =
   lexer
 ;;
 
-(* Fresh positions and lexer state, reusing the same immutable input.
+(* Fresh positions and lexer state, from the original bytes.
    The empty-input case mirrors [Yojson.Safe.from_string]. *)
 let replay buffer =
   try Yojson.Safe.from_lexbuf (Yojson.init_lexer ()) (lexer_for buffer) with
@@ -233,7 +243,10 @@ let from_substring s ~off ~len =
   | exception Stack_overflow ->
     Yojson.Safe.from_string
       (if off = 0 && len = String.length s then s else String.sub s off len)
-  | _ | exception (Yojson.End_of_input | Yojson.Json_error _ | Failure _) -> replay buffer
+  | _ | exception (Yojson.End_of_input | Yojson.Json_error _ | Failure _) ->
+    (* A diagnostic may quote an earlier, already unescaped string. *)
+    String.blit s off buffer 0 len;
+    replay buffer
 ;;
 
 let from_string s = from_substring s ~off:0 ~len:(String.length s)

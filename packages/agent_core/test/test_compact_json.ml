@@ -37,6 +37,24 @@ let test_read_slices () =
   done
 ;;
 
+let test_escaped_prefix_and_replay () =
+  let prefix = String.concat "" (List.init 512 (fun _ -> {|a\n\"\\\t|})) in
+  let first = {|"|} ^ prefix ^ {|\uD83D\uDE00\nend"|} in
+  let second = {|"more\\\b\f\/"|} in
+  List.iter check_read
+    [ first
+    ; "[" ^ first ^ "," ^ second ^ "]"
+    ; "[" ^ first ^ "," ^ second ^ ",oops]"
+    ; {|"|} ^ prefix ^ {|\uD83D\u00|}
+    ; {|"|} ^ prefix ^ {|\q"|}
+    ; {|"|} ^ prefix ^ {|unfinished\|}
+    ];
+  let original = "[" ^ first ^ "," ^ second ^ "]" in
+  let input = "before" ^ original ^ "after" in
+  ignore (Compact.from_substring input ~off:6 ~len:(String.length original));
+  Alcotest.(check string) "source stays intact" ("before" ^ original ^ "after") input
+;;
+
 let check json =
   let encode f = try Ok (f json) with Yojson.Json_error detail -> Error detail in
   let expected = encode Yojson.Safe.to_string in
@@ -90,5 +108,6 @@ let () =
       [ Alcotest.test_case "all bytes at every position" `Quick test_byte_positions
       ; Alcotest.test_case "adjacent escapes and borrows" `Quick test_adjacent_escapes
       ; Alcotest.test_case "ordered objects, literals and scalar errors" `Quick test_tree
+      ; Alcotest.test_case "escaped prefixes and diagnostic replay" `Quick test_escaped_prefix_and_replay
       ; Alcotest.test_case "strings, slices and syntax errors" `Quick test_read_slices
       ] ]

@@ -840,11 +840,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            "removing enabled restores the default on" "imessage.poll_interval_sec"
            [ Wc.Remove_key { table = "imessage"; key = "enabled" } ];
          (* iMessage Invalid_configuration fail-closed hot-enable & valid reload recovery. *)
-         let base_path = config.Workspace.base_path in
-         let runtime_path =
-           Config_dir_resolver.runtime_toml_path_for_base_path ~base_path
-         in
-         write_file_raw runtime_path
+         write_file_raw runtime_toml_path
            "[imessage]\nenabled = true\nreply_mode = \"source-chat\"\npoll_interval_sec = 999.0\n";
          Env_config_imessage.configure_connector
            (Env_config_imessage.Invalid_configuration "boot invalid poll_interval_sec");
@@ -854,7 +850,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
           | Error _ -> ());
          Alcotest.(check bool) "failed hot-enable keeps iMessage Invalid_configuration" false
            (Env_config_imessage.is_enabled ());
-         write_file_raw runtime_path
+         write_file_raw runtime_toml_path
            "[imessage]\nenabled = true\nreply_mode = \"source-chat\"\npoll_interval_sec = 2.5\n";
          (match
             Server_imessage_in_process_gateway.reload_config ~base_path
@@ -874,7 +870,7 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
            (Some "source-chat") (Env_config_imessage.reply_mode_opt ());
          let save cursor =
            let text = initial ^ "\n[imessage]\ncursor_path = \"" ^ cursor ^ "\"\n" in
-           match Runtime.save_config_text ~runtime_config_path:runtime_path text with
+           match Runtime.save_config_text ~runtime_config_path:runtime_toml_path text with
            | Ok receipt -> receipt.Runtime.order
            | Error detail -> Alcotest.fail detail
          in

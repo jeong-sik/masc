@@ -1640,7 +1640,7 @@ let runtime_schema_json ~now ~base_path =
           ?env_knob
           ?parse_env
           ?redact_value
-          ~cat ~table ~key ~kind ~default_json ~reload ~description
+          ~cat ~table ~key ~kind ~default_json ~reload ~description ()
       =
       let full_key = table ^ "." ^ key in
       let current_opt = List.assoc_opt full_key doc in
@@ -1707,7 +1707,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Bool true)
       ~reload:Hot_reload
       ~description:
-        "Enable or disable the Slack connector (Socket Mode & per-Keeper dedicated apps). Applies immediately without restarting the server.";
+        "Enable or disable the Slack connector (Socket Mode & per-Keeper dedicated apps). Applies immediately without restarting the server."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"slack"
@@ -1716,7 +1717,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`String "mention_or_thread")
       ~reload:Hot_reload
       ~description:
-        "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>.";
+        "When Slack bots reply: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"slack"
@@ -1725,7 +1727,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Bool false)
       ~reload:Restart_required
       ~description:
-        "Enable the legacy Slack polling lane fallback (requires server restart).";
+        "Enable the legacy Slack polling lane fallback (requires server restart)."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"slack"
@@ -1734,7 +1737,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Int 900)
       ~reload:Restart_required
       ~description:
-        "Polling interval in seconds when slack.poll_enabled is true (minimum 60, default 900).";
+        "Polling interval in seconds when slack.poll_enabled is true (minimum 60, default 900)."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"discord"
@@ -1743,7 +1747,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Bool true)
       ~reload:Hot_reload
       ~description:
-        "Enable or disable the Discord connector. Applies immediately without restarting the server.";
+        "Enable or disable the Discord connector. Applies immediately without restarting the server."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"discord"
@@ -1752,7 +1757,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`String "mention_or_thread")
       ~reload:Hot_reload
       ~description:
-        "When Discord bot replies: mention_or_thread, mention_only, all, or user_only:<USER_ID>.";
+        "When Discord bot replies: mention_or_thread, mention_only, all, or user_only:<USER_ID>."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"telegram"
@@ -1761,7 +1767,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Bool true)
       ~reload:Hot_reload
       ~description:
-        "Enable or disable the Telegram connector. Applies immediately without restarting the server.";
+        "Enable or disable the Telegram connector. Applies immediately without restarting the server."
+      ();
     push_explicit_runtime_field
       ~cat:Cat_economy_connectors
       ~table:"imessage"
@@ -1770,7 +1777,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Bool true)
       ~reload:Hot_reload
       ~description:
-        "Enable or disable the iMessage connector. Applies immediately without restarting the server.";
+        "Enable or disable the iMessage connector. Applies immediately without restarting the server."
+      ();
     push_explicit_runtime_field
       ~env_knob:Env_setting.String_opt_knob.Imessage_reply_mode
       ~cat:Cat_economy_connectors
@@ -1780,7 +1788,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`String "")
       ~reload:Hot_reload
       ~description:
-        "iMessage reply routing mode: self-chat (default when blank) or source-chat.";
+        "iMessage reply routing mode: self-chat (default when blank) or source-chat."
+      ();
     push_explicit_runtime_field
       ~env_knob:Env_setting.String_opt_knob.Imessage_poll_interval_sec
       ~parse_env:(fun raw ->
@@ -1796,7 +1805,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`Float 2.0)
       ~reload:Hot_reload
       ~description:
-        "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0).";
+        "iMessage chat.db poll interval in seconds (0.5 to 300.0, default 2.0)."
+      ();
     push_explicit_runtime_field
       ~env_knob:Env_setting.String_opt_knob.Imessage_chat_db_path
       ~cat:Cat_economy_connectors
@@ -1806,7 +1816,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`String "")
       ~reload:Hot_reload
       ~description:
-        "Optional override path to Messages.app chat.db (blank uses $HOME/Library/Messages/chat.db).";
+        "Optional override path to Messages.app chat.db (blank uses $HOME/Library/Messages/chat.db)."
+      ();
     push_explicit_runtime_field
       ~env_knob:Env_setting.String_opt_knob.Imessage_self_chat_guid
       ~redact_value:(function
@@ -1820,7 +1831,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`String "")
       ~reload:Hot_reload
       ~description:
-        "Optional explicit note-to-self chat GUID for self-chat mode (blank auto-resolves from chat.db). Displayed masked.";
+        "Optional explicit note-to-self chat GUID for self-chat mode (blank auto-resolves from chat.db). Displayed masked."
+      ();
     push_explicit_runtime_field
       ~env_knob:Env_setting.String_opt_knob.Imessage_cursor_path
       ~cat:Cat_economy_connectors
@@ -1830,7 +1842,8 @@ let runtime_schema_json ~now ~base_path =
       ~default_json:(`String "")
       ~reload:Hot_reload
       ~description:
-        "Optional override path for the durable iMessage ROWID cursor JSON file.";
+        "Optional override path for the durable iMessage ROWID cursor JSON file."
+      ();
     (* 2. Project every Keeper_runtime_setting_registry row exhaustively across categories *)
     List.iter
       (fun (row : Registry.setting) ->

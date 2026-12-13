@@ -71,7 +71,7 @@ from script_desk import Verdict
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
-from store import MAX_SEED_BYTES, RadioStore
+from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
 from voice import DialogueChime, DialogueModel, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.worker")
@@ -1938,11 +1938,6 @@ async def air_loop(air: AirEngine):
         await asyncio.sleep(air.next_tick_delay(AIR_TICK_SECONDS))
 
 
-LIVE_CUES = frozenset({
-    SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
-    SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
-    SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST,
-})
 SIGNAL_BATCH_CONCURRENCY = 8
 SIGNAL_POLL_SECONDS = 0.15
 
@@ -1999,8 +1994,7 @@ async def pump_signals_once(
     """
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
-    paused = air is not None and store.mode() != PlaybackMode.LIVE
-    due = store.due_signals(ts, limit=limit, exclude=LIVE_CUES if paused else frozenset())
+    due = store.due_signals(ts, limit=limit)
     if not due:
         return 0
     first_per_binding: dict[str, dict] = {}
@@ -2040,7 +2034,7 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
     if not store.signal_pending(sig["id"]):
         return
-    if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_CUES:
+    if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_ONLY_SIGNALS:
         return
     now = float(air.clock())
     payload = json.loads(sig["payload_json"])

@@ -62,6 +62,11 @@ LOG = logging.getLogger("radio.store")
 MAX_SEED_BYTES = 4 * 1024 * 1024
 MAX_SIGNAL_ATTEMPTS = 20
 DEFAULT_MAX_PENDING_REQUESTS = 200
+LIVE_ONLY_SIGNALS = (
+    SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
+    SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
+    SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
+)
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -2576,6 +2581,9 @@ class RadioStore:
         return int(row["c"]) if row else 0
 
     def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset()) -> list[dict]:
+        # Filter before LIMIT so paused live cues cannot hide a human request.
+        if self.mode() != PlaybackMode.LIVE:
+            exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(
             """
             SELECT * FROM signals

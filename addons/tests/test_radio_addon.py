@@ -1463,21 +1463,6 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now)
         self.assertEqual(self.store.get_segment(legacy["id"])["status"], "cancelled")
 
-    async def test_continuous_channel_panel_ask_does_not_survive_new_presenter(self):
-        self.now = _kst_ts(14, 59) + 55
-        config = MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0]
-        self.cfg_path.write_text(config)
-        self.config.reload_strict()
-        result = await self.air.speak(actor="host-a", text="Your view?", consent=True, ask_guest="guest-c")
-        self.now += 6
-        await self.air.tick(self.now)
-        self.assertTrue(self.store.open_panel_asks(channel="main"))
-        self.cfg_path.write_text(config.replace('default_host = "host-a"', 'default_host = "host-b"'))
-        self.config.reload_strict()
-        await self.air.tick(self.now)
-        ask = self.store.get_panel_ask(result["panel_ask"]["ask_id"])
-        self.assertEqual(ask["state"], "withdrawn")
-
     async def test_one_committed_line_opens_a_short_work_window_only_during_music(self):
         async def status():
             return (await self._call_keeper("host-a", "radio_status", {}))["structuredContent"]
@@ -1578,10 +1563,125 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.config.reload_strict()
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         self.now += 6
+        # A delivery can run before the first tick of the new hour.
+        before, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.BREAK_DUE]
+        payload = json.loads(before["payload_json"])
+        self.assertTrue(self.air.signal_current(before, payload, self.now))
+        self.assertFalse({"slot_start", "slot_end", "shift_id"}.intersection(payload))
+        self.assertFalse(self.air.signal_current(before, {**payload, "programme_key": "old"}, self.now))
         await self.air.tick(self.now)
         signals = self.store.due_signals(self.now)
         self.assertFalse(any(s["kind"] in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING) for s in signals))
-        self.assertEqual(len([s for s in signals if s["kind"] == SignalKind.BREAK_DUE]), 1)
+        wake, = [s for s in signals if s["kind"] == SignalKind.BREAK_DUE]
+        self.assertTrue(self.air.signal_current(wake, json.loads(wake["payload_json"]), self.now))
+
+    def _music_wakes(self, channel):
+        payloads = [json.loads(s["payload_json"]) for s in self.store.due_signals(self.now)
+                    if s["kind"] == SignalKind.BREAK_DUE]
+        return [p["reason"] for p in payloads if p["channel"] == channel
+                and p["reason"] in ("prepare_script", "pre_break")]
+
+    async def _panel_over_music(self, host, channel):
+        line = await self.air.speak(actor=host, channel=channel, text="Your thoughts?", consent=True,
+                                    track_id=self.track["id"], ask_guest="guest-c")
+        self.now = self.store.current_segment(channel)["ends_at"]
+        await self.air.tick(self.now)
+        await self.air.panel_reply(actor="guest-c", ask_id=line["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.ACCEPT, text="My thoughts", consent=True)
+
+    async def test_a_panel_reply_can_precede_the_next_ready_host_script(self):
+        ch = self.config.station.channel("main")
+        await self._panel_over_music("host-a", ch.id)
+        self.assertFalse(self.air.next_break(ch, self.now)["script_ready"])
+        await self.air.tick(self.now)
+        cue, = [s for s in self.store.due_signals(self.now)
+                if json.loads(s["payload_json"]).get("reason") == "prepare_script"]
+        line = await self.air.speak(actor="host-a", text="Our next theme", consent=True)
+        ready = self.air.next_break(ch, self.now)
+        self.assertEqual(ready["voice_segment_id"], line["voice_segment"]["id"])
+        self.assertTrue(ready["script_ready"] and ready["other_work_allowed"])
+        self.assertEqual(ready["other_work_until"], self.store.current_segment("main")["ends_at"])
+        self.assertFalse(self.air.signal_current(cue, json.loads(cue["payload_json"]), self.now))
+        self.now += 70
+        await self.air.tick(self.now)
+        self.assertNotIn("pre_break", self._music_wakes(ch.id))
+
+    async def test_panel_and_host_must_both_fit_before_the_programme_ends(self):
+        self.now = _kst_ts(18, 0) - 6 - self.track["seconds"] - 10
+        await self._panel_over_music("host-b", "cinema")
+        line = await self.air.speak(actor="host-b", text="Closing", consent=True)
+        self.assertFalse(line["next_break"]["script_ready"])
+
+    async def test_a_recorded_panel_decision_survives_the_guests_next_show(self):
+        self.now = _kst_ts(16, 0) - 0.2
+        line = await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="host-b")
+        await self.air.panel_reply(actor="host-b", ask_id=line["panel_ask"]["ask_id"],
+                                   decision=ReplyDecision.DECLINE)
+        self.now += 0.4
+        reply, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_REPLY]
+        payload = json.loads(reply["payload_json"])
+        self.assertTrue(self.air.signal_current(reply, payload, self.now))
+        self.assertFalse(self.air.signal_current(reply, payload, self.now + 86400))
+
+    async def test_answer_notice_survives_removing_the_guest_from_the_panel(self):
+        await self._panel_over_music("host-a", "main")
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace(
+            'panelists = ["host-b", "guest-c"]', 'panelists = ["host-b"]',
+        ).replace('panelists = ["guest-c"]', 'panelists = []'))
+        self.config.reload_strict()
+        reply, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_REPLY]
+        payload = json.loads(reply["payload_json"])
+        self.assertTrue(self.air.signal_current(reply, payload, self.now))
+        self.assertFalse(self.air.signal_current({**reply, "binding": "mic-host-b"}, payload, self.now))
+
+    async def test_non_live_batches_skip_deferred_wakes_before_the_limit(self):
+        deferred = (SignalKind.PANEL_ASK, SignalKind.STANDBY_OFFER,
+                    SignalKind.BREAK_REMINDER, SignalKind.NEWSROOM_BRIEF)
+        for i in range(25):
+            self.store.enqueue_signal(binding="panel-guest-c", kind=deferred[i % len(deferred)], payload={},
+                                      dedup_key=f"panel-{i}", now=self.now)
+        allowed = {SignalKind.SHIFT_INVITE, SignalKind.HUMAN_REQUEST, SignalKind.EXTERNAL_AGENT_REQUEST}
+        for kind in allowed:
+            self.store.enqueue_signal(binding="cue", kind=kind, payload={}, dedup_key=kind.value, now=self.now + 1)
+        for mode in (PlaybackMode.OFF, PlaybackMode.REHEARSAL):
+            self.store.set_mode(mode)
+            self.assertEqual({s["kind"] for s in self.store.due_signals(self.now + 1)}, allowed)
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assertEqual(len(self.store.due_signals(self.now + 1, limit=50)), 28)
+
+    async def test_signal_batch_and_retry_share_the_station_clock(self):
+        import worker
+        self.store.enqueue_signal(binding="cue", kind=SignalKind.HUMAN_REQUEST, payload={},
+                                  dedup_key="retry", now=self.now)
+        with patch("worker.time") as wall, patch("worker.deliver", side_effect=OSError("retry")):
+            wall.time.return_value = self.now + 300
+            sent = await worker.pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertEqual(sent, 1)
+            self.assertEqual(await worker.pump_signals_once(self.store, self.root, 8935, "radio", air=self.air), 0)
+        retry, = self.store.due_signals(self.now + 2)
+        self.assertEqual((retry["attempts"], retry["next_attempt_at"]), (1, self.now + 2))
+
+    async def test_unplayed_question_with_missing_audio_does_not_suppress_a_script_reminder(self):
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        await self.air.speak(actor="host-a", text="Any thoughts?", consent=True, ask_guest="guest-c")
+        line, = self.store.queued_segments("main")
+        (self.store.audio_dir / line["audio_file"]).unlink()
+        self.now += 70
+        await self.air.tick(self.now)
+        self.assertEqual(self.air.next_break(self.config.station.channel("main"), self.now)["state"], "needs_script")
+        self.assertIn("pre_break", self._music_wakes("main"))
+
+    async def test_a_track_clipped_at_handover_does_not_request_an_impossible_script(self):
+        self.now = _kst_ts(17, 54)
+        track = self.store.upsert_track(track_id="longSong123", source=TrackSource.YOUTUBE,
+                                        artist="Composer", title="Long song", seconds=420)
+        await self.air.play_track(actor="host-b", track_id=track["id"])
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], _kst_ts(18, 0))
+        self.assertEqual(self.air.next_break(self.config.station.channel("cinema"), self.now)["state"], "handover")
+        self.assertEqual(self._music_wakes("cinema"), [])
+        self.now += 250
+        await self.air.tick(self.now)
+        self.assertEqual(self._music_wakes("cinema"), [])
 
     async def test_question_deadline_and_guest_wake_start_at_airtime(self):
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
@@ -1645,6 +1745,7 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now)
         self.assertFalse(self.store.open_panel_asks(channel="main"))
         self.assertTrue(any(sig["binding"] == "mic-host-a" and sig["kind"] == SignalKind.BREAK_DUE
+                            and json.loads(sig["payload_json"]).get("reason") == "panel_unavailable"
                             for sig in self.store.due_signals(self.now)))
 
     async def test_continuous_channel_panel_ask_does_not_survive_new_presenter(self):
@@ -1666,6 +1767,16 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick(self.now)
         ask = self.store.get_panel_ask(result["panel_ask"]["ask_id"])
         self.assertEqual(ask["state"], "withdrawn")
+        self.assertFalse(any("panel_missed" in json.loads(s["payload_json"])
+                             for s in self.store.due_signals(self.now)))
+
+    async def test_expired_question_stays_with_its_programme_even_if_the_host_returns(self):
+        ask = await self.air.speak(actor="host-a", text="Old programme", consent=True, ask_guest="guest-c")
+        self.now += self.config.station.panel_ask_timeout_seconds
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.replace("All-Day Main", "Festival Live"))
+        self.config.reload_strict()
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_panel_ask(ask["panel_ask"]["ask_id"])["state"], "expired")
         self.assertFalse(any("panel_missed" in json.loads(s["payload_json"])
                              for s in self.store.due_signals(self.now)))
 

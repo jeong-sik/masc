@@ -65,12 +65,25 @@ async def deliver(
     binding: str,
     delivery_id: str,
     kind: str,
-    *, script_ref: dict | None = None,
+    *,
+    context: dict | None = None,
+    script_ref: dict | None = None,
 ) -> tuple[str | None, bool]:
     """Send a signed Patchbay webhook. Returns (receipt_or_none, terminal_failure)."""
+    # A receipt identifies a wake. Keep scripts, prompts, names, user
+    # messages and handover notes in the booth, never in the webhook.
     payload = {"kind": kind}
     if script_ref is not None:
         payload.update({key: script_ref[key] for key in ("script_id", "revision", "channel")})
+    elif context:
+        channel = context.get("channel")
+        if isinstance(channel, str) and re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", channel):
+            payload["channel"] = channel
+        for field in ("slot_start", "slot_end"):
+            if type(context.get(field)) is int:
+                payload[field] = context[field]
+        if context.get("reason") in ("prepare_script", "pre_break", "pre_break_reminder", "idle"):
+            payload["reason"] = context["reason"]
     body = json.dumps({"delivery_id": delivery_id, "payload": payload}, separators=(",", ":"))
     try:
         key = signing_key(workspace, installation, binding)

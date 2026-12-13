@@ -62,6 +62,11 @@ LOG = logging.getLogger("radio.store")
 MAX_SEED_BYTES = 4 * 1024 * 1024
 MAX_SIGNAL_ATTEMPTS = 20
 DEFAULT_MAX_PENDING_REQUESTS = 200
+LIVE_ONLY_SIGNALS = (
+    SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
+    SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
+    SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
+)
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -186,6 +191,7 @@ CREATE TABLE IF NOT EXISTS panel_asks (
     created_at REAL NOT NULL,
     updated_at REAL NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_asks_segment ON panel_asks(ask_segment_id);
 CREATE INDEX IF NOT EXISTS idx_asks_channel_guest ON panel_asks(channel, guest, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_host ON panel_asks(host, state, created_at);
 CREATE INDEX IF NOT EXISTS idx_asks_thread ON panel_asks(thread_id, turn_index);
@@ -242,6 +248,7 @@ CREATE TABLE IF NOT EXISTS standby_offers (
     slot_start INTEGER NOT NULL,
     primary_host TEXT NOT NULL,
     relief_host TEXT NOT NULL,
+    programme_key TEXT,
     state TEXT NOT NULL DEFAULT 'open',
     accepted_segment_id TEXT REFERENCES segments(id) ON DELETE SET NULL,
     decline_reason TEXT,
@@ -384,6 +391,25 @@ class RadioStore:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
             if "programme_key" not in {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}:
                 self.db.execute("ALTER TABLE segments ADD COLUMN programme_key TEXT")
+            if "programme_key" not in {c["name"] for c in self.db.execute("PRAGMA table_info(standby_offers)")}:
+                self.db.execute("ALTER TABLE standby_offers ADD COLUMN programme_key TEXT")
+                # Old open offers cannot prove which occurrence issued them.
+                self.db.execute(
+                    "UPDATE standby_offers SET state='cancelled', decline_reason='programme_unknown' "
+                    "WHERE state='open'"
+                )
+                # Older workers recorded only the accepted voice. Restore the
+                # immediately following song only for an unambiguous pair.
+                self.db.execute(
+                    """INSERT OR IGNORE INTO track_intros(track_segment_id,intro_segment_id)
+                       SELECT t.id, v.id FROM standby_offers o
+                       JOIN segments v ON v.id=o.accepted_segment_id AND v.channel=o.channel
+                       JOIN segments t ON t.rowid=v.rowid+1 AND t.channel=v.channel
+                       WHERE o.state='accepted' AND v.kind='voice' AND t.kind='track'
+                         AND v.speaker=o.relief_host AND t.speaker=v.speaker
+                         AND t.programme_key=v.programme_key AND t.created_at IN (v.created_at, v.created_at+0.001)
+                         AND t.status IN ('playing','queued')"""
+                )
             shift_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(shifts)")}
             if "roster_managed" not in shift_columns:
                 # Legacy notes are free text. Preserve existing assignments as
@@ -1364,7 +1390,18 @@ class RadioStore:
                     ask_segment_id, AskState.OPEN.value, ts, ts,
                 ),
             )
+            # An invitation takes priority over an unanswered relief offer,
+            # even when another channel made the offer first.
+            self.db.execute(
+                "UPDATE standby_offers SET state=?, decline_reason='panel_duty', updated_at=? "
+                "WHERE relief_host=? AND state=?",
+                (StandbyState.CANCELLED.value, ts, guest, StandbyState.OPEN.value),
+            )
         return self.get_panel_ask(ask_id)
+
+    def question_for_segment(self, segment_id: str) -> dict | None:
+        row = self.db.execute("SELECT * FROM panel_asks WHERE ask_segment_id=?", (segment_id,)).fetchone()
+        return dict(row) if row else None
 
     def get_panel_ask(self, ask_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
@@ -1491,7 +1528,7 @@ class RadioStore:
         *,
         now: float | None = None,
     ) -> list[dict]:
-        """Count the reply window from playout. Only a still-queued question can wait indefinitely."""
+        """Count the reply window from playout. An inaudible question is withdrawn by the booth."""
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now
         with self.transaction():
@@ -1500,11 +1537,11 @@ class RadioStore:
                 SELECT a.* FROM panel_asks AS a
                 LEFT JOIN segments AS s ON s.id = a.ask_segment_id AND s.channel = a.channel
                 WHERE a.channel = ? AND a.state = ?
-                  AND (s.id IS NULL OR s.status != ?)
+                  AND (s.id IS NULL OR s.status NOT IN (?, ?))
                   AND COALESCE(s.started_at, a.created_at) <= ?
                 ORDER BY a.created_at ASC
                 """,
-                (cid, AskState.OPEN.value, SegmentStatus.QUEUED.value, float(cutoff_ts)),
+                (cid, AskState.OPEN.value, SegmentStatus.QUEUED.value, SegmentStatus.FAILED.value, float(cutoff_ts)),
             ).fetchall()
             if not rows:
                 return []
@@ -1532,7 +1569,8 @@ class RadioStore:
 
     def thread_meta(self, thread_id: str) -> dict | None:
         row = self.db.execute(
-            "SELECT channel, host, guest FROM panel_asks WHERE thread_id = ? ORDER BY turn_index ASC LIMIT 1",
+            "SELECT channel, host, guest, ask_segment_id, reply_segment_id, state "
+            "FROM panel_asks WHERE thread_id = ? ORDER BY turn_index DESC LIMIT 1",
             (thread_id,),
         ).fetchone()
         return dict(row) if row else None
@@ -2207,6 +2245,7 @@ class RadioStore:
         primary_host: str,
         relief_host: str,
         expires_at: float,
+        programme_key: str | None = None,
         now: float | None = None,
     ) -> dict:
         cid = slug(channel, "channel")
@@ -2219,10 +2258,11 @@ class RadioStore:
                 """
                 INSERT INTO standby_offers(
                     id, channel, slot_start, primary_host, relief_host, state,
-                    created_at, expires_at, updated_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_at, expires_at, updated_at, programme_key
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (offer_id, cid, int(slot_start), p_host, r_host, StandbyState.OPEN.value, ts, float(expires_at), ts),
+                (offer_id, cid, int(slot_start), p_host, r_host, StandbyState.OPEN.value, ts, float(expires_at), ts,
+                 programme_key),
             )
         return self.get_standby_offer(offer_id)
 
@@ -2503,10 +2543,22 @@ class RadioStore:
                 WHERE aired_segment_id IN ({placeholders})
                 UNION ALL
                 SELECT accepted_segment_id, 'standby' FROM standby_offers
-                WHERE accepted_segment_id IN ({placeholders})""",
-            [*ids, *ids],
+                WHERE accepted_segment_id IN ({placeholders})
+                UNION ALL
+                SELECT t.track_segment_id, 'standby' FROM track_intros t
+                JOIN standby_offers o ON o.accepted_segment_id=t.intro_segment_id
+                WHERE t.track_segment_id IN ({placeholders})""",
+            [*ids, *ids, *ids],
         )
         return dict(rows)
+
+
+    def is_relief_segment(self, segment_id: str) -> bool:
+        return self.db.execute(
+            """SELECT 1 FROM standby_offers WHERE accepted_segment_id IN
+               (?1, (SELECT intro_segment_id FROM track_intros WHERE track_segment_id=?1))
+               LIMIT 1""", (segment_id,),
+        ).fetchone() is not None
 
     def segment_role(self, segment_id: str) -> str | None:
         if not isinstance(segment_id, str) or not segment_id:
@@ -2535,10 +2587,10 @@ class RadioStore:
             if coalesce_key:
                 self.db.execute(
                     """
-                    UPDATE signals SET delivered_at = ?, receipt_id = 'superseded'
+                    UPDATE signals SET terminal_error = 'superseded'
                     WHERE coalesce_key = ? AND delivered_at IS NULL AND terminal_error IS NULL AND id != ?
                     """,
-                    (ts, coalesce_key, sig_id),
+                    (coalesce_key, sig_id),
                 )
             cur = self.db.execute(
                 """
@@ -2570,14 +2622,18 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
-    def due_signals(self, now: float, limit: int = 20) -> list[dict]:
+    def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset()) -> list[dict]:
+        # Filter before LIMIT so paused live cues cannot hide a human request.
+        if self.mode() != PlaybackMode.LIVE:
+            exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(
             """
             SELECT * FROM signals
             WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
+              AND kind NOT IN (SELECT value FROM json_each(?))
             ORDER BY priority DESC, created_at ASC LIMIT ?
             """,
-            (now, max(1, min(int(limit), 50))),
+            (now, json.dumps(sorted(exclude)), max(1, min(int(limit), 50))),
         ).fetchall()
         return [dict(r) for r in rows]
 

@@ -12,8 +12,10 @@ Use the `radio_*` tools exported by the installed `radio` Lane Add-on. Station c
 - Before or during a 2-hour show slot, use `radio_shifts(action="list"|"book"|"accept"|"decline"|"release")` to inspect or commit to shifts.
 - **Once you are committed (`on_air`) to a 2-hour DJ shift, that booth is your primary obligation until `slot_end`**:
   - You cannot unilaterally abandon an active `on_air` shift (`radio_shifts(action="release")` is blocked mid-shift for Keepers).
-  - Answer `radio_shift_start`, `radio_break_due` (`pre_break` / `idle`), `radio_break_reminder`, `radio_shift_closing`, `radio_listener_request`, `radio_newsroom_brief`, and `radio_panel_reply` promptly so your channel never drops into dead air.
-  - Stay with your audience while music plays. Listen for panel replies, check incoming requests and prepare the next live introduction. Defer unrelated autonomous tasks until handover at `radio_shift_closing` (`previous_show_handover` passes your closing line and final track to the next host).
+  - Answer `radio_shift_start`, `radio_break_due` (`prepare_script` / `pre_break` / `idle`), `radio_break_reminder`, `radio_shift_closing`, `radio_listener_request`, `radio_newsroom_brief`, and `radio_panel_reply` promptly so your channel never drops into dead air.
+  - During each song, write the **next live line only**. Check current requests and panel replies, then commit it with `radio_speak`. Include an introduction and listening detail when selecting a song. Do not prewrite either side of a future conversation.
+  - Check `channel.next_break` before switching tasks. A draft, pending synthesis, an ad or a bare track leaves the microphone uncovered. When `other_work_allowed` is true you may do short unrelated work until `other_work_until`. Come back earlier on a listener, panel, stop or handover cue. If a script is ready, avoid queuing a duplicate.
+  - Finish the turn after committing the next line. The station signals the next break via Patchbay. Do not sleep, poll or fill the whole two-hour slot in advance.
   - Always check `my_active_shift` in `radio_status` or `radio_inbox` so you never lose track of an active booth duty.
 
 ## Preparing a panel segment

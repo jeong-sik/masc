@@ -47,6 +47,7 @@ from models import (
     SegmentStatus,
     ShiftStatus,
     SignalKind,
+    StandbyState,
     StationConfig,
     TrackSource,
     apple_song_id,
@@ -70,7 +71,7 @@ from script_desk import Verdict
 from search import TrackSearcher, _probe_duration_sync
 from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
-from store import MAX_SEED_BYTES, RadioStore
+from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
 from voice import DialogueChime, DialogueModel, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.worker")
@@ -128,6 +129,7 @@ TOOL_SPECS = {
     ),
     "radio_status": (
         "Read live on-air state across channels, active show/host, available panelists, "
+        "next_break script readiness and other_work_until, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
         "exchange, reactions, and pending request counts.",
         closed({"channel": STR, "queue_offset": {
@@ -702,7 +704,9 @@ class RadioWorker:
             "duty_rule": (
                 "Stay focused on this DJ booth for the entire scheduled slot (normally 2-hour). "
                 "Handle listener requests, live speech, tracks and panel replies. "
-                "Defer unrelated autonomous work until handover."
+                "Commit the next live line with radio_speak before doing anything else. "
+                "Other work is allowed only while next_break.other_work_allowed, until "
+                "other_work_until or an earlier live cue. Never prewrite a panelist's reply."
             ) if active_host else None,
         }
         my_shift = self.air.active_shift(actor, now)
@@ -718,7 +722,8 @@ class RadioWorker:
                 "slot_end": my_shift["slot_end"],
                 "remaining_minutes": my_rem,
                 "breaks_delivered": int(my_shift["breaks_delivered"]),
-                "duty_rule": "You are ON DUTY at this DJ booth until slot_end; stay focused on this programme through the final handover.",
+                "next_break": self.air.next_break(st.channel(my_shift["channel"]), now),
+                "duty_rule": "Write and queue the next live line first. Check next_break before other work.",
             }
         upcoming_shifts = [
             row for row in self.store.list_shifts(channel=ch.id, since=now, limit=100)
@@ -759,7 +764,7 @@ class RadioWorker:
             if (active_host and not open_asks) else None
         )
         pending_callout = None
-        if raw_callout is not None:
+        if raw_callout is not None and self.air.thread_current(raw_callout["thread_id"], ch, now):
             eligible_handles = {
                 p["handle"]
                 for p in st.active_panelists(ch.id, now, exclude=raw_callout["called_by"], busy=extra_busy)
@@ -813,6 +818,7 @@ class RadioWorker:
                 "adaptive_pre_break_seconds": ch_rt.get("adaptive_pre_break_seconds", float(st.pre_break_seconds)),
                 "script_delivery": st.script_delivery.value,
                 "active_shift": active_shift,
+                "next_break": self.air.next_break(ch, now),
                 "upcoming_shifts": upcoming_shifts,
                 "show": (
                     {
@@ -830,7 +836,7 @@ class RadioWorker:
                 "available_panelists": avail_panelists,
                 "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
                 "pending_panel_callout": pending_callout,
-                "standby_offers": self.store.open_standby_offers(channel=ch.id, active_at=now, limit=5),
+                "standby_offers": self.air.standby_offers(now, channel=ch.id, limit=5),
                 "pending_newsroom_count": self.store.pending_newsroom_count(ch.id),
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
@@ -916,7 +922,7 @@ class RadioWorker:
                 ]
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
-        standby_list = self.store.open_standby_offers(channel=cid, relief_host=actor, active_at=now, limit=10)
+        standby_list = self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10)
         return {
             "guest": actor,
             "outlet": st.outlet or st.name,
@@ -1937,8 +1943,11 @@ SIGNAL_POLL_SECONDS = 0.15
 
 
 async def _deliver_one_signal(
-    store: RadioStore, workspace: Path, port: int, installation: str, sig: dict
+    store: RadioStore, workspace: Path, port: int, installation: str, sig: dict,
+    *, context: dict | None = None, clock=None,
 ) -> None:
+    if clock is None:
+        clock = time.time
     # An earlier delivery may have yielded to a cancellation or a revision.
     if not store.signal_pending(sig["id"]):
         return
@@ -1947,7 +1956,7 @@ async def _deliver_one_signal(
     if sig.get("return_binding"):
         sig = dict(sig, binding=sig["return_binding"])
     try:
-        options = {}
+        options = {"context": context} if context is not None else {}
         if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
             options["script_ref"] = json.loads(sig["payload_json"])
         receipt, terminal = await deliver(
@@ -1957,15 +1966,15 @@ async def _deliver_one_signal(
         raise
     except Exception as exc:
         LOG.warning("Patchbay signal %s delivery error (%s)", sig["id"][:12], type(exc).__name__)
-        store.fail_signal(sig["id"], time.time())
+        store.fail_signal(sig["id"], clock())
         return
 
     if receipt:
-        store.mark_signal_delivered(sig["id"], receipt, time.time())
+        store.mark_signal_delivered(sig["id"], receipt, clock())
     elif terminal:
-        store.fail_signal(sig["id"], time.time(), terminal="rejected_or_unconfigured")
+        store.fail_signal(sig["id"], clock(), terminal="rejected_or_unconfigured")
     else:
-        store.fail_signal(sig["id"], time.time())
+        store.fail_signal(sig["id"], clock())
 
 
 async def pump_signals_once(
@@ -2008,7 +2017,10 @@ async def pump_signals_once(
                 if ready is not True:
                     store.hold_return(item["id"], when, expired=ready is False)
                     return
-            await _deliver_one_signal(store, workspace, port, installation, item)
+            if air is not None:
+                await deliver_signal(air, workspace, port, installation, item)
+            else:
+                await _deliver_one_signal(store, workspace, port, installation, item)
 
     results = await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
     # Finish the other bindings before retrying a wave whose state was not recorded.
@@ -2016,6 +2028,26 @@ async def pump_signals_once(
         if isinstance(result, BaseException):
             raise result
     return len(first_per_binding)
+
+
+async def deliver_signal(air: AirEngine, workspace: Path, port: int, installation: str, sig: dict):
+    store = air.store
+    if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
+        return await _deliver_one_signal(store, workspace, port, installation, sig, clock=air.clock)
+    if not store.signal_pending(sig["id"]):
+        return
+    if store.mode() != PlaybackMode.LIVE and sig["kind"] in LIVE_ONLY_SIGNALS:
+        return
+    now = float(air.clock())
+    payload = json.loads(sig["payload_json"])
+    if not air.signal_current(sig, payload, now):
+        with store.transaction():
+            if sig["kind"] == SignalKind.STANDBY_OFFER:
+                store.resolve_standby_offer(payload["offer_id"], StandbyState.CANCELLED,
+                                            decline_reason="assignment_changed", now=now)
+            store.fail_signal(sig["id"], now, terminal="superseded")
+        return
+    await _deliver_one_signal(store, workspace, port, installation, sig, context=payload, clock=air.clock)
 
 
 async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, installation: str):

@@ -667,7 +667,7 @@ class RadioWorker:
     def _status_payload(self, actor: str | None, channel_id: str | None, st: StationConfig, offset: int) -> dict:
         now = float(self.air.clock())
         tz = st.tz()
-        ch = st.channel(channel_id) if channel_id else st.default_channel_for(actor, now)
+        ch = st.channel(channel_id) if channel_id else self.air.default_channel(actor, now)
         revision, count = self.air.queue_snapshot(actor, ch.id, now, st)
         queued = self.store.queued_segments(ch.id, limit=10, offset=min(offset, count))
         next_offset = offset + len(queued)
@@ -699,7 +699,7 @@ class RadioWorker:
             "duty_rule": (
                 "Stay anchored to this DJ booth for your full 2-hour commitment: respond promptly to "
                 "SHIFT_START, BREAK_DUE, SHIFT_CLOSING, listener requests, and panel replies; handle "
-                "other tasks only between queued songs while air stays live."
+                "unrelated autonomous work only after the shift ends."
             ) if active_host else None,
         }
         my_shift = self.store.active_shift_for_host(actor, now) if actor else None
@@ -715,7 +715,7 @@ class RadioWorker:
                 "slot_end": my_shift["slot_end"],
                 "remaining_minutes": my_rem,
                 "breaks_delivered": int(my_shift["breaks_delivered"]),
-                "duty_rule": "You are ON DUTY at this DJ booth until slot_end; keep air live while multitasking between tracks.",
+                "duty_rule": "You are ON DUTY at this DJ booth until slot_end; stay focused on this programme through the final handover.",
             }
         upcoming_shifts = self.store.list_shifts(channel=ch.id, since=now, limit=8)
 
@@ -743,8 +743,8 @@ class RadioWorker:
             if tr["id"] not in recently
         ][:8]
 
-        extra_busy = self.store.active_shift_hosts(now, exclude_channel=ch.id)
-        avail_panelists = st.active_panelists(ch.id, now, exclude=actor, extra_busy=extra_busy)
+        extra_busy = self.air.busy_hosts(st, now, ch.id)
+        avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
         open_asks = self.store.open_panel_asks(
             channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds,
         )
@@ -756,7 +756,7 @@ class RadioWorker:
         if raw_callout is not None:
             eligible_handles = {
                 p["handle"]
-                for p in st.active_panelists(ch.id, now, exclude=raw_callout["called_by"], extra_busy=extra_busy)
+                for p in st.active_panelists(ch.id, now, exclude=raw_callout["called_by"], busy=extra_busy)
             }
             if raw_callout["callout_guest"] in eligible_handles:
                 pending_callout = {
@@ -952,8 +952,10 @@ class RadioWorker:
                     s_ts = int((day + timedelta(hours=show.start_hour)).timestamp())
                     e_ts = int((day + timedelta(hours=show.end_hour)).timestamp())
                     row = existing.get(s_ts)
-                    eff_host = row["host"] if row else show.host
-                    if host_filter and eff_host != host_filter:
+                    eff_host, _, _, _ = self.air.effective_host(c, s_ts, tz)
+                    if row and row["status"] == ShiftStatus.COMPLETED:
+                        eff_host = row["host"]
+                    if host_filter and eff_host != host_filter and (not row or row["host"] != host_filter):
                         continue
                     grid.append({
                         "shift_id": row["id"] if row else None,
@@ -966,6 +968,7 @@ class RadioWorker:
                         "show_title": show.title,
                         "host": eff_host,
                         "scheduled_host": show.host,
+                        "invited_host": row["host"] if row and row["status"] == ShiftStatus.INVITED else None,
                         "status": row["status"] if row else ("scheduled" if eff_host else "open"),
                         "breaks_delivered": int(row["breaks_delivered"]) if row else 0,
                         "missed_breaks": int(row["missed_breaks"]) if row else 0,
@@ -982,9 +985,11 @@ class RadioWorker:
                 raise Refusal("unauthorized_host", f"'{actor}' is not configured as a broadcast host")
             ch_id = (
                 slug(require_str(args["channel"], "channel", max_len=64), "channel")
-                if "channel" in args else st.default_channel_for(actor, now).id
+                if "channel" in args else self.air.default_channel(actor, now).id
             )
             ch = st.channel(ch_id)
+            if not ch.enabled:
+                raise Refusal("invalid_slot", "Cannot book a disabled channel")
             target_host = handle(require_str(args["host"], "host", max_len=63)) if "host" in args else actor
             if not target_host:
                 raise Refusal("invalid_input", "book requires host")
@@ -1014,6 +1019,16 @@ class RadioWorker:
                     "shift_occupied",
                     f"Slot is already committed to '{existing_slot['host']}' on channel '{ch.id}'",
                 )
+            if actor is not None and existing_slot and existing_slot["status"] in (
+                ShiftStatus.COMMITTED, ShiftStatus.ON_AIR,
+            ):
+                if actor != target_host:
+                    raise Refusal("shift_occupied", "A new invitation cannot replace a commitment")
+                return {"shift": existing_slot}
+            if actor is not None and s_ts <= now:
+                owner, _, _, _ = self.air.effective_host(ch, now, tz)
+                if actor != target_host or (owner is not None and owner != actor):
+                    raise Refusal("shift_occupied", "Only the operator can replace an active presenter")
             # Self-booking or operator booking commits immediately; booking another host sends an invitation
             initial_status = (
                 ShiftStatus.COMMITTED
@@ -1023,11 +1038,11 @@ class RadioWorker:
             if s_ts <= now < e_ts and initial_status == ShiftStatus.COMMITTED:
                 initial_status = ShiftStatus.ON_AIR
             if initial_status in (ShiftStatus.COMMITTED, ShiftStatus.ON_AIR):
-                conflict = self.store.find_shift_conflict(target_host, ch.id, s_ts, e_ts)
+                conflict = self.air.shift_conflict(target_host, ch.id, s_ts, e_ts)
                 if conflict is not None:
                     raise Refusal(
                         "shift_conflict",
-                        f"Host '{target_host}' already has an overlapping shift commitment on channel '{conflict['channel']}'",
+                        f"Host '{target_host}' already has an overlapping shift commitment on channel '{conflict}'",
                     )
             mark_effect()
             saved = self.store.upsert_shift(
@@ -1073,15 +1088,16 @@ class RadioWorker:
                 raise Refusal("past_slot", "Cannot accept a shift that has already ended")
             if actor is not None and existing_shift["status"] not in (ShiftStatus.INVITED.value, ShiftStatus.COMMITTED.value):
                 raise Refusal("invalid_state", f"Cannot accept a shift in '{existing_shift['status']}' state")
-            conflict = self.store.find_shift_conflict(
-                existing_shift["host"], existing_shift["channel"],
-                int(existing_shift["slot_start"]), int(existing_shift["slot_end"]),
-                exclude_id=shift_id,
-            )
+            booked = st.channel(existing_shift["channel"])
+            show, begin, end = booked.current_show(existing_shift["slot_start"], tz)
+            if (show is None or not booked.enabled or not st.is_host(existing_shift["host"])
+                    or (begin, end) != (existing_shift["slot_start"], existing_shift["slot_end"])):
+                raise Refusal("invalid_slot", "The invited programme has changed")
+            conflict = self.air.shift_conflict(existing_shift["host"], booked.id, begin, end)
             if conflict is not None:
                 raise Refusal(
                     "shift_conflict",
-                    f"Host '{existing_shift['host']}' already has an overlapping shift commitment on channel '{conflict['channel']}'",
+                    f"Host '{existing_shift['host']}' already has an overlapping shift commitment on channel '{conflict}'",
                 )
             target_status = (
                 ShiftStatus.ON_AIR
@@ -1496,7 +1512,7 @@ class RadioWorker:
                 lim = require_int(args.get("limit", 8), "limit", minimum=1, maximum=20)
                 ch_id = (
                     slug(require_str(args["channel"], "channel", max_len=64), "channel")
-                    if "channel" in args else st.default_channel_for(actor, float(self.air.clock())).id
+                    if "channel" in args else self.air.default_channel(actor, float(self.air.clock())).id
                 )
                 st.channel(ch_id)  # Validate channel exists pre-effect
                 self.air.check_queue(actor, ch_id, float(self.air.clock()), revision)
@@ -1595,7 +1611,7 @@ class RadioWorker:
             case "radio_requests":
                 ch_id = (
                     slug(require_str(args["channel"], "channel", max_len=64), "channel")
-                    if "channel" in args else st.default_channel_for(actor, float(self.air.clock())).id
+                    if "channel" in args else self.air.default_channel(actor, float(self.air.clock())).id
                 )
                 st.channel(ch_id)
                 status_raw = require_enum(
@@ -1693,7 +1709,7 @@ class RadioWorker:
                 if "channel" in gen_args:
                     ch_obj = st.channel(slug(require_str(gen_args["channel"], "channel", max_len=64), "channel"))
                 else:
-                    ch_obj = st.default_channel_for(actor, now)
+                    ch_obj = self.air.default_channel(actor, now)
                     gen_args["channel"] = ch_obj.id
                 self.air._check_host_authority(st, ch_obj, actor, now)
                 asset = await self.hub.vault.generate_async(actor or "operator", gen_args, mark_effect=mark_effect)
@@ -1721,7 +1737,7 @@ class RadioWorker:
                 if "channel" in ask_args:
                     st.channel(slug(require_str(ask_args["channel"], "channel", max_len=64), "channel"))
                 else:
-                    ask_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
+                    ask_args["channel"] = self.air.default_channel(actor, float(self.air.clock())).id
                 ticket_res = self.hub.human.ask(actor or "operator", ask_args, mark_effect=mark_effect)
                 if ticket_res.get("status") == "pending":
                     self.store.enqueue_signal(
@@ -1810,7 +1826,7 @@ class RadioWorker:
                 if "channel" in sub_args:
                     st.channel(slug(require_str(sub_args["channel"], "channel", max_len=64), "channel"))
                 else:
-                    sub_args["channel"] = st.default_channel_for(actor, float(self.air.clock())).id
+                    sub_args["channel"] = self.air.default_channel(actor, float(self.air.clock())).id
                 submitted = self.hub.external.submit(sub_args, vault=self.hub.vault, mark_effect=mark_effect)
                 if submitted.get("status") == "pending":
                     self.store.enqueue_signal(

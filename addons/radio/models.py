@@ -741,6 +741,7 @@ class StationConfig:
         now: float,
         *,
         exclude: str | None = None,
+        busy: set[str] | None = None,
         extra_busy: set[str] | None = None,
     ) -> list[dict]:
         ch = self.channel(channel_id)
@@ -753,7 +754,7 @@ class StationConfig:
         else:
             names = list(self.panelists)
         # Never pull a Keeper who is actively hosting another channel at this hour
-        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id) | set(extra_busy or set())
+        busy_elsewhere = self.busy_hosts(now, exclude_channel=ch.id) | set(extra_busy or set()) if busy is None else busy
         result = []
         seen: set[str] = set()
         for name in names:

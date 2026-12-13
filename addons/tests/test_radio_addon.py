@@ -739,6 +739,95 @@ class MultiChannelBroadcastAndWorkerTests(unittest.IsolatedAsyncioTestCase):
         self.store.finish_segment(key, now=self.now + 180)
         self.assertEqual(register("Cover")["title"], "Cover")
 
+    def _add_substitute(self):
+        schedule = MULTI_CHANNEL_TOML.replace(
+            'hosts = ["host-a", "host-b"]', 'hosts = ["host-a", "host-b", "guest-c"]'
+        )
+        self.cfg_path.write_text(schedule)
+        self.config.reload_strict()
+
+    async def test_booking_checks_the_other_timetable_before_first_tick(self):
+        self.now = _kst_ts(13)
+        # Explicit shifts have not been created yet. The interval intersects
+        # two hours of another channel's recurring daily commitment.
+        req = {"action": "book", "channel": "main", "slot_index": 0, "host": "host-b", "date": "2026-06-16"}
+        inv = await self._call_keeper("host-a", "radio_shifts", req)
+        invitation = inv["structuredContent"]["shift"]
+        self.assertEqual(invitation["status"], "invited")
+        grid = (await self._call_keeper("host-a", "radio_shifts", {
+            "action": "list", "channel": "main", "date": req["date"],
+        }))["structuredContent"]["shifts"]
+        self.assertEqual((grid[0]["host"], grid[0]["invited_host"]), ("host-a", "host-b"))
+        acc = await self._call_keeper("host-b", "radio_shifts", {
+            "action": "accept", "shift_id": invitation["id"],
+        })
+        self.assertTrue(acc["isError"], acc)
+        self.assertEqual(acc["structuredContent"]["code"], "shift_conflict")
+        self.assertEqual(self.store.get_shift_by_id(invitation["id"])["status"], "invited")
+        self.assertEqual((await self._call_op("radio_shifts", req))["structuredContent"]["status"],
+                         "failed_before_effect")
+
+    async def test_substitute_owns_one_booth_and_cannot_appear_elsewhere(self):
+        self._add_substitute()
+        await self._call_op("radio_shifts", {
+            "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
+        })
+        await self.air.tick(self.now)
+        owner = (await self._call_keeper("guest-c", "radio_status", {}))["structuredContent"]
+        self.assertEqual(owner["channel"]["id"], "cinema")
+        st = self.config.station
+        self.assertEqual(self.air.schedule(st.channel("cinema"), self.now, st)[0]["credit"], "Guest Charlie")
+        self.assertEqual(self.air.public_on_air("cinema")["show"]["credit"], "Guest Charlie")
+        duplicate = await self._call_keeper("host-a", "radio_shifts", {
+            "action": "book", "channel": "cinema", "slot_index": 0, "host": "guest-c",
+        })
+        self.assertTrue(duplicate["isError"])
+        self.assertEqual(owner["my_active_shift"]["channel"], "cinema")
+        main = (await self._call_keeper("host-a", "radio_status", {}))["structuredContent"]
+        self.assertEqual([p["handle"] for p in main["channel"]["available_panelists"]], ["host-b"])
+        answer = await self._call_keeper("host-a", "radio_speak", {
+            "text": "What do you think?", "ask_guest": "guest-c", "consent": True,
+        })
+        self.assertTrue(answer["isError"])
+        self.assertEqual(self.voice.calls, [])
+        broadcast = await self._call_keeper("guest-c", "radio_speak", {
+            "text": "Today in the cinema booth", "consent": True,
+        })
+        self.assertEqual(broadcast["structuredContent"]["channel"], "cinema")
+        self.assertEqual(self.store.current_segment("cinema")["speaker"], "guest-c")
+        self.assertIsNone(self.store.current_segment("main"))
+
+    async def test_panelist_taking_a_booth_while_synthesizing_never_goes_on_both_channels(self):
+        self._add_substitute()
+        intro = await self._call_keeper("host-a", "radio_speak", {
+            "text": "A guest question", "ask_guest": "guest-c", "consent": True,
+        })
+        ask = intro["structuredContent"]["panel_ask"]["ask_id"]
+        before = set(self.store.audio_dir.iterdir())
+        def take_booth():
+            self.worker._handle_shifts(None, {
+                "action": "book", "channel": "cinema", "host": "guest-c", "slot_index": 0,
+            }, lambda: None)
+        self.voice.on_before_finish = take_booth
+        reply = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": ask, "decision": "accept", "text": "Late reply", "consent": True,
+        })
+        self.assertTrue(reply["isError"])
+        self.assertEqual(set(self.store.audio_dir.iterdir()), before)
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertNotEqual(self.store.get_panel_ask(ask)["state"], "answered")
+
+    async def test_off_schedule_and_released_slots_reject_host_broadcast(self):
+        self.now = _kst_ts(15, 10)
+        speech = {"channel": "cinema", "text": "This needs a booth.", "consent": True}
+        self.assertTrue((await self._call_keeper("host-b", "radio_speak", speech))["isError"])
+        self.now = _kst_ts(16, 0)
+        await self.air.tick(self.now)
+        row = self.store.active_shift_for_host("host-b", self.now)
+        await self._call_op("radio_shifts", {"action": "release", "shift_id": row["id"]})
+        self.assertTrue((await self._call_keeper("host-b", "radio_speak", speech))["isError"])
+        self.assertEqual(self.voice.calls, [])
+
     async def test_concurrent_two_channel_broadcast_and_authority(self):
         # host-a broadcasts on main, host-b broadcasts simultaneously on cinema
         r_main = await self._call_keeper("host-a", "radio_speak", {

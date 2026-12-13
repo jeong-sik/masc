@@ -33,3 +33,4 @@ proofs/writer_budget	MascWriterBudget	WriterBudgetLaws.v	keeper_memory_budget_la
 proofs/memory_balance	MascMemoryBalance	MemoryBalanceLaws.v	memory_balance_laws	lib/memory_balance_laws	89
 proofs/verification_report	MascVerificationReport	VerificationReportLaws.v	verification_report_laws	lib/dashboard_rocq	9
 proofs/keeper_cycle	MascKeeperCycle	KeeperCycleLaws.v	keeper_cycle_laws	lib/keeper_heartbeat_laws	63
+proofs/memory_support	MascMemorySupport	MemorySupportLaws.v	memory_support_laws	lib/memory_balance_laws	19

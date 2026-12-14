@@ -646,6 +646,42 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
                 self.assertEqual((await response).status, 404)
 
+    async def test_returning_stage_can_pin_after_a_later_song_ends(self):
+        import listening
+        import threading
+
+        cue = self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
+                                           "duration": 320, "apple_music": SONG[6:]})
+        self.now += 1
+        self.store.start_segment(self.seg["id"], self.now)
+        self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
+        self.now += 191
+        self.store.finish_segment(self.seg["id"], now=self.now)
+
+        ready = asyncio.Event()
+        def notify(channel, reason, category, data):
+            if channel == "main" and reason == "interval_ready":
+                ready.set()
+        self.air.add_change_listener(notify)
+        self.addCleanup(self.air.remove_change_listener, notify)
+        release = threading.Event()
+        def slow_scan(*args):
+            if not release.wait(timeout=5):
+                raise TimeoutError("stage scan did not resume")
+            return station_interval(*args)
+
+        with patch.object(listening, "station_interval", side_effect=slow_scan) as scan:
+            try:
+                first = await (await self.client.get("/on-air?ch=main")).json()
+                self.assertEqual(first["stage"]["id"], cue["id"])
+                self.assertNotIn("station_music", first["stage"])
+            finally:
+                release.set()
+            await asyncio.wait_for(ready.wait(), 5)
+            second = await (await self.client.get("/on-air?ch=main")).json()
+            self.assertEqual(second["stage"]["station_music"]["audio_url"], self.url)
+            self.assertEqual(scan.call_count, 1)
+
     async def test_stale_revalidation_does_not_evict_a_newer_pinned_choice(self):
         import listening
         import threading

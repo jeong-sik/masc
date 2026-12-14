@@ -245,7 +245,10 @@ class IntervalChecks:
         if revalidated or (is_current is not None and not is_current()):
             return
         existing = self._choices.get(slot.channel)
-        if existing is not None and existing[0] == folder and self._is_older_slot(existing[1], slot):
+        # A stage cue may resume after a later-started song ends. Compare
+        # slot order only when the caller cannot check the live schedule.
+        if (is_current is None and existing is not None and existing[0] == folder
+                and self._is_older_slot(existing[1], slot)):
             return
         self._choices[slot.channel] = folder, slot, item
         if notify is not None:

@@ -188,6 +188,9 @@ val handle_query :
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
+     ?utc_offset_min:int ->
+     ?tool_name:string ->
+     unit ->
      (Tool_metrics_series.t, string) result) ->
   ?models_metrics:
     (window_minutes:int ->
@@ -216,9 +219,10 @@ val handle_query :
     the value it has. When it is omitted, queries selecting [Query.runtimeProbe]
     fail closed with a GraphQL error.
     [tool_series] reads the tool-call series for the last [since_hours] hours
-    in buckets of [width], every tool and the clock at offset 0, and refuses a
-    window it cannot build; when it is omitted, queries selecting
-    [Query.toolSeries] fail closed with a GraphQL error.
+    in buckets of [width], optionally shifted to [utc_offset_min] (default 0)
+    and filtered to [tool_name], and refuses a window or filter it cannot
+    build; when it is omitted, queries selecting [Query.toolSeries] fail closed
+    with a GraphQL error.
     [models_metrics] reads the per-model inference metrics for the last
     [window_minutes] minutes in buckets of [bucket_minutes] and refuses a
     window or bucket it cannot build; when it is omitted, queries selecting
@@ -251,6 +255,9 @@ val handle_request :
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
+     ?utc_offset_min:int ->
+     ?tool_name:string ->
+     unit ->
      (Tool_metrics_series.t, string) result) ->
   ?models_metrics:
     (window_minutes:int ->

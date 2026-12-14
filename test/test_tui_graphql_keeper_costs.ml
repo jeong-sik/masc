@@ -48,20 +48,22 @@ let with_workspace f =
 let counts reported unreported unread : Keeper_cost_view.sample_counts =
   { reported; unreported; unread }
 
-let row keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
+let row ?total_input_tokens ?total_output_tokens ?cache_read_tokens
+    ?cache_creation_tokens ?cache_hit_pct ?p50_latency_ms ?p95_latency_ms
+    keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
     ~sample_count : Keeper_cost_view.keeper_row =
   { keeper_name
   ; total_cost_usd
   ; cost_samples
-  ; total_input_tokens = None
-  ; total_output_tokens = None
+  ; total_input_tokens
+  ; total_output_tokens
   ; total_tokens
-  ; cache_read_tokens = None
-  ; cache_creation_tokens = None
-  ; cache_hit_pct = None
+  ; cache_read_tokens
+  ; cache_creation_tokens
+  ; cache_hit_pct
   ; tokens_samples
-  ; p50_latency_ms = None
-  ; p95_latency_ms = None
+  ; p50_latency_ms
+  ; p95_latency_ms
   ; sample_count
   ; metrics_read = Keeper_cost_view.Read { malformed_rows = 0; unread_turn_rows = 0 }
   }
@@ -69,7 +71,10 @@ let row keeper_name ~total_cost_usd ~total_tokens ~cost_samples ~tokens_samples
 let fixture ~window_minutes : (Keeper_cost_view.t, string) result =
   Ok
     { Keeper_cost_view.keepers =
-        [ row "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
+        [ row ~total_input_tokens:180 ~total_output_tokens:120
+            ~cache_read_tokens:90 ~cache_creation_tokens:10
+            ~cache_hit_pct:50.0 ~p50_latency_ms:120.5 ~p95_latency_ms:450.25
+            "alpha" ~total_cost_usd:(Some 1.5) ~total_tokens:(Some 300)
             ~cost_samples:(counts 2 1 1) ~tokens_samples:(counts 3 1 0)
             ~sample_count:4
         ; row "beta" ~total_cost_usd:None ~total_tokens:None
@@ -174,6 +179,62 @@ let test_unreadable_answers_are_errors () =
   is_error "a sum of another type"
     {|{"data":{"keeperCosts":{"windowMinutes":60,"generatedAt":1.0,"keepers":[{"keeperName":"a","sampleCount":1,"totalTokens":"many","totalCostUsd":null,"tokensSamples":{"reported":0,"unreported":1,"unread":0},"costSamples":{"reported":0,"unreported":1,"unread":0}}]}}}|}
 
+let test_extended_keeper_cost_row_fields () =
+  with_workspace @@ fun ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    "query Q($w: Int!) { keeperCosts(windowMinutes: $w) { keepers { \
+     keeperName totalInputTokens totalOutputTokens p50LatencyMs p95LatencyMs \
+     cacheReadTokens cacheCreationTokens cacheHitPct } } }"
+  in
+  let resp =
+    Graphql_api.handle_query ~config
+      ~caller:(Masc_test_deps.operator_caller ())
+      ~keeper_costs:fixture ~allow_mutations:false
+      ~variables_json:(`Assoc [ ("w", `Int 60) ])
+      ~query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
+  let json = Yojson.Safe.from_string resp.body in
+  Alcotest.(check int) "no GraphQL errors" 0
+    (match json |> member "errors" with `Null -> 0 | e -> List.length (to_list e));
+  let keepers =
+    json |> member "data" |> member "keeperCosts" |> member "keepers" |> to_list
+  in
+  let by_name name =
+    List.find (fun r -> r |> member "keeperName" |> to_string = name) keepers
+  in
+  let alpha = by_name "alpha" and beta = by_name "beta" in
+  Alcotest.(check int) "alpha totalInputTokens" 180
+    (alpha |> member "totalInputTokens" |> to_int);
+  Alcotest.(check int) "alpha totalOutputTokens" 120
+    (alpha |> member "totalOutputTokens" |> to_int);
+  Alcotest.(check (float 0.0)) "alpha p50LatencyMs" 120.5
+    (alpha |> member "p50LatencyMs" |> to_float);
+  Alcotest.(check (float 0.0)) "alpha p95LatencyMs" 450.25
+    (alpha |> member "p95LatencyMs" |> to_float);
+  Alcotest.(check int) "alpha cacheReadTokens" 90
+    (alpha |> member "cacheReadTokens" |> to_int);
+  Alcotest.(check int) "alpha cacheCreationTokens" 10
+    (alpha |> member "cacheCreationTokens" |> to_int);
+  Alcotest.(check (float 0.0)) "alpha cacheHitPct" 50.0
+    (alpha |> member "cacheHitPct" |> to_float);
+  List.iter
+    (fun field ->
+      Alcotest.(check bool) ("beta " ^ field ^ " stays null") true
+        (beta |> member field = `Null))
+    [ "totalInputTokens"
+    ; "totalOutputTokens"
+    ; "p50LatencyMs"
+    ; "p95LatencyMs"
+    ; "cacheReadTokens"
+    ; "cacheCreationTokens"
+    ; "cacheHitPct"
+    ]
+
 let () =
   Alcotest.run "TUI GraphQL keeper costs"
     [ ( "contract"
@@ -181,6 +242,8 @@ let () =
             test_query_fits_get_budget
         ; Alcotest.test_case "the server's answer decodes through atdgen" `Quick
             test_live_roundtrip_via_atdgen
+        ; Alcotest.test_case "extended token, cache and latency fields resolve"
+            `Quick test_extended_keeper_cost_row_fields
         ; Alcotest.test_case "an unreadable answer is an error" `Quick
             test_unreadable_answers_are_errors
         ] )

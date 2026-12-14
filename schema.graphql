@@ -1077,6 +1077,13 @@ type KeeperCostRow {
   totalCostUsd: Float
   tokensSamples: KeeperCostSampleCounts!
   costSamples: KeeperCostSampleCounts!
+  totalInputTokens: Int
+  totalOutputTokens: Int
+  p50LatencyMs: Float
+  p95LatencyMs: Float
+  cacheReadTokens: Int
+  cacheCreationTokens: Int
+  cacheHitPct: Float
 }
 
 type KeeperCostSampleCounts {
@@ -2515,7 +2522,7 @@ type Query {
   keeperEfficiency: KeeperEfficiencyMonth!
   keeperCosts(windowMinutes: Int!): KeeperCostWindow!
   runtimeProbe(force: Boolean): RuntimeProbe!
-  toolSeries(bucket: ToolSeriesWidth!, sinceHours: Int): ToolSeries!
+  toolSeries(bucket: ToolSeriesWidth!, sinceHours: Int, toolName: String, utcOffsetMin: Int): ToolSeries!
   modelsMetrics(bucketMinutes: Int, windowMinutes: Int!): ModelsMetrics!
   tasks: TasksResult!
   repositoryPulls: RepositoryPulls!
@@ -2753,6 +2760,8 @@ type RuntimeMetricsReady {
   attributedEntries: Int!
   unattributedEntries: Int!
   runtimes: [RuntimeMetricsRuntime!]!
+  bucketMinutes: Int!
+  attributedReadings: Int!
 }
 
 type RuntimeMetricsRuntime {
@@ -2771,6 +2780,7 @@ type RuntimeMetricsRuntime {
   totalCostUsd: Float
   totalToolCalls: Int!
   buckets: [RuntimeMetricsBucket!]!
+  readingCount: Int!
 }
 
 type RuntimeMetricsUnavailable {
@@ -3541,6 +3551,9 @@ type ToolQualityTool {
 type ToolSeries {
   generatedAt: Float!
   buckets: [ToolSeriesBucket!]!
+  windowSince: Float!
+  total: ToolSeriesStat!
+  topByTime: [ToolSeriesToolUsage!]!
 }
 
 type ToolSeriesBucket {
@@ -3549,6 +3562,36 @@ type ToolSeriesBucket {
   failureCount: Int!
   deferredCount: Int!
   p95Ms: Float
+  failureClasses: ToolSeriesFailureClasses!
+  failureUnclassifiedCount: Int!
+  totalMs: Float!
+  p50Ms: Float
+  maxMs: Float
+}
+
+type ToolSeriesFailureClasses {
+  dependencyUnavailable: Int!
+  policyRejection: Int!
+  runtimeFailure: Int!
+  workflowRejection: Int!
+  operatorCancelled: Int!
+}
+
+type ToolSeriesStat {
+  callCount: Int!
+  failureCount: Int!
+  failureClasses: ToolSeriesFailureClasses!
+  failureUnclassifiedCount: Int!
+  deferredCount: Int!
+  totalMs: Float!
+  p50Ms: Float
+  p95Ms: Float
+  maxMs: Float
+}
+
+type ToolSeriesToolUsage {
+  name: String!
+  usage: ToolSeriesStat!
 }
 
 enum ToolSeriesWidth {

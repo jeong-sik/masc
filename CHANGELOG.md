@@ -5,6 +5,7 @@
 ### Upgrade notes
 
 - The first activity write upgrades the local activity database to version 3. Retain a pre-upgrade copy if you plan to roll back to an older reader (#59134).
+- Always-Allowed rules for Google tool calls ask once more after upgrading, and a Google call waiting for approval, or approved but not yet run, is refused as "provider declaration changed" (#59403).
 
 ### Added
 
@@ -68,6 +69,9 @@
 - Keepers see the IDs of their other claimed and in-progress tasks alongside the current task in direct and autonomous turns. Ambiguous IDs are excluded (#59409).
 - Add pure AWS Signature Version 4 (`masc.s3_sigv4`) request signing, strict HTTPS endpoint/bucket/credential validation, and streaming `Xmlm` decoders for AWS S3, Cloudflare R2, and S3-compatible object storage (#59424).
 - Add host-side S3 / Cloudflare R2 client (`Keeper_s3_client`) with SSRF-pinned HTTPS transport, server-only `0600` credential storage under `.masc/storage/.credentials/`, and `Keeper_storage` / `Keeper_host_exchange` S3 object transfer support for Keepers and Lane Add-ons (#59425).
+- Add connection and a Keeper's service list find external tools by the words a declaration lists under `keywords`, such as 캘린더 for Google Calendar. Every typed word must match (#59400).
+- OAuth app drawers show the steps a provider declares under `[client_setup]`, with a link to its setup page. The eight Google services link Google's personal setup shortcut and name the steps people miss. A `[client_setup]` table with a key it does not know is refused (#59401).
+- The trigger wizard offers Google Apps Script and iPhone Shortcuts and writes the Apps Script to paste. Each Google account that runs it sends its calendar changes and new inbox mail, named by account, to one webhook (#59402).
 
 ### Changed
 
@@ -193,6 +197,7 @@
 - Check event timestamps before assigning heartbeat slots or promoting a schedule (#59430).
 - Avoid follow-up cycles and shortened idle periods triggered only by invalid event times or malformed Task verdicts (#59431).
 - Radio uses only station-declared sources for the same recording. A shorter broadcast slot cannot authorize a shorter edit, and old video guesses no longer change the song (#59428).
+- A Google login shows Google's account chooser, so a second Google account can be picked (#59403).
 
 ### Performance
 

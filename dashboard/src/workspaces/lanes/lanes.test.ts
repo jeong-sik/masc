@@ -855,6 +855,50 @@ interface StubServer {
   readonly gatewayDown?: () => boolean
 }
 
+function graphqlTaskRow(row: unknown) {
+  const rec = (row && typeof row === 'object' ? row : {}) as Record<string, unknown>
+  const id = typeof rec.id === 'string' ? rec.id : 't-0'
+  const title = typeof rec.title === 'string' ? rec.title : id
+  const assignee = typeof rec.assignee === 'string' ? rec.assignee : 'keeper'
+  const status = typeof rec.status === 'string' ? rec.status.toLowerCase() : 'todo'
+  const lifecycle = status === 'inprogress' || status === 'in_progress'
+    ? { __typename: 'TaskInProgress', assignee }
+    : status === 'claimed'
+      ? { __typename: 'TaskClaimed', assignee }
+      : status === 'awaitingverification' || status === 'awaiting_verification'
+        ? { __typename: 'TaskAwaitingVerification', assignee, verificationId: 'vr-1' }
+        : status === 'done'
+          ? { __typename: 'TaskDone', assignee }
+          : status === 'cancelled'
+            ? { __typename: 'TaskCancelled', cancelledBy: 'admin', reason: null }
+            : { __typename: 'TaskTodo', todo: true }
+  return {
+    id: btoa(`Task:${id}`),
+    taskId: id,
+    title,
+    description: '',
+    priority: typeof rec.priority === 'number' ? rec.priority : 2,
+    createdAt: '',
+    lastTransitionAt: '',
+    goalId: typeof rec.goal_id === 'string' ? rec.goal_id : null,
+    lifecycle,
+    unansweredRejection: null,
+    handoff: null,
+  }
+}
+
+function tasksResponse(rows: readonly unknown[] = []): Response {
+  return jsonResponse({
+    data: {
+      tasks: {
+        __typename: 'TasksSnapshot',
+        currentTasks: rows.map(graphqlTaskRow),
+        backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+      },
+    },
+  })
+}
+
 function stubServer(server: StubServer = {}): void {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
@@ -862,13 +906,13 @@ function stubServer(server: StubServer = {}): void {
     if (url.startsWith('/graphql')) {
       const asked = `${url} ${typeof init?.body === 'string' ? init.body : ''}`
       if (asked.includes('PatchbayRelayQuery')) return server.patchbay?.(init?.signal ?? undefined) ?? patchbayResponse([])
+      if (asked.includes('TaskSourcesExecutionQuery')) {
+        if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
+        return tasksResponse(await (server.tasks?.() ?? []))
+      }
       return planningResponse(server.planning?.() ?? { __typename: 'PlanningSnapshot', goals: [] })
     }
     if (url === '/api/v1/lane-addons') return jsonResponse(server.addons?.() ?? NO_ADDONS)
-    if (url.startsWith('/api/v1/dashboard/execution')) {
-      if (server.tasksDown?.() === true) return new Response('Bad Gateway', { status: 502 })
-      return jsonResponse({ tasks: await (server.tasks?.() ?? []) })
-    }
     if (url.startsWith('/api/v1/gate/keepers')) {
       const status = server.keepersStatus?.()
       if (status !== undefined) return new Response('roster unavailable', { status })
@@ -1582,9 +1626,9 @@ describe('WorkflowsTab DOM integration', () => {
         if (mode === 'incomplete_200') return jsonResponse({ data: {} })
         return planningResponse({ __typename: 'PlanningSnapshot', goals: [] })
       }
+      if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
       if (url.startsWith('/graphql')) return patchbayResponse([])
       if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})
@@ -1675,9 +1719,9 @@ describe('WorkflowsTab DOM integration', () => {
         workflowsQueryCalls += 1
         return jsonResponse({ data: { planning: { __typename: 'PlanningSnapshot' } } })
       }
+      if (url.startsWith('/graphql') && asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
       if (url.startsWith('/graphql')) return patchbayResponse([])
       if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [] })
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})
@@ -1732,6 +1776,7 @@ describe('WorkflowsTab DOM integration', () => {
             configuredKeeperNames: ['k-rack'],
           })
         }
+        if (asked.includes('TaskSourcesExecutionQuery')) return tasksResponse()
         if (asked.includes('WorkflowsTabQuery')) {
           workflowsQueryCalls += 1
           if (workflowsQueryCalls === 1) return pendingGraphql
@@ -1739,7 +1784,6 @@ describe('WorkflowsTab DOM integration', () => {
         return planningAnswer()
       }
       if (url === '/api/v1/lane-addons') return jsonResponse(NO_ADDONS)
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/gate/keepers')) return jsonResponse({ keepers: [rosterRow('k-rack')] })
       if (url.includes('/turns')) return jsonResponse({ keepers: [] })
       return jsonResponse({})

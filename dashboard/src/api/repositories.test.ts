@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { RelayTransportError, resetRelayEnvironmentForTest } from '../core/relay-environment'
 import {
   discoverRepositories,
   fetchRepositoriesList,
@@ -13,6 +14,7 @@ const mockFetch = vi.fn()
 
 afterEach(() => {
   mockFetch.mockClear()
+  resetRelayEnvironmentForTest()
   vi.unstubAllGlobals()
 })
 
@@ -61,33 +63,77 @@ describe('repositories API', () => {
     await expect(requestRepositorySync('repo')).rejects.toThrow('Malformed repository sync response')
   })
 
-  it('fetchRepositoriesList reads the configured repositories', async () => {
+  it('fetchRepositoriesList reads configured repositories via Relay Query.repositories', async () => {
     stubFetch({
-      repositories: [
-        {
-          id: 'masc',
-          name: 'masc',
-          local_path: '/Users/worker/ws/workspace/yousleepwhen/masc',
-          status: 'active',
-          git_status: {
-            state: 'available',
-            source: 'git-status-porcelain-v1',
-            dirty: true,
-            changed_files: 3,
-            staged_files: 1,
-            unstaged_files: 1,
-            untracked_files: 1,
-            conflicted_files: 0,
+      data: {
+        repositories: [
+          {
+            repoId: 'masc',
+            name: 'masc',
+            url: 'https://github.com/jeong-sik/masc',
+            codebase: 'github.com/jeong-sik/masc',
+            resolvedLocalPath: '/Users/worker/ws/workspace/yousleepwhen/masc',
+            defaultBranch: 'main',
+            status: 'ACTIVE',
+            autoSync: true,
+            syncInterval: 300,
+            updatedAt: 1_700_000_000,
           },
-        },
-      ],
+          {
+            repoId: 'broken',
+            name: 'broken',
+            url: '/srv/broken',
+            codebase: null,
+            resolvedLocalPath: '/srv/broken',
+            defaultBranch: '',
+            status: 'ERROR',
+            autoSync: false,
+            syncInterval: 600,
+            updatedAt: 1_700_000_100,
+          },
+        ],
+      },
     })
 
     const repos = await fetchRepositoriesList()
-    expect(mockFetch.mock.calls[0]![0]).toBe('/api/v1/repositories')
-    expect(repos).toHaveLength(1)
-    expect(repos[0]!.id).toBe('masc')
-    expect(repos[0]!.default_branch).toBe('main')
+    const requestUrl = String(mockFetch.mock.calls[0]![0])
+    expect(requestUrl).toContain('/graphql?query=')
+    expect(requestUrl).toContain('operationName=RepositoriesListQuery')
+    expect(repos).toEqual([
+      {
+        id: 'masc',
+        name: 'masc',
+        url: 'https://github.com/jeong-sik/masc',
+        codebase: 'github.com/jeong-sik/masc',
+        local_path: '/Users/worker/ws/workspace/yousleepwhen/masc',
+        default_branch: 'main',
+        status: 'active',
+        auto_sync: true,
+        sync_interval: 300,
+        created_at: null,
+        updated_at: 1_700_000_000,
+        git_status: null,
+      },
+      {
+        id: 'broken',
+        name: 'broken',
+        url: '/srv/broken',
+        codebase: null,
+        local_path: '/srv/broken',
+        default_branch: 'main',
+        status: 'error',
+        auto_sync: false,
+        sync_interval: 600,
+        created_at: null,
+        updated_at: 1_700_000_100,
+        git_status: null,
+      },
+    ])
+  })
+
+  it('fetchRepositoriesList throws RelayTransportError when GraphQL returns errors', async () => {
+    stubFetch({ errors: [{ message: 'repository list forbidden' }] })
+    await expect(fetchRepositoriesList()).rejects.toThrow(RelayTransportError)
   })
 
   it('does not silently coerce malformed git_status to a clean tree', () => {

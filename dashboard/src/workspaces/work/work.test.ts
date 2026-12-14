@@ -190,6 +190,101 @@ function gqlVerificationRequests(
   }, status)
 }
 
+function isTasksGql(url: string): boolean {
+  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')
+}
+
+function gqlTask(opts: {
+  id: string
+  title: string
+  status?: 'todo' | 'claimed' | 'in_progress' | 'awaiting_verification' | 'done' | 'cancelled'
+  assignee?: string | null
+  priority?: number
+  goalId?: string | null
+  description?: string
+  createdAt?: string
+  lastTransitionAt?: string
+  verificationId?: string
+  cancelledBy?: string
+  cancelReason?: string | null
+  unansweredRejection?: { committedAt: string; delivery: 'AWAITING_DELIVERY' | 'DELIVERED' } | null
+  handoff?: Record<string, unknown> | null
+}) {
+  const status = opts.status ?? 'todo'
+  const lifecycle = (() => {
+    switch (status) {
+      case 'todo': return { __typename: 'TaskTodo', todo: true }
+      case 'claimed': return { __typename: 'TaskClaimed', assignee: opts.assignee ?? 'keeper' }
+      case 'in_progress': return { __typename: 'TaskInProgress', assignee: opts.assignee ?? 'keeper' }
+      case 'awaiting_verification':
+        return {
+          __typename: 'TaskAwaitingVerification',
+          assignee: opts.assignee ?? 'keeper',
+          verificationId: opts.verificationId ?? `vr-${opts.id}`,
+        }
+      case 'done': return { __typename: 'TaskDone', assignee: opts.assignee ?? 'keeper' }
+      case 'cancelled':
+        return {
+          __typename: 'TaskCancelled',
+          cancelledBy: opts.cancelledBy ?? 'admin',
+          reason: opts.cancelReason ?? null,
+        }
+    }
+  })()
+  return {
+    id: btoa(`Task:${opts.id}`),
+    taskId: opts.id,
+    title: opts.title,
+    description: opts.description ?? '',
+    priority: opts.priority ?? 2,
+    createdAt: opts.createdAt ?? '',
+    lastTransitionAt: opts.lastTransitionAt ?? '',
+    goalId: opts.goalId ?? null,
+    lifecycle,
+    unansweredRejection: opts.unansweredRejection ?? null,
+    handoff: opts.handoff ?? null,
+  }
+}
+
+function gqlTasks(
+  currentTasks: readonly unknown[] = [],
+  backlog?: {
+    todo?: number
+    claimed?: number
+    inProgress?: number
+    awaitingVerification?: number
+    done?: number
+    cancelled?: number
+  },
+): Response {
+  return jsonResponse({
+    data: {
+      tasks: {
+        __typename: 'TasksSnapshot',
+        currentTasks,
+        backlog: {
+          todo: backlog?.todo ?? 0,
+          claimed: backlog?.claimed ?? 0,
+          inProgress: backlog?.inProgress ?? 0,
+          awaitingVerification: backlog?.awaitingVerification ?? 0,
+          done: backlog?.done ?? 0,
+          cancelled: backlog?.cancelled ?? 0,
+        },
+      },
+    },
+  })
+}
+
+function gqlTasksUnavailable(detail: string): Response {
+  return jsonResponse({
+    data: {
+      tasks: {
+        __typename: 'TasksBacklogUnavailable',
+        detail,
+      },
+    },
+  })
+}
 async function flushUi(rounds = 6): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await new Promise((r) => setTimeout(r, 0))
@@ -1377,10 +1472,10 @@ describe('workspaces/work', () => {
               }),
             ])
           }
+          if (asked.includes('TaskSourcesExecutionQuery')) {
+            return gqlTasks([gqlTask({ id: 'task-observed', title: 'Observed Task', status: 'todo' })])
+          }
           return gqlPlanning()
-        }
-        if (url.startsWith('/api/v1/dashboard/execution')) {
-          return jsonResponse({ tasks: [{ id: 'task-observed', title: 'Observed Task', status: 'todo' }] })
         }
         if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
           return jsonResponse({ entries: [], has_more: false, next_cursor: null })
@@ -1425,13 +1520,13 @@ describe('workspaces/work', () => {
       finishPlanning = resolve
     })
     let planning = pendingPlanning
-    let execution = jsonResponse({
-      tasks: [{ id: 'task-observed', title: 'Observed execution task', status: 'in_progress' }],
-    })
+    let execution = gqlTasks([
+      gqlTask({ id: 'task-observed', title: 'Observed execution task', status: 'in_progress' }),
+    ])
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (isTasksGql(url)) return execution.clone()
       if (url.startsWith('/graphql')) return (await planning).clone()
-      if (url === '/api/v1/dashboard/execution?light=true&view=tasks') return execution.clone()
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
           schedule_store_known: true,
@@ -1462,7 +1557,7 @@ describe('workspaces/work', () => {
     expect(container.querySelector('[aria-label="Task 목록"]')?.textContent).toContain('Observed execution task')
 
     planning = Promise.resolve(gqlPlanning())
-    execution = jsonResponse({ tasks: [] })
+    execution = gqlTasks([])
     const refresh = [...container.querySelectorAll<HTMLButtonElement>('button')]
       .find((el) => el.textContent?.trim() === '새로고침')!
     refresh.click()
@@ -1471,18 +1566,15 @@ describe('workspaces/work', () => {
     expect(container.textContent).toContain('조건에 맞는 Task가 없습니다.')
     expect(container.textContent).not.toContain('계획 목록 조회 불가')
 
-    execution = jsonResponse({
-      tasks: [],
-      task_counts: { shown: 0, total: 7 },
-      projection_diagnostics: { cache_state: 'stale' },
-    })
+    execution = gqlTasksUnavailable('backlog store unreadable')
     refresh.click()
     await flushUi()
-    expect(container.textContent).toContain('실행 Task · 마지막 조회 결과')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('실행 Task 조회 불가')
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain('backlog store unreadable')
     expect(filterLabel()).toContain('—')
     expect(container.textContent).not.toContain('조건에 맞는 Task가 없습니다.')
 
-    execution = jsonResponse({ tasks: [], task_counts: { shown: 0, total: 7 } })
+    execution = gqlTasks([], { done: 7 })
     refresh.click()
     await flushUi()
     expect(container.textContent).toContain('종료된 실행 Task 7건이 현재 목록의 표시 범위 밖에 있습니다.')
@@ -1497,16 +1589,14 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
+      if (isTasksGql(url)) {
+        return Promise.resolve(gqlTasks([
+          gqlTask({ id: 'task-99', title: 'Audit history cursor', status: 'in_progress', assignee: 'sangsu', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-100', title: 'Second task fast', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
+        ]))
+      }
       if (url.startsWith('/graphql')) {
         return Promise.resolve(gqlPlanning())
-      }
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return Promise.resolve(jsonResponse({
-          tasks: [
-            { id: 'task-99', title: 'Audit history cursor', status: 'in_progress', assignee: 'sangsu', priority: 1, goal_id: null },
-            { id: 'task-100', title: 'Second task fast', status: 'claimed', assignee: 'sangsu', priority: 2, goal_id: null },
-          ],
-        }))
       }
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
         return Promise.resolve(jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, requests: [], truncated: false }))
@@ -2429,14 +2519,12 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requestedUrls.push(url)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({
-          tasks: [
-            { id: 'task-unlinked-1', title: 'Standalone fix', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null },
-          ],
-        })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-unlinked-1', title: 'Standalone fix', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-unlinked-1', events: [], next_cursor: null })
       }
@@ -2533,15 +2621,15 @@ describe('workspaces/work', () => {
     let releasePlanning!: (response: Response) => void
     const nextPlanning = new Promise<Response>((resolve) => { releasePlanning = resolve })
     const verificationReads: string[] = []
-    const planning = (title: string) => jsonResponse({
-      goals: [], tasks: [{ id: 'shared-task', title, status: 'awaiting_verification', priority: 1 }],
-    })
+    const planning = (title: string) => gqlTasks([
+      gqlTask({ id: 'shared-task', title, status: 'awaiting_verification', priority: 1 }),
+    ])
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
+      if (isTasksGql(url)) {
         return workspace === 'first' ? planning('First Workspace Task') : nextPlanning
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/verification/requests')) {
         verificationReads.push(workspace)
         return jsonResponse({ requests: [{ request_id: `verdict-${workspace}`, task_id: 'shared-task',
@@ -3399,12 +3487,12 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({
-          tasks: [{ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null }],
-        })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
       }
@@ -3457,13 +3545,13 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({ tasks: [
-          { id: 'task-done', title: 'Finished task', status: 'done', priority: 1, goal_id: null },
-          { id: 'task-cancelled', title: 'Stopped task', status: 'cancelled', priority: 1, goal_id: null },
-        ] })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-done', title: 'Finished task', status: 'done', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-cancelled', title: 'Stopped task', status: 'cancelled', priority: 1, goalId: null }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
       }
@@ -3491,16 +3579,16 @@ describe('workspaces/work', () => {
     const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({ tasks: [
-          { id: 'task-untimed', title: 'Claimed with no time', status: 'claimed', priority: 1, goal_id: null },
-          { id: 'task-recent', title: 'Started five minutes ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(5) },
-          { id: 'task-todo', title: 'Not in flight', status: 'todo', priority: 1, goal_id: null, updated_at: minutesAgo(900) },
-          { id: 'task-oldest', title: 'Started two hours ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(120) },
-          { id: 'task-middle', title: 'Claimed forty minutes ago', status: 'claimed', priority: 1, goal_id: null, updated_at: minutesAgo(40) },
-        ] })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-untimed', title: 'Claimed with no time', status: 'claimed', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-recent', title: 'Started five minutes ago', status: 'in_progress', priority: 1, goalId: null, lastTransitionAt: minutesAgo(5) }),
+          gqlTask({ id: 'task-todo', title: 'Not in flight', status: 'todo', priority: 1, goalId: null, lastTransitionAt: minutesAgo(900) }),
+          gqlTask({ id: 'task-oldest', title: 'Started two hours ago', status: 'in_progress', priority: 1, goalId: null, lastTransitionAt: minutesAgo(120) }),
+          gqlTask({ id: 'task-middle', title: 'Claimed forty minutes ago', status: 'claimed', priority: 1, goalId: null, lastTransitionAt: minutesAgo(40) }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
       }
@@ -3543,29 +3631,19 @@ describe('workspaces/work', () => {
   it('Tasks marks a Task whose rejection nobody has answered, counts it from the rejection, and lists those under their own filter', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const minutesAgo = (minutes: number): string => new Date(Date.now() - minutes * 60_000).toISOString()
-    const rejectedAt = (minutes: number, delivery: 'awaiting_delivery' | 'delivered') => ({
-      verification_id: 'vrf-1',
-      authority: { kind: 'system_llm_agent', actor: 'run-1' },
-      committed_at: minutesAgo(minutes),
+    const rejectedAt = (minutes: number, delivery: 'AWAITING_DELIVERY' | 'DELIVERED') => ({
+      committedAt: minutesAgo(minutes),
       delivery,
     })
-    // The planning rows carry no rejection; the execution rows do.
-    const planningRows = [
-      { id: 'task-plain', title: 'Under way', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(30) },
-      { id: 'task-hour', title: 'Rejected an hour ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(3000) },
-      { id: 'task-day', title: 'Rejected a day ago', status: 'in_progress', priority: 1, goal_id: null, updated_at: minutesAgo(5000) },
+    const executionRows = [
+      gqlTask({ id: 'task-plain', title: 'Under way', status: 'in_progress', priority: 1, goalId: null, lastTransitionAt: minutesAgo(30), unansweredRejection: null }),
+      gqlTask({ id: 'task-hour', title: 'Rejected an hour ago', status: 'in_progress', priority: 1, goalId: null, lastTransitionAt: minutesAgo(3000), unansweredRejection: rejectedAt(60, 'DELIVERED') }),
+      gqlTask({ id: 'task-day', title: 'Rejected a day ago', status: 'in_progress', priority: 1, goalId: null, lastTransitionAt: minutesAgo(5000), unansweredRejection: rejectedAt(1440, 'AWAITING_DELIVERY') }),
     ]
-    const rejections: Readonly<Record<string, unknown>> = {
-      'task-plain': null,
-      'task-hour': rejectedAt(60, 'delivered'),
-      'task-day': rejectedAt(1440, 'awaiting_delivery'),
-    }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (isTasksGql(url)) return gqlTasks(executionRows)
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({ tasks: planningRows.map((row) => ({ ...row, unanswered_rejection: rejections[row.id] })) })
-      }
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
       }
@@ -3605,12 +3683,12 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({
-          tasks: [{ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null }],
-        })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
       }
@@ -3687,15 +3765,13 @@ describe('workspaces/work', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({
-          tasks: [
-            { id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null },
-            { id: 'task-2', title: 'Linked task', status: 'awaiting_verification', assignee: 'sangsu', priority: 2, goal_id: null },
-          ],
-        })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
+          gqlTask({ id: 'task-2', title: 'Linked task', status: 'awaiting_verification', assignee: 'sangsu', priority: 2, goalId: null }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-2', events: [], next_cursor: null })
       }
@@ -3751,12 +3827,12 @@ describe('workspaces/work', () => {
       const answered = other?.(url)
       if (answered) return answered
       if (url.startsWith('/api/v1/dashboard/tasks/inspection')) return inspection()
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({
-          tasks: [{ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goal_id: null }],
-        })
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
+        ])
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     })
@@ -4150,9 +4226,9 @@ describe('workspaces/work', () => {
             }),
           ])
         }
+        if (asked.includes('TaskSourcesExecutionQuery')) return gqlTasks([])
         return gqlPlanning()
       }
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
       if (url.startsWith('/api/v1/candle/ledger')) {
         return jsonResponse({
@@ -4387,8 +4463,8 @@ describe('workspaces/work', () => {
       let pruneCalls = 0
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
+        if (isTasksGql(url)) return gqlTasks([])
         if (url.startsWith('/graphql')) return gqlPlanning()
-        if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
         if (url.includes('/api/v1/dashboard/scheduled-automation')) {
           scheduleFetches += 1
           return jsonResponse({
@@ -4459,12 +4535,12 @@ describe('workspaces/work', () => {
           pruneCalls += 1
           return jsonResponse({ error: 'forbidden' }, 403)
         }
-        if (url.startsWith('/graphql')) return gqlPlanning()
-        if (url.startsWith('/api/v1/dashboard/execution')) {
-          return jsonResponse({
-            tasks: [{ id: 'task-1', title: 'Sample task', status: 'todo', priority: 2, goal_id: null }],
-          })
+        if (isTasksGql(url)) {
+          return gqlTasks([
+            gqlTask({ id: 'task-1', title: 'Sample task', status: 'todo', priority: 2, goalId: null }),
+          ])
         }
+        if (url.startsWith('/graphql')) return gqlPlanning()
         if (url.includes('/api/v1/dashboard/scheduled-automation')) {
           return jsonResponse({
             status: 'ok',
@@ -4505,8 +4581,8 @@ describe('workspaces/work', () => {
     let resolveReload!: () => void
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isTasksGql(url)) return gqlTasks([])
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/execution')) return jsonResponse({ tasks: [] })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         if (deferReload && url.includes('active_only=')) {
           await new Promise<void>((resolve) => { resolveReload = resolve })
@@ -4608,16 +4684,20 @@ describe('workspaces/work', () => {
       const method = (init?.method ?? 'GET').toUpperCase()
       const body = typeof init?.body === 'string' && init.body ? JSON.parse(init.body) : undefined
       calls.push({ method, url, body })
-      if (url.startsWith('/api/v1/dashboard/execution')) {
-        return jsonResponse({
-          tasks: [{
+      if (isTasksGql(url)) {
+        return gqlTasks([
+          gqlTask({
             id: 'task-goalless-1',
             title: 'Goalless verify task',
             status: 'awaiting_verification',
+            verificationId: 'vr-100',
             priority: 1,
-            goal_id: null,
-          }],
-        })
+            goalId: null,
+          }),
+        ])
+      }
+      if (url.startsWith('/graphql') && url.includes('TaskSourcesPlanningQuery')) {
+        return gqlPlanning()
       }
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) return jsonResponse({ events: [], next_cursor: null })
       if (url.startsWith('/api/v1/verification/requests')) {

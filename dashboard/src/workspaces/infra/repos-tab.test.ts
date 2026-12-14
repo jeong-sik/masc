@@ -7,6 +7,7 @@ import {
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { observerConnected, startObserverStream, stopObserverStream } from '../../core/observer'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
@@ -20,47 +21,76 @@ const NOW_SEC = Math.floor(Date.now() / 1000)
 const DAY_SEC = 86_400
 
 const repoRow = (id: string, over: Record<string, unknown> = {}) => ({
-  id, name: id, url: `/srv/${id}`, local_path: `repos/${id}`, resolved_local_path: `/workspace/${id}`,
-  default_branch: 'main', status: 'active', auto_sync: true, sync_interval: 300, updated_at: NOW_SEC - 120,
+  repoId: id,
+  name: id,
+  resolvedLocalPath: `/workspace/${id}`,
+  status: 'ACTIVE',
+  errorMessage: null,
+  autoSync: true,
+  syncInterval: 300,
+  updatedAt: NOW_SEC - 120,
   ...over,
 })
 
 /** `alpha` was left in `cloning` a week ago: far past its five-minute interval. */
-const REPOS = {
-  repositories: [repoRow('beta'), repoRow('alpha', { status: 'cloning', updated_at: NOW_SEC - 7 * DAY_SEC })],
-}
+const REPOS_ROWS = [
+  repoRow('beta'),
+  repoRow('alpha', { status: 'CLONING', updatedAt: NOW_SEC - 7 * DAY_SEC }),
+]
+
+const reposEnvelope = (repositories: readonly unknown[] = REPOS_ROWS) => ({
+  data: { repositories },
+})
 
 const pull = (number: number, over: Record<string, unknown> = {}) => ({
-  repo_slug: 'acme/alpha',
   number,
   draft: false,
-  checks: 'passing',
-  review: 'waiting',
-  mergeable: 'mergeable',
+  checks: 'PASSING',
+  review: 'WAITING',
+  mergeable: 'MERGEABLE',
   author: 'someone',
   keeper: null,
   title: `pull ${number}`,
-  head_oid: 'abc',
-  head_review: 'not_reviewed_on_head',
-  reviews: { state: 'read', truncated: false, latest: [] },
+  headReview: 'NOT_REVIEWED_ON_HEAD',
   ...over,
 })
 
-const PULLS = {
-  reader: { state: 'ready' },
-  repositories_error: null,
-  keepers: { state: 'listed' },
+const PULLS_DATA = {
+  reader: { __typename: 'PullsReaderReady', ready: true },
+  repositoriesError: null,
+  keepers: { __typename: 'PullsKeepersListed', listed: true },
   repositories: [
     {
-      repository_id: 'alpha', url: 'u', slug: 'acme/alpha',
+      repositoryId: 'alpha',
+      slug: 'acme/alpha',
       pulls: {
-        state: 'read', observed_at: NOW_SEC - 60, undecodable: 0,
-        pulls: [pull(11), pull(12, { mergeable: 'conflicting', title: 'conflicting change' }), pull(13, { checks: 'failing' })],
+        __typename: 'PullsRead',
+        observedAt: NOW_SEC - 60,
+        undecodable: 0,
+        pulls: [
+          pull(11),
+          pull(12, { mergeable: 'CONFLICTING', title: 'conflicting change' }),
+          pull(13, { checks: 'FAILING' }),
+        ],
       },
     },
-    { repository_id: 'beta', url: 'u', slug: null, pulls: { state: 'not_github' } },
+    {
+      repositoryId: 'beta',
+      slug: null,
+      pulls: { __typename: 'PullsNotGithub', notGithub: true },
+    },
   ],
 }
+
+const pullsEnvelope = (repositoryPulls: unknown = PULLS_DATA) => ({
+  data: { repositoryPulls },
+})
+
+const isReposQuery = (url: URL, method = 'GET') =>
+  method === 'GET' && url.pathname === '/graphql' && url.searchParams.get('operationName') === 'ReposReadsRepositoriesQuery'
+
+const isPullsQuery = (url: URL, method = 'GET') =>
+  method === 'GET' && url.pathname === '/graphql' && url.searchParams.get('operationName') === 'ReposReadsRepositoryPullsQuery'
 
 const change = (path: string, flags: Record<string, boolean>) => ({
   path, staged: false, unstaged: false, untracked: false, conflicted: false, ...flags,
@@ -96,8 +126,8 @@ function stubServer(first: Route = () => undefined): string[] {
     const override = await first(url, method)
     if (override) return override
     const repoId = url.searchParams.get('repo_id') ?? ''
-    if (url.pathname === '/api/v1/repositories') return jsonResponse(REPOS)
-    if (url.pathname === '/api/v1/repositories/pulls') return jsonResponse(PULLS)
+    if (isReposQuery(url, method)) return jsonResponse(reposEnvelope())
+    if (isPullsQuery(url, method)) return jsonResponse(pullsEnvelope())
     if (url.pathname === '/api/v1/git/status') return jsonResponse(GIT[repoId])
     if (url.pathname === '/api/v1/ide/repository-activity') return jsonResponse(NO_ACTIVITY(repoId))
     return jsonResponse({ error: `unexpected ${method} ${url.pathname}` }, 500)
@@ -140,6 +170,7 @@ describe('workspaces/infra repos tab', () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetObserverStateForTests()
     resetShellStateForTests()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     container = document.createElement('div')
     document.body.appendChild(container)
@@ -148,6 +179,7 @@ describe('workspaces/infra repos tab', () => {
   afterEach(() => {
     render(null, { container })
     container.remove()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
     vi.useRealTimers()
@@ -189,8 +221,8 @@ describe('workspaces/infra repos tab', () => {
   })
 
   it('draws no clone path button when the server names no path', async () => {
-    stubServer((url) => (url.pathname === '/api/v1/repositories'
-      ? jsonResponse({ repositories: [repoRow('alpha', { local_path: undefined, resolved_local_path: undefined })] })
+    stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([repoRow('alpha', { resolvedLocalPath: '' })]))
       : undefined))
     mount()
     await settled()
@@ -199,8 +231,8 @@ describe('workspaces/infra repos tab', () => {
   })
 
   it('says a status every repository shares once above the table instead of in a column', async () => {
-    stubServer((url) => (url.pathname === '/api/v1/repositories'
-      ? jsonResponse({ repositories: [repoRow('alpha'), repoRow('beta')] })
+    stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([repoRow('alpha'), repoRow('beta')]))
       : undefined))
     mount()
     await settled()
@@ -223,13 +255,11 @@ describe('workspaces/infra repos tab', () => {
 
   it('keeps the status column for two clones that differ only in being stalled', async () => {
     // Both read cloning; one has waited a week past its five-minute interval.
-    stubServer((url) => (url.pathname === '/api/v1/repositories'
-      ? jsonResponse({
-        repositories: [
-          repoRow('alpha', { status: 'cloning', updated_at: NOW_SEC - 7 * DAY_SEC }),
-          repoRow('beta', { status: 'cloning', updated_at: NOW_SEC - 10 }),
-        ],
-      })
+    stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([
+        repoRow('alpha', { status: 'CLONING', updatedAt: NOW_SEC - 7 * DAY_SEC }),
+        repoRow('beta', { status: 'CLONING', updatedAt: NOW_SEC - 10 }),
+      ]))
       : undefined))
     mount()
     await settled()
@@ -274,8 +304,8 @@ describe('workspaces/infra repos tab', () => {
         return new Promise<Response>((resolve) => { release = resolve })
       }
       if (!synced) return undefined
-      if (url.pathname === '/api/v1/repositories') {
-        return jsonResponse({ repositories: [repoRow('beta'), repoRow('alpha', { updated_at: NOW_SEC })] })
+      if (isReposQuery(url, method)) {
+        return jsonResponse(reposEnvelope([repoRow('beta'), repoRow('alpha', { updatedAt: NOW_SEC })]))
       }
       if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'alpha') {
         return jsonResponse({
@@ -388,8 +418,8 @@ describe('workspaces/infra repos tab', () => {
         registered = true
         return jsonResponse({ id: 'gamma' })
       }
-      if (url.pathname === '/api/v1/repositories' && registered) {
-        return jsonResponse({ repositories: [...REPOS.repositories, repoRow('gamma')] })
+      if (isReposQuery(url, method) && registered) {
+        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('gamma')]))
       }
       if (url.pathname === '/api/v1/git/status' && url.searchParams.get('repo_id') === 'gamma') {
         return jsonResponse(GIT.beta)
@@ -421,8 +451,8 @@ describe('workspaces/infra repos tab', () => {
 
   it('says the list read failed when the answer is not a list, and not that no repository is registered', async () => {
     let broken = true
-    stubServer((url, method) => (broken && method === 'GET' && url.pathname === '/api/v1/repositories'
-      ? jsonResponse({ error: 'store unreadable' })
+    stubServer((url, method) => (broken && isReposQuery(url, method)
+      ? jsonResponse({ data: { repositories: null } })
       : undefined))
     mount()
     await vi.waitFor(() => {
@@ -438,8 +468,8 @@ describe('workspaces/infra repos tab', () => {
   })
 
   it('says the list read failed and names the row when a row has no id or name', async () => {
-    stubServer((url, method) => (method === 'GET' && url.pathname === '/api/v1/repositories'
-      ? jsonResponse({ repositories: [...REPOS.repositories, { status: 'active' }] })
+    stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([...REPOS_ROWS, { status: 'ACTIVE' }]))
       : undefined))
     mount()
     await vi.waitFor(() => {
@@ -520,12 +550,12 @@ describe('workspaces/infra repos tab', () => {
   })
 
   it('counts pull requests it could not read beside the ones it could', async () => {
-    const [alphaPulls, betaPulls] = PULLS.repositories
-    stubServer((url) => (url.pathname === '/api/v1/repositories/pulls'
-      ? jsonResponse({
-          ...PULLS,
+    const [alphaPulls, betaPulls] = PULLS_DATA.repositories
+    stubServer((url, method) => (isPullsQuery(url, method)
+      ? jsonResponse(pullsEnvelope({
+          ...PULLS_DATA,
           repositories: [{ ...alphaPulls, pulls: { ...alphaPulls!.pulls, undecodable: 2 } }, betaPulls],
-        })
+        }))
       : undefined))
     mount()
     await settled()
@@ -537,11 +567,11 @@ describe('workspaces/infra repos tab', () => {
   it('reads again an answer that an event outdated while it was in flight', async () => {
     let pullReads = 0
     let releaseSecond: (() => void) | null = null
-    stubServer((url) => {
-      if (url.pathname !== '/api/v1/repositories/pulls') return undefined
+    stubServer((url, method) => {
+      if (!isPullsQuery(url, method)) return undefined
       pullReads += 1
       if (pullReads !== 2) return undefined
-      return new Promise<Response>((resolve) => { releaseSecond = () => resolve(jsonResponse(PULLS)) })
+      return new Promise<Response>((resolve) => { releaseSecond = () => resolve(jsonResponse(pullsEnvelope())) })
     })
     mount()
     await settled()
@@ -560,8 +590,8 @@ describe('workspaces/infra repos tab', () => {
   })
 
   it('keeps the repository on screen when one that sorts ahead of it appears', async () => {
-    let rows = REPOS.repositories
-    stubServer((url) => (url.pathname === '/api/v1/repositories' ? jsonResponse({ repositories: rows }) : undefined))
+    let rows = REPOS_ROWS
+    stubServer((url, method) => (isReposQuery(url, method) ? jsonResponse(reposEnvelope(rows)) : undefined))
     mount()
     await settled()
     expect(shownRepo()).toBe('alpha')
@@ -577,16 +607,16 @@ describe('workspaces/infra repos tab', () => {
   it('keeps refresh focused and lets another press replace a stalled read', async () => {
     let repoReads = 0
     let releaseStalled: (() => void) | undefined
-    stubServer((url) => {
-      if (url.pathname !== '/api/v1/repositories') return undefined
+    stubServer((url, method) => {
+      if (!isReposQuery(url, method)) return undefined
       repoReads += 1
       if (repoReads === 2) {
         return new Promise<Response>((resolve) => {
-          releaseStalled = () => resolve(jsonResponse({ repositories: [repoRow('stale')] }))
+          releaseStalled = () => resolve(jsonResponse(reposEnvelope([repoRow('stale')])))
         })
       }
       if (repoReads === 3) {
-        return jsonResponse({ repositories: [...REPOS.repositories, repoRow('updated')] })
+        return jsonResponse(reposEnvelope([...REPOS_ROWS, repoRow('updated')]))
       }
       return undefined
     })
@@ -621,13 +651,15 @@ describe('workspaces/infra repos tab', () => {
   // caught, and the async advance runs each timer the one before scheduled.
   it('reads a clone\'s end from the repositories event, not from a timer', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
-    let gammaStatus = 'cloning'
-    const seen = stubServer((url) => (url.pathname === '/api/v1/repositories'
-      ? jsonResponse({
-          repositories: [...REPOS.repositories, repoRow('gamma', { status: gammaStatus, updated_at: NOW_SEC - 10 })],
-        })
+    let gammaStatus = 'CLONING'
+    const seen = stubServer((url, method) => (isReposQuery(url, method)
+      ? jsonResponse(reposEnvelope([
+        ...REPOS_ROWS,
+        repoRow('gamma', { status: gammaStatus, updatedAt: NOW_SEC - 10 }),
+      ]))
       : undefined))
-    const listReads = () => seen.filter((line) => line === 'GET /api/v1/repositories').length
+    const listReads = () => seen.filter((line) =>
+      line.startsWith('GET /graphql?') && line.includes('operationName=ReposReadsRepositoriesQuery')).length
     const listAnswered = (reads: number) => vi.waitFor(() => {
       expect(listReads()).toBe(reads)
       expect(resourceCache.peek(REPOS_KEY)).toMatchObject({ kind: 'value', stale: false })
@@ -650,7 +682,7 @@ describe('workspaces/infra repos tab', () => {
       await act(async () => { await vi.waitFor(() => { expect(observerConnected.value).toBe(true) }) })
       await settled()
       const readsBeforeEnd = listReads()
-      gammaStatus = 'active'
+      gammaStatus = 'ACTIVE'
       // The read starts from the effect that sees the entry go stale, which
       // runs when `act` is over, so the wait comes after it.
       await act(() => {
@@ -683,6 +715,58 @@ describe('workspaces/infra repos tab', () => {
     expect(detail).toContain('추적 브랜치 없음')
     expect(detail).toContain('깨끗함')
     expect(detail).toContain('GitHub 저장소가 아니어서 PR을 읽지 않습니다.')
+  })
+
+  it('maps Relay PullsReaderTokenUnreadable, PullsKeepersListFailed, and PullsFailed failure unions', async () => {
+    stubServer((url, method) => (isPullsQuery(url, method)
+      ? jsonResponse(pullsEnvelope({
+          reader: { __typename: 'PullsReaderTokenUnreadable', error: 'NOT_PRIVATE' },
+          repositoriesError: null,
+          keepers: { __typename: 'PullsKeepersListFailed', reason: 'keeper registry unreadable' },
+          repositories: [
+            {
+              repositoryId: 'alpha',
+              slug: 'acme/alpha',
+              pulls: {
+                __typename: 'PullsFailed',
+                observedAt: NOW_SEC - 30,
+                failure: { __typename: 'PullsGraphqlErrors', messages: ['bad credentials'] },
+              },
+            },
+            {
+              repositoryId: 'beta',
+              slug: 'acme/beta',
+              pulls: { __typename: 'PullsNotRead', notRead: true },
+            },
+          ],
+        }))
+      : undefined))
+    mount()
+    await settled()
+
+    expect(container.querySelector('.rp-detail')?.textContent ?? '')
+      .toContain('GitHub가 오류로 답했습니다: bad credentials')
+
+    buttonNamed('beta')!.click()
+    await vi.waitFor(() => {
+      expect(shownRepo()).toBe('beta')
+    })
+    await settled()
+    expect(container.querySelector('.rp-detail')?.textContent ?? '').toContain('권한을 600으로 두세요')
+  })
+
+  it('surfaces Relay PullsKeepersListFailed notice when open pulls are rendered', async () => {
+    stubServer((url, method) => (isPullsQuery(url, method)
+      ? jsonResponse(pullsEnvelope({
+          ...PULLS_DATA,
+          keepers: { __typename: 'PullsKeepersListFailed', reason: 'keeper registry unreadable' },
+        }))
+      : undefined))
+    mount()
+    await settled()
+
+    expect(container.querySelector('.rp-detail')?.textContent ?? '')
+      .toContain('Keeper 목록을 읽지 못해 작성자를 GitHub 계정 이름으로만 보여 줍니다: keeper registry unreadable')
   })
 })
 

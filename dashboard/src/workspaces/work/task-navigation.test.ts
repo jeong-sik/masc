@@ -5,6 +5,7 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { observerHeaders } from '../../../fixtures/observer/headers'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
 import { observerConnected, resetObserverStateForTests, startObserverStream } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
@@ -23,10 +24,51 @@ vi.mock('./tasks-tab', async importOriginal => {
   return importOriginal()
 })
 
+const ZERO_BACKLOG = { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 }
+
+function isPlanningQuery(url: string): boolean {
+  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')
+}
+
+function isTasksQuery(url: string): boolean {
+  return url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')
+}
+
+function gqlTaskRow(id: string, title: string, status: 'todo' | 'in_progress') {
+  return {
+    id: btoa(`Task:${id}`),
+    taskId: id,
+    title,
+    description: '',
+    priority: 2,
+    createdAt: '',
+    lastTransitionAt: '',
+    goalId: null,
+    lifecycle: status === 'in_progress'
+      ? { __typename: 'TaskInProgress', assignee: 'worker' }
+      : { __typename: 'TaskTodo', todo: true },
+    unansweredRejection: null,
+    handoff: null,
+  }
+}
+
+function gqlTasksPayload(currentTasks: readonly unknown[] = []) {
+  return {
+    data: {
+      tasks: {
+        __typename: 'TasksSnapshot',
+        currentTasks,
+        backlog: ZERO_BACKLOG,
+      },
+    },
+  }
+}
+
 afterEach(() => {
   cleanup()
   tab.open()
   resetObserverStateForTests()
+  resetRelayEnvironmentForTest()
   resetAuthStateForTests()
   resourceCache.clearAll()
   vi.unstubAllGlobals()
@@ -39,11 +81,14 @@ it('loads the selected Task rows before the tab, and never adopts a retired sess
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
-    if (url.startsWith('/api/v1/dashboard/execution?')) {
+    if (isPlanningQuery(url)) {
+      return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+    }
+    if (isTasksQuery(url)) {
       return new Promise<Response>(resolve => calls.push({
         url,
         signal: init?.signal ?? null,
-        answer: title => resolve(Response.json({ tasks: [{ id: 'task-1', title, status: 'in_progress' }] })),
+        answer: title => resolve(Response.json(gqlTasksPayload([gqlTaskRow('task-1', title, 'in_progress')]))),
       }))
     }
     return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
@@ -67,7 +112,7 @@ it('loads the selected Task rows before the tab, and never adopts a retired sess
   await waitFor(() => expect(view.container.textContent).toContain('Current workspace row'))
   expect(view.container.textContent).not.toContain('Retired workspace row')
   expect(calls).toHaveLength(2)
-  expect(calls.map(call => call.url)).toEqual(Array(2).fill('/api/v1/dashboard/execution?light=true&view=tasks'))
+  expect(calls.every(call => isTasksQuery(call.url))).toBe(true)
 })
 
 it.each([
@@ -84,11 +129,11 @@ it.each([
   const initial: [number, number] = [planning, execution]
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    const index = url.startsWith('/graphql') ? 0 : url.startsWith('/api/v1/dashboard/execution?') ? 1 : null
+    const index = isPlanningQuery(url) ? 0 : isTasksQuery(url) ? 1 : null
     if (index === null) return Response.json({ items: [], schedules: [] })
     reads[index]++
     const status = reads[index] === 1 ? initial[index] : onRetry
-    const okBody = index === 0 ? { data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } } : { tasks: [] }
+    const okBody = index === 0 ? { data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } } : gqlTasksPayload()
     return Response.json(status === 200 ? okBody : { error: 'Fixture failure' }, { status })
   }))
   await loadTaskSources('mount')
@@ -107,11 +152,14 @@ it('opens on the tasks in progress, and the detail shows a row the list shows', 
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
     if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
-    if (url.startsWith('/api/v1/dashboard/execution?')) {
-      return Response.json({ tasks: [
-        { id: 'task-1', title: 'Row nobody took', status: 'todo' },
-        { id: 'task-2', title: 'Row in progress', status: 'in_progress' },
-      ] })
+    if (isPlanningQuery(url)) {
+      return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+    }
+    if (isTasksQuery(url)) {
+      return Response.json(gqlTasksPayload([
+        gqlTaskRow('task-1', 'Row nobody took', 'todo'),
+        gqlTaskRow('task-2', 'Row in progress', 'in_progress'),
+      ]))
     }
     return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
   }))
@@ -130,7 +178,11 @@ it('keeps a read still running when the tab opens and leaves a later failure vis
   let finish!: (response: Response) => void
   let reads = 0
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    if (String(input).startsWith('/api/v1/dashboard/execution?')) {
+    const url = String(input)
+    if (isPlanningQuery(url)) {
+      return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+    }
+    if (isTasksQuery(url)) {
       reads++
       return new Promise<Response>(resolve => { finish = resolve })
     }

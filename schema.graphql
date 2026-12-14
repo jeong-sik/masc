@@ -1498,6 +1498,8 @@ type Mutation {
   changeSharedStorageAddonGrant(action: SharedStorageGrantAction!, expectedRevision: String!, installationId: String!, storage: String!, workerRevision: String): SharedStorageGrantOutcome!
   registerSharedStoragePreset(name: String, presetId: String!, subfolder: String): SharedStorageRegistrationOutcome!
   removeSharedStorage(expectedRevision: String!, storage: String!): SharedStorageRemoveOutcome!
+  registerSharedStorageS3(accessKeyId: String!, bucket: String!, endpoint: String!, name: String!, pathStyle: Boolean, prefix: String, provider: SharedStorageS3Provider!, region: String!, secretAccessKey: String!): SharedStorageS3ConnectResult!
+  testSharedStorageS3(storage: String!): SharedStorageS3ProbeResult!
 }
 
 interface Node {
@@ -3190,6 +3192,11 @@ type SharedStorageAddonGrant {
   access: SharedStorageAccess!
 }
 
+enum SharedStorageBackend {
+  LOCAL
+  S3
+}
+
 type SharedStorageCandidate {
   keeperName: String!
   keeperRevision: String!
@@ -3198,6 +3205,8 @@ type SharedStorageCandidate {
 type SharedStorageFolder {
   name: String!
   path: String!
+  backend: SharedStorageBackend!
+  s3: SharedStorageS3Info
   revision: String!
   directoryVerified: Boolean!
   grants: [SharedStorageGrant!]!
@@ -3265,6 +3274,55 @@ enum SharedStorageRemoveOutcome {
   REMOVED
   REGISTRATION_CHANGED
   UNCONFIRMED
+}
+
+enum SharedStorageS3ConnectOutcome {
+  CONNECTED
+  ALREADY_REGISTERED
+  INVALID_NAME
+  INVALID_CONFIG
+  ENDPOINT_REFUSED
+  AUTH_FAILED
+  BUCKET_NOT_FOUND
+  CONNECTION_FAILED
+  UNCONFIRMED
+}
+
+type SharedStorageS3ConnectResult {
+  outcome: SharedStorageS3ConnectOutcome!
+  detail: String
+}
+
+type SharedStorageS3Info {
+  provider: SharedStorageS3Provider!
+  endpoint: String!
+  region: String!
+  bucket: String!
+  prefix: String
+  pathStyle: Boolean!
+  accessKeyHint: String!
+}
+
+enum SharedStorageS3ProbeOutcome {
+  REACHABLE
+  NOT_FOUND
+  NOT_S3
+  CREDENTIALS_UNAVAILABLE
+  ENDPOINT_REFUSED
+  AUTH_FAILED
+  BUCKET_NOT_FOUND
+  CONNECTION_FAILED
+}
+
+type SharedStorageS3ProbeResult {
+  outcome: SharedStorageS3ProbeOutcome!
+  detail: String
+}
+
+enum SharedStorageS3Provider {
+  CLOUDFLARE_R2
+  AWS_S3
+  S3_COMPATIBLE
 }
 
 union SkillCatalog = SkillCatalogReady | SkillCatalogUnready

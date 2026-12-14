@@ -420,6 +420,145 @@ let test_presets_and_lifecycle ~base_path (_query : query) =
   reg_status "REGISTERED" (register ~name:"xdg-shared" "local-xdg")
 ;;
 
+let test_s3_graphql_lifecycle ~base_path (_query : query) =
+  let module S3_client = Masc.Keeper_s3_client in
+  let fixed_now = Option.get (Ptime.of_date_time ((2026, 12, 14), ((5, 0, 0), 0))) in
+  let status_code = ref 200 in
+  let transport : S3_client.transport =
+    { resolve = (fun _ -> Ok [ Eio.Net.Ipaddr.of_raw "\001\001\001\001" ])
+    ; now = (fun () -> Some fixed_now)
+    ; send =
+        (fun ~resolved_addresses:_ ~max_body_bytes:_ _req ->
+          match !status_code with
+          | 200 ->
+              Ok { status = 200; headers = []
+                 ; body = "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>" }
+          | 403 ->
+              Ok { status = 403; headers = []
+                 ; body = "<Error><Code>AccessDenied</Code><Message>Denied</Message></Error>" }
+          | code -> Ok { status = code; headers = []; body = "" })
+    }
+  in
+  S3_client.with_transport transport @@ fun () ->
+  let worker = { (Masc_test_deps.operator_caller ()) with role = Masc_domain.Worker } in
+  let denied label response =
+    Alcotest.(check bool) label true
+      (Json.member "data" response = `Null && Json.to_list (Json.member "errors" response) <> [])
+  in
+  let connect ?caller ?allow_mutations ?(name = "r2-assets") () =
+    let variables_json =
+      `Assoc
+        [ "name", `String name
+        ; "provider", `String "CLOUDFLARE_R2"
+        ; "endpoint", `String "https://acct123.r2.cloudflarestorage.com"
+        ; "region", `String "auto"
+        ; "bucket", `String "studio-assets"
+        ; "prefix", `String "team"
+        ; "pathStyle", `Bool true
+        ; "accessKeyId", `String "TESTKEYID00000000001"
+        ; "secretAccessKey", `String "test-secret-access-key-graphql-0001"
+        ]
+    in
+    run ~base_path ?caller ?allow_mutations ~variables_json
+      {|mutation ConnectS3(
+          $name: String!, $provider: SharedStorageS3Provider!,
+          $endpoint: String!, $region: String!, $bucket: String!,
+          $prefix: String, $pathStyle: Boolean,
+          $accessKeyId: String!, $secretAccessKey: String!
+        ) {
+          registerSharedStorageS3(
+            name: $name, provider: $provider, endpoint: $endpoint,
+            region: $region, bucket: $bucket, prefix: $prefix,
+            pathStyle: $pathStyle, accessKeyId: $accessKeyId,
+            secretAccessKey: $secretAccessKey
+          ) { outcome detail }
+        }|}
+  in
+  let probe ?caller ?allow_mutations storage =
+    let variables_json = `Assoc [ "storage", `String storage ] in
+    run ~base_path ?caller ?allow_mutations ~variables_json
+      {|mutation ProbeS3($storage: String!) {
+          testSharedStorageS3(storage: $storage) { outcome detail }
+        }|}
+  in
+  denied "worker cannot connect S3" (connect ~caller:worker ());
+  denied "GET cannot connect S3" (connect ~allow_mutations:false ());
+  denied "worker cannot probe S3" (probe ~caller:worker "r2-assets");
+  denied "GET cannot probe S3" (probe ~allow_mutations:false "r2-assets");
+
+  status_code := 403;
+  let auth_fail =
+    connect () |> Json.member "data" |> Json.member "registerSharedStorageS3"
+  in
+  Alcotest.(check string) "403 surfaces AUTH_FAILED" "AUTH_FAILED"
+    (Json.member "outcome" auth_fail |> Json.to_string);
+
+  status_code := 200;
+  let connected =
+    connect () |> Json.member "data" |> Json.member "registerSharedStorageS3"
+  in
+  Alcotest.(check string) "connect succeeds" "CONNECTED"
+    (Json.member "outcome" connected |> Json.to_string);
+  let dup =
+    connect () |> Json.member "data" |> Json.member "registerSharedStorageS3"
+  in
+  Alcotest.(check string) "duplicate connect returns ALREADY_REGISTERED" "ALREADY_REGISTERED"
+    (Json.member "outcome" dup |> Json.to_string);
+
+  let inv_resp =
+    run ~base_path
+      "{ sharedStorage { name path backend revision directoryVerified s3 { provider endpoint region bucket prefix pathStyle accessKeyHint } } }"
+  in
+  let raw_json = Yojson.Safe.to_string inv_resp in
+  Alcotest.(check bool) "GraphQL response never leaks secret key" false
+    (let needle = "test-secret-access-key-graphql-0001" in
+     let n = String.length needle and h = String.length raw_json in
+     let rec scan i =
+       if i + n > h then false
+       else if String.sub raw_json i n = needle then true
+       else scan (i + 1)
+     in
+     scan 0);
+  let row = List.hd (rows inv_resp) in
+  let s3 = Json.member "s3" row in
+  Alcotest.(check bool) "sharedStorage exposes masked S3 metadata" true
+    (Json.member "name" row = `String "r2-assets"
+     && Json.member "backend" row = `String "S3"
+     && Json.member "path" row = `String "s3://studio-assets/team"
+     && Json.member "directoryVerified" row = `Bool true
+     && Json.member "provider" s3 = `String "CLOUDFLARE_R2"
+     && Json.member "region" s3 = `String "auto"
+     && Json.member "bucket" s3 = `String "studio-assets"
+     && Json.member "prefix" s3 = `String "team"
+     && Json.member "pathStyle" s3 = `Bool true
+     && Json.member "accessKeyHint" s3 = `String "****0001");
+
+  let probed_ok =
+    probe "r2-assets" |> Json.member "data" |> Json.member "testSharedStorageS3"
+  in
+  Alcotest.(check string) "on-demand probe succeeds" "REACHABLE"
+    (Json.member "outcome" probed_ok |> Json.to_string);
+  let probed_missing =
+    probe "missing" |> Json.member "data" |> Json.member "testSharedStorageS3"
+  in
+  Alcotest.(check string) "missing bucket probe reports NOT_FOUND" "NOT_FOUND"
+    (Json.member "outcome" probed_missing |> Json.to_string);
+
+  let rev = Json.member "revision" row |> Json.to_string in
+  let removed =
+    run ~base_path
+      ~variables_json:(`Assoc [ "storage", `String "r2-assets"; "revision", `String rev ])
+      {|mutation Rem($storage: String!, $revision: String!) {
+          removeSharedStorage(storage: $storage, expectedRevision: $revision)
+        }|}
+    |> Json.member "data" |> Json.member "removeSharedStorage" |> Json.to_string
+  in
+  Alcotest.(check string) "CAS remove disconnects S3 bucket" "REMOVED" removed;
+  Alcotest.(check (list string)) "inventory empty after remove" []
+    (rows (run ~base_path "{ sharedStorage { name } }")
+     |> List.map (fun r -> Json.member "name" r |> Json.to_string))
+;;
+
 let () =
   Alcotest.run "Shared storage"
     [ "query",
@@ -433,6 +572,8 @@ let () =
           (with_workspace test_addon_grants)
       ; Alcotest.test_case "discover presets, register one-touch folders and remove with CAS" `Quick
           (with_workspace test_presets_and_lifecycle)
+      ; Alcotest.test_case "connect, inspect, probe and remove S3/R2 bucket through GraphQL" `Quick
+          (with_workspace test_s3_graphql_lifecycle)
       ]
     ]
 ;;

@@ -8,4 +8,4 @@
 (test
  (name test_shared_storage_query)
  (modules test_shared_storage_query)
- (libraries masc_test_deps))
+ (libraries masc_test_deps ptime))

@@ -1,21 +1,24 @@
-import { useRef, useState } from 'react'
-import { FolderClosed } from 'lucide-react'
-import { authSession, canManageWorkspaceContent } from '../../core/auth'
+import { useEffect, useRef, useState } from 'react'
+import { Database, FolderClosed } from 'lucide-react'
+import {
+  authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent, sessionEpoch,
+} from '../../core/auth'
 import { html } from '../../lib/html'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { entityPath, keeperPath, ROUTE, sharedStoragePath } from '../../routes/paths'
 import {
-  accessLabel, addonWarning, identityWarning, loadSharedStorage, storageNotice, useSharedStorage,
-  type SharedFolder, type StorageAddon,
+  accessLabel, addonWarning, identityWarning, loadSharedStorage, s3ProviderLabel,
+  storageNotice, useSharedStorage, type SharedFolder, type StorageAddon,
 } from '../shared-storage'
 import { grantName, StorageGrantEditor, type EditTarget, type SavedGrant } from './storage-grant-editor'
 import {
-  registerPresetFolder, removeSharedFolder, saveGrant,
-  type GrantEdit, type PresetRegistrationInput, type Receipt,
+  registerPresetFolder, registerS3Bucket, removeSharedFolder, saveGrant, testS3Bucket,
+  type GrantEdit, type PresetRegistrationInput, type Receipt, type S3RegistrationInput,
 } from './storage-grants'
 import { StorageCloudOAuth } from './storage-cloud-oauth'
 import { StorageQuickConnect } from './storage-quick-connect'
+import { StorageS3Connect } from './storage-s3-connect'
 import './shared-storage.css'
 
 const example = 'masc storage set studio "/path/to/synced/Studio" --unassigned'
@@ -57,6 +60,8 @@ interface Controls {
   readonly select: (target: EditTarget | null) => void
   readonly requestRemove: (open: boolean) => void
   readonly confirmRemove: () => void
+  readonly testS3: () => void
+  readonly testingS3: boolean
   readonly save: (edit: GrantEdit) => void
 }
 
@@ -97,14 +102,27 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
   const { fixed } = controls
   const grants = fixed ? folder.laneGrants.filter(g => g.installationId === fixed.installationId) : folder.laneGrants
   const eligible = !fixed || controls.addons.length > 0
+  const isS3 = folder.backend === 'S3'
+  const s3Info = folder.s3
   return html`
     <article className="storage-folder" aria-label=${folder.name}>
       <div className="storage-row">
-        <h3><${FolderClosed} size=${17} aria-hidden="true" />${folder.name}</h3>
+        <h3>
+          <${isS3 ? Database : FolderClosed} size=${17} aria-hidden="true" />
+          ${folder.name}
+          ${s3Info && html`<span className="storage-permission">${s3ProviderLabel(s3Info.provider)}</span>`}
+        </h3>
         <span className="storage-actions">
           ${folder.directoryVerified
-            ? html`<span className="storage-verified">경로 확인됨</span>`
-            : html`<span className="storage-warning">경로 확인 필요</span>`}
+            ? html`<span className="storage-verified">${isS3 ? '자격 증명 확인됨' : '경로 확인됨'}</span>`
+            : html`<span className="storage-warning">${isS3 ? '자격 증명 확인 필요' : '경로 확인 필요'}</span>`}
+          ${isS3 && controls.allowRemove && !controls.target && !controls.removing && html`
+            <button type="button" className="btn-ghost" disabled=${controls.blocked}
+              aria-label=${`${folder.name} 연결 확인`}
+              onClick=${controls.testS3}>
+              ${controls.testingS3 ? '확인 중…' : '연결 확인'}
+            </button>
+          `}
           ${controls.allowRemove && !controls.target && !controls.removing && html`
             <button type="button" className="btn-ghost" disabled=${controls.blocked}
               aria-label=${`${folder.name} 연결 해제`}
@@ -113,8 +131,17 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
         </span>
       </div>
       <code className="storage-path" dir="auto">${folder.path}</code>
+      ${s3Info && html`
+        <p className="storage-note">
+          ${s3Info.endpoint} · 리전 ${s3Info.region} · 키 <code>${s3Info.accessKeyHint}</code>
+        </p>
+      `}
       ${!folder.directoryVerified && html`
-        <p className="storage-warning">경로와 소유권을 확인하세요. 폴더를 교체하거나 다시 마운트했다면 재등록이 필요합니다.</p>
+        <p className="storage-warning">
+          ${isS3
+            ? '저장된 0600 자격 증명 파일을 확인할 수 없습니다. 연결 해제 후 다시 등록하세요.'
+            : '경로와 소유권을 확인하세요. 폴더를 교체하거나 다시 마운트했다면 재등록이 필요합니다.'}
+        </p>
       `}
       ${!fixed && html`
         <div className="storage-row storage-members">
@@ -158,7 +185,11 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
       `}
       ${controls.removing && html`
         <div className="storage-editor" role="region" aria-label=${`${folder.name} 연결 해제 확인`}>
-          <p><strong>${folder.name}</strong> 폴더의 MASC 등록을 해제합니다. 연결된 Keeper와 Add-on 접근 권한도 함께 해제되며, 호스트 폴더와 원본 파일은 그대로 유지됩니다.</p>
+          <p>
+            ${isS3
+              ? html`<strong>${folder.name}</strong> 버킷의 MASC 등록과 서버 자격 증명(<code>0600</code>)을 삭제합니다. 연결된 Keeper와 Add-on 접근 권한도 함께 해제되며, 원격 버킷과 오브젝트는 그대로 유지됩니다.`
+              : html`<strong>${folder.name}</strong> 폴더의 MASC 등록을 해제합니다. 연결된 Keeper와 Add-on 접근 권한도 함께 해제되며, 호스트 폴더와 원본 파일은 그대로 유지됩니다.`}
+          </p>
           <div className="storage-actions">
             <button type="button" className="btn-ghost" disabled=${controls.busy}
               onClick=${() => controls.requestRemove(false)}>취소</button>
@@ -190,12 +221,23 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     : observed
   const failed = inventory.kind === 'failed' || inventory.kind === 'absent'
   const allowed = canManageWorkspaceContent(authSession.value)
+  const epoch = sessionEpoch.value
   const [selection, setSelection] = useState<{ revision: string; target: EditTarget } | null>(null)
   const [removingTarget, setRemovingTarget] = useState<{ name: string; revision: string } | null>(null)
   const [connectingId, setConnectingId] = useState<string | null>(null)
+  const [testingS3Name, setTestingS3Name] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
+  useEffect(() => {
+    pending.current = false
+    setSelection(null)
+    setRemovingTarget(null)
+    setConnectingId(null)
+    setTestingS3Name(null)
+    setReceipt(null)
+    setSaving(false)
+  }, [epoch])
   const blocked = saving || inventory.kind !== 'value' || inventory.stale
   const targetFor = (folder: SharedFolder): EditTarget | null => {
     if (!allowed || !selection || selection.revision !== folder.revision) return null
@@ -210,20 +252,25 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   }
   const save = async (edit: GrantEdit) => {
     if (!allowed || blocked || pending.current) return
+    const startEpoch = currentSessionEpoch()
     pending.current = true
     setSaving(true)
     try {
       const updated = await saveGrant(edit)
+      if (!isEpochCurrent(startEpoch)) return
       setReceipt(updated)
       setSelection(null)
       setRemovingTarget(null)
     } finally {
-      pending.current = false
-      setSaving(false)
+      if (isEpochCurrent(startEpoch)) {
+        pending.current = false
+        setSaving(false)
+      }
     }
   }
   const connectPreset = async (input: PresetRegistrationInput): Promise<boolean> => {
     if (!allowed || blocked || pending.current) return false
+    const startEpoch = currentSessionEpoch()
     pending.current = true
     setSaving(true)
     setConnectingId(input.presetId)
@@ -231,16 +278,57 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     setRemovingTarget(null)
     try {
       const updated = await registerPresetFolder(input)
+      if (!isEpochCurrent(startEpoch)) return false
       setReceipt(updated)
       return updated?.saved === true
     } finally {
-      pending.current = false
-      setSaving(false)
-      setConnectingId(null)
+      if (isEpochCurrent(startEpoch)) {
+        pending.current = false
+        setSaving(false)
+        setConnectingId(null)
+      }
+    }
+  }
+  const connectS3 = async (input: S3RegistrationInput): Promise<boolean> => {
+    if (!allowed || blocked || pending.current) return false
+    const startEpoch = currentSessionEpoch()
+    pending.current = true
+    setSaving(true)
+    setSelection(null)
+    setRemovingTarget(null)
+    try {
+      const updated = await registerS3Bucket(input)
+      if (!isEpochCurrent(startEpoch)) return false
+      setReceipt(updated)
+      return updated?.saved === true
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        pending.current = false
+        setSaving(false)
+      }
+    }
+  }
+  const runS3Probe = async (storage: string) => {
+    if (!allowed || blocked || pending.current) return
+    const startEpoch = currentSessionEpoch()
+    pending.current = true
+    setSaving(true)
+    setTestingS3Name(storage)
+    try {
+      const updated = await testS3Bucket(storage)
+      if (!isEpochCurrent(startEpoch)) return
+      setReceipt(updated)
+    } finally {
+      if (isEpochCurrent(startEpoch)) {
+        pending.current = false
+        setSaving(false)
+        setTestingS3Name(null)
+      }
     }
   }
   const removeFolder = async (folder: SharedFolder) => {
     if (!allowed || blocked || pending.current) return
+    const startEpoch = currentSessionEpoch()
     pending.current = true
     setSaving(true)
     try {
@@ -248,11 +336,14 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         storage: folder.name,
         expectedRevision: folder.revision,
       })
+      if (!isEpochCurrent(startEpoch)) return
       setReceipt(updated)
       setRemovingTarget(null)
     } finally {
-      pending.current = false
-      setSaving(false)
+      if (isEpochCurrent(startEpoch)) {
+        pending.current = false
+        setSaving(false)
+      }
     }
   }
   const controlsFor = (folder: SharedFolder): Controls => ({
@@ -276,6 +367,8 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       setRemovingTarget(open ? { name: folder.name, revision: folder.revision } : null)
     },
     confirmRemove: () => { void removeFolder(folder) },
+    testS3: () => { void runS3Probe(folder.name) },
+    testingS3: testingS3Name === folder.name,
     save,
   })
   return html`
@@ -328,6 +421,13 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
           blocked=${blocked}
           connectingId=${connectingId}
           onConnect=${connectPreset}
+        />
+      `}
+      ${!addon && !keeper && allowed && html`
+        <${StorageS3Connect}
+          busy=${saving}
+          blocked=${blocked}
+          onConnect=${connectS3}
         />
       `}
       ${folders?.length === 0 && html`

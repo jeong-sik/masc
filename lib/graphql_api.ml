@@ -159,6 +159,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "changeSharedStorageAddonGrant", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "registerSharedStoragePreset", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "removeSharedStorage", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "registerSharedStorageS3", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "testSharedStorageS3", Holds Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)

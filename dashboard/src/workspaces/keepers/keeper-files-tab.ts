@@ -191,7 +191,8 @@ function KeeperSharedFolders({ keeperName }: KeeperFilesTabProps) {
   const entries = inventory.kind === 'value' ? inventory.data.sharedStorage.flatMap(folder => {
     const grant = folder.grants.find(g => g.keeperName === keeperName)
     if (!grant) return []
-    const warning = identityWarning(grant) ?? (folder.directoryVerified ? null : '경로 확인 필요')
+    const unverifiedLabel = folder.backend === 'S3' ? '자격 증명 확인 필요' : '경로 확인 필요'
+    const warning = identityWarning(grant) ?? (folder.directoryVerified ? null : unverifiedLabel)
     return [html`
       <li key=${folder.name}>${folder.name} · ${warning ?? accessLabel(grant)}</li>
     `]

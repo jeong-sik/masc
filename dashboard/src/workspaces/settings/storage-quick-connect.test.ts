@@ -98,6 +98,8 @@ describe('One-touch shared storage presets and removal', () => {
     const server = setupHost([], [icloudPreset, gdrivePreset, localPreset])
     server.registerReply = () => {
       server.folders = [{
+        backend: 'LOCAL',
+        s3: null,
         name: 'icloud',
         path: icloudPreset.targetPath,
         revision: 'rev-1',
@@ -147,6 +149,8 @@ describe('One-touch shared storage presets and removal', () => {
 
     server.registerReply = () => {
       server.folders = [{
+        backend: 'LOCAL',
+        s3: null,
         name: 'studio',
         path: `${localPreset.targetPath}/작업실`,
         revision: 'rev-studio',
@@ -170,6 +174,7 @@ describe('One-touch shared storage presets and removal', () => {
     server.registerReply = () => {
       const name = String(server.writes[0]?.variables.name ?? 'gdrive-2')
       server.folders = [{
+        backend: 'LOCAL', s3: null,
         name, path: gdrivePreset.targetPath, revision: 'rev-new',
         directoryVerified: true, grants: [], laneGrants: [],
       }]
@@ -187,6 +192,7 @@ describe('One-touch shared storage presets and removal', () => {
     const server = setupHost([], [localPreset])
     server.registerReply = () => {
       server.folders = [{
+        backend: 'LOCAL', s3: null,
         name: 'studio', path: localPreset.targetPath + '/other', revision: 'rev-replaced',
         directoryVerified: true, grants: [], laneGrants: [],
       }]
@@ -207,6 +213,8 @@ describe('One-touch shared storage presets and removal', () => {
 
   it('disconnects an offline folder with two-step confirmation and CAS revision check', async () => {
     const offline: SharedFolder = {
+      backend: 'LOCAL',
+      s3: null,
       name: 'icloud',
       path: icloudPreset.targetPath,
       revision: 'rev-offline',
@@ -254,6 +262,8 @@ describe('One-touch shared storage presets and removal', () => {
 
   it('hides quick-connect and disconnect controls for read-only, worker, keeper-filtered, and addon views', async () => {
     const folder: SharedFolder = {
+      backend: 'LOCAL',
+      s3: null,
       name: 'shared',
       path: localPreset.targetPath,
       revision: 'rev-1',
@@ -343,6 +353,8 @@ describe('One-touch shared storage presets and removal', () => {
     const server = setupHost([], [externalPreset, xdgPreset])
     server.registerReply = () => {
       server.folders = [{
+        backend: 'LOCAL',
+        s3: null,
         name: 'external',
         path: externalPreset.targetPath,
         revision: 'rev-ext',
@@ -379,6 +391,7 @@ describe('One-touch shared storage presets and removal', () => {
     const server = setupHost([], [drive])
     server.registerReply = () => {
       server.folders = [{
+        backend: 'LOCAL', s3: null,
         name: 'external', path: drive.targetPath, revision: 'rev-offline',
         directoryVerified: false, grants: [], laneGrants: [],
       }]

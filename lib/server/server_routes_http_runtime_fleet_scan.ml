@@ -130,6 +130,16 @@ let read_keeper_metas ?profile_snapshot config =
     declared_metas;
     owner_metas }
 
+let with_matching_profiles reading profile_snapshot =
+  let declared =
+    Keeper_types_profile.snapshot_configured_keeper_names profile_snapshot
+    |> sorted_unique_strings
+  in
+  if List.equal String.equal reading.declared_names declared
+  then Some { reading with profiles = Some profile_snapshot }
+  else None
+;;
+
 (* The effective view of one shared read: the same overlay
    [Keeper_meta_store.read_effective_meta] applies after its own read, over
    the projection's profile table when it holds one. *)

@@ -1682,6 +1682,9 @@ let runtime_inventory_json () =
     ]
 ;;
 
+module Fleet = Server_routes_http_runtime_health_fleet
+type shell_fleet = Fleet.shell_fleet
+
 let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.config) =
   let build = Build_identity.current () in
   let runtime_commit = build.binary_commit in
@@ -1902,6 +1905,7 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
     |> List.rev
   in
   let status = if warnings = [] then "ready" else "warn" in
+  let fields, observation = fleet_fields () in
   `Assoc
     ( [ "status", `String status
       ; "warnings", `List (List.map (fun warning -> `String warning) warnings)
@@ -1937,20 +1941,21 @@ let runtime_resolution_json_with_fleet_fields fleet_fields (config : Workspace.c
             ~upstream_status ~source_mismatch )
       ; "gate_hitl", gate_hitl_json ()
       ]
-      @ fleet_fields () )
+      @ fields ), observation
 ;;
 
-let runtime_resolution_json config =
-  runtime_resolution_json_with_fleet_fields
-    Server_routes_http_runtime.keeper_fleet_runtime_resolution_fields config
+let shell_runtime_resolution config =
+  runtime_resolution_json_with_fleet_fields Fleet.shell_fleet_fields config
 ;;
+
+let runtime_resolution_json config = fst (shell_runtime_resolution config)
 
 let tools_runtime_resolution_json config =
-  runtime_resolution_json_with_fleet_fields
-    Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields config
+  let fields () = Server_routes_http_runtime.keeper_fleet_runtime_resolution_tools_fields (), None in
+  fst (runtime_resolution_json_with_fleet_fields fields config)
 ;;
 
-let light_runtime_resolution_json ?profile_snapshot (config : Workspace.config) =
+let light_runtime_resolution_json ?profile_snapshot ?fleet (config : Workspace.config) =
   let build = Build_identity.current () in
   let base_path_input =
     Env_config_core.base_path_source_opt ()
@@ -1971,7 +1976,11 @@ let light_runtime_resolution_json ?profile_snapshot (config : Workspace.config) 
     | None -> false
   in
   let fleet_fields =
-    Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ?profile_snapshot ()
+    match fleet, profile_snapshot with
+    | Some observation, Some profile_snapshot ->
+      Fleet.paired_light_fields ~config ~profile_snapshot observation
+    | _ ->
+      Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ?profile_snapshot ()
   in
   let fleet_safety =
     match List.assoc_opt "keeper_fleet_safety" fleet_fields with

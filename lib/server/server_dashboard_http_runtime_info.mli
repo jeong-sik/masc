@@ -54,8 +54,15 @@ val runtime_resolution_json : Workspace.config -> Yojson.Safe.t
     Reached unqualified through the
     [Server_dashboard_http_core] runtime consumer. *)
 
+type shell_fleet
+
+val shell_runtime_resolution : Workspace.config -> Yojson.Safe.t * shell_fleet option
+(** Full runtime projection and the observation for its paired light view.
+    The observation belongs to this publication only. *)
+
 val light_runtime_resolution_json :
   ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
+  ?fleet:shell_fleet ->
   Workspace.config -> Yojson.Safe.t
 (** Renders the cheap runtime/fleet subset used by
     [/api/v1/dashboard/shell?light=true].  This keeps the shell health strip

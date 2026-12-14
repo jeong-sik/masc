@@ -731,55 +731,93 @@ let runtime_truth_json ~build ~path_diagnostics ~keeper_fibers ~fd_accountant =
     ]
 ;;
 
-(* The projections take the phase snapshot before the reading, so the
-   owner set the execution snapshot classifies is read after the phases. *)
+type shell_fleet =
+  { scope : Mcp_server.workspace_scope
+  ; phases : keeper_phase_snapshot
+  ; reading : keeper_meta_reading
+  }
+
+let current_scope () = Option.map Mcp_server.workspace_scope (current_server_state_opt ())
+
+let phases_for scope =
+  keeper_phase_snapshot
+    ?base_path:(Option.map (fun (s : Mcp_server.workspace_scope) -> s.config.base_path) scope)
+    ()
+;;
+
+(* Sample phases before the read which discovers execution owners. Keep
+   the raw population for a paired shell, never the full view's decisions. *)
 let full_runtime_resolution_fields ~include_reaction_ledger () =
-  let phase_snapshot = keeper_phase_snapshot ?base_path:(runtime_base_path_opt ()) () in
-  (* The full projection keeps the boot path's meaning of bootable
-     ([Keeper_runtime.bootable_keeper_names]); paused and autoboot come from
-     the same meta scan the light projection and /health use. *)
+  let scope = current_scope () in
+  let phases = phases_for scope in
+  let observation =
+    Option.map
+      (fun (scope : Mcp_server.workspace_scope) ->
+         { scope; phases; reading = read_keeper_metas scope.config })
+      scope
+  in
   let fleet_reading =
     Option.map
-      (fun state ->
-        let reading = read_keeper_metas (Mcp_server.workspace_config state) in
-        ( reading
-        , { (keeper_fleet_meta_scan reading) with
-            bootable_names = boot_path_bootable_names reading } ))
-      (current_server_state_opt ())
+      (fun { reading; _ } ->
+         reading, { (keeper_fleet_meta_scan reading) with
+                    bootable_names = boot_path_bootable_names reading })
+      observation
   in
-  keeper_fleet_runtime_resolution_base_fields
-    ~phase_snapshot ~fleet_reading ~include_reaction_ledger ()
-  @ [ "fd_accountant", fd_accountant_snapshot_json () ]
+  let fields =
+    keeper_fleet_runtime_resolution_base_fields
+      ~phase_snapshot:phases ~fleet_reading ~include_reaction_ledger ()
+    @ [ "fd_accountant", fd_accountant_snapshot_json () ]
+  in
+  fields, observation
 ;;
 
-let keeper_fleet_runtime_resolution_fields () =
-  full_runtime_resolution_fields ~include_reaction_ledger:true ()
-;;
+let shell_fleet_fields () = full_runtime_resolution_fields ~include_reaction_ledger:true ()
+
+let keeper_fleet_runtime_resolution_fields () = fst (shell_fleet_fields ())
 
 let keeper_fleet_runtime_resolution_tools_fields () =
-  full_runtime_resolution_fields ~include_reaction_ledger:false ()
+  fst (full_runtime_resolution_fields ~include_reaction_ledger:false ())
+;;
+
+let light_fields ~phase_snapshot reading =
+  let fleet_reading =
+    Option.map
+      (fun reading -> reading, keeper_fleet_meta_scan ~include_paused_details:false reading)
+      reading
+  in
+  keeper_fleet_runtime_resolution_base_fields
+    ~phase_snapshot ~fleet_reading ~include_reaction_ledger:false ()
+  @ [ "fd_accountant", fd_accountant_snapshot_json () ]
 ;;
 
 let keeper_fleet_runtime_resolution_light_fields ?profile_snapshot () =
-  let phase_snapshot = keeper_phase_snapshot ?base_path:(runtime_base_path_opt ()) () in
-  let fleet_reading =
-    match current_server_state_opt () with
-    | Some state ->
-      let config = Mcp_server.workspace_config state in
-      let profile_snapshot =
-        match profile_snapshot with
-        | Some snapshot -> snapshot
-        | None ->
-          Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
-      in
-      let reading = read_keeper_metas ~profile_snapshot config in
-      Some (reading, keeper_fleet_meta_scan ~include_paused_details:false reading)
-    | None -> None
+  let scope = current_scope () in
+  let phase_snapshot = phases_for scope in
+  let read (scope : Mcp_server.workspace_scope) =
+    let config = scope.config in
+    let profile_snapshot =
+      match profile_snapshot with
+      | Some snapshot -> snapshot
+      | None -> Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path
+    in
+    read_keeper_metas ~profile_snapshot config
   in
-  keeper_fleet_runtime_resolution_base_fields
-    ~phase_snapshot
-    ~fleet_reading
-    ~include_reaction_ledger:false
-    ()
-  @ [ "fd_accountant", fd_accountant_snapshot_json () ]
+  light_fields ~phase_snapshot (Option.map read scope)
+;;
+
+let same_scope config observation =
+  match current_scope () with
+  | Some scope ->
+    scope.config == config
+    && Mcp_server.Workspace_scope_epoch.equal scope.epoch observation.scope.epoch
+  | None -> false
+;;
+
+let paired_light_fields ~config ~profile_snapshot observation =
+  if same_scope config observation
+  then (
+    match with_matching_profiles observation.reading profile_snapshot with
+    | Some reading -> light_fields ~phase_snapshot:observation.phases (Some reading)
+    | None -> keeper_fleet_runtime_resolution_light_fields ~profile_snapshot ())
+  else keeper_fleet_runtime_resolution_light_fields ()
 ;;

@@ -1621,6 +1621,72 @@ let test_fleet_projections_read_each_keeper_meta_once () =
           1.0
           health_reads))
 
+let test_shell_fleet_observation () =
+  with_temp_dir "shell-fleet-observation" (fun dir ->
+    let config_root = make_config_root dir in
+    with_explicit_test_config_root config_root @@ fun () ->
+    let previous = Server_auth.For_testing.snapshot_server_state () in
+    Config_dir_resolver.reset ();
+    Fun.protect
+      ~finally:(fun () ->
+        Server_auth.For_testing.restore_server_state previous;
+        Config_dir_resolver.reset ())
+      (fun () ->
+        Eio_main.run (fun _ ->
+          let state = Mcp_server.For_testing.create_state ~base_path:dir in
+          Server_auth.For_testing.restore_server_state (Some state);
+          let config = Mcp_server.workspace_config state in
+          let keeper_name = "example" in
+          let path = Keeper_types_profile.keeper_meta_path config keeper_name in
+          mkdir_p (Filename.dirname path);
+          write_file path "{}";
+          let reads () =
+            Otel_metric_store.metric_value_or_zero
+              Keeper_metrics.(to_string MetaReadFailures)
+              ~labels:[ "keeper", "aggregate"; "site", "meta_parse" ] ()
+          in
+          let during label expected f =
+            let before = reads () in
+            let result = f () in
+            Alcotest.(check (float 0.)) label expected (reads () -. before);
+            result
+          in
+          let open Yojson.Safe.Util in
+          let runtime = member "runtime_resolution" in
+          let views () = Server_dashboard_http_core.dashboard_shell_payloads config in
+          let paired = during "one count and one shared fleet scan" 2. views in
+          let has_ledger json = List.mem_assoc "keeper_reaction_ledger" (to_assoc (runtime json)) in
+          Alcotest.(check bool) "full reads the ledger" true (has_ledger paired.shell);
+          Alcotest.(check bool) "light omits the ledger" false (has_ledger paired.shell_light);
+          let turns json = List.assoc_opt "turns_24h" (to_assoc (member "scorecard_24h" json)) in
+          Alcotest.(check bool) "an unseeded pulse is absent" true (turns paired.shell = None);
+          let observed outcome count =
+            Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name
+              ~at:(Unix.gettimeofday ()) outcome;
+            let pair = during "the next publication reads again" 2. views in
+            List.iter
+              (fun json ->
+                 Alcotest.(check bool) "both views observe the new pulse" true
+                   (turns json = Some (`Int count)))
+              [ pair.shell; pair.shell_light ]
+          in
+          observed Turn_rested 0;
+          observed Turn_ok 1;
+          let module Info = Server_dashboard_http_runtime_info in
+          let _, fleet = Info.shell_runtime_resolution config in
+          let fleet = Option.get fleet in
+          let profiles () = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
+          let light profile_snapshot () = Info.light_runtime_resolution_json ~profile_snapshot ~fleet config in
+          let captured = profiles () in
+          ignore (during "same membership and epoch" 0. (light captured) : Yojson.Safe.t);
+          write_config_root_keeper_toml config_root "another";
+          ignore (during "different declared set" 1. (light (profiles ())) : Yojson.Safe.t);
+          (match Mcp_server.set_workspace_config state config with
+           | Error error -> Alcotest.fail (Mcp_server.workspace_switch_error_to_string error)
+           | Ok () -> ());
+          ignore (during "a new epoch at identical paths" 1. (light captured) : Yojson.Safe.t))))
+;;
+
 (* The full runtime resolution answers bootable with the boot path's rule.
    [boot_path_bootable_names] must name the set
    [Keeper_runtime.bootable_keeper_names] names; the meta scan's own
@@ -7406,6 +7472,8 @@ let () =
           Alcotest.test_case
             "fleet projections read each Keeper meta once"
             `Quick test_fleet_projections_read_each_keeper_meta_once;
+          Alcotest.test_case "the shell shares a fleet observation within one workspace epoch"
+            `Quick test_shell_fleet_observation;
           Alcotest.test_case
             "full runtime resolution bootable follows the boot path"
             `Quick test_full_runtime_resolution_bootable_follows_the_boot_path;

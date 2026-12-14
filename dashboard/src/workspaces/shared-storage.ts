@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { graphql } from 'relay-runtime'
-import type { SharedStorageQuery, SharedStorageQuery$data } from '../__generated__/SharedStorageQuery.graphql'
+import type { SharedStorageQuery, SharedStorageQuery$data, SharedStorageVolumeLevel } from '../__generated__/SharedStorageQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { subscribeObserverReconnect } from '../core/observer'
@@ -34,6 +34,13 @@ const query = graphql`
         installationId
         workerRevision
         access
+      }
+      volume {
+        totalBytes
+        availableBytes
+        usedPercent
+        level
+        sharesWorkspaceDisk
       }
     }
     sharedStorageAddons {
@@ -157,4 +164,68 @@ export function s3ProviderLabel(provider: SharedFolderS3Provider): string {
     case 'S3_COMPATIBLE': return 'S3 호환'
     default: return 'S3 오브젝트 스토리지'
   }
+}
+
+export type VolumeTone = 'ok' | 'warn' | 'bad'
+
+export type FolderVolume =
+  | {
+      readonly kind: 'measured'
+      readonly totalBytes: number
+      readonly availableBytes: number
+      readonly usedPercent: number
+      readonly tone: VolumeTone
+      readonly sharesWorkspaceDisk: boolean | null
+    }
+  /** A bucket has no disk, and an unverified folder's card already says why. */
+  | { readonly kind: 'not-measured' }
+  | { readonly kind: 'unread'; readonly reason: string }
+
+function byteCount(value: string): number | null {
+  if (!/^\d+$/.test(value)) return null
+  const bytes = Number(value)
+  return Number.isSafeInteger(bytes) ? bytes : null
+}
+
+/** A level this build does not know has no tone: the meter is not drawn. */
+function volumeTone(level: SharedStorageVolumeLevel): VolumeTone | null {
+  switch (level) {
+    case 'ROOMY': return 'ok'
+    case 'LOW': return 'warn'
+    case 'CRITICAL': return 'bad'
+    case '%future added value': return null
+  }
+}
+
+export function folderVolume(folder: SharedFolder): FolderVolume {
+  const { volume } = folder
+  if (folder.backend === 'S3' || !folder.directoryVerified) return { kind: 'not-measured' }
+  if (!volume) return { kind: 'unread', reason: '디스크 용량을 읽지 못했습니다.' }
+  const totalBytes = byteCount(volume.totalBytes)
+  const availableBytes = byteCount(volume.availableBytes)
+  const tone = volumeTone(volume.level)
+  if (totalBytes === null || availableBytes === null || !Number.isFinite(volume.usedPercent) || tone === null) {
+    return { kind: 'unread', reason: '서버가 보낸 디스크 용량 값을 해석하지 못했습니다.' }
+  }
+  return {
+    kind: 'measured',
+    totalBytes,
+    availableBytes,
+    usedPercent: Math.max(0, Math.min(100, volume.usedPercent)),
+    tone,
+    sharesWorkspaceDisk: volume.sharesWorkspaceDisk ?? null,
+  }
+}
+
+const BINARY_UNITS = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'] as const
+
+/** Binary units like the host storage card, scaled up to TiB for large disks. */
+export function formatVolumeBytes(bytes: number): string {
+  let value = bytes
+  let unit = 0
+  while (value >= 1024 && unit < BINARY_UNITS.length - 1) {
+    value /= 1024
+    unit++
+  }
+  return unit === 0 ? `${Math.round(value)} B` : `${value.toFixed(1)} ${BINARY_UNITS[unit]}`
 }

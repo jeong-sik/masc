@@ -13124,7 +13124,9 @@ let shared_storage_field =
     | Error msg -> Error msg
     | Ok live ->
         let reads_keeper = Option.value live.reads_keeper ~default:(Fun.const false) in
-        Keeper_storage.inspect ~base_path:live.workspace_config.base_path ~reads_keeper
+        let base_path = live.workspace_config.base_path in
+        Keeper_storage.inspect ~base_path ~reads_keeper
+        |> Result.map (fun folders -> base_path, folders)
         |> Result.map_error Keeper_storage.error_message)
 
 let storage_candidate_fields, storage_mutation_fields =

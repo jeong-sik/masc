@@ -34,6 +34,20 @@ val critical_space_available_pct : float
 val critical_space_available_bytes : int
 val enospc_recent_window_sec : float
 
+(** How much room one measured filesystem has left, by the thresholds above.
+    The host health classification and every other reader of a snapshot
+    share this one cut. *)
+type space_level =
+  | Roomy
+  | Low
+  | Critical
+
+val space_level : disk_snapshot -> space_level
+
+(** [statvfs(2)] on exactly [path]: no walk to an existing parent and no
+    cached probe. A missing or unreadable path is a [Probe_error]. *)
+val probe_directory : string -> snapshot_result
+
 val health_status_to_string : health_status -> string
 val classify_health :
   ?now:float ->

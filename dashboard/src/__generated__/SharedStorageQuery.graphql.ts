@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<615e36b90a51b815088f35859459412c>>
+ * @generated SignedSource<<5d822dab8fa39cd157470c2e874d143a>>
  * @lightSyntaxTransform
  */
 
@@ -13,6 +13,7 @@ export type SharedStorageBackend = "LOCAL" | "S3" | "%future added value";
 export type SharedStorageIdentity = "CURRENT" | "REPLACED" | "UNVERIFIED" | "%future added value";
 export type SharedStorageProvider = "DROPBOX" | "EXTERNAL_DRIVE" | "GOOGLE_DRIVE" | "ICLOUD" | "LOCAL" | "ONEDRIVE" | "%future added value";
 export type SharedStorageS3Provider = "AWS_S3" | "CLOUDFLARE_R2" | "S3_COMPATIBLE" | "%future added value";
+export type SharedStorageVolumeLevel = "CRITICAL" | "LOW" | "ROOMY" | "%future added value";
 export type SharedStorageQuery$variables = Record<PropertyKey, never>;
 export type SharedStorageQuery$data = {
   readonly sharedStorage: ReadonlyArray<{
@@ -39,6 +40,13 @@ export type SharedStorageQuery$data = {
       readonly prefix: string | null | undefined;
       readonly provider: SharedStorageS3Provider;
       readonly region: string;
+    } | null | undefined;
+    readonly volume: {
+      readonly availableBytes: string;
+      readonly level: SharedStorageVolumeLevel;
+      readonly sharesWorkspaceDisk: boolean | null | undefined;
+      readonly totalBytes: string;
+      readonly usedPercent: number;
     } | null | undefined;
   }>;
   readonly sharedStorageAddons: ReadonlyArray<{
@@ -227,6 +235,52 @@ v4 = [
           (v1/*:: as any*/)
         ],
         "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "SharedStorageVolume",
+        "kind": "LinkedField",
+        "name": "volume",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "totalBytes",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "availableBytes",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "usedPercent",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "level",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "sharesWorkspaceDisk",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
       }
     ],
     "storageKey": null
@@ -324,16 +378,16 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "d4fe8c36f0b859a5c53b63068b57d2b4",
+    "cacheID": "7e20589eb142624e5baad30dd1653675",
     "id": null,
     "metadata": {},
     "name": "SharedStorageQuery",
     "operationKind": "query",
-    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    backend\n    s3 {\n      provider\n      endpoint\n      region\n      bucket\n      prefix\n      pathStyle\n      accessKeyHint\n    }\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n  sharedStoragePresets {\n    id\n    provider\n    accountLabel\n    defaultName\n    targetPath\n    directoryExists\n    registeredName\n    defaultNameTaken\n  }\n}\n"
+    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    backend\n    s3 {\n      provider\n      endpoint\n      region\n      bucket\n      prefix\n      pathStyle\n      accessKeyHint\n    }\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n    volume {\n      totalBytes\n      availableBytes\n      usedPercent\n      level\n      sharesWorkspaceDisk\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n  sharedStoragePresets {\n    id\n    provider\n    accountLabel\n    defaultName\n    targetPath\n    directoryExists\n    registeredName\n    defaultNameTaken\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "2507eac27324f439cc1521783cd5f0d8";
+(node as any).hash = "5784df011880b20c8806231b88601913";
 
 export default node;

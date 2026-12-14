@@ -105,7 +105,7 @@ describe('One-touch shared storage presets and removal', () => {
         revision: 'rev-1',
         directoryVerified: true,
         grants: [],
-        laneGrants: [],
+        laneGrants: [], volume: null,
       }]
       server.presets = [
         { ...icloudPreset, directoryExists: true, registeredName: 'icloud', defaultNameTaken: true },
@@ -156,7 +156,7 @@ describe('One-touch shared storage presets and removal', () => {
         revision: 'rev-studio',
         directoryVerified: true,
         grants: [],
-        laneGrants: [],
+        laneGrants: [], volume: null,
       }]
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
@@ -176,7 +176,7 @@ describe('One-touch shared storage presets and removal', () => {
       server.folders = [{
         backend: 'LOCAL', s3: null,
         name, path: gdrivePreset.targetPath, revision: 'rev-new',
-        directoryVerified: true, grants: [], laneGrants: [],
+        directoryVerified: true, grants: [], laneGrants: [], volume: null,
       }]
       server.presets = [{ ...gdrivePreset, defaultName: 'gdrive-2', registeredName: name }]
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
@@ -194,7 +194,7 @@ describe('One-touch shared storage presets and removal', () => {
       server.folders = [{
         backend: 'LOCAL', s3: null,
         name: 'studio', path: localPreset.targetPath + '/other', revision: 'rev-replaced',
-        directoryVerified: true, grants: [], laneGrants: [],
+        directoryVerified: true, grants: [], laneGrants: [], volume: null,
       }]
       return reply({ registerSharedStoragePreset: 'REGISTERED' })
     }
@@ -220,7 +220,7 @@ describe('One-touch shared storage presets and removal', () => {
       revision: 'rev-offline',
       directoryVerified: false,
       grants: [],
-      laneGrants: [],
+      laneGrants: [], volume: null,
     }
     const server = setupHost([offline], [{ ...icloudPreset, registeredName: 'icloud', defaultNameTaken: true }])
     server.removeReply = () => reply({ removeSharedStorage: 'REGISTRATION_CHANGED' })
@@ -269,7 +269,7 @@ describe('One-touch shared storage presets and removal', () => {
       revision: 'rev-1',
       directoryVerified: true,
       grants: [{ keeperName: 'composer', access: 'READ', identity: 'CURRENT' }],
-      laneGrants: [],
+      laneGrants: [], volume: null,
     }
     const server = setupHost([folder], [localPreset])
 
@@ -360,7 +360,7 @@ describe('One-touch shared storage presets and removal', () => {
         revision: 'rev-ext',
         directoryVerified: true,
         grants: [],
-        laneGrants: [],
+        laneGrants: [], volume: null,
       }]
       server.presets = [
         { ...externalPreset, directoryExists: true, registeredName: 'external', defaultNameTaken: true },
@@ -393,7 +393,7 @@ describe('One-touch shared storage presets and removal', () => {
       server.folders = [{
         backend: 'LOCAL', s3: null,
         name: 'external', path: drive.targetPath, revision: 'rev-offline',
-        directoryVerified: false, grants: [], laneGrants: [],
+        directoryVerified: false, grants: [], laneGrants: [], volume: null,
       }]
       server.presets = [{ ...drive, directoryExists: exists, registeredName: 'external', defaultNameTaken: true }]
       return reply({ registerSharedStoragePreset: 'REGISTERED' })

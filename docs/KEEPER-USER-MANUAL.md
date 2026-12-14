@@ -694,6 +694,14 @@ If the Dashboard cannot verify the ID, check the Keeper before granting access.
 If another operator edited the registration, check the latest permissions
 and select the change again. A verified path means the server recognizes the
 registered local folder. Check cloud sync progress in the sync app.
+A verified folder also shows the free space and usage of the disk that holds
+it, with the same thresholds as the host storage card. The card says so when
+that disk also holds the workspace `.masc`, because files added there leave
+Keepers less room. The numbers are what the folder's filesystem reports to
+the server: a folder a cloud app syncs on this computer shows this computer's
+disk, and a network or FUSE mount shows what that filesystem reports. Check the
+plan quota in the provider's app. A filesystem that reports no size shows no
+capacity.
 
 **Connect a Lane Add-on**
 

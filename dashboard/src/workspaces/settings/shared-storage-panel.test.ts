@@ -16,7 +16,7 @@ import { SettingsWorkspace } from './index'
 const studio: SharedFolder = {
   backend: 'LOCAL',
   s3: null,
-  laneGrants: [],
+  laneGrants: [], volume: null,
   name: 'studio',
   path: '/Volumes/팀 자료/Dropbox/Studio',
   revision: 'studio-first',
@@ -30,7 +30,7 @@ const studio: SharedFolder = {
 const other: SharedFolder = {
   backend: 'LOCAL',
   s3: null,
-  laneGrants: [],
+  laneGrants: [], volume: null,
   name: 'reference',
   path: '/Volumes/Google Drive/Reference',
   revision: 'reference-first',
@@ -97,6 +97,41 @@ describe('Shared folder inventory', () => {
     expect(unavailable.getByText(/동명 Keeper/).closest('li')?.textContent).toContain('audio-editor')
     expect(unavailable.getByText(/ID 확인 불가/).closest('li')?.textContent).toContain('audio-guest')
     expect(unavailable.getByText('경로 확인 필요')).toBeTruthy()
+  })
+
+  it('meters a verified folder\'s disk, says why it cannot read one and leaves a bucket unmetered', async () => {
+    const measured: SharedFolder = {
+      ...studio,
+      volume: {
+        totalBytes: String(4 * 1024 ** 4), availableBytes: String(128 * 1024 ** 3),
+        usedPercent: 96.875, level: 'CRITICAL', sharesWorkspaceDisk: true,
+      },
+    }
+    const unknownLevel: SharedFolder = {
+      ...other, directoryVerified: true,
+      volume: { ...measured.volume!, level: '%future added value', sharesWorkspaceDisk: false },
+    }
+    const bucket: SharedFolder = {
+      ...other, name: 'bucket', backend: 'S3', path: 's3://bucket', directoryVerified: true, volume: null,
+      s3: {
+        provider: 'CLOUDFLARE_R2', endpoint: 'https://account.r2.cloudflarestorage.com', region: 'auto',
+        bucket: 'bucket', prefix: null, pathStyle: true, accessKeyHint: '****0001',
+      },
+    }
+    serve(() => response({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [measured, unknownLevel, bucket] } }))
+    const view = settings()
+    const card = within(await view.findByRole('article', { name: studio.name }))
+    const meter = card.getByRole('meter', { name: `${studio.name} 디스크 사용률` })
+    expect(meter.getAttribute('aria-valuetext')).toBe('96.9%')
+    expect(meter.firstElementChild?.getAttribute('data-tone')).toBe('bad')
+    expect(card.getByText('128.0 GiB 사용 가능')).toBeTruthy()
+    expect(card.getByText(/MASC 작업 공간과 같은 디스크입니다/)).toBeTruthy()
+    const unread = within(view.getByRole('article', { name: other.name }))
+    expect(unread.queryByRole('meter')).toBeNull()
+    expect(unread.getByText('서버가 보낸 디스크 용량 값을 해석하지 못했습니다.')).toBeTruthy()
+    const remote = within(view.getByRole('article', { name: bucket.name }))
+    expect(remote.queryByRole('meter')).toBeNull()
+    expect(remote.queryByText(/디스크 용량/)).toBeNull()
   })
 
   it('scopes the Files link to one name, separately from an empty sandbox tree', async () => {

@@ -2,9 +2,11 @@
     S3 / Cloudflare R2 buckets. *)
 
 val make_field :
-  read:('ctx -> (Keeper_storage.inspection list, string) result) ->
+  read:('ctx -> (string * Keeper_storage.inspection list, string) result) ->
   ('ctx, unit) Graphql.Schema.field
-(** [read] must authorize the operator before accessing the registry. *)
+(** [read] must authorize the operator before accessing the registry. It
+    returns the workspace base path with the folders, so each verified folder's
+    disk can be measured and compared with the workspace's [.masc] disk. *)
 
 type authorized =
   { config : Workspace.config

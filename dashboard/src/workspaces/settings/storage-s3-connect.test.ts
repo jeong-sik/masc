@@ -25,7 +25,7 @@ const r2Folder: SharedFolder = {
   revision: 'rev-r2-1',
   directoryVerified: true,
   grants: [],
-  laneGrants: [],
+  laneGrants: [], volume: null,
 }
 
 function reply(data: unknown, status = 200) {
@@ -176,7 +176,7 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
         revision: 'rev-aws-1',
         directoryVerified: true,
         grants: [],
-        laneGrants: [],
+        laneGrants: [], volume: null,
       }]
       return reply({ registerSharedStorageS3: { outcome: 'CONNECTED', detail: null } })
     }
@@ -220,7 +220,7 @@ describe('S3 / Cloudflare R2 shared storage UI', () => {
           revision: 'rev-s3c-1',
           directoryVerified: true,
           grants: [],
-          laneGrants: [],
+          laneGrants: [], volume: null,
         },
       ]
       return reply({ registerSharedStorageS3: { outcome: 'CONNECTED', detail: null } })

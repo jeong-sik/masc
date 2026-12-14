@@ -71,10 +71,10 @@ function bounds(row: Row | null): DesignBounds | undefined {
 
 // A diagram of directly contained, solid layers. No image URLs, SVG source,
 // text, effects or inferred pixels are taken from a connected file.
-function designLayout(frame: Row): DesignLayout | undefined {
+function designLayout(frame: Row, fileKey?: string): DesignLayout | undefined {
   const box = bounds(frame)
   if (!box || !Array.isArray(frame.children)) return
-  const layers = frame.children.flatMap(raw => {
+  const layers = frame.children.flatMap((raw, index) => {
     const child = asRecord(raw)
     const part = bounds(child)
     if (!child || hasError(child) || !part || child.visible === false || child.opacity === 0 || !Array.isArray(child.fills)) return []
@@ -84,25 +84,29 @@ function designLayout(frame: Row): DesignLayout | undefined {
     const x = part.x - box.x, y = part.y - box.y
     if (!fill || !Number.isFinite(x) || !Number.isFinite(y)) return []
     const label = asString(child.name) ?? asString(child.type)
-    return [{ ...part, x, y, fill, opacity, label }]
+    // Figma IDs are file-local. Also compare the source slot and geometry
+    // so a replaced or moved layer cannot inherit an earlier selection.
+    const key = JSON.stringify([fileKey, frame.id, asString(frame.url), frame.name, index,
+      asString(child.id) ?? [label, asString(child.type), fill, opacity], x, y, part.width, part.height])
+    return [{ ...part, key, x, y, fill, opacity, label }]
   })
   return layers.length ? { width: box.width, height: box.height, layers } : undefined
 }
 
-function design(row: Row): ConnectorItem | null {
+function design(row: Row, fileKey?: string): ConnectorItem | null {
   const title = asString(row.name)
   if (!title || !asString(row.id) || !asString(row.type)) return null
   const rect = asRecord(row.absoluteBoundingBox)
   const colors = Array.isArray(row.fills) ? [...new Set(row.fills.map(swatch).filter((c): c is string => c !== null))] : []
-  const layout = designLayout(row)
+  const layout = designLayout(row, fileKey)
   const style = row.type === 'TEXT' ? asRecord(row.style) : null
   const font = !hasError(style) && asString(style?.fontFamily)
   const fontSize = typeof style?.fontSize === 'number' && Number.isFinite(style.fontSize) && style.fontSize > 0
     ? ' · ' + style.fontSize + 'px' : ''
   const direction = row.layoutMode === 'HORIZONTAL' ? '가로' : row.layoutMode === 'VERTICAL' ? '세로'
     : row.layoutMode === 'GRID' ? '그리드' : undefined
-  const gap = typeof row.itemSpacing === 'number' && Number.isFinite(row.itemSpacing) && row.layoutMode !== 'GRID'
-    ? ' · 간격 ' + row.itemSpacing + 'px' : ''
+  const gap = row.layoutMode === 'GRID' ? '' : row.primaryAxisAlignItems === 'SPACE_BETWEEN' ? ' · 자동 간격'
+    : typeof row.itemSpacing === 'number' && Number.isFinite(row.itemSpacing) ? ' · 간격 ' + row.itemSpacing + 'px' : ''
   const size = typeof rect?.width === 'number' && Number.isFinite(rect.width) && rect.width >= 0
     && typeof rect.height === 'number' && Number.isFinite(rect.height) && rect.height >= 0
     ? `${rect?.width} × ${rect?.height}` : undefined
@@ -116,11 +120,21 @@ function design(row: Row): ConnectorItem | null {
   }
 }
 
-const frames: Template['decode'] = (value, envelope) => {
+function frameDecoder(input: unknown, envelope: Row | null) {
+  let args = asRecord(input)
+  if (typeof input === 'string') {
+    try { args = asRecord(JSON.parse(input)) } catch { /* No recorded file key. */ }
+  }
+  const key = asString(args?.fileKey ?? args?.file_key ?? envelope?.fileKey ?? envelope?.file_key ?? envelope?.key)
+  return (row: Row) => design(row, key)
+}
+
+const frames: Template['decode'] = (value, envelope, input) => {
+  const decode = frameDecoder(input, envelope)
   const root = asRecord(envelope?.document)
   if (!root) {
     const nodes = asRecord(envelope?.nodes)
-    if (!nodes) return list(envelope?.nodes ?? value, design)
+    if (!nodes) return list(envelope?.nodes ?? value, decode)
     const frames: Row[] = []
     for (const [id, raw] of Object.entries(nodes)) {
       const node = asRecord(raw)
@@ -128,10 +142,10 @@ const frames: Template['decode'] = (value, envelope) => {
       if (!frame || frame.id !== id || hasError(node)) return null
       frames.push(frame)
     }
-    return list(frames, design)
+    return list(frames, decode)
   }
   if (hasError(root)) return null
-  if (root.type !== 'DOCUMENT' && root.type !== 'CANVAS' && asString(root.id)) return list([root], design)
+  if (root.type !== 'DOCUMENT' && root.type !== 'CANVAS' && asString(root.id)) return list([root], decode)
   if (!Array.isArray(root.children)) return null
   const frames: unknown[] = []
   for (const raw of root.children) {
@@ -141,12 +155,12 @@ const frames: Template['decode'] = (value, envelope) => {
       for (const frame of node.children) frames.push(frame)
     } else frames.push(node)
   }
-  return list(frames, design)
+  return list(frames, decode)
 }
 
 export const studioTemplates: Registration[] = [
   ...recordingTemplates,
   ...operations('daw', ['list_tracks', 'get_project', 'get_tracks'], '트랙', tracks),
   ...operations('figma', ['get_file', 'get_nodes', 'get_metadata'], '디자인', frames),
-  ...operations('figma', ['get_node'], '레이어', single(design)),
+  ...operations('figma', ['get_node'], '레이어', (value, row, input) => single(frameDecoder(input, row))(value, row)),
 ]

@@ -5,8 +5,8 @@ import { html } from '../../lib/html'
 import { ConnectorOutput } from './connector-result-cards'
 import { connectorResult } from './connector-results'
 
-function card(tool: string, raw: unknown) {
-  const result = connectorResult(tool, JSON.stringify(raw))
+function card(tool: string, raw: unknown, input?: unknown) {
+  const result = connectorResult(tool, JSON.stringify(raw), input)
   if (!result) throw new Error('No media result')
   return html`<${ConnectorOutput} result=${result}>Original<//>`
 }
@@ -46,6 +46,26 @@ describe('Studio recordings and art direction', () => {
     expect(view.container.querySelector('img')).toBeNull()
   })
 
+  it('retains playlist offsets through unavailable entries and nested track pages', () => {
+    const page = { offset: 50, items: [{ item: track }, { item: null }, { item: { ...track, name: 'Final' } }] }
+    for (const [tool, raw] of [['spotify_get_playlist_items', page], ['spotify_get_playlist_tracks', { tracks: page }]] as const) {
+      const view = render(card(tool, raw))
+      const rows = view.getAllByRole('listitem')
+      for (const [index, row] of rows.entries()) expect(within(row).getByText(String(index + 51))).toBeTruthy()
+      expect(rows[1]?.textContent).toContain('불러올 수 없는 항목')
+      view.unmount()
+    }
+  })
+
+  it.each(['HORIZONTAL', 'VERTICAL'])('marks distributed %s spacing as automatic', layoutMode => {
+    const frame = { id: '1:1', name: 'Header', type: 'FRAME', layoutMode, itemSpacing: 0 }
+    const view = render(card('figma_get_node', { ...frame, primaryAxisAlignItems: 'SPACE_BETWEEN' }))
+    expect(view.getByText(/자동 간격/)).toBeTruthy()
+    expect(view.queryByText(/간격 0px/)).toBeNull()
+    view.rerender(card('figma_get_node', { ...frame, primaryAxisAlignItems: 'MIN' }))
+    expect(view.getByText(/간격 0px/)).toBeTruthy()
+  })
+
   it('hides mismatched track and video links and never treats a lookalike image host as artwork', () => {
     const view = render(card('spotify_get_track', {
       ...track, id: 'Z', album: { images: [{ url: 'https://i.scdn.co.example.org/other' }] },
@@ -78,19 +98,80 @@ describe('Studio recordings and art direction', () => {
     expect(view.getByText('Day')).toBeTruthy()
   })
 
+  it.each([
+    ['spotify_get_tracks', { tracks: [
+      { ...track, name: 'Hour', duration_ms: 3600000 }, { ...track, name: 'Later', duration_ms: 120900 },
+      { ...track, name: 'Earlier', duration_ms: 120100 }, { ...track, name: 'Zero', duration_ms: 0 },
+    ] }, ['Zero', 'Earlier', 'Later', 'Hour']],
+    ['applemusic_get_songs', { data: [
+      { attributes: { name: 'Hour', artistName: 'Band', durationInMillis: 3600000 } },
+      { attributes: { name: 'Short', artistName: 'Band', durationInMillis: 120000 } },
+    ] }, ['Short', 'Hour']],
+    ['youtube_list_videos', { items: [
+      { id: 'abcdefghijk', snippet: { title: 'Hour' }, contentDetails: { duration: 'PT1H' } },
+      { id: 'lmnopqrstuv', snippet: { title: 'Short' }, contentDetails: { duration: 'PT2M' } },
+    ] }, ['Short', 'Hour']],
+  ] as const)('orders %s by exact playback length without changing the displayed time', (tool, value, order) => {
+    const view = render(card(tool, value))
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const table = within(view.getByRole('table'))
+    const header = table.getByRole('columnheader', { name: /길이/ })
+    const sort = within(header).getByRole('button')
+    fireEvent.click(sort)
+    if (header.getAttribute('aria-sort') === 'descending') fireEvent.click(sort)
+    expect(header.getAttribute('aria-sort')).toBe('ascending')
+    const titles = () => table.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(titles()).toEqual(order)
+    expect(table.getByText('1:00:00')).toBeTruthy()
+    expect(table.getAllByText('2:00').length).toBeGreaterThan(0)
+    fireEvent.click(sort)
+    expect(titles()).toEqual([...order].reverse())
+  })
+
+  it('keeps a decoded layer selected only at its original position in the same frame and file', () => {
+    const rect = { x: 10, y: 20, width: 100, height: 500 }
+    const layer = { id: '1:2', name: 'Circle', absoluteBoundingBox: { ...rect, x: 15, y: 30 },
+      fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }] }
+    const other = { ...layer, id: '1:3' }
+    const frame = { id: '1:1', type: 'FRAME', name: 'Poster', absoluteBoundingBox: rect, children: [layer, other] }
+    const result = (node = frame, fileKey = 'fileA') => card('figma_get_node', node, { fileKey })
+    const view = render(result())
+    const buttons = () => within(view.getByRole('group', { name: '레이어 선택' })).getAllByRole('button')
+    for (const change of [
+      result({ ...frame, id: '2:1' }), result(frame, 'fileB'), result({ ...frame, children: [other] }),
+      result({ ...frame, children: [other, layer] }),
+      result({ ...frame, children: [{ ...layer, absoluteBoundingBox: { ...rect, x: 19 } }, other] }),
+    ]) {
+      fireEvent.click(buttons()[0]!)
+      view.rerender(result())
+      expect(buttons()[0]?.getAttribute('aria-pressed')).toBe('true')
+      expect(buttons()[1]?.getAttribute('aria-pressed')).toBe('false')
+      expect(view.getByRole('status').textContent).toContain('X 5 · Y 10')
+      view.rerender(change)
+      expect(view.queryByRole('status')).toBeNull()
+      view.rerender(result())
+      expect(view.queryByRole('status')).toBeNull()
+    }
+  })
+
   it('selects a layer and uses the documented parent offset, not its absolute position', () => {
     const rect = { x: 10, y: 20, width: 100, height: 500 }
-    const view = render(card('figma_get_node', {
+    const node = {
       id: 'a', type: 'FRAME', name: 'Poster', absoluteBoundingBox: rect, layoutMode: 'HORIZONTAL', itemSpacing: 0,
       children: [{ name: 'Circle', opacity: 0.75, absoluteBoundingBox: { ...rect, x: 15, y: 30 },
         fills: [{ type: 'SOLID', color: { r: 0, g: 0, b: 0 } }] }],
-    }))
+    }
+    const view = render(card('figma_get_node', node))
     expect(view.getByText('가로 · 간격 0px')).toBeTruthy()
     const layer = within(view.getByRole('group', { name: '레이어 선택' })).getByRole('button')
     fireEvent.click(layer)
+    view.rerender(card('figma_get_node', node))
     expect(view.getByRole('status').textContent).toContain('X 5 · Y 10')
     expect(view.getByText('레이어 불투명도 75%')).toBeTruthy()
     fireEvent.click(layer)
+    expect(view.queryByRole('status')).toBeNull()
+    fireEvent.click(layer)
+    view.rerender(card('figma_get_node', { ...node, children: [{ ...node.children[0], opacity: 0.5 }] }))
     expect(view.queryByRole('status')).toBeNull()
   })
 })

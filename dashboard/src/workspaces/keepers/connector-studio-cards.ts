@@ -45,7 +45,7 @@ export function RecordingRow({ item, recording, index }: {
   const extra = !!(track || disc || genres?.length)
   return html`
     <li className="cs-track">
-      <span className="cs-number tnum" aria-hidden="true">${index + 1}</span>
+      <span className="cs-number tnum" aria-hidden="true">${recording.position ?? index + 1}</span>
       <${Artwork} key=${artwork} src=${artwork} label=${(album ?? item.title) + ' 표지'} />
       <div className="cs-info">
         <strong>${title(item.title, item.href)}</strong>
@@ -77,13 +77,14 @@ export function RecordingRow({ item, recording, index }: {
 }
 
 export function FrameDiagram({ title, layout }: { readonly title: string; readonly layout: DesignLayout }) {
-  const [selection, setSelection] = useState<DesignLayout['layers'][number]>()
-  const picked = selection && layout.layers.includes(selection) ? selection : undefined
+  const [selection, setSelection] = useState<string>()
+  const picked = selection === undefined ? undefined : layout.layers.find(layer => layer.key === selection)
+  if (selection !== undefined && !picked) setSelection(undefined)
   return html`
     <figure className="connector-layout cs-frame">
       <div className="cs-board">
         <svg role="img" aria-label=${title + ' 단색 레이어 배치'} viewBox=${`0 0 ${layout.width} ${layout.height}`}>
-          ${layout.layers.map(({ label, ...rect }, i) => html`<rect key=${i} ...${rect}>
+          ${layout.layers.map(({ key, label, ...rect }, i) => html`<rect key=${key} ...${rect}>
             <title>${label ?? '레이어 ' + (i + 1)}</title>
           </rect>`)}
           ${picked && html`<rect x=${picked.x} y=${picked.y} width=${picked.width} height=${picked.height}
@@ -93,8 +94,8 @@ export function FrameDiagram({ title, layout }: { readonly title: string; readon
       <figcaption>
         <strong>단색 레이어 배치 · ${layout.layers.length}개</strong>
         <div role="group" aria-label="레이어 선택">
-          ${layout.layers.map((layer, i) => html`<button type="button" key=${i}
-            aria-pressed=${picked === layer} onClick=${() => setSelection(picked === layer ? undefined : layer)}>
+          ${layout.layers.map((layer, i) => html`<button type="button" key=${layer.key}
+            aria-pressed=${picked === layer} onClick=${() => setSelection(picked === layer ? undefined : layer.key)}>
             <i style=${{ backgroundColor: layer.fill, opacity: layer.opacity }} aria-hidden="true"></i>
             <bdi>${layer.label ?? '레이어 ' + (i + 1)}</bdi>
             <small className="mono">${layer.fill}</small>

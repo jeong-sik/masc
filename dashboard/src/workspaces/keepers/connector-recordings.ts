@@ -10,6 +10,7 @@ import {
 type Artist = { readonly name: string; readonly href?: string | null }
 export interface Recording {
   readonly artists: readonly Artist[]
+  readonly position?: number
   readonly artwork?: string
   readonly albumHref?: string | null
   readonly explicit?: boolean
@@ -18,8 +19,12 @@ export interface Recording {
   readonly genres?: readonly string[]
 }
 
-function duration(ms: unknown) {
-  if (typeof ms !== 'number' || !Number.isSafeInteger(ms) || ms < 0) return
+function milliseconds(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+}
+
+function duration(ms?: number) {
+  if (ms === undefined) return
   if (ms < 3600000) return formatPlaybackTime(ms)
   return Math.floor(ms / 3600000) + ':' + formatPlaybackTime(ms % 3600000).padStart(5, '0')
 }
@@ -36,15 +41,21 @@ function artwork(raw: unknown) {
   return portraitSource(pictures.map(img => img?.url), value => resultImage(value, 'i.scdn.co', 'image-cdn-ak.spotifycdn.com'))
 }
 
-function spotify(row: Row): ConnectorItem | null {
+function spotify(row: Row, page: Row | null, index: number): ConnectorItem | null {
   // Playlist responses use item, older recordings use track. A missing
   // entry still occupies a position. Never replace an explicit null.
   const raw = Object.hasOwn(row, 'item') ? row.item : Object.hasOwn(row, 'track') ? row.track : row
-  if (raw === null) return { kind: 'track', title: '불러올 수 없는 항목', href: null, metadata: {} }
+  const offset = page?.offset
+  const position = typeof offset === 'number' && Number.isSafeInteger(offset) && offset >= 0
+    && Number.isSafeInteger(offset + index + 1) ? offset + index + 1 : undefined
+  if (raw === null) return {
+    kind: 'track', title: '불러올 수 없는 항목', href: null, metadata: {}, recording: { artists: [], position },
+  }
   const track = asRecord(raw)
   const title = asString(track?.name)
   if (!track || !title || hasError(track)) return null
   const episode = track.type === 'episode'
+  const durationMs = milliseconds(track.duration_ms)
   const album = asRecord(episode ? track.show : track.album)
   if (hasError(album)) return null
   const artists: Artist[] = []
@@ -61,15 +72,15 @@ function spotify(row: Row): ConnectorItem | null {
     }
   }
   return {
-    kind: 'track', title, href: spotifyLink(track, episode ? 'episode' : 'track'),
+    kind: 'track', title, durationMs, href: spotifyLink(track, episode ? 'episode' : 'track'),
     metadata: meta({
       type: episode ? '에피소드' : undefined, artist: artists.map(a => a.name).join(', '),
       album: episode ? undefined : album?.name, show: episode ? album?.name : undefined,
-      released: episode ? track.release_date : album?.release_date, duration: duration(track.duration_ms),
+      released: episode ? track.release_date : album?.release_date, duration: duration(durationMs),
       status: track.is_playable === false ? '재생 불가' : undefined,
     }),
     recording: {
-      artists, artwork: artwork(episode ? track.images ?? album?.images : album?.images),
+      artists, position, artwork: artwork(episode ? track.images ?? album?.images : album?.images),
       albumHref: spotifyLink(album, episode ? 'show' : 'album'), explicit: track.explicit === true,
       track: nonnegativeInt(track.track_number), disc: nonnegativeInt(track.disc_number),
     },
@@ -92,11 +103,12 @@ function appleMusic(row: Row): ConnectorItem | null {
   const title = asString(attrs?.name)
   const artist = asString(attrs?.artistName)
   if (!attrs || !title || !artist || hasError(attrs)) return null
+  const durationMs = milliseconds(attrs.durationInMillis)
   const genres = Array.isArray(attrs.genreNames) ? attrs.genreNames.flatMap(g => asString(g) ?? []) : []
   return {
-    kind: 'track', title, href: serviceLink(attrs.url, 'music.apple.com'),
+    kind: 'track', title, durationMs, href: serviceLink(attrs.url, 'music.apple.com'),
     metadata: meta({
-      artist, album: attrs.albumName, duration: duration(attrs.durationInMillis), released: attrs.releaseDate,
+      artist, album: attrs.albumName, duration: duration(durationMs), released: attrs.releaseDate,
       genre: genres.join(', '),
     }),
     recording: {
@@ -106,12 +118,12 @@ function appleMusic(row: Row): ConnectorItem | null {
   }
 }
 
-function videoDuration(raw: unknown) {
+function videoMilliseconds(raw: unknown) {
   const value = asString(raw)
   const digits = value?.match(/^P(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?$/)
   if (!digits || !digits.slice(1).some(Boolean) || value?.endsWith('T')) return
   const [, days, hours, minutes, seconds] = digits
-  return duration((((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes ?? 0)) * 60 + Number(seconds ?? 0)) * 1000)
+  return milliseconds((((Number(days ?? 0) * 24 + Number(hours ?? 0)) * 60 + Number(minutes ?? 0)) * 60 + Number(seconds ?? 0)) * 1000)
 }
 
 function count(value: unknown) {
@@ -136,12 +148,14 @@ function video(row: Row): ConnectorItem | null {
   const details = asRecord(row.contentDetails)
   const stats = asRecord(row.statistics)
   const current = snippet.liveBroadcastContent
+  const durationMs = !hasError(details) && current !== 'live' && current !== 'upcoming'
+    ? videoMilliseconds(details?.duration) : undefined
   return {
-    kind: 'video', title, href: `https://www.youtube.com/watch?v=${videoId}`, preview: { kind: 'video', videoId, poster },
+    kind: 'video', title, durationMs, href: `https://www.youtube.com/watch?v=${videoId}`, preview: { kind: 'video', videoId, poster },
     metadata: meta({
       channel: snippet.channelTitle, updated: date(snippet.publishedAt),
       status: current === 'live' ? '실시간' : current === 'upcoming' ? '공개 예정' : undefined,
-      duration: !hasError(details) && current !== 'live' && current !== 'upcoming' ? videoDuration(details?.duration) : undefined,
+      duration: duration(durationMs),
       ...(!hasError(stats) && { views: count(stats?.viewCount), likes: count(stats?.likeCount), comments: count(stats?.commentCount) }),
     }),
     excerpt: asString(snippet.description),
@@ -150,7 +164,7 @@ function video(row: Row): ConnectorItem | null {
 
 const tracks: Template['decode'] = (value, env) => {
   const tracks = asRecord(env?.tracks)
-  return hasError(tracks) ? null : list(tracks?.items ?? env?.tracks ?? env?.items ?? value, spotify)
+  return hasError(tracks) ? null : list(tracks?.items ?? env?.tracks ?? env?.items ?? value, spotify, tracks ?? env)
 }
 const songs: Template['decode'] = (value, env) => {
   const results = asRecord(env?.results)

@@ -57,7 +57,7 @@ export interface DesignBounds {
 export interface DesignLayout {
   readonly width: number
   readonly height: number
-  readonly layers: readonly (DesignBounds & { readonly fill: string; readonly opacity: number; readonly label?: string })[]
+  readonly layers: readonly (DesignBounds & { readonly key: string; readonly fill: string; readonly opacity: number; readonly label?: string })[]
 }
 
 type ItemPreview =
@@ -116,6 +116,7 @@ export interface ProjectField {
 }
 
 export interface ConnectorItem {
+  readonly durationMs?: number
   readonly recording?: Recording
   readonly properties?: readonly ProjectField[]
   readonly missingBlocks?: boolean

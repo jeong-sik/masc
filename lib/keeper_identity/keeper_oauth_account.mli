@@ -43,3 +43,8 @@ val within : t -> dir:string -> string
     Keeper's files go in. The default account's is [dir] itself; any other is
     its subdirectory [dir/name]. A name has no [.], so the subdirectory never
     meets a [<provider>.json] beside it. *)
+
+val filed : dir:string -> file:string -> t list
+(** The accounts with [file] in their {!within} directory of [dir]: {!default}
+    first when [dir/file] exists, then the others by name. An entry of [dir]
+    that is not an account name is not one masc wrote, and is not listed. *)

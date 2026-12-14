@@ -76,7 +76,7 @@ let start
     let* client =
       match app with
       (* An operator who made their own app keeps using it. *)
-      | Some app -> Ok (Store.Operator_app app)
+      | Some filed -> Ok (Store.Operator_app filed)
       (* Otherwise a client for this login alone, naming the callback this
          server answers at now. A client an earlier login registered names
          the callback of its own moment, and the provider checks the
@@ -98,7 +98,7 @@ let start
     in
     let scopes =
       match client with
-      | Store.Operator_app app -> app.Store.App.scopes
+      | Store.Operator_app filed -> filed.Store.app.Store.App.scopes
       | Store.Registered _ -> []
     in
     let flow_pending =

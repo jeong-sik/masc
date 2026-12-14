@@ -38,3 +38,23 @@ let container_path name ~declared =
 ;;
 
 let within name ~dir = if is_default name then dir else Filename.concat dir name
+
+(* One directory read and one existence check per subdirectory. *)
+let filed ~dir ~file =
+  let others =
+    match Sys.readdir dir with
+    | exception Sys_error _ -> []
+    | entries ->
+      Array.to_list entries
+      |> List.filter_map (fun entry ->
+           match of_string entry with
+           | Error _ -> None
+           | Ok name when is_default name -> None
+           | Ok name ->
+             if Sys.file_exists (Filename.concat (Filename.concat dir name) file)
+             then Some name
+             else None)
+      |> List.sort String.compare
+  in
+  if Sys.file_exists (Filename.concat dir file) then default :: others else others
+;;

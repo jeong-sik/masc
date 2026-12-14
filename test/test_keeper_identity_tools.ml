@@ -1448,7 +1448,7 @@ let test_an_expiring_token_is_exchanged_and_stored () =
   (match
      Keeper_oauth_client_store.save_app
        ~identity_dir:(Filename.concat (Filename.concat base_path ".masc") "identity")
-       ~provider
+       ~provider ~account:Keeper_oauth_account.default
        { Keeper_oauth_client_store.App.client_id = "someone-elses-app"
        ; client_secret = None
        ; scopes = []

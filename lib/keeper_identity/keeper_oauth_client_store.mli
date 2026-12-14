@@ -4,9 +4,14 @@
     because they belong to different things.
 
     An app an operator made at the provider belongs to the install. One per
-    {!Keeper_oauth_provider.client_group}: providers behind the same
-    authorization server share it, so one Google app answers for all eight of
-    its resources. It is kept under [identity/apps/].
+    {!Keeper_oauth_provider.client_group} and account name: providers behind
+    the same authorization server share it, so one Google app answers for all
+    eight of its resources. An account name files an app apart because some
+    apps sign in only one account -- a Google app made in personal mode
+    authorizes only the Google account that made it. It is kept under
+    [identity/apps/], the default account's where it always was. The account
+    name is the install's, not a Keeper's: two Keepers that both name an
+    account [work] use the same [work] app.
 
     A client this install registered (RFC 7591) belongs to the login that
     registered it. Every login that has no app to use registers a fresh one,
@@ -57,9 +62,15 @@ module Registered : sig
   }
 end
 
+(** An operator app and the account name it is filed under. *)
+type filed_app = {
+  account : Keeper_oauth_account.t;
+  app : App.t;
+}
+
 (** The client a login is using. *)
 type login_client =
-  | Operator_app of App.t
+  | Operator_app of filed_app
   | Registered of Registered.t
 
 val login_client_id : login_client -> string
@@ -67,31 +78,57 @@ val login_client_secret : login_client -> string option
 
 (** {1 Operator apps} *)
 
-val app_path : identity_dir:string -> provider:Keeper_oauth_provider.t -> string
-(** [<identity_dir>/apps/<client_group>.json]. The group is one path
-    component, checked when the declaration was read. *)
+val app_path :
+  identity_dir:string ->
+  provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+  string
+(** [<identity_dir>/apps/<client_group>.json] for the default account and
+    [<identity_dir>/apps/<account>/<client_group>.json] for any other
+    ({!Keeper_oauth_account.within}). The group is one path component,
+    checked when the declaration was read. *)
+
+val app_accounts :
+  identity_dir:string -> provider:Keeper_oauth_provider.t -> Keeper_oauth_account.t list
+(** The account names with an app file for this provider's group, default
+    first. A file that is there but unreadable is listed: {!load_app} says
+    what is wrong with it. *)
 
 val load_app :
   identity_dir:string ->
   provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
   (App.t option, string) result
-(** [Ok None] means no app is on file. An [Error] is a file that could not be
-    read or decoded, and is not the same as none: writing over it would
-    replace credentials that may still be good. *)
+(** That account's own app. [Ok None] means none is on file. An [Error] is a
+    file that could not be read or decoded, and is not the same as none:
+    writing over it would replace credentials that may still be good. *)
+
+val app_for_login :
+  identity_dir:string ->
+  provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+  (filed_app option, string) result
+(** The app a login as [account] starts with: its own, or the default
+    account's when it has none on file. [Ok None] is neither, and the login
+    registers a client of its own. An [Error] from the account's own file
+    stops here rather than falling through to the default app. *)
 
 val save_app :
   identity_dir:string ->
   provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
   App.t ->
   (unit, string) result
 
 (** {1 The client a login used} *)
 
 type binding =
-  | Bound_to_app of { client_id : string }
-      (** The login used the operator's app. Its secret is read from the app
-          when it is needed, so an operator who rotates the secret of the
-          same app does not strand the Keepers that logged in with it. *)
+  | Bound_to_app of { client_id : string; app_account : Keeper_oauth_account.t }
+      (** The login used the operator's app filed under [app_account]. Its
+          secret is read from that app when it is needed, so an operator who
+          rotates the secret of the same app does not strand the Keepers that
+          logged in with it. Written without [app_account] for the default
+          account. *)
   | Bound_to_registered of Registered.t
       (** The login registered this client for itself. *)
 
@@ -132,7 +169,8 @@ val redeeming_client :
   now:float ->
   (string * string option, redeem_error) result
 (** The client id and secret that redeem a token this binding's login was
-    issued. *)
+    issued: the app filed under the binding's [app_account], never the one a
+    new login would pick. *)
 
 val write_whole : string -> string -> (unit, string) result
 (** Atomically write [contents] to [path] via a unique 0600 temporary file in

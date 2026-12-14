@@ -16,26 +16,32 @@ module Registered = struct
   }
 end
 
+type filed_app = {
+  account : Keeper_oauth_account.t;
+  app : App.t;
+}
+
 type login_client =
-  | Operator_app of App.t
+  | Operator_app of filed_app
   | Registered of Registered.t
 
 let login_client_id = function
-  | Operator_app app -> app.App.client_id
+  | Operator_app filed -> filed.app.App.client_id
   | Registered registered -> registered.Registered.client_id
 ;;
 
 let login_client_secret = function
-  | Operator_app app -> app.App.client_secret
+  | Operator_app filed -> filed.app.App.client_secret
   | Registered registered -> registered.Registered.client_secret
 ;;
 
 type binding =
-  | Bound_to_app of { client_id : string }
+  | Bound_to_app of { client_id : string; app_account : Keeper_oauth_account.t }
   | Bound_to_registered of Registered.t
 
 let binding_of_login_client = function
-  | Operator_app app -> Bound_to_app { client_id = app.App.client_id }
+  | Operator_app filed ->
+    Bound_to_app { client_id = filed.app.App.client_id; app_account = filed.account }
   | Registered registered -> Bound_to_registered registered
 ;;
 
@@ -140,14 +146,24 @@ let optional_member name = function
 
 (* ── operator apps ──────────────────────────────────────────────────── *)
 
-let app_path ~identity_dir ~(provider : Keeper_oauth_provider.t) =
-  Filename.concat
-    (Filename.concat identity_dir "apps")
-    (provider.Keeper_oauth_provider.client_group ^ ".json")
+let apps_dir ~identity_dir = Filename.concat identity_dir "apps"
+
+let app_file (provider : Keeper_oauth_provider.t) =
+  provider.Keeper_oauth_provider.client_group ^ ".json"
 ;;
 
-let load_app ~identity_dir ~provider =
-  let path = app_path ~identity_dir ~provider in
+let app_path ~identity_dir ~provider ~account =
+  Filename.concat
+    (Keeper_oauth_account.within account ~dir:(apps_dir ~identity_dir))
+    (app_file provider)
+;;
+
+let app_accounts ~identity_dir ~provider =
+  Keeper_oauth_account.filed ~dir:(apps_dir ~identity_dir) ~file:(app_file provider)
+;;
+
+let load_app ~identity_dir ~provider ~account =
+  let path = app_path ~identity_dir ~provider ~account in
   let* fields = read_json ~allowed:[ "client_id"; "client_secret"; "scopes" ] path in
   match fields with
   | None -> Ok None
@@ -158,9 +174,25 @@ let load_app ~identity_dir ~provider =
     Ok (Some { App.client_id; client_secret; scopes })
 ;;
 
-let save_app ~identity_dir ~provider (app : App.t) =
+(* Only an absent file falls through to the default account's app. An
+   unreadable one stops the login: logging in with another app than the one
+   the operator filed would bind the Keeper to it without saying so. *)
+let app_for_login ~identity_dir ~provider ~account =
+  let filed_under account =
+    Result.map
+      (Option.map (fun app -> { account; app }))
+      (load_app ~identity_dir ~provider ~account)
+  in
+  let* own = filed_under account in
+  match own with
+  | Some _ -> Ok own
+  | None when Keeper_oauth_account.is_default account -> Ok None
+  | None -> filed_under Keeper_oauth_account.default
+;;
+
+let save_app ~identity_dir ~provider ~account (app : App.t) =
   write_whole
-    (app_path ~identity_dir ~provider)
+    (app_path ~identity_dir ~provider ~account)
     (Yojson.Safe.to_string
        (`Assoc
          ([ "client_id", `String app.App.client_id ]
@@ -176,9 +208,16 @@ let save_app ~identity_dir ~provider (app : App.t) =
 let kind_app = "operator_app"
 let kind_registered = "registered"
 
+(* The default account's app is written without [app_account], so a record
+   made before apps were filed per account reads as what it was. *)
 let binding_to_json = function
-  | Bound_to_app { client_id } ->
-    `Assoc [ "kind", `String kind_app; "client_id", `String client_id ]
+  | Bound_to_app { client_id; app_account } ->
+    `Assoc
+      ([ "kind", `String kind_app; "client_id", `String client_id ]
+       @
+       if Keeper_oauth_account.is_default app_account
+       then []
+       else [ "app_account", `String (Keeper_oauth_account.to_string app_account) ])
   | Bound_to_registered registered ->
     `Assoc
       ([ "kind", `String kind_registered
@@ -194,7 +233,7 @@ let binding_to_json = function
 let load_binding ~path =
   let* fields =
     read_json
-      ~allowed:[ "kind"; "client_id"; "client_secret"; "secret_expires_at" ]
+      ~allowed:[ "kind"; "client_id"; "client_secret"; "secret_expires_at"; "app_account" ]
       path
   in
   match fields with
@@ -203,7 +242,16 @@ let load_binding ~path =
     let* client_id = required_string ~path fields "client_id" in
     (match List.assoc_opt "kind" fields with
      | Some (`String kind) when String.equal kind kind_app ->
-       Ok (Some (Bound_to_app { client_id }))
+       let* app_account =
+         match List.assoc_opt "app_account" fields with
+         | None -> Ok Keeper_oauth_account.default
+         | Some (`String name) ->
+           Result.map_error
+             (Printf.sprintf "%s: app_account: %s" path)
+             (Keeper_oauth_account.of_string name)
+         | Some _ -> Error (Printf.sprintf "%s: app_account must be a string" path)
+       in
+       Ok (Some (Bound_to_app { client_id; app_account }))
      | Some (`String kind) when String.equal kind kind_registered ->
        let* client_secret = optional_string ~path fields "client_secret" in
        let* secret_expires_at = optional_float ~path fields "secret_expires_at" in
@@ -275,8 +323,11 @@ let redeeming_client ~identity_dir ~provider ~binding ~now =
     if secret_expired registered ~now
     then Error (Registration_lapsed { client_id = registered.Registered.client_id })
     else Ok (registered.Registered.client_id, registered.Registered.client_secret)
-  | Bound_to_app { client_id = bound } ->
-    (match load_app ~identity_dir ~provider with
+  (* The app the login recorded, not the one a login would pick now: a work
+     account that logged in with the default app before its own was filed
+     keeps renewing with the default app until it logs in again. *)
+  | Bound_to_app { client_id = bound; app_account } ->
+    (match load_app ~identity_dir ~provider ~account:app_account with
      | Error problem -> Error (App_unreadable problem)
      | Ok None -> Error (App_gone { client_id = bound })
      | Ok (Some app) when String.equal app.App.client_id bound ->

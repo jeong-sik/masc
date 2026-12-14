@@ -84,31 +84,9 @@ let client_binding_path ~base_path ~keeper_name ~provider_id ~account =
 ;;
 
 (* The default account's catalog sits in the Keeper's directory and every
-   other account's in a subdirectory named for it, so this is one directory
-   read and one existence check per subdirectory. An entry that is not a
-   valid account name is not one masc wrote, and is not an account. *)
+   other account's in a subdirectory named for it. *)
 let accounts_in ~dir ~provider_id =
-  let file = provider_id ^ provider_file_suffix in
-  let others =
-    match Sys.readdir dir with
-    | exception Sys_error _ -> []
-    | entries ->
-      Array.to_list entries
-      |> List.filter_map (fun entry ->
-           match Keeper_oauth_account.of_string entry with
-           | Error _ -> None
-           | Ok account when Keeper_oauth_account.is_default account -> None
-           | Ok account ->
-             if Sys.file_exists (Filename.concat (Filename.concat dir entry) file)
-             then Some account
-             else None)
-      |> List.sort (fun left right ->
-           String.compare (Keeper_oauth_account.to_string left)
-             (Keeper_oauth_account.to_string right))
-  in
-  if Sys.file_exists (Filename.concat dir file)
-  then Keeper_oauth_account.default :: others
-  else others
+  Keeper_oauth_account.filed ~dir ~file:(provider_id ^ provider_file_suffix)
 ;;
 
 let attached_accounts ~base_path ~keeper_name ~provider_id =

@@ -393,7 +393,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
   let provider_id = provider.Keeper_oauth_provider.id in
   let identity_dir = Identity_tools.identity_dir ~base_path in
   (match
-     Client_store.save_app ~identity_dir ~provider
+     Client_store.save_app ~identity_dir ~provider ~account:Keeper_oauth_account.default
        { Client_store.App.client_id = "shared-install-app"
        ; client_secret = Some "shared-install-secret"
        ; scopes = [ "read:jira:agent-interface" ]
@@ -608,7 +608,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
        (env_has_entry ~prefix:("CUSTOM_KEEPER_TOKEN=custom-for-" ^ kept) entries)
    | Ok None -> fail "other Keeper has no env projection"
    | Error detail -> failf "local_env_for_keeper for kept: %s" detail);
-  (match Client_store.load_app ~identity_dir ~provider with
+  (match Client_store.load_app ~identity_dir ~provider ~account:Keeper_oauth_account.default with
    | Ok (Some app) -> check string "shared operator app stays intact" "shared-install-app" app.client_id
    | Ok None -> fail "shared operator app was deleted"
    | Error detail -> failf "load_app: %s" detail);

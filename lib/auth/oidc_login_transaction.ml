@@ -170,8 +170,11 @@ let nonce_field = "nonce"
 let invite_field = "invite"
 let return_to_field = "return_to"
 let replaces_field = "replaces"
+let person_field = "person"
+let session_field = "session"
 let google_label = "google"
 let github_label = "github"
+let slack_link_label = "slack_link"
 
 let optional_string = function
   | None -> `Null
@@ -201,12 +204,38 @@ let json_of
     ]
 ;;
 
+(* What a Slack link carries back ([Slack_link.taken]). *)
+type slack_link_taken =
+  { nonce : string
+  ; person : Authz_types.User_id.t
+  ; session : Authz_types.Session_id.t
+  ; return_to : Local_path.t
+  }
+
+let slack_link_json ~started_at_ms ~state (taken : slack_link_taken) : Yojson.Safe.t =
+  `Assoc
+    [ flow_field, `String slack_link_label
+    ; started_at_field, `Int started_at_ms
+    ; state_field, `String state
+    ; nonce_field, `String taken.nonce
+    ; person_field, `String (Authz_types.User_id.to_string taken.person)
+    ; session_field, `String (Authz_types.Session_id.to_string taken.session)
+    ; return_to_field, `String (Local_path.to_string taken.return_to)
+    ]
+;;
+
 type opened =
   | Opened :
       { flow : 'held flow
       ; started_at_ms : int
       ; state : string
       ; taken : 'held taken
+      }
+      -> opened
+  | Opened_slack_link :
+      { started_at_ms : int
+      ; state : string
+      ; taken : slack_link_taken
       }
       -> opened
 
@@ -265,6 +294,27 @@ let opened_of_json : Yojson.Safe.t -> opened option = function
             ; taken = { held = (); code_verifier; invite; return_to; replaces }
             })
      | Some (_ : string) | None -> None)
+  | `Assoc
+      [ (flow_name, `String label)
+      ; (started_at_name, `Int started_at_ms)
+      ; (state_name, `String state)
+      ; (nonce_name, `String nonce)
+      ; (person_name, `String person)
+      ; (session_name, `String session)
+      ; (return_to_name, `String return_to)
+      ]
+    when String.equal flow_name flow_field
+         && String.equal label slack_link_label
+         && String.equal started_at_name started_at_field
+         && String.equal state_name state_field
+         && String.equal nonce_name nonce_field
+         && String.equal person_name person_field
+         && String.equal session_name session_field
+         && String.equal return_to_name return_to_field ->
+    let* person = Result.to_option (Authz_types.User_id.of_string person) in
+    let* session = Result.to_option (Authz_types.Session_id.of_string session) in
+    let* return_to = Local_path.of_string return_to in
+    Some (Opened_slack_link { started_at_ms; state; taken = { nonce; person; session; return_to } })
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
 
@@ -340,6 +390,16 @@ let open_error_to_string = function
   | State_differs -> "the state does not belong to this login"
 ;;
 
+(* The checks of a transaction of the right flow, in the order of
+   [open_error]. *)
+let still_open ~now_ms ~started_at_ms ~sealed_state ~state taken =
+  if now_ms - started_at_ms >= lifetime_ms
+  then Error Expired
+  else if not (Eqaf.equal sealed_state state)
+  then Error State_differs
+  else Ok taken
+;;
+
 let open_
   : type held.
     t -> now_ms:int -> held flow -> Sealed.t -> state:string -> (held taken, open_error) result
@@ -347,13 +407,54 @@ let open_
   fun t ~now_ms flow sealed ~state ->
   match Option.bind (unsealed_json t sealed) opened_of_json with
   | None -> Error Unknown
+  | Some (Opened_slack_link _) -> Error Other_flow
   | Some (Opened opened) ->
     (match same_flow flow opened.flow with
      | None -> Error Other_flow
      | Some Same ->
-       if now_ms - opened.started_at_ms >= lifetime_ms
-       then Error Expired
-       else if not (Eqaf.equal opened.state state)
-       then Error State_differs
-       else Ok opened.taken)
+       still_open
+         ~now_ms
+         ~started_at_ms:opened.started_at_ms
+         ~sealed_state:opened.state
+         ~state
+         opened.taken)
 ;;
+
+module Slack_link = struct
+  type started =
+    { sealed : Sealed.t
+    ; state : string
+    ; nonce : string
+    }
+
+  type taken = slack_link_taken =
+    { nonce : string
+    ; person : Authz_types.User_id.t
+    ; session : Authz_types.Session_id.t
+    ; return_to : Local_path.t
+    }
+
+  let start t ~now_ms ~person ~session ~return_to =
+    let state = Random_id.hex ~bytes:random_bytes in
+    let nonce = Random_id.hex ~bytes:random_bytes in
+    match
+      Sealed.of_string
+        (seal t (slack_link_json ~started_at_ms:now_ms ~state { nonce; person; session; return_to }))
+    with
+    | None -> Error Too_long
+    | Some sealed -> Ok { sealed; state; nonce }
+  ;;
+
+  let open_ t ~now_ms sealed ~state =
+    match Option.bind (unsealed_json t sealed) opened_of_json with
+    | None -> Error Unknown
+    | Some (Opened _) -> Error Other_flow
+    | Some (Opened_slack_link opened) ->
+      still_open
+        ~now_ms
+        ~started_at_ms:opened.started_at_ms
+        ~sealed_state:opened.state
+        ~state
+        opened.taken
+  ;;
+end

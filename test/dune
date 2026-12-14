@@ -105,6 +105,7 @@
 (include stanzas/test_oidc_id_token_signature.inc)
 (include stanzas/test_oidc_google.inc)
 (include stanzas/test_oidc_login_transaction.inc)
+(include stanzas/test_oidc_slack.inc)
 (include stanzas/test_authz_login.inc)
 (include stanzas/test_auth_config_login_clients.inc)
 (include stanzas/test_login_flow.inc)

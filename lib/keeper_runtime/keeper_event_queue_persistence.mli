@@ -399,7 +399,7 @@ val durable_state_exists_result :
 
 val validate_existing_state_read_only_result :
   base_path:string -> keeper_name:string -> (Keeper_event_queue_state.t, string) result
-(** Decode existing durable state and replay its v6 WAL without checkpointing
+(** Decode existing durable state and replay its WAL without checkpointing
     or WAL compaction. A present WAL must be a regular file before the locked
     JSONL read; indirect and non-regular entries are refused. A WAL-only owner is replayed from the row's exact
     complete pre-transition state;
@@ -660,7 +660,8 @@ val enqueue_stimulus_if_absent_result :
   Keeper_event_queue.stimulus ->
   (enqueue_stimulus_result, string) result
 (** Atomically enqueue only when the same typed stimulus is absent from the
-    full durable state: pending and transition outbox. *)
+    full durable state, pending and transition outbox. Retry a visible but
+    unconfirmed write through the same strict snapshot and publication path. *)
 
 val enqueue_stimulus_once_result :
   already_delivered:(unit -> (bool, string) result) ->

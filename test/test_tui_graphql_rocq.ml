@@ -5,14 +5,11 @@ module Work = Masc_tui_protocol.Wire_work
 module Query = Masc_tui_protocol.Verification_specs_graphql_query
 module R = Work.Rocq
 
-let with_env key value f =
-  let saved = Sys.getenv_opt key in
-  Unix.putenv key value;
-  Fun.protect ~finally:(fun () -> Unix.putenv key (Option.value ~default:"" saved)) f
-;;
-
-let with_source f =
+let with_checkout f =
   Eio_main.run @@ fun env ->
+  let prior = Fs_compat.get_fs_opt () in
+  Fun.protect ~finally:(fun () ->
+    match prior with Some fs -> Fs_compat.set_fs fs | None -> Fs_compat.clear_fs ()) @@ fun () ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   let base_path = Filename.temp_dir "rocq-api" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
@@ -22,17 +19,15 @@ let with_source f =
   Unix.mkdir root 0o700;
   let path = Filename.concat root in
   let write name data = Fs_compat.save_file (path name) data in
-  List.iter (fun name -> Unix.mkdir (path name) 0o700) ["proofs"; "proofs/demo"; "lib"; "lib/demo"; "artifacts"; "artifacts/rocq"];
-  List.iter (fun name -> write name name)
-    [ "lib/demo/demo_laws.ml"; "lib/demo/demo_laws.mli"; "proofs/demo/Assumptions.v"
-    ; "proofs/demo/Composition.v"; "proofs/demo/Demo.v"; "proofs/demo/Extract.v"
-    ; "proofs/proof_inventory.py"; "proofs/verification_report.py"; "proofs/verify.sh" ];
+  Rocq_fixture.create ~root;
+  Unix.mkdir (path "artifacts") 0o700;
+  Unix.mkdir (path "artifacts/rocq") 0o700;
   Unix.mkdir (path "external") 0o700;
   Unix.mkdir (path "external/other") 0o700;
   List.iter (fun name -> write ("external/other/" ^ name) "MODULE External")
     [".tla"; "  .tla"; "Valid.tla"];
-  with_env "MASC_SPECS_DIR" (path "external") @@ fun () ->
-  with_env "MASC_LAUNCH_SOURCE_ROOT" root @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_SPECS_DIR" (Some (path "external")) @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_LAUNCH_SOURCE_ROOT" (Some root) @@ fun () ->
   let fetch () =
     let reply = Masc.Graphql_api.handle_query ~config ~caller:(Masc_test_deps.operator_caller ())
         ~allow_mutations:false ~query:Query.compact_query () in
@@ -40,7 +35,11 @@ let with_source f =
     | `Bad_request -> fail reply.body
     | `OK -> Yojson.Safe.from_string reply.body
   in
-  f write fetch
+  f ~env ~base_path ~path ~write ~fetch
+;;
+
+let with_source f =
+  with_checkout (fun ~env:_ ~base_path:_ ~path:_ ~write ~fetch -> f write fetch)
 ;;
 
 let read reply =
@@ -50,18 +49,53 @@ let read reply =
   | Error reason -> fail reason
 ;;
 
-let report = {|{
-  "schema":"masc.rocq.verification.v1","verified_at":100,"coqc":"Coq 8.20.1","ocaml":"5.3.0",
-  "inputs_sha256":"ac33f49c3e0485615f0e363fd57af79a9d491ac24aefe1681846208442afbe14",
-  "suites":[{"suite":"demo","namespace":"MascDemo","proof":"proofs/demo/Demo.v",
-    "extraction":"lib/demo/demo_laws","listed":2,"closed":3}]
-}|}
+let report = Rocq_fixture.report
+
+let test_publication () =
+  let module Observer = Masc_tui_protocol.Wire_observer in
+  with_checkout @@ fun ~env ~base_path ~path ~write ~fetch ->
+  Masc_test_deps.ensure_rng_initialized ();
+  let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+  let mono_clock = Eio.Stdenv.mono_clock env in
+  let decoder = Observer.create_stream_decoder () in
+  let signal = Eio.Condition.create () and count = ref 0 in
+  let callback (event : Masc.Sse.external_event) =
+    Observer.feed_chunk decoder event.ext_frame |> List.iter (fun (delivery : Observer.delivery) ->
+      match delivery.decoded with
+      | Event (Observation_changed {topic = `Verification_specs; scope = `Workspace}) ->
+        incr count;
+        Eio.Condition.broadcast signal
+      | _ -> ())
+  in
+  let refresh action =
+    let previous = !count in
+    action ();
+    Eio.Time.with_timeout_exn (Eio.Stdenv.clock env) 5. (fun () ->
+      while !count = previous do Eio.Condition.await_no_mutex signal done);
+    read (fetch ())
+  in
+  write "proofs/suites.tsv" Rocq_fixture.registry;
+  Eio.Switch.run @@ fun sw ->
+  let id = "rocq-publication:" ^ Random_id.uuid_v7 () in
+  Masc.Sse.subscribe_external ~may_read:(fun _ -> true) ~id ~callback ();
+  Eio.Switch.on_release sw (fun () -> Masc.Sse.unsubscribe_external id);
+  Server_dashboard_observation_broadcast.install ~state ~sw ~mono_clock;
+  (match refresh (fun () -> Server_rocq_source_events.start ~sw ~mono_clock ~report:ignore) with
+   | R.Not_run [_] -> () | _ -> fail "publication has not happened");
+  write "artifacts/rocq/next" report;
+  let publish () = Unix.rename (path "artifacts/rocq/next") (path "artifacts/rocq/verified.json") in
+  (match refresh publish with
+   | R.Verified {results = [_, 3]; _} -> () | _ -> fail "published receipt");
+  match refresh (fun () -> write "proofs/demo/Demo.v" "new proof") with
+  | R.Stale (INPUTS_CHANGED, [_]) -> ()
+  | _ -> fail "source edit invalidates the published result"
+;;
 
 let test_lifecycle () =
   with_source @@ fun write fetch ->
   (match read (fetch ()) with
    | R.Unavailable NO_REGISTRY -> () | _ -> fail "absent registry");
-  write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  write "proofs/suites.tsv" Rocq_fixture.registry;
   (match read (fetch ()) with
    | R.Not_run [{ name = "demo"; listed = 2; _ }] -> () | _ -> fail "registry alone");
   write "artifacts/rocq/verified.json" report;
@@ -87,7 +121,7 @@ let test_lifecycle () =
 
 let test_external_failure () =
   with_source @@ fun write fetch ->
-  write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  write "proofs/suites.tsv" Rocq_fixture.registry;
   write "artifacts/rocq/verified.json" report;
   let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
                                    |> to_assoc) in
@@ -124,7 +158,7 @@ let test_external_failure () =
 
 let test_observed_before_whole_second () =
   with_source @@ fun write fetch ->
-  write "proofs/suites.tsv" "proofs/demo\tMascDemo\tDemo.v\tdemo_laws\tlib/demo\t2\n";
+  write "proofs/suites.tsv" Rocq_fixture.registry;
   write "artifacts/rocq/verified.json" report;
   let snapshot = Yojson.Safe.Util.(fetch () |> member "data" |> member "verificationSpecs"
                                    |> to_assoc) in
@@ -191,5 +225,6 @@ let () =
     [ "roundtrip", [ test_case "registry, result, drift, read failure" `Quick test_lifecycle
                    ; test_case "separate external data errors" `Quick test_external_failure
                    ; test_case "observation clock precision" `Quick test_observed_before_whole_second
-                   ; test_case "inconsistent verification result" `Quick test_inconsistent ] ]
+                   ; test_case "inconsistent verification result" `Quick test_inconsistent
+                   ; test_case "native change through observer SSE and authorized query" `Quick test_publication ] ]
 ;;

@@ -1268,6 +1268,67 @@ let test_notices_that_start_no_read_here () =
         [ `Runtime_metrics; `Machine_live; `Play_seats; `Play_room; `Patchbay ])
     Nav.all_workspaces
 
+let rocq_inspector auth_session =
+  let m = on_workspace ~auth_session Nav.Work in
+  { m with
+    nav = { m.nav with inspector = Some (Nav.Verification_inspector "receipt") };
+    work = Work_store.set_verification_dive_tab Work_store.Verif_tab_specs m.work }
+;;
+
+let receipt : Wire_work.verification_specs =
+  { updated_at = "2026-12-10T09:00:00Z";
+    external_specs = External_specs {entries = []; specs_dir = None};
+    rocq = Some (Wire_work.Rocq.Unavailable NO_REGISTRY) }
+;;
+
+let rocq_reads cmds =
+  List.filter_map (function
+    | Cmd.Http_get {req = Cmd.Get_verification_specs {generation}; _} -> Some generation
+    | _ -> None) (Cmd.flatten cmds)
+;;
+
+let recheck m =
+  let m, commands = observe `Verification_specs m in
+  match rocq_reads commands with
+  | [generation] -> m, generation
+  | _ -> Alcotest.fail "expected one comparison of the checkout"
+;;
+
+let complete (m : Model.t) generation result =
+  let reply = Msg.Reply_verification_specs {generation; result} in
+  fst (Update.step ~now:t0 m (Msg.Http_reply {epoch = m.epoch; reply}))
+;;
+
+let test_rocq_visibility () =
+  let open Alcotest in
+  let worker = rocq_inspector Rbac.worker_session in
+  let initial, first = recheck worker in
+  let hidden = {initial with nav = {initial.nav with inspector = None}} in
+  let invalidated, commands = observe `Verification_specs hidden in
+  check (list int) "hidden tab defers source reads" [] (rocq_reads commands);
+  let late = complete invalidated first (Ok receipt) in
+  check bool "a late response cannot undo the hidden notice" true
+    (Observed.is_stale late.work.verification_specs);
+  let reopened = {late with nav = worker.nav} in
+  check (list int) "return to the inspector requests a new read" [first + 1]
+    (rocq_reads (View_fetches.fetches_for_current_view reopened));
+  let denied = rocq_inspector Rbac.player_session in
+  let _, commands = observe `Verification_specs denied in
+  check (list int) "a notice cannot grant read access" [] (rocq_reads commands)
+;;
+
+let test_rocq_replacement () =
+  let open Alcotest in
+  let first_read, first = recheck (rocq_inspector Rbac.admin_session) in
+  let replacement, second = recheck first_read in
+  let latest = complete replacement second (Ok receipt) in
+  let after = complete latest first (Error (Msg.Decode_error "superseded")) in
+  check bool "superseded failure preserves the new result" true
+    (match after.work.verification_specs with
+     | Observed.Value {data; freshness = Fresh; reading = Idle; _} -> data = receipt
+     | _ -> false)
+;;
+
 let () =
   Alcotest.run "notice_reads"
     [
@@ -1361,6 +1422,9 @@ let () =
             `Quick test_observations_sent_with_runtime_metrics_outdate_the_slot;
           Alcotest.test_case "notices that start no read here" `Quick
             test_notices_that_start_no_read_here ] );
+      ( "Rocq",
+        [ Alcotest.test_case "defer hidden reads and honor access" `Quick test_rocq_visibility;
+          Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

@@ -18,7 +18,7 @@ for p in (ADDONS, ADDONS / "radio"):
 try:
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
-    from public_receiver import BREAKS_CHECKED, SCHEDULE_CHECKED, build_receiver
+    from public_receiver import BREAKS_CHECKED, CONNECTOR_LIMIT, SCHEDULE_CHECKED, build_receiver
     from receiver_breaks import Continuity, Reserve
 except ModuleNotFoundError as exc:
     if exc.name != "aiohttp":
@@ -157,6 +157,30 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await asyncio.wait_for(resp.content.readline(), 2), b"event: update\n")
         finally:
             self.finish.set()
+
+    async def test_open_streams_cannot_starve_snapshots_or_requests(self):
+        self.finish = asyncio.Event()
+        streams = []
+
+        async def listen():
+            resp = await asyncio.wait_for(self.get("/events"), 2)
+            streams.append(resp)
+            self.assertEqual(await asyncio.wait_for(resp.content.readline(), 2), b"event: update\n")
+
+        try:
+            # One stream per pooled connection, then one more of each kind.
+            for _ in range(CONNECTOR_LIMIT):
+                await listen()
+            station = await asyncio.wait_for(self.get("/station"), 1)
+            self.assertEqual(station.headers["X-Radio-Receiver"], "origin")
+            headers = dict(self.address, Origin="https://radio.example", **{"Content-Type": "application/json"})
+            sent = await asyncio.wait_for(self.client.post("/request?ch=main", headers=headers, data=b"{}"), 1)
+            self.assertEqual(sent.status, 201)
+            await listen()
+        finally:
+            self.finish.set()
+            for resp in streams:
+                resp.close()
 
     async def test_existing_and_new_listeners_share_approved_break_then_rejoin_now(self):
         self.assertEqual((await (await self.get()).json())["playing"]["id"], "spoken")

@@ -221,39 +221,49 @@ export function OutlinePanel(props: {
  * now, which a preview read earlier may not be: the panel says so. A pick
  * marks the line in the text when the preview numbers its rows.
  */
-export function KeeperSourcePayload(props: {
+interface KeeperSourceProps {
   readonly keeper: string
   readonly payload: DecodedSourcePayload
   /** A tool result's text; a tool's input (Write) carries text that was
    *  not read from the file. */
   readonly offerOutline: boolean
-}) {
+}
+
+// The outline query is addressed by Keeper and path. Do not carry an open
+// panel or a picked line into another file, tool input or access context.
+export function KeeperSourcePayload(props: KeeperSourceProps) {
   const { source } = props.payload
+  const offered = props.offerOutline && source.kind === 'file_text' && canAccessAdmin(authSession.value)
+  const key = JSON.stringify([props.keeper, source.kind, source.path, props.offerOutline, offered])
+  return html`<${FileView} key=${key} ...${props} offered=${offered} />`
+}
+
+function FileView(props: KeeperSourceProps & { readonly offered: boolean }) {
+  const { source } = props.payload
+  const { offered } = props
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
-  const [formattedPath, setFormattedPath] = useState<string>()
+  const [formatted, setFormatted] = useState(false)
   const lang = languageTagOfPath(source.path)
   const markdown = source.kind === 'file_text' && !!source.text.trim() && (lang === 'md' || lang === 'markdown')
-  const formatted = markdown && formattedPath === source.path
-  const offered = props.offerOutline && source.kind === 'file_text' && canAccessAdmin(authSession.value)
   const toggle = () => {
     if (!open) {
-      setFormattedPath(undefined)
+      setFormatted(false)
       void loadOutline(props.keeper, source.path, 'mount')
     }
     setOpen(!open)
   }
   const view = html`<${SourcePayloadView} payload=${props.payload} highlightLine=${picked}
-    formatted=${formatted && source.kind === 'file_text'
+    formatted=${markdown && formatted && source.kind === 'file_text'
       ? html`<div className="cp-paper" tabIndex=${0}><${ConnectorProse} source=${source.text} /></div>`
       : undefined} />`
   if (!offered && !markdown) return view
   const canJump = source.kind === 'file_text' && source.firstLine !== null
   return html`
-    <div className=${`kp-source-outline${open ? ' is-open' : ''}`} data-testid="keeper-source-outline">
+    <div className=${`kp-source-outline${offered && open ? ' is-open' : ''}`} data-testid="keeper-source-outline">
       <div className="kp-source-outline-bar">
         ${markdown && html`<button type="button" className="rich-code-btn" aria-pressed=${formatted}
-          onClick=${() => { setOpen(false); setFormattedPath(formatted ? undefined : source.path) }}>
+          onClick=${() => { setOpen(false); setFormatted(!formatted) }}>
           ${formatted ? '소스 보기' : '서식 보기'}
         </button>`}
         ${offered && html`<button

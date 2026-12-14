@@ -457,7 +457,7 @@ let add_routes router =
               Dashboard_verification.requests_json ~base_path:config.base_path
                 ?task_id ?limit ?offset ~view ()
             in
-            Http.Response.json_value ~compress:true ~request:req json reqd)
+            Http.Response.json_value_on_cpu ~compress:true ~request:req json reqd)
        )
   |> Server_route.get (Server_route.Token_permission Masc_domain.CanAdmin) "/api/v1/verification/evidence" (fun state operator_id req reqd ->
             let request = req in let config = Mcp_server.workspace_config state in

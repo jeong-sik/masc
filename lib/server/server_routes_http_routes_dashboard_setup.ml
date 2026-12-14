@@ -148,7 +148,7 @@ let handle_telemetry state req reqd =
           `String base_path; query_json; exact_time since_ts; exact_time until_ts;
         ]))
     in
-    let dashboard_telemetry_cache_ttl_sec = 1.0 in
+    let dashboard_telemetry_cache_ttl_sec = 5.0 in
     let compute = Pool_work.cpu ~name:__FUNCTION__ @@ fun () ->
       let result =
         Server_timing.measure timing Telemetry_query (fun () ->
@@ -183,7 +183,9 @@ let handle_telemetry state req reqd =
     in
     let payload =
       Server_timing.measure timing Cache_lookup (fun () ->
-        Dashboard_cache.get_or_compute_payload cache_key
+        Dashboard_cache.get_or_compute_payload
+          ~preparation:Dashboard_cache.Http_encodings
+          cache_key
           ~ttl:dashboard_telemetry_cache_ttl_sec compute)
     in
     Server_cached_read_http.respond ~request:req

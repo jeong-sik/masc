@@ -9,7 +9,7 @@ import {
   subscribeObserverResync,
 } from '../../core/observer'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import { resourceCache, type FetchReason } from '../../core/resource-cache'
 import { apiGet, type ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import type { TaskSourcesGoal_goal$key } from '../../__generated__/TaskSourcesGoal_goal.graphql'
@@ -139,20 +139,6 @@ function decodeExecutionTasks(raw: unknown): ExecutionTasks {
   const shown = asSafeInt(counts?.shown)
   const omitted = total !== null && shown !== null ? Math.max(0, total - shown) : 0
   return { tasks, omitted, retained: diagnostics?.cache_state === 'stale' }
-}
-
-/**
- * The one Tasks read a shell-level surface shares with the Tasks tab: same
- * key, path, TTL and topics, so two readers cost one request. `null` when the
- * session cannot read the workspace.
- */
-export function loadExecutionTasks(reason: FetchReason): Promise<Observed<ExecutionTasks> | null> {
-  if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
-  return resourceCache.fetch(
-    executionKey,
-    (signal) => apiGet(EXECUTION_TASKS_PATH, { signal, decode: decodeExecutionTasks }),
-    { ttlMs: 10_000, topics: taskTopics, reason },
-  )
 }
 
 export function loadTaskSources(reason: FetchReason, selection: 'all' | 'retryable-failures' = 'all') {

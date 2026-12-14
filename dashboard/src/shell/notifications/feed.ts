@@ -16,19 +16,24 @@ import {
   decodeSchedulesResponse,
   type ScheduleRow,
 } from '../../workspaces/work/schedule-observation'
-import { loadExecutionTasks } from '../../workspaces/work/task-sources'
+import { taskTopics } from '../../workspaces/work/task-sources'
+import { decodeTaskItem } from '../../workspaces/work/types'
 import type { AskResolutionFeed, BoardFeedPost, OpenAskFeedRow, TaskFeedItem } from './diff'
 
 /** Refresh triggers may arrive several times a second; reads may not. */
 export const NOTIFICATION_FEED_TTL_MS = 15_000
 
 const boardKey = 'shell:notifications:board'
+const tasksKey = 'shell:notifications:tasks'
 const asksKey = 'shell:notifications:asks'
 const schedulesKey = 'shell:notifications:schedules'
 
 /** The Board tab's default view (signal-only, system posts out), shorter. */
 export const NOTIFICATION_BOARD_PATH =
   '/api/v1/dashboard/board?sort_by=recent&limit=50&signal_only=true&exclude_system=true'
+/** Compact Tasks view omitting description and handoff_context blobs (~90% smaller). */
+export const NOTIFICATION_TASKS_PATH =
+  '/api/v1/dashboard/execution?light=true&view=tasks_summary'
 const OPEN_ASKS_PATH = '/api/v1/keepers/asks?include_resolved=false'
 /** Active rows only: a finished run is read from `lastWake`, an ended one from its absence. */
 const SCHEDULES_PATH = '/api/v1/dashboard/scheduled-automation?active_only=true'
@@ -111,8 +116,24 @@ export async function readSchedulesFeed(reason: FetchReason): Promise<ScheduleFe
   ))
 }
 
+function decodeTasksFeed(raw: unknown): TaskFeedItem[] {
+  if (!isRecord(raw) || !Array.isArray(raw.tasks)) {
+    throw new Error('Task 목록 응답 형식이 잘못되었습니다.')
+  }
+  const tasks: TaskFeedItem[] = []
+  for (const row of raw.tasks) {
+    const task = decodeTaskItem(row)
+    if (task !== null) tasks.push(task)
+  }
+  return tasks
+}
+
 export async function readTasksFeed(reason: FetchReason): Promise<readonly TaskFeedItem[] | null> {
-  return valueOf(await loadExecutionTasks(reason))?.tasks ?? null
+  return valueOf(await resourceCache.fetch<readonly TaskFeedItem[]>(
+    tasksKey,
+    (signal) => apiGet<readonly TaskFeedItem[]>(NOTIFICATION_TASKS_PATH, { signal, decode: decodeTasksFeed }),
+    { ...options(reason), topics: taskTopics },
+  ))
 }
 
 /** Seconds on the wire (`answered_at`, `withdrawn_at`), or null when absent. */

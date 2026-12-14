@@ -547,27 +547,48 @@ let read_tool_metrics ~masc_root ?keeper_name ~n ?since_ts ?until_ts () =
    raise the ceiling.
 
    Projecting to the timestamp during the read costs one float per row instead
-   of one tree. Store classification and failure handling mirror
-   {!read_fixed_source} exactly, including that only [Dated_jsonl.open_store] is
-   guarded — a read that raises still propagates. Entries are not tagged
-   because nothing downstream sees them. *)
-let probe_latest_ts location source ~n : float option =
+   of one tree, and reuses [latest_ts_view]'s file-identity cache shared with
+   [store_summary_stats]. Both store open and recent-view read are guarded so a
+   single unreadable or concurrently truncated keeper store degrades to
+   [Probe_skip] instead of failing the unified read. *)
+type latest_ts_probe =
+  | Probe_skip
+  | Probe_no_ts
+  | Probe_latest of float
+
+let probe_latest_ts location source : latest_ts_probe =
   match
     classify_store_dir source ~site:"probe_latest_ts_dir"
       (Dated_jsonl.Store.dir location)
   with
-  | Store_missing | Store_invalid -> None
+  | Store_missing | Store_invalid -> Probe_skip
   | Store_directory ->
-    match Dated_jsonl.open_store location with
-    | store ->
-      Dated_jsonl.filter_map_recent store n ~f:(fun json ->
-        let ts = extract_ts json in
-        if ts > 0.0 then Some ts else None)
-      |> List.fold_left max_ts_opt None
-    | exception (Eio.Cancel.Cancelled _ as e) -> raise e
-    | exception exn ->
-      observe_source_read_failure_exn source ~site:"probe_latest_ts" exn;
-      None
+    (try
+       let store = Dated_jsonl.open_store location in
+       match
+         Dated_jsonl.read_recent_view latest_ts_view store
+         |> List.fold_left max_ts_opt None
+       with
+       | Some ts -> Probe_latest ts
+       | None -> Probe_no_ts
+     with
+     | Eio.Cancel.Cancelled _ as e -> raise e
+     | exn ->
+       observe_source_read_failure_exn source ~site:"probe_latest_ts" exn;
+       Probe_skip)
+
+(* Stores are append-ordered; skipping a directory whose newest 64 rows all
+   predate [since_ts] avoids opening idle keeper stores on windowed queries.
+   [Probe_skip] avoids re-opening a missing/invalid store or double-counting
+   its failure metric; [Probe_no_ts] falls through conservatively. *)
+let store_may_contain_since location source ~since_ts =
+  match since_ts with
+  | None -> true
+  | Some since ->
+    (match probe_latest_ts location source with
+     | Probe_skip -> false
+     | Probe_latest latest -> latest >= since
+     | Probe_no_ts -> true)
 
 (* ── Read keeper metrics (per-keeper directories) ───── *)
 
@@ -579,34 +600,36 @@ let read_keeper_metrics ~masc_root ?keeper_name ?since_ts ?until_ts ~n () :
     | Some name -> List.filter (fun (k, _) -> String.equal k name) dirs
   in
   merge_newest_bounded ~target:n dirs ~read:(fun (name, _dir) ->
-    read_fixed_source (keeper_metric_location ~masc_root name) Keeper_metric ~n
-      ?since_ts ?until_ts ())
+    let location = keeper_metric_location ~masc_root name in
+    if not (store_may_contain_since location Keeper_metric ~since_ts) then []
+    else
+      read_fixed_source location Keeper_metric ~n ?since_ts ?until_ts ())
 
 let read_keeper_metrics_fast_top ~masc_root ~n () : Yojson.Safe.t list =
   let target = n + 1 in
-  let probe_limit = min latest_ts_probe_rows target in
+  if target <= 0 then []
+  else
   let dirs = discover_keeper_metric_dirs masc_root in
   let probes =
     List.filter_map
       (fun (name, _dir) ->
         let location = keeper_metric_location ~masc_root name in
-        match probe_latest_ts location Keeper_metric ~n:probe_limit with
-        | None -> None
-        | Some latest_ts -> Some (name, location, latest_ts))
+        match probe_latest_ts location Keeper_metric with
+        | Probe_skip | Probe_no_ts -> None
+        | Probe_latest latest_ts -> Some (name, location, latest_ts))
       dirs
     |> List.sort (fun (_, _, a) (_, _, b) -> Float.compare b a)
   in
   let rec loop acc = function
     | [] -> acc
     | (_name, location, latest_ts) :: rest ->
-      let acc = sort_newest_first acc |> List.take target in
       let cutoff =
         if List.length acc < target then None
         else List.nth_opt acc (target - 1) |> Option.map extract_ts
       in
       (match cutoff with
        | Some ts when latest_ts < ts -> acc
-       | _ ->
+       | Some _ | None ->
          (* Re-read rather than reusing probe rows. Holding them to save this
             read for small [target] is what made the probe cost scale with
             keeper count; the cutoff above already skips most directories, so
@@ -623,6 +646,20 @@ let read_keeper_metrics_fast_top ~masc_root ~n () : Yojson.Safe.t list =
 let dated_jsonl_entries store ~n ?since_ts ?until_ts () =
   bounded_entries_for_window store ~n ?since_ts ?until_ts ()
 
+let read_execution_receipt_store ~location ~dir ~n ?since_ts ?until_ts () =
+  try
+    let store = Dated_jsonl.open_store location in
+    dated_jsonl_entries store ~n ?since_ts ?until_ts ()
+    |> List.map (tag_entry Execution_receipt)
+  with
+  | Eio.Cancel.Cancelled _ as e -> raise e
+  | exn ->
+    observe_source_read_failure_exn Execution_receipt
+      ~site:"read_execution_receipts" exn;
+    Log.Telemetry.warn
+      "read_execution_receipts: store open failed for %s" dir;
+    []
+
 let read_execution_receipts ~masc_root ?keeper_name ?since_ts ?until_ts ~n ()
     : Yojson.Safe.t list =
   let dirs = discover_execution_receipt_dirs masc_root in
@@ -633,20 +670,41 @@ let read_execution_receipts ~masc_root ?keeper_name ?since_ts ?until_ts ~n ()
   in
   merge_newest_bounded ~target:n dirs
     ~read:(fun (name, dir) ->
-      try
-        let store =
-          Dated_jsonl.open_store (execution_receipt_location ~masc_root name)
-        in
-        dated_jsonl_entries store ~n ?since_ts ?until_ts ()
-        |> List.map (tag_entry Execution_receipt)
-      with
-      | Eio.Cancel.Cancelled _ as e -> raise e
-      | exn ->
-        observe_source_read_failure_exn Execution_receipt
-          ~site:"read_execution_receipts" exn;
-        Log.Telemetry.warn
-          "read_execution_receipts: store open failed for %s" dir;
-        [])
+      let location = execution_receipt_location ~masc_root name in
+      if not (store_may_contain_since location Execution_receipt ~since_ts) then []
+      else read_execution_receipt_store ~location ~dir ~n ?since_ts ?until_ts ())
+
+let read_execution_receipts_fast_top ~masc_root ~n () : Yojson.Safe.t list =
+  let target = n + 1 in
+  if target <= 0 then []
+  else
+  let dirs = discover_execution_receipt_dirs masc_root in
+  let probes =
+    List.filter_map
+      (fun (name, dir) ->
+        let location = execution_receipt_location ~masc_root name in
+        match probe_latest_ts location Execution_receipt with
+        | Probe_skip | Probe_no_ts -> None
+        | Probe_latest latest_ts -> Some (dir, location, latest_ts))
+      dirs
+    |> List.sort (fun (_, _, a) (_, _, b) -> Float.compare b a)
+  in
+  let rec loop acc = function
+    | [] -> acc
+    | (dir, location, latest_ts) :: rest ->
+      let cutoff =
+        if List.length acc < target then None
+        else List.nth_opt acc (target - 1) |> Option.map extract_ts
+      in
+      (match cutoff with
+       | Some ts when latest_ts < ts -> acc
+       | Some _ | None ->
+         let entries =
+           read_execution_receipt_store ~location ~dir ~n:target ()
+         in
+         loop (sort_newest_first (entries @ acc) |> List.take target) rest)
+  in
+  loop [] probes
 
 let read_trajectory_file path ~max_lines ?since_ts ?until_ts () =
   if
@@ -692,19 +750,17 @@ let read_trajectory_file path ~max_lines ?since_ts ?until_ts () =
 
 (* A trace file whose last write predates [since_ts] cannot hold entries in the
    requested window: traces are append-ordered, so the file mtime tracks the
-   newest entry. Skip such files without opening them. Observatory polls a 1h
-   window, but the store keeps ~84 trace files across keepers (most >7d old), so
-   the windowed read tail-read every one (#20665 bounded per-file lines but not
-   the file fan-out — measured 3.2s windowed vs 0.25s no-window). mtime-skip
-   cuts the per-call fan-out from all-files to in-window-files. Conservative on
-   stat failure (keeps the file) and when no window is requested. *)
-let trace_file_within_since ~since_ts path =
-  match since_ts with
-  | None -> true
-  | Some since ->
-    (match Unix.stat path with
-     | st -> st.Unix.st_mtime >= since
-     | exception _ -> true)  (* cancel-guard-ok: guards a blocking syscall: no Eio cancellation point *)
+   newest entry. Ordering candidate trace files newest-mtime first lets both
+   windowed and unwindowed top-N reads stop as soon as [max_lines] entries are
+   strictly newer than the remaining files' mtimes (with a conservative 60 s
+   clock-skew margin). Conservative on stat failure ([Float.infinity], read
+   first and never skipped). *)
+let trace_file_mtime_skew_margin_s = 60.0
+
+let stat_trace_file_mtime path =
+  match Unix.stat path with
+  | st -> Some st.Unix.st_mtime
+  | exception _ -> None  (* cancel-guard-ok: guards a blocking syscall: no Eio cancellation point *)
 
 let read_trajectory_tool_calls ~masc_root ?keeper_name ?since_ts ?until_ts ~n ()
     : Yojson.Safe.t list =
@@ -719,21 +775,48 @@ let read_trajectory_tool_calls ~masc_root ?keeper_name ?since_ts ?until_ts ~n ()
      [List.take n] still trims the merged set; this only stops the read itself
      from being unbounded (the freeze cause). *)
   let max_lines = if n <= 0 then unbounded_window_scan_cap else n in
-  let entries =
-    merge_newest_bounded ~target:max_lines dirs
-      ~read:(fun (_name, dir) ->
+  let candidate_files =
+    List.concat_map
+      (fun (_name, dir) ->
         protect_source_read Trajectory_tool_call
           ~site:"read_trajectory_tool_calls_readdir" ~default:[] (fun () ->
           Sys.readdir dir
           |> Array.to_list
-          |> List.filter (fun name ->
-               Filename.check_suffix name ".jsonl"
-               && trace_file_within_since ~since_ts (Filename.concat dir name))
-          |> List.concat_map (fun name ->
-               read_trajectory_file
-                 (Filename.concat dir name)
-                 ~max_lines ?since_ts ?until_ts ())))
+          |> List.filter_map (fun name ->
+               if not (Filename.check_suffix name ".jsonl") then None
+               else
+                 let path = Filename.concat dir name in
+                 match stat_trace_file_mtime path, since_ts with
+                 | Some mtime, Some since when mtime < since -> None
+                 | Some mtime, (Some _ | None) -> Some (path, mtime)
+                 | None, (Some _ | None) -> Some (path, Float.infinity))))
+      dirs
+    |> List.sort (fun (_, a) (_, b) -> Float.compare b a)
   in
+  let rec loop acc = function
+    | [] -> acc
+    | (path, file_mtime) :: rest ->
+      let cutoff =
+        if List.length acc < max_lines then None
+        else List.nth_opt acc (max_lines - 1) |> Option.map extract_ts
+      in
+      (match cutoff with
+       | Some ts
+         when Float.is_finite file_mtime
+              && ts -. trace_file_mtime_skew_margin_s > file_mtime ->
+         acc
+       | Some _ | None ->
+         let slice =
+           read_trajectory_file path ~max_lines ?since_ts ?until_ts ()
+         in
+         let next_acc =
+           match slice with
+           | [] -> acc
+           | _ -> sort_newest_first (slice @ acc) |> List.take max_lines
+         in
+         loop next_acc rest)
+  in
+  let entries = loop [] candidate_files in
   let entries = sort_newest_first entries in
   let entries = if n <= 0 then entries else List.take n entries in
   List.map (tag_entry Trajectory_tool_call) entries
@@ -775,6 +858,7 @@ let read_unified_result ~masc_root ?(sources = all_sources)
      [limited = n > 0] branch — and with it the unbounded per_source = 0 path
      that let one request scan every store to its own cap — is gone. *)
   let n = read_limit_to_int limit in
+  let offset = max 0 offset in
   let has_filter =
     Option.is_some keeper_name || Option.is_some session_id
     || Option.is_some operation_id || Option.is_some worker_run_id
@@ -807,7 +891,7 @@ let read_unified_result ~masc_root ?(sources = all_sources)
       (match source with
       | Keeper_metric ->
         if Option.is_none keeper_name && not has_filter then
-          read_keeper_metrics_fast_top ~masc_root ~n ()
+          read_keeper_metrics_fast_top ~masc_root ~n:(n + offset) ()
         else
           read_keeper_metrics ~masc_root ?keeper_name ?since_ts ?until_ts
             ~n:per_source ()
@@ -815,8 +899,11 @@ let read_unified_result ~masc_root ?(sources = all_sources)
         read_trajectory_tool_calls ~masc_root ?keeper_name ?since_ts ?until_ts
           ~n:per_source ()
       | Execution_receipt ->
-        read_execution_receipts ~masc_root ?keeper_name ?since_ts ?until_ts
-          ~n:per_source ()
+        if Option.is_none keeper_name && not has_filter then
+          read_execution_receipts_fast_top ~masc_root ~n:(n + offset) ()
+        else
+          read_execution_receipts ~masc_root ?keeper_name ?since_ts ?until_ts
+            ~n:per_source ()
       | Goal_event ->
         read_goal_events ~masc_root ?since_ts ?until_ts ~n:per_source ()
       | Tool_metric ->

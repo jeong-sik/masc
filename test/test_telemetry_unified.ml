@@ -1613,6 +1613,72 @@ let thinking_row ~ts =
        ])
   ^ "\n"
 
+let test_fast_top_execution_receipts_and_trajectory_cutoff () =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let dir = tmpdir "telem_fast_top_receipts_traj" in
+  let root = masc_root dir in
+  let store_root = Dated_jsonl.Store.root_of_masc_dir root in
+  let write_receipt keeper iso trace_id =
+    let loc = Dated_jsonl.Store.keeper store_root ~keeper Execution_receipts in
+    Fs_compat.mkdir_p (Dated_jsonl.Store.dir loc);
+    write_jsonl loc
+      [ `Assoc
+          [ ("recorded_at", `String iso)
+          ; ("ended_at", `String iso)
+          ; ("keeper_name", `String keeper)
+          ; ("trace_id", `String trace_id)
+          ; ("outcome", `String "completed")
+          ] ]
+  in
+  write_receipt "ancient_keeper" "2025-12-31T00:00:01Z" "rcpt-0";
+  write_receipt "old_keeper" "2026-01-01T00:00:01Z" "rcpt-1";
+  write_receipt "mid_keeper" "2026-01-02T00:00:01Z" "rcpt-2";
+  write_receipt "new_keeper" "2026-01-03T00:00:01Z" "rcpt-3";
+  let page1 =
+    Telemetry_unified.read_unified_result
+      ~masc_root:root
+      ~sources:[ Telemetry_unified.Execution_receipt ]
+      ~limit:(Telemetry_unified.read_limit_of_int 1)
+      ~offset:1
+      ()
+  in
+  Alcotest.(check int) "offset=1 returns second newest receipt" 1 (List.length page1.entries);
+  Alcotest.(check string) "second newest receipt is mid_keeper" "rcpt-2"
+    (List.hd page1.entries |> json_string_field "trace_id");
+  Alcotest.(check bool) "truncated when older receipts remain" true page1.truncated;
+  let now = Unix.gettimeofday () in
+  let old_dir = Filename.concat root "trajectories/old_keeper" in
+  let new_dir = Filename.concat root "trajectories/new_keeper" in
+  Fs_compat.mkdir_p old_dir;
+  Fs_compat.mkdir_p new_dir;
+  let old_trace = Filename.concat old_dir "trace-old.jsonl" in
+  let new_trace = Filename.concat new_dir "trace-new.jsonl" in
+  (* Include a malformed line in the stale file: if mtime cutoff skips reading
+     [old_trace], the parse-error metric must not increment. *)
+  Fs_compat.append_lines old_trace
+    ("{not-json\n" ^ trajectory_row ~ts:(now -. 7200.0) ~tool_name:"old_tool");
+  Unix.utimes old_trace (now -. 7200.0) (now -. 7200.0);
+  Fs_compat.append_lines new_trace (trajectory_row ~ts:(now -. 10.0) ~tool_name:"new_tool_1");
+  Fs_compat.append_lines new_trace (trajectory_row ~ts:(now -. 5.0) ~tool_name:"new_tool_2");
+  let parse_failures_before =
+    source_read_failure_metric "trajectory_tool_call" "read_trajectory_file_parse"
+  in
+  let traj =
+    Telemetry_unified.read_unified_result
+      ~masc_root:root
+      ~sources:[ Telemetry_unified.Trajectory_tool_call ]
+      ~limit:(Telemetry_unified.read_limit_of_int 1)
+      ()
+  in
+  Alcotest.(check int) "top-1 trajectory returned" 1 (List.length traj.entries);
+  Alcotest.(check string) "newest trajectory tool selected" "new_tool_2"
+    (List.hd traj.entries |> json_string_field "tool_name");
+  Alcotest.(check bool) "trajectory truncated when 2 newest rows exist" true traj.truncated;
+  Alcotest.(check (float 0.001)) "stale trajectory file was skipped before parsing"
+    parse_failures_before
+    (source_read_failure_metric "trajectory_tool_call" "read_trajectory_file_parse")
+
 (* The (count, latest_ts) summary must (a) count only tool-call rows,
    (b) pick appended rows up on the next call without any cache reset —
    the snapshot loop calls this every 2 s and must not re-parse the whole
@@ -1860,6 +1926,8 @@ let () =
             test_read_limit_has_no_unbounded_form;
           Alcotest.test_case "trajectory and receipts" `Quick
             test_read_unified_reads_trajectory_and_execution_receipts;
+          Alcotest.test_case "fast-top execution receipts and trajectory cutoff" `Quick
+            test_fast_top_execution_receipts_and_trajectory_cutoff;
           Alcotest.test_case "runtime contract scope filter" `Quick
             test_scope_filter_matches_runtime_contract_fields;
           Alcotest.test_case "goal events" `Quick

@@ -1,0 +1,90 @@
+name: Keeper review wake
+
+# Wakes the review Keeper of the MASC installation that reviews this
+# repository, through a signed Patchbay webhook (masc_v1), when a pull request
+# needs a review or a re-review: it was opened or reopened ready, it was
+# marked ready, new commits arrived while it was ready, or a review was
+# requested again. The Keeper reviews that pull request at the reported head
+# instead of scanning every open pull request on a timer.
+#
+# The receiver address and the signing key are repository secrets. A fork's
+# pull request runs without secrets, and a copy of this repository without
+# them sends nothing. A failed delivery only warns: the pull request itself is
+# fine, and the Keeper's hourly sweep finds a pull request whose wake was lost.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, review_requested]
+
+permissions: {}
+
+# One wake per burst. Opening a pull request, requesting its reviewers and the
+# first pushes arrive within seconds of each other. Each event cancels the
+# waiting run of the same pull request, so only the newest one sends, and it
+# reports the newest head.
+concurrency:
+  group: keeper-review-wake-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  wake:
+    if: github.event.pull_request.draft == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Let the burst settle
+        run: sleep 60
+      - name: Send the signed wake
+        env:
+          WAKE_URL: ${{ secrets.MASC_REVIEW_WEBHOOK_URL }}
+          WAKE_KEY: ${{ secrets.MASC_REVIEW_WEBHOOK_KEY }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, hmac, json, os, time, urllib.error, urllib.request
+
+          url, key = os.environ["WAKE_URL"], os.environ["WAKE_KEY"]
+          if not url or not key:
+              print("No review wake is configured for this repository.")
+              raise SystemExit(0)
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as f:
+              event = json.load(f)
+          pr = event["pull_request"]
+          payload = {
+              "repository": os.environ["GITHUB_REPOSITORY"],
+              "action": event["action"],
+              "pull_request": {
+                  "number": pr["number"],
+                  "title": pr["title"],
+                  "url": pr["html_url"],
+                  "head_sha": pr["head"]["sha"],
+                  "base": pr["base"]["ref"],
+                  "author": pr["user"]["login"],
+              },
+          }
+          reviewer = event.get("requested_reviewer")
+          if reviewer:
+              payload["requested_reviewer"] = reviewer["login"]
+          # A re-run repeats the delivery ID and body, so MASC keeps one receipt.
+          body = json.dumps(
+              {"delivery_id": "github-actions-" + os.environ["GITHUB_RUN_ID"], "payload": payload},
+              sort_keys=True, separators=(",", ":"), ensure_ascii=False,
+          ).encode()
+          signature = "sha256=" + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
+          request = urllib.request.Request(url, data=body, method="POST", headers={
+              "Content-Type": "application/json", "X-MASC-Signature": signature,
+          })
+          detail = "no attempt"
+          for attempt in range(3):
+              try:
+                  with urllib.request.urlopen(request, timeout=30) as response:
+                      print("MASC answered", response.status, response.read(200).decode(errors="replace"))
+                      raise SystemExit(0)
+              except urllib.error.HTTPError as error:
+                  if error.code < 500:
+                      print(f"::warning::MASC refused the review wake with HTTP {error.code}")
+                      raise SystemExit(0)
+                  detail = f"HTTP {error.code}"
+              except (urllib.error.URLError, TimeoutError) as error:
+                  detail = type(error).__name__
+              time.sleep(10 * (attempt + 1))
+          print(f"::warning::The review wake was not delivered ({detail})")
+          PY

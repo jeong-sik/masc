@@ -9,15 +9,18 @@ import type { WebhookVisibility } from './external-activity'
 
 // Hiding only narrows this list. Cables keep firing and delivering.
 export type PatchVisibility = 'all' | 'hidden'
+// Hiding only narrows this list. Unstructured tool calls remain recorded.
+export type RawToolVisibility = 'all' | 'hidden'
 
 interface View {
   readonly compact: boolean
   readonly webhooks: WebhookVisibility
   readonly patches: PatchVisibility
+  readonly rawTools: RawToolVisibility
   readonly filters: TimelineFilters
 }
 
-const defaults: View = { compact: false, webhooks: 'all', patches: 'all', filters: {} }
+const defaults: View = { compact: false, webhooks: 'all', patches: 'all', rawTools: 'all', filters: {} }
 
 export function timelinePreferenceKey(session: AuthSession) {
   if (session.kind !== 'signed_in' || !session.accountId || !session.workspaceId) return null
@@ -60,6 +63,7 @@ const storedView = Schema.decodeUnknownSync(Schema.Struct({
   webhooks: Schema.Literal('all', 'problems', 'hidden'),
   // A view saved before this choice existed keeps its other settings.
   patches: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
+  rawTools: Schema.optionalWith(Schema.Literal('all', 'hidden'), { default: () => 'all' as const }),
   filters: Schema.Struct({
     flow: Schema.optional(Schema.Literal('in', 'out', 'tool', 'patch')),
     keepers: ids, services: ids,

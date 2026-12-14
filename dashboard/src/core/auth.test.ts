@@ -783,4 +783,63 @@ describe('core/auth', () => {
       removeItemSpy.mockRestore()
     }
   })
+
+  it('launches /health, /auth/session, and /api/v1/auth/whoami concurrently for returning signed-in browsers', async () => {
+    localStorage.setItem('masc.core.account_marker', 'usr-returning')
+    const started: string[] = []
+    let releaseHealth!: () => void
+    const healthGate = new Promise<void>((resolve) => {
+      releaseHealth = resolve
+    })
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      started.push(url)
+      if (url === '/health') {
+        await healthGate
+        return jsonResponse({ account_mode: 'Multi_account', auth_methods: { google: false, github: false, local_operator: true } })
+      }
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'usr-returning', csrf_token: 'csrf-ret' })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'usr-returning' }, role: 'admin' })
+      }
+      throw new Error(`unexpected url: ${url}`)
+    })
+
+    const pending = bootstrapAuthSession({ fetchImpl: fetchMock as unknown as typeof fetch })
+    // All three probes must already be in flight before /health resolves.
+    expect(started).toEqual(['/health', '/auth/session', '/api/v1/auth/whoami'])
+    releaseHealth()
+    const session = await pending
+    expect(session).toMatchObject({
+      kind: 'signed_in',
+      accountId: 'usr-returning',
+      role: 'admin',
+      csrfToken: 'csrf-ret',
+    })
+  })
+
+  it('aborts speculative /auth/session and /api/v1/auth/whoami probes when /health fails', async () => {
+    localStorage.setItem('masc.core.account_marker', 'usr-returning')
+    const signals = new Map<string, AbortSignal | undefined>()
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      signals.set(url, init?.signal ?? undefined)
+      if (url === '/health') return new Response(null, { status: 503 })
+      return await new Promise<Response>((_resolve, reject) => {
+        const onAbort = () => reject(new DOMException('aborted', 'AbortError'))
+        if (init?.signal?.aborted) {
+          onAbort()
+          return
+        }
+        init?.signal?.addEventListener('abort', onAbort, { once: true })
+      })
+    })
+
+    const session = await bootstrapAuthSession({ fetchImpl: fetchMock as unknown as typeof fetch })
+    expect(session).toEqual({ kind: 'unavailable', reason: 'GET /health failed (503)' })
+    expect(signals.get('/auth/session')?.aborted).toBe(true)
+    expect(signals.get('/api/v1/auth/whoami')?.aborted).toBe(true)
+  })
 })

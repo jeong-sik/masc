@@ -294,18 +294,21 @@ module Response : sig
       [content-type] (RFC 9110 section 15.4.5). *)
   val not_modified : headers:(string * string) list -> Http_reqd.t -> unit
 
-  (** [`Not_modified] with the strong [ETag] ["\"<etag>\""] and the given
-      [Cache-Control], and no body: the answer {!bytes_cached} gives a request
-      that already holds the tag. *)
+  (** [`Not_modified] with the strong [ETag] ["\"<etag>\""], the given
+      [Cache-Control], any [extra_headers] (such as [Vary]), and no body: the
+      answer {!bytes_cached} gives a request that already holds the tag. *)
   val bytes_not_modified :
+    ?extra_headers:(string * string) list ->
     etag:string -> cache_control:string -> Http_reqd.t -> unit
 
-  (** A [`OK] body under a strong [ETag] of ["\"<etag>\""] and the given
-      [Cache-Control], or {!bytes_not_modified} when the request already
-      holds that tag ({!request_holds_tag}). The body is sent as it is;
-      formats that are already compressed gain nothing from a second pass. *)
+  (** A [`OK] body under a strong [ETag] of ["\"<etag>\""], the given
+      [Cache-Control], and any [extra_headers] (such as [Vary]), or
+      {!bytes_not_modified} when the request already holds that tag
+      ({!request_holds_tag}). The body is sent as it is; formats that are
+      already compressed gain nothing from a second pass. *)
   val bytes_cached
-    :  etag:string
+    :  ?extra_headers:(string * string) list
+    -> etag:string
     -> cache_control:string
     -> request:Httpun.Request.t
     -> content_type:string

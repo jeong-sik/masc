@@ -11,9 +11,15 @@ let file_name = "portrait.png"
    into any avatar the dashboard draws, and still quick to draw. *)
 let default_size = 160
 
-(* Store the image but revalidate before reuse: the tag says whether the
-   copy is still this binary's drawing. *)
-let cache_control = "no-cache"
+(* Avatars are auth-gated per session ([Vary: Cookie, Authorization]). Allow a
+   bounded browser reuse window with background revalidation so reloads and new
+   tabs do not block on dozens of portrait revalidations across a high-RTT link,
+   while keeping equipment/binary staleness tightly bounded. Requests that bind
+   [expected_equipment] still send [no-cache] so equipment-drift 409 responses
+   always revalidate. *)
+let cache_control = "private, max-age=60, stale-while-revalidate=300"
+let equipment_bound_cache_control = "no-cache"
+let credential_vary_headers = [ "vary", "Cookie, Authorization" ]
 
 (* A budget in bytes rather than a count of entries, because one 512 px
    portrait weighs as much as dozens of the 64 px ones the dashboard asks
@@ -259,6 +265,17 @@ let handle_get state request reqd name =
   | Invalid_preview id -> refuse `Bad_request (Printf.sprintf "unknown portrait item: %s" id)
   | Lookup_failed message -> refuse `Service_unavailable message
   | Encode_failed message -> refuse `Internal_server_error message
-  | Not_modified etag -> Http.Response.bytes_not_modified ~etag ~cache_control reqd
+  | Not_modified etag ->
+    let cc =
+      match expected_equipment with
+      | Some _ -> equipment_bound_cache_control
+      | None -> cache_control
+    in
+    Http.Response.bytes_not_modified ~extra_headers:credential_vary_headers ~etag ~cache_control:cc reqd
   | Png { etag; png } ->
-    Http.Response.bytes_cached ~etag ~cache_control ~request ~content_type:"image/png" png reqd
+    let cc =
+      match expected_equipment with
+      | Some _ -> equipment_bound_cache_control
+      | None -> cache_control
+    in
+    Http.Response.bytes_cached ~extra_headers:credential_vary_headers ~etag ~cache_control:cc ~request ~content_type:"image/png" png reqd

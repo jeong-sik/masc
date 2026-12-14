@@ -19,11 +19,18 @@
 
     The picture depends on nothing but the running binary, the name, framing, size, effective style and equipment, so its strong entity tag is made from those inputs before anything
     is drawn: a request that already holds the tag gets [304 Not Modified]
-    without a drawing. [Cache-Control: no-cache] makes the browser keep the
-    file and revalidate it. A new binary gives new tags, so a change to the
-    drawing is never served under an old one. Drawn images are kept in a
-    small cache bounded by bytes. [preview] optionally replaces one slot in
-    the drawing with a catalog accessory; it never buys or persists equipment. *)
+    without a drawing. Plain reads send
+    [Cache-Control: private, max-age=60, stale-while-revalidate=300] and
+    [Vary: Cookie, Authorization] so reloads and new tabs reuse avatars within a
+    short credential-scoped window without dozens of blocking revalidations (at
+    the cost of up to 60s fresh / 300s background-revalidated staleness on
+    unbound reads); [expected_equipment]-bound reads send
+    [Cache-Control: no-cache] and [Vary: Cookie, Authorization] so
+    equipment-drift 409 checks always revalidate. A new binary gives new strong
+    tags, so once revalidated a change to the drawing is never served under an
+    old tag. Drawn images are kept in a small cache bounded by bytes.
+    [preview] optionally replaces one slot in the drawing with a catalog
+    accessory; it never buys or persists equipment. *)
 
 val route : string -> string option
 (** The Keeper name when the path is exactly

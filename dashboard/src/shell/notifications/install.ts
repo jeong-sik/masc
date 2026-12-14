@@ -17,25 +17,46 @@ import {
 } from './store'
 
 type NotificationEngine = typeof import('./engine')
+export type NotificationFeedKey = import('./engine').NotificationFeedKey
 
 /** The floor on how late an event is noticed with the stream quiet. */
 export const NOTIFICATION_REFRESH_MS = 60_000
 /** Observer frames arrive in bursts; one re-read serves the burst. */
 export const NOTIFICATION_SSE_DEBOUNCE_MS = 1_500
 
-/** Topics whose data a notification is derived from. Unknown ones are ignored. */
-export const NOTIFICATION_TOPICS: ReadonlySet<string> = new Set([
+/** Maps each observer topic to the specific feed(s) it affects, so an event on
+ *  one surface does not re-read unrelated heavy feeds (tasks, schedules, board). */
+export const NOTIFICATION_TOPIC_FEEDS: Readonly<Record<string, readonly NotificationFeedKey[]>> = {
   // Board
-  'board', 'board_changed', 'board_post', 'board_comment', 'notifications/board',
+  board: ['board'],
+  board_changed: ['board'],
+  board_post: ['board'],
+  board_comment: ['board'],
+  'notifications/board': ['board'],
   // Tasks and verdicts
-  'task', 'tasks', 'task_updated', 'backlog', 'planning',
-  'verification', 'verification_requests',
+  task: ['tasks'],
+  tasks: ['tasks'],
+  task_updated: ['tasks'],
+  backlog: ['tasks'],
+  planning: ['tasks'],
+  verification: ['tasks'],
+  verification_requests: ['tasks'],
   // Keeper asks
-  'ask', 'asks', 'keeper_ask', 'keeper_asks',
+  ask: ['asks'],
+  asks: ['asks'],
+  keeper_ask: ['asks'],
+  keeper_asks: ['asks'],
   // Schedules
-  'schedule', 'schedules', 'scheduled_automation', 'schedule_store_changed',
-  'scheduled_automation_changed', 'schedule_failure',
-])
+  schedule: ['schedules'],
+  schedules: ['schedules'],
+  scheduled_automation: ['schedules'],
+  schedule_store_changed: ['schedules'],
+  scheduled_automation_changed: ['schedules'],
+  schedule_failure: ['schedules'],
+}
+
+/** Topics whose data a notification is derived from. Unknown ones are ignored. */
+export const NOTIFICATION_TOPICS: ReadonlySet<string> = new Set(Object.keys(NOTIFICATION_TOPIC_FEEDS))
 
 let engineLoading: Promise<NotificationEngine> | null = null
 
@@ -50,11 +71,14 @@ function loadEngine(): Promise<NotificationEngine> {
   return engineLoading
 }
 
-/** Re-reads the four feeds and reports what changed. Safe to call often. */
-export function refreshShellNotifications(reason: FetchReason): Promise<void> {
+/** Re-reads the requested (or all) feeds and reports what changed. Safe to call often. */
+export function refreshShellNotifications(
+  reason: FetchReason,
+  opts?: { readonly feeds?: readonly NotificationFeedKey[] },
+): Promise<void> {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve()
   return loadEngine()
-    .then((engine) => engine.refreshNotifications(reason))
+    .then((engine) => engine.refreshNotifications(reason, opts))
     .catch(() => undefined)
 }
 
@@ -71,25 +95,47 @@ export function installShellNotifications(): () => void {
     navigate(href)
   })
 
+  let debounce: ReturnType<typeof setTimeout> | null = null
+  const pendingFeeds = new Set<NotificationFeedKey>()
+
   // A session change makes every baseline someone else's, so the next read
   // primes again. Rows already listed go only with the account or workspace
   // they belong to: a credential refresh on the same one keeps the panel.
   let previousIdentity = notificationScopeIdentity()
   const unsubscribeEpoch = sessionEpoch.subscribe(() => {
-    void engineLoading?.then((engine) => engine.resetNotificationEngine()).catch(() => undefined)
+    if (debounce !== null) {
+      clearTimeout(debounce)
+      debounce = null
+    }
+    pendingFeeds.clear()
+    void engineLoading
+      ?.then((engine) => engine.resetNotificationEngine({ preserveCurrentEpochQueue: true }))
+      .catch(() => undefined)
     const identity = notificationScopeIdentity()
     if (identity === previousIdentity) return
     previousIdentity = identity
     clearShellNotifications()
   })
 
-  let debounce: ReturnType<typeof setTimeout> | null = null
   const unsubscribeFrames = subscribeObserverFrames((frame) => {
-    if (!extractObserverTopics(frame).some((topic) => NOTIFICATION_TOPICS.has(topic))) return
+    const topics = extractObserverTopics(frame)
+    let matched = false
+    for (let i = 0; i < topics.length; i++) {
+      const topic = topics[i]!
+      if (!Object.prototype.hasOwnProperty.call(NOTIFICATION_TOPIC_FEEDS, topic)) continue
+      const feeds = NOTIFICATION_TOPIC_FEEDS[topic]
+      if (feeds) {
+        matched = true
+        for (let j = 0; j < feeds.length; j++) pendingFeeds.add(feeds[j]!)
+      }
+    }
+    if (!matched) return
     if (debounce !== null) return
     debounce = setTimeout(() => {
       debounce = null
-      void refreshShellNotifications('sse')
+      const feeds = Array.from(pendingFeeds)
+      pendingFeeds.clear()
+      void refreshShellNotifications('sse', { feeds })
     }, NOTIFICATION_SSE_DEBOUNCE_MS)
   })
 
@@ -108,6 +154,7 @@ export function installShellNotifications(): () => void {
     unsubscribeFrames()
     document.removeEventListener('visibilitychange', onVisibility)
     if (debounce !== null) clearTimeout(debounce)
+    pendingFeeds.clear()
     clearInterval(interval)
     setNotificationPanelOpenPredicate(() => false)
     setPushOpener(() => {})

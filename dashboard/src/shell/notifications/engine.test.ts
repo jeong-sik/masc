@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest'
-import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { authSession, resetAuthStateForTests, sessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { refreshNotifications, resetNotificationEngine } from './engine'
@@ -75,4 +75,89 @@ it.each([
   await read({ requests: [active] })
   expect(await read({ ...selection, requests: [delivered] })).toEqual([])
   expect(await read({ requests: [delivered] })).toEqual(['schedule:run:run-1:a1:delivered'])
+})
+
+it('only fetches the requested feeds on a topic-scoped refresh and queues overlapping feeds', async () => {
+  authSession.value = makeSignedInSession()
+  const urls: string[] = []
+  let releaseBoard!: () => void
+  const boardGate = new Promise<void>((resolve) => {
+    releaseBoard = resolve
+  })
+  let boardCalls = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    urls.push(url)
+    if (url.includes('/api/v1/dashboard/board')) {
+      boardCalls += 1
+      if (boardCalls === 1) await boardGate
+      return Response.json({ posts: [] })
+    }
+    if (url.includes('/api/v1/keepers/asks')) {
+      return Response.json({ asks: [] })
+    }
+    return Response.json({ posts: [], tasks: [], asks: [], status: 'ok', schedule_store_known: true, requests: [] })
+  }))
+
+  const first = refreshNotifications('sse', { feeds: ['board'] })
+  await Promise.resolve()
+  expect(urls.filter((u) => u.includes('/api/v1/dashboard/board'))).toHaveLength(1)
+  expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
+  expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
+
+  // Overlapping refresh for a different feed queues cleanly for the follow-up pass.
+  await refreshNotifications('sse', { feeds: ['asks'] })
+  expect(urls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
+
+  releaseBoard()
+  await first
+  await vi.waitFor(() => {
+    expect(urls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
+  })
+  expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
+  expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
+})
+
+it('preserves manual priority and epoch-2 queued refreshes across an overlapping epoch-1 read', async () => {
+  authSession.value = makeSignedInSession()
+  let releaseFirstBoard!: () => void
+  const firstBoardGate = new Promise<void>((resolve) => {
+    releaseFirstBoard = resolve
+  })
+  let boardCalls = 0
+  let asksCalls = 0
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes('/api/v1/dashboard/board')) {
+      boardCalls += 1
+      if (boardCalls === 1) await firstBoardGate
+      return Response.json({ posts: [] })
+    }
+    if (url.includes('/api/v1/keepers/asks')) {
+      asksCalls += 1
+      return Response.json({ asks: [] })
+    }
+    return Response.json({ posts: [], tasks: [], asks: [], status: 'ok', schedule_store_known: true, requests: [] })
+  }))
+
+  // Prime asks in resourceCache so an 'sse' read would hit cache while 'manual' bypasses it.
+  await refreshNotifications('mount', { feeds: ['asks'] })
+  expect(asksCalls).toBe(1)
+
+  const epoch1Board = refreshNotifications('sse', { feeds: ['board'] })
+  await Promise.resolve()
+
+  // Advance sessionEpoch while epoch-1 board read is still in flight.
+  sessionEpoch.value = sessionEpoch.peek() + 1
+  // Enqueue a manual asks refresh in epoch 2, followed by an sse trigger that must not downgrade it.
+  await refreshNotifications('manual', { feeds: ['asks'] })
+  await refreshNotifications('sse', { feeds: ['asks'] })
+  // Simulate install.ts async epoch reset microtask arriving after epoch 2 queued.
+  resetNotificationEngine({ preserveCurrentEpochQueue: true })
+
+  releaseFirstBoard()
+  await epoch1Board
+  await vi.waitFor(() => {
+    expect(asksCalls).toBe(2)
+  })
 })

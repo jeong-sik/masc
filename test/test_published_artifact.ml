@@ -348,6 +348,13 @@ let test_create_and_revise () = with_base (fun base_path ->
   let listing = S.list ~base_path |> store_ok in
   Alcotest.(check int) "one report with two revisions" 1 (List.length listing.artifacts);
   Alcotest.(check int) "healthy listing" 0 (List.length listing.diagnostics);
+  (match listing.artifacts with
+   | [ row ] ->
+     let open Yojson.Safe.Util in
+     let blob = row |> member "body" |> member "_blob" in
+     Alcotest.(check string) "listing strips large blob preview" "" (blob |> member "preview" |> to_string);
+     Alcotest.(check string) "listing retains blob sha256" second.body.sha256 (blob |> member "sha256" |> to_string)
+   | _ -> Alcotest.fail "expected exactly one artifact in listing");
   let maintenance mode =
     match Tool_blob_maintenance.run ~base_path
       ~scope:Server_tool_blob_scope.scope ~mode with

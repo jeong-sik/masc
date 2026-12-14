@@ -254,6 +254,15 @@ function parseRole(raw: unknown): UserRole | null {
   return null
 }
 
+function readAccountMarker(): string | null {
+  try {
+    if (typeof localStorage === 'undefined') return null
+    return nonEmptyString(localStorage.getItem(ACCOUNT_MARKER_STORAGE_KEY))
+  } catch {
+    return null
+  }
+}
+
 function writeAccountMarker(accountId: string | null): void {
   try {
     if (typeof localStorage === 'undefined') return
@@ -287,16 +296,24 @@ function nonEmptyString(value: unknown): string | null {
 async function withBootstrapTimeout<T>(
   run: (signal?: AbortSignal) => Promise<T>,
   timeoutMs: number,
+  cancelSignal?: AbortSignal,
 ): Promise<T> {
-  if (typeof AbortController === 'undefined' || timeoutMs <= 0) {
+  if (typeof AbortController === 'undefined' || (timeoutMs <= 0 && !cancelSignal)) {
     return run()
   }
   const controller = new AbortController()
   let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, timeoutMs)
+  const onCancel = () => controller.abort()
+  if (cancelSignal) {
+    if (cancelSignal.aborted) controller.abort()
+    else cancelSignal.addEventListener('abort', onCancel, { once: true })
+  }
+  const timer = timeoutMs > 0
+    ? setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    : null
   try {
     return await run(controller.signal)
   } catch (error) {
@@ -306,7 +323,8 @@ async function withBootstrapTimeout<T>(
     }
     throw error
   } finally {
-    clearTimeout(timer)
+    if (timer !== null) clearTimeout(timer)
+    if (cancelSignal) cancelSignal.removeEventListener('abort', onCancel)
   }
 }
 
@@ -315,10 +333,12 @@ function fetchWithBootstrapTimeout(
   url: string,
   init: RequestInit,
   timeoutMs: number,
+  cancelSignal?: AbortSignal,
 ): Promise<Response> {
   return withBootstrapTimeout(
     (signal) => fetchImpl(url, signal ? { ...init, signal } : init),
     timeoutMs,
+    cancelSignal,
   )
 }
 
@@ -328,141 +348,168 @@ async function readBrowserSession(
   previousAccountId: string | null,
   timeoutMs: number = DEFAULT_BOOTSTRAP_TIMEOUT_MS,
   isCurrent: () => boolean = () => true,
+  prefetched?: {
+    readonly sessionPromise: Promise<Response>
+    readonly whoamiPromise?: Promise<Response>
+    readonly cancelWhoami?: () => void
+  },
 ): Promise<AuthSession> {
   // 1. Live OCaml Server_login_http route: GET /auth/session
   //    -> { user_id, expires_at_ms, csrf_token [, reads_shared_source] }
-  const res = await fetchWithBootstrapTimeout(
-    fetchImpl,
-    '/auth/session',
-    {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    },
-    timeoutMs,
-  )
-  if (!isCurrent()) return authSession.peek()
-  if (res.status === 401 || res.status === 403) {
-    activeCsrfToken = null
-    writeAccountMarker(null)
-    if (previousAccountId !== null) {
-      return {
-        kind: 'account_changed',
-        previousAccountId,
-        nextAccountId: null,
-        authMethods,
-      }
-    }
-    return { kind: 'signed_out', authMethods }
-  }
-  if (!res.ok) {
-    return { kind: 'unavailable', reason: `GET /auth/session failed (${res.status})` }
-  }
-  const sessionBody = (await res.json().catch(() => null)) as AuthSessionWirePayload | null
-  if (!isCurrent()) return authSession.peek()
-  const userId = nonEmptyString(sessionBody?.user_id)
-  const csrfToken = nonEmptyString(sessionBody?.csrf_token)
-  const rawShared = sessionBody?.reads_shared_source
-  if (sessionBody === null || userId === null || csrfToken === null) {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: 'GET /auth/session returned malformed payload' }
-  }
-  if (rawShared !== undefined && typeof rawShared !== 'boolean') {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: 'GET /auth/session returned malformed reads_shared_source' }
-  }
-
-  if (previousAccountId !== null && previousAccountId !== userId) {
-    activeCsrfToken = null
-    writeAccountMarker(userId)
-    return {
-      kind: 'account_changed',
-      previousAccountId,
-      nextAccountId: userId,
-      authMethods,
-    }
-  }
-
   // 2. Live OCaml Auth_preview route: GET /api/v1/auth/whoami
   //    -> { principal: { kind: "human", id }, role: "admin" | "worker" | "player", binding }
-  const whoRes = await fetchWithBootstrapTimeout(
-    fetchImpl,
-    '/api/v1/auth/whoami',
-    {
-      method: 'GET',
-      credentials: 'same-origin',
-      headers: { Accept: 'application/json' },
-    },
-    timeoutMs,
-  )
-  if (!isCurrent()) return authSession.peek()
-  if (whoRes.status === 401 || whoRes.status === 403) {
-    activeCsrfToken = null
-    writeAccountMarker(null)
-    if (previousAccountId !== null) {
+  // Reuse prefetched probes started by bootstrapAuthSession; direct callers
+  // (e.g. CSRF refresh after a 403) keep strict /auth/session -> /whoami order
+  // so an expired or switched session never sends an extra /whoami probe.
+  const sessionPromise =
+    prefetched?.sessionPromise
+    ?? fetchWithBootstrapTimeout(
+      fetchImpl,
+      '/auth/session',
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      },
+      timeoutMs,
+    )
+  let whoamiPromise: Promise<Response> | null = prefetched?.whoamiPromise ?? null
+  // Prevent unhandled rejections if session fails before whoami is awaited.
+  if (whoamiPromise) void whoamiPromise.catch(() => undefined)
+  const cancelUnusedWhoami = () => {
+    prefetched?.cancelWhoami?.()
+  }
+
+  let whoamiConsumed = false
+  try {
+    const res = await sessionPromise
+    if (!isCurrent()) return authSession.peek()
+    if (res.status === 401 || res.status === 403) {
+      activeCsrfToken = null
+      writeAccountMarker(null)
+      if (previousAccountId !== null) {
+        return {
+          kind: 'account_changed',
+          previousAccountId,
+          nextAccountId: null,
+          authMethods,
+        }
+      }
+      return { kind: 'signed_out', authMethods }
+    }
+    if (!res.ok) {
+      return { kind: 'unavailable', reason: `GET /auth/session failed (${res.status})` }
+    }
+    const sessionBody = (await res.json().catch(() => null)) as AuthSessionWirePayload | null
+    if (!isCurrent()) return authSession.peek()
+    const userId = nonEmptyString(sessionBody?.user_id)
+    const csrfToken = nonEmptyString(sessionBody?.csrf_token)
+    const rawShared = sessionBody?.reads_shared_source
+    if (sessionBody === null || userId === null || csrfToken === null) {
+      activeCsrfToken = null
+      return { kind: 'unavailable', reason: 'GET /auth/session returned malformed payload' }
+    }
+    if (rawShared !== undefined && typeof rawShared !== 'boolean') {
+      activeCsrfToken = null
+      return { kind: 'unavailable', reason: 'GET /auth/session returned malformed reads_shared_source' }
+    }
+
+    if (previousAccountId !== null && previousAccountId !== userId) {
+      activeCsrfToken = null
+      writeAccountMarker(userId)
       return {
         kind: 'account_changed',
         previousAccountId,
-        nextAccountId: null,
+        nextAccountId: userId,
         authMethods,
       }
     }
-    return { kind: 'signed_out', authMethods }
-  }
-  if (!whoRes.ok) {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: `GET /api/v1/auth/whoami failed (${whoRes.status})` }
-  }
-  const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
-  if (!isCurrent()) return authSession.peek()
-  if (whoBody === null) {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned malformed payload' }
-  }
-  const principalKind = whoBody.principal?.kind
-  const principalId = nonEmptyString(whoBody.principal?.id)
-  if (principalKind !== 'human' || principalId === null) {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami did not return a human principal' }
-  }
-  const role = parseRole(whoBody.role)
-  if (role === null) {
-    activeCsrfToken = null
-    return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned unsupported role' }
-  }
-  if (principalId !== userId) {
-    activeCsrfToken = null
-    writeAccountMarker(principalId)
-    return {
-      kind: 'account_changed',
-      previousAccountId: userId,
-      nextAccountId: principalId,
-      authMethods,
-    }
-  }
 
-  if (!isCurrent()) return authSession.peek()
-  activeCsrfToken = csrfToken
-  const prevWorkspaceId = activeWorkspaceId.peek()
-  const serverWorkspaceId = nonEmptyString(whoBody.workspace_id) ?? nonEmptyString(sessionBody.workspace_id)
-  const workspaceId = serverWorkspaceId ?? prevWorkspaceId
-  if (workspaceId !== prevWorkspaceId) {
-    batch(() => {
-      activeWorkspaceId.value = workspaceId
-      bumpSessionEpoch()
-    })
-  }
-  writeAccountMarker(userId)
-  return {
-    kind: 'signed_in',
-    accountId: userId,
-    email: null,
-    displayName: userId,
-    role,
-    csrfToken,
-    authMethods,
-    workspaceId,
-    ...(rawShared === true ? { contentAccess: 'shared_read_only' } : {}),
+    if (whoamiPromise === null) {
+      whoamiPromise = fetchWithBootstrapTimeout(
+        fetchImpl,
+        '/api/v1/auth/whoami',
+        {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json' },
+        },
+        timeoutMs,
+      )
+    }
+    whoamiConsumed = true
+    const whoRes = await whoamiPromise
+    if (!isCurrent()) return authSession.peek()
+    if (whoRes.status === 401 || whoRes.status === 403) {
+      activeCsrfToken = null
+      writeAccountMarker(null)
+      if (previousAccountId !== null) {
+        return {
+          kind: 'account_changed',
+          previousAccountId,
+          nextAccountId: null,
+          authMethods,
+        }
+      }
+      return { kind: 'signed_out', authMethods }
+    }
+    if (!whoRes.ok) {
+      activeCsrfToken = null
+      return { kind: 'unavailable', reason: `GET /api/v1/auth/whoami failed (${whoRes.status})` }
+    }
+    const whoBody = (await whoRes.json().catch(() => null)) as AuthWhoamiWirePayload | null
+    if (!isCurrent()) return authSession.peek()
+    if (whoBody === null) {
+      activeCsrfToken = null
+      return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned malformed payload' }
+    }
+    const principalKind = whoBody.principal?.kind
+    const principalId = nonEmptyString(whoBody.principal?.id)
+    if (principalKind !== 'human' || principalId === null) {
+      activeCsrfToken = null
+      return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami did not return a human principal' }
+    }
+    const role = parseRole(whoBody.role)
+    if (role === null) {
+      activeCsrfToken = null
+      return { kind: 'unavailable', reason: 'GET /api/v1/auth/whoami returned unsupported role' }
+    }
+    if (principalId !== userId) {
+      activeCsrfToken = null
+      writeAccountMarker(principalId)
+      return {
+        kind: 'account_changed',
+        previousAccountId: userId,
+        nextAccountId: principalId,
+        authMethods,
+      }
+    }
+
+    if (!isCurrent()) return authSession.peek()
+    activeCsrfToken = csrfToken
+    const prevWorkspaceId = activeWorkspaceId.peek()
+    const serverWorkspaceId = nonEmptyString(whoBody.workspace_id) ?? nonEmptyString(sessionBody.workspace_id)
+    const workspaceId = serverWorkspaceId ?? prevWorkspaceId
+    if (workspaceId !== prevWorkspaceId) {
+      batch(() => {
+        activeWorkspaceId.value = workspaceId
+        bumpSessionEpoch()
+      })
+    }
+    writeAccountMarker(userId)
+    return {
+      kind: 'signed_in',
+      accountId: userId,
+      email: null,
+      displayName: userId,
+      role,
+      csrfToken,
+      authMethods,
+      workspaceId,
+      ...(rawShared === true ? { contentAccess: 'shared_read_only' } : {}),
+    }
+  } finally {
+    if (!whoamiConsumed) cancelUnusedWhoami()
   }
 }
 
@@ -525,7 +572,7 @@ export async function localOperatorLogin(
         error: detail ?? `로컬 오퍼레이터 로그인 실패 (HTTP ${res.status})`,
       }
     }
-    const session = await bootstrapAuthSession({ fetchImpl, timeoutMs })
+    const session = await bootstrapAuthSessionInternal({ fetchImpl, timeoutMs }, true)
     if (session.kind === 'signed_in') {
       return { ok: true, session }
     }
@@ -551,6 +598,13 @@ export async function localOperatorLogin(
 export async function bootstrapAuthSession(
   opts: BootstrapAuthOptions = {},
 ): Promise<AuthSession> {
+  return bootstrapAuthSessionInternal(opts, false)
+}
+
+async function bootstrapAuthSessionInternal(
+  opts: BootstrapAuthOptions,
+  expectSession: boolean,
+): Promise<AuthSession> {
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch
   const timeoutMs = opts.timeoutMs ?? DEFAULT_BOOTSTRAP_TIMEOUT_MS
   const prev = authSession.peek()
@@ -558,8 +612,18 @@ export async function bootstrapAuthSession(
   const epoch = currentSessionEpoch()
   const isCurrent = () => isEpochCurrent(epoch)
 
+  const sessionCancel = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const whoamiCancel = typeof AbortController !== 'undefined' ? new AbortController() : null
+  const prefetchWhoami = expectSession || prevAccountId !== null || readAccountMarker() !== null
+  let handedOffToSessionReader = false
+
   try {
-    const healthRes = await fetchWithBootstrapTimeout(
+    // Launch /health and /auth/session concurrently (plus /api/v1/auth/whoami
+    // when a session is already expected) so cold page loads over high-RTT
+    // tunnels pay 1 round-trip instead of 3, while still validating results in
+    // strict /health -> /auth/session -> /whoami order and avoiding extra 401
+    // probes on signed-out browsers.
+    const healthPromise = fetchWithBootstrapTimeout(
       fetchImpl,
       '/health',
       {
@@ -569,6 +633,34 @@ export async function bootstrapAuthSession(
       },
       timeoutMs,
     )
+    const sessionPromise = fetchWithBootstrapTimeout(
+      fetchImpl,
+      '/auth/session',
+      {
+        method: 'GET',
+        credentials: 'same-origin',
+        headers: { Accept: 'application/json' },
+      },
+      timeoutMs,
+      sessionCancel?.signal,
+    )
+    const whoamiPromise = prefetchWhoami
+      ? fetchWithBootstrapTimeout(
+        fetchImpl,
+        '/api/v1/auth/whoami',
+        {
+          method: 'GET',
+          credentials: 'same-origin',
+          headers: { Accept: 'application/json' },
+        },
+        timeoutMs,
+        whoamiCancel?.signal,
+      )
+      : undefined
+    void sessionPromise.catch(() => undefined)
+    if (whoamiPromise) void whoamiPromise.catch(() => undefined)
+
+    const healthRes = await healthPromise
     if (!isCurrent()) return authSession.peek()
     if (!healthRes.ok) {
       const next: AuthSession = { kind: 'unavailable', reason: `GET /health failed (${healthRes.status})` }
@@ -593,12 +685,18 @@ export async function bootstrapAuthSession(
     }
     const authMethods = parseAuthMethods(health.auth_methods)
     const prevWs = activeWorkspaceId.peek()
+    handedOffToSessionReader = true
     const next = await readBrowserSession(
       fetchImpl,
       authMethods,
       prevAccountId,
       timeoutMs,
       isCurrent,
+      {
+        sessionPromise,
+        whoamiPromise,
+        cancelWhoami: () => whoamiCancel?.abort(),
+      },
     )
     const workspaceBumpedBySelf = activeWorkspaceId.peek() !== prevWs
     if (!isCurrent() && !workspaceBumpedBySelf) return authSession.peek()
@@ -636,6 +734,11 @@ export async function bootstrapAuthSession(
     }
     authSession.value = next
     return next
+  } finally {
+    if (!handedOffToSessionReader) {
+      sessionCancel?.abort()
+      whoamiCancel?.abort()
+    }
   }
 }
 

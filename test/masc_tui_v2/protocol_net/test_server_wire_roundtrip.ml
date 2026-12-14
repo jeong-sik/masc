@@ -1304,7 +1304,7 @@ let test_published_artifact_roundtrip () =
     `Assoc
       [
         ( "artifacts",
-          `List [ Masc.Published_artifact.summary_to_json ~id revision ] );
+          `List [ Masc.Published_artifact.list_summary_to_json ~id revision ] );
         ("diagnostics", `List []);
       ]
   in

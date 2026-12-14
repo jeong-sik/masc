@@ -937,15 +937,31 @@ export const hasFastApprovalStripContent = computed<boolean>(
 )
 
 const ALL_HITL_SOURCES: readonly HitlSourceKey[] = ['approvals', 'asks', 'gate', 'planning', 'verification']
-let hitlRefreshSeq = 0
-let hitlAbortCtrl: AbortController | null = null
-let inflightHitlEpoch: number | null = null
-const inflightHitlSources = new Set<HitlSourceKey>()
+interface InflightHitlSource {
+  readonly controller: AbortController
+  readonly epoch: number
+  promise: Promise<void>
+  dirty: boolean
+  dirtyExplicit: boolean
+  dirtyFetchImpl: typeof fetch | undefined
+  dirtyTimeoutMs: number | undefined
+}
+const inflightHitlBySource = new Map<HitlSourceKey, InflightHitlSource>()
 const hitlIncidentLastSig = new Map<string, string>()
 let hitlParsersPromise: Promise<typeof import('./hitl-parsers')> | null = null
 // Event-driven reads skip a rejected source until an explicit retry succeeds
 // or the session changes. Other sources retain their own credentials outcome.
 const rejectedHitlSources = new Map<HitlSourceKey, number>()
+
+function abortAllHitlSources(): void {
+  for (const entry of inflightHitlBySource.values()) {
+    entry.dirty = false
+    entry.dirtyExplicit = false
+    entry.controller.abort()
+  }
+  inflightHitlBySource.clear()
+  hitlLoading.value = false
+}
 
 type HitlParsersLoadResult =
   | { readonly ok: true; readonly parsers: typeof import('./hitl-parsers') }
@@ -972,75 +988,34 @@ async function loadHitlParsersSafe(): Promise<HitlParsersLoadResult> {
   }
 }
 
-export async function refreshPendingHitl(
-  fetchImpl?: typeof fetch,
-  opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
+function recordHitlIncidentOnce(
+  source: string,
+  summary: string,
+  detail: string,
+): void {
+  const sig = `${summary}|${detail}`
+  if (hitlIncidentLastSig.get(source) === sig) return
+  hitlIncidentLastSig.set(source, sig)
+  recordIncident({ severity: 'warn', source, summary, detail })
+}
+
+function clearHitlIncident(source: string): void {
+  hitlIncidentLastSig.delete(source)
+}
+
+function setHitlSourceState(key: HitlSourceKey, state: HitlSourceState): void {
+  hitlSourceStatus.value = { ...hitlSourceStatus.peek(), [key]: state }
+}
+
+function fetchSingleHitlSource(
+  key: HitlSourceKey,
+  startEpoch: number,
+  workspaceId: string,
+  reqOpts: { readonly fetchImpl?: typeof fetch; readonly signal: AbortSignal; readonly timeoutMs: number },
+  isCurrent: () => boolean,
 ): Promise<void> {
-  const startEpoch = currentSessionEpoch()
-  const session = authSession.peek()
-  const scoped = opts?.sources?.length ? opts.sources : undefined
-  const admitted = scoped?.filter(key => rejectedHitlSources.get(key) !== startEpoch)
-  if (admitted?.length === 0 && canAccessMemberWorkspace(session)) return
-  const carriedSources =
-    hitlAbortCtrl !== null && inflightHitlEpoch === startEpoch
-      ? Array.from(inflightHitlSources)
-      : []
-  hitlAbortCtrl?.abort()
-  const seq = ++hitlRefreshSeq
-  if (!canAccessMemberWorkspace(session)) {
-    hitlAbortCtrl = null
-    inflightHitlEpoch = null
-    inflightHitlSources.clear()
-    batch(() => {
-      hitlLoading.value = false
-      pendingApprovals.value = []
-      pendingAsks.value = []
-      pendingGateApprovals.value = []
-      pendingGoalConfirmations.value = []
-      pendingVerifications.value = []
-      hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
-    })
-    return
-  }
-  const requestedSources =
-    admitted
-      ? new Set<HitlSourceKey>([...carriedSources, ...admitted])
-      : new Set<HitlSourceKey>(ALL_HITL_SOURCES)
-  inflightHitlSources.clear()
-  for (const key of requestedSources) inflightHitlSources.add(key)
-  inflightHitlEpoch = startEpoch
-  const wantsSource = (key: HitlSourceKey): boolean => requestedSources.has(key)
-  const ctrl = new AbortController()
-  hitlAbortCtrl = ctrl
-  const workspaceId = activeWorkspaceId.peek()
-  const reqOpts = { fetchImpl, signal: ctrl.signal, timeoutMs: opts?.timeoutMs ?? HITL_POLL_TIMEOUT_MS }
-  const isCurrent = (): boolean => seq === hitlRefreshSeq && isEpochCurrent(startEpoch)
-  const setHitlSourceState = (key: HitlSourceKey, state: HitlSourceState): void => {
-    hitlSourceStatus.value = { ...hitlSourceStatus.peek(), [key]: state }
-  }
-  const lastHitlIncidentBySource = hitlIncidentLastSig
-  const recordHitlIncidentOnce = (
-    source: string,
-    summary: string,
-    detail: string,
-  ): void => {
-    const sig = `${summary}|${detail}`
-    if (lastHitlIncidentBySource.get(source) === sig) return
-    lastHitlIncidentBySource.set(source, sig)
-    recordIncident({ severity: 'warn', source, summary, detail })
-  }
-  const clearHitlIncident = (source: string): void => {
-    lastHitlIncidentBySource.delete(source)
-  }
-
-  hitlLoading.value = true
-  try {
-    // Load HITL decoders concurrently with network reads so they stay out of the boot chunk.
-    const parsersJob = loadHitlParsersSafe()
-
-    // Apply each HITL source independently as soon as it settles so one slow
-    // or hung endpoint never blocks the other 4 sources from updating.
-    const approvalsJob = !wantsSource('approvals') ? Promise.resolve() : readKeeperToolApprovals(reqOpts).then((approvalsRes) => {
+  if (key === 'approvals') {
+    return readKeeperToolApprovals(reqOpts).then((approvalsRes) => {
       if (!isCurrent()) return
       batch(() => {
         if (approvalsRes.ok) {
@@ -1061,11 +1036,11 @@ export async function refreshPendingHitl(
           )
         }
       })
-    }).finally(() => {
-      if (isCurrent()) inflightHitlSources.delete('approvals')
     })
-
-    const asksJob = !wantsSource('asks') ? Promise.resolve() : apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
+  }
+  if (key === 'asks') {
+    const parsersJob = loadHitlParsersSafe()
+    return apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
       if (!isCurrent()) return
       const parsersRes = asksRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1107,11 +1082,11 @@ export async function refreshPendingHitl(
           )
         }
       })
-    }).finally(() => {
-      if (isCurrent()) inflightHitlSources.delete('asks')
     })
-
-    const gateJob = !wantsSource('gate') ? Promise.resolve() : apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
+  }
+  if (key === 'gate') {
+    const parsersJob = loadHitlParsersSafe()
+    return apiGet<unknown>('/api/v1/dashboard/gate', reqOpts).then(async (gateRes) => {
       if (!isCurrent()) return
       const parsersRes = gateRes.ok ? await parsersJob : null
       if (!isCurrent()) return
@@ -1152,11 +1127,10 @@ export async function refreshPendingHitl(
           )
         }
       })
-    }).finally(() => {
-      if (isCurrent()) inflightHitlSources.delete('gate')
     })
-
-    const planningJob = !wantsSource('planning') ? Promise.resolve() : fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(shellPlanningAwaitingGoalsQuery, {}, reqOpts).then((planRes) => {
+  }
+  if (key === 'planning') {
+    return fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(shellPlanningAwaitingGoalsQuery, {}, reqOpts).then((planRes) => {
       if (!isCurrent()) return
       batch(() => {
         if (planRes.ok) {
@@ -1205,86 +1179,179 @@ export async function refreshPendingHitl(
           )
         }
       })
-    }).finally(() => {
-      if (isCurrent()) inflightHitlSources.delete('planning')
     })
-
-    const verificationJob = !wantsSource('verification') ? Promise.resolve() : apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
-      if (!isCurrent()) return
-      const parsersRes = verifRes.ok ? await parsersJob : null
-      if (!isCurrent()) return
-      batch(() => {
-        if (verifRes.ok && parsersRes) {
-          rejectedHitlSources.delete('verification')
-          if (!parsersRes.ok) {
-            setHitlSourceState('verification', { kind: 'failed', message: parsersRes.message })
-            recordHitlIncidentOnce('verification', 'Verification decoder unavailable', parsersRes.message)
-            return
-          }
-          const raw = verifRes.value
-          if (!isRecord(raw) || (!Array.isArray(raw.requests) && !Array.isArray(raw.items))) {
-            const message = '응답에 검증 목록이 없습니다'
-            setHitlSourceState('verification', { kind: 'failed', message })
-            recordHitlIncidentOnce('verification', 'Verification queue response invalid', message)
-            return
-          }
-          const coverage = parsersRes.parsers.decodeVerificationCoverage(raw)
-          const details: string[] = []
-          if (coverage.unresolvedTotal !== null && coverage.unresolvedTotal > 0) {
-            details.push(`대기 기록 누락 ${coverage.unresolvedTotal}건`)
-          }
-          if (coverage.unreadableTotal !== null && coverage.unreadableTotal > 0) {
-            details.push(`읽기 불가 ${coverage.unreadableTotal}건`)
-          }
-          if (coverage.truncated) details.push('일부 항목만 표시')
-          if (coverage.backlogError) {
-            const message = [coverage.backlogError, ...details].join(' · ')
-            setHitlSourceState('verification', { kind: 'failed', message })
-            recordHitlIncidentOnce('verification', 'Verification backlog read error', message)
-            return
-          }
-          pendingVerifications.value = parsersRes.parsers.parsePendingVerificationsPayload(raw, workspaceId)
-          if (coverage.backlogRecovery) {
-            const message = [coverage.backlogRecovery, ...details].join(' · ')
-            setHitlSourceState('verification', { kind: 'recovered', message })
-            recordHitlIncidentOnce('verification', 'Verification backlog recovered', message)
-          } else if (details.length > 0) {
-            const message = details.join(' · ')
-            setHitlSourceState('verification', { kind: 'partial', message })
-            recordHitlIncidentOnce('verification', 'Verification backlog partially observed', message)
-          } else {
-            clearHitlIncident('verification')
-            setHitlSourceState('verification', { kind: 'ok' })
-          }
-        } else if (
-          !verifRes.ok
-          && verifRes.error.kind !== 'epoch_stale'
-          && verifRes.error.kind !== 'aborted'
-        ) {
-          if (verifRes.error.kind === 'unauthorized') rejectedHitlSources.set('verification', startEpoch)
-          setHitlSourceState('verification', { kind: 'failed', message: verifRes.error.message })
-          recordHitlIncidentOnce(
-            'verification',
-            `Verification queue unavailable (${verifRes.error.status ?? verifRes.error.kind})`,
-            verifRes.error.message,
-          )
-        }
-      })
-    }).finally(() => {
-      if (isCurrent()) inflightHitlSources.delete('verification')
-    })
-
-    await Promise.all([approvalsJob, asksJob, gateJob, planningJob, verificationJob])
-  } finally {
-    if (seq === hitlRefreshSeq && isEpochCurrent(startEpoch)) {
-      hitlLoading.value = false
-      if (hitlAbortCtrl === ctrl) {
-        hitlAbortCtrl = null
-        inflightHitlEpoch = null
-        inflightHitlSources.clear()
-      }
-    }
   }
+  const parsersJob = loadHitlParsersSafe()
+  return apiGet<unknown>('/api/v1/verification/requests?view=awaiting', reqOpts).then(async (verifRes) => {
+    if (!isCurrent()) return
+    const parsersRes = verifRes.ok ? await parsersJob : null
+    if (!isCurrent()) return
+    batch(() => {
+      if (verifRes.ok && parsersRes) {
+        rejectedHitlSources.delete('verification')
+        if (!parsersRes.ok) {
+          setHitlSourceState('verification', { kind: 'failed', message: parsersRes.message })
+          recordHitlIncidentOnce('verification', 'Verification decoder unavailable', parsersRes.message)
+          return
+        }
+        const raw = verifRes.value
+        if (!isRecord(raw) || (!Array.isArray(raw.requests) && !Array.isArray(raw.items))) {
+          const message = '응답에 검증 목록이 없습니다'
+          setHitlSourceState('verification', { kind: 'failed', message })
+          recordHitlIncidentOnce('verification', 'Verification queue response invalid', message)
+          return
+        }
+        const coverage = parsersRes.parsers.decodeVerificationCoverage(raw)
+        const details: string[] = []
+        if (coverage.unresolvedTotal !== null && coverage.unresolvedTotal > 0) {
+          details.push(`대기 기록 누락 ${coverage.unresolvedTotal}건`)
+        }
+        if (coverage.unreadableTotal !== null && coverage.unreadableTotal > 0) {
+          details.push(`읽기 불가 ${coverage.unreadableTotal}건`)
+        }
+        if (coverage.truncated) details.push('일부 항목만 표시')
+        if (coverage.backlogError) {
+          const message = [coverage.backlogError, ...details].join(' · ')
+          setHitlSourceState('verification', { kind: 'failed', message })
+          recordHitlIncidentOnce('verification', 'Verification backlog read error', message)
+          return
+        }
+        pendingVerifications.value = parsersRes.parsers.parsePendingVerificationsPayload(raw, workspaceId)
+        if (coverage.backlogRecovery) {
+          const message = [coverage.backlogRecovery, ...details].join(' · ')
+          setHitlSourceState('verification', { kind: 'recovered', message })
+          recordHitlIncidentOnce('verification', 'Verification backlog recovered', message)
+        } else if (details.length > 0) {
+          const message = details.join(' · ')
+          setHitlSourceState('verification', { kind: 'partial', message })
+          recordHitlIncidentOnce('verification', 'Verification backlog partially observed', message)
+        } else {
+          clearHitlIncident('verification')
+          setHitlSourceState('verification', { kind: 'ok' })
+        }
+      } else if (
+        !verifRes.ok
+        && verifRes.error.kind !== 'epoch_stale'
+        && verifRes.error.kind !== 'aborted'
+      ) {
+        if (verifRes.error.kind === 'unauthorized') rejectedHitlSources.set('verification', startEpoch)
+        setHitlSourceState('verification', { kind: 'failed', message: verifRes.error.message })
+        recordHitlIncidentOnce(
+          'verification',
+          `Verification queue unavailable (${verifRes.error.status ?? verifRes.error.kind})`,
+          verifRes.error.message,
+        )
+      }
+    })
+  })
+}
+
+function runHitlSource(
+  key: HitlSourceKey,
+  startEpoch: number,
+  workspaceId: string,
+  fetchImpl: typeof fetch | undefined,
+  timeoutMs: number | undefined,
+  explicit: boolean,
+): Promise<void> {
+  const existing = inflightHitlBySource.get(key)
+  if (existing) {
+    if (existing.epoch === startEpoch && !existing.controller.signal.aborted) {
+      // Coalesce into one trailing pass instead of aborting the in-flight read
+      // mid-transfer (over high-RTT links, abort-and-restart starves slow queues).
+      existing.dirty = true
+      existing.dirtyExplicit = existing.dirtyExplicit || explicit
+      existing.dirtyFetchImpl = fetchImpl
+      existing.dirtyTimeoutMs = timeoutMs
+      return existing.promise.catch(() => undefined).then(() => {
+        const follow = inflightHitlBySource.get(key)
+        return follow && follow.epoch === startEpoch ? follow.promise : undefined
+      })
+    }
+    existing.dirty = false
+    existing.dirtyExplicit = false
+    existing.controller.abort()
+    inflightHitlBySource.delete(key)
+  }
+
+  const ctrl = new AbortController()
+  const entry: InflightHitlSource = {
+    controller: ctrl,
+    epoch: startEpoch,
+    promise: Promise.resolve(),
+    dirty: false,
+    dirtyExplicit: false,
+    dirtyFetchImpl: undefined,
+    dirtyTimeoutMs: undefined,
+  }
+  inflightHitlBySource.set(key, entry)
+  hitlLoading.value = true
+
+  const isCurrent = (): boolean =>
+    inflightHitlBySource.get(key) === entry && isEpochCurrent(startEpoch)
+  const reqOpts = {
+    fetchImpl,
+    signal: ctrl.signal,
+    timeoutMs: timeoutMs ?? HITL_POLL_TIMEOUT_MS,
+  }
+
+  const job = fetchSingleHitlSource(key, startEpoch, workspaceId, reqOpts, isCurrent).finally(() => {
+    if (inflightHitlBySource.get(key) !== entry) return
+    inflightHitlBySource.delete(key)
+    const shouldRerun =
+      entry.dirty
+      && isEpochCurrent(startEpoch)
+      && canAccessMemberWorkspace(authSession.peek())
+      && (entry.dirtyExplicit || rejectedHitlSources.get(key) !== startEpoch)
+    if (shouldRerun) {
+      void runHitlSource(
+        key,
+        startEpoch,
+        activeWorkspaceId.peek(),
+        entry.dirtyFetchImpl,
+        entry.dirtyTimeoutMs,
+        entry.dirtyExplicit,
+      )
+    } else if (isEpochCurrent(startEpoch)) {
+      hitlLoading.value = inflightHitlBySource.size > 0
+    }
+  })
+  entry.promise = job
+  return job
+}
+
+export async function refreshPendingHitl(
+  fetchImpl?: typeof fetch,
+  opts?: { readonly timeoutMs?: number; readonly sources?: readonly HitlSourceKey[] },
+): Promise<void> {
+  const startEpoch = currentSessionEpoch()
+  const session = authSession.peek()
+  const scoped = opts?.sources?.length ? opts.sources : undefined
+  const admitted = scoped
+    ? scoped.filter(key => rejectedHitlSources.get(key) !== startEpoch)
+    : ALL_HITL_SOURCES
+  if (scoped && admitted.length === 0 && canAccessMemberWorkspace(session)) return
+  if (!canAccessMemberWorkspace(session)) {
+    abortAllHitlSources()
+    batch(() => {
+      hitlLoading.value = false
+      pendingApprovals.value = []
+      pendingAsks.value = []
+      pendingGateApprovals.value = []
+      pendingGoalConfirmations.value = []
+      pendingVerifications.value = []
+      hitlSourceStatus.value = DEFAULT_HITL_SOURCE_STATUS
+    })
+    return
+  }
+  const explicit = scoped === undefined
+  const requestedSources = new Set<HitlSourceKey>(admitted)
+  const workspaceId = activeWorkspaceId.peek()
+  const jobs: Promise<void>[] = []
+  for (const key of requestedSources) {
+    jobs.push(runHitlSource(key, startEpoch, workspaceId, fetchImpl, opts?.timeoutMs, explicit))
+  }
+  await Promise.all(jobs)
 }
 
 export async function submitFastToolApproval(
@@ -1514,10 +1581,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
       clearTimeout(hitlDebounceTimer)
       hitlDebounceTimer = null
     }
-    hitlAbortCtrl?.abort()
-    hitlAbortCtrl = null
-    inflightHitlEpoch = null
-    inflightHitlSources.clear()
+    abortAllHitlSources()
     hitlIncidentLastSig.clear()
     batch(() => {
       const overlay = activeOverlay.peek()
@@ -1585,10 +1649,7 @@ export function installShellObservers(fetchImpl?: typeof fetch): () => void {
 }
 
 export function resetShellStateForTests(): void {
-  hitlAbortCtrl?.abort()
-  hitlAbortCtrl = null
-  inflightHitlEpoch = null
-  inflightHitlSources.clear()
+  abortAllHitlSources()
   hitlIncidentLastSig.clear()
   rejectedHitlSources.clear()
   for (const id of [...shellToastTimers.keys()]) {

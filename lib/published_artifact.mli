@@ -49,6 +49,10 @@ val of_json : Yojson.Safe.t -> (t, string) result
 val revision_to_json : revision -> Yojson.Safe.t
 val revision_of_json : Yojson.Safe.t -> (revision, string) result
 val summary_to_json : id:string -> revision -> Yojson.Safe.t
+val list_summary_to_json : id:string -> revision -> Yojson.Safe.t
+(** Listing projection of {!summary_to_json} with [body._blob.preview] cleared
+    to [""], keeping [sha256], [bytes] and [mime] intact while avoiding
+    multi-hundred-kilobyte preview repetition across artifact listings. *)
 val publication_to_json :
   ?media_refs:string list ->
   ?missing_media_refs:string list ->

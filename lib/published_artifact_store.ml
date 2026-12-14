@@ -122,14 +122,14 @@ let catalog ~base_path = protect (fun () ->
 
 let list ~base_path =
   let* artifacts, diagnostics = catalog ~base_path in
-  Ok { artifacts = List.map (fun (id, revision, _) -> summary_to_json ~id revision) artifacts;
+  Ok { artifacts = List.map (fun (id, revision, _) -> list_summary_to_json ~id revision) artifacts;
        diagnostics }
 
 let list_with_authors ~base_path =
   let* artifacts, diagnostics = catalog ~base_path in
   let* artifacts = List.fold_left (fun collected (id, revision, authors) ->
     let* collected = collected in
-    match summary_to_json ~id revision with
+    match list_summary_to_json ~id revision with
     | `Assoc fields -> Ok (`Assoc (("authors", `List (List.map (fun author -> `String author) authors)) :: fields) :: collected)
     | _ -> Error (Unavailable "invalid artifact summary")) (Ok []) artifacts in
   Ok { artifacts = List.rev artifacts; diagnostics }

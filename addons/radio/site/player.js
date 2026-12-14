@@ -297,6 +297,7 @@
     return {
       onset: Number.isFinite(first) ? Math.max(0, first / sr - 0.08) : null,
       end: last < 0 ? duration : Math.min(duration, preserveQuiet ? (last + 1) / sr + 0.08 : last / sr + 0.15),
+      firstSample: first,
       lastSample: last,
     };
   }
@@ -1778,7 +1779,7 @@
     }, bytes => decodeAudioCompat(audioCtx, bytes));
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false, bus = "music") {
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, musicIntro = null, bus = "music") {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1841,7 +1842,7 @@
     let startOffset = liveOffset;
     let catchupRate = 1.0;
     let catchupSec = 0;
-    const { onset, end: speechEnd, lastSample } = containsMusic
+    const { onset, end: speechEnd, lastSample } = musicIntro
       ? { onset: null, end: decoded.duration } : speechBounds(decoded, Boolean(turn));
     // Handover can preserve the tail across music, but the next voice
     // or an idle station replaces this audio immediately.
@@ -1849,6 +1850,14 @@
     const maxCatchup = isTransition ? 6.0 : 5.5;
     if (turn && !restoring) {
       startOffset = Math.min(liveOffset, onset ?? 0);
+    } else if (!restoring && musicIntro && liveOffset < musicIntro.after) {
+      // A tap in the silent lead can precede the first poll naming the
+      // original. Protect the spoken credit, never speed up the music.
+      const { onset: opening, firstSample } = speechBounds(decoded, true);
+      if (opening !== null && musicIntro.joined * decoded.sampleRate <= firstSample && opening < liveOffset
+          && musicIntro.after - opening <= clock.end - liveOffset) {
+        startOffset = opening;
+      }
     } else if (!restoring && onset !== null && liveOffset > onset && (liveOffset - onset) <= maxCatchup) {
       const lag = liveOffset - onset;
       const remainingDur = Math.max(0, decoded.duration - onset);
@@ -1881,7 +1890,8 @@
       src.playbackRate.setValueAtTime(1.0, at + catchupSec);
     }
     if (!turn && hasCtxClock && Number.isFinite(decoded.duration)) {
-      const targetEnd = Math.max(startOffset, speechEnd);
+      // Only the spoken part of a station recording may hold the next song.
+      const targetEnd = Math.max(startOffset, musicIntro?.after ?? speechEnd);
       const remSpeechAudio = Math.max(0, targetEnd - startOffset);
       let speechPlaySec = remSpeechAudio;
       if (catchupRate > 1.0 && catchupSec > 0) {
@@ -2940,7 +2950,12 @@
         // must never route a still-audible line through its successor's fader.
         const bus = seg.is_panel ? "panel" : seg.music_after != null ? "music"
           : (seg.kind === "spot" || seg.is_newsroom) ? "station" : "host";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null, bus).catch(() => {
+        const musicIntro = seg.music_after == null ? null : {
+          after: seg.music_after,
+          joined: previous && stamp && previous.channel === stamp.channel && previous.id !== seg.id
+            && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position(),
+        };
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, musicIntro, bus).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (route?.signal) {

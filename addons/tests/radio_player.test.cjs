@@ -706,6 +706,39 @@ test("a brief standby held behind speech still witnesses the next opening", asyn
   }
 });
 
+test("a tap during a station original's silent lead protects its first words while the file loads", async t => {
+  for (const card of ["previous", "new", "late", "music", "expired"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    const elapsed = card === "music" ? 12 : card === "late" ? 1.4 : 0.98;
+    if (card === "previous") {
+      // The cached card still belonged to the previous spot. The first
+      // response naming the new one arrived after the voice started.
+      r.radio.sync(station(9, { ...voice(8, 7), id: "previous", kind: "spot" }), 1.6);
+      r.advance(0.8);
+    }
+    const arrival = card === "previous" ? 1.4 : elapsed;
+    const clip = { ...voice(33, arrival), kind: "spot", music_after: 9, remaining: 33 - arrival };
+    r.radio.sync(station(10 + arrival, clip));
+    await flush();
+    r.advance(card === "expired" ? 34 : 0.9);
+    r.decodes.at(-1)(speech(33));
+    await flush();
+    if (card === "expired") {
+      assert.deepEqual(r.starts, []);
+      continue;
+    }
+    if (card === "previous" || card === "new") assert.ok(r.starts[0].offset <= 1, card);
+    else assert.equal(r.starts[0].offset, arrival + 0.9, card);
+    assert.deepEqual(r.starts[0].rates, []);
+    r.advance(33 - arrival - 0.9);
+    const result = r.radio.sync(station(43, song(0)));
+    await flush();
+    assert.notEqual(result, "deferred");
+    assert.deepEqual(r.audio.plays, [0]);
+  }
+});
+
 test("tuning in from an old standby card joins music at the live position", async () => {
   const { radio, decodes, starts } = receiver();
   radio.sync(station(14, null), 2);

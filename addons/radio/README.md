@@ -299,7 +299,11 @@ whenever the plan changes. The normal station breaks use the shorter excerpts.
   When too little time remains for the introduction, the receiver plays
   a quiet local chime on the Station fader until the next cut. This also
   applies when loading the recording consumed the available time. The
-  receiver keeps the scheduled title visible and never seeks past a credit.
+  receiver keeps the scheduled title visible. A working fallback can finish
+  and a paused YouTube fallback stays paused until the listener resumes or
+  changes players. For a station break already on air, a tap during the
+  silent lead preserves its first words across a slow download if the
+  announcement still fits. Joining during the music keeps the live position.
   Receivers that only understand `station_music` keep the scheduled song.
   The programme, playlist and next microphone time are unchanged.
 

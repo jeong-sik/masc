@@ -49,6 +49,7 @@ type t =
   | Board
   | Process_memory_log
   | Official_clients
+  | Slack_guests
 [@@deriving enumerate]
 
 let key = function
@@ -102,6 +103,7 @@ let key = function
   | Board -> "board"
   | Process_memory_log -> "process_memory_log"
   | Official_clients -> "official_clients"
+  | Slack_guests -> "slack_guests"
 ;;
 
 let path table rest = key table ^ "." ^ rest

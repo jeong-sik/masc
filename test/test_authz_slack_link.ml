@@ -163,20 +163,7 @@ let token_now =
   | None -> Alcotest.fail "the clock left the range of Ptime"
 ;;
 
-(* One key for the run: 2048-bit generation is slow. *)
-let key =
-  lazy
-    (Mirage_crypto_rng_unix.use_default ();
-     Jose.Jwk.make_priv_rsa ~use:`Sig (Mirage_crypto_pk.Rsa.generate ~bits:2048 ()))
-;;
-
-let jwks () =
-  Yojson.Safe.to_string
-    (`Assoc [ "keys", `List [ Jose.Jwk.to_pub_json (Jose.Jwk.pub_of_priv (Lazy.force key)) ] ])
-;;
-
 let proof account =
-  let key = Lazy.force key in
   let claims =
     [ "iss", `String Oidc_slack.issuer
     ; "aud", `String client_id
@@ -187,17 +174,14 @@ let proof account =
     ; "https://slack.com/user_id", `String (Slack_user_id.to_string account)
     ]
   in
-  let token =
-    match
-      Jose.Jws.sign
-        ~header:(Jose.Header.make_header ~typ:"JWT" key)
-        ~payload:(Yojson.Safe.to_string (`Assoc claims))
-        key
-    with
-    | Ok jws -> Jose.Jws.to_string jws
-    | Error (`Msg message) -> Alcotest.fail message
-  in
-  match Oidc_slack.verify ~jwks:(jwks ()) ~now:token_now ~client_id ~nonce token with
+  match
+    Oidc_slack.verify
+      ~jwks:(Slack_id_token_fixture.jwks ())
+      ~now:token_now
+      ~client_id
+      ~nonce
+      (Slack_id_token_fixture.sign claims)
+  with
   | Ok identity -> identity
   | Error error -> Alcotest.failf "the fixture token was refused: %s" (Oidc_slack.error_to_string error)
 ;;

@@ -27,6 +27,12 @@
  (name test_file_fixture)
  (modules test_file_fixture))
 
+; Slack's ID tokens for the Slack link tests: one RSA key for the run.
+(library
+ (name slack_id_token_fixture)
+ (modules slack_id_token_fixture)
+ (libraries alcotest jose mirage-crypto-pk mirage-crypto-rng.unix yojson))
+
 (library
  (name masc_test_rbac_fixture)
  (modules masc_test_rbac_fixture)

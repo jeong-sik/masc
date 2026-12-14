@@ -9,4 +9,4 @@
 (test
  (name test_oidc_slack)
  (modules test_oidc_slack)
- (libraries alcotest masc.auth jose mirage-crypto-pk mirage-crypto-rng.unix ptime uri yojson))
+ (libraries alcotest masc.auth slack_id_token_fixture ptime uri yojson))

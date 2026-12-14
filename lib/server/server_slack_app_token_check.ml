@@ -1,0 +1,90 @@
+type token =
+  | App_token
+  | Bot_token
+
+type failure =
+  | Refused of { token : token; error : Slack_app.slack_call_error }
+  | No_answer of { token : token; error : Slack_app.slack_call_error }
+
+type slack =
+  { ask_bot : bot_token:string -> (unit, Slack_app.slack_call_error) result
+  ; ask_app : app_token:string -> (unit, Slack_app.slack_call_error) result
+  }
+
+let slack_api ~clock =
+  { ask_bot =
+      (fun ~bot_token ->
+        match Slack_rest_client.auth_test ~clock ~token:bot_token () with
+        | Ok (_ : Slack_rest_client.auth_test_ok) -> Ok ()
+        | Error error -> Error (Slack_app.call_error_of_rest error))
+  ; ask_app =
+      (fun ~app_token ->
+        (* The URL is not used: it expires unopened. *)
+        match Slack_socket_client.fetch_wss_url ~clock ~app_token () with
+        | Ok (_ : string) -> Ok ()
+        | Error error -> Error error)
+  }
+;;
+
+(* Only an error Slack names is a refusal. A status code or a body that could
+   not be read says nothing about the token. *)
+let failure_of ~token (error : Slack_app.slack_call_error) =
+  match error with
+  | Slack_api (Auth_rejected _ | Missing_scope | Unknown _) -> Refused { token; error }
+  | Slack_api (Transient _)
+  | Network _ | Rate_limited | Server_error _ | Http_status _ | Malformed_response _ ->
+    No_answer { token; error }
+;;
+
+let check slack ~app_token ~bot_token =
+  match slack.ask_bot ~bot_token with
+  | Error error -> Error (failure_of ~token:Bot_token error)
+  | Ok () ->
+    (match slack.ask_app ~app_token with
+     | Error error -> Error (failure_of ~token:App_token error)
+     | Ok () -> Ok ())
+;;
+
+let token_wire = function
+  | App_token -> "app"
+  | Bot_token -> "bot"
+;;
+
+let token_label = function
+  | App_token -> "app token"
+  | Bot_token -> "bot token"
+;;
+
+(* The body of an unexpected HTTP status is whatever stood between here and
+   Slack; the code is enough to say that no answer came. *)
+let detail : Slack_app.slack_call_error -> string = function
+  | Http_status { code; body = _ } -> Printf.sprintf "HTTP %d" code
+  | (Network _ | Rate_limited | Server_error _ | Slack_api _ | Malformed_response _) as error ->
+    Slack_app.call_error_to_string error
+;;
+
+let failure_message = function
+  | Refused { token; error } ->
+    Printf.sprintf
+      "Slack did not accept the %s (%s); nothing was changed"
+      (token_label token)
+      (detail error)
+  | No_answer { token; error } ->
+    Printf.sprintf
+      "the %s could not be checked with Slack (%s); nothing was changed"
+      (token_label token)
+      (detail error)
+;;
+
+let failure_json failure =
+  let token, outcome, error =
+    match failure with
+    | Refused { token; error } -> token, "refused", error
+    | No_answer { token; error } -> token, "no_answer", error
+  in
+  `Assoc
+    [ "token", `String (token_wire token)
+    ; "outcome", `String outcome
+    ; "detail", `String (detail error)
+    ]
+;;

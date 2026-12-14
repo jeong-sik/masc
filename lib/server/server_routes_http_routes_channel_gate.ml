@@ -1280,6 +1280,22 @@ let remaining_bindings_conflict_json
     ; "remaining_direct_messages", `List (List.map (fun id -> `String id) direct_messages)
     ]
 
+(* A token Slack did not accept stops the save before anything is changed.
+   A refusal is the caller's input; no answer is Slack's or the network's
+   condition, and the same request may pass later. *)
+let slack_token_check_response (failure : Server_slack_app_token_check.failure) =
+  let status =
+    match failure with
+    | Server_slack_app_token_check.Refused _ -> `Bad_request
+    | Server_slack_app_token_check.No_answer _ -> `Service_unavailable
+  in
+  ( status
+  , `Assoc
+      [ "ok", `Bool false
+      ; "error", `String (Server_slack_app_token_check.failure_message failure)
+      ; "token_check", Server_slack_app_token_check.failure_json failure
+      ] )
+
 let unbind_shared_rows_for_keeper ~keeper_name ~actor_name
     ({ Server_slack_keeper_apps.channels; direct_messages } : Server_slack_keeper_apps.rows) =
   let rec unbind_channels = function
@@ -1309,10 +1325,13 @@ let unbind_shared_rows_for_keeper ~keeper_name ~actor_name
 (** POST /api/v1/gate/connector/slack/apps
 
     Admin-session-only upsert/rotation for a Keeper's dedicated Slack app.
-    Writes [<base>/.masc/connectors/slack/apps/<keeper>.toml] with [0o600]
-    atomically and live hot-reloads its Socket Mode gateway fiber without
-    restarting the server. Never echoes tokens in responses or errors. *)
-let handle_gate_connector_slack_app_upsert state request reqd =
+    Asks Slack about both tokens first ([slack]); only when Slack accepts
+    them does it remove the Keeper's shared rows, write
+    [<base>/.masc/connectors/slack/apps/<keeper>.toml] with [0o600] atomically
+    and live hot-reload its Socket Mode gateway fiber without restarting the
+    server. Never echoes tokens in responses or errors. *)
+let handle_gate_connector_slack_app_upsert
+    ~(slack : Server_slack_app_token_check.slack) state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
     match Yojson.Safe.from_string body_str with
     | exception Yojson.Json_error _ ->
@@ -1389,6 +1408,19 @@ let handle_gate_connector_slack_app_upsert state request reqd =
                               | Error detail ->
                                 (`Service_unavailable, Channel_gate.error_json detail))
                          in
+                         (* Local refusals come first; Slack is asked only for a
+                            save that would otherwise go through, and before the
+                            first row is removed. The lock stays held meanwhile,
+                            so no other Slack settings change can slip between
+                            the answer and the write; each call ends at its
+                            request timeout. *)
+                         let once_slack_accepts_tokens continue =
+                           match
+                             Server_slack_app_token_check.check slack ~app_token ~bot_token
+                           with
+                           | Ok () -> continue ()
+                           | Error failure -> slack_token_check_response failure
+                         in
                          (match Server_slack_keeper_apps.binding_rows_for ~keeper_name with
                           | Error err ->
                             ( `Service_unavailable
@@ -1396,11 +1428,12 @@ let handle_gate_connector_slack_app_upsert state request reqd =
                                 ("shared Slack binding rows unreadable: "
                                  ^ Channel_gate_binding_store.binding_store_error_to_string err) )
                           | Ok { Server_slack_keeper_apps.channels = []; direct_messages = [] } ->
-                            write_and_reload ()
+                            once_slack_accepts_tokens write_and_reload
                           | Ok remaining ->
                             if not unbind_shared then
                               (`Conflict, remaining_bindings_conflict_json remaining)
                             else
+                              once_slack_accepts_tokens @@ fun () ->
                               (match
                                  unbind_shared_rows_for_keeper ~keeper_name ~actor_name remaining
                                with
@@ -1701,7 +1734,8 @@ let parse_slack_shared_credentials_json json =
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
     Error "request body must be a JSON object"
 
-let handle_gate_connector_slack_shared_credentials_upsert state request reqd =
+let handle_gate_connector_slack_shared_credentials_upsert
+    ~(slack : Server_slack_app_token_check.slack) state request reqd =
   Http.Request.read_body_async reqd (fun body_str ->
     match Yojson.Safe.from_string body_str with
     | exception Yojson.Json_error _ ->
@@ -1729,35 +1763,40 @@ let handle_gate_connector_slack_shared_credentials_upsert state request reqd =
                | Ok (Some owner) ->
                  (`Conflict, Channel_gate.error_json (duplicate_token_error_message owner))
                | Ok None ->
-                 (match
-                    Server_connector_credentials.write_slack_shared_tokens
-                      ~base_path ~app_token ~bot_token
-                  with
-                  | Error (Server_connector_credentials.Write_before_rename detail) ->
-                    (`Internal_server_error, Channel_gate.error_json detail)
-                  | Error (Server_connector_credentials.Write_after_rename detail) ->
-                    ignore
-                      (Server_slack_in_process_gateway.reload_shared_credentials ()
-                       : (unit, string) result);
-                    (`Internal_server_error, Channel_gate.error_json detail)
+                 (* The reload stops the running shared connection, so tokens
+                    Slack does not accept must not get as far as the file. *)
+                 (match Server_slack_app_token_check.check slack ~app_token ~bot_token with
+                  | Error failure -> slack_token_check_response failure
                   | Ok () ->
-                    (match Server_slack_in_process_gateway.reload_shared_credentials () with
+                    (match
+                       Server_connector_credentials.write_slack_shared_tokens
+                         ~base_path ~app_token ~bot_token
+                     with
+                     | Error (Server_connector_credentials.Write_before_rename detail) ->
+                       (`Internal_server_error, Channel_gate.error_json detail)
+                     | Error (Server_connector_credentials.Write_after_rename detail) ->
+                       ignore
+                         (Server_slack_in_process_gateway.reload_shared_credentials ()
+                          : (unit, string) result);
+                       (`Internal_server_error, Channel_gate.error_json detail)
                      | Ok () ->
-                       let source =
-                         Env_config_slack.credential_source_to_string
-                           (Env_config_slack.shared_credential_source ())
-                       in
-                       ( `OK
-                       , `Assoc
-                           [ "ok", `Bool true
-                           ; "credential_source", `String source
-                           ; "reload_scope", `String "hot_reload"
-                           ] )
-                     | Error detail ->
-                       ( `Service_unavailable
-                       , Channel_gate.error_json
-                           ("Slack shared credentials saved, but live gateway reload failed: "
-                            ^ detail) ))))
+                       (match Server_slack_in_process_gateway.reload_shared_credentials () with
+                        | Ok () ->
+                          let source =
+                            Env_config_slack.credential_source_to_string
+                              (Env_config_slack.shared_credential_source ())
+                          in
+                          ( `OK
+                          , `Assoc
+                              [ "ok", `Bool true
+                              ; "credential_source", `String source
+                              ; "reload_scope", `String "hot_reload"
+                              ] )
+                        | Error detail ->
+                          ( `Service_unavailable
+                          , Channel_gate.error_json
+                              ("Slack shared credentials saved, but live gateway reload failed: "
+                               ^ detail) )))))
          in
          respond_json_value_with_cors ~status request reqd response_json))
 
@@ -1991,7 +2030,7 @@ module Gate_roster_for_testing = struct
   let add_route = add_gate_keeper_route
 end
 
-let add_routes ~sw ~clock router =
+let add_routes_with ~slack_app_token_check ~sw ~clock router =
   router
   |> Server_route.post (Server_route.Tool_actor { tool_name = "channel_gate" }) "/api/v1/gate/message" (fun state _submitted_by request reqd ->
          handle_gate_message ~clock state request reqd
@@ -2054,7 +2093,8 @@ let add_routes ~sw ~clock router =
        )
 
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin) "/api/v1/gate/connector/slack/apps" (fun state request reqd ->
-         handle_gate_connector_slack_app_upsert state request reqd
+         handle_gate_connector_slack_app_upsert ~slack:slack_app_token_check
+           state request reqd
        )
 
   |> Server_route.add (Server_route.Permission Masc_domain.CanAdmin)
@@ -2172,7 +2212,8 @@ let add_routes ~sw ~clock router =
   |> Server_route.post (Server_route.Permission Masc_domain.CanAdmin)
        "/api/v1/gate/connector/slack/shared-credentials"
        (fun state request reqd ->
-          handle_gate_connector_slack_shared_credentials_upsert state request reqd
+          handle_gate_connector_slack_shared_credentials_upsert
+            ~slack:slack_app_token_check state request reqd
         )
 
   |> Server_route.add (Server_route.Permission Masc_domain.CanAdmin)
@@ -2186,3 +2227,8 @@ let add_routes ~sw ~clock router =
        (fun state request reqd ->
           handle_gate_connector_imessage_config state request reqd
         )
+
+let add_routes ~sw ~clock router =
+  add_routes_with
+    ~slack_app_token_check:(Server_slack_app_token_check.slack_api ~clock)
+    ~sw ~clock router

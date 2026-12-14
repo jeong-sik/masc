@@ -317,9 +317,16 @@ let with_temp_base_path f =
         let state = Mcp_server.For_testing.create_state ~base_path:dir in
         f env dir state fx)))
 
-let dispatch_gate_route ?(meth = "GET") ?(body = "") ~sw ~clock state ~headers target_path =
+let dispatch_gate_route ?(meth = "GET") ?(body = "") ?slack_app_token_check ~sw ~clock state
+    ~headers target_path =
   Server_request_authority.with_current (loopback_request_authority ()) (fun () ->
-    let router = Routes.add_routes ~sw ~clock (Http_server_eio.Router.create ()) in
+    let router =
+      let empty = Http_server_eio.Router.create () in
+      match slack_app_token_check with
+      | None -> Routes.add_routes ~sw ~clock empty
+      | Some slack_app_token_check ->
+        Routes.add_routes_with ~slack_app_token_check ~sw ~clock empty
+    in
     Server_auth.publish_server_state state;
     Fun.protect ~finally:Server_auth.clear_server_state (fun () ->
       let response_buf = Buffer.create 1024 in
@@ -666,6 +673,28 @@ let test_slack_apps_routes_require_admin_session () =
            check int (meth ^ " admin session reaches handler 400") 400 admin_status)
         [ "POST"; "DELETE" ]))
 
+(* Slack, for the save route. The test names the one bot token Slack refuses,
+   the one app token it never answers about and the one it answers
+   unreadably; every other token is accepted. *)
+let refused_bot_token = "xoxb-" ^ "refused-by-slack"
+let unanswered_app_token = "xapp-1-no-answer-from-slack"
+let garbled_app_token = "xapp-1-unreadable-answer-from-slack"
+
+let slack_answers : Server_slack_app_token_check.slack =
+  { ask_bot =
+      (fun ~bot_token ->
+        if String.equal bot_token refused_bot_token
+        then Error (Slack_app.Slack_api (Slack_app.slack_api_error_of_string "invalid_auth"))
+        else Ok ())
+  ; ask_app =
+      (fun ~app_token ->
+        if String.equal app_token unanswered_app_token
+        then Error (Slack_app.Network "connection refused")
+        else if String.equal app_token garbled_app_token
+        then Error (Slack_app.Malformed_response "not JSON")
+        else Ok ())
+  }
+
 let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
   init_runtime_default_for_tests ();
   with_temp_base_path (fun env dir state fx ->
@@ -689,7 +718,10 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                       ~origin:"http://127.0.0.1:8935" ~unsafe:true fx
                   in
                   let request ~meth ?(body = "") path =
-                    let raw = dispatch_gate_route ~meth ~body ~sw ~clock state ~headers path in
+                    let raw =
+                      dispatch_gate_route ~meth ~body ~slack_app_token_check:slack_answers
+                        ~sw ~clock state ~headers path
+                    in
                     let status, json = parse_http_response raw in
                     (status, json, raw)
                   in
@@ -768,6 +800,58 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                     (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"sol"));
                   check bool "409 never echoes app_token" false (contains ~needle:app_tok_1 raw);
                   check bool "409 never echoes bot_token" false (contains ~needle:bot_tok_1 raw);
+
+                  (* 5b. A token Slack does not accept stops the save before the shared rows are removed *)
+                  let shared_rows () =
+                    match Server_slack_keeper_apps.binding_rows_for ~keeper_name:"sol" with
+                    | Ok { Server_slack_keeper_apps.channels; direct_messages } ->
+                      channels, direct_messages
+                    | Error _ -> fail "shared rows must stay readable"
+                  in
+                  let token_check_field json field =
+                    json |> U.member "token_check" |> U.member field |> U.to_string
+                  in
+                  let refused_body =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S,"unbind_shared":true}|}
+                      app_tok_1 refused_bot_token
+                  in
+                  let status, json, raw = request ~meth:"POST" ~body:refused_body path in
+                  check int "a bot token Slack refuses returns 400" 400 status;
+                  check string "400 names the refused token" "bot" (token_check_field json "token");
+                  check string "400 says Slack refused it" "refused"
+                    (token_check_field json "outcome");
+                  check (pair (list string) (list string)) "a refused token keeps the shared rows"
+                    ([ "C123" ], [ "T123" ]) (shared_rows ());
+                  check bool "a refused token does not create app file" false
+                    (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"sol"));
+                  check bool "400 never echoes the refused bot_token" false
+                    (contains ~needle:refused_bot_token raw);
+                  let unanswered_body =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S,"unbind_shared":true}|}
+                      unanswered_app_token bot_tok_1
+                  in
+                  let status, json, _ = request ~meth:"POST" ~body:unanswered_body path in
+                  check int "no answer from Slack returns 503" 503 status;
+                  check string "503 names the unchecked token" "app" (token_check_field json "token");
+                  check string "503 says Slack gave no answer" "no_answer"
+                    (token_check_field json "outcome");
+                  check (pair (list string) (list string)) "no answer keeps the shared rows"
+                    ([ "C123" ], [ "T123" ]) (shared_rows ());
+                  check bool "no answer does not create app file" false
+                    (Sys.file_exists (Slack_apps.app_file ~base_path:dir ~keeper_name:"sol"));
+                  let garbled_body =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S,"unbind_shared":true}|}
+                      garbled_app_token bot_tok_1
+                  in
+                  let status, json, _ = request ~meth:"POST" ~body:garbled_body path in
+                  check int "an unreadable answer from Slack returns 503" 503 status;
+                  check string "an unreadable answer is not a refusal" "no_answer"
+                    (token_check_field json "outcome");
+                  check (pair (list string) (list string)) "an unreadable answer keeps the shared rows"
+                    ([ "C123" ], [ "T123" ]) (shared_rows ());
 
                   (* 6. unbind_shared=true unbinds shared rows, writes 0o600 TOML, hot-reloads, never echoes tokens *)
                   let body_with_unbind =
@@ -1507,7 +1591,8 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                              let worker_pat = Masc_test_rbac_fixture.pat_headers fx.worker_pat in
                              let req ~meth ?(headers = admin_headers) ?(body = "") path =
                                let raw =
-                                 dispatch_gate_route ~meth ~body ~sw ~clock state ~headers path
+                                 dispatch_gate_route ~meth ~body ~slack_app_token_check:slack_answers
+                                   ~sw ~clock state ~headers path
                                in
                                let code, json = parse_http_response raw in
                                (code, json, raw)
@@ -1648,6 +1733,42 @@ let test_all_connector_admin_routes_rbac_credentials_toggle_and_imessage_config 
                                (contains ~needle:keeper_app raw);
                              let shared_app = "xapp-1-unique-shared-app" in
                              let shared_bot = "xoxb-" ^ "unique-shared-bot-2" in
+                             (* A token Slack does not accept is not saved, so the
+                                running shared connection is not replaced. *)
+                             let saved_shared_tokens () =
+                               match
+                                 Server_connector_credentials.read_slack_shared_tokens
+                                   ~base_path:dir
+                               with
+                               | Ok tokens -> Option.is_some tokens
+                               | Error detail -> fail detail
+                             in
+                             let code, json, raw =
+                               req ~meth:"POST"
+                                 ~body:
+                                   (Printf.sprintf {|{"app_token":%S,"bot_token":%S}|}
+                                      shared_app refused_bot_token)
+                                 "/api/v1/gate/connector/slack/shared-credentials"
+                             in
+                             check int "a shared bot token Slack refuses returns 400" 400 code;
+                             check string "400 says Slack refused it" "refused"
+                               (json |> U.member "token_check" |> U.member "outcome" |> U.to_string);
+                             check bool "a refused shared token is not saved" false
+                               (saved_shared_tokens ());
+                             check bool "400 never echoes the refused bot_token" false
+                               (contains ~needle:refused_bot_token raw);
+                             let code, json, _ =
+                               req ~meth:"POST"
+                                 ~body:
+                                   (Printf.sprintf {|{"app_token":%S,"bot_token":%S}|}
+                                      unanswered_app_token shared_bot)
+                                 "/api/v1/gate/connector/slack/shared-credentials"
+                             in
+                             check int "no answer from Slack about a shared token returns 503" 503 code;
+                             check string "503 says Slack gave no answer" "no_answer"
+                               (json |> U.member "token_check" |> U.member "outcome" |> U.to_string);
+                             check bool "an unchecked shared token is not saved" false
+                               (saved_shared_tokens ());
                              let code, json, raw =
                                req ~meth:"POST"
                                  ~body:

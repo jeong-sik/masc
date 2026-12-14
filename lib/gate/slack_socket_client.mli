@@ -80,6 +80,17 @@ val run :
     No-ops (logs a warning, returns immediately) when [app_token] is empty, so a
     server without Slack configured is unaffected. *)
 
+val fetch_wss_url :
+  ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->
+  ?timeout_sec:float ->
+  app_token:string ->
+  unit ->
+  (string, Slack_app.slack_call_error) result
+(** [apps.connections.open] asked once with the app-level token: the WSS URL
+    Slack answers, or the typed failure. {!run} asks it before every
+    connection; a caller that only needs to know whether Slack accepts the
+    token may drop the URL, which expires unused. *)
+
 module For_testing : sig
   val deliver :
     admit:(slack_event -> (Slack_gateway_state.ingress_receipt, Slack_gateway_state.ingress_refusal) result) ->

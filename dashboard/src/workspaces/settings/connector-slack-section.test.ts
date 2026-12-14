@@ -1314,6 +1314,57 @@ describe('SlackConnectorSection', () => {
     })
   })
 
+  it('keeps the typed shared tokens when Slack gave no answer and nothing was saved', async () => {
+    globalThis.fetch = vi.fn(async () =>
+      jsonResponse(
+        {
+          ok: false,
+          error: 'the app token could not be checked with Slack (network: connection refused); nothing was changed',
+          token_check: { token: 'app', outcome: 'no_answer', detail: 'network: connection refused' },
+        },
+        503,
+      )) as typeof fetch
+
+    const base = sampleSlackRow()
+    const missingSharedRow: GateConnectorRow = {
+      ...base,
+      credential_source: 'none',
+      gateway: {
+        ...base.gateway!,
+        app_token_present: false,
+        bot_token_present: false,
+      },
+    }
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${SlackConnectorSection}
+          row=${missingSharedRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    fireEvent.click(view.getByTestId('slack-tab-shared'))
+    const appInput = view.getByTestId('slack-shared-app-token-input') as HTMLInputElement
+    const botInput = view.getByTestId('slack-shared-bot-token-input') as HTMLInputElement
+    const syntheticAppToken = ['xapp', '1', 'shared-synthetic'].join('-')
+    const syntheticBotToken = ['xoxb', 'shared-synthetic'].join('-')
+    fireEvent.change(appInput, { target: { value: syntheticAppToken } })
+    fireEvent.change(botInput, { target: { value: syntheticBotToken } })
+    fireEvent.submit(view.getByTestId('slack-shared-cred-form'))
+
+    const feedback = await view.findByTestId('slack-shared-cred-feedback')
+    expect(feedback.getAttribute('role')).toBe('alert')
+    // Nothing was saved: no refresh as if it had been, and the same save can be sent again.
+    expect(onMutated).not.toHaveBeenCalled()
+    expect(appInput.value).toBe(syntheticAppToken)
+    expect(botInput.value).toBe(syntheticBotToken)
+  })
+
   it('manages Slack shared bot credentials CRUD with provenance pills, prefix checks, 2-step delete, RBAC, and sessionEpoch wipe', async () => {
     const requests: { readonly url: string; readonly method: string; readonly body: unknown }[] = []
     let nextResponse: () => Response = () => jsonResponse({ ok: true }, 200)

@@ -11,6 +11,16 @@ val add_routes :
   Http_server_eio.Router.t ->
   Http_server_eio.Router.t
 
+val add_routes_with :
+  slack_app_token_check:Server_slack_app_token_check.slack ->
+  sw:Eio.Switch.t ->
+  clock:float Eio.Time.clock_ty Eio.Resource.t ->
+  Http_server_eio.Router.t ->
+  Http_server_eio.Router.t
+(** {!add_routes} with the Slack that the two token save routes (a Keeper's
+    own app, the shared app) ask before they change anything, given by the
+    caller. {!add_routes} passes {!Server_slack_app_token_check.slack_api}. *)
+
 val record_validation_error_metric :
   duration_ms:int -> string -> string -> unit
 

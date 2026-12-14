@@ -14,4 +14,5 @@ Extraction Language OCaml.
 Extraction "verification_report_laws.ml"
   review
   Publication.prepare Publication.finish
-  Refresh.decide.
+  Refresh.decide
+  Reply.accepts.

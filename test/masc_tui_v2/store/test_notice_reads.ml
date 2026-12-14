@@ -1321,12 +1321,50 @@ let test_rocq_replacement () =
   let open Alcotest in
   let first_read, first = recheck (rocq_inspector Rbac.admin_session) in
   let replacement, second = recheck first_read in
-  let latest = complete replacement second (Ok receipt) in
+  let early = complete replacement first (Ok receipt) in
+  check bool "the queued follow-up still owns the outstanding read" true
+    (Observed.is_loading early.work.verification_specs);
+  let latest = complete early second (Ok receipt) in
   let after = complete latest first (Error (Msg.Decode_error "superseded")) in
   check bool "superseded failure preserves the new result" true
     (match after.work.verification_specs with
      | Observed.Value {data; freshness = Fresh; reading = Idle; _} -> data = receipt
      | _ -> false)
+;;
+
+let verified_receipt =
+  let suite =
+    Rocq_registry.of_fields ~name:"demo" ~namespace:"Demo" ~proof:"proofs/demo/Demo.v"
+      ~extraction:"lib/demo/demo_laws" ~listed:2 |> Result.get_ok in
+  { receipt with rocq = Some (Wire_work.Rocq.Verified {
+      verified_at = receipt.updated_at; coqc = "Coq 8.20.1"; ocaml = "5.3.0";
+      inputs_sha256 = String.make 64 'a'; results = [suite, 3] }) }
+;;
+
+let test_rocq_repeated_reply () =
+  let open Alcotest in
+  let active, id = recheck (rocq_inspector Rbac.worker_session) in
+  let settled = complete active id (Ok verified_receipt) in
+  let hidden = {settled with nav = {settled.nav with inspector = None}} in
+  let changed, _ = observe `Verification_specs hidden in
+  let repeated = complete changed id (Ok verified_receipt) in
+  check bool "a settled reply cannot renew invalidated evidence" true
+    (Observed.is_stale repeated.work.verification_specs);
+  let failed = complete active id (Error (Msg.Decode_error "broken")) in
+  let repeated = complete failed id (Ok verified_receipt) in
+  check bool "a failed read cannot later install proof counts" true
+    (Observed.is_failed repeated.work.verification_specs);
+  let repeated = complete settled id (Error (Msg.Decode_error "duplicate")) in
+  check bool "a settled read cannot later fail" true
+    (not (Observed.is_stale repeated.work.verification_specs))
+;;
+
+let test_rocq_unrequested_reply () =
+  let open Alcotest in
+  let idle = rocq_inspector Rbac.worker_session in
+  let answered = complete idle idle.work.verification_specs_generation (Ok verified_receipt) in
+  check bool "no reply before the first read" true
+    (Option.is_none (Observed.to_option answered.work.verification_specs))
 ;;
 
 let () =
@@ -1424,7 +1462,9 @@ let () =
             test_notices_that_start_no_read_here ] );
       ( "Rocq",
         [ Alcotest.test_case "defer hidden reads and honor access" `Quick test_rocq_visibility;
-          Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement ] );
+          Alcotest.test_case "replacement notice owns the result" `Quick test_rocq_replacement;
+          Alcotest.test_case "a reply settles an outstanding read once" `Quick test_rocq_repeated_reply;
+          Alcotest.test_case "a generation alone cannot start a read" `Quick test_rocq_unrequested_reply ] );
       ( "schedule queue notices",
         [ Alcotest.test_case "invalidate a hidden schedule page" `Quick
             test_queue_notice_invalidates_hidden_schedule_page;

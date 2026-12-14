@@ -74,3 +74,8 @@ module Refresh :
   val decide :
     'a2 -> 'a1 option -> ('a1, 'a2, 'a3) event -> ('a1, 'a2, 'a3) action
  end
+
+module Reply :
+ sig
+  val accepts : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool
+ end

@@ -24,3 +24,12 @@ Print Assumptions Refresh.hold_live.
 Print Assumptions Refresh.coverage_iff.
 Print Assumptions Refresh.unconfirmed_never_live.
 Print Assumptions Refresh.recovery_delivers_all.
+Print Assumptions Reply.accepts_iff.
+Print Assumptions Reply.consumed_once.
+Print Assumptions Reply.repeated_answer.
+Print Assumptions Reply.invalidated_reply.
+Print Assumptions Reply.run_snoc.
+Print Assumptions Reply.foreign_keeps.
+Print Assumptions Reply.waiting_iff.
+Print Assumptions Reply.answers_keep.
+Print Assumptions Reply.fresh_iff.

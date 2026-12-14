@@ -145,6 +145,10 @@ val verification_specs :
   Model.t ->
   Model.t * Cmd.t list
 
+(** Settle only the outstanding source read for this epoch and generation.
+    A notice while the request is out keeps its reply stale. Workspace
+    mismatch is a session incident regardless of the request generation. *)
+
 val verification_tlc_results :
   now:Clock.Mono.t ->
   (Wire_work.verification_tlc_results, Msg.http_error) result ->

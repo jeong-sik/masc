@@ -155,3 +155,13 @@ module Refresh =
   | Lost -> Rebind
   | Failed why -> Retry why
  end
+
+module Reply =
+ struct
+  (** val accepts : ('a1 -> 'a1 -> bool) -> 'a1 option -> 'a1 -> bool **)
+
+  let accepts same pending incoming =
+    match pending with
+    | Some ticket -> same ticket incoming
+    | None -> false
+ end

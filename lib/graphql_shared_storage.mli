@@ -6,9 +6,14 @@ val make_field :
   ('ctx, unit) Graphql.Schema.field
 (** [read] must authorize the operator before accessing the registry. *)
 
+type authorized =
+  { config : Workspace.config
+  ; reads_keeper : (string -> bool) option
+  ; actor : string
+  }
+
 val make_grant_fields :
-  authorize:('ctx -> parent:string -> field:string ->
-             (Workspace.config * (string -> bool) option, string) result) ->
+  authorize:('ctx -> parent:string -> field:string -> (authorized, string) result) ->
   ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
 (** Candidate, Add-on, and preset queries plus grant, preset-registration,
     S3/R2 registration/probe, and removal mutations. All require administrator

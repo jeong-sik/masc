@@ -801,6 +801,10 @@ let keeper_context_wiki_retrieval_discoverable = "keeper.context.wiki.retrieval_
 let keeper_context_wiki_retrieval_unavailable = "keeper.context.wiki.retrieval_unavailable"
 let keeper_context_wiki_retrieval_preview = "keeper.context.wiki.retrieval_preview"
 let keeper_context_wiki_unavailable = "keeper.context.wiki.unavailable"
+let keeper_context_shared_storage_available = "keeper.context.shared_storage.available"
+let keeper_context_shared_storage_retrieval_direct = "keeper.context.shared_storage.retrieval_direct"
+let keeper_context_shared_storage_retrieval_discoverable = "keeper.context.shared_storage.retrieval_discoverable"
+let keeper_context_shared_storage_retrieval_preview = "keeper.context.shared_storage.retrieval_preview"
 
 let candle_appraiser_grade = "candle_appraiser_grade"
 

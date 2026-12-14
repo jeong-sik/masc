@@ -268,10 +268,17 @@ let keeper_config_json_once ~config_revision (config : Workspace.config) (name :
             Workspace_memory_ledger.observe ~base_path:config.base_path) in
           let wiki_contents = Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
             Keeper_wiki_contents.observe ~base_path:config.base_path) in
+          let shared_storage =
+            match m.keeper_id with
+            | None -> Ok []
+            | Some _ as uid ->
+              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                Keeper_storage.visible ~base_path:config.base_path ~keeper:m.name ~uid)
+          in
           let recent_work = Keeper_recent_work.collect ~config ~meta:m
             |> Keeper_recent_work.preview ~base_path:config.base_path in
           Keeper_unified_prompt.build_prompt_preview ~current_task ~active_goal_summaries
-            ~workspace_memory ~wiki_contents ~recent_work
+            ~workspace_memory ~wiki_contents ~shared_storage ~recent_work
             ~observation ()
         in
         ( parts.Keeper_unified_prompt.world_state,

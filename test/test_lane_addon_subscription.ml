@@ -379,8 +379,8 @@ let shared_turn_inputs_keep_private_sources_and_original_owner () =
   let reference = read () in
   check bool "an unavailable ledger does not erase independent private references or wiki entries" true
     (match reference with
-     | {lane_updates=Ok (`List [_]);workspace_memory=Unavailable _;wiki_contents=Listed [_]} -> true
-     | {lane_updates=_;workspace_memory=_;wiki_contents=_} -> false);
+     | {lane_updates=Ok (`List [_]);workspace_memory=Unavailable _;wiki_contents=Listed [_];shared_storage=Ok []} -> true
+     | {lane_updates=_;workspace_memory=_;wiki_contents=_;shared_storage=_} -> false);
   let previous = Domain_pool_ref.get () in
   Fun.protect ~finally:(fun () -> match previous with
     | Some pool -> Domain_pool_ref.set pool | None -> Domain_pool_ref.clear_for_tests ()) (fun () ->
@@ -453,8 +453,8 @@ let shared_turn_inputs_keep_private_sources_and_original_owner () =
           inputs) in
     check bool "unreadable Lane, missing memory and disabled wiki retain distinct original states" true
       (match unavailable_lane with
-       | {lane_updates=Error _;workspace_memory=Missing;wiki_contents=Off} -> true
-       | {lane_updates=_;workspace_memory=_;wiki_contents=_} -> false);
+       | {lane_updates=Error _;workspace_memory=Missing;wiki_contents=Off;shared_storage=Ok []} -> true
+       | {lane_updates=_;workspace_memory=_;wiki_contents=_;shared_storage=_} -> false);
     let wiki_root = Tool_wiki.wiki_root ~base_path:config.base_path in
     let backup = wiki_root ^ ".source-wait-fixture" in
     Sys.rename wiki_root backup;
@@ -467,8 +467,8 @@ let shared_turn_inputs_keep_private_sources_and_original_owner () =
         P.Workspace_memory_preparation,P.Prepared;P.Wiki_preparation,P.Rejected];
       check bool "unavailable wiki retains its typed result without erasing private Lane references" true
         (match inputs with
-         | {lane_updates=Ok (`List [_]);workspace_memory=Missing;wiki_contents=Unlisted _} -> true
-         | {lane_updates=_;workspace_memory=_;wiki_contents=_} -> false);
+         | {lane_updates=Ok (`List [_]);workspace_memory=Missing;wiki_contents=Unlisted _;shared_storage=Ok []} -> true
+         | {lane_updates=_;workspace_memory=_;wiki_contents=_;shared_storage=_} -> false);
       List.iter (fun (name,args) ->
         match Tool_wiki.dispatch wiki ~name ~args with
         | Some result -> check bool "Wiki tools report an unavailable root as a typed runtime failure" true

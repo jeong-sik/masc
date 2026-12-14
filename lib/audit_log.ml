@@ -1272,8 +1272,51 @@ let audit_summary ~action ~details =
        (match extract_str "path" with
         | Some p -> Printf.sprintf "runtime.toml updated: %s" p
         | None -> "runtime.toml updated"))
+  | Custom custom_name ->
+    (match custom_name with
+     | "shared_storage_register" ->
+       (match extract_str "backend", extract_str "storage", extract_str "result" with
+        | Some backend, Some storage, Some result ->
+          Printf.sprintf "shared storage register (%s): %s [%s]" backend storage result
+        | None, Some storage, Some result ->
+          Printf.sprintf "shared storage register: %s [%s]" storage result
+        | (Some _ | None), None, (Some _ | None)
+        | (Some _ | None), Some _, None -> kind)
+     | "shared_storage_probe" ->
+       (match extract_str "storage", extract_str "result" with
+        | Some storage, Some result ->
+          Printf.sprintf "shared storage probe: %s [%s]" storage result
+        | None, (Some _ | None) | Some _, None -> kind)
+     | "shared_storage_remove" ->
+       (match extract_str "storage", extract_str "result" with
+        | Some storage, Some result ->
+          Printf.sprintf "shared storage remove: %s [%s]" storage result
+        | None, (Some _ | None) | Some _, None -> kind)
+     | "shared_storage_grant" ->
+       let subject =
+         match extract_str "keeper_name", extract_str "installation_id" with
+         | Some keeper, (Some _ | None) -> "keeper=" ^ keeper
+         | None, Some inst -> "addon=" ^ inst
+         | None, None -> "unknown"
+       in
+       (match extract_str "storage", extract_str "grant_action", extract_str "result" with
+        | Some storage, Some grant_action, Some result ->
+          Printf.sprintf "shared storage grant: %s %s %s [%s]"
+            storage subject grant_action result
+        | None, (Some _ | None), (Some _ | None)
+        | Some _, None, (Some _ | None)
+        | Some _, Some _, None -> kind)
+     | "shared_storage_transfer" ->
+       (match extract_str "direction", extract_str "storage", extract_str "name" with
+        | Some direction, Some storage, Some name ->
+          Printf.sprintf "shared storage %s: %s/%s" direction storage name
+        | Some direction, Some storage, None ->
+          Printf.sprintf "shared storage %s: %s" direction storage
+        | None, (Some _ | None), (Some _ | None)
+        | Some _, None, (Some _ | None) -> kind)
+     | _ -> kind)
   | ClaimTask | StartTask | DoneTask | ReleaseTask | AuthSuccess | AuthFailure | CircuitOpen
-  | CircuitClose | SearchRefinement | Custom _ | Unknown _ -> kind
+  | CircuitClose | SearchRefinement | Unknown _ -> kind
 
 (** Extract primary target from action + details, if any. *)
 let audit_target ~action ~details =
@@ -1291,7 +1334,13 @@ let audit_target ~action ~details =
     extract_str "task_id"
   | Suspend -> extract_str "target_agent"
   | RuntimeConfigWrite -> extract_str "path"
-  | Custom _ -> extract_str "tool_name"
+  | Custom _ ->
+    (match extract_str "tool_name" with
+     | Some _ as t -> t
+     | None ->
+       (match extract_str "storage" with
+        | Some v when String.trim v <> "" -> Some (audit_summary_field v)
+        | Some _ | None -> None))
   (* These carry no single subject worth putting in the one-line summary. *)
   | Broadcast | AuthSuccess | AuthFailure | CircuitOpen | CircuitClose
   | SearchRefinement | Unknown _ ->

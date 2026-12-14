@@ -811,7 +811,7 @@ let test_proof_state_follows_the_runtime_execution_owner () =
     | Keeper_context_layers.Active_goals -> Some "CURRENT_GOAL"
     | Keeper_context_layers.Direct_input_source -> Some source
     | Keeper_context_layers.Goal_observations | Current_task | Approval_authority
-    | Connected_surfaces | Namespace_state | Workspace_memory | Wiki | Lane_updates
+    | Connected_surfaces | Namespace_state | Workspace_memory | Wiki | Shared_storage | Lane_updates
     | Autonomous_trigger | Scheduled_automation | Completion_authority | Task_cancellations
     | Pending_mentions | Own_board_posts | Board_activity
     | Own_recent_actions | Recent_work | Fleet_messages -> None) in

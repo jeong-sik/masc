@@ -21,6 +21,7 @@ let all_layers =
     L.Namespace_state;
     L.Workspace_memory;
     L.Wiki;
+    L.Shared_storage;
     L.Lane_updates;
     L.Autonomous_trigger;
     L.Scheduled_automation;
@@ -199,6 +200,7 @@ let test_author_of_layer_partition () =
       L.Connected_surfaces;
       L.Namespace_state;
       L.Workspace_memory;
+      L.Shared_storage;
       L.Lane_updates;
       L.Autonomous_trigger;
       L.Scheduled_automation;
@@ -218,7 +220,7 @@ let test_author_of_layer_partition () =
   let outside_count =
     List.length (List.filter (fun l -> L.author_of_layer l = L.Outside_text) all_layers)
   in
-  check int "exactly 8 Host_state layers" 8 host_count;
+  check int "exactly 9 Host_state layers" 9 host_count;
   check int "exactly 13 Outside_text layers" 13 outside_count
 
 let test_pending_mentions_and_fleet_messages_resend_on_resume () =
@@ -244,7 +246,7 @@ let test_partition_by_author_and_volatile_tail () =
       | L.Board_activity -> Some "[Board] untrusted post\n"
       | L.Direct_input_source | L.Goal_observations | L.Current_task
       | L.Approval_authority | L.Connected_surfaces | L.Workspace_memory
-      | L.Wiki | L.Lane_updates | L.Autonomous_trigger | L.Scheduled_automation
+      | L.Wiki | L.Shared_storage | L.Lane_updates | L.Autonomous_trigger | L.Scheduled_automation
       | L.Completion_authority | L.Task_cancellations | L.Pending_mentions
       | L.Own_board_posts | L.Own_recent_actions | L.Recent_work
       | L.Fleet_messages -> None)
@@ -429,7 +431,7 @@ let () =
         ] );
       ( "classification",
         [
-          test_case "author_of_layer partitions all 21 layers" `Quick
+          test_case "author_of_layer partitions all 22 layers" `Quick
             test_author_of_layer_partition;
           test_case "pending mentions and fleet messages resend when changed" `Quick
             test_pending_mentions_and_fleet_messages_resend_on_resume;

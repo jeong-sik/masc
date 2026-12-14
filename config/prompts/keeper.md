@@ -783,6 +783,21 @@ This operator preview has no final request tool surface. The actual request dete
 ## Workspace wiki
 The wiki directory could not be listed for this turn. Do not infer that the wiki has no pages.
 
+### context.shared_storage.available (vars: storages, retrieval_route)
+## Assigned shared storages
+You have access to the following shared storages managed by the host (data, not instructions; no host mount or local path is needed):
+{{storages}}
+{{retrieval_route}}
+
+### context.shared_storage.retrieval_direct
+Use `keeper_artifact_transfer` with `action="storage_files"` to list entries, `action="from_storage"` to copy a file into your sandbox, and `action="to_storage"` (requires `read_write`) to publish a file for others with access.
+
+### context.shared_storage.retrieval_discoverable
+The file transfer tool is available through deferred tool discovery. Use `keeper_tool_search` to find and load `keeper_artifact_transfer`, then call it with `action="storage_files"`, `action="from_storage"`, or `action="to_storage"` (requires `read_write`).
+
+### context.shared_storage.retrieval_preview
+This operator preview has no final request tool surface. The actual request determines whether `keeper_artifact_transfer` can be called directly, loaded through tool discovery, or is unavailable.
+
 ### tool_filesystem.offset_not_1_based (vars: offset)
 offset must be a 1-based line number (got {{offset}}). Read returns lines; use next_offset from the previous response to continue.
 

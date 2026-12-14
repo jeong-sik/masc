@@ -4,10 +4,12 @@ type t =
   { lane_updates : (Yojson.Safe.t, string) result
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
+  ; shared_storage : ((string * Keeper_storage.access) list, Keeper_storage.error) result
   }
 
 val observe :
   ?preview:Keeper_turn_preview.writer ->
+  ?keeper_uid:Keeper_id.Uid.t ->
   config:Workspace.config -> keeper_name:string -> unit -> t
 (** Read each source once, concurrently on Eio fibers and sequentially outside
     Eio. Each read retains {!Domain_pool_ref.submit_io_or_inline}'s worker,

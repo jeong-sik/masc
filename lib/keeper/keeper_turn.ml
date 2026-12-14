@@ -747,8 +747,9 @@ let run_keeper_invocation_turn_admitted_inner
             let world_observation =
               direct_turn_observation ~config:ctx.config ~active_goals meta
             in
-            let {Keeper_turn_shared_inputs.lane_updates;workspace_memory;wiki_contents} =
-              Keeper_turn_shared_inputs.observe ~preview ~config:ctx.config ~keeper_name:meta.name () in
+            let {Keeper_turn_shared_inputs.lane_updates;workspace_memory;wiki_contents;shared_storage} =
+              Keeper_turn_shared_inputs.observe ~preview ~config:ctx.config
+                ~keeper_name:meta.name ?keeper_uid:meta.keeper_id () in
             let build_turn_prompt ~base_system_prompt:_ ~messages:_
                 : Keeper_agent_run.turn_prompt =
               (* === SOFT CONTEXT (injected via extra_system_context) === *)
@@ -821,6 +822,7 @@ let run_keeper_invocation_turn_admitted_inner
                   ~current_task
                   ~workspace_memory
                   ~wiki_contents
+                  ~shared_storage
                   ~lane_updates
                   ~approval_authority_text:
                     (Keeper_unified_prompt.format_approval_authority_observation

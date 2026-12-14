@@ -264,6 +264,7 @@ val prepare_prompt :
   ?active_goal_summaries:(goal_summary list, Goal_store.unavailable) result ->
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?wiki_contents:Keeper_wiki_contents.t ->
+  ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
   ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
   ?continuation:Keeper_turn_log_store.continuation ->
@@ -305,6 +306,7 @@ val build_prompt :
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?workspace_memory_access:Keeper_request_tool_access.t ->
   ?wiki_contents:Keeper_wiki_contents.t ->
+  ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
   ?scheduled_wake_prior_attempts:(string * Keeper_reaction_ledger.turn_attempt list) list ->
   ?recent_work:Keeper_recent_work.transmission ->
@@ -345,6 +347,7 @@ val build_prompt_preview :
   ?workspace_memory:Workspace_memory_ledger.observation ->
   ?workspace_memory_access:Keeper_request_tool_access.t ->
   ?wiki_contents:Keeper_wiki_contents.t ->
+  ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
   ?lane_updates:(Yojson.Safe.t, string) result ->
   ?recent_work:Keeper_recent_work.transmission ->
   observation:Keeper_world_observation.world_observation ->
@@ -407,3 +410,13 @@ val format_wiki_observation :
     with no callable-route claim. [Off] and [Listed \[\]] render nothing.
     [Unlisted] renders a fixed line with no model-facing IO text. Page bodies
     are never included. *)
+
+val format_shared_storage_observation :
+  ?access:Keeper_request_tool_access.t ->
+  ((string * Keeper_storage.access) list, Keeper_storage.error) result ->
+  string option
+(** Assigned host-managed shared storage names and access levels, plus the
+    actual request's route to [keeper_artifact_transfer]. Renders nothing when
+    no storages are assigned, when discovery failed, or when the request has no
+    callable or discoverable [keeper_artifact_transfer] route. Never includes
+    host filesystem paths, S3 endpoints, or credentials. *)

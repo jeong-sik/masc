@@ -1264,6 +1264,145 @@ let test_build_prompt_carries_the_wiki_layer () =
   let _, absent = wiki_layer_bytes () in
   check (list int) "no wiki contents, no wiki layer" [] absent
 
+let test_shared_storage_route_follows_actual_request_access () =
+  let routes =
+    [ Prompt_names.keeper_context_shared_storage_retrieval_direct;
+      Prompt_names.keeper_context_shared_storage_retrieval_discoverable;
+      Prompt_names.keeper_context_shared_storage_retrieval_preview ] in
+  let expect label expected rendered =
+    List.iter (fun name ->
+      check bool (label ^ " renders only " ^ expected ^ ": " ^ name)
+        (String.equal name expected) (contains ~needle:(prompt_fragment name) rendered))
+      routes in
+  let sample =
+    Ok [ "r2-assets", Masc.Keeper_storage.Read_write
+       ; "icloud", Masc.Keeper_storage.Read ] in
+  let render ?access () =
+    Prompt.format_shared_storage_observation ?access sample |> Option.get in
+  let direct_access =
+    shared_reader_access ~offered:["keeper_artifact_transfer"] ~deferred:[] ~loader_alive:false in
+  let direct_text = render ~access:direct_access () in
+  expect "direct" Prompt_names.keeper_context_shared_storage_retrieval_direct direct_text;
+  check bool "storages render deterministically sorted with access mode" true
+    (contains ~needle:"- icloud (read)\n- r2-assets (read_write)" direct_text);
+  let discoverable_access =
+    shared_reader_access ~offered:["keeper_tool_search"]
+      ~deferred:["keeper_artifact_transfer"] ~loader_alive:true in
+  expect "discoverable" Prompt_names.keeper_context_shared_storage_retrieval_discoverable
+    (render ~access:discoverable_access ());
+  List.iter (fun access ->
+    check (option string) "denied or unreachable transfer tool emits zero bytes" None
+      (Prompt.format_shared_storage_observation ~access sample))
+    [ shared_reader_access ~offered:[] ~deferred:["keeper_artifact_transfer"] ~loader_alive:true;
+      shared_reader_access ~offered:["keeper_tool_search"] ~deferred:[] ~loader_alive:true;
+      shared_reader_access ~offered:["keeper_tool_search"]
+        ~deferred:["keeper_artifact_transfer"] ~loader_alive:false ];
+  expect "preview" Prompt_names.keeper_context_shared_storage_retrieval_preview (render ())
+
+let test_shared_storage_absent_when_empty_or_error () =
+  let direct_access =
+    shared_reader_access ~offered:["keeper_artifact_transfer"] ~deferred:[] ~loader_alive:false in
+  check (option string) "zero assigned storages emits zero bytes" None
+    (Prompt.format_shared_storage_observation ~access:direct_access (Ok []));
+  check (option string) "registry error emits zero bytes" None
+    (Prompt.format_shared_storage_observation ~access:direct_access
+       (Error Masc.Keeper_storage.Registry_unavailable))
+
+let test_shared_storage_reaches_direct_and_autonomous_turns_live () =
+  Eio_main.run @@ fun env ->
+  let prev_fs = Fs_compat.get_fs_opt () in
+  let prev_config_dir = Sys.getenv_opt "MASC_CONFIG_DIR" in
+  let base_path = Unix.realpath (Filename.temp_dir "keeper-shared-storage-turn-" "") in
+  Fun.protect
+    ~finally:(fun () ->
+      (match prev_config_dir with
+       | Some dir -> Unix.putenv "MASC_CONFIG_DIR" dir
+       | None -> Unix.unsetenv "MASC_CONFIG_DIR");
+      (match prev_fs with
+       | Some fs -> Fs_compat.set_fs fs
+       | None -> Fs_compat.clear_fs ());
+      Fs_compat.remove_tree base_path)
+  @@ fun () ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base_path ".masc/config");
+  let config = Masc.Workspace.default_config base_path in
+  Unix.mkdir (Masc.Workspace.masc_dir config) 0o700;
+  let secret_host_dir = Filename.concat base_path "operator-private-host-folder" in
+  Unix.mkdir secret_host_dir 0o700;
+  let alice_uid = Keeper_id.Uid.generate () in
+  let bob_uid = Keeper_id.Uid.generate () in
+  let alice_name = Result.get_ok (Keeper_id.Keeper_name.of_string "alice") in
+  Result.get_ok
+    (Masc.Keeper_storage.set ~base_path ~name:"studio" ~path:secret_host_dir
+       ~grants:[ Masc.Keeper_storage.{ keeper = alice_name; uid = alice_uid; access = Masc.Keeper_storage.Read_write } ]);
+  let alice_inputs =
+    Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"alice"
+      ~keeper_uid:alice_uid () in
+  let bob_inputs =
+    Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"bob"
+      ~keeper_uid:bob_uid () in
+  let anon_inputs =
+    Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"alice" () in
+  check bool "bob has no assigned storages" true (bob_inputs.shared_storage = Ok []);
+  check bool "missing uid observes no storages" true (anon_inputs.shared_storage = Ok []);
+  let discoverable =
+    shared_reader_access ~offered:["keeper_tool_search"]
+      ~deferred:["keeper_artifact_transfer"] ~loader_alive:true in
+  let direct_prepared =
+    Direct_context.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
+      ~current_task:Inputs.No_current_task
+      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
+      ~wiki_contents:Masc.Keeper_wiki_contents.Off
+      ~shared_storage:alice_inputs.shared_storage
+      ~lane_updates:(Ok (`List []))
+      ~approval_authority_text:"" ~recent_direct_conversation_text:"owner msg"
+      ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:""
+      ~carry_text:"" () in
+  let direct_partition =
+    Direct_context.project_partition direct_prepared ~workspace_memory_access:(Some discoverable) in
+  let direct_text = Masc.Keeper_context_layers.text direct_partition in
+  check bool "direct turn includes assigned storage name and access" true
+    (contains ~needle:"- studio (read_write)" direct_text);
+  check bool "direct turn instructs keeper_artifact_transfer discovery" true
+    (contains ~needle:"keeper_artifact_transfer" direct_text);
+  check bool "direct turn never leaks host path" false
+    (contains ~needle:"operator-private-host-folder" direct_text);
+  check bool "direct turn attributes Shared_storage as a typed layer" true
+    (Masc.Keeper_context_layers.contains_source
+       (Masc.Keeper_context_layers.Layer Masc.Keeper_context_layers.Shared_storage)
+       direct_partition);
+  let decision = WO.keeper_cycle_decision ~meta base_observation in
+  let auto_parts =
+    Prompt.build_prompt ~origin_channel:None ~turn_decision:decision
+      ~current_task:Inputs.No_current_task
+      ~workspace_memory_access:discoverable
+      ~shared_storage:alice_inputs.shared_storage
+      ~observation:base_observation () in
+  check bool "autonomous turn includes assigned storage" true
+    (contains ~needle:"- studio (read_write)" auto_parts.world_state);
+  check bool "autonomous turn never leaks host path" false
+    (contains ~needle:"operator-private-host-folder" auto_parts.world_state);
+  check bool "autonomous turn attributes Shared_storage layer" true
+    (Masc.Keeper_context_layers.contains_source
+       (Masc.Keeper_context_layers.Layer Masc.Keeper_context_layers.Shared_storage)
+       auto_parts.world_partition);
+  (* Revoking the grant removes the storage immediately on the next observation. *)
+  Result.get_ok
+    (Masc.Keeper_storage.set ~base_path ~name:"studio" ~path:secret_host_dir ~grants:[]);
+  let after_revoke =
+    Masc.Keeper_turn_shared_inputs.observe ~config ~keeper_name:"alice"
+      ~keeper_uid:alice_uid () in
+  let auto_after =
+    Prompt.build_prompt ~origin_channel:None ~turn_decision:decision
+      ~current_task:Inputs.No_current_task
+      ~workspace_memory_access:discoverable
+      ~shared_storage:after_revoke.shared_storage
+      ~observation:base_observation () in
+  check bool "revoked grant removes Shared_storage layer on next turn" false
+    (Masc.Keeper_context_layers.contains_source
+       (Masc.Keeper_context_layers.Layer Masc.Keeper_context_layers.Shared_storage)
+       auto_after.world_partition)
+
 let test_open_goal_store_keeps_one_stable_safety_contract () =
   let meta_with_goal =
     meta_of_json
@@ -1942,6 +2081,12 @@ let () =
             test_wiki_paragraph_needs_pages_and_hides_listing_errors;
           test_case "build_prompt carries the wiki layer and its receipt span" `Quick
             test_build_prompt_carries_the_wiki_layer;
+          test_case "shared storage route follows actual request access" `Quick
+            test_shared_storage_route_follows_actual_request_access;
+          test_case "shared storage emits zero bytes when empty or on error" `Quick
+            test_shared_storage_absent_when_empty_or_error;
+          test_case "shared storage reaches direct and autonomous turns and updates on revoke" `Quick
+            test_shared_storage_reaches_direct_and_autonomous_turns_live;
           test_case "unresolved goal keeps one stable safety contract" `Quick
             test_open_goal_store_keeps_one_stable_safety_contract;
         ] );

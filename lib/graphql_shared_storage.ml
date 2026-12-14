@@ -252,12 +252,121 @@ let s3_probe_reply = function
       Error (Storage.error_message error)
 ;;
 
+type authorized =
+  { config : Workspace.config
+  ; reads_keeper : (string -> bool) option
+  ; actor : string
+  }
+
+let truncate_utf8 ~max_bytes s =
+  let len = String.length s in
+  if len <= max_bytes then s
+  else
+    let rec back i =
+      if i <= 0 then 0
+      else if Char.code s.[i] land 0xc0 = 0x80 then back (i - 1)
+      else i
+    in
+    String.sub s 0 (back max_bytes)
+;;
+
+let audit_text ?(max_bytes = 80) s =
+  s |> String.trim |> Observability_redact.redact_text |> truncate_utf8 ~max_bytes
+;;
+
+let record_audit ~config ~actor ~action ~details ~outcome =
+  try
+    Audit_log.log_action config ~agent_id:actor
+      ~action:(Audit_log.Custom action) ~details ~outcome ()
+  with
+  | Eio.Cancel.Cancelled _ as exn ->
+      let bt = Printexc.get_raw_backtrace () in
+      Printexc.raise_with_backtrace exn bt
+  | exn ->
+      Log.Misc.warn "shared storage audit write failed action=%s actor=%s: %s"
+        action actor (Printexc.to_string exn)
+;;
+
+let grant_action_name = function
+  | Allow_read -> "allow_read"
+  | Allow_read_write -> "allow_read_write"
+  | Revoke -> "revoke"
+;;
+
+let grant_outcome_audit = function
+  | Ok Saved -> "saved", Audit_log.Success
+  | Ok Registration_changed -> "registration_changed", Audit_log.Failure "registration_changed"
+  | Ok Keeper_changed -> "keeper_changed", Audit_log.Failure "keeper_changed"
+  | Ok Addon_changed -> "addon_changed", Audit_log.Failure "addon_changed"
+  | Ok Directory_unavailable -> "directory_unavailable", Audit_log.Failure "directory_unavailable"
+  | Ok Unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
+  | Error msg -> "error", Audit_log.Failure msg
+;;
+
+let registration_outcome_audit = function
+  | Ok Registered -> "registered", Audit_log.Success
+  | Ok Already_registered -> "already_registered", Audit_log.Failure "already_registered"
+  | Ok Preset_unavailable -> "preset_unavailable", Audit_log.Failure "preset_unavailable"
+  | Ok Invalid_registration_name -> "invalid_name", Audit_log.Failure "invalid_name"
+  | Ok Invalid_subfolder -> "invalid_subfolder", Audit_log.Failure "invalid_subfolder"
+  | Ok Register_directory_unavailable ->
+      "directory_unavailable", Audit_log.Failure "directory_unavailable"
+  | Ok Register_unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
+  | Error msg -> "error", Audit_log.Failure msg
+;;
+
+let remove_outcome_audit = function
+  | Ok Removed -> "removed", Audit_log.Success
+  | Ok Remove_registration_changed ->
+      "registration_changed", Audit_log.Failure "registration_changed"
+  | Ok Remove_unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
+  | Error msg -> "error", Audit_log.Failure msg
+;;
+
+let s3_connect_outcome_audit = function
+  | Ok { connect_outcome = S3_connected; _ } -> "connected", Audit_log.Success
+  | Ok { connect_outcome = S3_outcome_already_registered; _ } ->
+      "already_registered", Audit_log.Failure "already_registered"
+  | Ok { connect_outcome = S3_outcome_invalid_name; _ } ->
+      "invalid_name", Audit_log.Failure "invalid_name"
+  | Ok { connect_outcome = S3_outcome_invalid_config; _ } ->
+      "invalid_config", Audit_log.Failure "invalid_config"
+  | Ok { connect_outcome = S3_outcome_endpoint_refused; _ } ->
+      "endpoint_refused", Audit_log.Failure "endpoint_refused"
+  | Ok { connect_outcome = S3_outcome_auth_failed; _ } ->
+      "auth_failed", Audit_log.Failure "auth_failed"
+  | Ok { connect_outcome = S3_outcome_bucket_not_found; _ } ->
+      "bucket_not_found", Audit_log.Failure "bucket_not_found"
+  | Ok { connect_outcome = S3_outcome_connection_failed; _ } ->
+      "connection_failed", Audit_log.Failure "connection_failed"
+  | Ok { connect_outcome = S3_outcome_unconfirmed; _ } ->
+      "unconfirmed", Audit_log.Failure "unconfirmed"
+  | Error msg -> "error", Audit_log.Failure msg
+;;
+
+let s3_probe_outcome_audit = function
+  | Ok { probe_outcome = S3_probe_reachable; _ } -> "reachable", Audit_log.Success
+  | Ok { probe_outcome = S3_probe_not_found; _ } -> "not_found", Audit_log.Failure "not_found"
+  | Ok { probe_outcome = S3_probe_not_s3; _ } -> "not_s3", Audit_log.Failure "not_s3"
+  | Ok { probe_outcome = S3_probe_credentials_unavailable; _ } ->
+      "credentials_unavailable", Audit_log.Failure "credentials_unavailable"
+  | Ok { probe_outcome = S3_probe_endpoint_refused; _ } ->
+      "endpoint_refused", Audit_log.Failure "endpoint_refused"
+  | Ok { probe_outcome = S3_probe_auth_failed; _ } ->
+      "auth_failed", Audit_log.Failure "auth_failed"
+  | Ok { probe_outcome = S3_probe_bucket_not_found; _ } ->
+      "bucket_not_found", Audit_log.Failure "bucket_not_found"
+  | Ok { probe_outcome = S3_probe_connection_failed; _ } ->
+      "connection_failed", Audit_log.Failure "connection_failed"
+  | Error msg -> "error", Audit_log.Failure msg
+;;
+
 let make_grant_fields ~authorize =
   let keeper_authority ctx ~parent ~field =
-    let* config, reads = authorize ctx ~parent ~field in
-    match reads with
+    let* auth = authorize ctx ~parent ~field in
+    match auth.reads_keeper with
     | None -> Error "Keeper read judge is not configured"
-    | Some reads -> Ok (config.Workspace.base_path, reads)
+    | Some reads -> Ok (auth.config, reads, auth.actor)
   in
   let candidate =
     Schema.obj "SharedStorageCandidate"
@@ -274,8 +383,9 @@ let make_grant_fields ~authorize =
       ~doc:"Readable operator Keepers with persisted identities whose profiles permit file transfer."
       ~typ:(Schema.non_null (Schema.list (Schema.non_null candidate))) ~args:[]
       ~resolve:(fun info () ->
-        let* base_path, reads_keeper = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
-        Storage.candidates ~base_path ~reads_keeper |> Result.map_error Storage.error_message)
+        let* config, reads_keeper, _actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
+        Storage.candidates ~base_path:config.Workspace.base_path ~reads_keeper
+        |> Result.map_error Storage.error_message)
   in
   let addon =
     Schema.obj "SharedStorageAddon"
@@ -292,8 +402,8 @@ let make_grant_fields ~authorize =
       ~doc:"Running operator-only Lane installations that declared shared storage."
       ~typ:(Schema.non_null (Schema.list (Schema.non_null addon))) ~args:[]
       ~resolve:(fun info () ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Query" ~field in
-        Ok (Lane_addon_runtime.storage_installations ~config))
+        let* auth = authorize info.Schema.ctx ~parent:"Query" ~field in
+        Ok (Lane_addon_runtime.storage_installations ~config:auth.config))
   in
   let provider =
     Schema.enum "SharedStorageProvider"
@@ -333,8 +443,8 @@ let make_grant_fields ~authorize =
       ~doc:"Server-discovered operator-owned local and cloud-sync preset locations eligible for one-touch registration."
       ~typ:(Schema.non_null (Schema.list (Schema.non_null preset))) ~args:[]
       ~resolve:(fun info () ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Query" ~field in
-        Storage.presets ~base_path:config.Workspace.base_path ()
+        let* auth = authorize info.Schema.ctx ~parent:"Query" ~field in
+        Storage.presets ~base_path:auth.config.Workspace.base_path ()
         |> Result.map_error Storage.error_message)
   in
   let action =
@@ -367,11 +477,25 @@ let make_grant_fields ~authorize =
                 ; arg "action" ~typ:(non_null action)
                 ; arg "keeperRevision" ~typ:string ]
       ~resolve:(fun info () name expected_revision raw action keeper_revision ->
-        let* base_path, reads_keeper = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
-        let* keeper = Name.of_string raw in
-        let* change = parse_action action keeper_revision in
-        Storage.change_grant ~base_path ~name ~expected_revision ~reads_keeper ~keeper change
-        |> outcome)
+        let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
+        let reply =
+          let* keeper = Name.of_string raw in
+          let* change = parse_action action keeper_revision in
+          Storage.change_grant ~base_path:config.Workspace.base_path
+            ~name ~expected_revision ~reads_keeper ~keeper change
+          |> outcome
+        in
+        let result_str, audit_outcome = grant_outcome_audit reply in
+        record_audit ~config ~actor ~action:"shared_storage_grant"
+          ~details:(`Assoc
+            [ "storage", `String (audit_text name)
+            ; "target_kind", `String "keeper"
+            ; "keeper_name", `String (audit_text raw)
+            ; "grant_action", `String (grant_action_name action)
+            ; "result", `String result_str
+            ])
+          ~outcome:audit_outcome;
+        reply)
   in
   let change_addon =
     let field = "changeSharedStorageAddonGrant" in
@@ -384,20 +508,34 @@ let make_grant_fields ~authorize =
                 ; arg "action" ~typ:(non_null action)
                 ; arg "workerRevision" ~typ:string ]
       ~resolve:(fun info () name expected_revision installation_id action worker_revision ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let config = auth.config in
         let apply edit =
           Storage.change_lane ~base_path:config.Workspace.base_path ~name ~expected_revision edit |> outcome
         in
-        match action, worker_revision with
-        | Revoke, None -> apply (Revoke_lane installation_id)
-        | Revoke, Some _ -> Error "Omit workerRevision when revoking a saved grant."
-        | (Allow_read | Allow_read_write), None -> Error "Select a running installation before assigning access."
-        | (Allow_read | Allow_read_write), Some worker_revision ->
-            let lane = Storage.{installation_id; worker_revision} in
-            if List.mem lane (Lane_addon_runtime.storage_installations ~config) then
-              let permission = if action = Allow_read then Storage.Read else Storage.Read_write in
-              apply (Allow_lane {lane; permission})
-            else Ok Addon_changed)
+        let reply =
+          match action, worker_revision with
+          | Revoke, None -> apply (Revoke_lane installation_id)
+          | Revoke, Some _ -> Error "Omit workerRevision when revoking a saved grant."
+          | (Allow_read | Allow_read_write), None -> Error "Select a running installation before assigning access."
+          | (Allow_read | Allow_read_write), Some worker_revision ->
+              let lane = Storage.{installation_id; worker_revision} in
+              if List.mem lane (Lane_addon_runtime.storage_installations ~config) then
+                let permission = if action = Allow_read then Storage.Read else Storage.Read_write in
+                apply (Allow_lane {lane; permission})
+              else Ok Addon_changed
+        in
+        let result_str, audit_outcome = grant_outcome_audit reply in
+        record_audit ~config ~actor:auth.actor ~action:"shared_storage_grant"
+          ~details:(`Assoc
+            [ "storage", `String (audit_text name)
+            ; "target_kind", `String "addon"
+            ; "installation_id", `String (audit_text installation_id)
+            ; "grant_action", `String (grant_action_name action)
+            ; "result", `String result_str
+            ])
+          ~outcome:audit_outcome;
+        reply)
   in
   let registration_status =
     Schema.enum "SharedStorageRegistrationOutcome"
@@ -428,10 +566,46 @@ let make_grant_fields ~authorize =
                 ; arg "name" ~typ:string
                 ; arg "subfolder" ~typ:string ]
       ~resolve:(fun info () preset_id name subfolder ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
-        Storage.register_preset ?name ?subfolder
-          ~base_path:config.Workspace.base_path ~preset_id ()
-        |> registration_outcome)
+        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let reply =
+          Storage.register_preset ?name ?subfolder
+            ~base_path:auth.config.Workspace.base_path ~preset_id ()
+          |> registration_outcome
+        in
+        let result_str, audit_outcome = registration_outcome_audit reply in
+        let storage_label =
+          match name, reply with
+          | Some custom, _ -> audit_text custom
+          | None, Ok Registered ->
+              (match Storage.presets ~base_path:auth.config.Workspace.base_path () with
+               | Ok presets ->
+                   List.find_map
+                     (fun (p : Storage.preset) ->
+                        if String.equal p.id preset_id
+                        then Some (Option.value p.registered_name ~default:p.default_name)
+                        else None)
+                     presets
+                   |> Option.map audit_text
+                   |> Option.value ~default:(audit_text preset_id)
+               | Error _ -> audit_text preset_id)
+          | None, (Ok (Already_registered | Preset_unavailable | Invalid_registration_name
+                      | Invalid_subfolder | Register_directory_unavailable | Register_unconfirmed)
+                  | Error _) ->
+              audit_text preset_id
+        in
+        let fields =
+          [ "backend", `String "local"
+          ; "preset_id", `String (audit_text preset_id)
+          ; "storage", `String storage_label
+          ; "result", `String result_str
+          ]
+          @ (match subfolder with
+             | Some s when reply <> Ok Invalid_subfolder -> [ "subfolder", `String (audit_text s) ]
+             | Some _ | None -> [])
+        in
+        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_register"
+          ~details:(`Assoc fields) ~outcome:audit_outcome;
+        reply)
   in
   let remove_folder =
     let field = "removeSharedStorage" in
@@ -441,10 +615,17 @@ let make_grant_fields ~authorize =
       ~args:Arg.[ arg "storage" ~typ:(non_null string)
                 ; arg "expectedRevision" ~typ:(non_null string) ]
       ~resolve:(fun info () name expected_revision ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
-        Storage.remove_checked ~base_path:config.Workspace.base_path
-          ~name ~expected_revision
-        |> remove_outcome)
+        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let reply =
+          Storage.remove_checked ~base_path:auth.config.Workspace.base_path
+            ~name ~expected_revision
+          |> remove_outcome
+        in
+        let result_str, audit_outcome = remove_outcome_audit reply in
+        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_remove"
+          ~details:(`Assoc [ "storage", `String (audit_text name); "result", `String result_str ])
+          ~outcome:audit_outcome;
+        reply)
   in
   let s3_provider_arg =
     Arg.enum "SharedStorageS3Provider"
@@ -514,16 +695,50 @@ let make_grant_fields ~authorize =
                 ; arg "region" ~typ:(non_null string)
                 ; arg "secretAccessKey" ~typ:(non_null string) ]
       ~resolve:(fun info () access_key_id bucket endpoint name path_style prefix provider region secret_access_key ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
         let addressing =
           Option.map
             (fun ps -> if ps then S3_sigv4.Path_style else S3_sigv4.Virtual_hosted)
             path_style
         in
-        Storage.set_s3 ~base_path:config.Workspace.base_path
-          ~name ~provider ~endpoint ~region ~bucket ?prefix ?addressing
-          ~access_key_id ~secret_access_key ()
-        |> s3_connect_reply)
+        let reply =
+          Storage.set_s3 ~base_path:auth.config.Workspace.base_path
+            ~name ~provider ~endpoint ~region ~bucket ?prefix ?addressing
+            ~access_key_id ~secret_access_key ()
+          |> s3_connect_reply
+        in
+        let result_str, audit_outcome = s3_connect_outcome_audit reply in
+        let access_key_hint = S3_sigv4.access_key_hint (String.trim access_key_id) in
+        let config_validated =
+          match reply with
+          | Ok { connect_outcome = S3_outcome_invalid_config | S3_outcome_invalid_name; _ } -> false
+          | Ok { connect_outcome = S3_connected | S3_outcome_already_registered
+                                   | S3_outcome_endpoint_refused | S3_outcome_auth_failed
+                                   | S3_outcome_bucket_not_found | S3_outcome_connection_failed
+                                   | S3_outcome_unconfirmed; _ }
+          | Error _ -> true
+        in
+        let validated_fields =
+          if not config_validated then []
+          else
+            [ "bucket", `String (audit_text bucket)
+            ; "region", `String (audit_text region)
+            ]
+            @ (match prefix with Some p -> [ "prefix", `String (audit_text p) ] | None -> [])
+            @ (match path_style with Some b -> [ "path_style", `Bool b ] | None -> [])
+        in
+        let fields =
+          [ "backend", `String "s3"
+          ; "storage", `String (audit_text name)
+          ; "provider", `String (S3_sigv4.provider_to_string provider)
+          ; "access_key_hint", `String access_key_hint
+          ; "result", `String result_str
+          ]
+          @ validated_fields
+        in
+        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_register"
+          ~details:(`Assoc fields) ~outcome:audit_outcome;
+        reply)
   in
   let test_s3 =
     let field = "testSharedStorageS3" in
@@ -532,9 +747,20 @@ let make_grant_fields ~authorize =
       ~typ:(Schema.non_null s3_probe_result_obj)
       ~args:Arg.[ arg "storage" ~typ:(non_null string) ]
       ~resolve:(fun info () storage ->
-        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
-        Storage.test_s3 ~base_path:config.Workspace.base_path ~name:storage
-        |> s3_probe_reply)
+        let* auth = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        let reply =
+          Storage.test_s3 ~base_path:auth.config.Workspace.base_path ~name:storage
+          |> s3_probe_reply
+        in
+        let result_str, audit_outcome = s3_probe_outcome_audit reply in
+        record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_probe"
+          ~details:(`Assoc
+            [ "backend", `String "s3"
+            ; "storage", `String (audit_text storage)
+            ; "result", `String result_str
+            ])
+          ~outcome:audit_outcome;
+        reply)
   in
   [candidates; addons; presets], [change; change_addon; register_preset; remove_folder; register_s3; test_s3]
 ;;

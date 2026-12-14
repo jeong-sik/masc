@@ -92,21 +92,45 @@ let request_of_json = function
 
 let status name = `Assoc ["status", `String name]
 let success fields = `Assoc (("status", `String "ok") :: fields)
-let receipt content =
-  ["bytes", `Int (String.length content);
-   "sha256", `String Agent_core_sha256.(to_hex (digest_string content))]
-;;
 
-let failure = function
-  | Exchange.Storage_error Denied -> status "not_allowed"
+let failure_code = function
+  | Exchange.Storage_error Denied -> "not_allowed"
   | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
                   | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
-  | Unavailable | Unsupported_file -> status "unavailable"
-  | Invalid_name -> status "invalid_name"
-  | Different_file -> status "different_file"
-  | Too_large -> status "too_large"
-  | Publication_incomplete -> status "publication_incomplete"
-  | Publication_uncertain -> status "publication_uncertain"
+  | Unavailable | Unsupported_file -> "unavailable"
+  | Invalid_name -> "invalid_name"
+  | Different_file -> "different_file"
+  | Too_large -> "too_large"
+  | Publication_incomplete -> "publication_incomplete"
+  | Publication_uncertain -> "publication_uncertain"
+;;
+
+let failure err = status (failure_code err)
+
+let record_audit ~base_path ~(lane : Storage.lane) ~loc ~direction ?name ?bytes ?sha256 ~outcome () =
+  let config = Workspace.default_config base_path in
+  if Sys.file_exists (Workspace.masc_dir config) then
+    let fields =
+      [ "storage", `String loc.storage
+      ; "directory", `String (String.concat "/" loc.directory)
+      ; "direction", `String direction
+      ; "installation_id", `String lane.installation_id
+      ]
+      @ (match name with Some n -> [ "name", `String n ] | None -> [])
+      @ (match bytes with Some b -> [ "bytes", `Int b ] | None -> [])
+      @ (match sha256 with Some s -> [ "sha256", `String s ] | None -> [])
+    in
+    try
+      Audit_log.log_action config ~agent_id:("lane:" ^ lane.installation_id)
+        ~action:(Audit_log.Custom "shared_storage_transfer")
+        ~details:(`Assoc fields) ~outcome ()
+    with
+    | Eio.Cancel.Cancelled _ as exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        Printexc.raise_with_backtrace exn bt
+    | exn ->
+        Log.Misc.warn "lane shared storage audit write failed lane=%s storage=%s: %s"
+          lane.installation_id loc.storage (Printexc.to_string exn)
 ;;
 
 let perform ~base_path ~lane ~fits request =
@@ -121,28 +145,63 @@ let perform ~base_path ~lane ~fits request =
         let row (name, access) =
           `Assoc ["storage", `String name; "access", `String (Storage.access_name access)]
         in
-        Ok (success ["folders", `List (List.map row folders)])
+        Ok (success ["folders", `List (List.map row folders)], None)
     | List_files loc ->
         let* folder = select loc Read in
         let* listing = Exchange.incoming folder ~max_bytes in
         let file (name, bytes) = `Assoc ["name", `String name; "bytes", `Int bytes] in
         Ok (success ["files", `List (List.map file listing.files);
                      "directories", strings listing.directories;
-                     "unavailable", strings listing.unavailable])
+                     "unavailable", strings listing.unavailable], None)
     | Read (loc, name) ->
         let* folder = select loc Read in
         let* bytes = Exchange.receive folder ~name ~max_bytes in
-        Ok (success (("content_base64", `String (Base64.encode_string bytes)) :: receipt bytes))
+        let sha = Agent_core_sha256.(to_hex (digest_string bytes)) in
+        Ok (success (("content_base64", `String (Base64.encode_string bytes))
+                     :: ["bytes", `Int (String.length bytes); "sha256", `String sha]),
+            Some (loc, "from_storage", name, String.length bytes, sha))
     | Add (loc, name, content) ->
         let* folder = select loc Read_write in
         if String.length content > max_bytes then Error Exchange.Too_large else
-        let response = success (receipt content) in
+        let sha = Agent_core_sha256.(to_hex (digest_string content)) in
+        let response = success ["bytes", `Int (String.length content); "sha256", `String sha] in
         if not (fits response) then Error Exchange.Too_large else
         let* _ = Exchange.send folder ~name ~content in
-        Ok response
+        Ok (response, Some (loc, "to_storage", name, String.length content, sha))
   in
   match run request.operation with
-  | Ok json when fits json -> json
-  | Ok _ -> status "too_large"
-  | Error error -> failure error
+  | Ok (json, audit_info) when fits json ->
+      (match audit_info with
+       | Some (loc, direction, name, bytes, sha256) ->
+           record_audit ~base_path ~lane ~loc ~direction ~name ~bytes ~sha256
+             ~outcome:Audit_log.Success ()
+       | None -> ());
+      json
+  | Ok (_, audit_info) ->
+      (match audit_info with
+       | Some (loc, direction, name, bytes, sha256) ->
+           record_audit ~base_path ~lane ~loc ~direction ~name ~bytes ~sha256
+             ~outcome:(Audit_log.Failure "too_large") ()
+       | None -> ());
+      status "too_large"
+  | Error error ->
+      (match request.operation with
+       | List_folders -> ()
+       | List_files loc ->
+           (match error with
+            | Exchange.Storage_error Denied ->
+                record_audit ~base_path ~lane ~loc ~direction:"storage_files"
+                  ~outcome:(Audit_log.Failure "not_allowed") ()
+            | Exchange.Storage_error (Invalid_name | Invalid_grants | Invalid_config
+                                     | Registry_unavailable | Change_unconfirmed
+                                     | Registration_changed | Keeper_changed | Folder_unavailable)
+            | Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file
+            | Publication_incomplete | Publication_uncertain -> ())
+       | Read (loc, name) ->
+           record_audit ~base_path ~lane ~loc ~direction:"from_storage" ~name
+             ~outcome:(Audit_log.Failure (failure_code error)) ()
+       | Add (loc, name, _) ->
+           record_audit ~base_path ~lane ~loc ~direction:"to_storage" ~name
+             ~outcome:(Audit_log.Failure (failure_code error)) ());
+      failure error
 ;;

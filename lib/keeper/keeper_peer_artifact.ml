@@ -139,13 +139,50 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
       ~config ~meta ~path ~max_bytes:(ceiling + 1) () in
   let base_path = config.Workspace.base_path and keeper = meta.Keeper_meta_contract.name in
   let uid = meta.keeper_id in
-  let with_host folder access run =
+  let trace_id = Keeper_id.Trace_id.to_string meta.runtime.trace_id in
+  let host_exchange_failure_code = function
+    | Keeper_host_exchange.Storage_error Keeper_storage.Denied -> "not_allowed"
+    | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                    | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
+    | Unavailable | Unsupported_file -> "unavailable"
+    | Invalid_name -> "invalid_name"
+    | Too_large -> "too_large"
+    | Different_file -> "different_file"
+    | Publication_incomplete -> "publication_incomplete"
+    | Publication_uncertain -> "publication_uncertain"
+  in
+  let audit_shared ~storage ~directory ~direction ?name ?sandbox_path ?bytes ?sha256 ?write_status ~outcome () =
+    let fields =
+      [ "storage", `String storage
+      ; "directory", `String (String.concat "/" directory)
+      ; "direction", `String direction
+      ]
+      @ (match name with Some n -> [ "name", `String n ] | None -> [])
+      @ (match sandbox_path with Some p -> [ "sandbox_path", `String p ] | None -> [])
+      @ (match bytes with Some b -> [ "bytes", `Int b ] | None -> [])
+      @ (match sha256 with Some s -> [ "sha256", `String s ] | None -> [])
+      @ (match write_status with Some w -> [ "write_status", `String w ] | None -> [])
+    in
+    try
+      Audit_log.log_action config ~agent_id:keeper ~trace_id
+        ~action:(Audit_log.Custom "shared_storage_transfer")
+        ~details:(`Assoc fields) ~outcome ()
+    with
+    | Eio.Cancel.Cancelled _ as exn ->
+        let bt = Printexc.get_raw_backtrace () in
+        Printexc.raise_with_backtrace exn bt
+    | exn ->
+        Log.Keeper.warn "shared storage transfer audit write failed keeper=%s storage=%s: %s"
+          keeper storage (Printexc.to_string exn)
+  in
+  let with_host ?(on_error = fun _ -> ()) folder access run =
     let result =
       let* room = Keeper_host_exchange.select ~base_path ~keeper ~uid ~access folder in
       run room in
     match result with
     | Ok execution -> execution
     | Error reason ->
+        on_error reason;
         let class_, effect_disposition =
           match reason with
           | Keeper_host_exchange.Publication_incomplete ->
@@ -170,7 +207,22 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
              `Assoc ["name", `String name; "access", `String (Keeper_storage.access_name access)]
            in
            Keeper_tool_execution.success_data (`Assoc ["storages", `List (List.map describe folders)]))
-  | Ok (Host_list folder) -> with_host folder Read (fun room ->
+  | Ok (Host_list folder) ->
+      let on_error reason =
+        match folder, reason with
+        | Keeper_host_exchange.Shared { storage; directory },
+          Keeper_host_exchange.Storage_error Keeper_storage.Denied ->
+            audit_shared ~storage ~directory ~direction:"storage_files"
+              ~outcome:(Audit_log.Failure "not_allowed") ()
+        | Keeper_host_exchange.Private, _
+        | Keeper_host_exchange.Shared _,
+          (Keeper_host_exchange.Invalid_name | Unavailable | Unsupported_file
+          | Too_large | Different_file | Publication_incomplete | Publication_uncertain
+          | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                          | Change_unconfirmed | Registration_changed | Keeper_changed
+                          | Folder_unavailable)) -> ()
+      in
+      with_host ~on_error folder Read (fun room ->
       let* listing = Keeper_host_exchange.incoming room ~max_bytes:ceiling in
       let files = List.map (fun (name, bytes) ->
         `Assoc ["name", `String name; "bytes", `Int bytes]) listing.files in
@@ -180,21 +232,63 @@ let handle ~config ~meta ~turn_sandbox_factory ~write ~args =
         | Private -> fields
         | Shared _ -> ("directories", names listing.directories) :: fields in
       Ok (Keeper_tool_execution.success_data (`Assoc fields)))
-  | Ok (To_host { folder; path; name }) -> with_host folder Read_write (fun room ->
+  | Ok (To_host { folder; path; name }) ->
+      let log_to ?bytes ?sha256 outcome =
+        match folder with
+        | Keeper_host_exchange.Private -> ()
+        | Keeper_host_exchange.Shared { storage; directory } ->
+            audit_shared ~storage ~directory ~direction:"to_storage" ~name
+              ~sandbox_path:path ?bytes ?sha256 ~outcome ()
+      in
+      let on_error reason =
+        log_to (Audit_log.Failure (host_exchange_failure_code reason))
+      in
+      with_host ~on_error folder Read_write (fun room ->
       match read_sandbox path with
-      | Error (Keeper_sandbox_read_backend.Missing_file detail | Not_a_file detail | Read_refused detail) ->
+      | Error (Keeper_sandbox_read_backend.Missing_file detail) ->
+        log_to (Audit_log.Failure "sandbox_missing_file");
         Ok (fail Tool_result.Workflow_rejection detail)
-      | Error (Read_failed detail) -> Ok (fail Tool_result.Runtime_failure detail)
+      | Error (Keeper_sandbox_read_backend.Not_a_file detail) ->
+        log_to (Audit_log.Failure "sandbox_not_a_file");
+        Ok (fail Tool_result.Workflow_rejection detail)
+      | Error (Keeper_sandbox_read_backend.Read_refused detail) ->
+        log_to (Audit_log.Failure "sandbox_read_refused");
+        Ok (fail Tool_result.Workflow_rejection detail)
+      | Error (Read_failed detail) ->
+        log_to (Audit_log.Failure "sandbox_read_failed");
+        Ok (fail Tool_result.Runtime_failure detail)
       | Ok bytes when String.length bytes > ceiling -> Error Keeper_host_exchange.Too_large
       | Ok content ->
         let* entry = Keeper_host_exchange.send room ~name ~content in
+        log_to ~bytes:entry.bytes ~sha256:entry.sha256 Audit_log.Success;
         Ok (Keeper_tool_execution.success_data (describe entry)))
-  | Ok (From_host { folder; path; name; digest }) -> with_host folder Read (fun room ->
+  | Ok (From_host { folder; path; name; digest }) ->
+      let log_from ?bytes ?sha256 ?write_status outcome =
+        match folder with
+        | Keeper_host_exchange.Private -> ()
+        | Keeper_host_exchange.Shared { storage; directory } ->
+            audit_shared ~storage ~directory ~direction:"from_storage" ~name
+              ~sandbox_path:path ?bytes ?sha256 ?write_status ~outcome ()
+      in
+      let on_error reason =
+        log_from (Audit_log.Failure (host_exchange_failure_code reason))
+      in
+      with_host ~on_error folder Read (fun room ->
       let* content = Keeper_host_exchange.receive room ~name ~max_bytes:ceiling in
       let observed = Agent_core_sha256.(to_hex (digest_string content)) in
-      if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) -> String.equal observed (digest :> string)) digest then
-        Ok (write (`Assoc ["mode", `String "overwrite"; "path", `String path; "content", `String content]))
-      else Ok (fail Tool_result.Workflow_rejection "The host file does not match the supplied sha256."))
+      if Option.for_all (fun (digest : Keeper_peer_artifact_ref.t) -> String.equal observed (digest :> string)) digest then (
+        let exec = write (`Assoc ["mode", `String "overwrite"; "path", `String path; "content", `String content]) in
+        let write_status, outcome =
+          match exec.Keeper_tool_execution.disposition with
+          | Tool_result.Completed () -> "completed", Audit_log.Success
+          | Tool_result.Deferred _ -> "deferred", Audit_log.Failure "sandbox_write_deferred"
+          | Tool_result.Failed _ -> "failed", Audit_log.Failure "sandbox_write_failed"
+        in
+        log_from ~bytes:(String.length content) ~sha256:observed ~write_status outcome;
+        Ok exec)
+      else (
+        log_from ~bytes:(String.length content) ~sha256:observed (Audit_log.Failure "sha256_mismatch");
+        Ok (fail Tool_result.Workflow_rejection "The host file does not match the supplied sha256.")))
   | Ok (Keeper_peer_artifact_request.Export { path }) ->
     (match read_sandbox path with
      | Error (Keeper_sandbox_read_backend.Missing_file detail)

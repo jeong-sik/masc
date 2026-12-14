@@ -31,6 +31,8 @@ type _ read_use =
       ; from : int
       }
       -> tail read_use
+  | Read_proven : (Agent_core.Checkpoint.t * Objects.proof) read_use
+      (** the whole checkpoint with the read's proof, which no save is given *)
 
 (* A proof names the head the load parsed. It is kept only when the file had
    the same identity before and after the read, as for the summary. A save
@@ -112,7 +114,13 @@ let load_agent_core_as : type a.
             in
             published ~objects head;
             let proof = kept ~keeper_name proof in
-            Ok { checkpoint = ckpt; base = Objects.proof_base proof; proof }))
+            Ok { checkpoint = ckpt; base = Objects.proof_base proof; proof })
+       | Read_proven ->
+         (match decode_head_proven_off_scheduler ~session_dir bytes with
+          | Error e -> Error (classify_objects_error e)
+          | Ok (head, ckpt, proof) ->
+            published ~objects:Objects_seen head;
+            Ok (ckpt, proof)))
   with
   | Eio.Cancel.Cancelled _ as e -> raise e
   | Unix.Unix_error (errno, _, _) as exn ->

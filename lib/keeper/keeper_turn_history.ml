@@ -10,6 +10,48 @@ let first_message = function
   | Full _ -> 0
   | Tail tail -> tail.Keeper_checkpoint_store.base.Agent_core.Checkpoint_objects.base_messages
 
+type front =
+  | Starts_whole
+  | After_base of
+      { session_dir : string
+      ; session_id : string
+      ; base : Agent_core.Checkpoint_objects.tail_base
+      }
+
+let starts_whole = Starts_whole
+
+let front ~session_dir = function
+  | Full _ -> Starts_whole
+  | Tail tail ->
+    After_base
+      { session_dir
+      ; session_id = tail.Keeper_checkpoint_store.checkpoint.Agent_core.Checkpoint.session_id
+      ; base = tail.Keeper_checkpoint_store.base
+      }
+
+let front_first_message = function
+  | Starts_whole -> 0
+  | After_base { base; session_dir = _; session_id = _ } ->
+    base.Agent_core.Checkpoint_objects.base_messages
+
+let whole front messages =
+  match front with
+  | Starts_whole -> Ok messages
+  | After_base { session_dir; session_id; base } ->
+    Keeper_checkpoint_store.load_agent_core_before_base ~session_dir ~session_id ~base
+    |> Result.map (fun before -> before @ messages)
+
+let whole_for_eviction front messages eviction =
+  match front with
+  | Starts_whole -> Ok (messages, eviction)
+  | After_base _ ->
+    (match whole front messages with
+     | Error error -> Error (Keeper_checkpoint_store.before_base_error_to_string error)
+     | Ok whole ->
+       Keeper_compaction_atom.eviction_in_whole ~first_message:(front_first_message front)
+         ~part:messages ~whole eviction
+       |> Result.map (fun eviction -> whole, eviction))
+
 let with_checkpoint t checkpoint =
   match t with
   | Full _ -> Full checkpoint

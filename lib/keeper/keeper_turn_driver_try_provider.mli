@@ -480,10 +480,13 @@ type try_provider_ctx =
             ({!turn_starts}). Rule 8 resends from it, and rule 7 bounds the
             front rule 8 held by it (RFC librarian-lifecycle §4.10). [None]
             when the log names no start for this history. *)
-  ; first_message : int
-        (** The message number of the first message of the list a request
-            is built from: 0 for a whole history, a checkpoint tail's base
-            for a tail. The list only grows at its end during a turn. *)
+  ; history_front : Keeper_turn_history.front
+        (** Where the list a request is built from starts in the stored
+            history: message 0 for a whole history, a checkpoint tail's base
+            for a tail ({!Keeper_turn_history.front_first_message}). The list
+            only grows at its end during a turn. A compaction producer reads
+            the messages before it and commits over the whole history's list
+            ({!Keeper_turn_history.whole_for_eviction}). *)
   ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
         (** The latest refusal's front, shared by every Agent Core candidate
             of this turn. A valid later front takes precedence over the
@@ -1127,7 +1130,7 @@ module For_testing : sig
 
   (** What a refusal step does with the summary of what its move leaves
       out: fold it into [pending] without writing the store. A later fold
-      for the same request replaces it. *)
+      for the same request replaces it. The list is a whole history. *)
   val prepare_refusal_anchor :
     ?max_anchor_bytes:int ->
     base_path:string ->

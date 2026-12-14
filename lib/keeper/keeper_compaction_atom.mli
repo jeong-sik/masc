@@ -173,6 +173,25 @@ type eviction =
   ; later : int list
   }
 
+val eviction_in_whole
+  :  first_message:int
+  -> part:Agent_core.Types.message list
+  -> whole:Agent_core.Types.message list
+  -> eviction
+  -> (eviction, string) result
+(** [eviction] named over [part] renamed over [whole], where [part] is
+    [whole] from message number [first_message] on, as a checkpoint tail and
+    the turn's messages after it are (RFC
+    keeper-checkpoint-cost-follows-what-a-turn-touches, S3d6). Each index
+    goes over by the message number of the message that opens it
+    ({!Runtime_model_input_tail_window.message_of_position}): the prefix
+    becomes every atom of [whole] that opens before [part]'s atom [prefix]
+    opens, the messages before [first_message] included, and each [later]
+    atom the atom of [whole] that opens at the same message. [first_message =
+    0] returns [eviction] unchanged: [part] is then [whole]. [Error] when an
+    index lies outside [part]'s atoms or a [later] atom of [part] opens where
+    no atom of [whole] does. *)
+
 type advance =
   { coverage : coverage
   ; fresh : int list  (** Evicted atoms the previous coverage did not hold, ascending. *)

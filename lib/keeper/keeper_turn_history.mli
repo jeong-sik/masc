@@ -22,6 +22,47 @@ val checkpoint : t -> Agent_core.Checkpoint.t
     first: 0 for [Full], the base for [Tail]. *)
 val first_message : t -> int
 
+(** Where a turn's in-memory list starts in the stored history, and how to
+    read what comes before it. The list is the checkpoint's messages and what
+    the turn added after them; anything a runtime puts in front of it (a task
+    reference, a preamble) is not counted. *)
+type front
+
+(** A list that starts at message 0, such as a whole history's, or a list
+    held apart from any stored history. *)
+val starts_whole : front
+
+(** [Full] starts at message 0; [Tail] at its base, read from [session_dir]
+    under its checkpoint's session id. *)
+val front : session_dir:string -> t -> front
+
+(** {!first_message} of the history the front was taken from. *)
+val front_first_message : front -> int
+
+(** The whole history's list for [messages], a list from the front on: the
+    stored messages before the base, read with
+    {!Keeper_checkpoint_store.load_agent_core_before_base}, then [messages].
+    It is read to be looked at and dropped: it is never a turn's history and
+    never saved, since a tail's save keeps the messages before the base
+    itself (RFC keeper-checkpoint-cost-follows-what-a-turn-touches, S3d6).
+    [starts_whole] returns [messages] with nothing read. *)
+val whole :
+  front ->
+  Agent_core.Types.message list ->
+  (Agent_core.Types.message list, Keeper_checkpoint_store.before_base_error) result
+
+(** {!whole} with [eviction], named over [messages], renamed over the whole
+    list ({!Keeper_compaction_atom.eviction_in_whole}): what a compaction
+    producer that cut [messages] commits. [starts_whole] returns both
+    unchanged with nothing read. [Error] says why the producer cannot
+    commit: the read failed, the messages before the base moved, or the
+    eviction does not land on the whole list. *)
+val whole_for_eviction :
+  front ->
+  Agent_core.Types.message list ->
+  Keeper_compaction_atom.eviction ->
+  (Agent_core.Types.message list * Keeper_compaction_atom.eviction, string) result
+
 (** [t] with [checkpoint] in place of its checkpoint. A tail keeps its base,
     so [checkpoint]'s messages are again the ones after it. *)
 val with_checkpoint : t -> Agent_core.Checkpoint.t -> t

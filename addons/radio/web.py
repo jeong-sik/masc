@@ -638,12 +638,19 @@ def build_app(
         if not config.station.station_music or config.last_error or not config.data_dir:
             return None
 
+        def is_slot_current(expected=slot):
+            return (config.station.station_music and not config.last_error
+                    and any(now == expected for now, _, _ in active_music()))
+
         def refresh():
-            if (config.station.station_music and not config.last_error
-                    and any(now == slot for now, _, _ in active_music())):
+            if is_slot_current():
                 air.notify_change(slot.channel, "interval_ready")
 
-        return await checks.select(config.data_dir, slot, refresh=refresh if snapshot else None)
+        return await checks.select(
+            config.data_dir, slot,
+            refresh=refresh if snapshot else None,
+            is_current=is_slot_current,
+        )
 
     async def snapshot(cid: str):
         payload = air.public_on_air(cid)
@@ -953,12 +960,14 @@ def build_app(
         windows = [window for window, _, _ in active_music()]
         windows.sort(key=lambda slot: not checks.matches(config.data_dir, slot, digest))
         for window in windows:
-            interval = await selected_interval(window)
-            if not interval or interval.digest != digest:
-                continue
             def current(expected=window):
                 return (config.station.station_music and not config.last_error
                         and any(slot == expected for slot, _, _ in active_music()))
+            if not current():
+                continue
+            interval = await selected_interval(window)
+            if not interval or interval.digest != digest:
+                continue
             if not current():
                 continue
             return await _stream_ranged_file(
@@ -1578,9 +1587,11 @@ async def start_web_servers(
             await web.TCPSite(local_runner, "127.0.0.1", local_port).start()
             LOG.info("Radio local web mirror listening on 127.0.0.1:%d", local_port)
     except BaseException:
-        for r in reversed(runners):
-            await r.cleanup()
-        await interval_checks.close()
+        try:
+            for r in reversed(runners):
+                await r.cleanup()
+        finally:
+            await interval_checks.close()
         raise
 
     async def shutdown():

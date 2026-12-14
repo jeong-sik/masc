@@ -645,3 +645,150 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                 self.store.finish_segment(self.seg["id"], SegmentStatus.SKIPPED, self.now)
                 release.set()
                 self.assertEqual((await response).status, 404)
+
+    async def test_returning_stage_can_pin_after_a_later_song_ends(self):
+        import listening
+        import threading
+
+        cue = self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
+                                           "duration": 320, "apple_music": SONG[6:]})
+        self.now += 1
+        self.store.start_segment(self.seg["id"], self.now)
+        self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
+        self.now += 191
+        self.store.finish_segment(self.seg["id"], now=self.now)
+
+        ready = asyncio.Event()
+        def notify(channel, reason, category, data):
+            if channel == "main" and reason == "interval_ready":
+                ready.set()
+        self.air.add_change_listener(notify)
+        self.addCleanup(self.air.remove_change_listener, notify)
+        release = threading.Event()
+        def slow_scan(*args):
+            if not release.wait(timeout=5):
+                raise TimeoutError("stage scan did not resume")
+            return station_interval(*args)
+
+        with patch.object(listening, "station_interval", side_effect=slow_scan) as scan:
+            try:
+                first = await (await self.client.get("/on-air?ch=main")).json()
+                self.assertEqual(first["stage"]["id"], cue["id"])
+                self.assertNotIn("station_music", first["stage"])
+            finally:
+                release.set()
+            await asyncio.wait_for(ready.wait(), 5)
+            second = await (await self.client.get("/on-air?ch=main")).json()
+            self.assertEqual(second["stage"]["station_music"]["audio_url"], self.url)
+            self.assertEqual(scan.call_count, 1)
+
+    async def test_stale_revalidation_does_not_evict_a_newer_pinned_choice(self):
+        import listening
+        import threading
+
+        a, = json.loads(self.catalog.read_text())
+        other = b"2" * len(self.body)
+        b = {**a, "digest": hashlib.sha256(other).hexdigest(), "title": "둘"}
+        second = master_path(self.folder, b["digest"], False)
+        second.write_bytes(other)
+        second.chmod(0o600)
+        self.catalog.write_text(json.dumps([a, b]))
+
+        checks = listening.IntervalChecks()
+        self.addAsyncCleanup(checks.close)
+        tz = self.live.station.tz()
+        slot1 = MusicSlot("main", "song-1", self.now, self.now + 190, tz, 1)
+        slot2 = MusicSlot("main", "song-2", self.now + 190, self.now + 380, tz, 2)
+        first = await checks.select(self.root, slot1)
+        self.assertIsNotNone(first)
+        self.assertTrue(checks.matches(self.root, slot1, first.digest))
+
+        loop = asyncio.get_running_loop()
+        entered = asyncio.Event()
+        release = threading.Event()
+        real_read_slice = listening.Interval.read_slice
+
+        def hold_revalidation(interval, start, end):
+            if interval.digest == first.digest and not entered.is_set():
+                loop.call_soon_threadsafe(entered.set)
+                if not release.wait(timeout=5):
+                    raise TimeoutError("revalidation did not resume")
+            return real_read_slice(interval, start, end)
+
+        with patch.object(listening.Interval, "read_slice", hold_revalidation):
+            stale_task = asyncio.create_task(checks.select(self.root, slot1))
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                second_choice = await checks.select(self.root, slot2)
+                self.assertIsNotNone(second_choice)
+                self.assertNotEqual(second_choice.digest, first.digest)
+                self.assertTrue(checks.matches(self.root, slot2, second_choice.digest))
+            finally:
+                release.set()
+            self.assertEqual((await stale_task).digest, first.digest)
+        # Revalidation of ended slot1 must never evict slot2's pinned choice.
+        self.assertTrue(checks.matches(self.root, slot2, second_choice.digest))
+        self.assertFalse(checks.matches(self.root, slot1, first.digest))
+        # A stale cold scan (is_current=False or older rotation) must neither evict slot2 nor notify.
+        stale_notices = []
+        await checks.select(self.root, slot1, refresh=lambda: stale_notices.append("stale"),
+                            is_current=lambda: False)
+        self.assertTrue(checks.matches(self.root, slot2, second_choice.digest))
+        self.assertEqual(stale_notices, [])
+
+    async def test_stale_slot_in_handle_interval_does_not_evict_rolled_over_channel(self):
+        import listening
+        import threading
+
+        a, = json.loads(self.catalog.read_text())
+        other = b"3" * len(self.body)
+        b = {**a, "digest": hashlib.sha256(other).hexdigest(), "title": "둘"}
+        second = master_path(self.folder, b["digest"], False)
+        second.write_bytes(other)
+        second.chmod(0o600)
+        self.catalog.write_text(json.dumps([a, b]))
+
+        self.now = _kst_ts(16, 10)
+        self.store.start_segment(self.seg["id"], self.now)
+        movie1 = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, track_id=SONG,
+                                            duration=190, now=self.now)
+        self.store.start_segment(movie1["id"], self.now)
+
+        loop = asyncio.get_running_loop()
+        main_entered = asyncio.Event()
+        release_main = threading.Event()
+        real_resolve = listening.station_interval
+        cinema_scans = []
+
+        def controlled_scan(folder, slot):
+            # active_music() yields main before cinema; hold main's cold scan while cinema rolls over.
+            if slot.channel == "main" and not main_entered.is_set():
+                loop.call_soon_threadsafe(main_entered.set)
+                if not release_main.wait(timeout=5):
+                    raise TimeoutError("main scan did not resume")
+            if slot.channel == "cinema":
+                cinema_scans.append(slot)
+            return real_resolve(folder, slot)
+
+        stale_digest = "0" * 64
+        with patch.object(listening, "station_interval", side_effect=controlled_scan):
+            stale_req = asyncio.create_task(self.client.get(f"/interval/{stale_digest}.mp3"))
+            try:
+                await asyncio.wait_for(main_entered.wait(), 5)
+                self.store.finish_segment(movie1["id"], SegmentStatus.FINISHED, self.now + 190)
+                movie2 = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, track_id=SONG,
+                                                    duration=190, now=self.now + 190)
+                self.now += 190
+                self.store.start_segment(movie2["id"], self.now)
+            finally:
+                release_main.set()
+            self.assertEqual((await stale_req).status, 404)
+            # handle_interval must skip ended cinema movie1 instead of scanning or pinning it.
+            self.assertEqual([s.id for s in cinema_scans], [])
+            # Pin cinema movie2 via /on-air and verify a second read stays pinned without rescan.
+            data2 = await (await self.client.get("/on-air?ch=cinema")).json()
+            url2 = data2["playing"]["station_music"]["audio_url"]
+            self.assertEqual([s.id for s in cinema_scans], [movie2["id"]])
+            data2_again = await (await self.client.get("/on-air?ch=cinema")).json()
+            self.assertEqual(data2_again["playing"]["station_music"]["audio_url"], url2)
+            self.assertEqual([s.id for s in cinema_scans], [movie2["id"]])

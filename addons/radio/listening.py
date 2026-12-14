@@ -194,11 +194,19 @@ class IntervalChecks:
         self._lock = asyncio.Lock()
         self._pending = {}
         self._refresh = {}
+        self._is_current = {}
+        self._revalidated = set()
         self._choices: dict[str, tuple[Path, MusicSlot, Interval]] = {}
 
     def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
         current = self._choices.get(slot.channel)
         return current[2] if current and current[:2] == (folder, slot) else None
+
+    @staticmethod
+    def _is_older_slot(current: MusicSlot, candidate: MusicSlot) -> bool:
+        if current.rotation is not None and candidate.rotation is not None:
+            return candidate.rotation < current.rotation
+        return candidate.start < current.start
 
     def matches(self, folder: Path | None, slot: MusicSlot, digest: str) -> bool:
         """Scheduling hint only. A stream still needs a fresh check."""
@@ -211,6 +219,7 @@ class IntervalChecks:
         choice = self._choice(folder, slot)
         if choice is not None:
             if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
+                self._revalidated.add(asyncio.current_task())
                 return choice
             if self._choice(folder, slot) is choice:
                 del self._choices[slot.channel]
@@ -223,21 +232,38 @@ class IntervalChecks:
         if self._pending.get(key) is task:
             del self._pending[key]
         notify = self._refresh.pop(task, None)
+        is_current = self._is_current.pop(task, None)
+        revalidated = task in self._revalidated
+        self._revalidated.discard(task)
         if task.cancelled() or task.exception() is not None:
             return
         folder, slot = key
         item = task.result()
-        if item is not None and self._choice(folder, slot) is not item:
-            self._choices[slot.channel] = folder, slot, item
-            if notify is not None:
-                notify()
+        if item is None or self._choice(folder, slot) is item:
+            return
+        # Never let a finished revalidation or stale slot evict a newer active pin.
+        if revalidated or (is_current is not None and not is_current()):
+            return
+        existing = self._choices.get(slot.channel)
+        # A stage cue may resume after a later-started song ends. Compare
+        # slot order only when the caller cannot check the live schedule.
+        if (is_current is None and existing is not None and existing[0] == folder
+                and self._is_older_slot(existing[1], slot)):
+            return
+        self._choices[slot.channel] = folder, slot, item
+        if notify is not None:
+            notify()
 
-    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None) -> Interval | None:
+    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None) -> Interval | None:
         key = folder, slot
         task = self._pending.get(key)
         if task is None or task.done():
             task = self._pending[key] = asyncio.create_task(self._scan(folder, slot))
+            if is_current is not None:
+                self._is_current[task] = is_current
             task.add_done_callback(lambda done: self._finished(key, done))
+        elif is_current is not None and task not in self._is_current:
+            self._is_current[task] = is_current
         if refresh is not None:
             # An optional alternative gets one clock tick in the on-air
             # response. When it is ready, send a single cue for a fresh read.
@@ -249,10 +275,12 @@ class IntervalChecks:
 
     async def close(self):
         self._refresh.clear()
+        self._is_current.clear()
         pending = list(self._pending.values())
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        self._revalidated.clear()
         self._choices.clear()
 
 

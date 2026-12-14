@@ -749,6 +749,31 @@ test("a tap during a station original's silent lead protects its first words whi
   }
 });
 
+test("a late listener releases a station credit on skip or withdrawal", async t => {
+  for (const action of ["skip", "withdraw", "finish"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(station(10.5, { ...voice(25, 0.5), kind: "spot", music_after: 4, remaining: 24.5 }));
+    await flush();
+    r.advance(0.75);
+    r.decodes[0](speech(25));
+    await flush();
+    r.advance(0.75);
+    const next = station(12, song(0), action === "skip" ? null : "intro");
+    if (action !== "skip") {
+      assert.equal(r.radio.sync(next), "deferred");
+      assert.deepEqual(r.audio.plays, []);
+      if (action === "finish") continue;
+    }
+    const stopped = station(12, song(0));
+    assert.equal(r.radio.shouldDefer(stopped), false);
+    assert.notEqual(r.radio.sync(stopped), "deferred");
+    await flush();
+    assert.equal(r.starts[0].source.stopped, true);
+    assert.deepEqual(r.audio.plays, [0]);
+  }
+});
+
 test("a witnessed station credit can finish, but its music never delays the next song", async t => {
   for (const [elapsed, hold] of [[5, true], [30.7, false]]) {
     const r = timedReceiver();

@@ -209,6 +209,8 @@
     // Rejoin the producer immediately. The temporary break is not a live
     // introduction that should delay the returning song.
     if (lastSyncOnAir?.continuity && !onAir.continuity) return null;
+    // A station credit can finish over a song only after a confirmed natural end.
+    if (lastSyncOnAir?.playing?.music_after != null && onAir.finished_voice_ids?.[0] !== activeSegId) return null;
     const seg = onAir.playing || null;
     if (!seg || seg.kind !== "track" || seg.id === activeSegId) return null;
     if (!voiceSource || (activeKind !== "voice" && activeKind !== "spot")) return null;

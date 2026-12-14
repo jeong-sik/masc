@@ -94,13 +94,12 @@ type config_state =
   | Config_disabled
   | Config_invalid of string
 
-(** A connector with a gateway socket. [app_token_present] is [None] for a
-    connector that has no app token. [enabled] is [Some true] / [Some false]
-    when the connector has an operator-configured enable toggle (Slack's
-    [[slack] enabled] and Discord's [[discord] enabled]), and [None] for
-    connectors without one. [config_state] keeps [Disabled] apart from
-    [Invalid_configuration] and gateway startup rejections so UIs do not
-    guess from [enabled] and [phase].
+(** A connector with a gateway socket (Slack, Discord). [app_token_present]
+    is [None] for a connector that has no app token. [enabled] is the
+    operator's enable switch ([[slack] enabled], [[discord] enabled]): [false]
+    when it is off or unreadable. [config_state] keeps [Disabled] apart from
+    [Invalid_configuration] and gateway startup rejections, so it can be
+    [Config_invalid] while [enabled] is [true].
     [last_ready_at] is [None] until the transport has been ready once, and
     keeps its value across reconnects. [trigger_policy] is the connector's own
     spelling of its policy. *)
@@ -108,8 +107,8 @@ type gateway = {
   state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
-  enabled : bool option;
-  config_state : config_state option;
+  enabled : bool;
+  config_state : config_state;
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;

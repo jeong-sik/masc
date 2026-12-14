@@ -16,6 +16,8 @@ const discordRow = {
   ...baseRow,
   connector_id: 'discord',
   display_name: 'Discord',
+  enabled: true,
+  config_state: { state: 'enabled' },
   gateway_state: 'resuming',
   bot_token_present: true,
   trigger_policy: 'mention_only',
@@ -33,6 +35,8 @@ const slackRow = {
   connector_id: 'slack',
   display_name: 'Slack',
   channel: 'slack',
+  enabled: true,
+  config_state: { state: 'enabled' },
   gateway_state: 'connected',
   bot_token_present: true,
   app_token_present: false,
@@ -177,7 +181,7 @@ describe('parseGateConnectorsResponse', () => {
     ).toThrow(GateConnectorsSchemaDriftError)
   })
 
-  it('parses optional enabled, bot_token_present, credential_source, and imessage_config across connectors', () => {
+  it('parses enabled, config_state, bot_token_present, credential_source, and imessage_config across connectors', () => {
     const imessageConfig = {
       reply_mode: 'source-chat',
       poll_interval_sec: 1.5,
@@ -188,8 +192,8 @@ describe('parseGateConnectorsResponse', () => {
     }
     const { connectors } = parseGateConnectorsResponse({
       connectors: [
-        { ...slackRow, enabled: true, credential_source: 'file' },
-        { ...discordRow, enabled: false, status: 'offline', connected: false, gateway_state: 'disconnected', credential_source: 'env' },
+        { ...slackRow, credential_source: 'file' },
+        { ...discordRow, enabled: false, config_state: { state: 'disabled' }, status: 'offline', connected: false, gateway_state: 'disconnected', credential_source: 'env' },
         { ...telegramRow, enabled: true, bot_token_present: true, credential_source: 'file' },
         {
           ...baseRow,
@@ -211,6 +215,7 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[0]?.credential_source).toBe('file')
     expect(connectors[1]?.enabled).toBe(false)
     expect(connectors[1]?.gateway?.enabled).toBe(false)
+    expect(connectors[1]?.gateway?.config_state).toEqual({ state: 'disabled' })
     expect(connectors[1]?.credential_source).toBe('env')
     expect(connectors[2]?.enabled).toBe(true)
     expect(connectors[2]?.bot_token_present).toBe(true)
@@ -219,10 +224,7 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[3]?.enabled).toBe(false)
     expect(connectors[3]?.credential_source).toBe('none')
     expect(connectors[3]?.imessage_config).toEqual(imessageConfig)
-    expect(connectors[4]?.enabled).toBeUndefined()
-    expect(connectors[4]?.gateway?.enabled).toBeUndefined()
     expect(connectors[4]?.credential_source).toBeUndefined()
-    expect(connectors[5]?.gateway?.enabled).toBeUndefined()
     const { connectors: withConfigStates } = parseGateConnectorsResponse({
       connectors: [
         { ...slackRow, config_state: { state: 'enabled' } },
@@ -271,6 +273,8 @@ describe('parseGateConnectorsResponse', () => {
   it.each([
     ['an unknown gateway_state', { ...discordRow, gateway_state: 'sleeping' }],
     ['a gateway block without bot_token_present', { ...slackRow, bot_token_present: undefined }],
+    ['a gateway block without its enable switch', { ...slackRow, enabled: undefined }],
+    ['a gateway block without its config state', { ...discordRow, config_state: undefined }],
     ['a directory block without guild_count', { ...discordRow, guild_count: undefined }],
     ['a binding without a keeper_name', { ...telegramRow, configured_bindings: [{ channel_id: '1001' }] }],
     [

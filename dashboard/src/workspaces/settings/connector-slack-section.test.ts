@@ -88,6 +88,8 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
       },
     },
     gateway: {
+      enabled: true,
+      config_state: { state: 'enabled' },
       gateway_state: 'connected',
       bot_token_present: true,
       app_token_present: true,
@@ -759,6 +761,8 @@ describe('SlackConnectorSection', () => {
       binding_store_read_ok: false,
       bindings: { kind: 'unreadable', error: 'store locked' },
       gateway: {
+        enabled: true,
+        config_state: { state: 'enabled' },
         gateway_state: 'connected',
         bot_token_present: true,
         app_token_present: true,
@@ -916,6 +920,7 @@ describe('SlackConnectorSection', () => {
       gateway: {
         ...base.gateway!,
         enabled: false,
+        config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
         bot_token_present: false,
         app_token_present: false,
@@ -925,18 +930,13 @@ describe('SlackConnectorSection', () => {
     }
 
     expect(isSlackDisabled(disabledRow)).toBe(true)
-    expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: true } })).toBe(false)
-    expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: undefined } })).toBe(true)
+    expect(isSlackDisabled({
+      ...disabledRow,
+      gateway: { ...disabledRow.gateway!, enabled: true, config_state: { state: 'enabled' } },
+    })).toBe(false)
     expect(
       isSlackDisabled({
         ...disabledRow,
-        gateway: { ...disabledRow.gateway!, config_state: { state: 'disabled' } },
-      }),
-    ).toBe(true)
-    expect(
-      isSlackDisabled({
-        ...disabledRow,
-        enabled: false,
         gateway: {
           ...disabledRow.gateway!,
           enabled: false,
@@ -1120,7 +1120,7 @@ describe('SlackConnectorSection', () => {
       status: 'offline',
       connected: false,
       error: '',
-      gateway: { ...base.gateway!, enabled: false, gateway_state: 'disconnected' },
+      gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
     const enabledRow: GateConnectorRow = {
       ...base,
@@ -1220,7 +1220,7 @@ describe('SlackConnectorSection', () => {
     const onMutated = vi.fn()
     const base = sampleSlackRow()
     const row: GateConnectorRow = {
-      ...base, status: 'offline', connected: false, gateway: { ...base.gateway!, enabled: false },
+      ...base, status: 'offline', connected: false, gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' } },
     }
     const view = render(html`
       <${SlackConnectorSection}
@@ -1249,7 +1249,7 @@ describe('SlackConnectorSection', () => {
       status: 'offline',
       connected: false,
       error: 'Slack connector disabled by [slack] enabled=false',
-      gateway: { ...base.gateway!, enabled: false, gateway_state: 'disconnected' },
+      gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
     const onMutated = vi.fn()
     const view = render(

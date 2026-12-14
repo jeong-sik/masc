@@ -4362,7 +4362,7 @@ let test_runtime_connectors_slack_config_state_verdicts () =
       gateway_state = Wire_runtime.Gateway_disconnected;
       bot_token_present = false;
       app_token_present = Some false;
-      config_state = Some Wire_runtime.Config_enabled;
+      config_state = Wire_runtime.Config_enabled;
       trigger_policy = "mention_or_thread";
       last_ready_at = None;
       server_directory = None;
@@ -4383,7 +4383,7 @@ let test_runtime_connectors_slack_config_state_verdicts () =
   let disabled_text =
     render_slack
       ~error:(Some "Slack connector disabled by [slack] enabled=false")
-      ~gateway:{ base_gateway with config_state = Some Wire_runtime.Config_disabled }
+      ~gateway:{ base_gateway with config_state = Wire_runtime.Config_disabled }
   in
   Alcotest.(check bool) "disabled connector shows off and connector disabled" true
     (contains_sub ~needle:"게이트웨이 꺼짐 · 커넥터 꺼짐" ~haystack:disabled_text);
@@ -4397,7 +4397,7 @@ let test_runtime_connectors_slack_config_state_verdicts () =
         {
           base_gateway with
           config_state =
-            Some (Wire_runtime.Config_invalid "invalid Slack trigger policy");
+            Wire_runtime.Config_invalid "invalid Slack trigger policy";
         }
   in
   Alcotest.(check bool) "invalid config shows config error and reason" true

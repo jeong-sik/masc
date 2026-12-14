@@ -75,8 +75,8 @@ type gateway = {
   state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
-  enabled : bool option;
-  config_state : config_state option;
+  enabled : bool;
+  config_state : config_state;
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;
@@ -336,13 +336,9 @@ let gateway_fields (gateway : gateway) =
   @ (match gateway.app_token_present with
      | None -> []
      | Some present -> [ "app_token_present", `Bool present ])
-  @ (match gateway.enabled with
-     | None -> []
-     | Some enabled -> [ "enabled", `Bool enabled ])
-  @ (match gateway.config_state with
-     | None -> []
-     | Some config_state -> [ "config_state", config_state_json config_state ])
-  @ [ "trigger_policy", `String gateway.trigger_policy
+  @ [ "enabled", `Bool gateway.enabled
+    ; "config_state", config_state_json gateway.config_state
+    ; "trigger_policy", `String gateway.trigger_policy
     ; "last_ready_at", `String (Option.value ~default:"" gateway.last_ready_at)
     ]
   @ (match gateway.directory with

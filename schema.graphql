@@ -319,7 +319,7 @@ type GateConnectorGateway {
   state: GateConnectorGatewayState!
   botTokenPresent: Boolean!
   appTokenPresent: Boolean
-  configState: GateConnectorConfigState
+  configState: GateConnectorConfigState!
   triggerPolicy: String!
   lastReadyAt: String
   directory: GateConnectorDirectory

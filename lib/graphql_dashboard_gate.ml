@@ -96,7 +96,7 @@ let relative_path_label ~base_path path =
       then "<workspace>"
       else find_rel rest
   in
-  let label = String.trim (find_rel path) in
+  let label = String.trim (find_rel prefixes) in
   if String.equal label "" then "<workspace>" else label
 ;;
 

@@ -465,7 +465,7 @@ def keeper_track(track: dict | None) -> dict | None:
     return out
 
 
-def keeper_segment(seg: dict) -> dict:
+def keeper_segment(seg: dict, *, private_turn: bool = False) -> dict:
     out = {
         "id": seg["id"],
         "channel": seg["channel"],
@@ -483,6 +483,12 @@ def keeper_segment(seg: dict) -> dict:
     }
     if seg.get("track"):
         out["track"] = keeper_track(seg["track"])
+    if private_turn and seg["thread_id"] and seg["started_at"] is None:
+        # Preserve queue order and pagination. The guest reads their own
+        # question through the addressed inbox, never through the public queue.
+        out["thread_id"] = None
+        if seg["kind"] == SegmentKind.VOICE:
+            out.update(text=None, title=None, speaker=None, credit=None)
     return out
 
 

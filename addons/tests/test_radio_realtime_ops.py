@@ -664,6 +664,8 @@ id = "lounge"''',
         self.assertEqual(callout["called_by"], "guest-c")
         self.assertEqual(callout["callout_guest"], "guest-d")
         self.assertEqual(callout["suggested_call"]["ask_guest"], "guest-d")
+        bystander = await self._keeper("guest-d", "radio_status", {"channel": "main"})
+        self.assertIsNone(bystander["structuredContent"]["channel"]["pending_panel_callout"])
         self.assertEqual(callout["suggested_call"]["thread_id"], thread_id)
 
         # Host follows up on the SAME thread_id inviting guest-d -> pending_panel_callout clears!

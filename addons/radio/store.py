@@ -1826,10 +1826,12 @@ class RadioStore:
         ).fetchone()
         return dict(row) if row else None
 
-    def thread_participants(self, thread_id: str) -> list[str]:
+    def thread_participants(self, thread_id: str, *, invitation: str) -> list[str]:
         rows = self.db.execute(
-            "SELECT host, guest FROM panel_asks WHERE thread_id = ? ORDER BY turn_index ASC",
-            (thread_id,),
+            """SELECT a.host, a.guest FROM panel_asks a
+               LEFT JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+               WHERE a.thread_id=? AND (a.id=? OR (a.state='answered' AND r.started_at IS NOT NULL))
+               ORDER BY a.turn_index ASC""", (thread_id, invitation),
         ).fetchall()
         seen: list[str] = []
         for r in rows:

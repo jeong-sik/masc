@@ -1919,10 +1919,20 @@ id = "cinema" """))
         reply = await self.answer_panel(turn)
         self.assertEqual(self.store.current_segment("main")["kind"], "track")
         self.assertNotIn(reply["id"], [item["id"] for item in self.air.public_on_air("main")["up_next"]])
+        for actor in ("host-b", "guest-c", "host-a"):
+            status = await self._call_keeper(actor, "radio_status", {"channel": "main"})
+            queue = status["structuredContent"]["channel"]["queued"]
+            self.assertEqual([s["id"] for s in queue], [turn["voice_segment"]["id"], reply["id"]])
+            for segment in queue:
+                for field in ("text", "title", "speaker", "credit", "thread_id"):
+                    self.assertEqual(segment[field] is not None, actor == "host-a", (actor, field))
         self.assertIsNone(self.store.get_segment(reply["id"])["started_at"])
+        self.assertFalse(self.store.thread_participants(ask["thread_id"], invitation="unrelated"))
         self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
         self.assertEqual(self.air.public_on_air("main")["up_next"][0]["id"], reply["id"])
         self.assertEqual((await self.finish_current())["id"], reply["id"])
+        self.assertEqual(self.store.thread_participants(ask["thread_id"], invitation="unrelated"),
+                         ["host-a", "guest-c"])
         self.assertEqual(self.store.get_panel_ask(aid)["reply_segment_id"], reply["id"])
 
     async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):

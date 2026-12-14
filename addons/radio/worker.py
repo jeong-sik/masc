@@ -816,9 +816,10 @@ class RadioWorker:
         avail_panelists = st.active_panelists(ch.id, now, exclude=actor, busy=extra_busy)
         open_asks = [a for a in self.store.open_panel_asks(channel=ch.id, limit=20, cutoff_ts=now - st.panel_ask_timeout_seconds)
                      if self.air.question_live(a, now)]
+        controls_queue = actor is None or actor == active_host
         raw_callout = (
             self.store.latest_panel_callout(ch.id, host=active_host, since=slot_start)
-            if (active_host and not open_asks) else None
+            if (controls_queue and active_host and not open_asks) else None
         )
         pending_callout = None
         if raw_callout is not None and self.air.thread_current(raw_callout["thread_id"], ch, now):
@@ -921,7 +922,7 @@ class RadioWorker:
                 "now_playing": keeper_segment(cur) if cur else None,
                 "stage": self.hub.stage.active_cue(ch.id, now=now),
                 "remaining_track_seconds": remaining_track,
-                "queued": [keeper_segment(s) for s in queued],
+                "queued": [keeper_segment(s, private_turn=not controls_queue) for s in queued],
                 "queued_count": count,
                 "next_queue_offset": next_offset if next_offset < count else None,
                 "recent": [keeper_segment(s) for s in self.store.recent_segments(ch.id, limit=8)],
@@ -974,7 +975,7 @@ class RadioWorker:
             ] if ask["channel"] in {c.id for c in st.channels} else []
             participants = [
                 {"handle": h, "credit": st.participant_credit(h)}
-                for h in self.store.thread_participants(ask["thread_id"])
+                for h in self.store.thread_participants(ask["thread_id"], invitation=ask["id"])
             ]
             entry = {
                 "ask_id": ask["id"],

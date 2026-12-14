@@ -1,0 +1,401 @@
+---
+rfc: "a-keeper-answers-its-slack-guests"
+title: "Keeper 가 Slack 손님에게 답한다"
+status: Draft
+created: 2026-12-14
+updated: 2026-12-14
+author: claude
+related: ["a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent", "a-persons-keeper-runs-on-the-engine"]
+---
+
+# RFC: Keeper 가 Slack 손님에게 답한다
+
+Keeper 주인은 masc 계정이 없는 Slack 사람이나 채널을 손님으로 허락할 수 있다(#59472, #59480).
+대시보드 Keeper 설정 탭에서 허락하고 취소한다(#59481).
+그런데 지금은 허락만 기록된다. 손님이 Keeper 에게 말을 걸면 「연결되지 않은 계정」 안내를 받고 끝난다.
+
+이 RFC 는 Keeper 가 손님에게 답하는 길을 정한다.
+손님의 말은 Keeper 의 턴이 되지 않는다. 손님 walk 가 따로 돈다.
+손님 walk 는 Keeper 의 페르소나와 런타임만 빌린다. Keeper 의 대화, 큐, 기억, 작업 맥락은 건드리지 않는다.
+
+- 사용자 결정(12-14)
+  - 허락 단위는 사람과 채널이다.
+  - 손님은 주인이 고른 도구만 쓴다. 고른 것이 없으면 대화만 한다. 위험한 도구도 고를 수 있고, 고를 때 경고를 보여 준다.
+  - 기억은 기본으로 꺼져 있고 주인이 켤 수 있다.
+  - 개인 Keeper 의 손님에게는 Keeper 가 주인 자신의 런타임으로 돌 때만 답한다.
+  - 손님 대화는 masc 가 Slack 스레드마다 저장해 이어 간다. 턴마다 Slack 을 다시 읽지 않는다.
+  - 도구·기억 설정은 권한 기록(authz)에 둔다.
+  - 개인 Keeper 와 운영 Keeper 를 이 RFC 하나에서 다루고, 여러 PR 로 나눠 만든다.
+  - 손님 말은 Keeper 턴이 아니라 따로 도는 손님 walk 로 답한다. 첫 초안(Keeper 턴의 대화 폴더만 바꾸기)은 독립 리뷰에서 주인 대화가 새는 길이 여럿 나와 버렸다(§2.5).
+- 근거 기준: 코드는 main `5d75a2937dc` 에서 읽었다.
+
+## 0. 요약
+
+- Slack 게이트는 연결이 없는 계정, 또는 연결된 사람이 이 Keeper 와 대화할 수 없는 계정이면 손님 허락을 본다(`Authz_slack_guest.admits`).
+- 손님 말은 손님 받은편지함(inbox)에 기록한다. Slack 에는 기록한 뒤에 받았다고 답한다. Keeper 의 채팅 작업 큐와 주의(attention) 기록에는 넣지 않는다.
+- 손님 walk 는 `Keeper_turn_driver.run_named` 를 새 walk owner `Guest_walk` 와 새 입력 종류 `Slack_guest` 로 부른다.
+  - 일회용 폴더를 `base_path` 로, 일회용 이름을 `keeper_name` 으로 쓴다. Keeper 의 세션, 공식 CLI 세션, 턴 로그, request start, 체크포인트를 쓰지 않는다.
+  - 시스템 프롬프트는 손님 안내 프롬프트와 Keeper 페르소나(`effective_instructions`)뿐이다. 작업, 목표, 워크스페이스 기억, 위키, lane 소식, Patchbay carry 는 넣지 않는다.
+  - CLI 내장 도구는 `Native_none` 이다. 내장 도구를 끌 수 없는 런타임(Codex)이면 손님 walk 를 돌리지 않는다.
+- 손님 대화는 스레드마다 masc 가 저장한다. 다음 walk 는 그 대화를 `initial_messages` 로 받는다.
+- 개인 Keeper 의 손님 walk 는 새 권한 요청 `Guest_walk` 로 판정한다. 개인 Keeper 턴과 같은 판정에, 런타임 주인이 Keeper 주인인지를 더한다.
+- 답은 받은 앱(Keeper 앱 또는 공유 앱)의 토큰으로 그 스레드에 한 번 보낸다. 스트리밍과 작업 카드는 없다.
+- 처음 켜는 손님 walk 는 대화만 한다. 운영 Keeper 의 기억과 도구는 손님 설정과 대시보드 경고가 같이 들어올 때 켠다.
+
+## 1. 용어
+
+| 말 | 뜻 |
+|---|---|
+| 손님 | 주인이 허락한 Slack 사람, 또는 허락한 채널에 글을 쓰는 사람. masc 계정이 없어도 된다. |
+| 손님 walk | 손님 말 하나에 답하는 한 번짜리 walk. Keeper 의 턴이 아니다. |
+| 손님 대화 | 손님 walk 들이 이어 가는 대화 기록. 채널에서는 Slack 스레드 하나, DM 에서는 DM 채널 하나에 하나다. |
+| 손님 설정 | Keeper 마다 하나. 손님이 쓸 도구 이름 목록과 기억 켜기. |
+
+## 2. 지금 모양
+
+### 2.1 Slack 메시지가 턴이 되기까지
+
+- 게이트웨이 `submit_event` 는 이 순서로 간다(`lib/server/server_slack_in_process_gateway.ml:1511-1597`).
+  1. 보낸 사람 게이트(`Server_slack_sender_gate.gate`, :1587).
+  2. Keeper 주의 기록 `<base>/.masc/external_attention/<keeper>.jsonl` 에 사건 id 로 중복을 거르며 append 한다. 확인과 append 가 잠금 하나 안에서 일어난다(`keeper_external_attention.ml:614-650`, `update_private_file_tail_durable_locked_result`).
+  3. Keeper 채팅 작업 큐에 operation `slack-msg-<ts>` 로 넣는다(`gate_keeper_backend.ml:292-353`, SQLite `<base>/.masc/keepers/<keeper>/chat-operations.sqlite3`).
+  4. 받은 영수증을 확인한 뒤에야 Slack 에 ack 한다(`slack_socket_client.mli:83-88`).
+- 게이트의 결정 나눔(`server_slack_sender_gate.ml:46-65`):
+  - `Linked_and_allowed`, `Links_not_in_force` → 받는다.
+  - `Not_linked`, `Linked_not_allowed` → 돌려보낸다. 턴 길이면 보낸 사람에게만 보이는 안내를 보낸다(:30-44).
+  - `Zone_uncertain` → Slack 이 다시 보내게 한다. `No_access_environment` → 판정하지 못한 채 돌려보낸다(:63).
+- `Slack_sender_access.judge` 는 연결 주인을 찾고 턴 권한과 `Keeper_access.check ~scope:Private_mutate` 를 본다(`lib/slack_sender_access.ml:63-92`). 개인 Keeper 는 주인만, 운영 Keeper 는 연결된 Admin 만 통과한다(`lib/keeper_access.ml:133-149`).
+- `Slack_sender_access.decide` 를 부르는 곳은 둘이다. 게이트와, 턴 시작에 말한 사람을 다시 찾는 `person_of_slack_route`(`keeper_agent_run.ml:489`)다.
+- Keeper 가 언급 없이 이어지는 스레드 답글(`Thread_reply`, `slack_gateway_state.ml:292-294`)을 받는 것은 Keeper 가 그 스레드에 들어가 있을 때뿐이다(게이트웨이 :1905-1928). 들어간 스레드는 주의 기록에서 나온다(`server_slack_joined_threads.mli`).
+
+### 2.2 완료 검토는 Keeper 저장소를 쓰지 않는 walk 다
+
+- 완료 검토는 `run_named_with_masc_tools ~walk_owner:One_shot_walk ~input_source:Completion_review ~base_path:<임시 폴더> ~keeper_name:<일회용> ~required_native_posture:Native_none` 로 돈다(`lib/workspace_metric_hooks.ml:359-418`).
+- `Completion_review` 입력이면 턴 로그 읽기, 이어 읽기, request start, compaction 기준점, outbox 깨우기가 없다(`keeper_turn_driver.ml:2459-2501, 2562-2568`; `keeper_turn_driver_try_provider.ml:1381, 1402, 3439-3448, 4183`).
+- 공식 CLI 세션 저장소는 `<base_path>/.masc/keepers/<keeper_name>/official-client-runtime/` 다(`lib/core/keeper_official_client_paths.ml:5-14`). 임시 폴더라 walk 가 끝나면 지워지고, 매번 새 세션(Start)이다.
+- 사람의 런타임과 사람 계정 폴더는 게시된 base path 로 찾는다. 임시 `base_path` 로 바뀌지 않는다(`runtime.ml:1822-1835, 1871-1886`; `runtime_account_access.ml:625-671`).
+- 설정 폴더는 `base_path` 를 따르지 않을 수 있다. 환경의 설정 폴더가 있으면 그것을 쓴다(`config_dir_resolver.ml:408-414`). 그 아래에서는 일회용 이름이 Keeper 와 겹치지 않는 것으로 격리된다.
+- 새 세션이면 `initial_messages` 가 모든 런타임에 들어간다. Agent Core 는 메시지 기록으로, Claude Code 는 첫 프롬프트의 `history` 로, Codex 는 thread 기록으로 받는다(`keeper_claude_code_runtime.ml:37-49`; codex 1341-1358). `run_named_with_masc_tools` 는 `initial_messages` 를 넘기지 않는다(`keeper_turn_driver_wrappers.ml:12-40`).
+- 내장 도구 자세를 호출하는 쪽이 정하면(`required_native_posture = Some p`) `Program_defined` 가 되어 Keeper TOML 을 읽지 않는다(`runtime_native_tools.mli:14-25`). Codex 는 `Native_none` 을 거절한다(`keeper_official_client_host.ml:2509-2516`).
+
+### 2.3 페르소나와 기억
+
+- `Keeper_unified_prompt.effective_instructions` 는 페르소나만 준다. 프로필 TOML 의 instructions, 없으면 `meta.instructions` 다(`keeper_unified_prompt.ml:1317-1325`). 개인 Keeper 와 운영 Keeper 가 같다.
+- Keeper 턴의 시스템 프롬프트는 여기에 `config/prompts/keeper.md`(대부분 masc 도구 쓰는 법), 세계관, 헌법, 정체, 워크스페이스, 그룹을 더한다(`keeper_prompt.ml:61-154`).
+- 작업, 목표, 워크스페이스 기억, 위키, lane 소식은 턴마다 `dynamic_context` 로 붙는다(`keeper_unified_prompt.mli:260-343`). Patchbay carry 는 `keeper_unified_turn.ml:638-666` 에서 붙는다.
+- Keeper 기억(Librarian 기억 처리)은 운영 Keeper 에만 있다(`keeper_working_context_pass.ml:129-142`).
+
+### 2.4 권한 요청
+
+- `Runtime_account_access.request` 를 가르는 `match` 는 이 모듈에 열 곳이다(`multi_account`, `judge`, `admit`, `authorize_person`, `request_is_person`, `host_access_for`, `authorize_host_for`, `authorize_person_api_multi`, `authorize_person_api`, `authorize_native_for`). 밖에는 `keeper_turn_driver.ml` 의 `account_request`·`reading_account_request`(:292-310)와 `keeper_generate_image.ml:1034-1045` 가 있다.
+- 운영 Keeper 턴은 `Operator_keeper_turn { keeper_name; runtime_id }`, 개인 Keeper 턴은 `Keeper_turn { owner; keeper_id; channel; stored_scope; pat; runtime_id }` 를 낸다. `One_shot_walk` 는 `Operator_call` 이다(호스트 계정만, `runtime_account_access.mli:240-251`).
+- `Keeper_turn` 은 `decided_turn` → `Authz_keeper_turn.decide` 로 시도마다 판정한다(:474-493). Slack 에서 온 개인 Keeper 턴은 `Channel.Direct` 와 토큰 없는 scope 를 낸다(`keeper_agent_run.ml:542-553`). 결과의 `turn.runtime_owner` 는 자기 런타임이면 `owner` 와 같고, 빌린 런타임이면 다르다(`authz_keeper_turn.mli:74-80`).
+- 계정마다 호출 자리는 하나다(`keeper_turn_account.ml:89-119`). 기다리는 순서는 먼저 온 순서다.
+
+### 2.5 첫 초안이 버려진 까닭
+
+첫 초안은 손님 말을 Keeper 턴으로 돌리고 대화 폴더만 손님 것으로 바꾸려 했다. 독립 리뷰가 찾은 것:
+
+- 공식 CLI 세션 저장소가 `keeper_name` 으로 묶여, 손님 턴이 주인의 CLI 세션을 이어받는다(`keeper_official_client_session_store.mli:250-275`).
+- 턴 로그와 request start 가 Keeper 마다 하나다(`keeper_turn_driver_try_provider.ml:98-107`).
+- 손님 말이 Keeper 채팅 작업 큐에 들어가면 Librarian 작업 맥락이 그것을 읽는다(`keeper_librarian_context_io.ml:48-56`). 기억을 꺼도 손님 말이 기억에 들어간다.
+- 모든 직접 턴에 작업, 목표, 워크스페이스 기억, 위키, Patchbay carry 가 붙고, 주인 몫의 Wake_carry 영수증도 손님 턴이 먹는다(`keeper_turn.ml:716-760, 809-835`).
+- `session_dir` 은 walk owner 보다 먼저 정해진다(`keeper_turn.ml:501` 대 `keeper_agent_run.ml:679`).
+
+이 저장소들을 대화마다 나누는 대신, 손님 말을 Keeper 턴 밖에서 답한다.
+
+## 3. 설계
+
+### 3.1 게이트가 손님을 가른다
+
+`Slack_sender_access` 의 결정에 둘을 더한다.
+
+```ocaml
+type decision =
+  | Linked_and_allowed of User_id.t
+  | Guest of Slack_guest_grant_id.t                 (* 새로 *)
+  | Not_linked
+  | Linked_not_allowed of refusal
+  | Guest_refused of { linked : bool; refusal : Authz_slack_guest.refusal }   (* 새로 *)
+  | Links_not_in_force
+  | Zone_uncertain of Authz_zone.uncertain
+  | No_access_environment
+```
+
+- 손님 판정으로 넘어가는 경우는 둘뿐이다.
+  - `Not_linked`: 연결이 없다. 지워진 사람은 연결도 같이 잊히므로(`authz_state.ml` `principal_event` 의 `Deleted`) 여기에 든다. 그 사람은 이제 masc 계정이 없는 Slack 사람이다.
+  - `Linked_not_allowed (Keeper_refuses _)`: 연결된 사람이 활성이고 턴 권한도 있지만, 이 Keeper 와 대화할 수 없다.
+- 그 밖의 거절은 손님 판정으로 넘어가지 않는다.
+  - `Link_revocation_pending`, `Principal_inactive`, `Principal_revocation_pending`: 채널 허락으로 꺼진 사람이나 보류 중인 취소를 건너뛰지 못하게 한다.
+  - `Lacks_turn_permission`: Admin 이 그 사람의 권한에서 턴을 뺐다. Keeper 주인의 채널 허락이 Admin 의 좁히기를 넘어서지 않게 한다.
+- `Links_not_in_force`(계정 기능 꺼짐)와 시험용 운영자 접근은 지금처럼 Keeper 턴으로 받는다. 손님 판정을 보지 않는다.
+- 판정에 넘기는 값:
+  - 사람 허락: 쓴 사람의 워크스페이스(`sender_team_id`)와 Slack 사용자 id.
+  - 채널 허락: 게이트웨이의 `effective_team_id`(:459)와 채널 id.
+  - 워크스페이스 값이 없으면(`None`) 맞는 허락이 없으므로 `Guest_refused { refusal = Not_a_guest }` 다.
+  - DM 이면 채널 허락을 보지 않는다. DM 채널 id 는 사람 짝마다 생기는 값이다. DM 인지는 이벤트의 `conversation = Some Direct_message` 로 안다.
+- `Guest_refused` 면 지금 거절과 같은 안내를 보낸다. `linked` 가 참이면 「이 Keeper 와 대화할 수 없습니다」, 거짓이면 「연결되어 있지 않습니다」다. 손님 판정의 이유는 로그에만 남긴다.
+- `person_of_slack_route`(`keeper_agent_run.ml:489`)는 `Guest _` 와 `Guest_refused _` 를 받으면 턴을 거절한다. 큐에서 기다리던 주인 말이 손님 walk 로 바뀌지는 않는다.
+- 승인 버튼(`presser_of_decision`)은 `Guest _` 와 `Guest_refused _` 를 `Not_allowed` 로 본다.
+- 홈 탭과 주변 메시지 길은 손님을 받지 않는다.
+- 손님 스레드 답글: Keeper 가 들어가지 않은 스레드의 `Thread_reply` 라도, 받은편지함(§3.2)에 그 스레드의 `received` 가 있으면 `submit_event` 로 보낸다. 게이트가 쓴 사람을 다시 판정한다. 손님이 한 번이라도 Keeper 를 부른 스레드가 손님에게는 「들어간 스레드」다. 그래서 손님은 첫 말에만 Keeper 를 부르면 된다. 첫 답이 나가기 전, 계정이 바빠 기다리는 중, 첫 말이 실패한 뒤에 온 후속 말도 같은 길로 간다. 손님 대화 파일을 근거로 삼으면 그 사이의 후속 말이 주변 메시지 길로 가서 안내 없이 버려진다.
+
+### 3.2 손님 받은편지함
+
+- `Guest _` 면 게이트웨이는 Keeper 주의 기록과 채팅 작업 큐 대신 손님 받은편지함에 적는다. 적은 뒤에 Slack 에 ack 한다.
+- 자리: `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`.
+- 한 손님 말의 기록은 사건 id 로 묶인 줄들이다.
+  - `received`: 사건 id, 받은 앱(Keeper 앱 이름 또는 공유 앱), 대화 키, 보낸 사람, 글, ts.
+  - `claimed`: 사건 id, 서버 실행 id. 실행기 하나가 이 말을 가져갔다.
+  - `released`: 사건 id, 이유. 가져갔던 말을 돌려놓았다(계정이 바쁨, 판정 불능).
+  - `acting`: 사건 id. 도구가 처음으로 효과를 내기 직전이다(묶음 B).
+  - `answering`: 사건 id, 보낼 답.
+  - `answered`: 사건 id, 보낸 답의 ts.
+  - `failed`: 사건 id, 이유.
+- 쓰는 곳과 읽는 곳:
+  - 쓰기는 모두 durable append 다. 게이트웨이의 `received` 는 `Fs_compat.update_private_file_tail_durable_locked_result` 의 `decide` 로 꼬리에서 사건 id 중복만 본다. Slack 이 같은 사건을 다시 보내는 것은 짧은 사이의 일이라 꼬리로 충분하다.
+  - 가져가기, 순서, 다시 켤 때 고르기, 스레드 판정은 꼬리를 보지 않는다. 서버가 켜질 때 받은편지함 전체를 한 번 읽어 Keeper 마다 표 하나를 만든다. 표는 사건 id 마다 상태, 대화 키마다 기다리는 말의 줄, 손님이 부른 스레드 집합이다. 그 뒤 모든 줄은 파일에 append 하면서 표에도 같이 반영한다. 서버 하나가 그 Keeper 의 받은편지함을 쓰는 유일한 곳이라 표가 파일과 어긋나지 않는다. `server_slack_joined_threads` 가 주의 기록으로 들어간 스레드를 다루는 것과 같은 모양이다.
+  - 받은편지함은 계속 자란다. 다 끝난 말(`answered`·`failed`)을 접는 일은 §8 에 남긴다.
+- 가져가기: 실행기는 표의 잠금 안에서 `claimed` 를 적는다. 가져갈 수 있는 말은 둘 다 맞아야 한다.
+  - 그 사건 id 에 `acting` 줄이 하나도 없다. 도구 효과를 낸 적이 있는 말은 다시 돌리지 않는다.
+  - 상태가 `received`·`released` 이거나 지난 서버 실행의 `claimed` 다.
+- 같은 대화의 말은 받은 순서대로 하나씩 가져간다. 앞 말이 끝나기(`answered`·`failed`) 전에는 다음 말을 가져가지 않는다.
+- 한 말의 처리 순서:
+  1. `claimed` 를 적는다.
+  2. `Authz_slack_guest.admits` 로 다시 판정한다. `received` 의 grant id 를 믿지 않는다.
+     - 거절이면 `failed` 를 적고, 손님에게 게이트의 거절 안내를 보낸다.
+     - 판정 불능(`Authz_zone` 이 불확실)이면 `released` 를 적는다. 잠깐의 판정 불능으로 ack 한 말을 닫지 않는다.
+  3. walk 를 돌린다.
+  4. 답을 보내기 직전에 2번 판정을 한 번 더 한다.
+     - 거절이면 답을 보내지 않고 `failed` 를 적는다. 손님에게 게이트의 거절 안내를 보낸다.
+     - 판정 불능이면 `acting` 이 없을 때만 `released` 를 적는다. `acting` 이 있으면 `failed` 를 적고 「지금은 답할 수 없습니다」를 보낸다.
+  5. `answering` 을 적는다.
+  6. 답을 보낸다.
+  7. 손님 대화에 손님 말과 답을 append 한다.
+  8. `answered` 를 적는다.
+- 실패:
+  - walk 가 답을 내기 전에 실패하면 손님에게 「지금은 답할 수 없습니다」를 한 번 보내고 `failed` 를 적는다.
+  - 크기 거절(세션 기록이 없는 입력이라 줄이지 않는다, §3.3)이면 `failed` 를 적고 손님에게 「이 스레드는 대화가 길어 더 이어 답할 수 없습니다. 새 스레드에서 다시 불러 주세요」를 보낸다. 같은 기록으로 다시 돌려도 같은 거절이 나기 때문이다.
+  - 답 보내기가 실패하면 `failed` 만 적는다. 실패 응답이어도 Slack 에 이미 닿았을 수 있어서, 안내를 더 보내지 않는다.
+  - 계정 자리가 차 있으면(`Account_busy`, §3.4) `acting` 이 없을 때 `released` 를 적는다. 그 Keeper 의 다음 손님 말이 들어오거나 서버가 켜질 때 다시 가져간다. 시간이 지났다는 이유로 손님 말을 버리지 않는다.
+- 실행기가 어떤 길로 빠지든(예외, 취소, 7·8단계 쓰기 실패) 그 말의 상태 줄을 남기고 나간다. 그렇지 않으면 그 대화는 재시작까지 멈춘다.
+  - `answering` 전: `acting` 이 없으면 `released`, 있으면 `failed`.
+  - `answering` 뒤: `failed`. 답이 이미 나갔을 수 있다.
+- 서버가 켜지면 지난 실행의 `claimed` 는 모두 끊긴 것이다.
+  - 가져가기 조건을 맞는 말은 다시 가져간다. 묶음 A 의 walk 는 답 말고 효과가 없어서 다시 돌려도 된다.
+  - `acting` 줄이 있고 끝나지 않은 말은 다시 돌리지 않는다. `failed` 를 적고 손님에게 「지금은 답할 수 없습니다」를 보낸다.
+  - 마지막 줄이 `answering` 인 말은 다시 보내지 않고 `failed` 로 닫는다. 답이 두 번 가지 않는다. 그 대신 보내기 전에 죽었다면 손님은 답도 안내도 받지 못한다. 두 번 보내는 것보다 이쪽을 고른다. 그 답은 손님 대화에 들어가지 않는다.
+
+### 3.3 손님 walk
+
+```ocaml
+type guest_host =
+  | Person_host of { owner : User_id.t; keeper_id : Keeper_id.t; engine_name : string }
+  | Operator_host of { keeper_name : string }
+
+type walk_owner =
+  | Fleet_keeper_turn of fleet_turn
+  | Person_keeper_turn of person_turn
+  | Guest_walk of guest_host          (* 새로 *)
+  | One_shot_walk
+```
+
+- driver 는 손님 walk 의 주인만 알면 된다. grant id 와 대화 키는 walk 를 부르는 실행기(§3.2)가 들고 있다.
+- `walk_owner` 의 `match` 는 `keeper_turn_driver.ml` 에 일곱 곳(275, 287, 292, 306, 1181, 2403, 2486), `keeper_agent_run.ml` 에 두 곳(689-691, 966-967) 있다. 모두 `_` 없이 쓰여 있어 새 생성자를 넣으면 컴파일러가 빠진 자리를 알려 준다.
+- `account_request` 와 `reading_account_request` 는 둘 다 `guest_host` 로 요청을 낸다. driver 에 넘긴 `~keeper_name` 은 일회용 이름이라, 그것으로 요청을 내면 `No_operator_keeper` 로 거절된다.
+- 입력 종류 `Keeper_request_source` 를 「세션 기록이 있는 입력」과 「세션 기록이 없는 일회용 입력」 둘로 나누고, 일회용 안에 완료 검토와 Slack 손님을 둔다.
+
+  ```ocaml
+  type t =
+    | Keeper_history of { trace_id : string }
+    | Sessionless of sessionless
+  and sessionless =
+    | Completion_review
+    | Slack_guest
+  ```
+
+  - 턴 로그, 이어 읽기, request start, compaction 기준점, outbox 를 쓰지 않는 갈래는 `Sessionless _` 하나로 본다. `try_provider` 의 같은 모양 variant 도 같이 바꾼다. 다음 일회용 입력을 더할 때 고칠 곳이 `sessionless` 하나로 준다. 이름을 `One_shot` 으로 하지 않는 것은 walk owner `One_shot_walk` 와 헷갈리기 때문이다(`One_shot_walk` 아래에서 `Keeper_history` 입력도 돈다).
+  - 완료 검토의 미디어 검사는 `Sessionless Completion_review` 에만 남는다.
+  - 세션 기록이 없는 입력은 줄이기 재시도가 없다. 한도를 넘으면 크기 거절로 끝난다. 그래서 넣는 양은 부르는 쪽이 묶는다(§3.5).
+  - 입력 종류가 walk 를 격리하지는 않는다. 격리는 임시 `base_path` 와 일회용 이름이 한다. 그래서 `Sessionless Slack_guest` 를 만드는 곳은 손님 walk 실행기 하나다.
+- 부르는 모양:
+  - `run_named` 를 직접 부른다. `initial_messages` 를 넘기기 위해서다.
+  - `~base_path`: walk 마다 만드는 임시 폴더. walk 의 switch 가 끝나면 지운다.
+  - `~keeper_name`: `slack-guest-<대화 키 sha256 앞 16자>`. Keeper 이름과 겹치지 않아 Keeper 의 공식 CLI 세션과 ACP pool 자리를 쓰지 않는다. walk 가 끝나면 ACP pool 에서 이 이름을 내보낸다(`evict_keeper`).
+  - `~runtime_id`: 호스트 Keeper 에 배정된 런타임.
+  - `~required_native_posture:Native_none`.
+  - `~system_prompt`: 손님 안내 프롬프트(`config/prompts/keeper.slack_guest.md`)와 `effective_instructions` 를 잇는다.
+  - `~agent_core_tools:[]`. 도구는 §3.7 에서 연다.
+  - `~initial_messages`: 손님 대화(§3.5)의 최근 기록.
+  - `~goal`: 이번 손님 말.
+- 설정 폴더의 작업 폴더도 walk 가 끝나면 지운다.
+  - 공식 CLI 의 작업 폴더와 Muse Code 의 HOME 은 `<설정 폴더>/official-clients/<base 경로 sha256>/<폴더>/<이름 sha256>` 에 생긴다(`keeper_native_cwd.ml:84-88, 141-176`). 손님 walk 는 base 가 walk 마다 새로라, 지우지 않으면 walk 마다 폴더가 하나씩 쌓인다.
+  - walk 의 switch 가 끝날 때 `(임시 base, 일회용 이름)` 의 이 폴더들을 지운다.
+  - Muse Code 는 시작할 때마다 운영자 로그인 링크를 HOME 에 새로 놓는다(:33-38). 그래서 새 HOME 이어도 로그인은 이어진다.
+  - 지울 때 링크를 따라가지 않는다. 링크는 링크 자체만 지우고, 링크가 가리키는 폴더 안으로 들어가지 않는다. 운영자 로그인이 지워지지 않는다. `<설정 폴더>/official-clients/` 밖의 경로는 지우지 않고 거절한다.
+- 임시 base 는 `<base>/.masc/keepers/<keeper>/slack-guests/walks/<walk id>/` 에 만든다. 자리를 하나로 정해 두어야 남은 것을 찾을 수 있다.
+  - 서버가 walk 도중 죽으면 임시 base 와 설정 폴더의 작업 폴더가 남는다.
+  - 서버가 켜질 때 받은편지함을 다시 보기 전에 `walks/` 아래 남은 임시 base 를 모두 지운다. 지우기 전에 그 경로와 일회용 이름으로 설정 폴더의 작업 폴더를 계산해 같이 지운다. 이때 그 walk 는 끝나 있으므로 지워도 되는 것이다.
+- Claude Code 는 도구가 비어 있어도 `--mcp-config '{"mcpServers":{}}' --strict-mcp-config` 를 받는다.
+  - 지금은 도구가 `[]` 이면 MCP 설정을 넘기지 않아 `--strict-mcp-config` 도 붙지 않는다(`runtime_claude_code.ml:3256-3262, 3356-3358`).
+  - 그러면 계정에 등록된 MCP 서버나 커넥터가 walk 에 실릴 수 있다. 호출은 `dontAsk` 로 거절되더라도, 도구 이름과 서버 안내문이 모델 맥락에 들어가 손님이 물어 알아낼 수 있다.
+  - Keeper 턴은 masc 도구가 늘 있어서 드러나지 않던 자리다. 시험은 손님 walk 의 argv 에 두 인자가 있는지 본다.
+- Codex 런타임이면 `Native_none` 이 거절된다. 손님 walk 는 그 거절을 `failed` 로 닫고, 손님에게 「지금은 답할 수 없습니다」를 보낸다. 이유는 주인이 보는 기록에만 남긴다.
+- 실패 기록(failed-attempt mark)은 `One_shot_walk` 처럼 남기지 않는다. 429·402 증거는 다른 walk 처럼 남는다. 그 계정이 정말 한도에 걸린 것이므로 주인의 턴에도 맞는 증거다.
+
+### 3.4 권한: 개인 Keeper 는 자기 런타임에서만
+
+`Runtime_account_access.request` 에 하나를 더한다.
+
+```ocaml
+| Guest_walk of { owner : User_id.t; keeper_id : Keeper_id.t; runtime_id : Runtime_id.t }
+```
+
+- `Person_host` 손님 walk 가 이 요청을 낸다. `Operator_host` 는 운영 Keeper 턴과 같은 `Operator_keeper_turn { keeper_name = <호스트 Keeper>; runtime_id }` 를 낸다.
+- 판정은 `decided_turn` 에 Slack 개인 Keeper 턴과 같은 값을 넘긴다. channel 은 `Channel.Direct`, scope 는 토큰 없는 scope, pat 은 없음이다(`keeper_agent_run.ml:542-553`). 그 결과에 `turn.runtime_owner = owner` 를 더한다. 다르면 새 거절 `Runtime_lent` 다. 시도마다 다시 판정한다.
+- 사람 계정은 `Keeper_turn` 처럼 쓸 수 있다. 호스트 계정은 거절한다(`host_access_for`, `authorize_host_for`). 내장 도구 읽기·쓰기 자세는 거절한다(`authorize_native_for`).
+- 열 곳의 `match` 와 `account_request`·`reading_account_request`·`keeper_generate_image.ml` 에 손님 갈래를 더한다.
+- 계정 자리: 손님 walk 는 주인의 턴과 같은 자리를 먼저 온 순서로 기다린다. 손님 walk 가 많으면 주인의 턴도 그만큼 기다린다. 이것을 받아들이고, 한 번에 도는 손님 walk 수(§3.6)로 묶는다. `turn.lane_admission_wait_budget_sec` 를 넘기면 `Account_busy` 이고, 받은편지함 줄은 §3.2 대로 남는다.
+
+### 3.5 손님 대화
+
+```ocaml
+module Guest_conversation : sig
+  type key = private
+    { engine_name : string
+    ; team_id : string
+    ; channel_id : string
+    ; thread : thread }
+  and thread =
+    | Thread of string          (* 스레드 루트 ts *)
+    | Direct_message
+end
+```
+
+- 채널에서 처음 부른 메시지에는 Keeper 가 그 메시지에 스레드로 답한다(`reply_to_thread_ts = Option.value thread_ts ~default:ts`, 게이트웨이 :779). 그 ts 가 스레드 루트다.
+- DM 은 DM 채널 하나를 대화 하나로 본다. DM 은 손님과 Keeper 둘만의 대화라, 메시지마다 새 대화를 만들면 앞 말을 잊는다.
+- 자리: `<base>/.masc/keepers/<keeper>/slack-guests/conversations/<key 의 sha256 앞 16자>.jsonl`. 한 줄은 `{role, text, ts}` 다.
+- 같은 대화의 walk 는 한 번에 하나만 돈다. 같은 대화의 다음 말은 앞 walk 가 끝난 뒤에 돈다.
+- 다음 walk 의 `initial_messages` 는 최근 `[slack_guests] history_messages` 개 안에서, 바이트 합이 `[slack_guests] history_bytes` 를 넘지 않는 만큼이다. 값은 `runtime.toml` 에 둔다.
+  - 세션 기록이 없는 입력은 한도를 넘으면 줄이지 않고 크기 거절로 끝난다(§3.3). 개수만 묶으면 긴 줄 몇 개가 그 스레드의 다음 말을 모두 실패시킨다.
+  - `history_bytes` 는 전역 값 하나인데 런타임마다 창이 다르다. 개인 Keeper 는 주인 런타임으로 돈다. 그래서 값보다 창이 작은 런타임에서는 크기 거절이 날 수 있다. 그때 손님에게 가는 안내와 남는 줄은 §3.2 의 「실패」를 따른다.
+- 같은 스레드에 주인과 손님이 함께 쓰면 주인 말은 Keeper 턴으로, 손님 말은 손님 walk 로 간다. 손님 대화는 주인 말을 모른다. §8 에서 다시 본다.
+- 손님 대화는 시간이 지났다고 지우지 않는다. 지우는 일은 §8 에 남긴다.
+- 허락을 취소해도 손님 대화는 지우지 않는다. 채널 허락 하나로 여러 손님이 한 스레드를 쓰기 때문이다.
+
+### 3.6 답 보내기
+
+- walk 의 마지막 답을 그 스레드에 한 번 보낸다. 게이트웨이의 `send_reply ~app ~clock ~channel_id ~thread_ts ~text`(:909-915)를 내보내서 쓴다. `app` 은 받은편지함 `received` 줄에 적힌 받은 앱이다.
+- 한 번에 도는 손님 walk 수는 `[slack_guests] max_concurrent_walks` 다. `Eio.Semaphore` 로 묶는다. 완료 검토의 `shared_review_slots` 와 같은 모양이다.
+
+### 3.7 손님 설정: 도구와 기억
+
+손님 설정은 `slack_guest` 권한 기록에 사건 하나로 더한다.
+
+```json
+{"event":"settings_set","engine_name":"sangsu","tools":["masc_board_list"],"memory":false}
+```
+
+- 지금 `slack_guest` 본문 해석은 문자열 칸만 읽는다(`granted_members` 의 `string_value`). `Authz_body` 에는 이미 `Bool` 과 `List` 가 있으므로, 이 사건만 배열과 bool 칸을 읽게 한다. 칸 순서는 고정이고 다른 모양은 거절한다.
+- 쓰는 사람은 허락과 같다. 개인 Keeper 는 주인, 운영 Keeper 는 Admin 이다.
+- Keeper 마다 마지막 사건이 설정이다. 사건이 없으면 도구 없음, 기억 꺼짐이다.
+- 좁히는 사건(도구를 빼거나 기억을 끄는 것)은 줄이는 기록이다. 다른 줄이는 기록처럼 revoke intent 를 쓴다(design 8.3, `Authz_external_store.is_reduction`). 대상은 새 `Subject.Slack_guest_settings of engine_name` 이다. 넓히는 사건은 intent 를 쓰지 않는다.
+- 좁히기가 보류 중이면(`Authz_state.revocation state (Subject.Slack_guest_settings e)` 가 보류) 손님 walk 는 도구 없이, 기억 없이 돈다. 기록의 마지막 사건이 아직 넓은 설정이어도 그렇다. 손님 허락의 `Grant_revocation_pending` 과 같은 모양이다.
+  - 주인은 같은 좁히기를 다시 써서 보류를 닫는다.
+  - 주인이 지워지면 `forget_guests_of` 가 그 주인 Keeper 들의 설정 보류도 지운다.
+- 경로: `POST /api/v1/auth/keepers/slack-guests/settings` 에 `{"keeper":"...","tools":[...],"memory":false}`. 로그인 경로 모음은 GET·POST·prefix DELETE 만 쓴다. 목록(GET)의 답에 `settings` 를 더한다.
+- 기억과 도구는 운영 Keeper 손님에게만 있다. 개인 Keeper 는 Keeper 턴부터 기억 처리가 없고(§2.3) 도구도 없다(`keeper_turn_driver.ml:2400-2408`). Keeper 에게 없는 것을 손님에게 줄 수 없다. 개인 Keeper 턴에 도구나 기억이 들어오면 그때 손님 설정을 넓힌다.
+- 기억 켜기(운영 Keeper):
+  - 손님 walk 의 시스템 프롬프트에 Keeper 기억을 읽기만 해서 붙인다(`Keeper_memory_os_recall.render_context ~keepers_dir ~keeper_id`). 이 함수는 읽기만 한다. 기억이 비어 있어도 블록 하나를 돌려주므로, 설정이 켜졌을 때만 부른다.
+  - 손님 대화를 Keeper 기억에 쓰지는 않는다.
+  - 켜면 손님이 Keeper 기억의 내용을 답으로 볼 수 있다. 대시보드는 켤 때 이것을 알려 준다.
+- 도구(운영 Keeper):
+  - Keeper 의 capability surface 에서 손님 설정의 이름 밖의 것을 모두 `tool_deny` 로 빼고, `make_tool_bundle_for_capability_surface` 로 묶는다. 붙인 계정 도구는 `Keeper_identity_tool_allow.apply` 로 같은 이름 목록에 좁힌다.
+  - `ctx_snapshot` 은 Keeper 체크포인트가 아니라 손님 대화만 담은 새 작업 맥락이다. Keeper 체크포인트에는 주인 대화가 있다.
+  - 도구 호출 기록은 손님 쪽 `slack-guests/tool-calls/` 에 따로 쓴다. Keeper 의 도구 호출 기록은 `own_recent_actions` 로 주인 턴의 프롬프트에 다시 들어가기 때문이다(`keeper_unified_prompt.ml:34`). 그래서 묶음에 기록 자리를 넘기는 인자가 필요하다.
+  - `publication_recovery` 는 `{ provider = non_runtime_provider; keeper_name = <호스트 Keeper> }` 이고, `turn_ctx_cell` 은 walk 마다 새로 만든다.
+  - 승인은 도구의 성질이 아니라 호출마다 입력으로 정해진다(`Keeper_tool_approval_policy.verdict_for ~identity_tool_index ~tool_name ~input`, `keeper_tool_approval_policy.ml:106`). 손님 walk 에서 판정이 `Ask` 면 그 호출을 거절하고, 도구 결과로 「주인의 승인이 필요한 일이라 할 수 없습니다」를 돌려준다. 손님 walk 에는 승인을 기다릴 주인이 없다. 도구 목록에서 미리 빼지 않는다. 사용자 결정대로 위험한 도구도 고를 수 있다.
+  - 위험 표시는 도구 이름 문자열로 가르지 않는다. 도구 묶음이 주는 출처 값(Add-on 은 `Tool_lane_addon`, 붙인 계정 도구는 identity `offered_tool`, Keeper 를 일하게 하는 도구는 `Keeper_tool_name`)을 닫힌 합 하나로 모아 대시보드에 보낸다. 지금은 이런 합이 없어서 새로 만든다.
+- 기억 꺼짐이 도구로 우회되지 않아야 한다. 도구 목록(`tool_catalog.ml`)의 행마다 「손님에게 Keeper 의 사적 기록이 읽히는가」 칸을 새로 둔다.
+  - 닫힌 합 `Reads_keeper_records | Reads_no_keeper_records` 이고 기본값이 없다. 행을 더할 때 이 칸을 빼면 컴파일이 안 된다. 지금 행은 약 190개이고, 한 PR 에서 모두 채운다.
+  - Keeper 의 사적 기록은 기억, 대화 원문, 예약 내용, 맡긴 일의 상태, Keeper 파일이다. 예: `keeper_memory_search`(`source=history` 로 주인 대화 원문까지 읽는다), `keeper_workspace_memory_read`(항목의 근거를 Keeper 기억에서 풀어 준다), `masc_schedule_get`(예약 요청 내용), `masc_keeper_delegate_status`, `masc_file_list`.
+  - 값은 접근 범위(`Own_keepers`·`No_keeper`·`Resolves_keeper`·`Names_keeper`)에서 끌어오지 않는다. 접근 범위는 「누구의 Keeper 를 고르는가」이고, 이 칸은 「돌려주는 내용이 무엇인가」다. `keeper_workspace_memory_read` 는 `No_keeper` 인데 기억을 읽는다.
+  - `Reads_keeper_records` 도구는 기억이 꺼져 있으면 묶음에서 뺀다. 고른 목록에 있어도 뺀다. 기억이 켜져 있으면 고를 수 있고, 대시보드는 「손님이 Keeper 의 기억·대화·예약·파일을 읽을 수 있습니다」로 경고한다.
+  - 쓰기 도구(`keeper_surface_post` 등)는 기억 스위치에 묶지 않는다. 위험 표시(위의 출처 합)와 `Ask` 거절이 다룬다.
+
+### 3.8 대시보드
+
+- 손님 카드에 「손님 설정」 칸을 더한다. 운영 Keeper 에만 보인다.
+- 도구 고르기는 Keeper 도구 목록을 출처 값과 함께 보여 준다. 위험 출처에는 경고를 붙인다.
+- 기억 켜기에는 손님이 기억 내용을 볼 수 있다는 경고를 붙인다.
+- 좁히기가 보류 중이면 「보류 중」 표시와 다시 쓰기 버튼을 보여 준다.
+- 「지금은 허락만 기록합니다」 안내는 손님 walk 가 켜진 릴리스에서 지운다.
+
+## 4. 하지 않는 것
+
+- 손님 말을 Keeper 턴으로 돌리는 일(§2.5).
+- 개인 Keeper 손님에게 도구나 기억을 주는 일. 개인 Keeper 턴에 들어올 때 함께 본다.
+- 손님 대화를 Keeper 기억에 쓰는 일.
+- 턴마다 Slack 스레드 글을 읽어 넣는 일(사용자 결정).
+- 스트리밍과 작업 카드.
+- 손님이 Slack 승인 버튼을 누르는 일. 손님 walk 의 도구 호출이 승인을 물으면 거절한다.
+- 남이 빌려준 런타임에서 손님에게 답하는 일(사용자 결정).
+- Codex 런타임에서 손님에게 답하는 일. 내장 도구를 끌 수 없다.
+- 홈 탭과 주변 메시지로 손님이 Keeper 를 깨우는 일.
+- 시간이 지났다고 손님 말이나 손님 대화를 지우는 일.
+- 주인이 대시보드에서 손님 대화를 읽는 화면.
+
+## 5. 순서
+
+각 PR 은 시험과 함께 들어간다. 두 묶음을 각각 native stack 하나로 올려, 반쯤 만든 길이 main 에 혼자 남지 않게 한다.
+
+**묶음 A — 대화만 하는 손님**
+
+1. **손님 walk 의 뼈대**: `Guest_walk` walk owner, `Sessionless` 입력 종류 묶기와 `Slack_guest`, 도구 없는 Claude Code 의 strict MCP 인자(개인 Keeper 턴에도 있는 문제라 단독 PR 로 먼저 낸다), 설정 폴더의 작업 폴더 지우기, `Guest_walk` 권한 요청과 `Runtime_lent`(§3.3, §3.4). 시험은 가짜 런타임으로 Keeper 저장소 파일이 그대로인지, 빌린 런타임과 Codex 가 거절되는지 본다.
+2. **손님 대화와 walk 실행기**: `Guest_conversation`, 대화 append·읽기, `[slack_guests]` 설정, 손님 안내 프롬프트, 임시 base 자리와 시작 때 남은 것 지우기, 받은편지함 한 줄을 받아 walk 를 돌리는 실행기와 그 출구 줄(§3.2, §3.3, §3.5).
+3. **게이트와 받은편지함, 답 보내기**: 게이트 결정과 `person_of_slack_route`(§3.1), 받은편지함 쓰기, 시작 때 만드는 받은편지함 표, 다시 켜기(§3.2), 손님 스레드 답글, `send_reply` 내보내기와 동시 실행 수(§3.6). 여기서 손님 길이 켜진다. 모든 손님이 대화만 한다.
+
+**묶음 B — 운영 Keeper 손님의 기억과 도구**
+
+4. **손님 설정 기록**: `settings_set` 사건, 본문 해석 넓히기, `Slack_guest_settings` revoke intent 와 보류, `forget_guests_of`, 경로(§3.7).
+5. **기억 켜기**: 손님 walk 가 설정과 보류를 읽어 Keeper 기억을 읽기 전용으로 붙인다(§3.7).
+6. **도구**: 도구 출처 합, 도구 목록 행마다 「Keeper 사적 기록을 읽는가」 칸, 이름으로 좁힌 도구 묶음, 손님 작업 맥락, 손님 도구 호출 기록, `Ask` 거절, 첫 도구 효과 전의 `acting`(§3.2, §3.7).
+7. **대시보드 설정 칸**: 도구 고르기, 위험 표시, 기억 경고, 보류 표시(§3.8).
+
+**따로**
+
+8. **안내서**: `docs/guides/slack-keeper-app.ko.md` 에 손님 절을 더한다.
+
+## 6. 잴 것
+
+시험 워크스페이스에서 새 릴리스로 잰다.
+
+- 손님 DM 한 번 → 답이 온다. 그 전후로 이것들이 바이트까지 같다.
+  - Keeper 의 세션 폴더, 공식 CLI 세션 폴더, 턴 로그, 채팅 작업 SQLite, 주의 기록, Librarian 작업 맥락 파일, 도구 호출 기록.
+  - 설정 폴더의 `keepers/` 아래. 새 이름이 생기지 않는다.
+- 채널에서 손님이 Keeper 를 한 번 부르고, 같은 스레드에 언급 없이 두 번 더 씀 → 셋 다 답이 오고, 셋째 답이 첫째 질문을 안다. 다른 스레드 → 모른다.
+- 허락 취소 뒤 받은편지함에 남은 손님 말 → walk 가 시작할 때 다시 판정해 거절한다.
+- 빌린 런타임으로 도는 개인 Keeper, Codex 런타임 → 손님은 「지금은 답할 수 없습니다」를 받는다.
+- 서버를 손님 walk 도중 다시 켬 → 답이 한 번만 가거나, 가지 않는다. 두 번 가지 않는다.
+- 손님 말 셋을 빠르게 이어 보냄 → 받은 순서대로 하나씩 답한다. 한 말에 답이 두 번 가지 않는다.
+- 첫 답이 나가기 전에 같은 스레드에 언급 없이 한 번 더 씀 → 그 말도 받은편지함에 들어가 답을 받는다.
+- Claude Code 손님 walk 의 argv 에 `--strict-mcp-config` 가 있다. 계정에 등록된 MCP 서버의 도구 이름이 walk 의 요청에 없다.
+- 손님 walk 열 번 뒤 설정 폴더의 `official-clients/` 아래 폴더 수가 그 전과 같다.
+- 운영 Keeper 에 도구 하나만 고름 → walk 의 도구 목록이 그 하나다. 그 도구 호출은 손님 도구 호출 기록에만 있다.
+- 도구를 빼는 좁히기를 보류 상태로 둠 → 손님 walk 의 도구 목록이 비어 있다.
+- 기억 꺼짐에서 `keeper_memory_search` 를 고름 → 손님 walk 의 도구 목록에 없다.
+
+## 7. 운영자가 할 일
+
+- `runtime.toml` 의 `[slack_guests]` 에 `history_messages`, `history_bytes`, `max_concurrent_walks` 를 적는다.
+- 새 저장 자리와 새 사건이라 fresh state 는 필요 없다.
+
+## 8. 열린 질문
+
+- **스레드의 주인 말**: 손님이 주인이 시작한 스레드에 끼어들면 손님 대화는 앞 내용을 모른다. 손님 대화의 첫 walk 에만 스레드 글을 한 번 읽어 넣는 길을 나중에 더할 수 있다. 앱에 `channels:history`·`im:history` 권한이 있어야 한다.
+- **손님 대화 지우기**: 주인이 대시보드에서 지우는 일, Keeper 기록을 지울 때 함께 지우는 일. 둘 다 사건으로 지운다.
+- **계정이 바쁠 때 깨우기**: 지금은 다음 손님 말이나 서버 시작이 `Account_busy` 로 남은 줄을 다시 돌린다. 계정 자리가 빌 때 깨우는 길이 있으면 손님이 덜 기다린다.
+- **Slack Connect 채널**: 채널 허락의 워크스페이스 값이 채널을 연 워크스페이스인지 받은 워크스페이스인지 대시보드와 게이트가 같게 정해야 한다. 지금 대시보드는 주인이 값을 직접 넣는다.
+- **받은편지함 접기**: 받은편지함은 계속 자란다. 시작 때 전체를 읽으므로 언젠가 다 끝난 말(`answered`·`failed`)을 접어야 한다. 시간이 아니라 끝난 상태로 접는다.
+- **주인이 손님 대화 보기**: 받은편지함과 손님 대화 파일은 있지만 보는 화면이 없다.
+- **손님 안내 프롬프트**: 손님에게 Keeper 가 무엇을 밝히지 않아야 하는지(주인 이름, 다른 손님, 내부 작업). 첫 문안은 PR 2 에서 쓰고 리뷰에서 다듬는다.

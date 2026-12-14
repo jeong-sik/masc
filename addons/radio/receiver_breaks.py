@@ -140,6 +140,9 @@ class Continuity:
     def _station_mode(self, mode, seq):
         # A change in /station carries no producer clock. A timestamp from
         # before this change cannot date events in the new broadcast.
+        if mode == "live" and self.live:
+            # A poll confirming the same mode is not a new start.
+            return
         if seq > self.mode_at and (mode != "live" or self.station.get("mode") not in (None, mode)):
             self.station_epoch = seq
             self.sampled_at.clear()
@@ -265,8 +268,10 @@ class Continuity:
         current_mode = self.channels[cid]["schedule_mode"]
         incoming = channel.get("schedule_mode", current_mode)
         ended = channel.get("on_schedule") is False or data.get("state") in ("off_schedule", "off")
-        if seq >= self.schedule_at.get(cid, -1) and (incoming != current_mode or ended):
-            self.schedule_at[cid] = seq
+        # A schedule *change* already advanced air_at and retired its old
+        # sample. A routine read of the same schedule cannot undo this signoff.
+        if incoming != current_mode or ended:
+            self.schedule_at[cid] = max(seq, self.schedule_at.get(cid, -1))
             if ended and incoming == "continuous":
                 incoming = "on_demand"
             self.channels[cid] = {**self.channels[cid], "schedule_mode": incoming}

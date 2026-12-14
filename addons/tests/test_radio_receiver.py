@@ -249,8 +249,10 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             slow = asyncio.create_task(self.get(query))
             try:
                 await asyncio.wait_for(self.pending.wait(), 2)
-                current = await (await self.get("/on-air?song=yes")).json()
-                self.assertEqual(current["playing"]["id"], "older-song")
+                if cancel:
+                    current = await (await self.get("/on-air?song=yes")).json()
+                    self.assertEqual(current["playing"]["id"], "older-song")
+                self.assertEqual((await self.get("/station")).status, 200)
                 self.now += .25
                 if not cancel:
                     self.mode = "off"
@@ -267,6 +269,21 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 self.addAsyncCleanup(self.origin.close)
                 self.now += 1
                 self.assertEqual((await self.get("/station")).status, 200)
+
+    async def test_repeated_schedule_refresh_cannot_outvote_a_later_signoff(self):
+        info = await (await self.get("/station")).json()
+        state = {"channel": {"id": "main"}, "mode": "live", "now": self.now}
+        for mode in ("off", "live"):
+            for heard in (True, False):
+                old = Continuity()
+                old.replace(Reserve.load(self.home))
+                old.observe_station(info, 1)
+                if heard:
+                    self.assertTrue(old.observe_air(state, 3))
+                self.assertTrue(old.observe_station(info, 4))
+                self.assertTrue(old.observe_air({**state, "state": "off_schedule",
+                                                 "mode": mode, "now": self.now + .25}, 2))
+                self.assertIsNone(old.air_view("main", self.now + 1)["playing"])
 
     async def test_library_parser_measures_exact_approval_snapshot(self):
         import station_breaks

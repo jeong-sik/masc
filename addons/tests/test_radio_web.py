@@ -515,6 +515,30 @@ class InstallerAndCliTests(unittest.TestCase):
         self.assertEqual(result, {"now": 1234, "timezone": "Asia/Seoul", "channel": overview})
         # A worker without a forecast does not claim to have checked future months.
         self.assertNotIn("months", result["channel"]["station_calendar"])
+        self.assertNotIn("enabled", result["channel"])
+
+    def test_editorial_distinguishes_disabled_from_a_channel_without_a_host(self):
+        server = Mock()
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled):
+                channel = {"id": "main", "active_host": None, "enabled": enabled,
+                           "news": {"leads": [{"id": "saved"}]}}
+                server.invoke.return_value = {
+                    "now": 1234, "station": {"timezone": "Asia/Seoul"}, "channel": channel,
+                }
+                result = self._run_ctl(server, "editorial", "--channel", "main")
+                self.assertEqual(result["channel"], channel)
+
+    def test_editorial_rejects_a_status_for_another_channel(self):
+        server = Mock()
+        server.invoke.return_value = {
+            "now": 1234, "station": {"timezone": "Asia/Seoul"},
+            "channel": {"id": "cinema", "news": {"leads": []}},
+        }
+        with self.assertRaises(SystemExit) as refused:
+            self._run_ctl(server, "editorial", "--channel", "main")
+        self.assertEqual(refused.exception.code, 1)
+        server.invoke.assert_called_once_with("radio_status", {"channel": "main"})
 
     def test_editorial_reads_forward_page_and_story_identity(self):
         server = Mock()

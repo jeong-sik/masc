@@ -555,8 +555,11 @@ about which recording the presenter will hear. An empty list means the
 check found no definite shortage. Check the actual playout log for delivery.
 
 The `editorial` command displays rotation and news from a single channel
-snapshot. It leaves queued scripts out of the output. Choose `MONTH`
-from `channel.station_calendar.months` and `ITEM_ID` from `channel.news.leads`.
+snapshot. It leaves queued scripts out of the output. Check `channel.enabled`
+when available. A disabled channel can still list saved headlines until the
+next sync, but new source reads stop immediately. An enabled channel can have
+no current host. Choose `MONTH` from `channel.station_calendar.months` and
+`ITEM_ID` from `channel.news.leads`.
 
 ```bash
 radio=(python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT")
@@ -590,7 +593,8 @@ current report.
 `first_playable_on` and `last_playable_on` are local dates within the selected
 month. Both are null for material whose window overlaps the month but whose
 full recording cannot fit any scheduled programme. Such entries do not count
-toward inventory. `starts_at` and `ends_at` describe the approved window and
+toward inventory but remain in the calendar's `total`. The values of
+`starts_at` and `ends_at` describe the approved window and
 can be null for open boundaries. Each date includes its offset. If a boundary
 would fall outside years 1–9999 in the station time zone, it keeps the approved
 offset. Check today's date and the forecast even when a recording appears

@@ -196,12 +196,15 @@ def build_parser() -> argparse.ArgumentParser:
 
     editorial = sub.add_parser("editorial", help="Read a channel's rotation forecast and current news leads")
     editorial.add_argument("--channel", required=True)
-    calendar = sub.add_parser("calendar", help="Read one page of the month's eligible station recordings")
+    calendar = sub.add_parser(
+        "calendar", help="Read one page of the month's station recordings",
+        description="Recordings with no playable date appear in the list but do not count toward inventory.",
+    )
     calendar.add_argument("--channel", required=True)
     calendar.add_argument("--month", required=True, help="YYYY-MM from editorial")
     calendar.add_argument("--edition", help="Month edition from editorial or the preceding page")
     calendar.add_argument("--offset", type=int, help="Use next_offset with its matching edition")
-    calendar.add_argument("--limit", type=int)
+    calendar.add_argument("--limit", type=int, help="Recordings per page (1 to 100, default 10)")
     source = sub.add_parser("news-source", help="Read a publisher summary for a current lead without airing it")
     source.add_argument("--channel", required=True)
     source.add_argument("--item-id", required=True, help="Lead ID from editorial")
@@ -335,7 +338,8 @@ def main():
                 raise RadioCtlError("Editorial status returned a different channel")
             out = {
                 "now": snapshot["now"], "timezone": snapshot["station"]["timezone"],
-                "channel": {k: current[k] for k in ("id", "active_host", "station_calendar", "news") if k in current},
+                "channel": {k: current[k] for k in ("id", "enabled", "active_host", "station_calendar", "news")
+                            if k in current},
             }
         elif args.cmd == "calendar":
             out = client.invoke("radio_newsroom", {

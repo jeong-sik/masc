@@ -107,14 +107,19 @@ radio=(python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-p
 ```
 
 - `editorial`은 한 번 조회한 채널 상태에서 편성표와 뉴스만 추립니다.
+  `channel.enabled`가 `false`이면 다음 동기화 전까지 기사 제목이 남아 있어도 새 출처를 읽을 수 없습니다.
+  진행자가 없는 활성 채널도 있으므로 `active_host`만으로 채널 상태를 판단하지 마세요.
   `channel.station_calendar.eligible`은 지금 쓸 수 있는 소재입니다.
   `months`가 있으면 이번 달부터 세 달의 재고와 새 소재를 비교하세요.
   `first_day_without_material`은 소재가 없는 첫날, `timed_shortages`는 같은 녹음을
   다시 쓸 수 있는 시간까지 고려했을 때 부족한 편수입니다. 워커에 없는 항목은 확인할 수 없습니다.
 - `calendar`에는 `months`에 있는 달을 지정하세요. `next_offset`이 숫자이면 다음 조회에
   `--offset`과 같은 달의 `--edition`을 함께 넣습니다. 편성이 바뀌면 첫 페이지부터 다시 읽습니다.
-  이 목록은 편성 후보입니다. 회차가 끝나면 `shift-report`에서 실제 곡과 광고의 송출 횟수를 확인하세요.
+  목록의 `total`에는 승인 기간이 그 달과 겹쳐도 방송 시간에 맞지 않는 녹음이 포함됩니다.
+  `first_playable_on`과 `last_playable_on`이 모두 `null`인 녹음은 월별 재고(`inventory`)에서 빠집니다.
+  회차가 끝나면 `shift-report`에서 실제 곡과 광고의 송출 횟수를 확인하세요.
 - `channel.news.refresh`가 `null`이면 아직 조회 기록이 없습니다. `unavailable`과 조회 시각도 확인하세요.
+  피드 설정을 읽지 못하면 저장된 제목이 보여도 새 출처 확인은 보류됩니다. 설정 복구 후 다시 조회하세요.
   `leads`에서 고른 기사의 `id`를 `ITEM_ID`에 넣습니다. `news-source`가 `checking`을 반환하면
   몇 초 뒤 다시 조회하세요. 요약은 발행처가 제공한 참고 자료입니다. 원문에서 발행일과 행사일을
   확인하고, 기사 만료 시각(`expires_at`)이 지나기 전에 진행자가 보도 여부를 결정합니다.

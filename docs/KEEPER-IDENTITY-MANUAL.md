@@ -347,8 +347,10 @@ For service-specific views, the recorded tool name and response shape must both 
 tools can also supply matching results. For example, `aws_ec2_describe_instances`
 shows EC2 instances, `runpod_list_pods` shows desired states, `microsoft_list_messages`
 shows mail, `icloud_list_files` shows files and `daw_list_tracks` shows clips in
-seconds. Spotify and Apple Music results show track metadata. YouTube loads only
-after pressing play. Playwright, ego-lite, ADB, VS Code and Xcode can supply tab,
+seconds. Spotify and Apple Music cards show supplied covers, release dates,
+artists and track details. Use **표지 보기** or **썸네일 보기** to load external
+artwork. A YouTube player starts only on playback. Select a listed Figma layer
+to locate it in the solid-fill diagram and inspect its bounds and opacity. Playwright, ego-lite, ADB, VS Code and Xcode can supply tab,
 screenshot, device, test or diagnostic records. PPT, HWP and document readers
 can supply extracted text. Binary document attachments use their own page viewer.
 Displaying a result grants no permissions and connects no accounts.

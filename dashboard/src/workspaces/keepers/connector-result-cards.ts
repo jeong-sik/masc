@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { Artwork, FrameDiagram, RecordingRow } from './connector-studio-cards'
 import { ConnectorProperties } from './connector-properties'
 import { ConnectorLetter } from './connector-letter'
 import { ConnectorAgenda } from './connector-agenda'
@@ -73,7 +74,10 @@ function visual(item: ConnectorItem) {
   if (!preview) return null
   switch (preview.kind) {
     case 'video':
-      return html`<${YoutubeEmbedCard} key=${preview.videoId} videoId=${preview.videoId} label=${item.title} />`
+      return html`
+        ${preview.poster && html`<${Artwork} key=${preview.poster} src=${preview.poster} label=${item.title + ' 썸네일'} poster />`}
+        <${YoutubeEmbedCard} key=${preview.videoId} videoId=${preview.videoId} label=${item.title} />
+      `
     case 'code':
       return html`<pre dir="ltr" className="connector-snippet"><code>${preview.source}</code></pre>`
     case 'occurrences': {
@@ -92,15 +96,7 @@ function visual(item: ConnectorItem) {
     }
     case 'swatches':
       return html`
-        ${preview.layout && html`
-          <figure className="connector-layout">
-            <svg role="img" aria-label=${item.title + ' 단색 레이어 배치'}
-              viewBox=${`0 0 ${preview.layout.width} ${preview.layout.height}`}>
-              ${preview.layout.layers.map((layer, i) => html`<rect key=${i} ...${layer} />`)}
-            </svg>
-            <figcaption>단색 레이어 배치</figcaption>
-          </figure>
-        `}
+        ${preview.layout && html`<${FrameDiagram} title=${item.title} layout=${preview.layout} />`}
         ${preview.colors.length > 0 && html`<div className="connector-swatches" role="group" aria-label="채우기 색상">
           ${preview.colors.map(color => html`<span key=${color} className="mono">
             <i style=${{ backgroundColor: color }} aria-hidden="true" />${color}
@@ -152,7 +148,7 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   }
   // Numeric diagnostic levels can use different scales across editors.
   // Keep the source value and label the field only in the card view.
-  const label = field === 'parent' || field === 'subtasks' || field === 'approval' || field === 'due'
+  const label = field === 'likes' || field === 'parent' || field === 'subtasks' || field === 'approval' || field === 'due'
     || field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
     || field === 'replies' || field === 'files' || field === 'comments' || field === 'version'
     || field === 'runNumber' || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
@@ -238,6 +234,7 @@ function ResultRow({ item, service, index }: {
   readonly index: number
 }) {
   const [open, setOpen] = useState(false)
+  if (item.recording) return html`<${RecordingRow} item=${item} recording=${item.recording} index=${index} />`
   if (item.mail) return html`<${ConnectorLetter} item=${item} mail=${item.mail} />`
   if (item.agenda) return html`<${ConnectorAgenda} item=${item} agenda=${item.agenda} />`
   const more = item.bodyFormat && !item.excerpt ? '세부 정보' : '여기서 보기'

@@ -98,6 +98,9 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
       id: field, header: columnNames[field], width: '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
       ...calendarSort(field, items),
+      ...(field === 'duration' && items.some(item => item.durationMs !== undefined) && {
+        sortValue: (item: ConnectorItem) => item.durationMs ?? Number.POSITIVE_INFINITY,
+      }),
       cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
         ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,
     })),

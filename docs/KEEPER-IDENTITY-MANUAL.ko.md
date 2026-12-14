@@ -326,7 +326,9 @@ Jira 댓글이 함께 오면 작성자와 시각을 보고 대화를 읽을 수 
 일치하는 결과가 있으면 적용됩니다. 예를 들어 `aws_ec2_describe_instances`는 EC2 목록,
 `runpod_list_pods`는 목표 상태, `microsoft_list_messages`는 메일, `icloud_list_files`는
 파일 목록, `daw_list_tracks`는 초 단위 클립 배치를 표시합니다. Spotify와 Apple Music은
-곡 정보, YouTube는 사용자가 재생을 누른 뒤에만 열리는 플레이어를 제공합니다.
+발매일과 앨범, 아티스트, 트랙 정보를 표시합니다. 원격 이미지는 **표지 보기** 또는
+**썸네일 보기**를 누르면 불러옵니다. YouTube 플레이어는 재생을 누르면 열립니다.
+Figma의 단색 레이어 목록에서 항목을 선택하면 해당 영역의 위치와 크기, 불투명도를 볼 수 있습니다.
 Playwright·ego-lite·ADB·VS Code·Xcode 등은 탭, 캡처, 기기, 테스트 또는 진단 형식에
 따라 표시합니다. PPT·HWP·문서 읽기 도구의 추출 텍스트 보기와 첨부 문서의 페이지
 보기는 별도입니다. 이 표시 기능으로 계정이 연결되거나 읽기 권한이 추가되지 않습니다.

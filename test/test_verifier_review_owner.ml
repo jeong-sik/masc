@@ -727,6 +727,31 @@ let test_named_commits_stop_at_a_gap_and_a_whole_scope_read_still_lists_the_chil
    | Error err -> failwith ("the whole-scope read did not list the child: " ^ string_of_load_error err));
   expect_next_scope_error (selected_next store "vrf-gapped")
 
+let test_cached_foreign_routing_still_detects_tampered_body () =
+  with_workspace @@ fun base_path ->
+  let store = tmp_store base_path in
+  let foreign = make_original ~verification_id:"vrf-foreign-cached" ~attempt:0 in
+  let target = make_original ~verification_id:"vrf-target-cached" ~attempt:0 in
+  (match O.retain ~store ~verification_id:"vrf-foreign-cached" ~attempt:0
+      ~installation_id:"i" ~package_id:"p" foreign with
+   | Ok () -> () | Error _ -> failwith "foreign retain failed");
+  (match O.retain ~store ~verification_id:"vrf-target-cached" ~attempt:0
+      ~installation_id:"i" ~package_id:"p" target with
+   | Ok () -> () | Error _ -> failwith "target retain failed");
+  (* Warm the SHA-256 routing cache on the foreign record, then exercise the hit path. *)
+  assert (selected_next store "vrf-target-cached" = Ok 0);
+  assert (selected_next store "vrf-target-cached" = Ok 0);
+  (* Tamper with the foreign body on disk; SHA-256 verification must still reject it. *)
+  let foreign_digest = fixture_get (V.digest foreign) in
+  let body_path =
+    Filename.concat (Store.root store)
+      (Filename.concat "tool-request-bodies"
+         (Filename.concat (Store.digest O.scope) (foreign_digest ^ ".json")))
+  in
+  let oc = open_out_bin body_path in
+  Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc "{}");
+  expect_next_scope_error (selected_next store "vrf-target-cached")
+
 let () =
   test_before_dispatch_refusal_opens_the_next_attempt_with_current_lookup ();
   test_unreadable_before_dispatch_refusal_opens_nothing ();
@@ -753,4 +778,5 @@ let () =
   test_named_commits_name_an_unreadable_record_and_answer_the_others ();
   test_named_commits_stop_at_a_gap_and_a_whole_scope_read_still_lists_the_child ();
   test_retained_commits_check_each_record_they_read ();
+  test_cached_foreign_routing_still_detects_tampered_body ();
   print_endline "test_verifier_review_owner: all tests passed"

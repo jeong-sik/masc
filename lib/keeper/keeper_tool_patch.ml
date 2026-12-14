@@ -8,6 +8,30 @@ type patch_application =
   ; line_occurrences : Keeper_file_change_evidence.edit_occurrence list option
   }
 
+let has_substring_at ~haystack ~pos ~needle =
+  let nlen = String.length needle in
+  pos + nlen <= String.length haystack
+  &&
+  let rec eq k =
+    k = nlen
+    || (Char.equal (String.unsafe_get haystack (pos + k)) (String.unsafe_get needle k)
+        && eq (k + 1))
+  in
+  eq 0
+;;
+
+let count_newlines ~text ~start ~stop =
+  let rec loop i acc =
+    if i >= stop
+    then acc
+    else (
+      match String.index_from_opt text i '\n' with
+      | Some nl when nl < stop -> loop (nl + 1) (acc + 1)
+      | Some _ | None -> acc)
+  in
+  loop start 0
+;;
+
 let apply_patch ~old_string ~new_string ~replace_all text =
   if old_string = ""
   then Error "old_string must be non-empty for mode=patch."
@@ -18,12 +42,18 @@ let apply_patch ~old_string ~new_string ~replace_all text =
       then 0
       else (
         let hlen = String.length haystack in
+        let first = String.unsafe_get needle 0 in
         let rec loop i acc =
           if i + nlen > hlen
           then acc
-          else if String.sub haystack i nlen = needle
-          then loop (i + nlen) (acc + 1)
-          else loop (i + 1) acc
+          else (
+            match String.index_from_opt haystack i first with
+            | None -> acc
+            | Some hit when hit + nlen > hlen -> acc
+            | Some hit ->
+              if has_substring_at ~haystack ~pos:hit ~needle
+              then loop (hit + nlen) (acc + 1)
+              else loop (hit + 1) acc)
         in
         loop 0 0)
     in
@@ -45,6 +75,7 @@ let apply_patch ~old_string ~new_string ~replace_all text =
       let buf = Buffer.create (String.length text) in
       let nlen = String.length old_string in
       let hlen = String.length text in
+      let first = String.unsafe_get old_string 0 in
       let record_line_occurrences =
         occurrence_count
         <= Keeper_file_change_evidence.max_recorded_edit_occurrences
@@ -54,43 +85,56 @@ let apply_patch ~old_string ~new_string ~replace_all text =
         then (
           Buffer.add_substring buf text i (hlen - i);
           Option.map List.rev evidence_rev)
-        else if String.sub text i nlen = old_string
-        then (
-          let evidence_rev =
-            Option.map
-              (fun evidence_rev ->
-                 Keeper_file_change_evidence.edit_occurrence
-                   ~old_start_line:old_line
-                   ~new_start_line:new_line
-                   ~old_string
-                   ~new_string
-                 :: evidence_rev)
-              evidence_rev
-          in
-          Buffer.add_string buf new_string;
-          if replace_all
-          then
-            loop
-              (i + nlen)
-              (Keeper_file_change_evidence.advance_line
-                 ~start_line:old_line
-                 old_string)
-              (Keeper_file_change_evidence.advance_line
-                 ~start_line:new_line
-                 new_string)
-              evidence_rev
-          else (
-            Buffer.add_substring buf text (i + nlen) (hlen - i - nlen);
-            Option.map List.rev evidence_rev))
         else (
-          let char = text.[i] in
-          Buffer.add_char buf char;
-          let line_delta = if Char.equal char '\n' then 1 else 0 in
-          loop
-            (i + 1)
-            (old_line + line_delta)
-            (new_line + line_delta)
-            evidence_rev)
+          match String.index_from_opt text i first with
+          | None ->
+            Buffer.add_substring buf text i (hlen - i);
+            Option.map List.rev evidence_rev
+          | Some hit when hit + nlen > hlen ->
+            Buffer.add_substring buf text i (hlen - i);
+            Option.map List.rev evidence_rev
+          | Some hit ->
+            let skipped = hit - i in
+            if skipped > 0 then Buffer.add_substring buf text i skipped;
+            let nl = count_newlines ~text ~start:i ~stop:hit in
+            let old_line = old_line + nl in
+            let new_line = new_line + nl in
+            if has_substring_at ~haystack:text ~pos:hit ~needle:old_string
+            then (
+              let evidence_rev =
+                Option.map
+                  (fun evidence_rev ->
+                     Keeper_file_change_evidence.edit_occurrence
+                       ~old_start_line:old_line
+                       ~new_start_line:new_line
+                       ~old_string
+                       ~new_string
+                     :: evidence_rev)
+                  evidence_rev
+              in
+              Buffer.add_string buf new_string;
+              if replace_all
+              then
+                loop
+                  (hit + nlen)
+                  (Keeper_file_change_evidence.advance_line
+                     ~start_line:old_line
+                     old_string)
+                  (Keeper_file_change_evidence.advance_line
+                     ~start_line:new_line
+                     new_string)
+                  evidence_rev
+              else (
+                Buffer.add_substring buf text (hit + nlen) (hlen - hit - nlen);
+                Option.map List.rev evidence_rev))
+            else (
+              Buffer.add_char buf first;
+              let line_delta = if Char.equal first '\n' then 1 else 0 in
+              loop
+                (hit + 1)
+                (old_line + line_delta)
+                (new_line + line_delta)
+                evidence_rev))
       in
       let line_occurrences =
         loop 0 1 1 (if record_line_occurrences then Some [] else None)

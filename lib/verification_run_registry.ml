@@ -520,7 +520,7 @@ let run_of_entry (entry : Store.entry) =
 ;;
 
 let list_runs t = List.map run_of_entry (Store.list_entries t)
-let get t ~verification_id = Option.map run_of_entry (Store.get t ~id:verification_id)
+let get t ~verification_id = Option.map run_of_entry (Store.get_metadata t ~id:verification_id)
 
 let status_label = function
   | Running -> "running"

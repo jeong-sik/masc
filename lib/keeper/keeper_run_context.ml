@@ -260,7 +260,10 @@ let prepare_run_context
           Keeper_canonical_turn_store.hydrate_missing_turns
             ~keepers_dir
             ~keeper_id:meta.name
-            ~existing_messages:(existing_history_messages @ official_bridged)
+            ~existing_messages:
+              (match official_bridged with
+               | [] -> existing_history_messages
+               | _ :: _ -> existing_history_messages @ official_bridged)
         with
         | Ok msgs -> msgs
         | Error err ->
@@ -295,7 +298,9 @@ let prepare_run_context
     (try
        issue_system ~config ~profile_defaults ~meta ~runtime_id ~held ?recorded_system
          ~first_message:(Option.fold ~none:0 ~some:Keeper_turn_history.first_message loaded_history)
-         (existing_history_messages @ bridged_messages)
+         (match bridged_messages with
+          | [] -> existing_history_messages
+          | _ :: _ -> existing_history_messages @ bridged_messages)
        |> Result.map_error (fun error -> Base_prompt_unavailable error)
      with Invalid_argument detail -> Error (Prompt_unrenderable detail))
   in
@@ -311,7 +316,7 @@ let prepare_run_context
       | None ->
         Keeper_context_runtime.create ~eio:true ~system_prompt:system.Keeper_turn_system.text
     in
-    List.fold_left Keeper_context_runtime.append restored bridged_messages
+    Keeper_context_runtime.append_many restored bridged_messages
   in
   let ctx_work =
     Keeper_context_runtime.set_system_prompt base_ctx ~system_prompt:system.Keeper_turn_system.text

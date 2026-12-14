@@ -121,6 +121,21 @@ let test_tree () =
     [ nan; infinity; neg_infinity ]
 ;;
 
+let test_zero_copy_fast_paths () =
+  List.iter check_read
+    [ {|{"ansi":"\u001b[31mred\u001b[0m","slash":"a\/b","bmp2":"\u0080\u07ff","bmp3":"\u0800\uac00\uffff","ctrl":"\u0000\u001f\u007f"}|}
+    ; {|{"zero":0,"pos":42,"big":123456789012345678,"intlit":12345678901234567890123,"neg":-42,"negzero":-0,"negfloat":-0.0,"exp":1.5e-3,"t":true,"f":false,"n":null}|}
+    ; {|{"bad_hex":"\u00zz"}|}
+    ; {|{"short_u":"\u001"}|}
+    ; {|{"bad_kw":true1}|}
+    ; {|{"bad_num":123abc}|}
+    ; {|{"leading_zero":01}|}
+    ; {|{"neg_only":-}|}
+    ; {|{"comment_after_num":123/*c*/}|}
+    ; {|{"comment_after_kw":true/*c*/}|}
+    ]
+;;
+
 let () =
   Alcotest.run "compact_json"
     [ "Yojson byte parity",
@@ -130,4 +145,5 @@ let () =
       ; Alcotest.test_case "escaped prefixes and diagnostic replay" `Quick test_escaped_prefix_and_replay
       ; Alcotest.test_case "object and array boundaries" `Quick test_containers
       ; Alcotest.test_case "strings, slices and syntax errors" `Quick test_read_slices
+      ; Alcotest.test_case "zero-copy BMP unicode and scalar fast paths" `Quick test_zero_copy_fast_paths
       ] ]

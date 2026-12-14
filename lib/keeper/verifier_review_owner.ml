@@ -441,46 +441,141 @@ let successor_authorized original (refusal : Progress.refusal) =
 
 (* Routing metadata proves only which verification owns these immutable bytes.
    It never constructs an Original or grants execution of an unsupported body. *)
-let routing_verification (record : Owner.retained) =
-  let invalid detail = Error (Corrupt_original detail) in
-  let text key fields = match List.assoc_opt key fields with
-    | Some (`String value) when String.trim value <> "" -> Ok value
-    | Some _ | None -> invalid ("invalid verifier routing " ^ key) in
-  let attempt fields = match List.assoc_opt "attempt" fields with
-    | Some (`Int value) when value >= 0 -> Ok value
-    | Some _ | None -> invalid "invalid verifier routing attempt" in
-  let* summary = match record.summary with
+type routing_summary =
+  { schema : string
+  ; verification_id : string
+  ; attempt : int
+  ; original_digest : string
+  }
+
+type body_routing =
+  { body_schema : string
+  ; body_verification_id : string
+  ; body_attempt : int
+  }
+
+(* Content-addressed cache of verified canonical body routing headers, keyed by
+   SHA-256 [request_digest]. Only consulted after [Owner.load_scope_matching]
+   confirms the on-disk body hashes to [request_digest], and only populated
+   after full [Owner.check_body] + routing-field parsing succeed. *)
+let body_routing_cache_max_entries = 4096
+let body_routing_cache_lock = Stdlib.Mutex.create ()
+let body_routing_cache : (string, body_routing) Hashtbl.t = Hashtbl.create 256
+
+let lookup_body_routing digest =
+  Stdlib.Mutex.protect body_routing_cache_lock (fun () ->
+    Hashtbl.find_opt body_routing_cache digest)
+
+let remember_body_routing digest routing =
+  Stdlib.Mutex.protect body_routing_cache_lock (fun () ->
+    if not (Hashtbl.mem body_routing_cache digest) then (
+      if Hashtbl.length body_routing_cache >= body_routing_cache_max_entries then
+        Hashtbl.clear body_routing_cache;
+      Hashtbl.replace body_routing_cache digest routing))
+
+let routing_text fields key =
+  match List.assoc_opt key fields with
+  | Some (`String value) when String.trim value <> "" -> Ok value
+  | Some _ | None -> Error (Corrupt_original ("invalid verifier routing " ^ key))
+
+let routing_attempt fields =
+  match List.assoc_opt "attempt" fields with
+  | Some (`Int value) when value >= 0 -> Ok value
+  | Some _ | None -> Error (Corrupt_original "invalid verifier routing attempt")
+
+let parse_routing_summary summary_json =
+  let* fields = match summary_json with
     | `Assoc fields when List.sort String.compare (List.map fst fields) =
         ["attempt"; "original_digest"; "schema"; "verification_id"] -> Ok fields
-    | _ -> invalid "invalid verifier routing summary" in
-  let* body = match record.request with
+    | _ -> Error (Corrupt_original "invalid verifier routing summary") in
+  let* schema = routing_text fields "schema" in
+  let* verification_id = routing_text fields "verification_id" in
+  let* attempt = routing_attempt fields in
+  let* original_digest = routing_text fields "original_digest" in
+  Ok { schema; verification_id; attempt; original_digest }
+
+let parse_body_routing body_json =
+  let* fields = match body_json with
     | `Assoc fields when List.length fields =
         List.length (List.sort_uniq String.compare (List.map fst fields)) -> Ok fields
-    | _ -> invalid "invalid verifier routing body" in
-  let* schema = text "schema" summary in
-  let* verification_id = text "verification_id" summary in
-  let* number = attempt summary in
-  let* digest = text "original_digest" summary in
-  let* body_schema = text "schema" body in
-  let* body_verification_id = text "verification_id" body in
-  let* body_attempt = attempt body in
-  let* request_id = attempt_request_id ~verification_id ~attempt:number
-    |> Result.map_error (fun detail -> Corrupt_original detail) in
-  if record.scope = scope && record.tool = tool_name
-    && record.request_id = request_id && digest = record.request_digest
-    && schema = body_schema && verification_id = body_verification_id
-    && number = body_attempt
-  then Ok verification_id
-  else invalid "verifier routing metadata differs from its original key or body"
+    | _ -> Error (Corrupt_original "invalid verifier routing body") in
+  let* body_schema = routing_text fields "schema" in
+  let* body_verification_id = routing_text fields "verification_id" in
+  let* body_attempt = routing_attempt fields in
+  Ok { body_schema; body_verification_id; body_attempt }
+
+let verify_routing_match ~record_scope ~record_tool ~record_request_id ~record_digest
+    (summary : routing_summary) (body : body_routing) =
+  let* request_id =
+    attempt_request_id ~verification_id:summary.verification_id ~attempt:summary.attempt
+    |> Result.map_error (fun detail -> Corrupt_original detail)
+  in
+  if record_scope = scope && record_tool = tool_name
+    && record_request_id = request_id && summary.original_digest = record_digest
+    && summary.schema = body.body_schema
+    && summary.verification_id = body.body_verification_id
+    && summary.attempt = body.body_attempt
+  then Ok summary.verification_id
+  else Error (Corrupt_original "verifier routing metadata differs from its original key or body")
+
+let routing_verification (record : Owner.retained) =
+  let* summary = parse_routing_summary record.summary in
+  let* body = parse_body_routing record.request in
+  remember_body_routing record.request_digest body;
+  verify_routing_match
+    ~record_scope:record.scope
+    ~record_tool:record.tool
+    ~record_request_id:record.request_id
+    ~record_digest:record.request_digest
+    summary
+    body
 
 let selected_records ~store ~selection =
-  let* records = Owner.load_scope ~store ~scope
-    |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e)) in
   match selection with
-  | All_verifications -> Ok records
+  | All_verifications ->
+    Owner.load_scope ~store ~scope
+    |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e))
   | Verification verification_id when String.trim verification_id = "" ->
     Error (Corrupt_original "verifier selection requires a non-blank verification_id")
   | Verification verification_id ->
+    let keep record =
+      match parse_routing_summary (Owner.Record.summary record) with
+      | Ok summary -> String.equal summary.verification_id verification_id
+      | Error _ -> false
+    in
+    let verify_skipped record ~request_digest bytes =
+      let* summary = parse_routing_summary (Owner.Record.summary record) in
+      let* body =
+        match lookup_body_routing request_digest with
+        | Some cached -> Ok cached
+        | None ->
+          let* body_json =
+            Owner.check_body ~request_digest bytes
+            |> Result.map_error (fun detail ->
+                 Load_store_unavailable (Owner.error_to_string (Owner.Store_unavailable detail)))
+          in
+          let* parsed = parse_body_routing body_json in
+          remember_body_routing request_digest parsed;
+          Ok parsed
+      in
+      let* owner =
+        verify_routing_match
+          ~record_scope:(Owner.Record.scope record)
+          ~record_tool:(Owner.Record.tool record)
+          ~record_request_id:(Owner.Record.request_id record)
+          ~record_digest:(Owner.Record.request_digest record)
+          summary
+          body
+      in
+      if String.equal owner verification_id
+      then Error (Corrupt_original "verifier routing metadata differs from its original key or body")
+      else Ok ()
+    in
+    let* loaded =
+      Owner.load_scope_matching ~store ~scope ~keep ~verify_skipped
+      |> Result.map_error (fun e -> Load_store_unavailable (Owner.error_to_string e))
+    in
+    let* records = loaded in
     let* selected = List.fold_left (fun acc record ->
       let* selected = acc in
       let* owner = routing_verification record in

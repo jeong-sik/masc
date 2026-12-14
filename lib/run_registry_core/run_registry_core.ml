@@ -203,6 +203,7 @@ module Make (Payload : Payload) = struct
     { entry : entry
     ; key : Entry_order.t
     ; group : string option
+    ; payload_shed : bool
     }
 
   type snapshot =
@@ -335,7 +336,7 @@ module Make (Payload : Payload) = struct
       }
   ;;
 
-  let upsert_snapshot ~enforce_retention ?(preserve_seq = false) snap entry =
+  let upsert_snapshot ~enforce_retention ?(preserve_seq = false) ~payload_shed snap entry =
     let prev_seq =
       if preserve_seq
       then Option.map (fun stored -> stored.key.seq) (Id_map.find_opt entry.id snap.by_id)
@@ -350,7 +351,7 @@ module Make (Payload : Payload) = struct
     let key = { Entry_order.started_at = entry.started_at; seq; id = entry.id } in
     if is_running entry
     then (
-      let stored = { entry; key; group = None } in
+      let stored = { entry; key; group = None; payload_shed } in
       let next =
         { by_id = Id_map.add entry.id stored base.by_id
         ; completed_groups = base.completed_groups
@@ -362,7 +363,7 @@ module Make (Payload : Payload) = struct
       next, { updated = Some entry; evicted = [] })
     else (
       let grp = group_key_of entry.registration in
-      let stored = { entry; key; group = Some grp } in
+      let stored = { entry; key; group = Some grp; payload_shed } in
       let by_id = Id_map.add entry.id stored base.by_id in
       let all_ordered = Ordered_map.add key entry base.all_ordered in
       let group_map =
@@ -643,9 +644,9 @@ module Make (Payload : Payload) = struct
     | Error failure -> raise (Sys_error failure.detail)
   ;;
 
-  let replace_entry_locked t entry =
+  let replace_entry_locked t ~payload_shed entry =
     let current = Atomic.get t.state in
-    let next, delta = upsert_snapshot ~enforce_retention:true current entry in
+    let next, delta = upsert_snapshot ~enforce_retention:true ~payload_shed current entry in
     Atomic.set t.state next;
     delta
   ;;
@@ -653,11 +654,17 @@ module Make (Payload : Payload) = struct
   let register_with_delta t ~id ~started_at ~registration =
     (* A disk-backed store keeps the shed copy, as replay does. An in-memory
        store has no other source from which to recover a dropped payload. *)
+    let shed_reg, payload_shed =
+      match t.path with
+      | None -> registration, false
+      | Some _ ->
+        let shed = Payload.shed_registration registration in
+        shed, shed != registration
+    in
     let entry =
       { id
       ; started_at
-      ; registration =
-          (match t.path with None -> registration | Some _ -> Payload.shed_registration registration)
+      ; registration = shed_reg
       ; status = Running
       }
     in
@@ -680,7 +687,7 @@ module Make (Payload : Payload) = struct
        variant keeps cancellation out of the committed transaction. *)
     Cross_context_mutex.with_durable_lock t.mutation_mutex (fun () ->
       append_event_exn t (Register { id; started_at; registration });
-      replace_entry_locked t entry)
+      replace_entry_locked t ~payload_shed entry)
   ;;
 
   let register t ~id ~started_at ~registration =
@@ -700,14 +707,17 @@ module Make (Payload : Payload) = struct
           match entry.status with Running -> None | Completed completion -> Some completion
         in
         let completion = make_completion previous in
-        let shed_completion =
+        let shed_completion, comp_shed =
           match t.path with
-          | None -> completion
-          | Some _ -> Payload.shed_completion completion
+          | None -> completion, false
+          | Some _ ->
+            let shed = Payload.shed_completion completion in
+            shed, shed != completion
         in
         let updated_entry = { entry with status = Completed shed_completion } in
+        let payload_shed = stored.payload_shed || comp_shed in
         let next, delta =
-          upsert_snapshot ~enforce_retention:true ~preserve_seq:true current updated_entry
+          upsert_snapshot ~enforce_retention:true ~preserve_seq:true ~payload_shed current updated_entry
         in
         match append_event_result t (Complete { id; completion }) with
         | Error detail -> `Persistence_failed detail
@@ -787,7 +797,12 @@ module Make (Payload : Payload) = struct
                        (completion_of ~started_at:entry.started_at entry.registration)
                  }
                in
-               fst (upsert_snapshot ~enforce_retention:false acc settled))
+               let payload_shed =
+                 match Id_map.find_opt entry.id acc.by_id with
+                 | Some stored -> stored.payload_shed
+                 | None -> false
+               in
+               fst (upsert_snapshot ~enforce_retention:false ~payload_shed acc settled))
             snap
             stale_rev
         in
@@ -934,7 +949,10 @@ module Make (Payload : Payload) = struct
   ;;
 
   let get t ~id =
-    get_metadata t ~id |> Option.map (full_entry_from_disk t)
+    match Id_map.find_opt id (Atomic.get t.state).by_id with
+    | None -> None
+    | Some stored ->
+      Some (if stored.payload_shed then full_entry_from_disk t stored.entry else stored.entry)
   ;;
 
   type current_read_error =
@@ -1145,9 +1163,16 @@ module Make (Payload : Payload) = struct
         match settled with
         | Error error -> Error error
         | Ok (entry,value) ->
-          let status=match entry.status with Running -> Running
-            | Completed c -> Completed (Payload.shed_completion c) in
-          ignore (replace_entry_locked t {entry with registration=Payload.shed_registration entry.registration;status});
+          let shed_reg = Payload.shed_registration entry.registration in
+          let reg_shed = shed_reg != entry.registration in
+          let status, comp_shed = match entry.status with
+            | Running -> Running, false
+            | Completed c ->
+              let shed_c = Payload.shed_completion c in
+              Completed shed_c, shed_c != c
+          in
+          let payload_shed = reg_shed || comp_shed in
+          ignore (replace_entry_locked t ~payload_shed {entry with registration=shed_reg;status});
           t.observer_index <- None;
           Ok value) with
     | result -> result
@@ -1254,15 +1279,20 @@ module Make (Payload : Payload) = struct
               | Ok (Some (Live (Register { id; started_at; registration }))) ->
                 let registered = Id_map.add id () registered in
                 let retired = Id_map.remove id retired in
+                let shed_reg = Payload.shed_registration registration in
                 let entry =
                   { id
                   ; started_at
-                  ; registration = Payload.shed_registration registration
+                  ; registration = shed_reg
                   ; status = Running
                   }
                 in
                 let snap, _delta =
-                  upsert_snapshot ~enforce_retention:retain_completed_history snap entry
+                  upsert_snapshot
+                    ~enforce_retention:retain_completed_history
+                    ~payload_shed:(shed_reg != registration)
+                    snap
+                    entry
                 in
                 let rows =
                   if retain_completed_history
@@ -1281,15 +1311,17 @@ module Make (Payload : Payload) = struct
                   let snap =
                     match Id_map.find_opt id snap.by_id with
                     | Some stored ->
+                      let shed_comp = Payload.shed_completion completion in
                       let updated =
                         { stored.entry with
-                          status = Completed (Payload.shed_completion completion)
+                          status = Completed shed_comp
                         }
                       in
                       fst
                         (upsert_snapshot
                            ~enforce_retention:retain_completed_history
                            ~preserve_seq:true
+                           ~payload_shed:(stored.payload_shed || shed_comp != completion)
                            snap
                            updated)
                     | None ->

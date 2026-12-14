@@ -1356,7 +1356,17 @@ let test_rocq_repeated_reply () =
     (Observed.is_failed repeated.work.verification_specs);
   let repeated = complete settled id (Error (Msg.Decode_error "duplicate")) in
   check bool "a settled read cannot later fail" true
-    (not (Observed.is_stale repeated.work.verification_specs))
+    (match repeated.work.verification_specs with
+     | Observed.Value {data; freshness = Fresh; reading = Idle; _} -> data = verified_receipt
+     | _ -> false);
+  let refreshing, next = recheck settled in
+  let failed = complete refreshing next (Error (Msg.Decode_error "unreadable")) in
+  let replayed = complete failed next (Ok receipt) in
+  check bool "a failed refresh retains the stale comparison and the error" true
+    (match replayed.work.verification_specs with
+     | Observed.Value {data; freshness = Stale; reading = Read_failed _; _} ->
+         data = verified_receipt
+     | _ -> false)
 ;;
 
 let test_rocq_unrequested_reply () =
@@ -1364,7 +1374,7 @@ let test_rocq_unrequested_reply () =
   let idle = rocq_inspector Rbac.worker_session in
   let answered = complete idle idle.work.verification_specs_generation (Ok verified_receipt) in
   check bool "no reply before the first read" true
-    (Option.is_none (Observed.to_option answered.work.verification_specs))
+    (match answered.work.verification_specs with Observed.Unreported -> true | _ -> false)
 ;;
 
 let () =

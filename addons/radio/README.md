@@ -1215,27 +1215,39 @@ authorize a review. No editor name or group membership belongs in station data.
    when the track starts. Only the first pending script in a
    programme is assigned, so a later approval cannot overtake a rewrite.
    A pending introduction reserves its track against Auto DJ and direct plays.
-   When the active host submits the first script for review, station fill
-   continues without idle or pre-break reminders, missed breaks or standby
-   offers. A bulletin ahead of the script keeps its place in the review
-   queue. A bulletin alone never counts as a host response.
-   This grace period runs from the revision's submission for the longer of
-   `pre_break_seconds` and `standby_failover_seconds`. A restart or another
-   queued draft does not extend it. A request for changes returns the turn
-   to the author. If review stalls, normal host reminders and failover resume
-   while the script remains available for review or withdrawal.
-   A disconnected patch leaves work pending. After rewiring, withdraw an
-   undelivered script and resubmit to issue a fresh event. A channel stop
-   cancels outstanding copy. Old-show decisions cannot air in another show.
+   A bulletin ahead of the host draft keeps its place. A request for changes
+   returns the turn to the writer. A failed send releases host calls even
+   if transport is still retrying the same event.
+   After Patchbay retains the request, a gap or station fill can call the
+   host for coverage while the assigned editor still has the original draft.
+   The clock records automatic music and notices at playout. On upgrade,
+   an older song without that record keeps playing as a programmed choice.
+   A channel stop cancels outstanding copy. Old-show decisions cannot air
+   in another show.
 
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
 revisions and separate voice and track states. The latest `delivery` includes
-its kind, pending/retained/failed/withdrawn status, attempts and any failure
+its `delivery_id`, kind, pending/retained/failed/withdrawn status, attempts and any failure
 reason. A retained webhook may still have no editor. Request earlier versions
 with `before_revision`, or inspect past work with `include_closed=true`
 and `before`. The signed wake contains references only. The public player
 receives no unapproved copy. A stored receipt, a decision, a queue entry,
 on-air state and audio heard at a receiver are separate observations.
+
+If a desk change or repaired cable requires a new assignment, the author or
+operator can use `radio_script_redispatch(script_id, revision, delivery_id)`
+on the first outstanding revision. Use the current retained or failed
+delivery ID. The station replaces that invitation on the current route
+without changing the copy, recording or consent. The old receipt loses
+authority, including during audio rendering. Concurrent decisions and
+redispatches recheck the current invitation in the playout transaction.
+Pending transport retries keep the same ID. Time passing never reassigns
+a draft. An unsent review invitation waits for live mode.
+
+Panel invitations, replies and standby offers identify the participants,
+question or offer, and applicable tools. Use those fields and the thread
+history in the inbox. The former free-text action and callout hints have
+been removed.
 
 ## Keep the public address available during a restart
 
@@ -1295,6 +1307,7 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 reload
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --channel main --include-closed
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --script-id <id>
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 redispatch-script --script-id <id> --revision <revision> --delivery-id <delivery-id>
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-requests --status pending
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-reply \
   --ticket <ticket> --decision approve --message "Approved for prime time"

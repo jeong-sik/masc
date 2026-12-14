@@ -13,7 +13,7 @@ import subprocess
 
 from audio_files import LOCAL_TRACK_ID_RE, read_local_track_slice_safe, stat_voice_safe
 from media_vault import MediaVault
-from models import LiveConfig, PlaybackMode, SegmentKind, Spot, StationConfig, TrackSource
+from models import FillSource, LiveConfig, PlaybackMode, SegmentKind, Spot, StationConfig, TrackSource
 from store import RadioStore
 from voice import VoiceSynthesizer
 
@@ -282,7 +282,8 @@ class Standby:
                     speaker_name=st.name, text=spot.spot.words, title=spot.spot.title,
                     audio_file=spot.audio_file, seg_id=spot.segment_id, now=now,
                 )
-            started = self.store.start_segment(seg["id"], now, station_fill=station_id_only)
+            started = self.store.start_segment(seg["id"], now,
+                                               fill=FillSource.STATION if station_id_only else FillSource.STANDBY)
             if started is None:
                 raise RuntimeError("Station segment did not acquire the channel")
         self.on_start(started, idle_notice=track is None)

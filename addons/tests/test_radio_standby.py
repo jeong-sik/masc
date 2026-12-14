@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from media_vault import MediaVault
-from models import ControlCommand, LiveConfig, PlaybackMode, SegmentKind, TrackSource
+from models import ControlCommand, LiveConfig, PlaybackMode, SegmentKind, SignalKind, TrackSource
 from store import RadioStore
 
 
@@ -328,17 +328,52 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.tick(6))
         self.assertIsNotNone(await self.tick(1))
 
+    async def deferred_notice_through_song(self, *, received):
+        self.track(seconds=600)
+        self.cue()
+        await self.tick()
+        await self.rendered()
+        notice = await self.tick(10)
+        self.assertEqual(notice["kind"], SegmentKind.SPOT)
+        await self.rendered()
+        song = await self.tick(notice["duration"])
+        calls = [(row, json.loads(row["payload_json"])) for row in self.store.due_signals(self.now)
+                 if row["kind"] == SignalKind.BREAK_DUE]
+        live = [p for row, p in calls if p["channel"] == "main" and self.air.signal_current(row, p, self.now)]
+        self.assertEqual([c["track_segment_id"] for c in live], [song["id"]])
+        for row, payload in calls:
+            if payload["channel"] == "main":
+                if payload.get("segment_id") == notice["id"]:
+                    self.store.fail_signal(row["id"], self.now, terminal="superseded")
+                elif received:
+                    self.store.mark_signal_delivered(row["id"], "received", self.now)
+        await self.tick(song["duration"] - 1)
+        following = await self.tick(1)
+        self.assertEqual(following["kind"], SegmentKind.SPOT)
+        return [p["segment_id"] for row in self.store.due_signals(self.now)
+                if row["kind"] == SignalKind.BREAK_DUE and (p := json.loads(row["payload_json"]))["channel"] == "main"
+                and self.air.signal_current(row, p, self.now)]
+
+    async def test_a_delivered_song_call_retires_the_deferred_notice(self):
+        self.assertEqual(await self.deferred_notice_through_song(received=True), [])
+
+    async def test_an_unheard_song_call_allows_the_next_notice_to_recover(self):
+        active = await self.deferred_notice_through_song(received=False)
+        self.assertEqual(active, [self.store.current_segment("main")["id"]])
+
     async def test_host_wakes_once_when_the_station_covers_a_voice_ending(self):
         self.write("spots.json", "[]")
         self.track(seconds=600)
         self.cue()
         await self.tick()
-        self.assertEqual((await self.tick(10))["speaker"], "station")
+        song = await self.tick(10)
+        self.assertEqual(song["speaker"], "station")
         await self.tick(1)
         await self.tick(1)
-        signals = [json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)]
-        fills = [item for item in signals if item.get("reason") == "station_fill"]
-        self.assertEqual([item["host"] for item in fills], ["host-a"])
+        calls = [json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)
+                 if row["kind"] == SignalKind.BREAK_DUE]
+        self.assertEqual([(c["host"], c["track_segment_id"]) for c in calls if c["channel"] == "main"],
+                         [("host-a", song["id"])])
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
 
     async def test_stop_invalidates_empty_queue_and_outstanding_offers_across_an_opening(self):

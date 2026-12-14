@@ -231,6 +231,10 @@ def build_parser() -> argparse.ArgumentParser:
     cancel = sub.add_parser("cancel-script", help="Withdraw a pending script at an exact revision")
     cancel.add_argument("--script-id", required=True)
     cancel.add_argument("--revision", type=int, required=True)
+    redispatch = sub.add_parser("redispatch-script", help="Replace a review invitation on the current patch")
+    redispatch.add_argument("--script-id", required=True)
+    redispatch.add_argument("--revision", type=int, required=True)
+    redispatch.add_argument("--delivery-id", required=True)
 
     open_ch = sub.add_parser("open-channel", help="Open or update a dynamic pop-up channel")
     open_ch.add_argument("--channel-id", required=True)
@@ -376,6 +380,10 @@ def main():
             })
         elif args.cmd == "cancel-script":
             out = client.invoke("radio_script_cancel", {"script_id": args.script_id, "revision": args.revision})
+        elif args.cmd == "redispatch-script":
+            out = client.invoke("radio_script_redispatch", {
+                "script_id": args.script_id, "revision": args.revision, "delivery_id": args.delivery_id,
+            })
         elif args.cmd == "reload":
             out = client.invoke("radio_configure", {"action": "reload"})
         elif args.cmd == "open-channel":

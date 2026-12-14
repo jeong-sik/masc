@@ -3144,7 +3144,7 @@ frequency = "FM 98.5"
         self.assertEqual(pub["show"]["credit"], "DJ Alpha")
 
     async def test_panel_ask_timeout_unblocks_booth_and_notifies_host(self):
-        # 1. Host invites guest-c -> PANEL_ASK payload carries explicit tool hints so guests never guess legacy tools
+        # The invited guest can match the signal to the pending question.
         res = await self._keeper("host-a", "radio_speak", {
             "channel": "main",
             "text": "찰리 게스트, 오늘 밤 영화 한 편 추천해 주시죠!",
@@ -3158,7 +3158,7 @@ frequency = "FM 98.5"
         self.assertEqual(len(ask_sigs), 1)
         ask_payload = json.loads(ask_sigs[0]["payload_json"])
         self.assertEqual(ask_payload["tools"], ["radio_inbox", "radio_panel_reply"])
-        self.assertIn("radio_panel_reply", ask_payload["action_hint"])
+        self.assertEqual((ask_payload["guest"], ask_payload["ask_id"]), ("guest-c", ask_id))
 
         # Advance past voice segment (6s) while ask is still fresh (< 120s): open panel holds back idle BREAK_DUE
         self.now += 15.0

@@ -32,6 +32,13 @@ class State(StrEnum):
     CANCELLED = "cancelled"
 
 
+class DeliveryState(StrEnum):
+    PENDING = "pending"
+    RETAINED = "retained"
+    FAILED = "failed"
+    WITHDRAWN = "withdrawn"
+
+
 @dataclass(frozen=True)
 class Approval:
     script_id: str
@@ -143,20 +150,37 @@ class ScriptDesk:
         """Only the first live revision can be waiting for the editor."""
         if row is None or row["state"] != State.REVIEW or "newsroom" in json.loads(row["copy_json"]):
             return None
-        st = self.air.config.station
-        # Allow one preparation window, at least the normal failover delay.
-        # Persisted submission time keeps a restart or another draft from extending it.
-        if 0 <= now - row["submitted_at"] < max(st.pre_break_seconds, st.standby_failover_seconds):
-            return row["author"]
-        return None
+        # The script at the front owns the invitation, including a bulletin
+        # ahead of the host. Neither elapsed time nor a second draft moves it.
+        head = self._first(row["programme"])
+        if not head:
+            return None
+        front = row if head == row["script_id"] else self._get(head)
+        if front["state"] != State.REVIEW:
+            return None
+        delivery = self._delivery(front)
+        if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
+            return None
+        # fail_signal records unsuccessful sends even while the outbox can retry.
+        if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
+            return None
+        if delivery["status"] == DeliveryState.RETAINED:
+            ch = self.air.config.station.channel(row["channel"])
+            current = self.air.current_air(ch, now)
+            if current is None or current["is_fill"]:
+                return None
+        return row["author"]
 
-    def _signal(self, row: dict, kind: SignalKind, now: float):
+    def _signal(self, row: dict, kind: SignalKind, now: float, *, replaces: str | None = None):
         review = kind == SignalKind.SCRIPT_REVIEW
         binding = "script_review" if review else binding_id("script", row["author"])
+        key = f"{row['script_id']}:{row['revision']}"
+        if replaces is not None:
+            key = identity(key, replaces)
         delivery = self.store.enqueue_signal(
             binding=binding, kind=kind,
             payload={k: row[k] for k in ("script_id", "revision", "channel")},
-            dedup_key=f"{row['script_id']}:{row['revision']}",
+            dedup_key=key,
             coalesce_key=f"script:{row['script_id']}", now=now,
         )
 
@@ -168,9 +192,10 @@ class ScriptDesk:
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
 
-    def _retire_calls(self, row: dict | Row | None, now: float):
+    def _retire_calls(self, row: dict | Row | None, now: float) -> str | None:
         if host := self._waiting_host(row, now):
             self.store.retire_host_calls(row["channel"], host, now)
+        return host
 
     def _wake_next(self, programme: str, now: float):
         first = self._first(programme)
@@ -178,7 +203,7 @@ class ScriptDesk:
             row = self._get(first)
             if not self._current(row, now):
                 return
-            if row["state"] == State.REVIEW:
+            if row["state"] == State.REVIEW and row["review_event_id"] is None:
                 self._signal(row, SignalKind.SCRIPT_REVIEW, now)
             self._retire_calls(self._first_host_copy(row["channel"], programme=programme), now)
 
@@ -192,22 +217,43 @@ class ScriptDesk:
 
     def _delivery(self, row: dict) -> dict | None:
         sig = self.db.execute(
-            """SELECT kind, attempts, receipt_id, terminal_error, delivered_at FROM signals
+            """SELECT id, kind, attempts, receipt_id, terminal_error, delivered_at FROM signals
                WHERE coalesce_key=? ORDER BY rowid DESC LIMIT 1""",
             (f"script:{row['script_id']}",),
         ).fetchone()
         if not sig:
             return None
-        if sig["terminal_error"]:
-            action = ("Check the patch, withdraw and resubmit the copy." if row["state"] == State.REVIEW
-                      else "Inspect the script and check the return cable to the author.")
-            return {"kind": sig["kind"], "status": "failed", "reason": sig["terminal_error"],
-                    "attempts": sig["attempts"], "action": action}
-        if sig["receipt_id"] == "superseded":
-            status = "withdrawn"
+        result = {"delivery_id": sig["id"], "kind": SignalKind(sig["kind"]), "attempts": sig["attempts"]}
+        if sig["receipt_id"] == "superseded" or sig["terminal_error"] == "superseded":
+            status = DeliveryState.WITHDRAWN
+        elif sig["terminal_error"] is not None:
+            status = DeliveryState.FAILED
+            result["reason"] = sig["terminal_error"]
         else:
-            status = "retained" if sig["delivered_at"] is not None else "pending"
-        return {"kind": sig["kind"], "status": status, "attempts": sig["attempts"]}
+            status = DeliveryState.RETAINED if sig["delivered_at"] is not None else DeliveryState.PENDING
+        return {**result, "status": status}
+
+    def redispatch(self, actor: str | None, script_id: str, revision: int, delivery_id: str) -> dict:
+        """Replace an invitation explicitly. A transport retry never changes the review grant."""
+        now = float(self.air.clock())
+        with self.store.transaction():
+            row = self._pending(script_id, revision, State.REVIEW, now)
+            if actor not in (None, row["author"]):
+                raise ValueError("Only the author or operator may reissue a review request")
+            if self.store.mode() != PlaybackMode.LIVE:
+                raise ValueError("Review dispatch requires a live station")
+            current = self._delivery(row)
+            if (current is None or current["kind"] != SignalKind.SCRIPT_REVIEW
+                    or current["delivery_id"] != delivery_id
+                    or current["status"] not in (DeliveryState.FAILED, DeliveryState.RETAINED)
+                    or row["review_event_id"] != event_id(self.installation, "script_review", delivery_id)):
+                raise ValueError("This review delivery is pending or has changed. Read radio_scripts again.")
+            self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery_id)
+            waiting = self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now)
+            result = self._summary(row)
+        if waiting:
+            self.air._clear_host_deadlines(row["channel"])
+        return result
 
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (

@@ -77,6 +77,11 @@ class SegmentKind(StrEnum):
     SPOT = "spot"
 
 
+class FillSource(StrEnum):
+    STATION = "station"
+    STANDBY = "standby"
+
+
 class SegmentStatus(StrEnum):
     QUEUED = "queued"
     PLAYING = "playing"

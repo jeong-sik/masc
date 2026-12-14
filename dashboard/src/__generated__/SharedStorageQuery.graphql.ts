@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<28e517a0786981fb9bccd872e8392dff>>
+ * @generated SignedSource<<df3f2435e2ff94b2b0e1c1df6d87e89f>>
  * @lightSyntaxTransform
  */
 
@@ -10,7 +10,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageAccess = "READ" | "READ_WRITE" | "%future added value";
 export type SharedStorageIdentity = "CURRENT" | "REPLACED" | "UNVERIFIED" | "%future added value";
-export type SharedStorageProvider = "DROPBOX" | "GOOGLE_DRIVE" | "ICLOUD" | "LOCAL" | "ONEDRIVE" | "%future added value";
+export type SharedStorageProvider = "DROPBOX" | "EXTERNAL_DRIVE" | "GOOGLE_DRIVE" | "ICLOUD" | "LOCAL" | "ONEDRIVE" | "%future added value";
 export type SharedStorageQuery$variables = Record<PropertyKey, never>;
 export type SharedStorageQuery$data = {
   readonly sharedStorage: ReadonlyArray<{

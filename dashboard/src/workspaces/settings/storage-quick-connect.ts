@@ -148,7 +148,7 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
         })}
       </div>
       ${!hasCloud && html`
-        <p className="storage-note">Dropbox · Google Drive · OneDrive 데스크톱 앱이 설치되면 이곳에 자동으로 나타납니다.</p>
+        <p className="storage-note">Dropbox · Google Drive · OneDrive 데스크톱 앱이나 소유자 쓰기 권한이 있는 외장 드라이브가 연결되면 이곳에 자동으로 나타납니다.</p>
       `}
       ${customOpen && html`
         <form className="storage-editor" onSubmit=${submitCustom} aria-label="직접 폴더 연결">

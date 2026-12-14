@@ -125,11 +125,15 @@ export function providerLabel(provider: StoragePreset['provider']): string {
     case 'DROPBOX': return 'Dropbox'
     case 'GOOGLE_DRIVE': return 'Google Drive'
     case 'ONEDRIVE': return 'OneDrive'
+    case 'EXTERNAL_DRIVE': return '외장 드라이브'
     case 'LOCAL': return '로컬 공용 폴더'
     default: return '공유 폴더'
   }
 }
 
 export function isCloudProvider(provider: StoragePreset['provider']): boolean {
-  return provider !== 'LOCAL'
+  return provider === 'ICLOUD'
+    || provider === 'DROPBOX'
+    || provider === 'GOOGLE_DRIVE'
+    || provider === 'ONEDRIVE'
 }

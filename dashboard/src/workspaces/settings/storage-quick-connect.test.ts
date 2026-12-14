@@ -318,4 +318,55 @@ describe('One-touch shared storage presets and removal', () => {
     expect(view.queryByRole('form', { name: '직접 폴더 연결' })).toBeNull()
     expect(server.writes).toHaveLength(0)
   })
+
+  it('connects a writable external drive preset and renders Linux XDG fallback labels distinctly', async () => {
+    const externalPreset: StoragePreset = {
+      id: 'external-0123456789ab',
+      provider: 'EXTERNAL_DRIVE',
+      accountLabel: 'Studio SSD',
+      defaultName: 'external',
+      targetPath: '/Volumes/Studio SSD/MASC',
+      directoryExists: false,
+      registeredName: null,
+      defaultNameTaken: false,
+    }
+    const xdgPreset: StoragePreset = {
+      id: 'local-xdg',
+      provider: 'LOCAL',
+      accountLabel: 'XDG',
+      defaultName: 'shared',
+      targetPath: '/var/lib/masc/xdg/masc-shared',
+      directoryExists: false,
+      registeredName: null,
+      defaultNameTaken: false,
+    }
+    const server = setupHost([], [externalPreset, xdgPreset])
+    server.registerReply = () => {
+      server.folders = [{
+        name: 'external',
+        path: externalPreset.targetPath,
+        revision: 'rev-ext',
+        directoryVerified: true,
+        grants: [],
+        laneGrants: [],
+      }]
+      server.presets = [
+        { ...externalPreset, directoryExists: true, registeredName: 'external', defaultNameTaken: true },
+        xdgPreset,
+      ]
+      return reply({ registerSharedStoragePreset: 'REGISTERED' })
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    const quick = within(await view.findByRole('region', { name: '원터치 폴더 연결' }))
+    expect(quick.getByText('외장 드라이브')).toBeTruthy()
+    expect(quick.getByText('Studio SSD')).toBeTruthy()
+    expect(quick.getByText('XDG')).toBeTruthy()
+    fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 바로 연결' }))
+    await view.findByText(/external 공유 폴더를 연결했습니다/)
+    expect(server.writes).toEqual([{
+      op: 'register',
+      variables: { presetId: externalPreset.id, name: 'external', subfolder: null },
+    }])
+    expect(quick.getByText('연결됨 · external')).toBeTruthy()
+  })
 })

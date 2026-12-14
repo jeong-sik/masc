@@ -143,7 +143,7 @@ let package_catalog_payload state fields =
   let base_path = config.Workspace.base_path in
   let load ~path = Lane_addon_manifest.load ~path |> Result.map_error Lane_addon_manifest.error_to_string in
   let* catalog, manifests =
-    Eio_unix.run_in_systhread (fun () ->
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
       let* catalog = Lane_addon_catalog.discover ~base_path ~root:(Config_dir_resolver.packages_dir ~base_path)
         ~load_package:(fun ~path -> load ~path
           |> Result.map (fun (package : Lane_addon_types.package) -> Lane_addon_catalog.{
@@ -200,9 +200,9 @@ let package_preview_payload state fields =
       Option.bind installed (fun workspace -> Lane_addon_manifest.resolve_in_workspace ~workspace path)
   in
   let* path =
-    Eio_unix.run_in_systhread resolve
+    Systhread_host.run ~label:"lane-addon-preview-resolve" resolve
     |> Option.to_result ~none:Lane_addon_manifest.outside_workspace in
-  let* package = Eio_unix.run_in_systhread (fun () -> Lane_addon_manifest.load ~path)
+  let* package = Systhread_host.run ~label:"lane-addon-preview-load" (fun () -> Lane_addon_manifest.load ~path)
       |> Result.map_error Lane_addon_manifest.error_to_string in
   let execution = match package.execution with
     | Lane_addon_types.Host_process _ -> `Assoc ["kind",`String "host_process"]

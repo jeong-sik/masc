@@ -483,7 +483,7 @@ let handle_upload state request reqd =
            (* Public HTTP uploads ALWAYS enforce [User_upload] + [Durable],
               ignoring any untrusted client origin/retention/keeper headers. *)
            let result =
-             Eio_unix.run_in_systhread (fun () ->
+             Systhread_host.run ~label:__FUNCTION__ (fun () ->
                let store = Attachment_store.create ~base_path in
                Attachment_store.put
                  ?declared_mime
@@ -647,7 +647,7 @@ let may_read_attachment
   | Attachment_store.Ephemeral _ ->
     let actor = Server_auth_context.actor_of_principal caller.Auth_gate.principal in
     let keepers = actor :: Server_auth_context.visible_keeper_names ~state caller in
-    Eio_unix.run_in_systhread (fun () ->
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
       List.exists
         (fun keeper -> Attachment_store.has_ephemeral_pin store ~keeper ~sha256:meta.sha256)
         keepers)
@@ -674,7 +674,7 @@ let respond_forbidden_ephemeral delivery request reqd =
 ;;
 
 let systhread_blocking : Attachment_store.blocking_runner =
-  { Attachment_store.run_blocking = (fun f -> Eio_unix.run_in_systhread f) }
+  { Attachment_store.run_blocking = (fun f -> Systhread_host.run ~label:__FUNCTION__ f) }
 ;;
 
 let serve_loaded_meta
@@ -715,7 +715,7 @@ let serve_loaded_meta
       | true, Satisfiable { start_pos; end_pos } ->
         let slice_len = end_pos - start_pos + 1 in
         let slice_res =
-          Eio_unix.run_in_systhread (fun () ->
+          Systhread_host.run ~label:"attachment-byte-range" (fun () ->
             Attachment_store.get_byte_range
               store
               ~id:meta.id
@@ -758,7 +758,7 @@ let serve_loaded_meta
           reqd
       | true, No_range | false, (No_range | Satisfiable _ | Unsatisfiable) ->
         let raw_res =
-          Eio_unix.run_in_systhread (fun () ->
+          Systhread_host.run ~label:"attachment-bytes" (fun () ->
             Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256)
         in
         (match raw_res with
@@ -851,7 +851,7 @@ let serve_loaded_meta
 let serve_attachment_by_sha256 ~base_path ~sha256 request reqd =
   let store = Attachment_store.create ~base_path in
   let meta_res =
-    Eio_unix.run_in_systhread (fun () ->
+    Systhread_host.run ~label:__FUNCTION__ (fun () ->
       Attachment_store.get_meta_by_sha256 store ~sha256)
   in
   match meta_res with
@@ -1029,7 +1029,7 @@ let with_loaded_document
   | Ok sha256 ->
     let store = Attachment_store.create ~base_path in
     let meta_res =
-      Eio_unix.run_in_systhread (fun () ->
+      Systhread_host.run ~label:"attachment-document-meta" (fun () ->
         Attachment_store.get_meta_by_sha256 store ~sha256)
     in
     (match meta_res with
@@ -1064,7 +1064,7 @@ let with_loaded_document
              reqd
          | Some format ->
            let raw_res =
-             Eio_unix.run_in_systhread (fun () ->
+             Systhread_host.run ~label:"attachment-document-bytes" (fun () ->
                Attachment_store.get_bytes_by_sha256 store ~sha256:meta.sha256)
            in
            (match raw_res with
@@ -1551,7 +1551,7 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
         | Ok sha256 ->
           let store = Attachment_store.create ~base_path in
           let meta_res =
-            Eio_unix.run_in_systhread (fun () ->
+            Systhread_host.run ~label:"attachment-meta-by-sha256" (fun () ->
               Attachment_store.get_meta_by_sha256 store ~sha256)
           in
           (match meta_res with
@@ -1629,7 +1629,7 @@ let serve_get_subpath_with_runner ?runner ~may_read ~extra_headers ~base_path re
            | Ok query ->
              let store = Attachment_store.create ~base_path in
              let meta_res =
-               Eio_unix.run_in_systhread (fun () ->
+               Systhread_host.run ~label:"attachment-fetch-meta" (fun () ->
                  Attachment_store.get_meta_by_sha256 store ~sha256)
              in
              (match meta_res with

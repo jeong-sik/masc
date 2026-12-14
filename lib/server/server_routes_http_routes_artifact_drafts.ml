@@ -255,7 +255,7 @@ let open_draft ?is_keeper ~config ~actor ~body () =
      | Ok (artifact_id, revision) ->
        let is_keeper = resolve_is_keeper ?is_keeper config in
        match
-         Eio_unix.run_in_systhread (fun () ->
+         Systhread_host.run ~label:__FUNCTION__ (fun () ->
            Store.open_draft ~is_keeper ~base_path:config.Workspace.base_path
              ~actor ~artifact_id ~revision ())
        with
@@ -272,7 +272,7 @@ let read ~config ~artifact_id ~generation ~since =
     refusal Server_refusal.Code.(Draft Invalid_draft_read) Published_artifact.invalid_id_message
   else
     match
-      Eio_unix.run_in_systhread (fun () ->
+      Systhread_host.run ~label:__FUNCTION__ (fun () ->
         Store.read ?since_generation:generation ?since
           ~base_path:config.Workspace.base_path ~artifact_id ())
     with
@@ -307,7 +307,7 @@ let save ?is_keeper ~config ~actor ~artifact_id ~body () =
             "target.artifact_id must match request path"
         else
           let res =
-            Eio_unix.run_in_systhread (fun () ->
+            Systhread_host.run ~label:__FUNCTION__ (fun () ->
               Store.save ~actor_is_keeper:false
                 ~base_path:config.Workspace.base_path ~actor save_req)
           in
@@ -379,14 +379,14 @@ let discuss ?is_keeper ~config ~actor ~artifact_id ~body () =
               err)
        | Ok (target, request) ->
          match
-           Eio_unix.run_in_systhread (fun () ->
+           Systhread_host.run ~label:__FUNCTION__ (fun () ->
              Store.discuss ~is_keeper ~actor_is_keeper:false
                ~base_path:config.Workspace.base_path ~actor ~target request)
          with
          | Error err -> discuss_error_response err
          | Ok { view; event; replayed } ->
            (* Mention broadcast and status lookup use Workspace_broadcast / Backend
-              which run on the Eio request fiber, never inside run_in_systhread. *)
+              which run on the Eio request fiber, never inside Systhread_host.run. *)
            let deliveries =
              Store.dispatch_discussion_mentions ~config ~artifact_id
                ~threads:view.threads ~event
@@ -487,7 +487,7 @@ let publish ~config ~actor ~artifact_id ~body =
               err)
        | Ok (target, draft_revision, title, summary, task_id, goal_id) ->
          match
-           Eio_unix.run_in_systhread (fun () ->
+           Systhread_host.run ~label:__FUNCTION__ (fun () ->
              Store.publish ~base_path:config.Workspace.base_path ~actor ~target
                ~draft_revision ?title ?summary ~task_id ~goal_id ())
          with
@@ -994,7 +994,7 @@ let import_draft
        let base_path = config.Workspace.base_path in
        let store = Attachment_store.create ~base_path in
        let loaded =
-         Eio_unix.run_in_systhread (fun () ->
+         Systhread_host.run ~label:"artifact-draft-import-attachment" (fun () ->
            match Attachment_store.get_meta store ~id:attachment_id with
            | Error _ -> Error transfer_storage_unavailable
            | Ok None ->
@@ -1124,7 +1124,7 @@ let import_draft
                       json_error ~status:`Bad_request ~code:"invalid_draft_import" msg
                     | Ok pub_req ->
                       let created =
-                        Eio_unix.run_in_systhread (fun () ->
+                        Systhread_host.run ~label:"artifact-draft-import-publish" (fun () ->
                           match
                             Published_artifact_store.publish ~base_path
                               ~author:actor pub_req

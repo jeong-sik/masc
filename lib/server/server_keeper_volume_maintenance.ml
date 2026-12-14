@@ -115,7 +115,7 @@ let inspect_from_list ~list_volumes ~fallback_inspect =
         | Some [] | None -> Error (Printf.sprintf "volume not found: %s" volume))
 ;;
 
-let read_image ~path = Eio_unix.run_in_systhread (fun () -> Fs.read_image ~path)
+let read_image ~path = Systhread_host.run ~label:__FUNCTION__ (fun () -> Fs.read_image ~path)
 
 let site_line label = function
   | None -> Printf.sprintf "%s error: not recorded." label

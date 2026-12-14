@@ -35,7 +35,7 @@ let active_lane ~(config : Workspace.config) ~masc_root ~companion =
     (* The semantic revision covers the resolved manifest, argv and binding.
        An operator-marked declaration may point outside the workspace. *)
     let bound = Option.exists (fun (owner : Lane.configuration_owner) ->
-      Eio_unix.run_in_systhread (fun () ->
+      Systhread_host.run ~label:__FUNCTION__ (fun () ->
         match Lane_addon_config.load_file ~workspace:config.Workspace.base_path
             ~packages:(Config_dir_resolver.packages_dir ~base_path:config.base_path) ~path:owner.source_path with
         | Error _ -> false
@@ -52,7 +52,7 @@ let active_lane ~(config : Workspace.config) ~masc_root ~companion =
       | Ok None | Error _ -> false) in
   select_active_lane ~revision ~ready (Lane.inventory_live ~config).instances
 
-let workspace_paths (config : Workspace.config) = Eio_unix.run_in_systhread (fun () ->
+let workspace_paths (config : Workspace.config) = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   Server_base_path_diagnostics.served_paths ~cwd:(Config_dir_resolver.current_working_dir ())
     ~effective_base_path:config.base_path ~effective_masc_root:(Workspace.masc_dir config))
 
@@ -117,7 +117,7 @@ let serves_studio dir =
 
 (* The served files and the revision reported come from one resolution. *)
 let resolve () =
-  Eio_unix.run_in_systhread (fun () ->
+  Systhread_host.run ~label:__FUNCTION__ (fun () ->
     let bundle = bundle_of_viewer (Executable_path.absolute_on_path "masc-alphatex") in
     let installation = match bundle, Executable_path.absolute_on_path "node" with
       | Ok dir, Some node when serves_studio dir -> Some (node, dir)
@@ -198,7 +198,7 @@ let asset _state request reqd =
       (match List.assoc_opt name (("cubase-project.mjs", "text/javascript") :: assets) with
        | None -> missing ()
        | Some content_type ->
-           match Eio_unix.run_in_systhread (fun () ->
+           match Systhread_host.run ~label:__FUNCTION__ (fun () ->
              try Some (In_channel.with_open_bin (asset_file dir name) In_channel.input_all)
              with Sys_error _ -> None) with
            | Some bytes -> Http.Response.bytes ~headers ~content_type bytes reqd

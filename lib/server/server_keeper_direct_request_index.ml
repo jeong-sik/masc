@@ -37,7 +37,7 @@ let max_receivers = 16
 let slice_rows = 2_048
 let io ~name fn =
   match Domain_pool_ref.get () with
-  | None -> Eio_unix.run_in_systhread fn
+  | None -> Systhread_host.run ~label:__FUNCTION__ fn
   | Some _ -> Domain_pool_ref.submit_io_or_inline ~name fn
 ;;
 let scope_changed () = Store.Store_unavailable "direct request workspace changed"

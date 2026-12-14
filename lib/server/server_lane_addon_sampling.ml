@@ -209,7 +209,7 @@ let invoke ~sw ~net ~store ~route ~request params =
                         | Llm_provider.Http_client.Response_body_too_large _
                         | Llm_provider.Http_client.Context_overflow _
                         | Llm_provider.Http_client.Unknown_provider_failure _);_}) -> [] in
-            let diagnostic = Eio_unix.run_in_systhread (fun () ->
+            let diagnostic = Systhread_host.run ~label:__FUNCTION__ (fun () ->
               Lane_addon_store.write_blob store (Yojson.Safe.to_string (`Assoc (
                 ["kind",`String "model_attempt_failure";"runtime_id",`String runtime_id;
                  "request",Lane_addon_types.evidence_to_json request;

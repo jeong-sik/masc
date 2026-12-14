@@ -195,7 +195,7 @@ let decode_check_request ~config ~body =
 let check_error error = response_of_pair (check_error_response error)
 
 let list ~host_detail ~base_path =
-  match Eio_unix.run_in_systhread (fun () -> Store.list ~base_path) with
+  match Systhread_host.run ~label:__FUNCTION__ (fun () -> Store.list ~base_path) with
   | Error error -> artifact_error (error_for host_detail error)
   | Ok listing -> ok (`Assoc
       ["artifacts", `List listing.artifacts;
@@ -209,7 +209,7 @@ let read_document ~prefix ~host_detail ~base_path ~allow_private request =
   | None, _ -> Error (artifact_error (Store.Invalid "artifact id required"))
   | Some _, Error error -> Error (artifact_error error)
   | Some id, Ok revision ->
-    match Eio_unix.run_in_systhread (fun () ->
+    match Systhread_host.run ~label:__FUNCTION__ (fun () ->
       Store.read_with_share ~base_path ~id ~revision ~allow_private) with
     | Error (`Share error) when not allow_private && error = Store.Share_missing ->
       Ok `Private
@@ -239,7 +239,7 @@ let publish ~config ~actor ~body =
   | Error response -> response_of_pair response
   | Ok publication ->
     match
-      Eio_unix.run_in_systhread (fun () ->
+      Systhread_host.run ~label:__FUNCTION__ (fun () ->
         match Store.publish ~base_path:config.base_path ~author:actor publication with
         | Error _ as err -> err
         | Ok (artifact, revision) ->
@@ -262,7 +262,7 @@ let publish ~config ~actor ~body =
       }
 
 let list_checks ~base_path =
-  match Eio_unix.run_in_systhread (fun () -> Published_artifact_check_store.list ~base_path) with
+  match Systhread_host.run ~label:__FUNCTION__ (fun () -> Published_artifact_check_store.list ~base_path) with
   | Error error -> check_error error
   | Ok listing -> ok (`Assoc
       ["checks", `List (List.map Published_artifact_check.to_json listing.checks);
@@ -273,7 +273,7 @@ let set_check ~config ~actor ~body =
   match decode_check_request ~config ~body with
   | Error response -> response_of_pair response
   | Ok change ->
-    match Eio_unix.run_in_systhread (fun () ->
+    match Systhread_host.run ~label:__FUNCTION__ (fun () ->
       Published_artifact_check_store.set ~base_path:config.base_path ~actor change) with
     | Error error -> check_error error
     | Ok check -> ok (`Assoc ["check", Published_artifact_check.to_json check])
@@ -282,7 +282,7 @@ let set_share ~config ~body =
   match decode_share_request ~config ~body with
   | Error response -> response_of_pair response
   | Ok (id, change) ->
-    match Eio_unix.run_in_systhread (fun () ->
+    match Systhread_host.run ~label:__FUNCTION__ (fun () ->
       let open Result.Syntax in
       let* receipt = Store.change_share ~base_path:config.base_path ~id change in
       let* current = Store.read_share ~base_path:config.base_path ~id in

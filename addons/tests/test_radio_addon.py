@@ -3945,6 +3945,39 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(result["structuredContent"]["code"], "no_airtime")
         self.assertFalse(self.store.queued_segments("cinema"))
 
+    async def _request_after_break(self, remaining):
+        self.now = _kst_ts(18, 0) - remaining - 8
+        self._add_breaks()
+        await self.air.tick(self.now)
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        result = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "A listener picked this.", "consent": True,
+            "track_id": self.track["id"], "request_id": request["id"],
+        })
+        return request["id"], result
+
+    async def test_station_fill_keeps_a_request_pending_when_only_one_second_would_play(self):
+        rid, result = await self._request_after_break(7)
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertFalse(self.store.queued_segments("cinema"))
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
+
+    async def test_station_fill_allows_a_requested_song_ending_at_signoff(self):
+        rid, result = await self._request_after_break(6 + self.track["seconds"])
+        self.assertFalse(result["isError"], result)
+        for _ in range(2):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+        song = self.store.current_segment("cinema")
+        self.assertEqual(song["track_id"], self.track["id"])
+        self.assertEqual(song["ends_at"], _kst_ts(18, 0))
+        self.assertEqual(song["duration"], self.track["seconds"])
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
     async def test_station_fill_does_not_hide_a_cancelled_insert_or_a_timed_notice(self):
         self._add_breaks()
         await self.air.tick(self.now)

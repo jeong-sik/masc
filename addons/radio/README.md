@@ -831,7 +831,8 @@ presenter, programme or worker still require a fresh decision. A search
 verifies a recording. It never reserves a slot. Check what is playing again
 before speaking about the previous song. After a station break, `no_airtime`
 means the line, song introduction or guest handoff no longer fits. A shorter
-signoff can still end exactly on the hour.
+signoff can still end exactly on the hour. A listener's request remains pending
+if the recording would be cut short by the scheduled handover after that break.
 
 Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
 `main` branch at the current remote `origin/main` commit. The installer checks

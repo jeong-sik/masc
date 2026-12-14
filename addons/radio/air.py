@@ -2310,8 +2310,8 @@ class AirEngine:
         if self._shutting_down or self._host_turns.get(channel) is not turn:
             raise ValueError("Channel stopped while preparing the broadcast")
 
-    def _check_presenter_opening(self, ch: ChannelConfig, now: float, *,
-                                 duration: float | None = None, handoff: bool = False):
+    def _check_presenter_opening(self, ch: ChannelConfig, now: float, *, duration: float = 0.0,
+                                 handoff: bool = False, requested_seconds: float = 0.0):
         if not ch.shows:
             return
         current = self.current_air(ch, now)
@@ -2321,8 +2321,11 @@ class AirEngine:
         start = current["ends_at"] + self.store.reserved_seconds(ch.id)
         # A goodbye can end on the hour. An introduction or question needs
         # another clock tick for the song or the guest, as in ScriptDesk.
-        finish = start if duration is None else start + max(1.0, duration)
-        if start >= end or finish > end or (handoff and finish + AIR_TICK_SECONDS >= end):
+        finish = start + duration
+        # A request is credited at the first note. Don't accept it when
+        # the known end of this break would cut the requested recording.
+        if (start >= end or finish + requested_seconds > end
+                or (handoff and finish + AIR_TICK_SECONDS >= end)):
             raise Refusal("no_airtime", "There is no room for this turn after the station break.")
 
     async def speak(
@@ -2564,8 +2567,10 @@ class AirEngine:
 
             with self.store.transaction():
                 check_inputs(post_ts)
-                self._check_presenter_opening(ch_post, post_ts, duration=dur,
-                                              handoff=track is not None or clean_guest is not None)
+                self._check_presenter_opening(
+                    ch_post, post_ts, duration=max(1.0, dur), handoff=track is not None or clean_guest is not None,
+                    requested_seconds=track["seconds"] if track and req_row else 0.0,
+                )
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,
@@ -2761,7 +2766,7 @@ class AirEngine:
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():
             self.check_queue(actor, ch.id, ts, queue_revision)
-            self._check_presenter_opening(ch, ts)
+            self._check_presenter_opening(ch, ts, requested_seconds=track["seconds"] if req_row else 0.0)
             if req_row:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
             seg = self.store.enqueue_segment(

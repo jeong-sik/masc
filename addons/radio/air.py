@@ -630,12 +630,17 @@ class AirEngine:
             if kind == SignalKind.PANEL_ASK:
                 guest = ask["guest"]
                 if payload.get("prepare") is not True:
-                    return sig["binding"] == self._panel_binding(guest) and self.question_live(ask, now)
-                if (not source or ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
-                        or source["speaker"] != ask["host"] or payload.get("guest") != guest
-                        or sig["binding"] != binding_id("panel", guest)):
+                    if sig["binding"] == "cue":
+                        return sig["binding"] == self._panel_binding(guest) and self.question_live(ask, now)
+                    if sig["binding"] != binding_id("panel", guest) or not self.question_live(ask, now):
+                        return False
+                    if not self.wired_outputs and not sig.get("return_binding"):
+                        return True  # Preserve _panel_binding's implicit dedicated output.
+                elif (not source or ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
+                      or source["speaker"] != ask["host"] or payload.get("guest") != guest
+                      or sig["binding"] != binding_id("panel", guest)):
                     return False
-                if source["started_at"] is None:
+                elif source["started_at"] is None:
                     if not self._preparation_wired(guest):
                         return None
                     return self.question_preparing(ask, now)

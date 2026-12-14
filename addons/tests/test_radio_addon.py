@@ -2344,6 +2344,41 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
                          ["panel-guest-c"])
 
+    async def test_live_invitation_waits_for_its_original_output_after_a_lost_receipt(self):
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        first, = await self._pump_invitations(receipt=None)
+        self.now += 2
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        self.now += 1
+        self.air.wired_outputs.add("panel-guest-c")
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args, first.args)
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_keeps_its_assigned_return_after_panel_removal(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        sent, = await self._pump_invitations()
+        self.assertEqual(sent.args[3], "return-guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_cannot_resume_after_the_reply_deadline(self):
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        first, = await self._pump_invitations(receipt=None)
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.now += 2
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        self.air.wired_outputs.add("panel-guest-c")
+        self.now += self.config.station.panel_ask_timeout_seconds
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertFalse(self.store.signal_pending(first.args[4]))
+
     async def _pump_invitations(self, *, receipt="retained"):
         from worker import pump_signals_once
 

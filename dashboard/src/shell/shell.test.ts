@@ -612,7 +612,9 @@ describe('Proposal A+ Shell components', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 3, tasks: 7, agents: 2 } })
+      if (url.startsWith('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+        return json({ data: { dashboardShell: { counts: { keepers: 3, tasks: 7, agents: 2 } } } })
+      }
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return json({
           ...EMPTY_ACTIVE_SCHEDULES,
@@ -871,6 +873,9 @@ describe('Proposal A+ Shell components', () => {
       }
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
+      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+        return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
+      }
       if (url.includes('/graphql')) {
         return json({
           data: {
@@ -879,7 +884,6 @@ describe('Proposal A+ Shell components', () => {
           },
         })
       }
-      if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 2, tasks: 4, agents: 1 } })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
       return json({})
     })
@@ -910,7 +914,9 @@ describe('Proposal A+ Shell components', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return new Response(JSON.stringify({ error: 'approval store offline' }), { status: 503, headers: { 'content-type': 'application/json' } })
       }
-      if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 2, tasks: 4, agents: 1 } })
+      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+        return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
+      }
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
@@ -953,7 +959,9 @@ describe('Proposal A+ Shell components', () => {
     }
     const verifFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 1, tasks: 2, agents: 1 } })
+      if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
+        return json({ data: { dashboardShell: { counts: { keepers: 1, tasks: 2, agents: 1 } } } })
+      }
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return json(EMPTY_ACTIVE_SCHEDULES)
       }
@@ -1931,6 +1939,7 @@ describe('Proposal A+ Shell components', () => {
       })
       await new Promise((r) => setTimeout(r, 20))
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
+      expect(requestedUrls.some((u) => u.includes('QueueContextOverlayShellQuery'))).toBe(false)
       expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
       expect(container.querySelector('[data-testid="inbox-pill"]')?.textContent).not.toContain('?')
       expect(buildPaletteCommands(authSession.value).some((c) => c.id === 'action:queue-context')).toBe(false)

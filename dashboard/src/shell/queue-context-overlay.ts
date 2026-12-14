@@ -9,10 +9,14 @@ import { html } from '../lib/html'
 import { type ReactElement, useCallback, useEffect, useRef, useState } from 'react'
 import { InlineSpinner } from '../components/common/inline-spinner'
 import { MarkdownContent } from '../components/common/markdown-renderer'
+import { graphql } from 'relay-runtime'
 import { authSession, canAccessMemberWorkspace, isEpochCurrent, sessionEpoch } from '../core/auth'
 import { extractObserverTopics, subscribeObserverFrames } from '../core/observer'
+import { fetchRelayQuery } from '../core/relay-environment'
 import { formatObserved, resourceCache } from '../core/resource-cache'
-import { apiGet } from '../core/transport'
+import { apiGet, type ApiError } from '../core/transport'
+import { ok, type Result } from '../lib/result'
+import type { QueueContextOverlayShellQuery } from '../__generated__/QueueContextOverlayShellQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { readFailureMessage } from '../lib/read-failure'
 import { formatTimestampKo } from '../lib/format-time'
@@ -94,15 +98,35 @@ function asStr(v: unknown): string | null {
   return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null
 }
 
-function decodeShellSummary(raw: unknown): ShellQueueSummary {
-  const counts = isRecord(raw) && isRecord(raw.counts) ? raw.counts : null
-  return {
+const queueContextOverlayShellQuery = graphql`
+  query QueueContextOverlayShellQuery {
+    dashboardShell {
+      counts {
+        keepers
+        tasks
+        agents
+      }
+    }
+  }
+`
+
+async function fetchQueueContextShellSummary(
+  signal: AbortSignal,
+): Promise<Result<ShellQueueSummary, ApiError>> {
+  const res = await fetchRelayQuery<QueueContextOverlayShellQuery>(
+    queueContextOverlayShellQuery,
+    {},
+    { signal },
+  )
+  if (!res.ok) return res
+  const counts = res.value.dashboardShell?.counts
+  return ok({
     keepers: asNumberOrNull(counts?.keepers),
     tasks: asNumberOrNull(counts?.tasks),
     agents: asNumberOrNull(counts?.agents),
     pendingApprovals: pendingApprovals.peek().length,
     pendingAsks: pendingAsks.peek().length,
-  }
+  })
 }
 
 const MAX_QPEEK_PREVIEW = 10
@@ -265,10 +289,7 @@ export function QueueContextOverlayBody(): ReactElement {
     }
     void resourceCache.fetch(
       SHELL_CACHE_KEY,
-      (signal) => apiGet<ShellQueueSummary>('/api/v1/dashboard/shell', {
-        signal,
-        decode: decodeShellSummary,
-      }),
+      (signal) => fetchQueueContextShellSummary(signal),
       { ttlMs: 10_000, topics: ['workspace_dataset_changed', 'keeper_heartbeat'], reason: 'mount' },
     )
     void loadSchedules(epoch)

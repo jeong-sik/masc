@@ -33,6 +33,10 @@ import { goalStoreUnavailableSummary } from '../lib/goal-store-unavailable-label
 import { mapRelayGoalStoreUnavailable, mapRelayPhaseKind } from '../workspaces/work/planning-relay'
 import type { ShellAwaitingGoal_goal$key } from '../__generated__/ShellAwaitingGoal_goal.graphql'
 import type { ShellPlanningAwaitingGoalsQuery } from '../__generated__/ShellPlanningAwaitingGoalsQuery.graphql'
+import type {
+  ShellStateHostDiskObservationQuery,
+  ShellStateHostDiskObservationQuery$data,
+} from '../__generated__/ShellStateHostDiskObservationQuery.graphql'
 import type { ShellVerificationRequestsQuery } from '../__generated__/ShellVerificationRequestsQuery.graphql'
 import { earliestFirst } from '../lib/earliest-first'
 import { readInstantMs } from '../lib/format-time'
@@ -587,6 +591,176 @@ export const diskPressureSummary = computed<DiskPressureSummary>(() =>
   classifyDiskPressure(hostDiskObservation.value),
 )
 
+const shellStateHostDiskObservationQuery = graphql`
+  query ShellStateHostDiskObservationQuery {
+    dashboardShell(light: true) {
+      diskObservation {
+        mascRoot
+        status
+        healthStatus
+        statusReasons
+        exhaustionTotal
+        lastExhaustionTs
+        filesystem {
+          __typename
+          ... on DashboardShellDiskFilesystemMeasured {
+            path
+            filesystem
+            mountedOn
+            totalBytes
+            usedBytes
+            availableBytes
+            capacityPercent
+            availablePercent
+          }
+          ... on DashboardShellDiskFilesystemProbeError {
+            error
+          }
+        }
+      }
+    }
+  }
+`
+
+function parseByteCountString(raw: string | null | undefined): number | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return null
+  const n = Number(trimmed)
+  return Number.isFinite(n) && n >= 0 ? n : null
+}
+
+function mapRelayDiskStatus(
+  status: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['status'],
+): CodeRead<DiskStatus> {
+  switch (status) {
+    case 'OK':
+      return { kind: 'known', code: 'ok' }
+    case 'WARNING':
+      return { kind: 'known', code: 'warning' }
+    case 'CRITICAL':
+      return { kind: 'known', code: 'critical' }
+    case 'ERROR':
+      return { kind: 'known', code: 'error' }
+    case 'UNAVAILABLE':
+      return { kind: 'known', code: 'unavailable' }
+    default: {
+      const _: '%future added value' = status
+      const raw = asNonEmptyString(String(_))
+      return raw ? { kind: 'unknown', raw } : { kind: 'absent' }
+    }
+  }
+}
+
+function mapRelayDiskHealthStatus(
+  health: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['healthStatus'],
+): string | null {
+  switch (health) {
+    case 'HEALTHY':
+      return 'healthy'
+    case 'LOW_SPACE':
+      return 'low_space'
+    case 'CRITICAL_SPACE':
+      return 'critical_space'
+    case 'EXHAUSTED_ENOSPC':
+      return 'exhausted_enospc'
+    case 'PROBE_UNAVAILABLE':
+      return 'probe_unavailable'
+    default: {
+      const _: '%future added value' = health
+      return asNonEmptyString(String(_))
+    }
+  }
+}
+
+function mapRelayDiskStatusReason(
+  reason: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['statusReasons'][number],
+): SentCode<DiskStatusReason> | null {
+  switch (reason) {
+    case 'LOW_DISK_SPACE':
+      return { kind: 'known', code: 'low_disk_space' }
+    case 'CRITICAL_DISK_SPACE':
+      return { kind: 'known', code: 'critical_disk_space' }
+    case 'DISK_PROBE_UNAVAILABLE':
+      return { kind: 'known', code: 'disk_probe_unavailable' }
+    case 'STORAGE_SPACE_EXHAUSTED_ENOSPC':
+      return { kind: 'known', code: 'storage_space_exhausted_enospc' }
+    default: {
+      const _: '%future added value' = reason
+      const raw = asNonEmptyString(String(_))
+      return raw ? { kind: 'unknown', raw } : null
+    }
+  }
+}
+
+function mapRelayDiskFilesystem(
+  fs: NonNullable<ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation']>['filesystem'] | null | undefined,
+): HostDiskFilesystem | null {
+  if (!fs) return null
+  switch (fs.__typename) {
+    case 'DashboardShellDiskFilesystemMeasured':
+      return {
+        path: asNonEmptyString(fs.path),
+        filesystem: asNonEmptyString(fs.filesystem),
+        mountedOn: asNonEmptyString(fs.mountedOn),
+        totalBytes: parseByteCountString(fs.totalBytes),
+        usedBytes: parseByteCountString(fs.usedBytes),
+        availableBytes: parseByteCountString(fs.availableBytes),
+        capacityPercent: asFiniteNumber(fs.capacityPercent),
+        availablePercent: asFiniteNumber(fs.availablePercent),
+        error: null,
+      }
+    case 'DashboardShellDiskFilesystemProbeError':
+      return {
+        path: null,
+        filesystem: null,
+        mountedOn: null,
+        totalBytes: null,
+        usedBytes: null,
+        availableBytes: null,
+        capacityPercent: null,
+        availablePercent: null,
+        error: asNonEmptyString(fs.error) ?? 'disk probe error',
+      }
+    default: {
+      const _: '%other' = fs.__typename
+      return {
+        path: null,
+        filesystem: null,
+        mountedOn: null,
+        totalBytes: null,
+        usedBytes: null,
+        availableBytes: null,
+        capacityPercent: null,
+        availablePercent: null,
+        error: `Unknown DashboardShellDiskFilesystem union member: ${String(_)}`,
+      }
+    }
+  }
+}
+
+export function mapRelayHostDiskObservation(
+  obs: ShellStateHostDiskObservationQuery$data['dashboardShell']['diskObservation'] | null | undefined,
+): HostDiskObservation | null {
+  if (!obs) return null
+  const reasons: SentCode<DiskStatusReason>[] = []
+  if (Array.isArray(obs.statusReasons as unknown)) {
+    for (const reason of obs.statusReasons) {
+      const mapped = mapRelayDiskStatusReason(reason)
+      if (mapped) reasons.push(mapped)
+    }
+  }
+  return {
+    mascRoot: asNonEmptyString(obs.mascRoot),
+    status: mapRelayDiskStatus(obs.status),
+    healthStatus: mapRelayDiskHealthStatus(obs.healthStatus),
+    statusReasons: reasons,
+    exhaustionTotal: asFiniteNumber(obs.exhaustionTotal),
+    lastExhaustionTs: asFiniteNumber(obs.lastExhaustionTs),
+    filesystem: mapRelayDiskFilesystem(obs.filesystem),
+  }
+}
+
 export function updateHostDiskObservation(raw: unknown): HostDiskObservation | null {
   const decoded = decodeDiskObservation(raw)
   hostDiskObservation.value = decoded
@@ -635,16 +809,19 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
     const epoch = currentSessionEpoch()
     inflight = controller
     try {
-      // `no-cache` keeps this read out of a GET another caller started before
-      // the announcement, which could carry the Shell published before it.
-      // The deadline matters: while a read is open, announcements only wait
-      // for it, so a stalled read would hold every later one.
-      const result = await apiGet<unknown>('/api/v1/dashboard/shell?light=true', {
-        signal: controller.signal,
-        fetchImpl,
-        cache: 'no-cache',
-        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
-      })
+      // Relay `fetchRelayQuery` sends `GET /graphql` with `cache: 'no-cache'`
+      // so this read stays out of a flight another caller started before the
+      // announcement. The deadline matters: while a read is open, announcements
+      // only wait for it, so a stalled read would hold every later one.
+      const result = await fetchRelayQuery<ShellStateHostDiskObservationQuery>(
+        shellStateHostDiskObservationQuery,
+        {},
+        {
+          signal: controller.signal,
+          fetchImpl,
+          timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+        },
+      )
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       if (!result.ok) {
         if (result.error.retryable) {
@@ -659,13 +836,7 @@ export function installHostDiskObservation(fetchImpl?: typeof fetch): () => void
         return
       }
       failedReads = 0
-      if (!isRecord(result.value)) return
-      const shell = result.value
-      const runtime = shell.runtime_resolution
-      const disk = isRecord(runtime) && 'disk_observation' in runtime
-        ? runtime.disk_observation
-        : shell.disk_observation
-      updateHostDiskObservation(disk)
+      hostDiskObservation.value = mapRelayHostDiskObservation(result.value.dashboardShell?.diskObservation)
     } finally {
       if (inflight === controller) {
         inflight = null

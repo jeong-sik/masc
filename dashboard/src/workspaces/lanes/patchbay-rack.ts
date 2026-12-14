@@ -4352,7 +4352,8 @@ export function PatchbayRack(input: PatchbayRackProps) {
               : group.members.map((member) => {
                   const memberKey = memberCardKey(group.id, member.name)
                   const note = qualificationNote(qualificationOf(member.name))
-                  return html`
+                  const noteId = `${keeperCardId}-qualification-${memberKey}`
+                  const chip = html`
                     <${KeeperChip}
                       keeperCardId=${keeperCardId}
                       key=${member.name}
@@ -4363,15 +4364,22 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       observation=${props.turnsObservation ?? null}
                       expanded=${openKeeperKey === memberKey}
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, memberKey)}
+                      describedBy=${note === null ? null : noteId}
                     />
-                    ${note !== null && html`
-                      <span
-                        key=${`${member.name}:qualification`}
-                        className="pb-empty-note"
-                        data-testid=${`pb-member-qualification-${memberKey}`}
-                      >${note}</span>
-                    `}
                   `
+                  // The note stays beside its own chip when the list wraps, so it is never read as the next one's.
+                  return note === null
+                    ? chip
+                    : html`
+                      <span key=${member.name} className="pb-member-with-note">
+                        ${chip}
+                        <span
+                          id=${noteId}
+                          className="pb-member-qualification"
+                          data-testid=${`pb-member-qualification-${memberKey}`}
+                        >${note}</span>
+                      </span>
+                    `
                 })}
           </div>
 
@@ -4492,6 +4500,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
                   observation=${props.turnsObservation ?? null}
                   expanded=${openKeeperKey === directCardKey(k.name)}
                   onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => toggleKeeperCard(e, directCardKey(k.name))}
+                  describedBy=${null}
                 />
               `)}
             </div>

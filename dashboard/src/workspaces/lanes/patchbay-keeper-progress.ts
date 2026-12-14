@@ -108,6 +108,8 @@ export interface KeeperChipProps {
   readonly observation: KeeperTurnsObservation | null
   readonly expanded: boolean
   readonly onClick: (event: MouseEvent<HTMLButtonElement>) => void
+  /** The id of a note beside the chip that a screen reader reads after its name, or null for none. */
+  readonly describedBy: string | null
 }
 
 export function KeeperChip(props: KeeperChipProps) {
@@ -122,6 +124,7 @@ export function KeeperChip(props: KeeperChipProps) {
       data-testid=${props.testId}
       ...${keeperDisclosureProps(props.keeperCardId, props.expanded, props.onClick)}
       aria-label=${title}
+      aria-describedby=${props.describedBy ?? undefined}
       title=${title}
     >
       <span className="pb-dot" data-state=${dot === 'unknown' ? undefined : dot} aria-hidden="true"></span>

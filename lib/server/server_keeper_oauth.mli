@@ -182,10 +182,13 @@ val attached_tools_json :
     would list it: when it was found out, and the tool names. A provider this
     Keeper never attached to is listed as such rather than left out, because
     "not attached" and "attached with no tools" are different things to
-    whoever is looking. Each row with a label also carries [app_state], the
-    default account's, and [apps] (with [apps_problem] when the apps
-    directory cannot be listed), as {!declarations_json} gives them, so a
-    screen can say which app each attached account logs in with. A provider declared
+    whoever is looking. Each declared row, the one whose default catalog does
+    not read included, also carries [app_state], the default account's, and
+    [apps] (with [apps_problem] when the apps directory cannot be listed), as
+    {!declarations_json} gives them, so a screen can say which app each
+    attached account logs in with, and [several_accounts], whether the
+    service keeps logins under several account names apart
+    ({!Keeper_oauth_provider.takes_several_accounts}). A provider declared
     [callback = "loopback"] or [callback = "https"] carries its own
     [callback: {kind: "loopback" | "https", url | problem}]. *)
 

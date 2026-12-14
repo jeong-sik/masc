@@ -172,6 +172,11 @@ type places = {
 
 val places : t -> account:Keeper_oauth_account.t -> places
 
+val takes_several_accounts : t -> bool
+(** Whether logins under several account names can be kept apart. A
+    [github_cli] provider reads the Keeper's one gh login for the host, so it
+    does not; every other provider does. *)
+
 val accepts_account : t -> Keeper_oauth_account.t -> (unit, string) result
 (** Whether a login under this account can be kept apart from the others. A
     [github_cli] provider reads the Keeper's one gh login for the host, so it

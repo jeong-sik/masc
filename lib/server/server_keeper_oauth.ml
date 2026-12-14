@@ -530,6 +530,17 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              | Ok (_ :: _) -> true
              | Ok [] | Error _ -> false
            in
+           (* What every row of a declared service says about its accounts and
+              their apps, whether or not the default catalog reads. *)
+           let account_fields =
+             [ ( "app_state"
+               , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
+                 |> app_state_to_json )
+             ; accounts
+             ; "several_accounts", `Bool (Provider.takes_several_accounts provider)
+             ]
+             @ apps_fields ~base_path ~provider
+           in
            (match
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper
                 ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
@@ -541,8 +552,8 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
                  ; "problem", `String problem
-                 ; accounts
                  ]
+                 @ account_fields
                  @ switch_fields provider.Provider.id)
             | Ok None ->
               `Assoc
@@ -550,12 +561,8 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "provider_label", `String provider.Provider.label
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool false
-                 ; ( "app_state"
-                   , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
-                     |> app_state_to_json )
-                 ; accounts
                  ]
-                 @ apps_fields ~base_path ~provider
+                 @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ (if held_by_another then switch_fields provider.Provider.id else [])
@@ -573,12 +580,8 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "provider_label", `String provider.Provider.label
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool true
-                 ; ( "app_state"
-                   , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
-                     |> app_state_to_json )
-                 ; accounts
                  ]
-                 @ apps_fields ~base_path ~provider
+                 @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ switch_fields provider.Provider.id

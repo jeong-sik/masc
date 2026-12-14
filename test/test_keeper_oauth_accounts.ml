@@ -152,7 +152,10 @@ let test_a_gh_service_takes_only_the_default_account () =
   check bool "github refuses another" true
     (Result.is_error (Provider.accepts_account github work));
   check bool "an OAuth service takes another" true
-    (Result.is_ok (Provider.accepts_account slack work))
+    (Result.is_ok (Provider.accepts_account slack work));
+  (* A screen offers to add an account from the same answer. *)
+  check bool "github keeps one account" false (Provider.takes_several_accounts github);
+  check bool "an OAuth service keeps several apart" true (Provider.takes_several_accounts slack)
 ;;
 
 (* ---- credentials ---- *)
@@ -409,6 +412,8 @@ let test_the_service_row_has_each_account () =
   in
   check (list string) "default first, then by name, each with its tools or its problem"
     [ "default:0"; "home:problem"; "work:2" ] (accounts (row ()));
+  check bool "the row says the service keeps several accounts apart" true
+    (Yojson.Safe.Util.member "several_accounts" (row ()) = `Bool true);
   (* The default account's catalog breaks: the row is a problem row, and the
      other accounts are still on it to be seen and detached. *)
   Out_channel.with_open_bin
@@ -420,6 +425,8 @@ let test_the_service_row_has_each_account () =
     (Yojson.Safe.Util.member "problem" broken_row <> `Null);
   check (list string) "and still lists every account"
     [ "default:problem"; "home:problem"; "work:2" ] (accounts broken_row);
+  check bool "and still says which app each account logs in with" true
+    (match Yojson.Safe.Util.member "apps" broken_row with `List (_ :: _) -> true | _ -> false);
   (* The switch is the service's: off drops every account's tools, so each
      row held under any account says where it stands. *)
   (match
@@ -437,7 +444,16 @@ let test_the_service_row_has_each_account () =
   check bool "a row held only under other accounts says off" true
     (enabled held_elsewhere = `Bool false);
   check bool "and is not attached under default" true
-    (Yojson.Safe.Util.member "attached" held_elsewhere = `Bool false)
+    (Yojson.Safe.Util.member "attached" held_elsewhere = `Bool false);
+  (* A service held under no account has no switch to show. *)
+  List.iter
+    (fun name ->
+      Sys.remove
+        (Identity_tools.catalog_path ~base_path ~keeper_name:keeper
+           ~provider_id:provider.Provider.id ~account:(account_or_fail name)))
+    [ "home"; "work" ];
+  check bool "a row held under no account says nothing of the switch" true
+    (enabled (row ()) = `Null)
 ;;
 
 let () =

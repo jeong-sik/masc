@@ -941,13 +941,3 @@ class DialogueVoices:
             if name:
                 return name, seconds
         return None, 0.0
-
-
-async def render_invited(renderer: DialogueVoices | VoiceSynthesizer, speaker: str, words: str,
-                         *, eligible: Callable[[], bool], key: str, language: str, timing: SpeechTiming | None):
-    if isinstance(renderer, DialogueVoices) or type(renderer) is VoiceSynthesizer:
-        return await renderer.synthesize(speaker, words, key=key, language=language,
-                                         timing=timing or SpeechTiming.NORMAL, eligible=eligible)
-    # Older single-renderer adapters only accept timing on the dialogue path.
-    options = {} if timing is None else {"timing": timing}
-    return await renderer.synthesize(speaker, words, key=key, language=language, **options)

@@ -2266,6 +2266,102 @@ models = ["runtime", "eleven_flash_v2_5"]
         turn = await self._question_during_music()
         return turn["panel_ask"]["ask_id"]
 
+    async def test_first_guest_profile_stops_the_default_chain_before_runtime(self):
+        from voice import DialogueVoices
+
+        turn = await self._question_during_music()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+
+        def switch_to_local(*args, **kwargs):
+            self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+models = ["supertonic"]
+""")
+            return False
+
+        with (
+            patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=switch_to_local) as first,
+            patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as runtime,
+            patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+            patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+        ):
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
+                                           decision=ReplyDecision.ACCEPT, consent=True, text="베이스죠.")
+            first.assert_called_once()
+            runtime.assert_not_called()
+
+    async def _assert_no_new_provider(self, operation, revoke):
+        from voice import DialogueVoices
+
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.host-a]
+models = ["runtime", "eleven_flash_v2_5"]
+[participants.speech.guest-c]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.config.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
+
+        async def unavailable(*args, **kwargs):
+            revoke()
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=unavailable) as synth:
+            with self.assertRaises(ValueError):
+                await operation
+            synth.assert_awaited_once()
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertIsNone(self.store.current_segment("main"))
+
+    async def test_standby_fallback_requires_a_current_offer(self):
+        from models import StandbyState
+
+        for reason in ("decline", "expires", "return"):
+            with self.subTest(reason=reason):
+                ch = self.config.station.channel("main")
+                offer = self.store.create_standby_offer(
+                    channel="main", slot_start=ch.current_show(self.now, self.config.station.tz())[1],
+                    primary_host="host-a", programme_key=self.air._programme_key(ch, self.now),
+                    relief_host="guest-c", expires_at=self.now + 120, now=self.now,
+                )
+
+                def end_offer():
+                    if reason == "decline":
+                        self.store.resolve_standby_offer(offer["id"], StandbyState.DECLINED, now=self.now)
+                    elif reason == "return":
+                        self.store.cancel_open_standby_offers("main", now=self.now)
+                    else:
+                        self.now = offer["expires_at"]
+
+                await self._assert_no_new_provider(self.air.standby_reply(
+                    actor="guest-c", offer_id=offer["id"], decision=ReplyDecision.ACCEPT,
+                    consent=True, text="오늘은 제가 왔습니다.",
+                ), end_offer)
+
+    async def test_named_bulletin_fallback_stops_on_dismissal(self):
+        from models import NewsroomKind, NewsroomStatus
+
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+
+        def dismiss():
+            self.store.update_newsroom_item(item["id"], status=NewsroomStatus.DISMISSED,
+                                            handled_by="host-a", now=self.now)
+
+        await self._assert_no_new_provider(
+            self.air.air_newsroom_item(item=item, actor="host-a", consent=True), dismiss,
+        )
+
+    async def test_host_fallback_cannot_cross_a_programme_change(self):
+        def next_show():
+            self.now += 86400
+
+        await self._assert_no_new_provider(
+            self.air.speak(actor="host-a", consent=True, text="다음 곡입니다."), next_show,
+        )
+
     async def test_withdrawal_stops_a_new_paid_reply_after_an_unavailable_runtime(self):
         aid = await self._profiled_guest()
 

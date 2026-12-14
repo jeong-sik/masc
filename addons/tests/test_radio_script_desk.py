@@ -1686,6 +1686,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn(item["script_id"], due)
                 self.now += 1
 
+    async def test_cancelled_copy_does_not_start_the_next_voice_provider(self):
+        from voice import DialogueVoices, VoiceSynthesizer
+
+        self.cfg.write_text(STATION + """
+[participants.speech.host-a]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.cfg_live.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.cfg_live, None, audio_dir=self.store.audio_dir)
+        ref = await self.draft()
+
+        async def cancel(*args, **kwargs):
+            await self.call("host-a", "radio_script_cancel", **ref)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=cancel) as renderer:
+            await self.review(EDITOR, decision="approve", rejected=True, **ref)
+            renderer.assert_awaited_once()
+        self.assertFalse(self.store.queued_segments())
+
     async def test_stop_and_show_change_during_synthesis_cancel_release(self):
         ref = await self.draft()
         self.voice.on_before_finish = lambda: setattr(self, "now", self.now + 86400)

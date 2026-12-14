@@ -968,6 +968,9 @@ These explicit lists work even without a station-wide model. Each listed ElevenL
 requires a direct speaker mapping in `voices.json`. The local model accepts
 `supertonic_voice` such as `F2`. The workspace controls routing within
 `runtime`. Profiles without a model list keep the installed defaults.
+Before trying another provider, the station rechecks the speaker's plan,
+authority and any applicable script or bulletin. A request already sent
+to a paid service can incur charges even when its audio is discarded.
 Only the speaker sees the wording guidance via `my_speech`. The renderer
 receives the actual line. Audition each voice for the intended accent.
 See the [Korean station example](README.ko.md#화자마다-말투와-음성-모델-고르기).

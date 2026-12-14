@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING
 
 from inputs import fields, require_int, require_str
 from models import AskState, PlaybackMode, SegmentStatus, spoken
-from voice import SpeechTiming, render_invited, voice_stamp
+from voice import SpeechTiming, voice_stamp
 
 if TYPE_CHECKING:
     from air import AirEngine, LocalPlayback
@@ -109,9 +109,9 @@ class PanelMix:
 
             if not eligible():
                 return
-            filename, duration = await render_invited(
+            filename, duration = await self.air.render_speech(
                 self.air.dialogue_voice, reply["speaker"], cue.text, eligible=eligible, key=f"backchannel:{reply['id']}",
-                language=self.air.config.station.language, timing=SpeechTiming.BACKCHANNEL,
+                station=self.air.config.station, timing=SpeechTiming.BACKCHANNEL,
             )
             now = float(self.air.clock())
             question = self.store.get_segment(question_id)

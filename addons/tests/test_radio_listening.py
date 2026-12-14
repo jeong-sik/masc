@@ -275,6 +275,55 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(set(offered[:3])), 3)
         self.assertEqual(offered[:-3], offered[3:])
 
+    async def test_unplayable_masters_do_not_take_turns_or_displace_valid_music(self):
+        self.master.rename(self.introduced)
+        row, = json.loads(self.catalog.read_text())
+        row.update(music_after=4, manual_only=False, months=[6], channels=["main"])
+        b, c = (bytes([n]) * len(self.body) for n in (42, 86))
+        middle = {**row, "title": "둘", "digest": hashlib.sha256(b).hexdigest()}
+        last = {**row, "title": "셋", "digest": hashlib.sha256(c).hexdigest()}
+        missing = master_path(self.folder, middle["digest"], True)
+        other = master_path(self.folder, last["digest"], True)
+        other.write_bytes(c)
+        other.chmod(0o600)
+        self.catalog.write_text(json.dumps([row, middle, last]))
+        await self.air.tick()
+
+        async def rotate():
+            titles = []
+            for _ in range(4):
+                current = await self.on_air()
+                shown = current["announced_interval"]
+                titles.append(shown["title"])
+                resp = await self.client.get(shown["audio_url"], headers={"Range": "bytes=0-1"})
+                self.assertEqual(await resp.read(), self.body[:2] if shown["title"] == row["title"] else c[:2])
+                self.now += 190
+                self.store.finish_segment(current["id"], now=self.now)
+                nxt = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190, now=self.now)
+                self.store.start_segment(nxt["id"], self.now)
+            self.assertEqual(set(titles[:2]), {row["title"], last["title"]})
+            self.assertEqual(titles[2:], titles[:2])
+
+        with self.subTest(reason="missing"):
+            await rotate()
+        missing.write_bytes(c)
+        missing.chmod(0o600)
+        with self.subTest(reason="wrong digest, same size"):
+            await rotate()
+        missing.write_bytes(b)
+        self.catalog.write_text(json.dumps([row, {**middle, "seconds": 19}, last]))
+        with self.subTest(reason="wrong duration"):
+            await rotate()
+        self.catalog.write_text(json.dumps([row, middle, last]))
+        slots = [MusicSlot("main", str(i), self.now, self.now + 190, self.live.station.tz(), i)
+                 for i in (1, 2, 3)]
+        opened = [station_interval(self.root, slot).title for slot in slots]
+        self.assertEqual(set(opened), {row["title"], middle["title"], last["title"]})
+        # A repaired master can later change again without changing its length.
+        missing.write_bytes(c)
+        self.assertEqual({station_interval(self.root, slot).title for slot in slots},
+                         {row["title"], last["title"]})
+
     async def test_rotation_commits_only_when_this_channel_starts_music_and_survives_reopen(self):
         self.assertIsNone(self.store.interval_rotation("main"))
         with self.assertRaises(RuntimeError):

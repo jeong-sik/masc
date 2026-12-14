@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 import stat
 
-from models import identity, plain, read_private_file, token
+from models import MAX_CONFIG_BYTES, identity, plain, read_private_file, token
 from station_breaks import Rotation
 
 # The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
@@ -55,7 +55,9 @@ def _master(path: Path):
         yield stream
 
 
-@lru_cache(maxsize=128)
+# An approved catalog can hold more than 128 entries. Its byte limit bounds
+# the number of distinct SHA-256 strings that can participate in one pass.
+@lru_cache(maxsize=MAX_CONFIG_BYTES // len(hashlib.sha256().hexdigest()))
 def _verified(path: Path, digest: str, stamp: tuple) -> bool:
     with _master(path) as stream:
         return (_stamp(stream) == stamp and hashlib.file_digest(stream, "sha256").hexdigest() == digest
@@ -125,7 +127,7 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     if not isinstance(rows, list) or not rows:
         return None
     # The owner chooses the entire pool. A title or a filename alone confers no approval.
-    eligible = {}
+    eligible = []
     for row in rows:
         try:
             if not isinstance(row, dict) or not _MASTER_FIELDS.issubset(row):
@@ -146,31 +148,39 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
                 rule = Rotation.parse({"kind": "original", **{k: row[k] for k in row.keys() & _CALENDAR}})
                 if not rule.eligible(slot.channel, slot.start, slot.tz, slot.end - slot.start):
                     continue
-            eligible.setdefault(digest, []).append((title, seconds, after, manual))
+            eligible.append((digest, title, seconds, after, manual))
         except (ValueError, OverflowError):
             continue
     if not eligible:
         return None
-    # Standalone stage cues and songs already playing at upgrade keep their
-    # slot-based draw. Each distinct eligible master gets one turn per cycle.
-    order = list(eligible)
+    # Preserve the per-cue draw for standalone stage music and a track already
+    # on air at upgrade. In this case we can stop at the first playable entry.
     if slot.rotation is None:
-        first = int(identity("radio-interval", slot.id), 16) % len(order)
-    else:
-        first = (int(identity("radio-interval", slot.channel), 16) + slot.rotation - 1) % len(order)
-    for digest in order[first:] + order[:first]:
-        for title, seconds, after, manual in eligible[digest]:
-            try:
-                path = master_path(folder, digest, after is not None)
-                with _master(path) as stream:
-                    stamp = _stamp(stream)
-                if not math.isclose(interval_seconds(stamp[0]), seconds, abs_tol=1 / _BYTES_PER_SECOND):
-                    continue
-                if _verified(path, digest, stamp):
-                    return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest(), after, manual)
-            except (ValueError, OSError):
+        first = int(identity("radio-interval", slot.id), 16) % len(eligible)
+        eligible = eligible[first:] + eligible[:first]
+    # A failed master must not give its neighbour an extra turn.
+    playable = {}
+    approval = hashlib.sha256(catalog).digest()
+    for digest, title, seconds, after, manual in eligible:
+        if digest in playable:
+            continue
+        try:
+            path = master_path(folder, digest, after is not None)
+            with _master(path) as stream:
+                stamp = _stamp(stream)
+            if not math.isclose(interval_seconds(stamp[0]), seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
-    return None
+            if _verified(path, digest, stamp):
+                item = Interval(folder, digest, title, stamp, approval, after, manual)
+                if slot.rotation is None:
+                    return item
+                playable[digest] = item
+        except (ValueError, OSError):
+            continue
+    if not playable or slot.rotation is None:
+        return None
+    offset = int(identity("radio-interval", slot.channel), 16)
+    return list(playable.values())[(offset + slot.rotation - 1) % len(playable)]
 
 
 @dataclass

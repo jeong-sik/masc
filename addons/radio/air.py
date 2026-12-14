@@ -818,6 +818,10 @@ class AirEngine:
             return self.config.station.channel(channel_id)
         return self.default_channel(actor, now)
 
+    def controller_attached(self):
+        """A replacement controller must base new commands on its own observation."""
+        self._incarnation = secrets.token_hex()
+
     def queue_snapshot(self, actor: str | None, channel: str, now: float, st: StationConfig) -> tuple[str, int]:
         host, _, start, end = self.effective_host(st.channel(channel), now, st.tz())
         entries = self.store.playout_identity(channel)

@@ -57,6 +57,29 @@ class PublishTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
+    def test_station_link_is_published_explicitly_and_bound_to_its_preview(self):
+        self.install()
+        socket_dir = self.base / "link"
+        socket_dir.mkdir(mode=0o700)
+        link = str(socket_dir / "air.sock")
+        flags = ["--station-socket", link]
+        plan = self.install(*flags, "--dry-run")
+        self.assertTrue(plan["changed"])
+        self.assertFalse(Path(link).exists())
+        self.install("--station-socket", link + ".other", "--publish", plan["publish_id"], refused=True)
+        result = self.install(*flags, "--publish", plan["publish_id"])
+        manifest = Path(result["manifest_path"])
+        command = tomllib.loads(manifest.read_text())["command"]
+        self.assertEqual(command[command.index("--station-socket") + 1], link)
+        self.assertNotIn("--station-service", command)
+        self.assertTrue((manifest.parent / "station_service.py").is_file())
+        socket_dir.chmod(0o755)
+        self.install(*flags, "--dry-run", refused=True)
+        socket_dir.chmod(0o700)
+        Path(link).write_text("keep this file")
+        self.install(*flags, "--dry-run", refused=True)
+        self.assertEqual(Path(link).read_text(), "keep this file")
+
     def test_preview_development_dirty_and_unpublished_commits_cannot_activate(self):
         original = self.install()
         self.assertEqual(original["source_commit"], self.git("rev-parse", "HEAD"))

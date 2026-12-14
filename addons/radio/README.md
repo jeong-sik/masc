@@ -863,6 +863,49 @@ With the ports above, open `http://127.0.0.1:19425/station` on the host to
 check the station name. Both ports listen on loopback. Route the public
 origin through a proxy to port 19424, preserving its public Host header.
 
+### Run the station independently of MASC
+
+For continuous playout, run the published station under a separate OS
+service manager. It owns the clock, database, local audio and HTTP listeners.
+MASC owns only a short-lived stdio controller. Stopping MASC disconnects that
+controller. The station keeps the current segment, queue and listener
+connections. Keeper decisions and operations that need MASC, including
+workspace TTS, may be unavailable until MASC returns. Prepare eligible
+station recordings and check the next host break before a maintenance window.
+
+1. Identify the existing installation's persistent `state` directory under
+   `<workspace>/lane-addons/native-state/<id>/`. The adjacent `owner` record
+   must identify this configured installation and package. For a new station,
+   first let MASC attach the ordinary installation to allocate that state.
+2. Create a short, private directory for the Unix socket with mode 0700.
+   Include `--station-socket /private/operator/run/radio.sock` in the preview
+   and publish steps above, preserving all other options. Keep that option
+   for subsequent updates. Without it, MASC owns the original embedded clock.
+3. Plan a one-time cutover. Stop the former embedded worker and confirm it
+   has released both listener ports before starting the service. An older
+   embedded worker may predate the clock lock. Do not start a second writer.
+4. Set `PACKAGE` to the directory containing the receipt's `manifest_path`
+   and `STATE` to the existing state directory. Run the following command as
+   the workspace owner under the separate service manager. Use the same
+   interpreter as the installed worker.
+
+```sh
+"$PYTHON" -B "$PACKAGE/station_service.py" --state-dir "$STATE"
+```
+
+5. Verify `/station` and `/on-air?ch=main` at the configured listener, then
+   attach the controller in MASC. Check the operator's station status. During
+   a MASC restart check that the station PID and listener stay up, and that
+   the next scheduled segment actually starts. Read a fresh queue revision
+   after reattachment. Reconcile an interrupted send before retrying it.
+
+The link accepts one controller for the same package, arguments and state.
+Keep its directory private and outside the web root. A controller without a
+matching station exits. A station upgrade still needs a planned service
+restart using the new package path. To return to embedded operation, stop
+the separate service and disable its automatic relaunch, then preview and
+publish the installation without `--station-socket` and reattach it in MASC.
+
 ### Short exchanges between hosts and guests
 
 To give panel conversations a dedicated voice provider, add one

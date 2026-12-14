@@ -119,9 +119,49 @@ async def write_frame(fd, frame: bytes, transport):
             pending = pending[count:]
 
 
+def frame_limit(limit: int) -> int:
+    return max(limit * 2, 1024 * 1024)
+
+
+async def serve_frames(reader, send, worker, limit: int, name: str, version: str):
+    while True:
+        try:
+            line = await reader.readline()
+        except ValueError:
+            err = frame_bytes({
+                "jsonrpc": "2.0", "id": None,
+                "error": {"code": -32700, "message": "Request line exceeds size limit"},
+            })
+            try:
+                await send(err)
+            except BrokenPipeError:
+                return
+            return
+        if not line:
+            break
+        reply = await response(worker, line, name, version)
+        if reply is None:
+            continue
+        frame = frame_bytes(reply)
+        if len(frame) > limit:
+            fallback = {
+                "jsonrpc": "2.0",
+                "id": reply.get("id"),
+                "error": {"code": -32603, "message": "Radio reply exceeds frame size"},
+            }
+            frame = frame_bytes(fallback)
+            if len(frame) > limit:
+                fallback["id"] = None
+                frame = frame_bytes(fallback)
+        try:
+            await send(frame)
+        except BrokenPipeError:
+            return
+
+
 async def requests(worker, limit: int, name: str, version: str):
     loop = asyncio.get_running_loop()
-    reader = asyncio.StreamReader(limit=max(limit * 2, 1024 * 1024))
+    reader = asyncio.StreamReader(limit=frame_limit(limit))
     fd = output_pipe()
     blocking = fd is not None and os.get_blocking(fd)
     transport, _ = await loop.connect_read_pipe(
@@ -130,39 +170,7 @@ async def requests(worker, limit: int, name: str, version: str):
     try:
         if blocking:
             os.set_blocking(fd, False)
-        while True:
-            try:
-                line = await reader.readline()
-            except ValueError:
-                err = frame_bytes({
-                    "jsonrpc": "2.0", "id": None,
-                    "error": {"code": -32700, "message": "Request line exceeds size limit"},
-                })
-                try:
-                    await write_frame(fd, err, transport)
-                except BrokenPipeError:
-                    return
-                return
-            if not line:
-                break
-            reply = await response(worker, line, name, version)
-            if reply is None:
-                continue
-            frame = frame_bytes(reply)
-            if len(frame) > limit:
-                fallback = {
-                    "jsonrpc": "2.0",
-                    "id": reply.get("id"),
-                    "error": {"code": -32603, "message": "Radio reply exceeds frame size"},
-                }
-                frame = frame_bytes(fallback)
-                if len(frame) > limit:
-                    fallback["id"] = None
-                    frame = frame_bytes(fallback)
-            try:
-                await write_frame(fd, frame, transport)
-            except BrokenPipeError:
-                return
+        await serve_frames(reader, lambda data: write_frame(fd, data, transport), worker, limit, name, version)
     finally:
         transport.close()
         if blocking:

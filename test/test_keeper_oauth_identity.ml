@@ -165,6 +165,35 @@ let test_rejects_a_missing_field () =
   in
   expect_rejected ~why:"declares no MCP server" without_mcp_url
 
+let with_client_setup lines =
+  atlassian_toml ^ "\n[client_setup]\n" ^ String.concat "\n" lines ^ "\n"
+
+(* [client_setup] is optional. Its page must be https like every other
+   address here, notes need the page they describe, and a key the table does
+   not read is refused: a top-level key written below its header lands
+   inside it, and [callback] there would otherwise vanish. *)
+let test_client_setup_is_read_and_a_stray_key_is_refused () =
+  check Alcotest.bool "absent is none" true
+    (Option.is_none
+       (load_or_fail atlassian_toml).Keeper_oauth_provider.client_setup);
+  (match
+     (load_or_fail
+        (with_client_setup
+           [ {|url = "https://example.com/apps"|}; {|notes = ["하나", "둘"]|} ]))
+       .Keeper_oauth_provider.client_setup
+   with
+   | Some { Keeper_oauth_provider.url; notes } ->
+       check str "url" "https://example.com/apps" url;
+       check (Alcotest.list str) "notes, in order" [ "하나"; "둘" ] notes
+   | None -> Alcotest.fail "a declared client_setup was dropped");
+  expect_rejected ~why:"names a plaintext app page"
+    (with_client_setup [ {|url = "http://example.com/apps"|} ]);
+  expect_rejected ~why:"gives notes without the page"
+    (with_client_setup [ {|notes = ["하나"]|} ]);
+  expect_rejected ~why:"writes callback under [client_setup]"
+    (with_client_setup
+       [ {|url = "https://example.com/apps"|}; {|callback = "https"|} ])
+
 (* ── discovery ──────────────────────────────────────────────────────── *)
 
 (* The two answers as the live servers gave them (protected-resource from
@@ -2309,6 +2338,8 @@ let () =
             test_rejects_a_plaintext_endpoint;
           Alcotest.test_case "refuses a missing field" `Quick
             test_rejects_a_missing_field;
+          Alcotest.test_case "client_setup is read and a stray key is refused"
+            `Quick test_client_setup_is_read_and_a_stray_key_is_refused;
         ] );
       ( "authorize",
         [ Alcotest.test_case "the challenge proves the verifier" `Quick

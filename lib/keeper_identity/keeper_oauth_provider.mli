@@ -15,6 +15,7 @@ type error =
   | Missing_field of string
   | Empty_field of string
   | Wrong_type of { field : string; expected : string }
+  | Unknown_field of string
   | Name_mismatch of { declared : string; file : string }
   | Malformed_toml of string
       (** Why one declaration could not be read. Each says which field and
@@ -52,6 +53,18 @@ type callback =
           [callback = "https"]; uses an [https://] request authority on the
           public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
           a local [Https] request authority as last resort). *)
+
+type client_setup = {
+  url : string;
+      (** Where the operator makes the app, an https:// page of the
+          provider's console. *)
+  notes : string list;
+      (** What that page will not say on its own and the login fails
+          without, in the order the operator meets it. *)
+}
+(** How to make the app a provider with no registration endpoint needs.
+    Declared, like everything else here, because the screen that asks for
+    the client id is the one place an operator looks for it. *)
 
 type t = private {
   id : string;
@@ -108,6 +121,9 @@ type t = private {
   callback : callback;
       (** Where this provider will send the browser back to. Absent in the
           declaration means {!Server_callback}. *)
+  client_setup : client_setup option;
+      (** Absent when the provider registers its own client, or nobody has
+          written down how to make one. *)
   authorize_params : (string * string) list;
       (** Parameters this server wants on the authorize call beyond what the
           specs define, in declaration order.

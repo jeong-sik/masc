@@ -1,4 +1,5 @@
 import type { KeeperGroupObservation } from '../../lib/keeper-group'
+import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
 import type { DiscordReplyOrigin } from './discord-reply'
 import type { ToolImagePage } from './tool-result-images'
 /**
@@ -759,4 +760,6 @@ export interface KeeperAttachedProvider {
   readonly switch_problem?: string
   readonly callback_url?: string
   readonly callback_problem?: string
+  /** Where and how to make the operator app, when the declaration says. */
+  readonly client_setup?: OAuthClientSetup
 }

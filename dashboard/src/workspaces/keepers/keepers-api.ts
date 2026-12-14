@@ -2,6 +2,7 @@ import { computed } from '@preact/signals-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
+import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { isSseResponse, readSse } from '../../lib/sse-reader'
 /**
  * Keepers Workspace — Epoch-fenced RBAC API & AG-UI SSE transport layer.
@@ -3665,6 +3666,7 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
       switch_problem: asStr(p.switch_problem) ?? undefined,
       callback_url: cb ? (asStr(cb.url) ?? undefined) : undefined,
       callback_problem: cb ? (asStr(cb.problem) ?? undefined) : undefined,
+      client_setup: decodeOAuthClientSetup(p.client_setup),
     }
   }).filter((p) => p.provider.length > 0)
 }

@@ -39,6 +39,7 @@ import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsT
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { OAuthServiceList } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
+import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -400,6 +401,8 @@ interface KeeperOAuthProviderRow {
     readonly url?: string
     readonly problem?: string
   }
+  /** Read through decodeOAuthClientSetup: this row is the server's JSON as sent. */
+  readonly client_setup?: unknown
 }
 
 const TOOL_SERIES_SPECS: readonly UPlotSeriesSpec[] = [
@@ -1795,6 +1798,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                                 ? null
                                 : (p.callback?.url ?? oauthCallbackUrl),
                               callbackProblem: p.callback?.problem ?? null,
+                              setup: decodeOAuthClientSetup(p.client_setup) ?? null,
                             })
                           }}
                         >

@@ -8,6 +8,7 @@ import {
 } from 'lucide-react'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import type { AttachmentRef } from '../../api/attachments'
+import { ConnectorByline, ConnectorFiles, ConnectorPortrait } from './connector-people'
 import { AtlassianCard } from './connector-atlassian-card'
 import { ConnectorGallery } from './connector-gallery'
 import { ToolResultGallery } from './tool-result-gallery'
@@ -122,8 +123,28 @@ function visual(item: ConnectorItem) {
   }
 }
 
+const localTime = new Intl.DateTimeFormat('ko-KR', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  timeZoneName: 'short',
+})
+
+function messageTime(timestamp: string) {
+  const date = new Date(timestamp)
+  return Number.isFinite(date.getTime()) ? localTime.format(date) : timestamp
+}
+
 function cardMetadata(field: Dimension, value: string | undefined) {
   if (value === undefined) return
+  if (field === 'size' && /^\d+ B$/.test(value)) {
+    const bytes = Number(value.slice(0, -2))
+    if (Number.isSafeInteger(bytes) && bytes >= 1024) {
+      const units = ['KiB', 'MiB', 'GiB', 'TiB'] as const
+      let index = 0
+      let size = bytes / 1024
+      while (size >= 1024 && index < units.length - 1) { size /= 1024; index++ }
+      return size.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' ' + units[index]
+    }
+  }
   // Numeric diagnostic levels can use different scales across editors.
   // Keep the source value and label the field only in the card view.
   const label = field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
@@ -135,7 +156,11 @@ function cardMetadata(field: Dimension, value: string | undefined) {
 
 function itemMark(item: ConnectorItem, index: number) {
   const { kind, metadata } = item
-  if (kind === 'message') return html`<span className="connector-avatar" aria-hidden="true">${Array.from(item.title)[0]}</span>`
+  if (kind === 'message') {
+    const person = item.people?.[0]
+    return html`<${ConnectorPortrait} key=${person?.avatar ?? item.title} avatar=${person?.avatar} name=${item.title} />`
+  }
+  if (item.titleEmoji) return html`<span className="connector-icon" aria-hidden="true">${item.titleEmoji}</span>`
   if (kind === 'track' && item.preview?.kind !== 'timeline') {
     return html`<span className="connector-index tnum" aria-hidden="true">${index + 1}</span>`
   }
@@ -165,13 +190,35 @@ const fieldIcons: Partial<Record<Dimension, typeof UserRound>> = {
   attachments: Paperclip, replies: MessagesSquare, base: ArrowRight,
 }
 
+const reactionEmoji = new Map([
+  ['+1', '👍'], ['thumbsup', '👍'], ['eyes', '👀'], ['heart', '❤️'], ['tada', '🎉'],
+  ['white_check_mark', '✅'], ['heavy_check_mark', '✔️'], ['rocket', '🚀'], ['raised_hands', '🙌'], ['fire', '🔥'],
+])
+
+function ChangeBar({ item }: { readonly item: ConnectorItem }) {
+  const { added, deleted } = item.metadata
+  if (!added || !deleted) return null
+  const additions = Number(added.slice(1))
+  const deletions = Number(deleted.slice(1))
+  const total = additions + deletions
+  if (!Number.isSafeInteger(total) || !total) return null
+  return html`<span className="cr-changes" role="img" aria-label=${'추가 ' + additions + '줄, 삭제 ' + deletions + '줄'}>
+    <i style=${{ flexGrow: additions }}></i><i style=${{ flexGrow: deletions }}></i>
+  </span>`
+}
+
 function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
   return html`
     <div className="connector-meta">
-      ${item.timestamp && html`<time dateTime=${item.timestamp} title=${item.timestamp}>${item.timestamp.slice(0, 16).replace('T', ' ')} UTC</time>`}
+      ${item.timestamp && html`<time dateTime=${item.timestamp} title=${item.timestamp}>${messageTime(item.timestamp)}</time>`}
       ${fields.map(field => {
-        const Symbol = field === 'channel' && item.kind === 'message' ? undefined : fieldIcons[field]
+        const person = item.people?.find(candidate => candidate.field === field)
+        if (person) return html`<${ConnectorByline} key=${field} person=${person} label=${false} />`
         const value = item.metadata[field]
+        if (field === 'labels' && item.tags?.length) return html`<span key=${field} className="cr-labels">
+          ${item.tags.map((tag, i) => html`<span key=${i}>${tag}</span>`)}
+        </span>`
+        const Symbol = field === 'channel' && item.kind === 'message' ? undefined : fieldIcons[field]
         return html`<span key=${field} data-field=${field} title=${columnNames[field]}
           data-value=${field === 'status' || field === 'level' ? value : undefined}>
           ${Symbol && html`<${Symbol} size=${13} aria-hidden="true" />`}
@@ -179,6 +226,7 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
           <bdi>${cardMetadata(field, value)}</bdi>
         </span>`
       })}
+      ${item.kind === 'pull_request' && html`<${ChangeBar} item=${item} />`}
     </div>
   `
 }
@@ -209,7 +257,18 @@ function ResultRow({ item, service, index }: {
       </div>
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
       ${item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
-      ${(item.excerpt || item.bodyText || metadata.length > 0 || item.timestamp) && item.kind !== 'video' && html`
+      ${!!item.reactions?.length && html`<div className="cr-reactions" role="group" aria-label="메시지 반응">
+        ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${':' + name + ':'}>
+          ${reactionEmoji.get(name) ?? ':' + name + ':'} ${count}</span>`)}
+      </div>`}
+      ${!!item.files?.length && html`
+        <${ConnectorFiles} files=${open ? item.files : item.files.slice(0, PREVIEW_ROWS)} />
+        ${!open && item.files.length > PREVIEW_ROWS && html`<small className="cr-more-files">
+          첨부 ${item.files.length}개 중 ${PREVIEW_ROWS}개 표시 · 여기서 보기로 모두 열기
+        </small>`}
+      `}
+      ${(item.excerpt || item.bodyText || metadata.length > 0 || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
+        && item.kind !== 'video' && html`
         <button type="button" className="connector-local" aria-expanded=${open}
           aria-label=${item.title + (open ? ' 접기' : ' 여기서 보기')} onClick=${() => setOpen(!open)}>
           <${open ? ChevronUp : BookOpen} size=${14} aria-hidden="true" />
@@ -223,8 +282,12 @@ function ResultRow({ item, service, index }: {
             `}
             <dl>
               ${item.timestamp && html`<div><dt>시각 (UTC)</dt><dd>${item.timestamp}</dd></div>`}
-              ${metadata.map(field => html`<div key=${field}><dt>${columnNames[field]}</dt>
-                <dd><bdi>${item.metadata[field]}</bdi></dd></div>`)}
+              ${metadata.map(field => {
+                const person = item.people?.find(p => p.field === field)
+                return html`<div key=${field}><dt>${columnNames[field]}</dt>
+                  <dd>${person ? html`<${ConnectorByline} person=${person} label=${false} />`
+                    : html`<bdi>${item.metadata[field]}</bdi>`}</dd></div>`
+              })}
             </dl>
           </div>
         `}

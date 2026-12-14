@@ -1,5 +1,6 @@
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isRecord } from '../../lib/type-guards'
+import { atlassianSiteOrigin, jiraProjectKey } from './connector-atlassian'
 import type { Receipt } from './external-activity'
 import type { KeeperToolCallEntry } from './types'
 
@@ -16,6 +17,8 @@ export interface ActivityScope {
   readonly group: keyof typeof scopeGroups
   readonly key: string
   readonly label: string
+  /** The row already displays the parent tenant or installation. */
+  readonly rowLabel?: string
   readonly service?: string
 }
 
@@ -27,7 +30,7 @@ export function activityScope(group: Exclude<ActivityScope['group'], 'binding'>,
 
 export function webhookScope(installation: string, binding?: string | null): ActivityScope {
   return binding
-    ? { group: 'binding', key: JSON.stringify(['binding', installation, binding]), label: installation + ' / ' + binding }
+    ? { group: 'binding', key: JSON.stringify(['binding', installation, binding]), label: installation + ' / ' + binding, rowLabel: binding }
     : activityScope('installation', installation)
 }
 
@@ -47,6 +50,23 @@ function coordinate(raw: unknown): string | null {
     && !isSecretJsonValue(raw) ? raw : null
 }
 
+// A Jira key identifies a project only within the requested site. Site
+// prefixes, hostnames and root URLs share a scope. Opaque cloud IDs remain
+// independent unless a future account inventory can establish their mapping.
+function atlassianScopes(args: Record<string, unknown>): ActivityScope[] {
+  const origin = atlassianSiteOrigin(args)
+  const prefix = origin ? new URL(origin).hostname.replace(/\.atlassian\.net$/, '') : coordinate(args.cloudId)
+  if (!prefix || !/^[a-z0-9-]+$/i.test(prefix) || isSecretJsonValue(prefix)) return []
+  const site = prefix.toLowerCase()
+  const scopes = [activityScope('tenant', site, 'atlassian')]
+  const requested = jiraProjectKey(coordinate(args.issueIdOrKey))?.toUpperCase()
+  const project = args.projectKey == null ? requested : coordinate(args.projectKey)?.toUpperCase()
+  if (project && (!requested || requested === project)) {
+    scopes.push({ ...activityScope('project', site + '/' + project, 'atlassian'), rowLabel: project })
+  }
+  return scopes
+}
+
 export function callScopes(provider: string, entry: KeeperToolCallEntry): ActivityScope[] {
   const scopes: ActivityScope[] = []
   const args = entry.input
@@ -59,7 +79,7 @@ export function callScopes(provider: string, entry: KeeperToolCallEntry): Activi
     switch (provider) {
       case 'github': project(args.owner, args.repo); break
       case 'sentry': project(args.organizationSlug, args.projectSlug); break
-      case 'atlassian': project(args.cloudId, args.projectKey); break
+      case 'atlassian': scopes.push(...atlassianScopes(args)); break
       case 'slack':
       case 'discord': {
         const id = coordinate(provider === 'slack' ? args.team_id : args.guild_id)

@@ -49,3 +49,45 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 .cr-file[data-large="true"] img { max-height: 72dvh; }
 .cr-file-name { color: var(--fg-2); padding-inline: 3px; }
 .cr-reveal { min-height: 36px; padding: 4px 10px; background: var(--bg-2); justify-content: center; border-radius: var(--radius-sm); }
+
+.connector-row[data-kind="message"] > .cr-avatar {
+  width: 2.6rem;
+  height: 2.6rem;
+  border-radius: 30%;
+  font-size: var(--fs-16);
+}
+.connector-row[data-kind="message"] > .cr-avatar svg { width: 14px; height: 14px; }
+.connector-row .cr-more-files { color: var(--fg-2); font-size: var(--fs-12); }
+.connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 2 / -1; }
+.connector-row .cr-reactions, .connector-row .cr-labels { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.cr-reactions > span, .cr-labels > span {
+  border-radius: 999px;
+  font-size: var(--fs-12);
+  background: var(--source-soft);
+  border: 1px solid color-mix(in srgb, var(--source-color) 18%, transparent);
+  padding: 2px 8px;
+  color: var(--source-color);
+}
+.cr-reactions > span { background: var(--bg-2); color: var(--fg-1); font-variant-numeric: tabular-nums; }
+.connector-meta > .cr-changes {
+  display: inline-flex;
+  gap: 0;
+  width: 5rem;
+  height: .55rem;
+  align-items: stretch;
+  overflow: hidden;
+  border-radius: 2px;
+}
+.cr-changes i { background: var(--ok-fg); }
+.cr-changes i + i { background: var(--err-fg); }
+.connector-results[data-service="github"] [data-field="project"] { color: var(--fg-1); font-weight: 600; }
+.connector-results[data-service="github"] :is([data-field="head"],[data-field="base"]) {
+  color: var(--info-fg);
+  background: var(--ct-active, var(--bg-2));
+  border-radius: 5px;
+  font: var(--fs-12) var(--font-mono);
+  padding: 1px 5px;
+}
+@container connector-list (max-width: 31rem) {
+  .connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 1 / -1; }
+}

@@ -5,7 +5,7 @@ import {
   WORKSPACE_MEDIA_MAX_BYTES, type WorkspaceRasterMime,
 } from '../../lib/keeper-media'
 import {
-  hasError, operations, type AttachmentResult, type ImageResult, type InlineImage,
+  hasError, operations, serviceLink, type AttachmentResult, type ImageResult, type InlineImage,
   type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -17,6 +17,15 @@ export function inlineRaster(value: string): string | undefined {
   if (separator < 0) return
   const mimeType = value.slice(5, separator)
   return inlineImages([{ type: 'image', data: value.slice(separator + 8), mimeType }])?.images[0]?.src
+}
+
+// Every caller names the producer's image hosts. The display component
+// requires a separate user action before loading any remote URL.
+export function resultImage(raw: unknown, ...hosts: string[]) {
+  const source = asString(raw)
+  if (!source) return
+  if (source.startsWith('data:')) return inlineRaster(source)
+  return serviceLink(source, ...hosts) ?? undefined
 }
 
 export function matchesRasterHeader(mime: WorkspaceRasterMime, data: string) {

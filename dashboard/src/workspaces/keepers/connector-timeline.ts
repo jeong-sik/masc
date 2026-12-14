@@ -206,7 +206,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook }: TimelineViewProps) {
   const [entry] = useState(() => timelineEntry(target))
-  const [filters, setFilters] = useState<TimelineFilters>(() => target ? entry.filters : preferences?.view.filters ?? empty)
+  const [filters, setFilters] = useState<TimelineFilters>(() => {
+    if (target) return entry.filters
+    // Returning from a link remounts this view without reading storage again.
+    const saved = preferences?.view.filters ?? empty
+    return saved.recentDays ? { ...saved, ...recentRange(saved.recentDays) } : saved
+  })
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
@@ -318,9 +323,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
       || !previous.some(s => s.connections.some(c => c.providerId === id)))
     const lostService = selected?.length !== filters.services?.length
     if (lostService || keepers?.length !== filters.keepers?.length) {
-      setFilters(prev => ({ ...prev, keepers, services: selected, tool: lostService ? undefined : prev.tool }))
+      const updated = { ...filters, keepers, services: selected, tool: lostService ? undefined : filters.tool }
+      setFilters(updated)
+      // Do not resurrect a confirmed detach on the next visit or link exit.
+      if (!target) preferences?.update({ filters: updated })
     }
-  }, [sourcesReady, sources, services, keeperNames, filters.keepers, filters.services])
+  }, [sourcesReady, sources, services, keeperNames, filters, target, preferences])
   // Give the next history slot to the committed picker choice, even if the
   // list is still rendering. Only retire result reads once their rows leave.
   useLayoutEffect(() => {
@@ -591,7 +599,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
               ? settingsConnectorsPath({ connector: receipt.service, keeper: receipt.keeper }) : null
           const state = row.flow === 'tool'
             ? switches.get(row.entry.keeper)?.find(c => c.providerId === connection.providerId)?.state : null
-          const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : outcomes[outcome]
+          const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : '호출 ' + outcomes[outcome]
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
           const operation = row.flow === 'patch' && row.deliveryId !== null
             ? row.operation + ' #' + row.deliveryId : row.operation
@@ -622,7 +630,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
                     title=${scopeName(scope, services) + ' 범위만 보기'}
                     onClick=${() => patch({ scopes: [scope.key] })}>
                     ${scope.group !== 'binding' && html`<${scopeIcons[scope.group]} size=${14} aria-hidden="true" />`}
-                    <bdi>${scope.group === 'binding' ? receipt?.label : scope.label}</bdi>
+                    <bdi>${scope.rowLabel ?? scope.label}</bdi>
                   </button>`)}
                 ${receipt?.label && receipt.service !== 'webhook' && html`
                   <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}

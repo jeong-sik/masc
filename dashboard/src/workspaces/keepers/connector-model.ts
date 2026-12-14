@@ -1,6 +1,7 @@
 import type { AttachmentRef } from '../../api/attachments'
 import type { WorkspaceRasterMime } from '../../lib/keeper-media'
 import { asRecord, asString } from '../../lib/json-coerce'
+import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { parseUrl } from '../../lib/parse-url'
 
 // A service here names a result schema, never an account or a grant.
@@ -92,6 +93,7 @@ export interface ConnectorItem {
   readonly files?: readonly ConnectorFile[]
   readonly body?: ConnectorBody
   readonly tags?: readonly string[]
+  readonly reactions?: readonly { readonly name: string; readonly count: number }[]
   readonly statusCategory?: string
   readonly titleEmoji?: string
   readonly parentTitle?: string
@@ -217,6 +219,10 @@ export function date(value: unknown): string | undefined {
 export function serviceLink(raw: unknown, ...hosts: string[]): string | null {
   const url = typeof raw === 'string' ? parseUrl(raw) : null
   if (!url || url.protocol !== 'https:' || url.username || url.password || url.port) return null
+  for (const [key, value] of url.searchParams) {
+    if (isSecretJsonKey(key) || isSecretJsonValue(value)) return null
+  }
+  if (isSecretJsonValue(url.href)) return null
   return hosts.some(host => host.startsWith('.') ? url.hostname.endsWith(host) : url.hostname === host)
     ? url.href : null
 }

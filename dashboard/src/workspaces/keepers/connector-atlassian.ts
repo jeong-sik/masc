@@ -1,4 +1,3 @@
-import { isSecretJsonKey, isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
 import { inlineRaster } from './connector-media'
@@ -17,32 +16,22 @@ export const atlassianTemplates = [
   ...operations('atlassian', ['fetch'], 'Rovo 조회', single(reference)),
 ]
 
-function safeLink(raw: unknown, ...hosts: string[]) {
-  const url = serviceLink(raw, ...hosts)
-  if (!url || isSecretJsonValue(url)) return null
-  const parsed = new URL(url)
-  for (const [key, value] of parsed.searchParams) {
-    if (isSecretJsonKey(key) || isSecretJsonValue(value)) return null
-  }
-  return url
-}
-
 export function atlassianLink(raw: unknown) {
-  return safeLink(raw, '.atlassian.net', 'www.atlassian.com')
+  return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
 }
 
-// Use a site only when the recorded call names a literal tenant host or URL.
-// UUIDs, projects and other calls do not establish a tenant.
 function invocation(input: unknown): Row | null {
   if (typeof input !== 'string') return asRecord(input)
   try { return asRecord(JSON.parse(input)) } catch { return null }
 }
 
-function siteOrigin(input: Row | null) {
+// Only a literal host or URL establishes an origin for a link. A UUID
+// or site prefix can identify a filter but cannot supply a URL.
+export function atlassianSiteOrigin(input: Row | null) {
   const id = asString(input?.cloudId)
   if (!id) return
   const raw = /^[a-z0-9-]+\.atlassian\.net$/i.test(id) ? 'https://' + id : id
-  const href = safeLink(raw, '.atlassian.net')
+  const href = serviceLink(raw, '.atlassian.net')
   if (!href) return
   const site = new URL(href)
   if (!site.search && !site.hash && ['/', '/wiki', '/wiki/'].includes(site.pathname)) return site.origin
@@ -107,7 +96,7 @@ function image(value: unknown, base: string | null) {
   if (!source) return
   if (source.startsWith('data:')) return inlineRaster(source)
   if (!base) return
-  return safeLink(source, 'avatar-management--avatars.us-west-2.prod.public.atl-paas.net')
+  return serviceLink(source, 'avatar-management--avatars.us-west-2.prod.public.atl-paas.net')
     ?? pageLink([source], [base]) ?? undefined
 }
 
@@ -168,7 +157,7 @@ function pageDetail(value: unknown, envelope: Row | null, input?: unknown) {
 function confluenceLink(doc: Row, row: Row, envelope: Row | null, args: Row | null) {
   const links = asRecord(doc._links)
   const parent = asRecord(row._links)
-  const site = siteOrigin(args)
+  const site = atlassianSiteOrigin(args)
   const requested = atlassianLink(args?.contentUrl)
   if (args?.contentUrl && !requested) return null
   const locator = requested ? new URL(requested) : null
@@ -224,11 +213,15 @@ function page(row: Row, envelope: Row | null, args: Row | null): ConnectorItem |
   }
 }
 
+export function jiraProjectKey(issue: unknown) {
+  return typeof issue === 'string' ? issue.match(/^([\p{L}\p{N}_]+)-\d+$/u)?.[1] : undefined
+}
+
 function jiraLink(row: Row, key: string, args: Row | null): string | null {
-  if (!/^[\p{L}\p{N}_]+-\d+$/u.test(key)) return null
+  if (!jiraProjectKey(key)) return null
   const requested = documentId(args?.issueIdOrKey)
   const id = documentId(row.id) ?? (requested && /^\d+$/.test(requested) ? requested : undefined)
-  const site = siteOrigin(args)
+  const site = atlassianSiteOrigin(args)
   const web = atlassianLink(row.webUrl)
   const url = atlassianLink(row.url)
   const self = atlassianLink(row.self)

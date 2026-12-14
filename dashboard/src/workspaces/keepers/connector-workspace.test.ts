@@ -31,6 +31,70 @@ describe('Workspace connector projections', () => {
     expect(fetch).not.toHaveBeenCalled()
   })
 
+  it('keeps a file-only Slack message and named reactions without exposing private file URLs or reactors', () => {
+    const view = preview('slack_search_messages', { messages: { matches: [{
+      ts: '1704067200.000123', text: '', username: 'fallback', user_profile: { display_name: 'Mira' },
+      files: [{ title: 'schedule.png', permalink: 'https://studio.slack.com/files/F1',
+        url_private: 'https://files.slack.com/private', thumb_360: 'https://other.example/image' }],
+      reactions: [{ name: 'eyes', count: 4, users: ['U123'] }, { name: 'team_wave', count: 2 }],
+    }] } })
+    const card = within(view.getByRole('region'))
+    expect(card.getByText('Mira')).toBeTruthy()
+    expect(card.getByRole('link', { name: 'schedule.png' }).getAttribute('href')).toBe('https://studio.slack.com/files/F1')
+    expect(card.getByRole('group', { name: '메시지 반응' }).textContent).toContain(':team_wave: 2')
+    expect(card.getByText('👀 4')).toBeTruthy()
+    expect(view.container.innerHTML).not.toMatch(/U123|files.slack.com|other.example/)
+    expect(view.container.querySelector('time')?.dateTime).toBe('2024-01-01T00:00:00.000123Z')
+  })
+
+  it('keeps all Slack files when drilling from the chart into an otherwise empty message', () => {
+    const file = (name: string) => ({ name, permalink: 'https://demo.slack.com/files/' + name })
+    const common = { user: 'Mina', channel: 'builds', ts: '1704150000.000123', timestamp: '2024-01-01T23:00:00Z' }
+    const view = preview('slack_search_messages', { messages: { matches: [
+      { ...common, files: ['one', 'two', 'three', 'four'].map(file) },
+      { ...common, files: [file('five')], ts: '1704150002.000123' },
+    ] } })
+    expect(view.queryByText('2024-01-01')).toBeNull()
+    expect(view.getByText(/첨부 4개 중 3개/)).toBeTruthy()
+    expect(view.queryByRole('link', { name: 'four' })).toBeNull()
+    fireEvent.click(view.getAllByRole('button', { name: /Mina 여기서 보기/ })[0]!)
+    expect(view.getByRole('link', { name: 'four' })).toBeTruthy()
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: '“#builds” 2건 표로 보기' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByRole('link', { name: 'four' }).getAttribute('href')).toBe(file('four').permalink)
+    expect(table.getByRole('link', { name: 'five' })).toBeTruthy()
+  })
+
+  it('links a PR and its author independently and keeps the exact edit totals', () => {
+    const view = preview('github_get_pr_info', {
+      number: 31, title: 'Schedules', state: 'open', html_url: 'https://github.com/team/shows/pull/31',
+      user: { id: 157, html_url: 'https://github.com/unknown' },
+      author: { login: 'mira', url: 'https://github.com/mira', avatar_url: 'https://avatars.githubusercontent.com/u/8' },
+      labels: [{ name: 'preview' }, { name: 'scheduling' }], additions: 0, deletions: 2,
+    })
+    expect(view.getByRole('link', { name: 'mira' }).getAttribute('href')).toBe('https://github.com/mira')
+    expect(view.getByText('team/shows')).toBeTruthy()
+    expect(view.getByText('preview')).toBeTruthy()
+    expect(view.getByRole('img', { name: '추가 0줄, 삭제 2줄' })).toBeTruthy()
+    expect(view.container.querySelector('img')).toBeNull()
+  })
+
+  it('uses the recorded Drive owner and keeps precise byte counts in the details', () => {
+    const view = preview('googledrive_search_files', { files: [{
+      id: 'mix', title: 'Notes', fileSize: '1048576', ownerName: 'Yun',
+      thumbnailLink: 'https://lh3.googleusercontent.com/image',
+      owners: [{ displayName: 'Another owner', photoLink: 'https://lh3.googleusercontent.com/photo' }],
+    }] })
+    expect(view.getByText('Yun')).toBeTruthy()
+    expect(view.queryByRole('button', { name: /프로필 사진/ })).toBeNull()
+    expect(view.getByText('1 MiB')).toBeTruthy()
+    expect(view.getByRole('button', { name: 'Notes 이미지 불러오기' })).toBeTruthy()
+    expect(view.container.querySelector('img')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: 'Notes 여기서 보기' }))
+    expect(view.getByText('1048576 B')).toBeTruthy()
+  })
+
   it('keeps Slack text and exact send times in channel drilldown for the same author', () => {
     const messages = [{ text: 'First', ts: '1704067200.000123' }, { text: 'Second', ts: '1704067201.000456' }]
       .map(message => ({ ...message, channel: 'builds', user: 'Teo' }))

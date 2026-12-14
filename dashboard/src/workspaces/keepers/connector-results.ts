@@ -5,7 +5,7 @@ import {
   collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
-import { mediaTemplates } from './connector-media'
+import { mediaTemplates, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
@@ -62,18 +62,25 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
   const added = nonnegativeInt(row.additions)
   const deleted = nonnegativeInt(row.deletions)
-  const labels = Array.isArray(row.labels)
-    ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter(Boolean).join(', ') : undefined
+  const tags = Array.isArray(row.labels)
+    ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter((label): label is string => !!label) : []
+  const account = [asRecord(row.user), asRecord(row.author)].find(candidate => asString(candidate?.login))
+  const author = asString(account?.login)
+  const avatar = resultImage(account?.avatar_url ?? account?.avatarUrl, 'avatars.githubusercontent.com')
+  const profile = serviceLink(account?.html_url ?? account?.url, 'github.com') ?? undefined
+  const href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')
+  const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   const pull = kind === 'pull_request'
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
   const status = pull && merged ? 'merged'
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
   return {
     kind, title: '#' + number + ' · ' + title,
-    href: serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com'),
+    href, tags,
+    people: author ? [{ field: 'author', name: author, avatar, href: profile }] : [],
     metadata: meta({
-      status, author: asRecord(row.user)?.login ?? asRecord(row.author)?.login,
-      updated: date(row.updated_at ?? row.updatedAt), labels,
+      status, author, project: repository,
+      updated: date(row.updated_at ?? row.updatedAt), labels: tags.join(', '),
       comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
       head: ref(row.head), base: ref(row.base),
       added: added && '+' + added, deleted: deleted && '−' + deleted,
@@ -96,13 +103,19 @@ function driveFile(row: Row): ConnectorItem | null {
   if (!title || !asString(row.id)) return null
   const owners = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
   const folder = row.mimeType === 'application/vnd.google-apps.folder'
+  const owner = asString(row.ownerName) ?? asString(owners?.displayName) ?? asString(row.owner)
+  const avatar = owner && owner === asString(owners?.displayName)
+    ? resultImage(owners?.photoLink, '.googleusercontent.com') : undefined
+  const thumbnail = !folder ? resultImage(row.thumbnailLink, '.googleusercontent.com', 'drive.google.com') : undefined
   const bytes = row.fileSize ?? row.size
   const size = typeof bytes === 'string' && /^\d+$/.test(bytes) ? bytes : nonnegativeInt(bytes)
   return {
     kind: folder ? 'folder' : 'file', title,
     href: serviceLink(row.viewUrl ?? row.webViewLink, 'drive.google.com', 'docs.google.com'),
+    people: owner ? [{ field: 'owner', name: owner, avatar }] : [],
+    files: thumbnail ? [{ name: title, thumbnail }] : [],
     metadata: meta({
-      owner: row.ownerName ?? owners?.displayName ?? row.owner,
+      owner,
       updated: date(row.modifiedTime), type: folder ? '폴더' : row.mimeType,
       size: size && size + ' B', access: row.readOnly === true ? '읽기 전용' : undefined,
       editor: row.lastModifyingUserName ?? asRecord(row.lastModifyingUser)?.displayName,

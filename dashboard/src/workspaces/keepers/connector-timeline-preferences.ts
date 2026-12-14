@@ -64,16 +64,12 @@ function read(key: string | null): View {
   try {
     const raw = window.localStorage.getItem(key)
     if (!raw) return defaults
-    const stored = storedView(JSON.parse(raw))
-    const { filters } = stored
-    return filters.recentDays
-      ? { ...stored, filters: { ...filters, ...recentRange(filters.recentDays) } }
-      : stored
+    return storedView(JSON.parse(raw))
   } catch { return defaults }
 }
 
 // The owner remounts this hook whenever the account or workspace changes.
-// Persist only explicit actions, never a filter supplied by a deep link.
+// Persist the ordinary view, never a filter supplied by a deep link.
 export function useTimelinePreferences(key: string | null) {
   const [view, setView] = useState(() => read(key))
   const [saveFailed, setSaveFailed] = useState(false)

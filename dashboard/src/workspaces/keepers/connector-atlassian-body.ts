@@ -53,7 +53,7 @@ function link(text: ReactNode, target: unknown, base: string | null, key: number
     title=${href}>${text}</a>` : text
 }
 
-function markup(source: string, base: string | null): ReactNode {
+function markup(source: string, base: string | null, preview = false): ReactNode {
   const fragment = document.createElement('template')
   fragment.innerHTML = sanitizeHtml(source, {
     ALLOWED_TAGS: allowed, ALLOWED_ATTR: ['href', 'rowspan', 'colspan', 'class'], ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
@@ -72,7 +72,13 @@ function markup(source: string, base: string | null): ReactNode {
     const tag = node.nodeName.toLowerCase()
     if (!allowed.includes(tag)) return null
     const element = node as Element
-    if (tag === 'pre') return codeElement(element, key)
+    if (tag === 'pre') {
+      if (preview) {
+        const text = element.textContent ?? ''
+        return text.trim() ? html`<pre key=${key} className="ca-preview-code"><code>${text}</code></pre>` : null
+      }
+      return codeElement(element, key)
+    }
     const children = Array.from(node.childNodes, render)
     if (tag === 'a') return link(children, element.getAttribute('href'), base, key)
     if (tag === 'th' || tag === 'td') {
@@ -90,7 +96,7 @@ const blockTags = new Map([
   ['tableHeader', 'th'], ['tableCell', 'td'], ['panel', 'aside'], ['taskList', 'ul'], ['taskItem', 'li'],
 ])
 
-function adf(nodes: readonly unknown[], base: string | null): ReactNode {
+function adf(nodes: readonly unknown[], base: string | null, preview = false): ReactNode {
   // Empty wrappers, formatting and media IDs do not make a readable body.
   let readable = false
   function show(text: string | undefined) {
@@ -119,6 +125,7 @@ function adf(nodes: readonly unknown[], base: string | null): ReactNode {
         const source = node.content.map(raw => asString(asRecord(raw)?.text, '')).join('')
         if (!source.trim()) return null
         readable = true
+        if (preview) return html`<pre key=${key} className="ca-preview-code"><code>${source}</code></pre>`
         const language = asString(attrs?.language)?.toLowerCase() ?? ''
         return html`<${ConnectorCode} key=${key} source=${source} language=${language} />`
       }
@@ -146,10 +153,11 @@ function adf(nodes: readonly unknown[], base: string | null): ReactNode {
   return readable ? content : null
 }
 
-export function AtlassianBody({ body, href, label, children }: {
+export function AtlassianBody({ body, href, label, preview = false, children }: {
   readonly body: ConnectorBody
   readonly href: string | null
   readonly label?: string
+  readonly preview?: boolean
   readonly children?: ReactNode
 }) {
   const { format } = body
@@ -158,15 +166,15 @@ export function AtlassianBody({ body, href, label, children }: {
   const content = useMemo(() => {
     try {
       switch (format) {
-        case 'adf': return adf(adfContent ?? [], href)
-        case 'markdown': return markup(markdown.parse(text, { async: false }), href)
+        case 'adf': return adf(adfContent ?? [], href, preview)
+        case 'markdown': return markup(markdown.parse(text, { async: false }), href, preview)
           ?? (!text.includes('<') ? text : null)
-        case 'html': return markup(text, href)
+        case 'html': return markup(text, href, preview)
       }
     } catch {
       return null
     }
-  }, [format, text, adfContent, href])
-  if (!content) return children ?? html`<small>본문은 결과 원문에서 확인하세요.</small>`
-  return html`${label && html`<small>${label}</small>`}<div className="ca-body" dir="auto">${content}</div>`
+  }, [format, text, adfContent, href, preview])
+  if (!content) return children ?? (preview ? null : html`<small>본문은 결과 원문에서 확인하세요.</small>`)
+  return html`${!preview && label && html`<small>${label}</small>`}<div className=${preview ? 'ca-body ca-body--preview' : 'ca-body'} dir="auto">${content}</div>`
 }

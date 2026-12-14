@@ -471,7 +471,7 @@ type artifact_read_error =
    [artifact_missing_message] is used only for [Artifact_missing], which
    [read_page] returns from [Tool_blob_store.fetch_range] with
    [Ok None] — a well-formed sha256 that no store holds. A malformed handle
-   never reaches this sentence; it fails earlier as [invalid_artifact] through
+   never reaches this sentence; it fails earlier as [invalid_artifact_read] through
    [sha256_of_fields] and [Tool_output.validate_sha256].
 
    The sentence therefore sends the caller to a tool that can take the handle

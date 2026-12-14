@@ -175,6 +175,22 @@ class InstallerAndCliTests(unittest.TestCase):
             self.assertIn("panel-guest-c", cable_ids)
             self.assertIn("requests-host-a", cable_ids)
 
+            package = manifest_path.parent
+            for module in ("public_receiver.py", "receiver_breaks.py"):
+                self.assertEqual((package / module).read_bytes(), (RADIO_DIR / module).read_bytes())
+
+            # Start the receiver CLI outside the checkout using only published files.
+            if radio_web is not None:
+                proc = subprocess.run(
+                    [sys.executable, "-B", str(package / "public_receiver.py"), "--help"],
+                    cwd=tmp, env={**os.environ, "PYTHONPATH": ""},
+                    capture_output=True, text=True, timeout=15,
+                )
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                for filename, _ in radio_web.STATIC_FILES.values():
+                    self.assertEqual((package / "site" / filename).read_bytes(),
+                                     (RADIO_DIR / "site" / filename).read_bytes())
+
             # Idempotent reinstall succeeds on same digest
             res2 = self.installer.install_radio(self._base_args(root, data_dir))
             self.assertEqual(res2["digest"], res["digest"])

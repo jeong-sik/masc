@@ -1263,19 +1263,28 @@ receiver runs under a separate service supervisor on the same machine.
 Use the public worker port and the same origin as the station. Keep the
 Spotify local mirror and MASC operator port private.
 
-Run the receiver in the foreground from a checked-out release with Radio's
-Python dependencies. It uses `ffprobe` to verify clip durations. If your
+Radio's installer includes the receiver in the station package. It does
+not start a service, change the tunnel or register another Lane. Set
+`PACKAGE` to the parent directory of `manifest_path` in the publish
+receipt and `PYTHON` to the Python executable used by the worker.
+The receiver uses `ffprobe` to verify clip durations. If your
 service supervisor omits the media tools from `PATH`, add `--ffmpeg` with
 the path to the FFmpeg executable installed alongside `ffprobe`. Set this
 option separately from the Lane installer.
 
 ```sh
-python3 -B addons/radio/public_receiver.py \
+"$PYTHON" -B "$PACKAGE/public_receiver.py" \
   --origin https://radio.example.org --public-port 19424 \
   --listen-port 19426 --data-dir "$RADIO_HOME"
 ```
 
-1. Keep the existing tunnel pointed at the worker during staging. Check the
+For a source checkout, set `PACKAGE` to the release's `addons/radio`
+directory. On upgrades point both supervisors at the same release.
+An older receiver can forward the current player during normal service
+but serve an older page or omit a new script when the worker disconnects.
+Keep the previous release available until both services have switched.
+
+1. Leave the existing tunnel in place during staging. Check the
    new loopback port using the station's public Host header. Compare
    `/station`, `/on-air`, the current audio range and the channel list.
    A forwarded response carries `X-Radio-Receiver: origin`. A local station
@@ -1286,7 +1295,9 @@ python3 -B addons/radio/public_receiver.py \
 2. In a rehearsal, disconnect only the test worker. A new listener and a
    listener already tuned in should see `continuity: true` in the
    `/on-air` response. Confirm they share the same item ID and elapsed time.
-   Check a channel outside its scheduled hours. It should remain silent.
+   Load the page in a new browser session and check its local scripts
+   and stylesheet against the published `site/` files. Check a channel
+   outside its scheduled hours. It should remain silent.
 3. Restore the test worker. Confirm listeners return to its current item.
    Run the receiver from a stable release directory under your supervisor
    and route the tunnel to its loopback port. For rollback, switch the

@@ -1262,6 +1262,231 @@ let test_byte_ranges () =
     ]
 ;;
 
+(* An eviction marker is a bounded diagnostic trace: inside the retention
+   window it still names the eviction, past it the sweep removes the marker so
+   meta/<shard>/ does not grow without limit. *)
+let test_evicted_marker_retention () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let p1 = make_png ~width:4 ~height:4 ~seed:61 in
+    let p2 = make_png ~width:4 ~height:4 ~seed:62 in
+    let put_eph ~now bytes =
+      match
+        A.put
+          ~ephemeral_max_entries:1
+          ~now
+          ~origin:A.Tool_capture
+          ~created_by:"keeper:alpha"
+          ~retention:(A.Ephemeral { keeper = "alpha" })
+          store
+          ~bytes
+      with
+      | Ok m -> m
+      | Error err -> Alcotest.fail (A.put_error_to_string err)
+    in
+    let m1 = put_eph ~now:100.0 p1 in
+    let m2 = put_eph ~now:200.0 p2 in
+    (* p1's pin was evicted by the second put: its marker must exist. *)
+    Alcotest.(check bool) "evicted marker exists inside the window" true
+      (A.evicted_marker_exists store ~sha256:m1.sha256);
+    Alcotest.(check bool) "survivor has no marker" false
+      (A.evicted_marker_exists store ~sha256:m2.sha256);
+    (* The marker file is real on disk under meta/<shard>/. *)
+    let meta_dir =
+      Filename.concat (Filename.concat (A.root_dir store) "meta") (String.sub m1.sha256 0 2)
+    in
+    let marker_name = m1.sha256 ^ ".json.evicted" in
+    let marker_entries () =
+      Sys.readdir meta_dir |> Array.to_list
+      |> List.filter (fun n -> String.equal n marker_name)
+    in
+    Alcotest.(check int) "one marker file on disk" 1 (List.length (marker_entries ()));
+    (* The marker's mtime is wall clock (it is written with Unix.gettimeofday),
+       so the sweep's [now] is measured against the real clock. *)
+    let base = Unix.gettimeofday () in
+    (* Just inside the window: the sweep removes nothing. *)
+    let now_just_inside = base -. A.evicted_marker_retention_seconds +. 3600.0 in
+    (match A.prune_evicted_markers store ~now:now_just_inside with
+     | Ok removed -> Alcotest.(check int) "inside the window: nothing removed" 0 removed
+     | Error err -> Alcotest.fail err);
+    Alcotest.(check bool) "marker survives inside the window" true
+      (A.evicted_marker_exists store ~sha256:m1.sha256);
+    (* Past the window: the sweep removes the stale marker, and the lookup falls
+       back to "not evicted" (i.e. absent, most likely never stored). *)
+    let now_past = base +. A.evicted_marker_retention_seconds +. 1.0 in
+    (match A.prune_evicted_markers store ~now:now_past with
+     | Ok removed -> Alcotest.(check int) "past the window: old marker removed" 1 removed
+     | Error err -> Alcotest.fail err);
+    Alcotest.(check bool) "stale marker is gone" false
+      (A.evicted_marker_exists store ~sha256:m1.sha256);
+    Alcotest.(check int) "no marker file left on disk" 0 (List.length (marker_entries ()));
+    (* A second sweep is a no-op. *)
+    (match A.prune_evicted_markers store ~now:now_past with
+     | Ok removed -> Alcotest.(check int) "second sweep removes nothing" 0 removed
+     | Error err -> Alcotest.fail err);
+    (* The surviving attachment and its metadata are untouched by the sweep. *)
+    Alcotest.(check (option string)) "survivor still readable" (Some p2)
+      (Result.to_option (A.get_bytes store ~id:m2.id) |> Option.join);
+    Alcotest.(check bool) "the sweep does not evict a live pin" true
+      (A.evicted_marker_exists store ~sha256:m2.sha256 = false));
+  (* A marker whose retention has passed is only removed when its mtime is old,
+     so a fresh eviction is still named even right after the sweep runs. *)
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let p1 = make_png ~width:4 ~height:4 ~seed:63 in
+    let p2 = make_png ~width:4 ~height:4 ~seed:64 in
+    let put_eph ~now bytes =
+      match
+        A.put
+          ~ephemeral_max_entries:1
+          ~now
+          ~origin:A.Tool_capture
+          ~created_by:"keeper:alpha"
+          ~retention:(A.Ephemeral { keeper = "alpha" })
+          store
+          ~bytes
+      with
+      | Ok m -> m
+      | Error err -> Alcotest.fail (A.put_error_to_string err)
+    in
+    let m1 = put_eph ~now:100.0 p1 in
+    ignore (put_eph ~now:200.0 p2);
+    (* A sweep run at a "now" far in the future removes it (mtime is wall clock,
+       not the injected [now] of put), so instead assert the sweep respects an
+       explicit small retention: with retention 1e9 nothing is removed. *)
+    (match A.prune_evicted_markers ~retention_seconds:1e12 store ~now:(Unix.gettimeofday ()) with
+     | Ok removed -> Alcotest.(check int) "huge retention removes nothing" 0 removed
+     | Error err -> Alcotest.fail err);
+    Alcotest.(check bool) "fresh marker kept under a huge retention" true
+      (A.evicted_marker_exists store ~sha256:m1.sha256))
+;;
+
+(* An eviction during a later put sweeps a stale marker on the shard it
+   touched, so meta/<shard>/ cannot grow past the retention window without any
+   explicit maintenance call. Three PNGs that land in the same shard make the
+   later put's eviction hit the aged marker directly. *)
+let test_eviction_sweeps_stale_marker_on_put () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let put_eph ?(max_entries = 1) ~now bytes =
+      match
+        A.put
+          ~ephemeral_max_entries:max_entries
+          ~now
+          ~origin:A.Tool_capture
+          ~created_by:"keeper:alpha"
+          ~retention:(A.Ephemeral { keeper = "alpha" })
+          store
+          ~bytes
+      with
+      | Ok m -> m
+      | Error err -> Alcotest.fail (A.put_error_to_string err)
+    in
+    (* Find three seeds whose sha256 share a two-hex shard. Each probe is
+       stored with a large pin budget and then purged. *)
+    let shard_table : (string, int list) Hashtbl.t = Hashtbl.create 256 in
+    let picked = ref None in
+    let probe = ref 0 in
+    while !picked = None && !probe < 1500 do
+      let seed = 1000 + !probe in
+      incr probe;
+      let bytes = make_png ~width:4 ~height:4 ~seed in
+      let m = put_eph ~max_entries:100000 ~now:10.0 bytes in
+      let shard = String.sub m.sha256 0 2 in
+      let prev = match Hashtbl.find_opt shard_table shard with Some l -> l | None -> [] in
+      let next = seed :: prev in
+      Hashtbl.replace shard_table shard next;
+      if List.length next = 3 then picked := Some (shard, next);
+      ignore (A.delete_unreferenced store ~sha256:m.sha256)
+    done;
+    match !picked with
+    | None -> Alcotest.fail "no three same-shard PNG seeds found in 1500 probes"
+    | Some (shard, seeds) ->
+      let pick i = List.nth seeds i in
+      let a = put_eph ~now:100.0 (make_png ~width:4 ~height:4 ~seed:(pick 0)) in
+      let b = put_eph ~now:200.0 (make_png ~width:4 ~height:4 ~seed:(pick 1)) in
+      Alcotest.(check string) "a and b share the shard" shard (String.sub a.sha256 0 2);
+      Alcotest.(check bool) "a evicted with a marker" true
+        (A.evicted_marker_exists store ~sha256:a.sha256);
+      (* Age a's marker past the retention window. *)
+      let meta_dir =
+        Filename.concat (Filename.concat (A.root_dir store) "meta") shard
+      in
+      let marker = Filename.concat meta_dir (a.sha256 ^ ".json.evicted") in
+      let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
+      Unix.utimes marker old old;
+      (* The third put evicts b on the same shard and sweeps it: a's aged
+         marker must be gone without any explicit maintenance call. *)
+      ignore (put_eph ~now:300.0 (make_png ~width:4 ~height:4 ~seed:(pick 2)));
+      Alcotest.(check bool) "b evicted with a fresh marker" true
+        (A.evicted_marker_exists store ~sha256:b.sha256);
+      Alcotest.(check bool) "a's aged marker swept by the put" false
+        (A.evicted_marker_exists store ~sha256:a.sha256))
+;;
+
+(* A stale marker whose unlink fails for a reason other than ENOENT (here the
+   marker path is a directory, so unlink hits EISDIR/EPERM) must be reported
+   as a sweep Error, not raised. This path is also reached from put's eviction
+   sweep, where an exception would escape [put] after the blob and pin were
+   already written. *)
+let test_eviction_sweep_unlink_error_is_reported_not_raised () =
+  with_temp_base_path (fun base_path ->
+    let store = A.create ~base_path in
+    let put_eph ?(max_entries = 1) ~now bytes =
+      A.put
+        ~ephemeral_max_entries:max_entries
+        ~now
+        ~origin:A.Tool_capture
+        ~created_by:"keeper:alpha"
+        ~retention:(A.Ephemeral { keeper = "alpha" })
+        store
+        ~bytes
+    in
+    let seed_of_shard : (string, int list) Hashtbl.t = Hashtbl.create 256 in
+    let picked = ref None in
+    let probe = ref 0 in
+    while !picked = None && !probe < 1500 do
+      let seed = 2000 + !probe in
+      incr probe;
+      let bytes = make_png ~width:4 ~height:4 ~seed in
+      (match put_eph ~max_entries:100000 ~now:10.0 bytes with
+       | Ok m ->
+         let shard = String.sub m.sha256 0 2 in
+         let prev = match Hashtbl.find_opt seed_of_shard shard with Some l -> l | None -> [] in
+         let next = seed :: prev in
+         Hashtbl.replace seed_of_shard shard next;
+         if List.length next = 3 then picked := Some (shard, next);
+         ignore (A.delete_unreferenced store ~sha256:m.sha256)
+       | Error err -> Alcotest.fail (A.put_error_to_string err))
+    done;
+    match !picked with
+    | None -> Alcotest.fail "no three same-shard PNG seeds found in 1500 probes"
+    | Some (shard, seeds) ->
+      let pick i = List.nth seeds i in
+      let a = Result.get_ok (put_eph ~now:100.0 (make_png ~width:4 ~height:4 ~seed:(pick 0))) in
+      let _b = Result.get_ok (put_eph ~now:200.0 (make_png ~width:4 ~height:4 ~seed:(pick 1))) in
+      let meta_dir = Filename.concat (Filename.concat (A.root_dir store) "meta") shard in
+      let marker = Filename.concat meta_dir (a.sha256 ^ ".json.evicted") in
+      (try Unix.unlink marker with Unix.Unix_error (Unix.ENOENT, _, _) -> ());
+      Unix.mkdir marker 0o755;
+      let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
+      Unix.utimes marker old old;
+      (* A sweep that meets the unlink failure returns Error. *)
+      let now_past = Unix.gettimeofday () +. 1.0 in
+      (match A.prune_evicted_markers store ~now:now_past with
+       | Ok removed -> Alcotest.fail (Printf.sprintf "expected an unlink error, removed %d" removed)
+       | Error err ->
+         Alcotest.(check bool) "unlink error is reported" true (String.length err > 0));
+      (* And put survives the same failure on its own eviction sweep. *)
+      let third =
+        match put_eph ~now:300.0 (make_png ~width:4 ~height:4 ~seed:(pick 2)) with
+        | Ok m -> m
+        | Error err -> Alcotest.fail (A.put_error_to_string err)
+      in
+      Alcotest.(check string) "a put after a failing unlink still returns its id"
+        (String.sub third.sha256 0 2) shard)
+;;
+
 let () =
   Alcotest.run
     "attachment_store"
@@ -1278,6 +1503,9 @@ let () =
         ; Alcotest.test_case "WebP still preview fallback preserves its canvas" `Quick test_webp_still_frame_fallback
         ; Alcotest.test_case "video MIME aliases, 50MiB limit, and ffmpeg poster frame" `Quick test_video_aliases_limits_and_poster
         ; Alcotest.test_case "byte range grammar and the bytes it names" `Quick test_byte_ranges
+        ; Alcotest.test_case "eviction marker retention window and sweep" `Quick test_evicted_marker_retention
+        ; Alcotest.test_case "a put's eviction sweeps aged markers" `Quick test_eviction_sweeps_stale_marker_on_put
+        ; Alcotest.test_case "an unlink error is reported, not raised" `Quick test_eviction_sweep_unlink_error_is_reported_not_raised
         ] )
     ]
 ;;

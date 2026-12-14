@@ -1583,6 +1583,21 @@ let start_post_ready_owner_lanes
     ~run:(fun () ->
       Server_runtime_startup_maintenance.startup_sweep_orphan_hygiene state;
       startup_sweep_document_renderer state);
+  start_maintenance ~sw ~task:Evicted_marker_prune
+    ~run:(fun () ->
+      let base_path = (Mcp_server.workspace_config state).base_path in
+      let store = Attachment_store.create ~base_path in
+      match
+        Systhread_host.run ~label:"evicted-marker-prune" (fun () ->
+          Attachment_store.prune_evicted_markers store ~now:(Unix.gettimeofday ()))
+      with
+      | Ok 0 -> ()
+      | Ok pruned ->
+        Log.Server.info
+          "startup evicted marker prune: removed %d stale eviction marker(s)"
+          pruned
+      | Error detail ->
+        Log.Server.warn "startup evicted marker prune skipped: %s" detail);
   Server_runtime_startup_maintenance.report_unknown_typesafeai_exclusions
     ~base_path:(Mcp_server.workspace_config state).base_path;
   Server_runtime_startup_maintenance.report_unarmed_typesafeai_destinations ();

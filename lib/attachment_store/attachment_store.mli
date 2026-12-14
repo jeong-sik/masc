@@ -391,6 +391,20 @@ val prune_stale_renditions : t -> current_renderer_key:string -> (int, string) r
     Never removes renditions based on wall-clock age. Returns the number of
     removed renderer directories. *)
 
+val evicted_marker_retention_seconds : float
+(** Age after which an eviction marker stops being kept. The sweep
+    {!prune_evicted_markers} removes markers older than this window; until then
+    {!evicted_marker_exists} keeps naming the eviction. *)
+
+val prune_evicted_markers : ?retention_seconds:float -> t -> now:float -> (int, string) result
+(** Remove eviction markers under [meta/<shard>/] whose mtime is older than
+    [now -. retention_seconds] (default {!evicted_marker_retention_seconds}).
+    Markers inside the window, and every non-marker file, are left intact.
+    Fails closed on a directory read, stat, or unlink error (a marker that
+    vanished before the unlink is not an error): the first such failure stops
+    the rest of that shard, and of the whole sweep, and returns [Error].
+    Returns the number of removed marker files. *)
+
 val extract_att_ids : string -> string list
 (** Scan arbitrary text/JSON/JSONL for canonical [att_<64hex>] identifiers
     bounded cleanly away from adjacent hexadecimal characters. *)

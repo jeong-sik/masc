@@ -1178,6 +1178,27 @@ let evicted_marker_exists t ~sha256 =
       | Ok None | Error _ -> false)
 ;;
 
+(* Eviction markers are a bounded diagnostic trace: the newest markers name
+   recent evictions, older ones would otherwise accumulate for the life of the
+   store because a marker only disappears when the same bytes are stored again
+   or purged. A marker whose mtime is older than this window is removed by the
+   next sweep; after removal an absent lookup falls back to "most likely never
+   stored" (the note says so) instead of naming an eviction that may be ancient. *)
+let evicted_marker_retention_seconds = 14.0 *. 24.0 *. 3600.0
+
+let evicted_marker_suffix = ".json.evicted"
+
+let evicted_marker_sha256_of_name name =
+  let suffix_len = String.length evicted_marker_suffix in
+  let len = String.length name in
+  if len > suffix_len
+     && String.equal (String.sub name (len - suffix_len) suffix_len) evicted_marker_suffix
+  then (
+    let sha = String.sub name 0 (len - suffix_len) in
+    if is_valid_sha256 sha then Some sha else None)
+  else None
+;;
+
 let mark_ephemeral_evicted_unlocked t sha256 =
   let payload =
     Yojson.Safe.to_string
@@ -1189,6 +1210,95 @@ let mark_ephemeral_evicted_unlocked t sha256 =
   match ensure_owned_dir t (Filename.dirname path) with
   | Error _ as err -> err
   | Ok () -> Fs_compat.save_file_atomic_strict path payload
+;;
+
+(* Remove eviction markers under one [meta/<shard>] directory whose mtime is
+   older than [retention_seconds] before [now]. Fails closed on a directory
+   read error, a stat error, or a real unlink error: the first such failure
+   aborts the rest of this shard (and, from the full sweep, the rest of the
+   shards) and returns [Error]. A marker that vanished between readdir and
+   unlink ([ENOENT]) is not a failure. *)
+let prune_evicted_markers_in_shard_unlocked t ~shard ~now ~retention_seconds =
+  let shard_dir = Filename.concat (meta_root t) shard in
+  match Fs_compat.exact_path_kind ~follow:false shard_dir with
+  | Fs_compat.Exact_kind Unix.S_DIR ->
+    (match Sys.readdir shard_dir with
+     | entries ->
+       let removed = ref 0 in
+       let failure = ref None in
+       Array.iter
+         (fun name ->
+            match !failure, evicted_marker_sha256_of_name name with
+            | Some _, _ | None, None -> ()
+            | None, Some _ ->
+              let path = Filename.concat shard_dir name in
+              (match Unix.lstat path with
+               | st ->
+                 if now -. st.Unix.st_mtime > retention_seconds
+                 then (
+                   try
+                     Unix.unlink path;
+                     incr removed
+                   with
+                   | Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+                   | Unix.Unix_error (code, fn, arg) ->
+                     failure :=
+                       Some (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
+               | exception Unix.Unix_error (code, fn, arg) ->
+                 failure := Some (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))))
+         entries;
+       (match !failure with
+        | Some err -> Error err
+        | None -> Ok !removed)
+     | exception Sys_error msg -> Error msg
+     | exception Unix.Unix_error (code, fn, arg) ->
+       Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code)))
+  | Fs_compat.Exact_missing
+  | Fs_compat.Exact_unknown
+  | Fs_compat.Exact_kind
+      (Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK) ->
+    Ok 0
+;;
+
+let is_hex_shard name =
+  let is_hex c = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') in
+  String.length name = 2 && is_hex name.[0] && is_hex name.[1]
+;;
+
+let prune_evicted_markers ?(retention_seconds = evicted_marker_retention_seconds) t ~now =
+  with_store_lock (fun () ->
+    let root = meta_root t in
+    match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path root with
+    | Ok Fs_compat.Owned_directory_missing -> Ok 0
+    | Error rej -> Error (Fs_compat.owned_directory_chain_rejection_to_string rej)
+    | Ok (Fs_compat.Owned_directory _) ->
+      (match Sys.readdir root with
+       | shards ->
+         let removed = ref 0 in
+         let failure = ref None in
+         Array.iter
+           (fun shard ->
+              match !failure with
+              | Some _ -> ()
+              | None ->
+                if is_hex_shard shard
+                then (
+                  match
+                    prune_evicted_markers_in_shard_unlocked
+                      t
+                      ~shard
+                      ~now
+                      ~retention_seconds
+                  with
+                  | Ok n -> removed := !removed + n
+                  | Error err -> failure := Some err))
+           shards;
+         (match !failure with
+          | Some err -> Error err
+          | None -> Ok !removed)
+       | exception Sys_error msg -> Error msg
+       | exception Unix.Unix_error (code, fn, arg) ->
+         Error (Printf.sprintf "%s(%s): %s" fn arg (Unix.error_message code))))
 ;;
 
 let is_safe_path_segment s =
@@ -1485,22 +1595,42 @@ let prune_ephemeral_keeper_unlocked
            in
            if safe_to_delete
            then (
-             match delete_unreferenced_unlocked t ~sha256 with
-             | Ok _ ->
-               (* Metadata and bytes are gone; leave the one trace of the
-                  eviction behind so an absent lookup can name it. *)
-               (match mark_ephemeral_evicted_unlocked t sha256 with
-                | Ok () -> ()
-                | Error detail ->
-                  Printf.eprintf
-                    "masc.attachment_store: could not write eviction marker for %s: %s\n%!"
-                    sha256
-                    detail)
-             | Error detail ->
-               Printf.eprintf
-                 "masc.attachment_store: failed deleting unreferenced ephemeral blob %s: %s\n%!"
-                 sha256
-                 detail)))
+             (match delete_unreferenced_unlocked t ~sha256 with
+              | Ok _ ->
+                (* Metadata and bytes are gone; leave the one trace of the
+                   eviction behind so an absent lookup can name it. *)
+                (match mark_ephemeral_evicted_unlocked t sha256 with
+                 | Ok () -> ()
+                 | Error detail ->
+                   Printf.eprintf
+                     "masc.attachment_store: could not write eviction marker for %s: %s\n%!"
+                     sha256
+                     detail)
+              | Error detail ->
+                Printf.eprintf
+                  "masc.attachment_store: failed deleting unreferenced ephemeral blob %s: %s\n%!"
+                  sha256
+                  detail);
+             (* Keep the marker set bounded as evictions accumulate: a marker
+                older than the retention window is dropped on the shard this
+                eviction touched. Already inside the store lock, so use the
+                unlocked shard sweep. It runs whether or not the deletion and
+                marker write above succeeded — an aged marker is stale either
+                way — and its own failure is reported only as a warning so a
+                cleanup problem never turns this eviction into an exception. *)
+             (match
+                prune_evicted_markers_in_shard_unlocked
+                  t
+                  ~shard:(shard_of_sha256 sha256)
+                  ~now:(Unix.gettimeofday ())
+                  ~retention_seconds:evicted_marker_retention_seconds
+              with
+              | Ok _ -> ()
+              | Error detail ->
+                Printf.eprintf
+                  "masc.attachment_store: skipped eviction marker sweep for shard %s: %s\n%!"
+                  (shard_of_sha256 sha256)
+                  detail))))
       sorted)
 ;;
 

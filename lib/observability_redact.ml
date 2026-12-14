@@ -102,7 +102,12 @@ let truncated_marker = (truncated_key, `Bool true)
 
 let truncated_element = `Assoc [ truncated_marker ]
 
-let marker_len = String.length (Yojson.Safe.to_string truncated_element)
+let marker_element_len = String.length (Yojson.Safe.to_string truncated_element)
+
+let marker_member_len =
+  String.length (Yojson.Safe.to_string (`String truncated_key))
+  + 1
+  + String.length (Yojson.Safe.to_string (`Bool true))
 
 (* A serialized string is wrapped in two quote characters, so a string cut to
    [budget] bytes must leave room for them. *)
@@ -112,50 +117,151 @@ let string_quote_len = 2
    a budget below this floor cannot make progress; the recursion stops there. *)
 let min_budget = 8
 
+let serialized_len (json : Yojson.Safe.t) : int =
+  String.length (Yojson.Safe.to_string json)
+
+(* Longest UTF-8-aligned prefix of [s] whose compact JSON serialization fits
+   within [budget] bytes. Measuring the escaped serialization directly handles
+   multibyte UTF-8 and escape expansion (e.g. [\n] -> [\\n]) in one pass. *)
+let shrink_string_to_budget (budget : int) (s : string) : string * int =
+  if budget < string_quote_len then ("", string_quote_len)
+  else
+    let hi_init = min (String.length s) (budget - string_quote_len) in
+    let fits n =
+      let cut = String_util.utf8_char_boundary s n in
+      serialized_len (`String (String.sub s 0 cut)) <= budget
+    in
+    if fits hi_init then
+      let cut = String_util.utf8_char_boundary s hi_init in
+      let prefix = String.sub s 0 cut in
+      (prefix, serialized_len (`String prefix))
+    else
+      let rec search lo hi =
+        if lo >= hi then lo
+        else
+          let mid = lo + ((hi - lo + 1) / 2) in
+          if fits mid then search mid hi else search lo (mid - 1)
+      in
+      let best = String_util.utf8_char_boundary s (search 0 hi_init) in
+      let prefix = String.sub s 0 best in
+      (prefix, serialized_len (`String prefix))
+
 (* A tool output that is a JSON document must not be cut at a byte boundary:
    the stored string stops parsing, so the TUI falls back to raw bytes instead
    of the structure (issue #37804). Shrink the document itself — drop trailing
    members/elements and mark the cut — so the stored value stays valid JSON.
-   [budget] is a byte budget for the serialized form. *)
-let rec shrink_json_to_budget (budget : int) (json : Yojson.Safe.t) : Yojson.Safe.t =
-  if String.length (Yojson.Safe.to_string json) <= budget then json
+   [budget] is a byte budget for the serialized form.
+
+   Returns [(shrunk, byte_len, unmarked_cut)], where [unmarked_cut] is [true]
+   only when a leaf string was shortened without a container marker of its own.
+   Children receive the remaining byte budget rather than [budget / 2] per
+   nesting level, so wrapped payloads (e.g. [{"data": {"issues": [...]}}]) keep
+   complete leading items instead of wasting budget and mangling early items. *)
+let rec shrink_node (budget : int) (json : Yojson.Safe.t)
+  : Yojson.Safe.t * int * bool =
+  let full_len = serialized_len json in
+  if full_len <= budget then (json, full_len, false)
   else
     match json with
-    | `Assoc fields ->
-      let rec keep acc budget = function
-        | [] -> List.rev acc
-        | (key, value) :: rest ->
-          let value' = shrink_json_to_budget (max min_budget (budget / 2)) value in
-          let acc' = (key, value') :: acc in
-          if String.length (Yojson.Safe.to_string (`Assoc (List.rev acc'))) <= budget
-          then keep acc' budget rest
-          else List.rev acc
+    | `String s ->
+      let prefix, len = shrink_string_to_budget budget s in
+      (`String prefix, len, true)
+    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as scalar ->
+      (scalar, full_len, false)
+    | `List items ->
+      let rec keep acc used = function
+        | [] -> (List.rev acc, used)
+        | item :: rest ->
+          let is_empty = match acc with [] -> true | _ :: _ -> false in
+          let comma_before_item = if is_empty then 0 else 1 in
+          (* Reserve one comma plus [truncated_element] after [item]. *)
+          let rem =
+            budget - used - comma_before_item - 1 - marker_element_len
+          in
+          if rem <= 0 then (List.rev acc, used)
+          else
+            let item_len = serialized_len item in
+            if item_len <= rem then
+              keep (item :: acc) (used + comma_before_item + item_len) rest
+            else if not is_empty then
+              (* Stop cleanly at an element boundary once at least one complete
+                 element has been kept. *)
+              (List.rev acc, used)
+            else if rem < min_budget then ([], used)
+            else
+              let item', item'_len, _ = shrink_node rem item in
+              if item'_len <= rem then ([ item' ], used + item'_len)
+              else ([], used)
       in
+      let kept, used = keep [] 2 items in
+      let comma_before_marker = match kept with [] -> 0 | _ :: _ -> 1 in
+      let out = `List (kept @ [ truncated_element ]) in
+      (out, used + comma_before_marker + marker_element_len, false)
+    | `Assoc raw_fields ->
       (* A member already named [_truncated] would appear twice once the
          marker is appended, so it gives way to the marker. *)
-      let fields = List.filter (fun (key, _) -> key <> truncated_key) fields in
-      `Assoc
-        (keep [] (max min_budget (budget - marker_len)) fields @ [ truncated_marker ])
-    | `List items ->
-      let rec keep acc budget = function
-        | [] -> List.rev acc
-        | value :: rest ->
-          let value' = shrink_json_to_budget (max min_budget (budget / 2)) value in
-          let acc' = value' :: acc in
-          if String.length (Yojson.Safe.to_string (`List (List.rev acc'))) <= budget
-          then keep acc' budget rest
-          else List.rev acc
+      let had_truncated =
+        List.exists (fun (key, _) -> String.equal key truncated_key) raw_fields
       in
-      `List
-        (keep [] (max min_budget (budget - marker_len)) items
-        @ [ truncated_element ])
-    | `String s ->
-      let cut =
-        String_util.utf8_char_boundary s
-          (min (String.length s) (max 0 (budget - string_quote_len)))
+      let fields =
+        if had_truncated then
+          List.filter
+            (fun (key, _) -> not (String.equal key truncated_key))
+            raw_fields
+        else raw_fields
       in
-      `String (String.sub s 0 cut)
-    | (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _) as scalar -> scalar
+      let marker_reserve_if_cut = 1 + marker_member_len in
+      let rec keep acc used = function
+        | [] -> (List.rev acc, used, had_truncated)
+        | (key, value) :: rest ->
+          let comma_before_key = match acc with [] -> 0 | _ :: _ -> 1 in
+          let has_rest = match rest with [] -> false | _ :: _ -> true in
+          let entry_overhead =
+            comma_before_key + serialized_len (`String key) + 1
+          in
+          let val_len = serialized_len value in
+          let rem_if_whole =
+            budget - used - entry_overhead
+            - (if has_rest || had_truncated then marker_reserve_if_cut else 0)
+          in
+          if val_len <= rem_if_whole then
+            keep ((key, value) :: acc) (used + entry_overhead + val_len) rest
+          else
+            let child_can_self_mark =
+              match value with
+              | `Assoc _ | `List _ -> true
+              | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ ->
+                false
+            in
+            let need_parent_marker =
+              had_truncated || has_rest || not child_can_self_mark
+            in
+            let rem_for_shrunk =
+              budget - used - entry_overhead
+              - (if need_parent_marker then marker_reserve_if_cut else 0)
+            in
+            if rem_for_shrunk < min_budget then (List.rev acc, used, true)
+            else
+              let val', val'_len, child_unmarked =
+                shrink_node rem_for_shrunk value
+              in
+              if val'_len <= rem_for_shrunk then
+                ( List.rev ((key, val') :: acc)
+                , used + entry_overhead + val'_len
+                , need_parent_marker || child_unmarked )
+              else (List.rev acc, used, true)
+      in
+      let kept, used, need_marker = keep [] 2 fields in
+      if need_marker then
+        let comma = match kept with [] -> 0 | _ :: _ -> 1 in
+        let out = `Assoc (kept @ [ truncated_marker ]) in
+        (out, used + comma + marker_member_len, false)
+      else (`Assoc kept, used, false)
+;;
+
+let shrink_json_to_budget (budget : int) (json : Yojson.Safe.t) : Yojson.Safe.t =
+  let shrunk, _, _ = shrink_node budget json in
+  shrunk
 ;;
 
 (* A JSON document is redacted leaf by leaf ([redact_json_strings]): each

@@ -1399,6 +1399,89 @@ type KeeperAddonSubscription {
   wake: Boolean!
 }
 
+type KeeperAsk {
+  askId: String!
+  keeper: String!
+  askedAt: Float!
+  sourceTurnRef: KeeperAskSourceTurnRef
+  context: String
+  taskId: String
+  goalId: String
+  questions: [KeeperAskQuestion!]!
+  resolution: KeeperAskResolution!
+}
+
+type KeeperAskAnswered {
+  answeredAt: Float!
+  answeredQuestionIds: [String!]!
+}
+
+type KeeperAskChoice {
+  choiceId: String!
+  label: String!
+  description: String
+}
+
+type KeeperAskFreeText {
+  allowed: Boolean!
+  hint: String
+}
+
+enum KeeperAskMode {
+  SINGLE
+  MULTI
+}
+
+type KeeperAskOpen {
+  open: Boolean!
+}
+
+type KeeperAskQuestion {
+  questionId: String!
+  header: String!
+  prompt: String!
+  mode: KeeperAskMode!
+  freeText: KeeperAskFreeText!
+  choices: [KeeperAskChoice!]!
+}
+
+union KeeperAskResolution = KeeperAskAnswered | KeeperAskOpen | KeeperAskWithdrawn
+
+enum KeeperAskScope {
+  KEEPER
+  FLEET
+}
+
+type KeeperAskSourceTurnRef {
+  traceId: String!
+  absoluteTurn: Int!
+}
+
+type KeeperAskWithdrawn {
+  reason: String!
+  withdrawnAt: Float!
+}
+
+type KeeperAsksList {
+  scope: KeeperAskScope!
+  keeper: String
+  keeperCount: Int
+  openCount: Int!
+  returned: Int!
+  asks: [KeeperAsk!]!
+}
+
+type KeeperAsksNotFound {
+  keeperName: String!
+  detail: String!
+}
+
+union KeeperAsksResult = KeeperAsksList | KeeperAsksNotFound | KeeperAsksUnavailable
+
+type KeeperAsksUnavailable {
+  detail: String!
+}
+
 type KeeperBoardAttention {
   keepers: [KeeperBoardAttentionKeeper!]!
   errors: [KeeperBoardAttentionReadError!]!
@@ -2981,6 +3064,8 @@ type Query {
   boardSubBoards: BoardSubBoardsResult!
   boardPost(commentFocus: String, commentLimit: Int, commentOffset: Int, id: String!): BoardPostResult!
   boardPosts(author: String, excludeAutomation: Boolean, excludeSystem: Boolean, hearth: String, limit: Int, offset: Int, query: String, signalOnly: Boolean, sortBy: BoardSortOrder, subBoard: String): BoardPostsPage!
+  keeperAsks(includeResolved: Boolean, keeper: String): KeeperAsksResult!
+  scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
 }
 
 type Repository {
@@ -3555,6 +3640,408 @@ union SavePatchResult = PatchAlreadyExists | PatchAuthorityDenied | PatchStorage
 
 type SavePatchSuccess {
   patch: PatchbayPatch!
+}
+
+type ScheduleActor {
+  actorId: String!
+  kind: ScheduleActorKind!
+  displayName: String
+}
+
+enum ScheduleActorKind {
+  HUMAN_OPERATOR
+  AUTOMATED_ACTOR
+  SYSTEM
+}
+
+type ScheduleCancellation {
+  cancelledBy: ScheduleActor!
+  reason: String!
+}
+
+type ScheduleDispatchReceipt {
+  kind: ScheduleDispatchReceiptKind!
+  rawKind: String
+  keeperName: String
+  installationId: String
+  instanceId: String
+  requestId: String
+  occurrenceId: String
+  stimulusId: String
+  occurrenceStatus: String
+  activationStatus: String
+  activationReason: String
+  activationDetail: String
+  reason: String
+}
+
+enum ScheduleDispatchReceiptKind {
+  KEEPER_WAKE_ENQUEUED
+  LANE_ACT_HANDED_OVER
+  KEEPER_RECEIPT_DELIVERED
+  PATCHBAY_TICK_EMITTED
+  UNRECOGNIZED
+}
+
+type ScheduleFsm {
+  state: ScheduleFsmState!
+  activeCount: Int!
+  terminalCount: Int!
+  nextDueAt: String
+  nextDueAtUnix: Float
+}
+
+enum ScheduleFsmState {
+  RUNNING
+  DUE
+  SCHEDULED
+  IDLE
+}
+
+type ScheduleGithubChecksWatch {
+  repo: String!
+  sha: String!
+  url: String!
+}
+
+type ScheduleGithubRunWatch {
+  repo: String!
+  runId: String!
+  runAttempt: Int
+  url: String!
+}
+
+type ScheduleHoldPreviousOccurrenceUnconsumed {
+  previousOccurrenceUnconsumed: Boolean!
+}
+
+union ScheduleHoldReason = ScheduleHoldPreviousOccurrenceUnconsumed | ScheduleHoldTargetIntakeFenced | ScheduleHoldWaitingUntil
+
+type ScheduleHoldTargetIntakeFenced {
+  target: String!
+  fenceOwner: String!
+}
+
+type ScheduleHoldWaitingUntil {
+  until: Float!
+  untilIso: String!
+}
+
+type ScheduleKeeperWakeDefinition {
+  keeperName: String!
+  message: String!
+  title: String
+  urgency: ScheduleKeeperWakeUrgency
+  delivery: ScheduleKeeperWakeDelivery
+  watch: ScheduleKeeperWatch
+}
+
+enum ScheduleKeeperWakeDelivery {
+  QUEUE
+  RECEIPT
+  PATCHBAY
+}
+
+enum ScheduleKeeperWakeUrgency {
+  IMMEDIATE
+  NORMAL
+  LOW
+}
+
+union ScheduleKeeperWatch = ScheduleGithubChecksWatch | ScheduleGithubRunWatch
+
+type ScheduleLaneActDefinition {
+  installationId: String!
+  actionJson: String!
+}
+
+type ScheduleOpaquePayloadDefinition {
+  kind: String
+  payloadJson: String!
+}
+
+union SchedulePayloadDefinition = ScheduleKeeperWakeDefinition | ScheduleLaneActDefinition | ScheduleOpaquePayloadDefinition
+
+enum SchedulePayloadSupport {
+  SUPPORTED
+  UNSUPPORTED
+  UNKNOWN
+}
+
+type ScheduleQueueEvidence {
+  status: ScheduleQueueStatus!
+  keeperName: String
+  resolvedOwner: String
+  transferTarget: String
+  terminalOutcome: String
+  terminalReason: String
+  transitionId: String
+  pendingCount: Int
+  matchedBucket: String
+  matchedArrivedAt: Float
+  matchedAgeSeconds: Float
+  reason: String
+}
+
+enum ScheduleQueueStatus {
+  MATCHED_PENDING
+  RETAINED_TERMINAL_WAKE
+  WITHDRAWN_AT_CANCEL
+  NOT_FOUND
+  MATCHED_TERMINAL_COMPLETED
+  MATCHED_TERMINAL_CANCELLED
+  TERMINAL_PROJECTION_PENDING
+  TRANSFER_PROJECTION_PENDING
+  EVIDENCE_INVALID
+  READ_ERROR
+  UNRECOGNIZED_RECEIPT
+}
+
+type ScheduleReactionEvidence {
+  status: ScheduleReactionStatus!
+  keeperName: String
+  stimulusId: String
+  stimulusSeen: Boolean
+  turnStartedSeen: Boolean
+  turnFinishedDisposition: ScheduleTurnDisposition
+  eventQueueAckSeen: Boolean
+  eventQueueCancelledSeen: Boolean
+  matchedRecordCount: Int
+  quarantinedRecordCount: Int
+  stimulusRecordedAt: Float
+  stimulusRecordedAtIso: String
+  turnStartedRecordedAt: Float
+  turnStartedRecordedAtIso: String
+  turnFinishedRecordedAt: Float
+  turnFinishedRecordedAtIso: String
+  eventQueueAckRecordedAt: Float
+  eventQueueAckRecordedAtIso: String
+  eventQueueCancelledRecordedAt: Float
+  eventQueueCancelledRecordedAtIso: String
+  latestRecordedAt: Float
+  latestRecordedAtIso: String
+  reason: String
+}
+
+enum ScheduleReactionStatus {
+  CONFLICTING_TERMINAL_EVIDENCE
+  MATCHED_TERMINAL_CANCELLED
+  MATCHED_CONSUMED_ACK
+  MATCHED_TURN_FINISHED
+  MATCHED_TURN_STARTED
+  MATCHED_STIMULUS
+  NOT_FOUND
+  QUARANTINED
+  READ_ERROR
+  MISSING_STIMULUS_ID
+  INVALID_STIMULUS_ID
+  UNRECOGNIZED_RECEIPT
+}
+
+union ScheduleRecurrence = ScheduleRecurrenceCron | ScheduleRecurrenceDaily | ScheduleRecurrenceInterval | ScheduleRecurrenceOneShot
+
+type ScheduleRecurrenceCron {
+  expression: String!
+  timezone: String!
+}
+
+type ScheduleRecurrenceDaily {
+  hour: Int!
+  minute: Int!
+  second: Int!
+  timezone: String!
+}
+
+type ScheduleRecurrenceInterval {
+  intervalSec: Int!
+}
+
+type ScheduleRecurrenceOneShot {
+  oneShot: Boolean!
+}
+
+type ScheduleRequest {
+  scheduleInstanceId: String!
+  scheduleId: String!
+  status: ScheduleStatus!
+  source: ScheduleSource!
+  requestedBy: ScheduleActor!
+  scheduledBy: ScheduleActor!
+  requestedAt: Float!
+  requestedAtIso: String!
+  createdAt: Float
+  createdAtIso: String
+  editedAt: Float
+  editedAtIso: String
+  cancelledAt: Float
+  cancelledAtIso: String
+  cancellation: ScheduleCancellation
+  dueAt: Float!
+  dueAtIso: String!
+  nextDueAt: Float
+  nextDueAtIso: String
+  expiresAt: Float
+  expiresAtIso: String
+  recurrence: ScheduleRecurrence!
+  recurrenceKind: String!
+  recurrenceSummary: String!
+  payloadDigest: String!
+  payloadKind: String
+  payloadSupport: SchedulePayloadSupport!
+  payloadDispatchTool: String
+  payloadTarget: String
+  payloadKeeperName: String
+  payloadSummary: String
+  definition: SchedulePayloadDefinition!
+  lastWake: ScheduleWake
+  keeperQueueEvidence: ScheduleQueueEvidence
+  runnerHold: ScheduleRunnerHold
+}
+
+type ScheduleRunnerHold {
+  occurrenceId: String!
+  dueAt: Float!
+  dueAtIso: String!
+  reason: ScheduleHoldReason!
+  observedAt: Float!
+  observedAtIso: String!
+}
+
+enum ScheduleRunnerStatus {
+  NOT_STARTED
+  RUNNING
+  STALE
+  DEGRADED
+  OK
+}
+
+enum ScheduleSource {
+  OPERATOR_REQUEST
+  AUTOMATED_REQUEST
+  SYSTEM_REQUEST
+}
+
+enum ScheduleStatus {
+  SCHEDULED
+  DUE
+  RUNNING
+  SUCCEEDED
+  FAILED
+  CANCELLED
+  EXPIRED
+}
+
+type ScheduleStatusCounts {
+  scheduled: Int!
+  due: Int!
+  running: Int!
+  succeeded: Int!
+  failed: Int!
+  cancelled: Int!
+  expired: Int!
+}
+
+enum ScheduleTurnDisposition {
+  COMPLETED
+  CHECKPOINTED
+  INPUT_REQUIRED
+  CANCELLED
+  SKIPPED
+  FAILED
+  RESTED
+}
+
+type ScheduleWake {
+  scheduleInstanceId: String!
+  scheduleId: String!
+  attemptId: String
+  status: ScheduleWakeStatus!
+  settlementKind: ScheduleWakeSettlementKind
+  dueAt: Float!
+  dueAtIso: String!
+  startedAt: Float!
+  startedAtIso: String!
+  finishedAt: Float
+  finishedAtIso: String
+  payloadDigest: String!
+  error: String
+  dispatchReceipt: ScheduleDispatchReceipt
+  keeperReactionEvidence: ScheduleReactionEvidence
+}
+
+type ScheduleWakeCounts {
+  retained: Int!
+  running: Int!
+  succeeded: Int!
+  failed: Int!
+  activeWithFailedNewestWake: Int!
+  retentionPerSchedule: Int!
+}
+
+enum ScheduleWakeSettlementKind {
+  ACCEPTED
+  SCHEDULE_REJECTED
+  OCCURRENCE_REJECTED
+  RETRYABLE_FAILURE
+  PROCESS_INTERRUPTED
+  UNSUPPORTED_PAYLOAD
+  CANCELLED_SCHEDULE
+  ORPHANED_ATTEMPT
+}
+
+enum ScheduleWakeStatus {
+  RUNNING
+  SUCCEEDED
+  FAILED
+}
+
+type ScheduledAutomationDetail {
+  generatedAt: String!
+  scheduleId: String!
+  runnerStatus: ScheduleRunnerStatus!
+  request: ScheduleRequest!
+  wakes: [ScheduleWake!]!
+  priorWakes: [ScheduleWake!]!
+  wakeCount: Int!
+  wakeRetentionPerSchedule: Int!
+}
+
+type ScheduledAutomationInvalidCursor {
+  detail: String!
+}
+
+type ScheduledAutomationInvalidId {
+  generatedAt: String!
+  detail: String!
+}
+
+type ScheduledAutomationNotFound {
+  generatedAt: String!
+  scheduleId: String!
+}
+
+type ScheduledAutomationPage {
+  generatedAt: String!
+  payloadTargetSelector: String
+  activeOnlySelector: Boolean!
+  runnerStatus: ScheduleRunnerStatus!
+  requestCount: Int!
+  requestLimit: Int!
+  keeperTargets: [String!]
+  truncated: Boolean!
+  pageCursor: String
+  nextCursor: String
+  counts: ScheduleStatusCounts!
+  wakeCounts: ScheduleWakeCounts!
+  fsm: ScheduleFsm!
+  requests: [ScheduleRequest!]!
+}
+
+union ScheduledAutomationResult = ScheduledAutomationDetail | ScheduledAutomationInvalidCursor | ScheduledAutomationInvalidId | ScheduledAutomationNotFound | ScheduledAutomationPage | ScheduledAutomationUnavailable
+
+type ScheduledAutomationUnavailable {
+  generatedAt: String!
+  detail: String!
 }
 
 union SetKeeperGroupResult = KeeperGroupNotFound | KeeperGroupValidationFailure | KeeperProfileNotFound | SetKeeperGroupSuccess

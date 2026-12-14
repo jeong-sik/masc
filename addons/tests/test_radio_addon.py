@@ -2548,6 +2548,22 @@ models = ["runtime", "eleven_flash_v2_5"]
     async def test_prepared_wake_lost_receipt_as_its_question_starts_keeps_its_wire(self):
         self.assertEqual(await self._start_question_during_attempt(None), [])
 
+    async def test_prepared_wake_held_off_air_keeps_its_reservation(self):
+        from worker import _deliver_one_signal
+
+        await self._question_during_music()
+        pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK]
+        # The station leaves live mode between selection and delivery.
+        with (patch.object(self.store, "mode", return_value=PlaybackMode.OFF),
+              patch("worker.deliver") as send):
+            await _deliver_one_signal(self.store, self.root, 8935, "radio", pending)
+        send.assert_not_awaited()
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+
     async def _attempt_prepared_wake(self, exit_code, *, response=b"\n000", spawn_error=None):
         import patchbay_signal
         from worker import deliver_signal

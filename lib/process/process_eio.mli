@@ -342,9 +342,10 @@ val spawn_streaming_child :
   string list ->
   ('tag streaming_child, spawn_refusal) result
 (** A child that streams a protocol over stdin and stdout. Each of the two is
-    a stream socket pair whose buffers hold 1 MiB, so one large message goes
-    out in one write; a macOS pipe written non-blocking takes 512 bytes at a
-    time (#59455). stderr is an [Eio.Process.pipe]. The ends and
+    a stream socket pair whose writing end has a 1 MiB send buffer, so on
+    macOS a message up to that size goes out in one write; a macOS pipe
+    written non-blocking takes 512 bytes at a time (#59455). Linux caps the
+    buffer at twice net.core.wmem_max. stderr is an [Eio.Process.pipe]. The ends and
     {!spawn_child} are one refusal boundary: an end that cannot be made
     ([EMFILE], [ENFILE], [ENOBUFS], [ENOMEM], [EACCES]) is a [Spawn_failed]
     with its errno, so its outlook comes from {!unix_error_spawn_outlook}

@@ -1070,8 +1070,8 @@ let control_phase_label = function
    30 seconds. Past that it runs the turn without MASC tools and records
    TOOLS_LIST_FAILED only in its own transcript (#59455). One line per handshake
    step carries two wall-clock milliseconds: read_at_ms, once the request line
-   has been read and parsed, and answered_at_ms, once the answer has been
-   written to the client's stdin pipe. Laid next to the client transcript's
+   has been read and parsed, and answered_at_ms, once the kernel holds the
+   whole answer in the client's stdin, not once the client has read it. Laid next to the client transcript's
    enqueue and dequeue times, a late read_at_ms puts the wait before MASC
    reached the request, and a large handler_ms puts it inside the answer. Tool
    calls are not handshake steps. The handshake runs after the prompt, so

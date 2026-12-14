@@ -372,23 +372,27 @@ let child_pipe ~sw mgr ~executable =
    answer then went out in about 1,078 writes, each waiting for the client
    to read and for this domain to resume the writing fiber; under load that
    chain reached the client's 30 s MCP timeout (#59455). A stream socket
-   holds what SO_SNDBUF/SO_RCVBUF say whatever its blocking mode, so stdin
-   and stdout are socket pairs sized to take such an answer in one write.
-   Linux caps the request at net.core.wmem_max / rmem_max (doubled), still
-   above its 64 KiB pipe. *)
-let stream_buffer_bytes = 1 lsl 20
+   takes as much as its writer's SO_SNDBUF whatever its blocking mode (the
+   reader's SO_RCVBUF does not change that for AF_UNIX: measured on macOS,
+   and Linux checks only the sender), so stdin and stdout are socket pairs
+   whose writing end is sized to take such an answer in one write on macOS.
+   Linux caps the request at twice net.core.wmem_max (about 416 KiB with the
+   default), so a larger line takes a few writes there, still far fewer
+   than through its 64 KiB pipe. *)
+let stream_send_buffer_bytes = 1 lsl 20
 
 (* One socket pair carrying one direction: [writer] sends, [reader]
    receives. [socketpair(2)] can fail with EACCES besides the descriptor and
    memory errnos; eio raises that one as [Fs.Permission_denied]
    (eio_posix err.ml [wrap]). [setsockopt] is called here, so its errno
-   (ENOBUFS above kern.ipc.maxsockbuf) arrives raw. Every one refuses the
-   spawn with its errno, like a pipe that cannot be made. *)
+   (ENOBUFS when kern.ipc.maxsockbuf is below the request) arrives raw.
+   Every one refuses the spawn with its errno, like a pipe that cannot be
+   made. *)
 let child_stream ~sw ~executable =
   let refused error = Error (Spawn_failed { executable; error }) in
-  let sized end_ option =
-    Eio_unix.Fd.use_exn "setsockopt" (Eio_unix.Resource.fd end_) (fun fd ->
-      Unix.setsockopt_int fd option stream_buffer_bytes)
+  let sized writer =
+    Eio_unix.Fd.use_exn "setsockopt" (Eio_unix.Resource.fd writer) (fun fd ->
+      Unix.setsockopt_int fd Unix.SO_SNDBUF stream_send_buffer_bytes)
   in
   match Eio_unix.Net.socketpair_stream ~sw () with
   | exception Unix.Unix_error (error, _, _) -> refused error
@@ -397,10 +401,7 @@ let child_stream ~sw ~executable =
       Eio.Io (Eio.Fs.E (Eio.Fs.Permission_denied (Eio_unix.Unix_error (error, _, _))), _) ->
     refused error
   | writer, reader ->
-    (match
-       sized writer Unix.SO_SNDBUF;
-       sized reader Unix.SO_RCVBUF
-     with
+    (match sized writer with
      | () -> Ok (writer, reader)
      | exception Unix.Unix_error (error, _, _) -> refused error)
 
@@ -412,8 +413,8 @@ let line_end = Cstruct.of_string "\n"
    through a 4 KiB buffer ([Eio.Flow.Pi.simple_copy]), and eio_posix yields
    to every runnable fiber before each write (low_level.ml
    [do_nonblocking]), so a 550 KB line waited behind the rest of the domain
-   about 135 times. [write] hands the whole line to one writev, and the
-   socket buffer takes it at once. *)
+   about 135 times. [write] hands the whole line to one writev and loops
+   only over what the send buffer could not take. *)
 let write_line (stdin : stdin_writer) line =
   Eio.Flow.write stdin [ Cstruct.of_string line; line_end ]
 

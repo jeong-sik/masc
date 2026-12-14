@@ -315,12 +315,14 @@ let test_spawn_streaming_child_round_trips () =
      | `Exited code -> failf "cat exited %d" code
      | `Signaled signal -> failf "cat was signaled %d" signal)
 
-(* #59455: the child's stdin holds a message far larger than a pipe would
-   while the child has not read a byte, so a large protocol answer leaves in
-   one write. A pipe here takes 512 bytes per write on macOS (eio writes
-   non-blocking) and 64 KiB on Linux, and the write below would wait for a
-   reader that never comes. *)
-let unread_message_bytes = 128 * 1024
+(* #59455: each direction holds a message far larger than a pipe would
+   while the other side has not read a byte, so a large protocol message
+   leaves without waiting for this domain to feed it in pieces. A pipe takes
+   64 KiB (512 bytes per write on macOS when eio writes non-blocking), and a
+   socket whose send buffer was left alone about 208 KiB on Linux and 8 KiB
+   on macOS; 300 KiB fits only in the 1 MiB send buffer (about 416 KiB on
+   Linux with the default net.core.wmem_max). *)
+let unread_message_bytes = 300 * 1024
 let unread_write_deadline_s = 5.0
 
 let test_spawn_streaming_child_stdin_holds_an_unread_large_message () =
@@ -341,6 +343,30 @@ let test_spawn_streaming_child_stdin_holds_an_unread_large_message () =
      | Ok () -> ()
      | Error `Timeout ->
        failf "a %d-byte write to an unread stdin did not finish in %.0f s"
+         unread_message_bytes unread_write_deadline_s)
+
+(* The child writes the whole message to an unread stdout and exits; it
+   cannot exit while its write waits for room. *)
+let test_spawn_streaming_child_stdout_holds_an_unread_large_message () =
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  match
+    Process_eio.spawn_streaming_child ~sw (Eio.Stdenv.process_mgr env)
+      [ "head"; "-c"; string_of_int unread_message_bytes; "/dev/zero" ]
+  with
+  | Error refusal -> failf "head did not start: %s" (Process_eio.spawn_refusal_to_string refusal)
+  | Ok child ->
+    let exited =
+      Eio.Time.with_timeout (Eio.Stdenv.clock env) unread_write_deadline_s (fun () ->
+        Ok (Eio.Process.await child.Process_eio.process))
+    in
+    (match exited with
+     | Ok (`Exited 0) -> ()
+     | Ok (`Exited code) -> failf "head exited %d" code
+     | Ok (`Signaled signal) -> failf "head was signaled %d" signal
+     | Error `Timeout ->
+       Eio.Process.signal child.Process_eio.process Sys.sigkill;
+       failf "a child writing %d bytes to an unread stdout did not exit in %.0f s"
          unread_message_bytes unread_write_deadline_s)
 
 (* #28072: a cwd open that fails with an errno eio does not name as an
@@ -2020,6 +2046,8 @@ let () =
            test_case "spawn-streaming-child-round-trips" `Quick test_spawn_streaming_child_round_trips;
            test_case "spawn-streaming-child-stdin-holds-an-unread-large-message" `Quick
              test_spawn_streaming_child_stdin_holds_an_unread_large_message;
+           test_case "spawn-streaming-child-stdout-holds-an-unread-large-message" `Quick
+             test_spawn_streaming_child_stdout_holds_an_unread_large_message;
            test_case "spawn-streaming-child-refuses-a-file-cwd-with-its-errno" `Quick
              test_spawn_streaming_child_refuses_a_file_cwd_with_its_errno;
            test_case "spawn-streaming-child-names-the-missing-program" `Quick

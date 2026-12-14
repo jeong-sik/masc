@@ -2094,7 +2094,7 @@ let with_turn_dispatch io ~terminal_tools_closed
            else
              (try
                 io.send ?on_response_sent frame json;
-                (* A complete pipe write is not provider receipt. Track the
+                (* A complete stdin write is not provider receipt. Track the
                    written success and wait for the matching server item. *)
                 (match json with
                  | `Assoc fields ->

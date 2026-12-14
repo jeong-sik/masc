@@ -94,7 +94,20 @@ describe('GitHub MCP method-specific results', () => {
     expect(read('issue_read', { ...issue, method: 'get' },
       { issue: { number: 7, title: 'Guide', html_url: base + '/issues/7' }, ...other }))
       .toMatchObject({ items: [{ href: null }] })
-    const files = read('pull_request_read', { ...pr, method: 'get_files', page: 2 }, [])
+    const changed = [{ filename: 'one.ts' }]
+    const request = { ...pr, method: 'get_files' }
+    for (const page of [{ totalCount: 2 }, { pageInfo: { hasNextPage: true } }, { pageInfo: { hasPreviousPage: true } }]) {
+      expect(read('pull_request_read', request, { files: changed, ...page })).toMatchObject({ incomplete: true })
+    }
+    const view = render(html`<${ConnectorOutput} result=${read('pull_request_read', request,
+      { files: changed, totalCount: 2, pageInfo: { hasNextPage: true, endCursor: 'private' } })}>Original<//>`)
+    expect(view.getByText('전체 2개')).toBeTruthy()
+    expect(view.getByText('다음 페이지가 있습니다.')).toBeTruthy()
+    expect(view.container.textContent).not.toContain('private')
+    view.unmount()
+    expect(read('pull_request_read', { ...request, page: 2 }, changed)).toMatchObject({ incomplete: true })
+    expect(read('pull_request_read', { ...request, perPage: 1 }, changed)).toMatchObject({ incomplete: false })
+    const files = read('pull_request_read', { ...request, page: 2 }, [])
     expect(files).toMatchObject({ items: [], page: { more: false, incomplete: false } })
     expect(render(html`<${ConnectorOutput} result=${files}>Original<//>`)
       .getByText('이 페이지에는 항목이 없습니다.')).toBeTruthy()

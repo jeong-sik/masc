@@ -105,6 +105,7 @@ export interface FileChange {
 }
 export interface ChangeSet {
   readonly kind: 'changes'
+  readonly page?: ListResult['page']
   readonly files: readonly FileChange[]
   readonly title?: string
   readonly href?: string

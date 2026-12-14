@@ -43,13 +43,14 @@ function serviceHasMore(service: Service, row: Row): boolean {
   }
 }
 
-export function pageInfo(service: Service, row: Row | null, view: ListResult, input?: unknown): ListResult['page'] {
-  // An empty later page says nothing about the first page or the next.
-  const args = !view.items.length && !view.page && !view.emptyLabel ? recordedArgs(input) : null
+export function pageInfo(service: Service, row: Row | null, count: number, input?: unknown,
+  prior?: ListResult['page']): ListResult['page'] {
+  // A later page says nothing about the presence of a subsequent page.
+  const args = recordedArgs(input)
   const continued = (isCount(args?.page) && args.page > 1) || !!asString(args?.pageToken)
     || (service === 'github' && (!!asString(args?.after) || (!!row && githubCollection(row)
       && asRecord(row.pageInfo)?.hasPreviousPage === true)))
-  const page = view.page ?? (continued ? { more: false, incomplete: false } : undefined)
+  const page = prior ?? (continued ? { more: false, incomplete: false } : undefined)
   if (!row) return page
   const more = page?.more === true || row.has_more === true || row.hasMore === true
     || serviceHasMore(service, row)
@@ -62,7 +63,7 @@ export function pageInfo(service: Service, row: Row | null, view: ListResult, in
   const reported = service === 'github' && githubCollection(row)
     ? row.total_count ?? row.totalCount
     : service === 'atlassian' && [row.issues, row.comments, row.results].some(Array.isArray) ? row.total : undefined
-  const total = isCount(reported) && reported > view.items.length ? reported : page?.total
+  const total = isCount(reported) && reported > count ? reported : page?.total
   if (!page && !more && !incomplete && total === undefined) return
   return { ...page, more, incomplete, total }
 }

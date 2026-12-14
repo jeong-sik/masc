@@ -1,3 +1,4 @@
+import { pageInfo } from './connector-pagination'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { githubDiff, recordedChanges } from './connector-changes'
 import { githubDiscussion, githubRepository } from './connector-github-identity'
@@ -197,7 +198,9 @@ const pullFiles: Template['decode'] = (value, row, input) => {
   const files = row?.files ?? value
   if (!Array.isArray(files) || row?.diff != null) return null
   if (!files.length) return { kind: 'list', items: [] }
-  return recordedChanges(row ?? { files }, input)
+  const changes = recordedChanges(row ?? { files }, input)
+  const page = pageInfo('github', row, files.length, input)
+  return changes && page ? { ...changes, page, incomplete: true } : changes
 }
 
 export const githubTemplates: Registration[] = [

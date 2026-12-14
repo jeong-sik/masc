@@ -147,7 +147,8 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   // Rovo can return the continuation beside data. Prefer the nested page's
   // fields when present, without copying the wrapper into the card.
   const pageSource = outer && outer !== envelope ? { ...outer, ...envelope } : envelope
-  const page = view.kind === 'list' && pageInfo(template.service, pageSource, view, input)
+  const page = view.kind === 'list' && pageInfo(template.service, pageSource, view.items.length,
+    !view.items.length && !view.emptyLabel ? input : undefined, view.page)
   const supplementary = view.kind !== 'images' && output.images
   return { service: template.service, operation: template.operation, ...view, ...(page && { page }),
     ...(supplementary && { supplementalImages: supplementary }) }

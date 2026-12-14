@@ -150,7 +150,7 @@ function actionList(field: string, items: string, read: ActionItem): Template['d
     if (hasError(page)) return null
     const context = read === job && args?.resource_id != null ? { ...args, run_id: args.resource_id } : args
     const result = list(page[items], item => read(item, context))
-    return result && { ...result, page: pageInfo('github', page, result) }
+    return result && { ...result, page: pageInfo('github', page, result.items.length, input, result.page) }
   }
 }
 

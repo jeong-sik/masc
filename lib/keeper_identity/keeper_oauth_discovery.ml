@@ -50,16 +50,37 @@ let http_get ~clock ~timeout_sec : get =
   fun ~url ->
     Masc_http_client.get_sync ~clock ~timeout_sec ~url ~headers:discovery_headers ()
 
-type ask = url:string -> (string * string) list option
+type ask_outcome =
+  | Answered of (string * string) list
+  | Unanswered
+  | Origin_unreachable of string
+
+type ask = url:string -> ask_outcome
+
+let ask_outcome_of_failure (failure : Masc_http_client.failure) : ask_outcome =
+  match failure with
+  | Masc_http_client.Pool_unavailable ->
+    Origin_unreachable (Masc_http_client.failure_to_string failure)
+  | Masc_http_client.Request_failed err ->
+    (match err with
+     | Masc_http_client.Pool.Connect_failed _
+     | Masc_http_client.Pool.Connect_held_back _
+     | Masc_http_client.Pool.Invalid_request _ ->
+       Origin_unreachable (Masc_http_client.failure_to_string failure)
+     | Masc_http_client.Pool.Timed_out _
+     | Masc_http_client.Pool.Idle_timed_out _
+     | Masc_http_client.Pool.Body_limit_exceeded _
+     | Masc_http_client.Pool.Exchange_failed _ ->
+       Unanswered)
 
 let http_ask ~clock ~timeout_sec : ask =
   fun ~url ->
     match
-      Masc_http_client.get_response_sync
-        ~clock ~timeout_sec ~url ~headers:discovery_headers ()
+      Masc_http_client.request
+        ~clock ~timeout_sec ~method_:`GET ~url ~headers:discovery_headers ()
     with
-    | Error _ -> None
-    | Ok response -> Some response.Masc_http_client.headers
+    | Error failure -> ask_outcome_of_failure failure
+    | Ok response -> Answered response.Masc_http_client.headers
 
 open Result.Syntax
 
@@ -192,11 +213,13 @@ let discover ~get ~ask ~mcp_url () =
   let* computed =
     well_known_url ~segment:"oauth-protected-resource" mcp_url
   in
-  let resource_url =
+  let* resource_url =
     match ask ~url:mcp_url with
-    | None -> computed
-    | Some headers ->
-      Option.value (resource_metadata_of_headers headers) ~default:computed
+    | Origin_unreachable detail ->
+      Error (Transport { url = mcp_url; detail })
+    | Unanswered -> Ok computed
+    | Answered headers ->
+      Ok (Option.value (resource_metadata_of_headers headers) ~default:computed)
   in
   let* resource_pairs =
     fetch_with_root_fallback ~get ~url:resource_url

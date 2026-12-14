@@ -624,6 +624,65 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
   | _ -> Alcotest.fail "expected two outcomes"
 ;;
 
+let test_disconnect_records_not_sent_when_discovery_fails () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router:_ ~headers:_ ->
+  let provider = provider_or_fail "slack" in
+  seed_attachment base_path provider;
+  let posted = ref 0 in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send =
+            (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
+              Alcotest.fail "disconnect reached the MCP server")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
+    ; token_post =
+        (fun ~url:_ ~headers:_ ~body:_ ->
+          incr posted;
+          Ok (200, "{}"))
+    ; discover =
+        (fun ~mcp_url ->
+          Error
+            (Keeper_oauth_discovery.Transport
+               { url = mcp_url; detail = "connect timeout" }))
+    }
+  in
+  let receipt =
+    match
+      Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
+        ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
+    with
+    | Ok receipt -> receipt
+    | Error message -> Alcotest.failf "disconnect failed: %s" message
+  in
+  check int "nothing was sent to the provider" 0 !posted;
+  match receipt with
+  | `Assoc fields ->
+    (match List.assoc_opt "revocation" fields with
+     | Some (`Assoc revocation) ->
+       (match
+          List.assoc_opt "kind" revocation, List.assoc_opt "detail" revocation
+        with
+        | Some (`String kind), Some (`String detail) ->
+          let expected_detail =
+            Printf.sprintf "could not discover revocation endpoint: %s"
+              (Keeper_oauth_discovery.error_to_string
+                 (Keeper_oauth_discovery.Transport
+                    { url = provider.Keeper_oauth_provider.mcp_url
+                    ; detail = "connect timeout"
+                    }))
+          in
+          check string "discovery failure is recorded as not_sent, not not_published"
+            "not_sent" kind;
+          check string "detail names the discovery transport error"
+            expected_detail detail
+        | _ -> Alcotest.fail "revocation missing kind or detail")
+     | _ -> Alcotest.fail "receipt missing revocation")
+  | _ -> Alcotest.fail "receipt is not an object"
+;;
+
 (* A provider that enforces the two rules real ones were measured to enforce
    on 2026-11-02: the authorize step accepts only a redirect URI registered
    for that client, and a refresh token is redeemed only by the client it was
@@ -922,6 +981,8 @@ let () =
             `Quick test_disconnect_revokes_with_the_logins_client_and_forgets_it;
           Alcotest.test_case "disconnect sends no revoke without the login's client"
             `Quick test_disconnect_sends_no_revoke_without_the_logins_client;
+          Alcotest.test_case "disconnect records not_sent when discovery fails"
+            `Quick test_disconnect_records_not_sent_when_discovery_fails;
           Alcotest.test_case "logins survive a moved callback and each keeper renews"
             `Quick test_logins_survive_a_moved_callback_and_each_keeper_renews;
           Alcotest.test_case "a login names the callback its provider accepts" `Quick

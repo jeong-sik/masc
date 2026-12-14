@@ -246,7 +246,7 @@ let recorded_get ~expect_first ~expect_second =
 (* Discovery asks the MCP endpoint where its metadata is before computing a
    URL, and the default does that over the network. Every test here says
    what the server answered instead, so none of them reaches for it. *)
-let no_header ~url:_ = None
+let no_header ~url:_ = Keeper_oauth_discovery.Unanswered
 
 let protected_resource_url =
   "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp"
@@ -1272,7 +1272,7 @@ let named_only_get ~url =
       )
   else Ok (404, "not found")
 
-let says ~header = fun ~url:_ -> Some [ ("WWW-Authenticate", header) ]
+let says ~header = fun ~url:_ -> Keeper_oauth_discovery.Answered [ ("WWW-Authenticate", header) ]
 
 let test_the_server_says_where_its_metadata_is () =
   match
@@ -1433,7 +1433,8 @@ let test_a_later_header_may_carry_the_location () =
      Bearer challenge naming the location wins, whichever header it is in. *)
   let second = Printf.sprintf {|Bearer resource_metadata="%s"|} named_only_metadata in
   the_named_location_is_read ~header:second ~ask:(fun ~url:_ ->
-      Some [ ("WWW-Authenticate", {|Basic realm="ops"|}); ("www-authenticate", second) ])
+      Keeper_oauth_discovery.Answered
+        [ ("WWW-Authenticate", {|Basic realm="ops"|}); ("www-authenticate", second) ])
 
 let test_a_malformed_header_names_nothing () =
   (* An unterminated quote is not a header the grammar covers. The parser
@@ -1651,7 +1652,7 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
         )
     else Error ("unexpected url: " ^ url)
   in
-  let ask ~url:_ = None in
+  let ask ~url:_ = Keeper_oauth_discovery.Unanswered in
   match Keeper_oauth_discovery.discover ~get ~ask ~mcp_url:"https://mcp.klaviyo.com/mcp" () with
   | Ok d ->
     check str "resource" "https://mcp.klaviyo.com" d.Keeper_oauth_discovery.resource;
@@ -1659,6 +1660,80 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
   | Error err ->
     Alcotest.failf "discovery should have succeeded via root fallback: %s"
       (Keeper_oauth_discovery.error_to_string err)
+
+let test_origin_unreachable_short_circuits_before_same_origin_get () =
+  let get_calls = ref 0 in
+  let get ~url:_ =
+    incr get_calls;
+    Error "connect backoff: should not have retried the same origin"
+  in
+  let ask ~url:_ =
+    Keeper_oauth_discovery.Origin_unreachable "connect timeout"
+  in
+  match
+    Keeper_oauth_discovery.discover ~get ~ask ~mcp_url:atlassian_mcp_url ()
+  with
+  | Error (Keeper_oauth_discovery.Transport { url; detail }) ->
+    check Alcotest.int "get was not called after origin connect failure" 0 !get_calls;
+    check str "reports the mcp url that failed" atlassian_mcp_url url;
+    check str "preserves the underlying connect detail" "connect timeout" detail
+  | Error other ->
+    Alcotest.failf "wrong error: %s"
+      (Keeper_oauth_discovery.error_to_string other)
+  | Ok _ -> Alcotest.fail "unreachable origin unexpectedly succeeded"
+
+let test_ask_outcome_of_failure_separates_origin_from_exchange () =
+  let origin : Masc_http_client.Pool.origin =
+    { scheme = "https"; host = "mcp.atlassian.com"; port = 443 }
+  in
+  let expect_unreachable label failure =
+    match Keeper_oauth_discovery.ask_outcome_of_failure failure with
+    | Keeper_oauth_discovery.Origin_unreachable detail ->
+      check Alcotest.bool (label ^ ": non-empty detail") true (String.length detail > 0)
+    | Keeper_oauth_discovery.Unanswered ->
+      Alcotest.fail (label ^ ": expected Origin_unreachable, got Unanswered")
+    | Keeper_oauth_discovery.Answered _ ->
+      Alcotest.fail (label ^ ": expected Origin_unreachable, got Answered")
+  in
+  let expect_unanswered label failure =
+    match Keeper_oauth_discovery.ask_outcome_of_failure failure with
+    | Keeper_oauth_discovery.Unanswered -> ()
+    | Keeper_oauth_discovery.Origin_unreachable detail ->
+      Alcotest.failf "%s: expected Unanswered, got Origin_unreachable (%s)" label detail
+    | Keeper_oauth_discovery.Answered _ ->
+      Alcotest.fail (label ^ ": expected Unanswered, got Answered")
+  in
+  expect_unreachable "pool unavailable" Masc_http_client.Pool_unavailable;
+  expect_unreachable "connect timeout"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Connect_failed
+          { origin
+          ; failure = Masc_http_client.Pool.Establishment_timeout
+          ; retry = Masc_http_client.Pool.Retry_in 5.0
+          }));
+  expect_unreachable "connect backoff"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Connect_held_back
+          { origin
+          ; failure = Masc_http_client.Pool.Establishment_timeout
+          ; retry_in_seconds = 4.2
+          }));
+  expect_unreachable "invalid request"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Invalid_request
+          (Masc_http_client.Pool.Negative_body_limit (-1))));
+  expect_unanswered "request timeout"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Timed_out { after_seconds = 10.0 }));
+  expect_unanswered "idle timeout"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Idle_timed_out { after_seconds = 10.0 }));
+  expect_unanswered "body limit exceeded"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Body_limit_exceeded { status = 200; limit = 1024 }));
+  expect_unanswered "exchange failed"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Exchange_failed "connection reset"))
 
 (* ── registering this installation as a client ───────────────────────── *)
 
@@ -2497,6 +2572,10 @@ let () =
             test_a_malformed_header_names_nothing;
           Alcotest.test_case "falls back to root when path-scoped endpoint is 404"
             `Quick test_discovery_falls_back_to_root_when_path_scoped_404;
+          Alcotest.test_case "origin connect failure short-circuits before same-origin get"
+            `Quick test_origin_unreachable_short_circuits_before_same_origin_get;
+          Alcotest.test_case "ask failure classifier separates origin and exchange errors"
+            `Quick test_ask_outcome_of_failure_separates_origin_from_exchange;
         ] );
       ( "www-authenticate grammar",
         [ Alcotest.test_case "the RFC 9728 example is one Bearer challenge" `Quick

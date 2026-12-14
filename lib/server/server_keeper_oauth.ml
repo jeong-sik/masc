@@ -699,8 +699,8 @@ type revocation =
           token of ours to revoke (a GitHub CLI provider's credential belongs
           to [gh]) *)
   | Revoke_not_sent of string
-      (** the client the token was issued to could not be named, so no
-          request was sent *)
+      (** no request was sent because discovery failed or the login's client
+          could not be named *)
   | Revoke_revoked  (** the endpoint answered a success *)
   | Revoke_failed of string  (** the endpoint answered a refusal, or nothing *)
 
@@ -782,11 +782,13 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
          transports.Keeper_identity_tools.discover
            ~mcp_url:provider.Provider.mcp_url
        with
-       | Error _ ->
-         (* Discovery is how the endpoint is found at all. Without it there
-            is nowhere to send the token, which is "not attempted", not
-            "failed". *)
-         Revoke_not_published
+       | Error err ->
+         (* Discovery failed, so we cannot tell whether the provider publishes
+            a revocation endpoint; no request was sent, and the receipt records
+            why instead of claiming the endpoint is absent. *)
+         Revoke_not_sent
+           (Printf.sprintf "could not discover revocation endpoint: %s"
+              (Keeper_oauth_discovery.error_to_string err))
        | Ok discovered ->
          (match discovered.Keeper_oauth_discovery.revocation_endpoint with
           | None -> Revoke_not_published

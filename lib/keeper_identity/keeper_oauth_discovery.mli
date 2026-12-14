@@ -54,17 +54,32 @@ val http_get :
 (** The production [get]: one request bounded by [timeout_sec] on [clock].
     The only way to read a metadata document outside a test. *)
 
-(** How the MCP endpoint is asked where its metadata is: the response
-    headers of one unauthenticated request, or [None] when the request did
-    not complete. Injected for the same reason [get] is -- the shape here is
-    a provider's to change, and a test that needs the network cannot say
-    when it did. *)
-type ask = url:string -> (string * string) list option
+(** Outcome of asking the MCP endpoint for its [WWW-Authenticate] header.
+
+    Connection-level failures ([Origin_unreachable]) are kept distinct from
+    exchange-level non-answers ([Unanswered]): when the origin could not be
+    reached at all (DNS/TCP/TLS/connect timeout or active connect backoff),
+    falling back immediately to the computed well-known URL on the same origin
+    would collide with the pool's connect backoff and mask the real failure. *)
+type ask_outcome =
+  | Answered of (string * string) list
+  | Unanswered
+  | Origin_unreachable of string
+
+(** How the MCP endpoint is asked where its metadata is. Injected for the same
+    reason [get] is -- the shape here is a provider's to change, and a test
+    that needs the network cannot say when it did. *)
+type ask = url:string -> ask_outcome
+
+val ask_outcome_of_failure : Masc_http_client.failure -> ask_outcome
+(** Classify a typed HTTP client failure from the unauthenticated [ask] probe
+    into [Origin_unreachable] (short-circuit discovery) or [Unanswered]
+    (fall back to the computed well-known URL). *)
 
 val http_ask :
   clock:[> float Eio.Time.clock_ty ] Eio.Resource.t -> timeout_sec:float -> ask
 (** The production [ask]: one unauthenticated request bounded by
-    [timeout_sec] on [clock]; a request that does not complete is [None]. *)
+    [timeout_sec] on [clock]. *)
 
 val discover :
   get:get -> ask:ask -> mcp_url:string -> unit -> (t, error) result

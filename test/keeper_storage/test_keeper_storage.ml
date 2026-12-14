@@ -417,6 +417,41 @@ let test_no_escape ~base_path ~root ~path =
   refused "swap after authorization (write)" (Exchange.send folder ~name:"new" ~content:"no")
 ;;
 
+let test_preset_order_while_waiting ~base_path ~root ~path:_ =
+  let home_dir = Filename.concat base_path "accounts" in
+  let add_drive account =
+    Fs_compat.mkdir_p
+      (Filename.concat home_dir ("Library/CloudStorage/GoogleDrive-" ^ account ^ "/My Drive"))
+  in
+  add_drive "team@example.com";
+  let presets () = ok (Storage.presets ~home_dir ~base_path ()) in
+  let chosen =
+    List.find (fun (p : Storage.preset) -> p.provider = Storage.Google_drive) (presets ())
+  in
+  let registry = Filename.concat root "storage" in
+  Unix.mkdir registry 0o700;
+  let lock_path = Filename.concat registry ".registrations.lock" in
+  Eio.Switch.run @@ fun sw ->
+  let pending = File_lock_eio.with_mutex lock_path @@ fun () ->
+    let register () = Storage.register_preset ~home_dir ~base_path ~preset_id:chosen.id () in
+    let pending = Eio.Fiber.fork_promise ~sw register in
+    while File_lock_eio.For_testing.holders_and_waiters ~lock_path < 2 do
+      if Eio.Promise.is_resolved pending then Alcotest.fail "registration did not wait for the writer";
+      Eio.Fiber.yield ()
+    done;
+    add_drive "aaa@example.com";
+    pending
+  in
+  Alcotest.(check bool) "registration completed" true (Eio.Promise.await_exn pending = Ok ());
+  let fresh =
+    List.find (fun (p : Storage.preset) -> String.equal p.id chosen.id) (presets ())
+  in
+  Alcotest.(check bool) "the same account changed position" true
+    (not (String.equal chosen.default_name fresh.default_name));
+  Alcotest.(check (option string)) "the writer used the current default for this account"
+    (Some fresh.default_name) fresh.registered_name
+;;
+
 let test_presets_and_checked_remove ~base_path ~root ~path:_ =
   let check = Alcotest.(check bool) in
   let home_dir = Filename.concat base_path "fake-home" in
@@ -541,6 +576,8 @@ let () =
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
       ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
       ; Alcotest.test_case "bind Lane grants to one installation revision" `Quick (with_workspace fs test_lane_grants)
+      ; Alcotest.test_case "resolve the default folder name after waiting for the writer" `Quick
+          (with_workspace fs test_preset_order_while_waiting)
       ; Alcotest.test_case "discover safe presets, register once and remove with CAS" `Quick
           (with_workspace fs test_presets_and_checked_remove)
       ]

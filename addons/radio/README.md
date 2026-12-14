@@ -33,7 +33,7 @@ participating Keepers through Patchbay cables.
   Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
   - **Spotify**: Zero-auth live URL/URI verification via Spotify oEmbed, live keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
   - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
-  - **YouTube**: Live official-channel search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
+  - **YouTube**: Live search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
   - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed and official SoundCloud Widget playback.
   - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
@@ -47,7 +47,7 @@ participating Keepers through Patchbay cables.
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.
-  When a matching video is available, it can play while the receiver checks for
+  When a station-declared video is available, it can play while the receiver checks for
   that grant. If MusicKit cannot start this recording, the receiver returns to
   the video for this segment. Only **Connect Apple Music** asks for authorization.
   An embed can still require a click or a subscription. If a provider SDK
@@ -209,6 +209,12 @@ IDs from `radio_search` for the **same master and running time**.
 [[recordings]]
 tracks = ["apple:123456789", "ABCDEFGHIJK"]
 ```
+
+Search results, similar labels, running time alone and legacy
+`fallback_video` values cannot authorize a switch. Review the actual
+recordings before adding their IDs. If the configuration cannot be read or
+the original duration is unknown, the receiver omits the alternatives.
+Removing a group withdraws its alternatives on the next live update.
 
 Local and vault IDs are also supported. For a local file, point `--music-dir`
 at the approved directory when installing the worker. For each local ID add

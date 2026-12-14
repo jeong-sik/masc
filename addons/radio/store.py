@@ -126,7 +126,6 @@ CREATE TABLE IF NOT EXISTS tracks (
     channel TEXT NOT NULL DEFAULT '',
     url TEXT NOT NULL DEFAULT '',
     local_path TEXT,
-    fallback_video TEXT,
     tags_json TEXT NOT NULL DEFAULT '[]',
     added_by TEXT,
     added_at REAL NOT NULL
@@ -584,10 +583,6 @@ class RadioStore:
         self._return_outputs: dict[str, str] = {}
 
     def _migrate_schema(self):
-        cols = {row["name"] for row in self.db.execute("PRAGMA table_info(tracks)").fetchall()}
-        if "fallback_video" not in cols:
-            self.db.execute("ALTER TABLE tracks ADD COLUMN fallback_video TEXT")
-
         signals = {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}
         if "return_binding" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN return_binding TEXT")
@@ -891,6 +886,8 @@ class RadioStore:
         if row is None:
             return None
         d = dict(row)
+        # Older catalogs cached unverified matches. Never promote them to a recording grant.
+        d.pop("fallback_video", None)
         try:
             d["tags"] = json.loads(d.pop("tags_json") or "[]")
         except json.JSONDecodeError:
@@ -909,7 +906,6 @@ class RadioStore:
         channel: str = "",
         url: str = "",
         local_path: str | None = None,
-        fallback_video: str | None = None,
         tags: list[str] | None = None,
         added_by: str | None = None,
         now: float | None = None,
@@ -968,7 +964,6 @@ class RadioStore:
         clean_channel = plain(channel, 120) if channel else ""
         clean_tags = [plain(t, 40) for t in (tags or []) if isinstance(t, str) and t.strip()][:16]
         clean_added_by = handle(added_by) if added_by else None
-        clean_fallback = video_id(fallback_video) if fallback_video else None
         ts = time.time() if now is None else now
 
         with self.transaction():
@@ -976,8 +971,8 @@ class RadioStore:
                 """
                 INSERT INTO tracks(
                     id, source, artist, title, seconds, channel, url,
-                    local_path, fallback_video, tags_json, added_by, added_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    local_path, tags_json, added_by, added_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     artist = excluded.artist,
                     title = excluded.title,
@@ -985,12 +980,6 @@ class RadioStore:
                     channel = CASE WHEN excluded.channel != '' THEN excluded.channel ELSE tracks.channel END,
                     url = CASE WHEN excluded.url != '' THEN excluded.url ELSE tracks.url END,
                     local_path = COALESCE(excluded.local_path, tracks.local_path),
-                    fallback_video = CASE
-                        WHEN excluded.fallback_video IS NOT NULL THEN excluded.fallback_video
-                        WHEN tracks.artist = excluded.artist AND tracks.title = excluded.title
-                             AND tracks.seconds = excluded.seconds THEN tracks.fallback_video
-                        ELSE NULL
-                    END,
                     tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END
                 -- Queued and playing segments resolve the catalog by ID. Keep
                 -- their recording stable until every channel has released it.
@@ -1001,22 +990,11 @@ class RadioStore:
                 """,
                 (
                     clean_id, source.value, clean_artist, clean_title, seconds,
-                    clean_channel, clean_url, clean_local, clean_fallback,
+                    clean_channel, clean_url, clean_local,
                     json.dumps(clean_tags, ensure_ascii=False), clean_added_by, ts,
                 ),
             )
         return self.get_track(clean_id)
-
-    def set_track_fallback_video(self, track_id: str, fallback_video: str) -> bool:
-        vid = video_id(fallback_video)
-        if not isinstance(track_id, str) or not vid:
-            return False
-        with self.transaction():
-            cur = self.db.execute(
-                "UPDATE tracks SET fallback_video = ? WHERE id = ?",
-                (vid, track_id),
-            )
-            return cur.rowcount == 1
 
     def get_track(self, track_id: str) -> dict | None:
         if not isinstance(track_id, str):
@@ -1146,9 +1124,6 @@ class RadioStore:
                 src = explicit_src or inferred_src or TrackSource.YOUTUBE
                 if src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(vid):
                     vid = f"apple:{vid}"
-                raw_fb = entry.get("fallback_video")
-                if not raw_fb and src in (TrackSource.SPOTIFY, TrackSource.APPLE_MUSIC):
-                    raw_fb = entry.get("video")
                 try:
                     self.upsert_track(
                         track_id=vid,
@@ -1158,7 +1133,6 @@ class RadioStore:
                         seconds=seconds,
                         channel=entry.get("channel") or "",
                         url=entry.get("url") or "",
-                        fallback_video=raw_fb if isinstance(raw_fb, str) else None,
                         tags=entry.get("tags") if isinstance(entry.get("tags"), list) else [],
                         added_by="seed",
                     )

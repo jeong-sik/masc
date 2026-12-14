@@ -2621,7 +2621,6 @@ async def run_station(args, sock):
             wired_outputs=wired_outputs,
             installation=args.installation,
             stage_active_fn=hub.stage.has_audio,
-            search=search,
         )
         sync_feeds(air, args.data_dir)
         revision = await reload_station_breaks(air, args.data_dir, None)

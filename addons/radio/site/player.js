@@ -199,9 +199,11 @@
   }
 
   function fallbackVideo(track) {
-    const id = track?.fallback_video;
-    return typeof id === "string" && VIDEO_RE.test(id)
-      && !Object.prototype.hasOwnProperty.call(failedFallbackVideos, id) ? id : null;
+    if (!Array.isArray(track?.alternatives)) return null;
+    const match = track.alternatives.find(item => item?.source === "youtube"
+      && typeof item.video === "string" && VIDEO_RE.test(item.video)
+      && !Object.prototype.hasOwnProperty.call(failedFallbackVideos, item.video));
+    return match?.video ?? null;
   }
 
   function remainingVoiceTailSec(onAir) {

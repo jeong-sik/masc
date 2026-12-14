@@ -597,13 +597,16 @@ def build_app(
         return store.get_track(tid) or {"id": tid, "source": source, "title": cue["title"]}
 
     def other_recordings(track_id: str, seconds: float | None):
-        for group in config.station.recordings:
+        station = config.station
+        if config.last_error or seconds is None:
+            return
+        for group in station.recordings:
             if track_id in group.tracks:
                 for tid in group.tracks:
                     if tid != track_id and (other := store.get_track(tid)):
                         # The catalog stores whole seconds. Never extend a short version
                         # to fill the original slot or silently switch to a different edit.
-                        if seconds is None or other["seconds"] == seconds:
+                        if other["seconds"] == seconds:
                             yield other, group.local_sha256.get(tid)
                 return
 

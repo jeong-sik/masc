@@ -538,6 +538,64 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("announced_interval", data["stage"])
         self.assertEqual((await self.client.get(self.url)).status, 404)
 
+    async def test_equal_metadata_and_a_legacy_video_cannot_choose_the_recording(self):
+        self.config_file.write_text(MULTI_CHANNEL_TOML)
+        self.live.reload_strict()
+        # Both YouTube rows in this fixture have the exact artist, title and
+        # running time of the Apple song. The old catalog guessed the wrong one.
+        old_video = "ZYXWVUTSRQP"
+        self.store.db.execute("ALTER TABLE tracks ADD COLUMN fallback_video TEXT")
+        self.store.db.execute("UPDATE tracks SET fallback_video=? WHERE id=?", (old_video, SONG))
+        await self.air.tick()
+        first = await self.on_air()
+        self.assertEqual(first["track"]["id"], SONG)
+        self.assertNotIn("fallback_video", first["track"])
+        self.assertNotIn("alternatives", first["track"])
+        self.config_file.write_text(MULTI_CHANNEL_TOML + RECORDINGS)
+        self.live.reload_strict()
+        current = await self.on_air()
+        self.assertEqual(current["id"], first["id"])
+        self.assertEqual([t["id"] for t in current["track"]["alternatives"]], [LOCAL, "ABCDEFGHIJK"])
+        self.assertEqual(self.store.db.execute("SELECT fallback_video FROM tracks WHERE id=?", (SONG,)).fetchone()[0],
+                         old_video)
+
+    async def test_legacy_seed_video_cannot_replace_a_selected_cover_or_the_original(self):
+        selected = {"apple_song": "23456789", "artist": "Original Artist", "title": "Same Title",
+                    "seconds": 190, "fallback_video": "ZYXWVUTSRQP", "video": "ABCDEFGHIJK"}
+        self.assertEqual(self.store.seed_library_bytes(json.dumps([selected]).encode()), 1)
+        song = self.store.get_track("apple:" + selected["apple_song"])
+        self.assertEqual(song["source"], TrackSource.APPLE_MUSIC)
+        self.assertIsNone(song["video"])
+        self.assertNotIn("fallback_video", song)
+        self.store.cancel_queued("main")
+        self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=song["id"], duration=190, now=self.now)
+        await self.air.tick()
+        current = await self.on_air()
+        self.assertEqual(current["track"]["apple_song"], selected["apple_song"])
+        self.assertNotIn("alternatives", current["track"])
+
+    async def test_unreadable_recording_grants_leave_the_primary_and_close_alternates(self):
+        await self.air.tick()
+        self.assertIn("alternatives", (await self.on_air())["track"])
+        self.config_file.write_text("[[recordings")
+        current = await self.on_air()
+        self.assertEqual(current["track"]["id"], SONG)
+        self.assertNotIn("alternatives", current["track"])
+        self.assertEqual((await self.client.get("/track/" + LOCAL)).status, 404)
+        self.config_file.write_text(MULTI_CHANNEL_TOML + RECORDINGS)
+        self.assertIn("alternatives", (await self.on_air())["track"])
+
+    async def test_cue_without_a_catalog_duration_cannot_open_an_alternate(self):
+        other = "23456789"
+        self.config_file.write_text(MULTI_CHANNEL_TOML + RECORDINGS.replace(SONG, "apple:" + other))
+        self.live.reload_strict()
+        self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
+                                      "duration": 90, "apple_music": other})
+        data = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual(data["stage"]["track"]["apple_song"], other)
+        self.assertNotIn("alternatives", data["stage"]["track"])
+        self.assertEqual((await self.client.get("/track/" + LOCAL)).status, 404)
+
     async def test_configuration_can_revoke_an_alternate_while_the_primary_is_live(self):
         await self.air.tick()
         self.assertIn("alternatives", (await self.on_air())["track"])

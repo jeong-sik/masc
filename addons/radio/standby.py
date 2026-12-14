@@ -112,10 +112,7 @@ class Standby:
                 continue
             rows = self.store.list_tracks(source=source, limit=200)
             secrets.SystemRandom().shuffle(rows)
-            prefer_fallback = source in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY)
-            for track in sorted(rows, key=lambda t: (
-                t["id"] in self.recent_tracks, prefer_fallback and not t.get("fallback_video"),
-            )):
+            for track in sorted(rows, key=lambda t: t["id"] in self.recent_tracks):
                 if track["seconds"] <= 0 or track["id"] in self._reserved:
                     continue
                 if track["id"] in previous:

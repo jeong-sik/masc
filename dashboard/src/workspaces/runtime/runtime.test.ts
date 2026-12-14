@@ -7226,6 +7226,7 @@ describe('workspaces/runtime', () => {
     await vi.waitFor(() => {
       expect(seriesVars.length).toBeGreaterThan(0)
     })
+    expect(Object.is(localUtcOffsetMin(), -0)).toBe(false)
     expect(seriesVars[0]).toEqual({
       bucket: 'DAY',
       sinceHours: 168,

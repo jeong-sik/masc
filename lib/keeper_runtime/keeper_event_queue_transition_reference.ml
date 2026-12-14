@@ -1,0 +1,19 @@
+let digest fields =
+  `Assoc (("schema", `String "keeper.event_queue.transition_ref.v1") :: fields)
+  |> Yojson.Safe.to_string
+  |> Agent_core_sha256.digest_string
+  |> Agent_core_sha256.to_hex
+;;
+
+let transfer ~source_ref ~source_incarnation ~operator_operation_id
+      ~from_keeper ~to_keeper ~target_trace_id =
+  digest
+    [ "kind", `String "transfer"
+    ; "source_ref", `String source_ref
+    ; "source_incarnation", `Intlit (Int64.to_string source_incarnation)
+    ; "operator_operation_id", `String operator_operation_id
+    ; "from_keeper", `String from_keeper
+    ; "to_keeper", `String to_keeper
+    ; "target_trace_id", `String (Keeper_id.Trace_id.to_string target_trace_id)
+    ]
+;;

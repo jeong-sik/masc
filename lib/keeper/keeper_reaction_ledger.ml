@@ -122,6 +122,14 @@ let schedule_occurrence_receipt_path ~base_path ~keeper_name ~occurrence_id =
     ("occurrence-" ^ digest ^ ".json")
 ;;
 
+let schedule_receipt_belongs_to keeper_name = function
+  | Keeper_event_queue_state.Projected_transfer { from_keeper; to_keeper; _ } ->
+    Keeper_event_queue_transition_laws.TransferOwner.accepts String.equal Outgoing
+      keeper_name from_keeper to_keeper
+  | Projected_cancel _ | Projected_turn_completed | Projected_fusion_terminal
+  | Projected_hitl_terminal -> true
+;;
+
 let schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id =
   let path =
     schedule_occurrence_receipt_path ~base_path ~keeper_name ~occurrence_id
@@ -146,6 +154,7 @@ let schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id =
         | Error detail -> Error (Printf.sprintf "schedule occurrence receipt invalid at %s: %s" path detail)
         | Ok (Keeper_event_queue_state.Projected_witness witness)
           when String.equal witness.post_id occurrence_id
+               && schedule_receipt_belongs_to keeper_name witness.kind
                && witness.source_kind = Keeper_event_queue_state.Source_schedule_due ->
           Ok (Some witness)
         | Ok (Keeper_event_queue_state.Projected_witness _

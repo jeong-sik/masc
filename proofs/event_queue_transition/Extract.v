@@ -23,4 +23,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Retained.combine Retained.lookup
   Publication.plan
   Receipt.route
-  Occurrence.select Occurrence.restore.
+  Occurrence.select Occurrence.restore
+  TransferOwner.accepts.

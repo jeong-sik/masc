@@ -26,6 +26,10 @@ val decode : string -> (suite list, unit) result
 (** Reject duplicate directories, namespaces or extraction modules and
     records that do not have six tab-separated fields. *)
 
+val registry_path : string
+val control_files : string list
+(** The registry and verifier programs included in every manifest. *)
+
 val manifest : suite list -> string list -> (string list, unit) result
 (** Require a two-way match against the observed [.v] and extracted
     [*_laws.ml] and [*_laws.mli] files. Returns all verifier inputs,

@@ -19,6 +19,11 @@
  (libraries eio_main masc.host_config masc.runtime unix))
 
 (library
+ (name rocq_fixture)
+ (modules rocq_fixture)
+ (libraries masc.fs_compat unix yojson))
+
+(library
  (name test_file_fixture)
  (modules test_file_fixture))
 

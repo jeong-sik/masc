@@ -89,7 +89,7 @@ let test_dangling_category_recreation () = fixture (fun ~root ~specs ~results:_ 
       List.exists (fun (row : Dashboard_tla_specs.spec_entry) -> row.name = "Restored") (Dashboard_tla_specs.list_specs ())))
   )
 
-let test_failed_source_is_unavailable_then_recovers () = fixture (fun ~root:_ ~specs ~results:_ ~start ~await ~specs_count ~results_count:_ ->
+let test_failed_source_is_unavailable_then_recovers () = fixture (fun ~root:_ ~specs ~results:_ ~start ~await ~specs_count ~results_count ->
   Unix.symlink specs specs;
   Eio.Switch.run (fun sw ->
     start sw;
@@ -106,9 +106,11 @@ let test_failed_source_is_unavailable_then_recovers () = fixture (fun ~root:_ ~s
     check string "the real worker failure reaches full-health rollup" "unavailable"
       (Health_status.to_string rollup.overall_status);
     check bool "the operator sees source observation failure" true rollup.operator_action_required;
+    let missing_specs = !specs_count and missing_results = !results_count in
     Unix.unlink specs;
     ignore (add_spec specs);
-    await (fun () -> health_status () = `String "ok" && !specs_count > 0)))
+    await (fun () -> health_status () = `String "ok"
+        && !specs_count > missing_specs && !results_count > missing_results)))
 
 let test_missing_root_then_rename_recreation () = fixture (fun ~root ~specs ~results:_ ~start ~await ~specs_count ~results_count:_ ->
   Eio.Switch.run (fun sw ->

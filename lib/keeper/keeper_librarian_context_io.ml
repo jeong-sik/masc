@@ -24,13 +24,24 @@ let capture ~base_path ~keepers_dir ~keeper_name =
   let before = execution_basis ~base_path ~keeper_name in
   let failures = ref [] in
   let withheld_reasons = ref [] in
+  let withhold reason = withheld_reasons := reason :: !withheld_reasons in
+  let note = function
+    | Readership.Board_source_unreadable -> withhold board_source_withheld
+    | Event_source_undecodable -> withhold undecodable_source_withheld
+    | Invalid_verdict -> withhold "Invalid Task verdict"
+    | Superseded_rejection -> withhold "Superseded Task rejection"
+    | Rejection_authority_unavailable ->
+      (* This is an incomplete read. A partial projection cannot authorize
+         dropping the missing evidence from stored working context. *)
+      failures := "Task rejection authority unavailable" :: !failures
+  in
   let reader = Readership.reader ~base_path ~keeper_name in
   let events = match Keeper_registry_event_queue.pending_selections_result ~base_path keeper_name with
     | Ok selections -> selections
       |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-        let shown = Readership.can_project reader selection.source in
-        if not shown then withheld_reasons := board_source_withheld :: !withheld_reasons;
-        shown)
+        match Readership.check reader selection.source with
+        | Ok () -> true
+        | Error reason -> note reason; false)
       |> List.map Context.source_of_event
     | Error detail -> failures := ("events: " ^ detail) :: !failures; [] in
   let path = Keeper_chat_operation_store.path_for_keeper
@@ -46,19 +57,7 @@ let capture ~base_path ~keepers_dir ~keeper_name =
     | Ok snapshot ->
       Option.map (fun (snapshot : Context.snapshot) ->
         let shown, withheld = Readership.shown reader snapshot in
-        List.iter
-          (function
-            | Readership.Board_source_unreadable ->
-              withheld_reasons := board_source_withheld :: !withheld_reasons
-            (* The queue and chat stores that say what is pending were read.
-               This is one stored record the decoder rejects, so it stays
-               hidden and must not stop the commit from dropping settled
-               sources, itself included; that commit logs it. Until the
-               pending inputs change there is no commit, and the record stays
-               in the file, unshown. *)
-            | Readership.Event_source_undecodable ->
-              withheld_reasons := undecodable_source_withheld :: !withheld_reasons)
-          withheld;
+        List.iter note withheld;
         shown) snapshot
     | Error detail -> failures := ("previous context: " ^ detail) :: !failures; None in
   let _, reversed_sources = List.fold_left (fun (seen, acc) (source : Context.source) ->

@@ -659,6 +659,9 @@ let test_no_readable_pocket_is_unavailable () =
   check string "the stored context is not changed" stored (stored_context ~keepers_dir)
 
 let withheld_label = function
+  | Keeper_librarian_context_readership.Invalid_verdict -> "invalid verdict"
+  | Keeper_librarian_context_readership.Superseded_rejection -> "stale rejection"
+  | Keeper_librarian_context_readership.Rejection_authority_unavailable -> "unverified rejection"
   | Keeper_librarian_context_readership.Board_source_unreadable -> "board"
   | Keeper_librarian_context_readership.Event_source_undecodable -> "undecodable"
 

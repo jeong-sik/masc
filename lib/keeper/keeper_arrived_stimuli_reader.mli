@@ -9,9 +9,9 @@ val read :
   keeper_name:string ->
   unit ->
   (Keeper_event_queue_state.pending_selection list, string) result
-(** The Keeper's pending queue rows that its model may be shown now: the rows
-    {!Keeper_board_audience.can_project_queued_stimulus} allows for the
-    Keeper's effective metadata. The metadata is read on every call, so a
+(** The Keeper's pending rows allowed by {!Keeper_librarian_context_readership}.
+    A superseded or unverified rejection cannot steer a running model.
+    The metadata is read on every call, so a
     readership change during the run applies from the next round. Absent or
     unreadable metadata is [Error]: readership cannot be judged, and the caller
     lists nothing for that round. The queue is not changed. *)

@@ -11,16 +11,27 @@ type reader
 
 val reader : base_path:string -> keeper_name:string -> reader
 
-val can_project : reader -> Keeper_event_queue.stimulus -> bool
-(** Whether a queue event may enter a prompt. A Board row whose routing is not
-    resolved never may. A Board signal or attention row may while
-    {!Keeper_board_audience.can_project_queued_stimulus} holds for the Keeper;
-    when the Keeper's meta cannot be read it may not. Every other event may. *)
+val with_meta :
+  config:Workspace.config -> keeper_name:string -> Keeper_meta_contract.keeper_meta -> reader
+(** For a caller that has just resolved effective metadata. Keep the caller's
+    Workspace backend. Each reader takes one authoritative backlog snapshot
+    on its first rejection and must be discarded after this read. *)
 
 type withheld =
   | Board_source_unreadable
   | Event_source_undecodable
-(** Why a stored source is not shown. *)
+  | Invalid_verdict
+  | Superseded_rejection
+  | Rejection_authority_unavailable
+
+val check : reader -> Keeper_event_queue.stimulus -> (unit, withheld) result
+(** Board sources require effective readership. Verdicts require valid
+    inputs, and a rejection also needs the current Task relation.
+    [Rejection_authority_unavailable] is a failed read, so capture must
+    not retire derived context from the incomplete observation. *)
+
+val can_project : reader -> Keeper_event_queue.stimulus -> bool
+(** True only when [check] succeeds. *)
 
 val shown :
   reader ->

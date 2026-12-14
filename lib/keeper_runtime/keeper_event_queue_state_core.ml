@@ -215,7 +215,7 @@ let same_entry (left : pending_selection) (right : pending_selection) =
 
 let source_snapshot_ref source =
   Keeper_event_queue.stimulus_to_yojson source
-  |> Yojson.Safe.to_string
+  |> Keeper_event_queue_encoding.line
   |> Agent_core_sha256.digest_string
   |> Agent_core_sha256.to_hex
 ;;
@@ -616,9 +616,17 @@ let mark_transition_projected ~transition_id ~retain_previous state =
        accumulating, because the reaction ledger is where its delivery stays
        answerable. The newest receipt still lives in [last_transition], which
        the [projected_dispositions] reader folds in. *)
-    let projected_dispositions =
+    let open Result.Syntax in
+    let* retain =
       match state.last_transition with
       | Some receipt when retain_previous receipt ->
+        if Float.is_finite (transition_source receipt.transition).arrived_at then Ok true
+        else Error "cannot compact a retained source with a nonfinite arrival"
+      | Some _ | None -> Ok false
+    in
+    let projected_dispositions =
+      match state.last_transition with
+      | Some receipt when retain ->
         durable_of_projected_receipt receipt :: state.projected_dispositions
       | Some _ | None -> state.projected_dispositions
     in
@@ -629,7 +637,7 @@ let mark_transition_projected ~transition_id ~retain_previous state =
           state.evicted_transition_ids
       in
       match state.last_transition with
-      | Some receipt when not (retain_previous receipt) ->
+      | Some receipt when not retain ->
         let without_prev =
           List.filter
             (fun id -> not (String.equal id receipt.transition_id))
@@ -681,9 +689,8 @@ let reconcile_pending ~first_admitted_at pending state =
       state.pending_entries
   in
   (* [Stimulus_identity_map] indexes by [stimulus_identity] (kind + post_id) in
-     O(log N), while [entry.source = source] inside the bucket preserves exact
-     snapshot equality (including urgency, created_at, and payload fields that
-     are not part of the deduplication key). *)
+     O(log N). Compare the full snapshot inside the bucket. Structural
+     [=] would give a legacy NaN sibling a fresh arrival on every write. *)
   let take_matching (source : Keeper_event_queue.stimulus) available_map =
     let key = Keeper_event_queue.stimulus_identity source in
     match Keeper_event_queue.Stimulus_identity_map.find_opt key available_map with
@@ -691,7 +698,7 @@ let reconcile_pending ~first_admitted_at pending state =
     | Some bucket ->
       let rec pull skipped = function
         | [] -> None, available_map
-        | (entry : pending_selection) :: rest when entry.source = source ->
+        | (entry : pending_selection) :: rest when Stdlib.compare entry.source source = 0 ->
           let remaining = List.rev_append skipped rest in
           let updated_map =
             match remaining with

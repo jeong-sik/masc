@@ -27,6 +27,7 @@
   keeper_runtime_failure_route
   keeper_latched_reason
   keeper_event_stimulus
+  keeper_event_queue_encoding
   keeper_event_queue_identity
   keeper_event_queue_wire
   keeper_event_queue
@@ -45,6 +46,7 @@
   keeper_continuation_channel)
  (private_modules
   keeper_event_stimulus
+  keeper_event_queue_encoding
   keeper_event_queue_identity
   keeper_event_queue_wire
   keeper_event_queue_quarantine

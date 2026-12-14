@@ -275,21 +275,28 @@ let client_setup_fields (provider : Provider.t) =
 (* Every account name with an app filed for this provider's group, and the
    default account's whatever its state, so a screen can tell an account
    with its own app from one that logs in with the default app. Apps are the
-   install's, like this list. *)
-let apps_json ~base_path ~provider =
-  let accounts =
-    match Store.app_accounts ~identity_dir:(identity_dir ~base_path) ~provider with
+   install's, like this list. When the apps directory cannot be listed the
+   default account is still there and [apps_problem] says why the others
+   may be missing. *)
+let apps_fields ~base_path ~provider =
+  let with_default = function
     | first :: _ as filed when Keeper_oauth_account.is_default first -> filed
     | filed -> Keeper_oauth_account.default :: filed
   in
-  `List
-    (List.map
-       (fun account ->
-         `Assoc
-           [ "account", `String (Keeper_oauth_account.to_string account)
-           ; "app_state", app_state ~base_path ~provider ~account |> app_state_to_json
-           ])
-       accounts)
+  let apps accounts =
+    ( "apps"
+    , `List
+        (List.map
+           (fun account ->
+             `Assoc
+               [ "account", `String (Keeper_oauth_account.to_string account)
+               ; "app_state", app_state ~base_path ~provider ~account |> app_state_to_json
+               ])
+           (with_default accounts)) )
+  in
+  match Store.app_accounts ~identity_dir:(identity_dir ~base_path) ~provider with
+  | Ok accounts -> [ apps accounts ]
+  | Error problem -> [ apps []; "apps_problem", `String problem ]
 ;;
 
 (* The listing a screen reads before any Keeper is picked. It carries the
@@ -305,8 +312,8 @@ let declarations_json ?request_authority ~base_path () =
               ; ( "app_state"
                 , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
                   |> app_state_to_json )
-              ; "apps", apps_json ~base_path ~provider
               ]
+              @ apps_fields ~base_path ~provider
               @ client_setup_fields provider
               @ row_callback_fields ?request_authority provider)
          | Declarations.Unreadable { id; problem } ->
@@ -548,6 +555,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                      |> app_state_to_json )
                  ; accounts
                  ]
+                 @ apps_fields ~base_path ~provider
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ (if held_by_another then switch_fields provider.Provider.id else [])
@@ -570,6 +578,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                      |> app_state_to_json )
                  ; accounts
                  ]
+                 @ apps_fields ~base_path ~provider
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ switch_fields provider.Provider.id

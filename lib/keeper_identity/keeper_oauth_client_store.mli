@@ -90,10 +90,13 @@ val app_path :
     checked when the declaration was read. *)
 
 val app_accounts :
-  identity_dir:string -> provider:Keeper_oauth_provider.t -> Keeper_oauth_account.t list
+  identity_dir:string
+  -> provider:Keeper_oauth_provider.t
+  -> (Keeper_oauth_account.t list, string) result
 (** The account names with an app file for this provider's group, default
     first. A file that is there but unreadable is listed: {!load_app} says
-    what is wrong with it. *)
+    what is wrong with it. An [Error] when the apps directory cannot be
+    listed, so an app filed there is not silently left off the list. *)
 
 val load_app :
   identity_dir:string ->

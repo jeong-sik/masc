@@ -2450,9 +2450,21 @@ let test_a_login_starts_with_its_accounts_own_app () =
   check str "filed beside, not over, the default app"
     (Filename.concat (Filename.concat (Filename.concat identity_dir "apps") "work") "atlassian.json")
     (Store.app_path ~identity_dir ~provider ~account:work);
-  check Alcotest.(list string) "both accounts are listed, default first" [ "default"; "work" ]
-    (List.map Keeper_oauth_account.to_string (Store.app_accounts ~identity_dir ~provider))
-  ;
+  check Alcotest.(result (list string) string) "both accounts are listed, default first"
+    (Ok [ "default"; "work" ])
+    (Result.map (List.map Keeper_oauth_account.to_string) (Store.app_accounts ~identity_dir ~provider));
+  (* An apps directory that cannot be listed is not "no other apps". A file
+     in its place fails the listing even for root, where a denied mode does
+     not. *)
+  let apps_dir = Filename.concat identity_dir "apps" in
+  Sys.rename apps_dir (apps_dir ^ ".aside");
+  Out_channel.with_open_bin apps_dir (fun oc -> Out_channel.output_string oc "");
+  let unlisted = Store.app_accounts ~identity_dir ~provider in
+  Sys.remove apps_dir;
+  Sys.rename (apps_dir ^ ".aside") apps_dir;
+  check Alcotest.(result (list string) string) "an unlistable apps directory is an error, not a shorter list"
+    (Error "not a directory")
+    (Result.map (List.map Keeper_oauth_account.to_string) unlisted);
   check Alcotest.bool "a login on the work app records the work account" true
     (match Store.app_for_login ~identity_dir ~provider ~account:work with
      | Ok (Some filed) ->

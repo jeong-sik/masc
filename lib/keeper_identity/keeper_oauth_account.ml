@@ -39,22 +39,58 @@ let container_path name ~declared =
 
 let within name ~dir = if is_default name then dir else Filename.concat dir name
 
+(* [Sys_error] does not say why, and only a directory that is not there
+   means "nothing filed": one that cannot be reached, or is not a directory,
+   must not read as that. The reason carries no path, because this text
+   reaches a dashboard. *)
+let entries dir =
+  let list () = Array.to_list (Sys.readdir dir) in
+  match list () with
+  | entries -> Ok entries
+  | exception Sys_error _ ->
+    (match Unix.stat dir with
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+     | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+     | { Unix.st_kind; _ } ->
+       (match st_kind with
+        | Unix.S_DIR ->
+          (* The directory is there now. The first file written under it
+             makes it, and that can land between the failed listing and the
+             [stat]: list once more before calling it unreadable. *)
+          (match list () with
+           | entries -> Ok entries
+           | exception Sys_error _ -> Error "the directory cannot be read")
+        | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+          Error "not a directory"))
+;;
+
+(* [Sys.file_exists] answers false for a file behind a directory that
+   denies the search, which would read as "not filed". Only a missing entry
+   is not filed here; a file that cannot be checked is listed, so that its
+   reader says why rather than the account going missing. *)
+let listed path =
+  match Unix.lstat path with
+  | _ -> true
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> false
+  | exception Unix.Unix_error (_, _, _) -> true
+;;
+
 (* One directory read and one existence check per subdirectory. *)
 let filed ~dir ~file =
-  let others =
-    match Sys.readdir dir with
-    | exception Sys_error _ -> []
-    | entries ->
-      Array.to_list entries
-      |> List.filter_map (fun entry ->
-           match of_string entry with
-           | Error _ -> None
-           | Ok name when is_default name -> None
-           | Ok name ->
-             if Sys.file_exists (Filename.concat (Filename.concat dir name) file)
-             then Some name
-             else None)
-      |> List.sort String.compare
-  in
-  if Sys.file_exists (Filename.concat dir file) then default :: others else others
+  Result.map
+    (fun entries ->
+      let others =
+        entries
+        |> List.filter_map (fun entry ->
+             match of_string entry with
+             | Error _ -> None
+             | Ok name when is_default name -> None
+             | Ok name ->
+               if listed (Filename.concat (Filename.concat dir name) file)
+               then Some name
+               else None)
+        |> List.sort String.compare
+      in
+      if listed (Filename.concat dir file) then default :: others else others)
+    (entries dir)
 ;;

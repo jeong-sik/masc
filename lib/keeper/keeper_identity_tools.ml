@@ -83,31 +83,6 @@ let client_binding_path ~base_path ~keeper_name ~provider_id ~account =
   keeper_file ~base_path ~keeper_name ~provider_id ~account ~under:clients_dirname
 ;;
 
-(* A directory's entries. [Sys_error] does not say why, and only a
-   directory that is not there means "never attached": one that cannot be
-   reached, or is not a directory, must not read as that. The reason carries
-   no path, because this text reaches a dashboard. *)
-let directory_entries dir =
-  let list () = Array.to_list (Sys.readdir dir) in
-  match list () with
-  | entries -> Ok entries
-  | exception Sys_error _ ->
-    (match Unix.stat dir with
-     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
-     | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
-     | { Unix.st_kind; _ } ->
-       (match st_kind with
-        | Unix.S_DIR ->
-          (* The directory is there now. A Keeper's first attach makes it, and
-             that can land between the failed listing and the [stat]: list
-             once more before calling it unreadable. *)
-          (match list () with
-           | entries -> Ok entries
-           | exception Sys_error _ -> Error "the directory cannot be read")
-        | Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
-          Error "not a directory"))
-;;
-
 (* Whether anything is at [path]. [Sys.file_exists] answers false for a
    file behind a directory that denies the search, which would read as "never
    attached"; only a missing entry is [Ok false] here. *)
@@ -119,38 +94,9 @@ let presence path =
 ;;
 
 (* The default account's catalog sits in the Keeper's directory and every
-   other account's in a subdirectory named for it, so this is one directory
-   read and one existence check per subdirectory. An entry that is not a
-   valid account name is not one masc wrote, and is not an account. An
-   account whose file cannot be checked is listed, so that {!load} says why
-   rather than the account going missing. *)
+   other account's in a subdirectory named for it. *)
 let accounts_in ~dir ~provider_id =
-  let file = provider_id ^ provider_file_suffix in
-  let listed path =
-    match presence path with
-    | Ok present -> present
-    | Error _ -> true
-  in
-  Result.map
-    (fun entries ->
-      let others =
-        entries
-        |> List.filter_map (fun entry ->
-             match Keeper_oauth_account.of_string entry with
-             | Error _ -> None
-             | Ok account when Keeper_oauth_account.is_default account -> None
-             | Ok account ->
-               if listed (Filename.concat (Filename.concat dir entry) file)
-               then Some account
-               else None)
-        |> List.sort (fun left right ->
-             String.compare (Keeper_oauth_account.to_string left)
-               (Keeper_oauth_account.to_string right))
-      in
-      if listed (Filename.concat dir file)
-      then Keeper_oauth_account.default :: others
-      else others)
-    (directory_entries dir)
+  Keeper_oauth_account.filed ~dir ~file:(provider_id ^ provider_file_suffix)
 ;;
 
 let attached_accounts ~base_path ~keeper_name ~provider_id =
@@ -172,7 +118,7 @@ let attached_provider_ids ~base_path ~keeper_name =
         else None)
       entries
   in
-  let* entries = directory_entries dir in
+  let* entries = Keeper_oauth_account.entries dir in
   let* in_account_folders =
     List.fold_left
       (fun found entry ->
@@ -184,7 +130,7 @@ let attached_provider_ids ~base_path ~keeper_name =
           let folder = Filename.concat dir entry in
           (match Unix.stat folder with
            | { Unix.st_kind = Unix.S_DIR; _ } ->
-             Result.map (fun inner -> provider_ids inner @ found) (directory_entries folder)
+             Result.map (fun inner -> provider_ids inner @ found) (Keeper_oauth_account.entries folder)
            | { Unix.st_kind =
                  ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
                  | Unix.S_SOCK )

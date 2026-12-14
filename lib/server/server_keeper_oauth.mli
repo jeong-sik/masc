@@ -42,7 +42,9 @@ val declarations_json :
     account first and then every account name with an app filed for this
     provider's group. An account not listed logs in with the default
     account's app, and with no default app either it registers a client
-    for its login where the provider allows that. A provider declaring [client_setup] carries it as
+    for its login where the provider allows that. When the apps directory
+    cannot be listed, [apps] holds the default account alone and
+    [apps_problem] says why. A provider declaring [client_setup] carries it as
     [{url, steps, limits}], each step tagged by [look] the way
     {!Keeper_oauth_provider.setup_step} is, so a screen can show how to make
     the app before any Keeper is picked. A declaration nobody can read is
@@ -180,8 +182,10 @@ val attached_tools_json :
     would list it: when it was found out, and the tool names. A provider this
     Keeper never attached to is listed as such rather than left out, because
     "not attached" and "attached with no tools" are different things to
-    whoever is looking. Each readable row also carries [app_state], the
-    default account's, as {!declarations_json} gives it, and a provider declared
+    whoever is looking. Each row with a label also carries [app_state], the
+    default account's, and [apps] (with [apps_problem] when the apps
+    directory cannot be listed), as {!declarations_json} gives them, so a
+    screen can say which app each attached account logs in with. A provider declared
     [callback = "loopback"] or [callback = "https"] carries its own
     [callback: {kind: "loopback" | "https", url | problem}]. *)
 

@@ -10053,6 +10053,12 @@ let test_forbidden_extensions_code_and_non_permission_failures () =
   ignore
     (check_forbidden "service on boardSubBoards" ~caller:service
        "{ boardSubBoards { __typename } }");
+  ignore
+    (check_forbidden "service on publishedArtifacts" ~caller:service
+       "{ publishedArtifacts { __typename } }");
+  ignore
+    (check_forbidden "service on publishedArtifact" ~caller:service
+       "{ publishedArtifact(artifactId: \"doc-1\") { __typename } }");
   (* 2. Per-Keeper read denials for an Admin carry extensions.code = "FORBIDDEN". *)
   let deny_all_keepers (_ : string) = false in
   let ck_msg =

@@ -12,8 +12,8 @@ type authorized =
   }
 
 val make_fields :
-  authorize:('ctx -> parent:string -> field:string -> (authorized, string) result) ->
-  ('ctx, unit) Graphql.Schema.field list
+  authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field list
 (** Builds [Query.publishedArtifacts] and [Query.publishedArtifact] once with
     the schema.
     - Enforces [CanReadState] via [authorize] and restricts both reads to active

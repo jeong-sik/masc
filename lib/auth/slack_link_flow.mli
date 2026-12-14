@@ -1,0 +1,106 @@
+(* Runs a link of a Slack account from its start to the
+   record that links it. A link it writes lets that Slack account act as the
+   person through a Slack app. *)
+
+(** A Slack account that a signed-in person links to themselves with Sign in
+    with Slack (user decision 2026-12-14), from the start to the record.
+
+    {!Slack_link_routes} calls it: {!start} for [POST /auth/slack/link/start]
+    and {!callback} for [GET /auth/slack/link/callback]. The routes carry the
+    sealed transaction in a cookie; this module never sees the cookie.
+
+    The transport, the clock and the draws are arguments. This module does no
+    I/O of its own; the zone writes the link. *)
+
+(** What a start gives the route: the sealed transaction for the cookie, and
+    where to send the browser. *)
+type started =
+  { sealed : Oidc_login_transaction.Sealed.t
+  ; authorization_url : string
+  }
+
+(** Seals a Slack link of [person] started by their browser [session].
+    [team] is the workspace Slack shows first, when the start named one. It
+    is a hint for Slack's picker and nothing more: the account that is
+    linked is the one the ID token names. *)
+val start
+  :  Oidc_login_transaction.t
+  -> Login_client.t
+  -> now:(unit -> Ptime.t)
+  -> person:Authz_types.User_id.t
+  -> session:Authz_types.Session_id.t
+  -> team:Authz_types.Slack_team_id.t option
+  -> return_to:Oidc_login_transaction.Local_path.t
+  -> (started, Oidc_login_transaction.start_error) result
+
+(** Why the browser that came back does not act for the person who started
+    the link. *)
+type unbound =
+  | Session_inactive of Authz_session_state.inactive
+      (** The session that started the link was signed out, replaced, or
+          expired since. *)
+  | Session_of_another
+      (** The sealed session is not a session of the sealed person. Only a
+          bug or a forged seal gets here. *)
+  | Session_revocation_pending
+  | Person_inactive  (** The person was disabled or deleted since the start. *)
+  | Person_revocation_pending
+  | Browser_of_another of Authz_types.User_id.t
+      (** The callback carried the session cookie of another person. *)
+
+
+(** What Slack sent the browser back with. *)
+type answer =
+  | Code of string
+  | Refused
+      (** An [error] parameter instead of a code: the person declined, or
+          Slack refused the request. *)
+
+(** Where the browser goes once the account is linked. *)
+type completed = { return_to : Oidc_login_transaction.Local_path.t }
+
+type callback_error =
+  | Transaction_refused of Oidc_login_transaction.open_error
+  | Refused_at_slack
+  | Zone_uncertain of Authz_zone.uncertain
+  | Not_bound of unbound
+  | Exchange_failed of Oidc_slack_exchange.error
+  | Link_refused of Authz_slack_link.error
+
+val callback_error_to_string : callback_error -> string
+
+(** Opens the transaction with [state] first. For a code, it then checks on
+    a trusted snapshot of the zone that the sealed session still acts for
+    the sealed person, with the checks a browser session passes
+    ({!Authz_browser_session.authenticate}) except the secret, which the
+    callback cannot read. It exchanges the code for the Slack account
+    ({!Oidc_slack_exchange.identity}), checks the session again on a new
+    snapshot, and links the account to the sealed person
+    ({!Authz_slack_link.link}).
+
+    The first check comes before the exchange, so a session that ended
+    spends no code. The second comes after it, because the zone checks the
+    person when it writes the link and not the session: a session that ended
+    during the exchange writes no link. A Slack account with a live link,
+    the person's own included, is refused by the state and nothing is
+    written.
+
+    [browser] is the person whose session cookie came with the callback, if
+    one came and acts; another person is {!Browser_of_another}. Slack sends
+    the browser back with a cross-site navigation, which carries no
+    [SameSite=Strict] cookie, so this is [None] in every browser that keeps
+    that rule. *)
+val callback
+  :  get:Login_transport.get
+  -> post:Login_transport.post
+  -> Oidc_slack_exchange.cache
+  -> Oidc_login_transaction.t
+  -> Authz_zone.t
+  -> Login_client.t
+  -> now:(unit -> Ptime.t)
+  -> draw:(unit -> string)
+  -> browser:Authz_types.User_id.t option
+  -> Oidc_login_transaction.Sealed.t
+  -> state:string
+  -> answer
+  -> (completed, callback_error) result

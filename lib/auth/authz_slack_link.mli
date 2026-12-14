@@ -33,16 +33,22 @@ val error_to_string : error -> string
 (** Three. *)
 val attempts : int
 
-(** [link zone ~person ~draw ~team_id ~slack_user_id] links the Slack account
-    to [person], as the human principal [person], and gives the id of the
-    link. [draw ()] gives 32 random lowercase hex characters for the id
-    ({!Random_id.hex} in the server). *)
+(** [link zone ~person ~draw identity] links the Slack account of
+    [identity] to [person], as the human principal [person], and gives the id
+    of the link. [draw ()] gives the text of the id, which {!Authz_id} takes
+    when it is 1 to 255 bytes of ASCII letters, digits, [.], [_], [:] and
+    [-], and not [.] or [..]. The server draws 64 random lowercase hex
+    characters ({!Random_id.hex} of 32 bytes).
+
+    The account comes only from a verified ID token
+    ({!Oidc_slack.verified_identity}): a link lets that Slack account act as
+    [person] through a Slack app, so a team id and a user id that a request
+    wrote must never name it. *)
 val link
   :  Authz_zone.t
   -> person:Authz_types.User_id.t
   -> draw:(unit -> string)
-  -> team_id:Authz_types.Slack_team_id.t
-  -> slack_user_id:Authz_types.Slack_user_id.t
+  -> Oidc_slack.verified_identity
   -> (Authz_types.Slack_link_id.t, error) result
 
 (** [unlink zone ~person link_id] ends a live link of [person], as the human

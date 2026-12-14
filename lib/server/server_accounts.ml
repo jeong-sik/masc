@@ -135,9 +135,10 @@ let readiness ~engine zone (_ : Httpun.Request.t) reqd =
     | Error (_ : Authz_zone.uncertain) -> not_ready ())
 ;;
 
-let add_routes_of_people login ~env ~base_path router =
+let add_routes_of_people login ~slack ~env ~base_path router =
   router
   |> Server_login_http.add_routes login
+  |> Server_login_http.add_slack_link_routes { Slack_link_routes.login; slack }
   |> Server_login_http.add_person_routes login ~env ~base_path
   |> Server_account_console.add_routes
 ;;
@@ -148,6 +149,7 @@ let register
       ~sw
       ~transport_sw
       ~login
+      ~slack
       ~env
       ~base_path
       ~engine
@@ -164,7 +166,7 @@ let register
          Server_route.Always_public
          Server_health_paths.readiness
          (readiness ~engine zone)
-    |> add_routes_of_people login ~env ~base_path
+    |> add_routes_of_people login ~slack ~env ~base_path
     |> Server_account_dashboard_bridge.add_routes
          ~sw
          ~clock
@@ -481,14 +483,9 @@ let run
   let* () = validate_keepers_for_boot ~base_path in
   let log_login_refusal refusal =
     let provider, reason = Server_account_login.disabled_reason_of_refusal refusal in
-    let provider_name =
-      match provider with
-      | Login_routes.Google -> "google"
-      | Login_routes.Github -> "github"
-    in
     Log.Server.warn
       "multi-account login preflight refused: provider=%s reason=%s detail=%s"
-      provider_name
+      (Server_account_login.provider_name provider)
       (Server_account_login.disabled_reason_code reason)
       (Server_account_login.disabled_reason_detail reason)
   in
@@ -523,6 +520,7 @@ let run
          ~sw
          ~transport_sw
          ~login
+         ~slack:login_clients.Server_account_login.slack
          ~env
          ~base_path
          ~engine:engine_ready
@@ -585,40 +583,50 @@ let run
       | Ok Server_account_login.Compared_with_the_base_url -> Ok ()
       | Ok Server_account_login.No_base_url ->
         (match login_clients with
-         | { Server_account_login.google = None; github = None } -> ()
-         | { Server_account_login.google = Some _; github = Some _ | None }
-         | { Server_account_login.google = None; github = Some _ } ->
+         | { Server_account_login.google = None; github = None; slack = None } -> ()
+         | { Server_account_login.google = Some _; github = _; slack = _ }
+         | { Server_account_login.google = None; github = Some _; slack = _ }
+         | { Server_account_login.google = None; github = None; slack = Some _ } ->
            Log.Server.info
-             "no base URL is set (%s): the redirect_uri of a login client is not compared with \
-              the address of this server"
+             "no base URL is set (%s): the redirect_uri of a client in config.json is not \
+              compared with the address of this server"
              Env_config_core.http_base_url_setting_names);
         Ok ()
     in
     (match login_clients with
-     | { Server_account_login.google = None; github = None } ->
+     | { Server_account_login.google = None; github = None; slack = None } ->
        Log.Server.warn
          "multi-account login preflight: provider=google status=disabled reason=%s \
           provider=github status=disabled reason=%s (the login routes answer 404 and nobody logs in)"
          (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
          (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-     | { Server_account_login.google = None; github = Some _ } ->
+     | { Server_account_login.google = None; github = None; slack = Some _ } ->
+       Log.Server.warn
+         "multi-account login preflight: provider=google status=disabled reason=%s \
+          provider=github status=disabled reason=%s (the login routes answer 404 and nobody logs in \
+          with a provider; the slack client links a Slack account to a person who signed in, and \
+          signs nobody in)"
+         (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
+         (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
+     | { Server_account_login.google = None; github = Some _; slack = _ } ->
        Log.Server.info
          "multi-account login preflight: provider=google status=disabled reason=%s provider=github \
           status=enabled"
          (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-     | { Server_account_login.google = Some _; github = None } ->
+     | { Server_account_login.google = Some _; github = None; slack = _ } ->
        Log.Server.info
          "multi-account login preflight: provider=google status=enabled provider=github \
           status=disabled reason=%s"
          (Server_account_login.disabled_reason_code Server_account_login.Not_configured)
-     | { Server_account_login.google = Some _; github = Some _ } ->
+     | { Server_account_login.google = Some _; github = Some _; slack = _ } ->
        Log.Server.info
          "multi-account login preflight: provider=google status=enabled provider=github \
           status=enabled");
     (match login_clients with
-     | { Server_account_login.google = None; github = None } -> ()
-     | { Server_account_login.google = Some _; github = Some _ | None }
-     | { Server_account_login.google = None; github = Some _ } ->
+     | { Server_account_login.google = None; github = None; slack = None } -> ()
+     | { Server_account_login.google = Some _; github = _; slack = _ }
+     | { Server_account_login.google = None; github = Some _; slack = _ }
+     | { Server_account_login.google = None; github = None; slack = Some _ } ->
        let transport =
          Server_request_authority.projection_context trust_policy
          |> Server_login_http.cookie_transport_of_authority

@@ -62,6 +62,17 @@ val add_routes :
   Http_server_eio.Router.t ->
   Http_server_eio.Router.t
 
+(** Registers the routes of {!Slack_link_routes}: the page
+    [GET /auth/slack/link] as [Always_public], since it holds no request
+    data and its script reads the session; and, each as
+    [Self_authenticated Browser_session], [GET /api/v1/auth/slack-links],
+    [POST /auth/slack/link/start], [GET /auth/slack/link/callback] and
+    [POST /auth/slack/link/unlink]. *)
+val add_slack_link_routes
+  :  Slack_link_routes.t
+  -> Http_server_eio.Router.t
+  -> Http_server_eio.Router.t
+
 (** [/auth/oidc/callback]: the redirect of a Google login client is this
     path on the address of the server. *)
 val google_callback_path : string

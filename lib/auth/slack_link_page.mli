@@ -1,0 +1,35 @@
+(* The HTML that the Slack link routes answer: the page where a person sees,
+   adds and removes their Slack links, and the two pages of the callback. *)
+
+(** The pages of {!Slack_link_routes}. None of them holds request data in a
+    script: the page's script reads the query and the session itself, and
+    the page after a link reads its next path from a link of the page. Each
+    page draws the nonce of its script and sheet, and sends no Referer that
+    would carry the code of the callback URL. *)
+
+(** What the page's script calls: the paths of the routes and the JSON
+    members of their bodies. {!Slack_link_routes} owns them. *)
+type routes =
+  { page : string
+  ; start : string
+  ; unlink : string
+  ; links : string
+  ; team_member : string
+  ; link_id_member : string
+  }
+
+(** The page at [routes.page]. Its script reads the session; with none it
+    sends the browser to the sign-in at [/] with a return path back here.
+    With one it lists the person's links from [routes.links], with a button
+    that unlinks each, and a button that starts a link when the list says the
+    server can. A [team] query parameter is sent with the start. *)
+val page : routes -> nonce:Csp_nonce.t -> Login_routes.answer
+
+(** The 200 page of a linked account. It moves the browser to [return_to]
+    with a same-site navigation, which carries the [SameSite=Strict] session
+    cookie that Slack's redirect did not. *)
+val linked : return_to:Oidc_login_transaction.Local_path.t -> Login_routes.answer
+
+(** A refused callback: the status and the sentence of the failure, and a
+    link back to [routes.page]. *)
+val refused : routes -> Slack_link_failure.t -> Login_routes.answer

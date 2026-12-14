@@ -85,12 +85,15 @@ val multi_account_base_path : multi_account -> string
 val multi_account_external_store : multi_account -> string
 
 (** The clients that the installation registered at its login providers, as
-    [config.json] names them: the [google] and the [github] member, each
-    [None] when the file has no such member. A client names the environment
-    variable of its secret and holds no secret. *)
+    [config.json] names them: the [google], the [github] and the [slack]
+    member, each [None] when the file has no such member. A client names the
+    environment variable of its secret and holds no secret. The [slack]
+    client signs no one in: a signed-in person links a Slack account with
+    it. *)
 type login_clients =
   { google : Masc_domain.login_client option
   ; github : Masc_domain.login_client option
+  ; slack : Masc_domain.login_client option
   }
 
 (** The login clients of the [config.json] that {!boot} judged. They come

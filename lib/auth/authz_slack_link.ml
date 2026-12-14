@@ -34,7 +34,9 @@ let commit zone ~person event =
 (* An id that the snapshot already names, live or unlinked, is drawn again. On
    the last attempt it goes to the zone all the same, which refuses it as
    used. *)
-let link zone ~person ~draw ~team_id ~slack_user_id =
+let link zone ~person ~draw identity =
+  let team_id = Oidc_slack.team_id identity in
+  let slack_user_id = Oidc_slack.slack_user_id identity in
   let rec go left =
     let* link_id =
       Result.map_error (fun error -> Id_not_drawn error) (Slack_link_id.of_string (draw ()))

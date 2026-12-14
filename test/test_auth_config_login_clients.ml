@@ -1,6 +1,7 @@
-(* The [google] and [github] members of the auth configuration (plans C2a-5
-   and C2b-3): how each is read and written back. Every case runs for both
-   members, and one case holds both at once. *)
+(* The [google], [github] and [slack] members of the auth configuration
+   (plans C2a-5 and C2b-3, and the Slack link of 2026-12-14): how each is read
+   and written back. Every case runs for each member, and one case holds all
+   three at once. *)
 
 module D = Masc_domain
 
@@ -11,6 +12,7 @@ type member =
 
 let google = { name = "google"; read = (fun cfg -> cfg.D.google) }
 let github = { name = "github"; read = (fun cfg -> cfg.D.github) }
+let slack = { name = "slack"; read = (fun cfg -> cfg.D.slack) }
 
 let client_json ~client_id ~redirect_uri ~client_secret_env =
   `Assoc
@@ -171,6 +173,11 @@ let both_members () =
             ~client_id:"Iv1.github"
             ~redirect_uri:"https://masc.example/auth/github/callback"
             ~client_secret_env:"MASC_GITHUB_CLIENT_SECRET" )
+      ; ( "slack"
+        , client_json
+            ~client_id:"fixture.slack"
+            ~redirect_uri:"https://masc.example/auth/slack/link/callback"
+            ~client_secret_env:"MASC_SLACK_CLIENT_SECRET" )
       ]
   in
   match decode json with
@@ -179,11 +186,13 @@ let both_members () =
     let id member cfg = Option.map (fun (client : D.login_client) -> client.client_id) (member.read cfg) in
     Alcotest.(check (option string)) "google" (Some "g.apps.example") (id google cfg);
     Alcotest.(check (option string)) "github" (Some "Iv1.github") (id github cfg);
+    Alcotest.(check (option string)) "slack" (Some "fixture.slack") (id slack cfg);
     (match decode (D.auth_config_to_yojson cfg) with
      | Error message -> Alcotest.fail message
      | Ok back ->
        Alcotest.(check bool) "google kept" true (back.D.google = cfg.D.google);
-       Alcotest.(check bool) "github kept" true (back.D.github = cfg.D.github))
+       Alcotest.(check bool) "github kept" true (back.D.github = cfg.D.github);
+       Alcotest.(check bool) "slack kept" true (back.D.slack = cfg.D.slack))
 ;;
 
 let cases member =
@@ -199,5 +208,9 @@ let cases member =
 let () =
   Alcotest.run
     "auth_config_login_clients"
-    [ cases google; cases github; "both", [ Alcotest.test_case "both members" `Quick both_members ] ]
+    [ cases google
+    ; cases github
+    ; cases slack
+    ; "all", [ Alcotest.test_case "all members" `Quick both_members ]
+    ]
 ;;

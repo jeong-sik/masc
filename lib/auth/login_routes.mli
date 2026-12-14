@@ -232,6 +232,15 @@ val admin_reading_snapshot
 (** A JSON object answer with [cache-control: no-store]. *)
 val json : status -> (string * Yojson.Safe.t) list -> answer
 
+(** [text] with the ampersand, the angle brackets and both quote marks
+    written as character references, for an HTML text node or a quoted
+    attribute value. *)
+val escape : string -> string
+
+(** The page of one decision, as the sign-in page is: [parts], one HTML
+    fragment each, in a card of the narrow column of {!Account_page}. *)
+val card : string list -> string
+
 type expected_user
 
 (** An absent expectation leaves the authenticated read unchanged. A supplied

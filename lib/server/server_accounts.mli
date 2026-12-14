@@ -42,8 +42,8 @@
     boot says why in the log, and every other route answers as it does without
     it.
 
-    {b The login clients.} They are the [google] and the [github] member of
-    the [config.json] that the boot judged
+    {b The login clients.} They are the [google], the [github] and the
+    [slack] member of the [config.json] that the boot judged
     ({!Authz_boot_mode_read.multi_account_login_clients}); the file is not
     read again. A client is built by
     {!Server_account_login.clients_of_config}: its secret is read from the
@@ -214,10 +214,13 @@ val register_operator_keepers
 (** Registers what a person reaches from a browser or an MCP client: the
     login routes of [login] ({!Server_login_http.add_routes}), the routes of
     a person ({!Server_login_http.add_person_routes}), the page at [/] among
-    them, and the dashboard ({!Server_account_console.add_routes}). The
-    account server registers them, and so does [masc auth preview]. *)
+    them, the Slack links of a person with the client [slack]
+    ({!Server_login_http.add_slack_link_routes}), and the dashboard
+    ({!Server_account_console.add_routes}). The account server registers
+    them, and so does [masc auth preview]. *)
 val add_routes_of_people
   :  Login_routes.t
+  -> slack:Slack_link_routes.slack option
   -> env:Eio_unix.Stdenv.base
   -> base_path:string
   -> Http_server_eio.Router.t

@@ -531,11 +531,12 @@ let serve_preview ~base_path ~store ~port github =
         Server_account_login.routes
           ~clock
           ~zone
-          { Server_account_login.google = None; github = Some github }
+          { Server_account_login.google = None; github = Some github; slack = None }
       in
       let router =
         Server_accounts.add_routes_of_people
           routes
+          ~slack:None
           ~env
           ~base_path
           (Masc.Http_server_eio.Router.create ())

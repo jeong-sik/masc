@@ -136,6 +136,11 @@ type auth_config = {
   github : login_client option;  [@default None]
       (** The GitHub client, read and written as [google] is, under the member
           [github]. *)
+  slack : login_client option;  [@default None]
+      (** The Slack client of Sign in with Slack, read and written as [google]
+          is, under the member [slack]. It does not sign anyone in: a
+          signed-in person links a Slack account to themselves with it
+          (user decision 2026-12-14). *)
 }
 [@@deriving show]
 (** [config.json]: the login clients of the installation, and nothing else. *)
@@ -146,7 +151,7 @@ val max_token_expiry_hours : int
     at the shortest, a year at the longest. *)
 
 val default_auth_config : auth_config
-(** [google = None; github = None]: the file is absent. *)
+(** [google = None; github = None; slack = None]: the file is absent. *)
 
 val auth_config_to_yojson : auth_config -> Yojson.Safe.t
 val auth_config_of_yojson : Yojson.Safe.t -> (auth_config, string) result

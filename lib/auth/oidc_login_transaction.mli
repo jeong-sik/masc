@@ -1,11 +1,13 @@
-(* Seals the secrets of logins in flight. A sealed
-   transaction that another browser can read or change lets one person
-   finish another's login, or spend their invitation. Nothing here stops a
-   sealed transaction from being used twice: that rests on Google and on
-   GitHub refusing a code they have exchanged. *)
+(* Seals the secrets of logins and Slack links in flight.
+   A sealed transaction that another browser can read or change lets one
+   person finish another's login, spend their invitation, or link a Slack
+   account to them. Nothing here stops a sealed transaction from being used
+   twice: that rests on Google, GitHub and Slack refusing a code they have
+   exchanged. *)
 
 (** Logins in flight, Google's and GitHub's (design 5.2 and 5.2.1, plans
-    C2a-2, C2b-1b and S1a-3a-1).
+    C2a-2, C2b-1b and S1a-3a-1), and links of a Slack account in flight
+    ({!Slack_link}, user decision 2026-12-14).
 
     The start of a login draws its [state] and PKCE verifier, and for Google
     its nonce, from the CSPRNG of {!Random_id}. The server keeps none of
@@ -177,7 +179,8 @@ val open_error_to_string : open_error -> string
 
 (** Opens a sealed transaction and gives back what it carries if [flow]
     started it, it started less than {!lifetime_ms} before [now_ms], and
-    [state] is its state, compared in constant time. *)
+    [state] is its state, compared in constant time. The transaction of a
+    Slack link is {!Other_flow} here. *)
 val open_
   :  t
   -> now_ms:int
@@ -185,3 +188,48 @@ val open_
   -> Sealed.t
   -> state:string
   -> ('held taken, open_error) result
+
+(** A Slack account that a signed-in person links to themselves with Sign in
+    with Slack (user decision 2026-12-14). It shares the key, the cookie
+    and the lifetime of a login, and it is another flow: the callback of a
+    login does not open it, and {!open_} of this module opens nothing else.
+
+    The start is a request of a browser session, with its cookie and its
+    CSRF token. It seals the person and the session of that request. The
+    callback cannot read the session cookie ([SameSite=Strict], and Slack
+    sends the browser back with a cross-site navigation), so the sealed
+    person is who the link is for, and the sealed session is how the
+    callback learns that the same browser session is still signed in.
+    Another browser does not hold the transaction cookie, and a browser that
+    started its own transaction holds another state, so a code that another
+    person's Slack account gave cannot be completed for the person who
+    started.
+
+    No PKCE verifier is drawn: Slack does not document PKCE for this flow,
+    so only the state and the nonce are drawn. *)
+module Slack_link : sig
+  type started =
+    { sealed : Sealed.t
+    ; state : string
+    ; nonce : string  (** Sent to Slack in the authorization request. *)
+    }
+
+  type taken =
+    { nonce : string  (** The nonce the ID token must carry. *)
+    ; person : Authz_types.User_id.t  (** The person whose session started the link. *)
+    ; session : Authz_types.Session_id.t  (** The session that started the link. *)
+    ; return_to : Local_path.t
+    }
+
+  val start
+    :  t
+    -> now_ms:int
+    -> person:Authz_types.User_id.t
+    -> session:Authz_types.Session_id.t
+    -> return_to:Local_path.t
+    -> (started, start_error) result
+
+  (** Opens a sealed transaction of a Slack link, with the checks of the
+      outer {!open_}. The transaction of a login is {!Other_flow} here. *)
+  val open_ : t -> now_ms:int -> Sealed.t -> state:string -> (taken, open_error) result
+end

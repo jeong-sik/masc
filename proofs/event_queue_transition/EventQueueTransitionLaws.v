@@ -448,3 +448,104 @@ Proof.
   destruct (collect rows); simpl; intuition congruence.
 Qed.
 End Verdict.
+
+(** A transition WAL may be absorbed by an unrelated write or an
+    out-of-order projection. Read-time retirement must also account for
+    a visible rename whose sync returned an error. A strict rename already
+    covered the file and its immediate directory, but the Keeper directory
+    and the workspace metadata directory may themselves be new. *)
+Module Checkpoint.
+
+Inductive boundary := Snapshot | Keeper_directory | Workspace_directory.
+Inductive operation := Strict_rename | Retire_wal.
+
+Definition required op :=
+  match op with
+  | Strict_rename => [Keeper_directory; Workspace_directory]
+  | Retire_wal => [Snapshot; Keeper_directory; Workspace_directory]
+  end.
+
+Section Barrier.
+Variable failure : Type.
+Variable check : boundary -> option failure.
+
+Fixpoint run steps :=
+  match steps with
+  | [] => None
+  | step :: rest =>
+    match check step with
+    | Some reason => Some reason
+    | None => run rest
+    end
+  end.
+
+Definition confirm op := run (required op).
+
+Theorem complete_iff steps :
+  run steps = None <-> forall step, In step steps -> check step = None.
+Proof.
+  induction steps as [|s rest IH].
+  - simpl; intuition.
+  - simpl. destruct (check s) eqn:C.
+    + split; [discriminate|]. intro H. specialize (H s (or_introl eq_refl)). congruence.
+    + rewrite IH. split.
+      * intros H step [<-|I]; auto.
+      * intros H step I. apply H. auto.
+Qed.
+
+Theorem first_failure steps reason :
+  run steps = Some reason <->
+  exists prefix step suffix, steps = prefix ++ step :: suffix /\
+    (forall prior, In prior prefix -> check prior = None) /\ check step = Some reason.
+Proof.
+  split.
+  - induction steps as [|s rest IH]; simpl; [discriminate|].
+    destruct (check s) eqn:C.
+    + intro H. inversion H; subst. exists [], s, rest. split; [reflexivity|]. split; [intros b I; inversion I|assumption].
+    + intro H. destruct (IH H) as (p & step & suff & -> & P & R).
+      exists (s :: p), step, suff. split; [reflexivity|]. split; [|assumption].
+      intros prior [<-|I]; auto.
+  - intros (p & step & suff & -> & P & R).
+    induction p as [|s p IH]; simpl; [rewrite R; reflexivity|].
+    rewrite (P s (or_introl eq_refl)). apply IH. intros b H. apply P. right. exact H.
+Qed.
+
+Theorem retire_iff :
+  confirm Retire_wal = None <-> forall step, check step = None.
+Proof.
+  unfold confirm. rewrite complete_iff. split; auto.
+  intros H b. apply H. destruct b; simpl; auto.
+Qed.
+
+Theorem visible_requires_recheck :
+  confirm Retire_wal = None <->
+    check Snapshot = None /\ confirm Strict_rename = None.
+Proof.
+  unfold confirm. simpl. destruct (check Snapshot); intuition congruence.
+Qed.
+End Barrier.
+
+(** A write, even one unrelated to a verdict, invalidates a previous
+    confirmation. The next retirement relies on the current snapshot. *)
+Inductive phase := Logged | Visible | Confirmed | Retired.
+Inductive event := Publish | Recheck | Retire.
+Definition advance (p : phase) event (sync_ok : bool) :=
+  match event with
+  | Publish => Visible
+  | Recheck => if sync_ok then Confirmed else Visible
+  | Retire => match p with Confirmed => Retired | _ => p end
+  end.
+
+Theorem unconfirmed_writes_keep_log p ok :
+  advance (advance p Publish ok) Retire ok = Visible.
+Proof. reflexivity. Qed.
+
+Theorem retirement_after_recheck failure check p :
+  advance (advance p Recheck
+    (match confirm failure check Retire_wal with None => true | Some _ => false end))
+    Retire false = Retired <-> forall step, check step = None.
+Proof.
+  rewrite <- retire_iff. destruct (confirm failure check Retire_wal);
+    simpl; intuition congruence.
+Qed.
+End Checkpoint.

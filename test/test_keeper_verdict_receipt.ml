@@ -184,10 +184,127 @@ let test_unconfirmed_visible_write () =
     check Verdict_pending (send base_path source);
     Alcotest.(check bool) "same selection after confirmation" true (pending base_path = visible))
 
+let directory base_path =
+  Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name
+
+let wal base_path =
+  In_channel.with_open_bin (Filename.concat (directory base_path) P.transition_wal_filename)
+    In_channel.input_all
+
+let fail_sync base_path target operation =
+  let observed = ref 0 and attempted = ref false in
+  let sync path =
+    if String.equal path target then (attempted := true; Error "injected fsync failure")
+    else Fs_compat.sync_file_and_parent_strict path
+  in
+  P.install_state_change_observer (fun ~base_path:_ ~keeper_name:_ -> incr observed);
+  Fun.protect
+    ~finally:(fun () -> P.install_state_change_observer (fun ~base_path:_ ~keeper_name:_ -> ()))
+    (fun () ->
+      let result = P.For_testing.checkpoint_with_sync ~sync ~base_path ~keeper_name operation in
+      Alcotest.(check bool) "attempted the requested sync" true !attempted;
+      Alcotest.(check bool) "sync failure returned" true (Result.is_error result);
+      Alcotest.(check int) "no premature notification" 0 !observed)
+
+let test_first_directory_sync () =
+  with_workspace (fun base_path ->
+    let source = approved "task-10" in
+    fail_sync base_path (directory base_path) (`Strict source);
+    let visible = pending base_path in
+    Alcotest.(check int) "new file present" 1 (List.length visible);
+    let publication = ref false in
+    check Verdict_pending
+      (P.enqueue_verdict_result ~base_path ~keeper_name ~after_commit:(fun _ -> publication := true) source);
+    Alcotest.(check bool) "reconfirmed before publication" true !publication;
+    Alcotest.(check bool) "first admission preserved" true (visible = pending base_path))
+
+let unrelated : Q.stimulus =
+  {post_id = "other"; payload = Q.Bootstrap; urgency = Normal; arrived_at = 2.}
+
+let test_competing_write () =
+  with_workspace (fun base_path ->
+    let source = approved "task-11" in
+    check Verdict_pending (send base_path source);
+    complete base_path;
+    let before = wal base_path in
+    Alcotest.(check bool) "transition recorded" true (before <> "");
+    fail_sync base_path (Filename.concat (directory base_path) P.snapshot_filename) (`Add unrelated);
+    Alcotest.(check string) "unrelated write cannot discard WAL" before (wal base_path);
+    ok (project base_path);
+    Alcotest.(check string) "recovered checkpoint retires WAL" "" (wal base_path);
+    check Verdict_settled (send base_path source);
+    Alcotest.(check bool) "unrelated item remains pending" true
+      (List.map (fun (item : S.pending_selection) -> item.source) (pending base_path) = [unrelated]))
+
+let test_out_of_order_projection () =
+  with_workspace (fun base_path ->
+    let source = approved "task-12" in
+    check Verdict_pending (send base_path source);
+    ok (P.update_result ~base_path ~keeper_name (fun q -> Q.enqueue q unrelated));
+    let complete_selection selection =
+      match ok (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+        ~applied_at:4. ~selection ()) with
+      | Turn_terminal_committed (Transition_applied receipt) -> receipt.transition_id
+      | _ -> Alcotest.fail "expected transition"
+    in
+    let select row = List.find (fun (s : S.pending_selection) -> s.source = row) (pending base_path) in
+    ignore (complete_selection (select source));
+    let later = complete_selection (select unrelated) in
+    let before = wal base_path in
+    Alcotest.(check int) "both transitions committed" 2
+      (List.length (S.transition_outbox (load base_path)));
+    fail_sync base_path (Filename.concat (directory base_path) P.snapshot_filename) (`Project later);
+    Alcotest.(check string) "projecting the later source preserves both records" before (wal base_path);
+    ok (project base_path);
+    Alcotest.(check string) "all records covered" "" (wal base_path);
+    check Verdict_settled (send base_path source))
+
+let test_read_time_retirement () =
+  with_workspace (fun base_path ->
+    let source = rejected "verify all" in
+    check Verdict_pending (send base_path source);
+    complete base_path;
+    let entry = List.hd (S.transition_outbox (load base_path)) in
+    let before = wal base_path in
+    let workspace = Filename.dirname (Filename.dirname (directory base_path)) in
+    fail_sync base_path workspace (`Project entry.receipt.transition_id);
+    Alcotest.(check string) "visible projection keeps recovery source" before (wal base_path);
+    fail_sync base_path (Filename.concat (directory base_path) P.snapshot_filename) `Read;
+    Alcotest.(check string) "mere visibility cannot retire a WAL" before (wal base_path);
+    ignore (load base_path);
+    Alcotest.(check string) "confirmed projection permits retirement" "" (wal base_path);
+    check Verdict_settled (send base_path source))
+
+let test_compact_witness () =
+  with_workspace (fun base_path ->
+    let old = {(approved "task-13") with urgency = Immediate} in
+    check Verdict_pending (send base_path old);
+    complete base_path;
+    ok (project base_path);
+    check Verdict_pending (send base_path (approved "task-14"));
+    complete base_path;
+    ok (P.project_transition_outbox_result ~base_path ~keeper_name
+      ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true));
+    (* Model an older projection with a compact witness but no digest. *)
+    Unix.unlink (receipt_path base_path old);
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let retry = {(approved "task-13") with arrived_at = 10.} in
+    check Verdict_settled (send base_path retry);
+    match retry.payload with
+    | Task_outcome row ->
+      let changed = {retry with payload = Task_outcome {row with to_producer = "other"}} in
+      Alcotest.(check bool) "witness binds the producer" true (Result.is_error (send base_path changed))
+    | _ -> Alcotest.fail "expected approval")
+
 let () =
   Alcotest.run "Task verdict receipts"
     [ "replay",
-      [ Alcotest.test_case "pending, terminal and displaced" `Quick test_delivery_stages
+      [ Alcotest.test_case "first owner directory creation" `Quick test_first_directory_sync
+      ; Alcotest.test_case "unrelated write cannot discard transition WAL" `Quick test_competing_write
+      ; Alcotest.test_case "out-of-order projection requires complete checkpoint" `Quick test_out_of_order_projection
+      ; Alcotest.test_case "read-time WAL retirement requires sync" `Quick test_read_time_retirement
+      ; Alcotest.test_case "retained compact witness" `Quick test_compact_witness
+      ; Alcotest.test_case "pending, terminal and displaced" `Quick test_delivery_stages
       ; Alcotest.test_case "failed receipt keeps the transition" `Quick test_receipt_failure_preserves_outbox
       ; Alcotest.test_case "respect operator cancellation" `Quick (test_operator_resolution false)
       ; Alcotest.test_case "respect transfer away" `Quick (test_operator_resolution true)

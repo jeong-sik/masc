@@ -33,3 +33,9 @@ Print Assumptions Verdict.settled_never_requeues.
 Print Assumptions Verdict.project_then_retire.
 Print Assumptions Verdict.left_scan.
 Print Assumptions Verdict.interrupted_publication.
+Print Assumptions Checkpoint.complete_iff.
+Print Assumptions Checkpoint.first_failure.
+Print Assumptions Checkpoint.retire_iff.
+Print Assumptions Checkpoint.visible_requires_recheck.
+Print Assumptions Checkpoint.unconfirmed_writes_keep_log.
+Print Assumptions Checkpoint.retirement_after_recheck.

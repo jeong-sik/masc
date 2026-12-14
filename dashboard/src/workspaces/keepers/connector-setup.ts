@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronRight, MessagesSquare, Radio, Search, Webhook, Wrench, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { IdentityMark } from '../../components/common/identity-mark'
+import { heldUnderAnyAccount } from '../../components/common/oauth-service-list'
 import { html } from '../../lib/html'
 import { keeperToolsPath, patchbayTriggerSetupPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { navigate } from '../../routes/router'
@@ -76,7 +77,7 @@ function ToolChoices({ keeper, tokens }: { keeper: string; tokens: readonly stri
       <a className="cs-item" key=${c.provider} href=${'#' + keeperToolsPath(keeper, c.provider)}>
         <${IdentityMark} providerId=${c.provider} providerLabel=${c.provider_label} />
         <strong>${c.provider_label}</strong>
-        <small>${c.problem || c.switch_problem ? '확인 필요' : c.attached ? c.enabled === false ? '꺼짐' : '연결됨' : '설정'}</small>
+        <small>${c.problem || c.switch_problem ? '확인 필요' : heldUnderAnyAccount(c) ? c.enabled === false ? '꺼짐' : '연결됨' : '설정'}</small>
       </a>
     `)}
   </div>`

@@ -15,9 +15,10 @@
 import { html } from '../../lib/html'
 import { readFailureMessage } from '../../lib/read-failure'
 import { ShellIcon } from '../../shell/icons'
-import { OAuthServiceList } from '../../components/common/oauth-service-list'
+import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -53,6 +54,7 @@ import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
+import { AddIdentityAccount, IdentityAccountChips, accountChoicesOf } from './keeper-identity-accounts'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -167,6 +169,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const [activeOAuthFlow, setActiveOAuthFlow] = useState<ActiveKeeperOAuthFlow | null>(null)
   const [clientDrawer, setClientDrawer] = useState<OAuthClientDraft | null>(null)
   const [clientBusy, setClientBusy] = useState(false)
+  /** The service whose new account is being named, before its login opens. */
+  const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
+  const addAccountOpener = useRef<HTMLButtonElement | null>(null)
+  const addAccountFormId = useId()
+  /** The account chip whose refresh or detach is under way. */
+  const [accountBusy, setAccountBusy] = useState<string | null>(null)
   const oauthFocus = useOAuthFocus(providers, clientDrawer)
   const captureProviderFocus = oauthFocus.capture
   const oauthFlowRef = useRef<KeeperOAuthFlowHandle | null>(null)
@@ -282,6 +290,83 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const canMutateSecrets = !adminLocked
   const canMutateOAuth = !adminLocked
 
+  // One account of a service, or `default` when none is named. The default's
+  // toast keeps the service's name alone, as before accounts.
+  const accountLabel = (prov: KeeperAttachedProvider, account?: string) =>
+    account === undefined || account === DEFAULT_ACCOUNT ? prov.provider_label : `${prov.provider_label} ${account} 계정`
+
+  const refreshIdentity = async (prov: KeeperAttachedProvider, account?: string) => {
+    const cur = authSession.peek()
+    if (!canAdminOperatorKeeper(ownership, cur)) return
+    const targetKeeper = keeperName
+    const startEpoch = currentSessionEpoch()
+    if (account !== undefined) setAccountBusy(account)
+    const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider, account)
+    // Another Keeper's request finishing is not this one's to clear.
+    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
+    if (account !== undefined) setAccountBusy(null)
+    if (!isEpochCurrent(startEpoch)) return
+    if (res.ok) {
+      setOauthError(null)
+      pushShellToast(`${accountLabel(prov, account)} 도구 목록 갱신`, 'success')
+    } else {
+      setOauthError(res.error.message)
+    }
+    void loadProviders()
+  }
+
+  const detachIdentity = async (prov: KeeperAttachedProvider, account?: string) => {
+    const cur = authSession.peek()
+    if (!canAdminOperatorKeeper(ownership, cur)) return
+    const targetKeeper = keeperName
+    const startEpoch = currentSessionEpoch()
+    if (account !== undefined) setAccountBusy(account)
+    const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account)
+    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
+    if (account !== undefined) setAccountBusy(null)
+    if (!isEpochCurrent(startEpoch)) return
+    if (res.ok) {
+      setOauthError(null)
+      pushShellToast(`${accountLabel(prov, account)} 연결 해제됨`, 'success')
+    } else {
+      setOauthError(res.error.message)
+    }
+    void loadProviders()
+  }
+
+  // Opens the login window, so it runs inside the click that asked for it.
+  const startLogin = (prov: KeeperAttachedProvider, account?: string) => {
+    const cur = authSession.peek()
+    if (!canAdminOperatorKeeper(ownership, cur)) return
+    oauthFlowRef.current?.cancel()
+    setOauthError(null)
+    if (prov.provider === 'github') {
+      oauthFlowRef.current = startKeeperGithubDeviceFlow({
+        keeper: keeperName,
+        providerLabel: prov.provider_label,
+        onUpdate: (st) => {
+          setActiveOAuthFlow(st)
+        },
+        onSettled: (ok) => {
+          if (ok) void loadProviders()
+        },
+      })
+      return
+    }
+    oauthFlowRef.current = startKeeperOAuthPopupFlow({
+      keeper: keeperName,
+      provider: prov.provider,
+      account,
+      providerLabel: accountLabel(prov, account),
+      onUpdate: (st) => {
+        setActiveOAuthFlow(st)
+      },
+      onSettled: (ok) => {
+        if (ok) void loadProviders()
+      },
+    })
+  }
+
   useEffect(() => {
     oauthFlowRef.current?.cancel()
     schemaAbortRef.current?.abort()
@@ -298,6 +383,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     setSecretError(null)
     setProviders(null)
     setClientBusy(false)
+    setAddingAccountFor(null)
+    setAccountBusy(null)
     setOauthCallbackUrl(null)
     setProviderReadError(null)
     setOauthError(null)
@@ -541,7 +628,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
               ${!adminLocked && html`<a className="btn-ghost btn-sm"
                 href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
               ${canReadOAuth && providers && html`
-                <span className="kp-pill">연결됨 ${providers.filter(p => p.attached).length}</span>
+                <span className="kp-pill">연결됨 ${providers.filter(heldUnderAnyAccount).length}</span>
               `}
             </div>
           </div>
@@ -619,6 +706,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 setClientBusy(true)
                 const res = await saveKeeperOAuthClient({
                   provider: clientDrawer.provider,
+                  account: clientDrawer.account,
                   clientId: clientDrawer.clientId,
                   clientSecret: clientDrawer.clientSecret,
                   scopes: clientDrawer.scopes,
@@ -658,6 +746,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             setClientDrawer({
                               provider: prov.provider,
                               providerLabel: prov.provider_label,
+                              account: DEFAULT_ACCOUNT,
+                              accountChoices: accountChoicesOf(prov),
+                              accountsProblem: prov.apps_problem,
                               clientId: '',
                               clientSecret: '',
                               scopes: '',
@@ -672,7 +763,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                           앱 설정
                         </button>
                       `}
-                      ${prov.attached
+                      ${heldUnderAnyAccount(prov)
                         ? html`
                             <button
                               type="button"
@@ -698,92 +789,85 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             >
                               ${prov.enabled === false ? '켜기' : '끄기'}
                             </button>
-                            <button
-                              type="button"
-                              className="btn-ghost"
-                              aria-label=${`${prov.provider_label} 도구 갱신`}
-                              onClick=${async () => {
-                                const cur = authSession.peek()
-                                if (!canAdminOperatorKeeper(ownership, cur)) return
-                                const targetKeeper = keeperName
-                                const startEpoch = currentSessionEpoch()
-                                const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider)
-                                if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-                                if (res.ok) {
-                                  setOauthError(null)
-                                  pushShellToast(`${prov.provider_label} 도구 목록 갱신`, 'success')
-                                } else {
-                                  setOauthError(res.error.message)
-                                }
-                                void loadProviders()
-                              }}
-                            >
-                              갱신
-                            </button>
-                            <button
-                              type="button"
-                              className="kp-btn-danger"
-                              aria-label=${`${prov.provider_label} 연결 해제`}
-                              onClick=${async () => {
-                                const cur = authSession.peek()
-                                if (!canAdminOperatorKeeper(ownership, cur)) return
-                                const targetKeeper = keeperName
-                                const startEpoch = currentSessionEpoch()
-                                const res = await disconnectKeeperOAuth(targetKeeper, prov.provider)
-                                if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
-                                if (res.ok) {
-                                  setOauthError(null)
-                                  pushShellToast(`${prov.provider_label} 연결 해제됨`, 'success')
-                                } else {
-                                  setOauthError(res.error.message)
-                                }
-                                void loadProviders()
-                              }}
-                            >
-                              해제
-                            </button>
+                            ${!hasOtherAccounts(prov) && html`
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                aria-label=${`${prov.provider_label} 도구 갱신`}
+                                onClick=${() => void refreshIdentity(prov)}
+                              >
+                                갱신
+                              </button>
+                              <button
+                                type="button"
+                                className="kp-btn-danger"
+                                aria-label=${`${prov.provider_label} 연결 해제`}
+                                onClick=${() => void detachIdentity(prov)}
+                              >
+                                해제
+                              </button>
+                            `}
+                            ${prov.several_accounts && html`
+                              <button
+                                type="button"
+                                className="btn-ghost"
+                                aria-label=${`${prov.provider_label} 계정 추가`}
+                                aria-expanded=${addingAccountFor === prov.provider}
+                                aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
+                                onClick=${(event: MouseEvent<HTMLButtonElement>) => {
+                                  addAccountOpener.current = event.currentTarget
+                                  setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
+                                }}
+                              >
+                                계정 추가
+                              </button>
+                            `}
                           `
                         : html`
                             <button
                               type="button"
                               className="btn-primary"
                               aria-label=${`${prov.provider_label} 연결`}
-                              onClick=${() => {
-                                const cur = authSession.peek()
-                                if (!canAdminOperatorKeeper(ownership, cur)) return
-                                oauthFlowRef.current?.cancel()
-                                setOauthError(null)
-                                if (prov.provider === 'github') {
-                                  oauthFlowRef.current = startKeeperGithubDeviceFlow({
-                                    keeper: keeperName,
-                                    providerLabel: prov.provider_label,
-                                    onUpdate: (st) => {
-                                      setActiveOAuthFlow(st)
-                                    },
-                                    onSettled: (ok) => {
-                                      if (ok) void loadProviders()
-                                    },
-                                  })
-                                  return
-                                }
-                                oauthFlowRef.current = startKeeperOAuthPopupFlow({
-                                  keeper: keeperName,
-                                  provider: prov.provider,
-                                  providerLabel: prov.provider_label,
-                                  onUpdate: (st) => {
-                                    setActiveOAuthFlow(st)
-                                  },
-                                  onSettled: (ok) => {
-                                    if (ok) void loadProviders()
-                                  },
-                                })
-                              }}
+                              onClick=${() => startLogin(prov)}
                             >
                               연결
                             </button>
                           `}
                     </div>
                   ` : undefined}
+                  renderDetail=${(prov: KeeperAttachedProvider) => html`
+                    ${hasOtherAccounts(prov) && html`
+                      <${IdentityAccountChips}
+                        providerLabel=${prov.provider_label}
+                        accounts=${prov.accounts}
+                        apps=${prov.apps}
+                        appsProblem=${prov.apps_problem}
+                        actions=${canMutateOAuth
+                          ? {
+                              busy: accountBusy,
+                              onRefresh: (account: string) => void refreshIdentity(prov, account),
+                              onDetach: (account: string) => void detachIdentity(prov, account),
+                            }
+                          : undefined}
+                      />
+                    `}
+                    ${canMutateOAuth && addingAccountFor === prov.provider && html`
+                      <${AddIdentityAccount}
+                        id=${addAccountFormId}
+                        providerLabel=${prov.provider_label}
+                        onLogin=${(account: string) => {
+                          setAddingAccountFor(null)
+                          // The form goes; its button is where the operator was.
+                          addAccountOpener.current?.focus()
+                          startLogin(prov, account)
+                        }}
+                        onCancel=${() => {
+                          setAddingAccountFor(null)
+                          addAccountOpener.current?.focus()
+                        }}
+                      />
+                    `}
+                  `}
                 />
               `}
               `}

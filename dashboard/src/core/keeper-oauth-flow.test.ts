@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ObserverFrame } from './observer'
 import {
   KEEPER_IDENTITY_TOPIC,
+  disconnectKeeperOAuth,
+  refreshKeeperIdentityTools,
   startKeeperOAuthPopupFlow,
   type ActiveKeeperOAuthFlow,
   type KeeperOAuthFlowHandle,
@@ -34,6 +36,9 @@ const transport = vi.hoisted(() => ({
   start: { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 } as Record<string, unknown>,
   status: [] as Array<() => Promise<Answer>>,
   statusReads: 0,
+  /** What each write sent, and the path of each status read. */
+  writes: [] as Array<{ path: string, body: unknown }>,
+  statusPaths: [] as string[],
   // When set, the start answers only once it resolves.
   startHeld: null as Promise<void> | null,
 }))
@@ -42,13 +47,15 @@ vi.mock('./transport', async () => {
   const actual = await vi.importActual<typeof import('./transport')>('./transport')
   return {
     ...actual,
-    apiMutate: async () => {
+    apiMutate: async (_method: string, path: string, body: unknown) => {
+      transport.writes.push({ path, body })
       if (transport.startHeld) await transport.startHeld
       return { ok: true, value: transport.start }
     },
     apiGet: async (path: string) => {
       if (!path.startsWith('/api/v1/keepers/oauth/attempt-status?')) throw new Error(`unexpected read ${path}`)
       transport.statusReads++
+      transport.statusPaths.push(path)
       const next = transport.status.shift()
       if (!next) throw new Error('a status read nobody expected')
       return next()
@@ -93,6 +100,8 @@ beforeEach(() => {
   transport.start = { authorize_url: 'https://auth.example.com/authorize?state=s', attempt_id: 'att-1', expires_in: 600 }
   transport.status = []
   transport.statusReads = 0
+  transport.writes = []
+  transport.statusPaths = []
   transport.startHeld = null
   states = []
   settled = null
@@ -114,6 +123,44 @@ function attachmentReadIsStale(): boolean {
   const read = resourceCache.peek<number>(ATTACHMENT_READ)
   return read?.kind === 'value' && read.stale
 }
+
+describe('Keeper OAuth accounts', () => {
+  const accountOf = (path: string) => new URLSearchParams(path.split('?')[1]).get('account')
+
+  it.each([
+    ['work', { provider: 'slack', account: 'work' }, 'work'],
+    ['default', { provider: 'slack' }, null],
+    [undefined, { provider: 'slack' }, null],
+  ] as const)('logs in as %s and reads that attempt as it', async (account, body, read) => {
+    handle = startKeeperOAuthPopupFlow({
+      keeper: 'sangsu',
+      provider: 'slack',
+      account,
+      providerLabel: 'Slack',
+      onUpdate: state => { states.push(state) },
+      onSettled: ok => { settled = ok },
+    })
+    await vi.advanceTimersByTimeAsync(0)
+    transport.status.push(answer({ kind: 'failed' }))
+    emit(changed('sangsu'))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(transport.writes).toEqual([{ path: '/api/v1/keepers/sangsu/oauth-login', body }])
+    expect(transport.statusPaths.map(accountOf)).toEqual([read])
+  })
+
+  it('detaches and refreshes the named account, and names none for default', async () => {
+    await disconnectKeeperOAuth('sangsu', 'slack', 'work')
+    await disconnectKeeperOAuth('sangsu', 'slack', 'default')
+    await refreshKeeperIdentityTools('sangsu', 'slack', 'work')
+    await refreshKeeperIdentityTools('sangsu', 'slack')
+    expect(transport.writes).toEqual([
+      { path: '/api/v1/keepers/oauth/disconnect', body: { keeper: 'sangsu', provider: 'slack', account: 'work' } },
+      { path: '/api/v1/keepers/oauth/disconnect', body: { keeper: 'sangsu', provider: 'slack' } },
+      { path: '/api/v1/keepers/sangsu/identity-refresh', body: { provider: 'slack', account: 'work' } },
+      { path: '/api/v1/keepers/sangsu/identity-refresh', body: { provider: 'slack' } },
+    ])
+  })
+})
 
 describe('Keeper OAuth popup flow', () => {
   it('marks the reads of what a Keeper is attached to stale when the attach completes, not when it fails', async () => {

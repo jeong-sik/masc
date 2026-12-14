@@ -67,9 +67,10 @@ the control that page shows.
 **With several Google accounts** each account gets an app of its own. An app
 made on the personal setup page signs in only the Google account that made it;
 another account is refused with `client_user_mismatch`. Make one on that page
-while signed in as each account, and enter it with `account` set to the name
-the Keeper uses for that account:
-`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
+while signed in as each account, and enter it with the app form's `계정`
+(account) field set to the name the Keeper uses for that account. Through the
+API that is
+`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`.
 One Keeper can hold several of them: see
 [Several accounts of one service](#several-accounts-of-one-service).
 
@@ -82,7 +83,8 @@ One Keeper can hold several of them: see
 - An account name means the same app across this masc. Two Keepers that both
   name an account `work` log in with the same `work` app, so both must be the
   same Google account.
-- The dashboard's app form enters the `default` app only, for now.
+- Each account chip in a Keeper's settings says whether that account logs in
+  with its own app (`자기 앱`) or the `default` account's (`default 앱`).
 
 ### In order
 
@@ -430,10 +432,15 @@ or changing the filter does not run another search.
 
 A Keeper can hold more than one account of a service, each under a name of
 lowercase letters, digits and `-` (1–24 characters). The first login is the
-`default` account. The dashboard has no button for another account yet; send
-`POST /api/v1/keepers/<keeper>/oauth-login` with
+`default` account. To add another, open the Keeper's settings → the
+**OAuth 연결** card, press **계정 추가** on the service's row, name the account and
+press **로그인**. Google asks which account to sign in as. Once a service has
+an account besides `default`, each account is a chip on the row with its tool
+count and its own **갱신** (list the tools again) and **해제** (detach).
+
+Without the dashboard, send `POST /api/v1/keepers/<keeper>/oauth-login` with
 `{"provider":"<service id>","account":"<name>"}` and open the URL it answers
-with. Google asks which account to sign in as.
+with.
 
 - **One account connected.** The Keeper sees the service's tools as listed,
   and every call goes to that account, whatever its name. A call that still
@@ -460,7 +467,8 @@ Send `POST /api/v1/keepers/oauth/disconnect` with an admin token and the body
 `{"keeper":"<keeper>","provider":"<service id>"}`. A Keeper that holds more
 than one account of the service names one with `"account":"<name>"`; without
 it the request detaches the `default` account, and the other accounts stay.
-The dashboard panel has no detach button. The answer says what was removed and whether the service was
+In the dashboard this is **해제** on the service's row in the Keeper's
+settings, or on an account's chip when there are several. The answer says what was removed and whether the service was
 asked to revoke what it still holds. The two are different facts:
 
 - **Stored tokens.** The refresh-token file entry and the access-token and

@@ -152,7 +152,10 @@ let test_a_gh_service_takes_only_the_default_account () =
   check bool "github refuses another" true
     (Result.is_error (Provider.accepts_account github work));
   check bool "an OAuth service takes another" true
-    (Result.is_ok (Provider.accepts_account slack work))
+    (Result.is_ok (Provider.accepts_account slack work));
+  (* A screen offers to add an account from the same answer. *)
+  check bool "github keeps one account" false (Provider.takes_several_accounts github);
+  check bool "an OAuth service keeps several apart" true (Provider.takes_several_accounts slack)
 ;;
 
 (* ---- credentials ---- *)
@@ -295,7 +298,7 @@ let test_retiring_one_account_leaves_the_other_current () =
 
 (* ---- listing ---- *)
 
-let save_catalog ~base_path ~keeper_name ~provider ~account =
+let save_catalog ?(tools = []) ~base_path ~keeper_name ~provider ~account () =
   let attachment =
     Pending.capture_attachment (Pending.for_base_path base_path) ~keeper:keeper_name
       ~provider_id:provider.Provider.id ~account
@@ -308,7 +311,7 @@ let save_catalog ~base_path ~keeper_name ~provider ~account =
          { Identity_tools.provider_id = provider.Provider.id
          ; provider_label = provider.Provider.label
          ; discovered_at = 0.
-         ; tools = []
+         ; tools
          }
      with
      | Pending.Published () -> ()
@@ -329,13 +332,16 @@ let test_listing_names_every_account () =
     | Ok accounts -> List.map Account.to_string accounts
     | Error problem -> Alcotest.failf "listing the accounts failed: %s" problem
   in
-  save_catalog ~base_path ~keeper_name:keeper ~provider ~account:Account.default;
-  save_catalog ~base_path ~keeper_name:keeper ~provider ~account:work;
+  save_catalog ~base_path ~keeper_name:keeper ~provider ~account:Account.default ();
+  save_catalog ~base_path ~keeper_name:keeper ~provider ~account:work ();
   check (list string) "default first, then the others" [ "default"; "work" ] (accounts keeper);
   let only_work = "account-fixture-only-work" in
-  save_catalog ~base_path ~keeper_name:only_work ~provider ~account:work;
+  save_catalog ~base_path ~keeper_name:only_work ~provider ~account:work ();
   check (list string) "a Keeper attached under another name only" [ "work" ]
     (accounts only_work);
+  check (result (list string) string) "has the service among its attachments"
+    (Ok [ provider.Provider.id ])
+    (Identity_tools.attached_provider_ids ~base_path ~keeper_name:only_work);
   check bool "is a Keeper that holds the provider" true
     (List.mem only_work
        (Identity_tools.keepers_with ~base_path ~provider_id:provider.Provider.id
@@ -355,6 +361,99 @@ let test_listing_names_every_account () =
     (fun channel -> Out_channel.output_string channel "{}");
   check (list string) "a directory that is not an account name is not listed"
     [ "default"; "work" ] (accounts keeper)
+;;
+
+(* The service row a screen draws its account chips from: each account with
+   its tool count, and one whose catalog does not read with why. *)
+let test_the_service_row_has_each_account () =
+  with_base_path
+  @@ fun base_path ->
+  let provider = provider_or_fail "slack" in
+  let work = Lazy.force work in
+  let tool name =
+    { Mcp_client.name; description = ""; input_schema = `Assoc []; read_only = None }
+  in
+  save_catalog ~base_path ~keeper_name:keeper ~provider ~account:Account.default ();
+  save_catalog ~tools:[ tool "search"; tool "post" ] ~base_path ~keeper_name:keeper ~provider
+    ~account:work ();
+  let home = account_or_fail "home" in
+  let broken =
+    Identity_tools.catalog_path ~base_path ~keeper_name:keeper ~provider_id:provider.Provider.id
+      ~account:home
+  in
+  Unix.mkdir (Filename.dirname broken) 0o700;
+  Out_channel.with_open_bin broken (fun channel -> Out_channel.output_string channel "{ not");
+  let row () =
+    match Server_keeper_oauth.attached_tools_json ~base_path ~keeper () with
+    | `List rows ->
+      (match
+         List.find_opt
+           (fun row ->
+             Yojson.Safe.Util.member "provider" row = `String provider.Provider.id)
+           rows
+       with
+       | Some row -> row
+       | None -> Alcotest.fail "no row for the service")
+    | _ -> Alcotest.fail "the listing is not a list"
+  in
+  let accounts row =
+    match Yojson.Safe.Util.member "accounts" row with
+    | `List accounts ->
+      List.map
+        (fun account ->
+          let open Yojson.Safe.Util in
+          let name = to_string (member "account" account) in
+          match member "tool_count" account, member "problem" account with
+          | `Int count, `Null -> Printf.sprintf "%s:%d" name count
+          | `Null, `String _ -> name ^ ":problem"
+          | _ -> name ^ ":?")
+        accounts
+    | _ -> Alcotest.fail "the row has no accounts"
+  in
+  check (list string) "default first, then by name, each with its tools or its problem"
+    [ "default:0"; "home:problem"; "work:2" ] (accounts (row ()));
+  check bool "the row says the service keeps several accounts apart" true
+    (Yojson.Safe.Util.member "several_accounts" (row ()) = `Bool true);
+  (* The default account's catalog breaks: the row is a problem row, and the
+     other accounts are still on it to be seen and detached. *)
+  Out_channel.with_open_bin
+    (Identity_tools.catalog_path ~base_path ~keeper_name:keeper ~provider_id:provider.Provider.id
+       ~account:Account.default)
+    (fun channel -> Out_channel.output_string channel "{ not");
+  let broken_row = row () in
+  check bool "the row says what is wrong" true
+    (Yojson.Safe.Util.member "problem" broken_row <> `Null);
+  check (list string) "and still lists every account"
+    [ "default:problem"; "home:problem"; "work:2" ] (accounts broken_row);
+  check bool "and still says which app each account logs in with" true
+    (match Yojson.Safe.Util.member "apps" broken_row with `List (_ :: _) -> true | _ -> false);
+  (* The switch is the service's: off drops every account's tools, so each
+     row held under any account says where it stands. *)
+  (match
+     Masc.Keeper_identity_switch.set (Masc.Workspace.default_config base_path) ~actor:"test"
+       ~keeper_name:keeper ~provider_id:provider.Provider.id ~enabled:false
+   with
+   | Ok () -> ()
+   | Error problem -> Alcotest.fail problem);
+  let enabled row = Yojson.Safe.Util.member "enabled" row in
+  check bool "a row whose default catalog breaks says off" true (enabled (row ()) = `Bool false);
+  Sys.remove
+    (Identity_tools.catalog_path ~base_path ~keeper_name:keeper ~provider_id:provider.Provider.id
+       ~account:Account.default);
+  let held_elsewhere = row () in
+  check bool "a row held only under other accounts says off" true
+    (enabled held_elsewhere = `Bool false);
+  check bool "and is not attached under default" true
+    (Yojson.Safe.Util.member "attached" held_elsewhere = `Bool false);
+  (* A service held under no account has no switch to show. *)
+  List.iter
+    (fun name ->
+      Sys.remove
+        (Identity_tools.catalog_path ~base_path ~keeper_name:keeper
+           ~provider_id:provider.Provider.id ~account:(account_or_fail name)))
+    [ "home"; "work" ];
+  check bool "a row held under no account says nothing of the switch" true
+    (enabled (row ()) = `Null)
 ;;
 
 let () =
@@ -379,7 +478,9 @@ let () =
         ] );
       ( "listing",
         [ Alcotest.test_case "listing names every account" `Quick
-            test_listing_names_every_account
+            test_listing_names_every_account;
+          Alcotest.test_case "the service row has each account" `Quick
+            test_the_service_row_has_each_account
         ] )
     ]
 ;;

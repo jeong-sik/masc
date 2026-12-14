@@ -214,13 +214,13 @@ let test_one_google_app_answers_for_all_of_them () =
 (* A Google app made in personal mode signs in only the Google account that
    made it, so each further account files its own. Filing one must neither
    replace the default account's app nor hide which account has which. *)
-let apps_listed ~base_path provider_id =
+let apps_in_rows ~key rows provider_id =
   let apps =
-    match Oauth.declarations_json ~base_path () with
+    match rows with
     | `List rows ->
       List.find_map
         (function
-          | `Assoc pairs when List.assoc_opt "id" pairs = Some (`String provider_id) ->
+          | `Assoc pairs when List.assoc_opt key pairs = Some (`String provider_id) ->
             List.assoc_opt "apps" pairs
           | _ -> None)
         rows
@@ -240,6 +240,9 @@ let apps_listed ~base_path provider_id =
         | _ -> Alcotest.fail "an apps entry is not an object")
       entries
   | _ -> Alcotest.failf "the %s row has no apps list" provider_id
+
+let apps_listed ~base_path provider_id =
+  apps_in_rows ~key:"id" (Oauth.declarations_json ~base_path ()) provider_id
 
 let test_an_account_files_its_own_app_beside_the_default () =
   let base_path = base_path () in
@@ -275,7 +278,14 @@ let test_an_account_files_its_own_app_beside_the_default () =
   check Alcotest.string "the work app is its own, for every Google service" "work-project"
     (read work);
   check Alcotest.(list string) "both accounts are listed, default first"
-    [ "default:on_file"; "work:on_file" ] (apps_listed ~base_path "googledrive")
+    [ "default:on_file"; "work:on_file" ] (apps_listed ~base_path "googledrive");
+  (* A Keeper's service row says the same, so its screen can tell an
+     attached account which app it logs in with. *)
+  check Alcotest.(list string) "a Keeper's service row lists them too"
+    [ "default:on_file"; "work:on_file" ]
+    (apps_in_rows ~key:"provider"
+       (Oauth.attached_tools_json ~base_path ~keeper:"alpha" ())
+       "googledrive")
 
 (* The default account is listed even with no app, so a screen can say the
    others have nothing to fall back to; an unreadable app says so. *)
@@ -303,6 +313,48 @@ let test_the_apps_list_keeps_default_and_names_a_problem () =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc "{");
   check Alcotest.(list string) "an unreadable work app is a problem, not none"
     [ "default:none"; "work:problem" ] (apps_listed ~base_path "googledrive")
+
+(* An apps directory that cannot be listed keeps the default account on the
+   row and says why the others may be missing, rather than a shorter list. *)
+let test_an_unlistable_apps_directory_is_named () =
+  let base_path = base_path () in
+  let work =
+    match Keeper_oauth_account.of_string "work" with
+    | Ok account -> account
+    | Error problem -> Alcotest.fail problem
+  in
+  (match
+     Oauth.set_client ~base_path ~account:work ~provider_id:"googledrive" ~client_id:"work-project"
+       ~client_secret:(Some "s") ~scopes:""
+   with
+   | Ok _ -> ()
+   | Error message -> Alcotest.failf "set_client failed: %s" message);
+  let apps_dir = Filename.concat (identity_dir base_path) "apps" in
+  let problem_of rows =
+    match rows with
+    | `List rows ->
+      List.find_map
+        (function
+          | `Assoc pairs when List.assoc_opt "id" pairs = Some (`String "googledrive") ->
+            (match List.assoc_opt "apps_problem" pairs with
+             | Some (`String problem) -> Some problem
+             | _ -> None)
+          | _ -> None)
+        rows
+    | _ -> Alcotest.fail "the listing is not a list"
+  in
+  (* A file in its place fails the listing even for root. *)
+  Sys.rename apps_dir (apps_dir ^ ".aside");
+  Out_channel.with_open_bin apps_dir (fun oc -> Out_channel.output_string oc "");
+  let rows = Oauth.declarations_json ~base_path () in
+  Sys.remove apps_dir;
+  Sys.rename (apps_dir ^ ".aside") apps_dir;
+  check Alcotest.bool "the row says the apps could not be listed" true
+    (Option.is_some (problem_of rows));
+  check Alcotest.(list string) "the default account is still there, its app unreadable too"
+    [ "default:problem" ] (apps_in_rows ~key:"id" rows "googledrive");
+  check Alcotest.(option string) "a listable directory names no problem" None
+    (problem_of (Oauth.declarations_json ~base_path ()))
 
 let test_recorded_scopes_are_what_gets_asked_for () =
   (* An app an operator brought is the authority on what it may be granted.
@@ -679,6 +731,8 @@ let () =
             test_an_account_files_its_own_app_beside_the_default;
           Alcotest.test_case "the apps list keeps default and names a problem" `Quick
             test_the_apps_list_keeps_default_and_names_a_problem;
+          Alcotest.test_case "an unlistable apps directory is named" `Quick
+            test_an_unlistable_apps_directory_is_named;
           Alcotest.test_case "recorded scopes are what gets asked for" `Quick
             test_recorded_scopes_are_what_gets_asked_for;
           Alcotest.test_case "no scopes means what the service publishes"

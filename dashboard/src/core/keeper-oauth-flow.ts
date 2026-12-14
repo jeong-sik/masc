@@ -33,6 +33,7 @@ import { resourceCache } from './resource-cache'
 import { apiGet, apiMutate, type ApiError } from './transport'
 import { extractDeviceCode, extractOAuthUrl, stripAnsi } from './setup-login-stream'
 import type { Result } from '../lib/result'
+import { DEFAULT_ACCOUNT } from '../lib/oauth-account'
 import { isSseResponse, readSse } from '../lib/sse-reader'
 import { isRecord } from '../lib/type-guards'
 
@@ -162,9 +163,19 @@ export function isTerminalOAuthAttemptKind(kind: OAuthAttemptKind): boolean {
   return TERMINAL_ATTEMPT_KINDS.has(kind)
 }
 
+/**
+ * The account fields of a request: none for the `default` account, which is
+ * what the server reads an absent account as, and `account` for any other.
+ */
+function accountFields(account: string | undefined): { readonly account?: string } {
+  return account === undefined || account === DEFAULT_ACCOUNT ? {} : { account }
+}
+
 export function startKeeperOAuthPopupFlow(params: {
   readonly keeper: string
   readonly provider: string
+  /** Which of the Keeper's accounts of the service logs in. Absent is `default`. */
+  readonly account?: string
   readonly providerLabel: string
   readonly onUpdate: (state: ActiveKeeperOAuthFlow) => void
   readonly onSettled: (succeeded: boolean) => void
@@ -279,7 +290,7 @@ export function startKeeperOAuthPopupFlow(params: {
     const res = await apiMutate<Record<string, unknown>>(
       'POST',
       `/api/v1/keepers/${encodeURIComponent(params.keeper)}/oauth-login`,
-      { provider: params.provider },
+      { provider: params.provider, ...accountFields(params.account) },
     )
     // An attachment the server made stands whether or not this flow is still watched.
     if (res.ok && res.value.attached === true) keeperIdentityChanged()
@@ -379,6 +390,7 @@ export function startKeeperOAuthPopupFlow(params: {
           keeper: params.keeper,
           provider: params.provider,
           attempt_id: attemptId,
+          ...accountFields(params.account),
         })
         const statusRes = await apiGet<unknown>(
           `/api/v1/keepers/oauth/attempt-status?${qs.toString()}`,
@@ -649,6 +661,8 @@ export function startKeeperGithubDeviceFlow(params: {
 
 export function saveKeeperOAuthClient(params: {
   readonly provider: string
+  /** The account the app is filed under; absent is `default`. */
+  readonly account?: string
   readonly clientId: string
   readonly clientSecret?: string
   readonly scopes?: string
@@ -656,19 +670,23 @@ export function saveKeeperOAuthClient(params: {
   const body: Record<string, string> = {
     provider: params.provider.trim(),
     client_id: params.clientId.trim(),
+    ...accountFields(params.account?.trim()),
   }
   if (params.clientSecret?.trim()) body.client_secret = params.clientSecret.trim()
   if (params.scopes?.trim()) body.scopes = params.scopes.trim()
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/client', body)
 }
 
+/** Detaches one account of a service from a Keeper; absent is `default`. The others stay. */
 export function disconnectKeeperOAuth(
   keeper: string,
   provider: string,
+  account?: string,
 ): Promise<Result<Record<string, unknown>, ApiError>> {
   return apiMutate<Record<string, unknown>>('POST', '/api/v1/keepers/oauth/disconnect', {
     keeper,
     provider,
+    ...accountFields(account),
   }).then(markingIdentityChange)
 }
 
@@ -685,11 +703,15 @@ export function setKeeperIdentitySwitch(
   ).then(markingIdentityChange)
 }
 
-/** Has the server list one attached service's tools again. */
-export function refreshKeeperIdentityTools(keeper: string, provider: string): Promise<Result<unknown, ApiError>> {
+/** Has the server list one attached account's tools again; absent is `default`. */
+export function refreshKeeperIdentityTools(
+  keeper: string,
+  provider: string,
+  account?: string,
+): Promise<Result<unknown, ApiError>> {
   return apiMutate<unknown>(
     'POST',
     `/api/v1/keepers/${encodeURIComponent(keeper)}/identity-refresh`,
-    { provider },
+    { provider, ...accountFields(account) },
   ).then(markingIdentityChange)
 }

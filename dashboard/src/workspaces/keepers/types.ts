@@ -1,5 +1,6 @@
 import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
+import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { DiscordReplyOrigin } from './discord-reply'
 import type { ToolImagePage } from './tool-result-images'
 /**
@@ -748,18 +749,34 @@ export interface KeeperSandboxData {
 
 // ── Schema Config CAS & OAuth/Secrets (#36) ───────────────────────────────
 
+/** One account of a service a Keeper holds a catalog for: its tool count, or why its catalog does not read. */
+export type KeeperAttachedAccount =
+  | { readonly kind: 'held'; readonly account: string; readonly toolCount: number }
+  | { readonly kind: 'unreadable'; readonly account: string; readonly problem: string }
+
 export interface KeeperAttachedProvider {
   readonly provider: string
   readonly provider_label: string
   /** Other words the declaration gives for finding it, such as 캘린더. */
   readonly keywords?: readonly string[]
+  /** Whether the `default` account is attached; [tools] are its tools. */
   readonly attached: boolean
   readonly enabled?: boolean
   readonly tools?: readonly string[]
+  /** Every account holding a catalog, `default` first, the others by name. */
+  readonly accounts: readonly KeeperAttachedAccount[]
+  /** Why the accounts could not be listed. */
+  readonly accounts_problem?: string
   readonly problem?: string
   readonly switch_problem?: string
   readonly callback_url?: string
   readonly callback_problem?: string
   /** Where and how to make the operator app, when the declaration says. */
   readonly client_setup?: OAuthClientSetup
+  /** Whether the service keeps logins under several account names apart; a gh login is one account. */
+  readonly several_accounts: boolean
+  /** The operator apps filed for this service's group, `default` first. */
+  readonly apps: readonly OAuthProviderApp[]
+  /** Why the apps directory could not be listed; [apps] then holds `default` alone. */
+  readonly apps_problem?: string
 }

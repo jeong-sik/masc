@@ -45,7 +45,7 @@ describe('runtime param request bodies', () => {
     })
   })
 
-  it('reads configured defaults and the server’s suggested enum values', async () => {
+  it('reads configured defaults and the server’s suggested enum values via Query.runtimeParams', async () => {
     const param = {
       key: 'discord.trigger_policy',
       current: 'user_only:1234',
@@ -53,9 +53,28 @@ describe('runtime param request bodies', () => {
       has_override: true,
       meta: { value_type: 'enum', description: 'Trigger', choices: ['mention_only', 'all'] },
     }
-    apiGetMock.mockResolvedValue({ ok: true, value: { parameters: [param] } })
+    apiGetMock.mockResolvedValue({
+      ok: true,
+      value: {
+        data: {
+          runtimeParams: [{
+            key: 'discord.trigger_policy',
+            current: { __typename: 'RuntimeParamTextValue', textValue: 'user_only:1234' },
+            default: { __typename: 'RuntimeParamTextValue', textValue: 'mention_only' },
+            hasOverride: true,
+            meta: {
+              valueType: 'enum',
+              description: 'Trigger',
+              minValue: null,
+              maxValue: null,
+              choices: ['mention_only', 'all'],
+            },
+          }],
+        },
+      },
+    })
     await expect(fetchRuntimeParams()).resolves.toEqual([param])
-    expect(apiGetMock).toHaveBeenCalledWith('/api/v1/runtime/params', expect.any(Object))
+    expect(apiGetMock).toHaveBeenCalledWith(expect.stringContaining('operationName=dashboardRuntimeParamsQuery'), expect.any(Object))
   })
 
   it('requires an affirmative write receipt', async () => {

@@ -4,6 +4,7 @@ import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
 import { RuntimeWorkspace } from './index'
@@ -16,25 +17,29 @@ async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
+function graphqlOp(url: string): string | null {
+  if (!url.includes('/graphql?')) return null
+  return new URL(url, 'http://localhost').searchParams.get('operationName')
+}
+
 function prompt(key: string, overrides: Record<string, unknown> = {}) {
   return {
     key,
-    override_default_moved: false,
+    overrideDefaultMoved: false,
     category: 'keeper',
-    operator_surface: 'primary',
-    authoring_issues: [],
+    operatorSurface: 'PRIMARY',
+    authoringIssues: [],
     description: `${key} 설명`,
-    current: '<world>\n</world>',
     effective: '<world>\n</world>',
-    file_value: '<world>\n</world>',
-    override_value: null,
-    file_path: '/workspace/.masc/config/prompts/keeper.md',
-    file_exists: true,
-    source: 'file',
-    has_override: false,
-    char_count: 16,
-    required_file: false,
-    template_variables: [],
+    fileValue: '<world>\n</world>',
+    overrideValue: null,
+    filePath: '/workspace/.masc/config/prompts/keeper.md',
+    fileExists: true,
+    source: 'FILE',
+    hasOverride: false,
+    charCount: 16,
+    requiredFile: false,
+    templateVariables: [],
     ...overrides,
   }
 }
@@ -55,9 +60,9 @@ function serve(
       posts.push({ url, body })
       return answer(body)
     }
-    if (url === '/api/v1/prompts') {
+    if (graphqlOp(url) === 'PromptsTabCatalogQuery') {
       catalogReads += 1
-      return jsonResponse({ prompts, held_back: heldBack, runtime_assets: [] })
+      return jsonResponse({ data: { prompts: { prompts, heldBack } } })
     }
     return jsonResponse({})
   }) as typeof fetch
@@ -80,6 +85,7 @@ describe('Runtime → Prompts', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     resetShellStateForTests()
@@ -94,6 +100,7 @@ describe('Runtime → Prompts', () => {
     resetShellStateForTests()
     container.remove()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
   })
@@ -125,7 +132,7 @@ describe('Runtime → Prompts', () => {
   }
 
   it('lists the prompts an operator writes, and the fragments only when asked', async () => {
-    serve([prompt('keeper.worldview'), prompt('keeper.world.active_goals.row', { operator_surface: 'fragment' })], () => jsonResponse({}))
+    serve([prompt('keeper.worldview'), prompt('keeper.world.active_goals.row', { operatorSurface: 'FRAGMENT' })], () => jsonResponse({}))
     mount()
     await vi.waitFor(() => expect(listKeys()).toEqual(['keeper.worldview']))
     container.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click()
@@ -150,7 +157,7 @@ describe('Runtime → Prompts', () => {
 
   it('sends clear for an override and keeps a draft the operator has not saved', async () => {
     const server = serve(
-      [prompt('judge.board', { category: 'judge', source: 'override', override_value: 'mine', has_override: true, effective: 'mine' })],
+      [prompt('judge.board', { category: 'judge', source: 'OVERRIDE', overrideValue: 'mine', hasOverride: true, effective: 'mine' })],
       () => applied('judge.board', 'file'),
     )
     mount()
@@ -291,8 +298,8 @@ describe('Runtime → Prompts', () => {
         wrote = true
         return applied('keeper.worldview', 'override')
       }
-      if (String(input) === '/api/v1/prompts') {
-        const catalog = { prompts: [prompt('keeper.worldview', wrote ? { effective: 'NEW TEXT', source: 'override' } : {})], held_back: [], runtime_assets: [] }
+      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
+        const catalog = { data: { prompts: { prompts: [prompt('keeper.worldview', wrote ? { effective: 'NEW TEXT', source: 'OVERRIDE' } : {})], heldBack: [] } } }
         return wrote ? new Promise<Response>(resolve => { releaseRead = () => resolve(jsonResponse(catalog)) }) : jsonResponse(catalog)
       }
       return jsonResponse({})
@@ -363,9 +370,9 @@ describe('Runtime → Prompts', () => {
         wrote = true
         throw new TypeError('Failed to fetch')
       }
-      if (String(input) === '/api/v1/prompts') {
+      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
         if (wrote) throw new TypeError('Failed to fetch')
-        return jsonResponse({ prompts: [prompt('keeper.worldview')], held_back: [], runtime_assets: [] })
+        return jsonResponse({ data: { prompts: { prompts: [prompt('keeper.worldview')], heldBack: [] } } })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -384,12 +391,15 @@ describe('Runtime → Prompts', () => {
     const held: Array<() => void> = []
     let posts = 0
     const catalog = () => ({
-      prompts: [
-        prompt('keeper.worldview', posts > 0 ? { effective: 'WORLD NEW', source: 'override' } : {}),
-        prompt('keeper.identity', posts > 1 ? { effective: 'IDENTITY NEW', source: 'override' } : {}),
-      ],
-      held_back: [],
-      runtime_assets: [],
+      data: {
+        prompts: {
+          prompts: [
+            prompt('keeper.worldview', posts > 0 ? { effective: 'WORLD NEW', source: 'OVERRIDE' } : {}),
+            prompt('keeper.identity', posts > 1 ? { effective: 'IDENTITY NEW', source: 'OVERRIDE' } : {}),
+          ],
+          heldBack: [],
+        },
+      },
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       if (init?.method === 'POST') {
@@ -397,7 +407,7 @@ describe('Runtime → Prompts', () => {
         const body = JSON.parse(String(init.body)) as { key: string }
         return applied(body.key, 'override')
       }
-      if (String(input) === '/api/v1/prompts') {
+      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
         if (posts === 0) return jsonResponse(catalog())
         return new Promise<Response>(resolve => { held.push(() => resolve(jsonResponse(catalog()))) })
       }
@@ -431,8 +441,8 @@ describe('Runtime → Prompts', () => {
         wrote = true
         return applied('keeper.worldview', 'override')
       }
-      if (String(input) === '/api/v1/prompts') {
-        const body = { prompts: [prompt('keeper.worldview')], held_back: [], runtime_assets: [] }
+      if (graphqlOp(String(input)) === 'PromptsTabCatalogQuery') {
+        const body = { data: { prompts: { prompts: [prompt('keeper.worldview')], heldBack: [] } } }
         return wrote ? new Promise<Response>(resolve => { releaseRead = () => resolve(jsonResponse(body)) }) : jsonResponse(body)
       }
       return jsonResponse({})

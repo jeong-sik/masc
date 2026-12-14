@@ -74,6 +74,100 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function isGraphqlOp(url: string, opName: string): boolean {
+  return url.includes('/graphql') && url.includes(opName)
+}
+
+function emptyModelsMetricsGql(): Response {
+  return jsonResponse({
+    data: {
+      modelsMetrics: {
+        windowMinutes: 1440,
+        bucketMinutes: 60,
+        totalEntries: 0,
+        totalErrorEntries: 0,
+        models: [],
+      },
+    },
+  })
+}
+
+function emptyKeeperEfficiencyGql(): Response {
+  return jsonResponse({
+    data: {
+      keeperEfficiency: {
+        month: '2026-11',
+        generatedAt: 1_700_003_600,
+        daysCovered: 0,
+        fleet: {
+          turnsTotal: 0,
+          callsPerTurn: 0,
+          toolSPerTurn: 0,
+          outputTokensPerTurn: 0,
+          inputTokensPerTurn: 0,
+          costUsdPerTurn: 0,
+          costComplete: true,
+        },
+        keepers: [],
+      },
+    },
+  })
+}
+
+function emptySetupInventoryGql(): Response {
+  return jsonResponse({
+    data: {
+      setupInventory: {
+        defaultRuntimeId: null,
+        integrations: [],
+        accountEmails: [],
+      },
+    },
+  })
+}
+
+function emptyQuotasKeeperCostsGql(): Response {
+  return jsonResponse({
+    data: {
+      keeperCosts: {
+        generatedAt: 1_700_003_600,
+        windowMinutes: 1440,
+        keepers: [],
+      },
+    },
+  })
+}
+
+function emptyRuntimeProbeGql(): Response {
+  return jsonResponse({
+    data: {
+      runtimeProbe: {
+        generatedAt: '2026-11-26T00:00:00Z',
+        cacheTtlSec: 60,
+        cacheAgeSec: 0,
+        cacheHit: true,
+        refreshState: 'FRESH',
+        probe: {
+          status: 'OK',
+          probeOk: true,
+          summary: {
+            runtimes: 0,
+            probed: 0,
+            reachable: 0,
+            failed: 0,
+            skipped: 0,
+            defaultRuntimeId: null,
+          },
+          providers: [],
+          errors: [],
+          observations: [],
+          limitations: [],
+        },
+      },
+    },
+  })
+}
+
 type AccountFields = Pick<ProviderUsageScope, 'scope_id' | 'credential_source' | 'credential_state' | 'standing'>
 type AccountRow = Omit<ProviderUsageScope, keyof AccountFields | 'runtime_ids'>
   & Partial<AccountFields>
@@ -547,8 +641,11 @@ describe('workspaces/runtime', () => {
           reason: 'usage history sqlite store disabled',
         })
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+        return emptySetupInventoryGql()
+      }
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+        return emptyQuotasKeeperCostsGql()
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -769,8 +866,11 @@ describe('workspaces/runtime', () => {
           specifications: [],
         })
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+        return emptySetupInventoryGql()
+      }
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+        return emptyQuotasKeeperCostsGql()
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -859,7 +959,8 @@ describe('workspaces/runtime', () => {
         return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
-      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       return jsonResponse({})
     }) as typeof fetch
     const onNavigate = vi.fn()
@@ -889,7 +990,7 @@ describe('workspaces/runtime', () => {
 
   it.each([
     { subroute: 'tools', seriesPrefix: '/api/v1/tool-metrics/series', catalogPrefix: '/api/v1/dashboard/tools', badge: 'tools-stream-badge' },
-    { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics', catalogPrefix: '/graphql?query=', badge: 'efficiency-stream-badge' },
+    { subroute: 'efficiency', seriesPrefix: '/api/v1/models/metrics/stream', catalogPrefix: '/graphql?query=', badge: 'efficiency-stream-badge' },
   ])('grants live series to Worker and denies all fetches to Player for $subroute', async ({ subroute, seriesPrefix, catalogPrefix, badge }) => {
     // 1. Player session makes zero fetches
     authSession.value = makePlayerSession()
@@ -935,10 +1036,10 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
       if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
-      if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -979,32 +1080,36 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/models/metrics')) {
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
         return jsonResponse({
-          window_minutes: 1440,
-          bucket_minutes: 60,
-          total_entries: 24,
-          total_error_entries: 1,
-          models: [{
-            model_id: 'runtime_lane_abcdef012345',
-            entry_count: 24,
-            avg_tok_per_sec: 48,
-            p50_latency_ms: 820,
-            p95_latency_ms: 1400,
-            total_input_tokens: 10_000,
-            total_output_tokens: 2_500,
-            total_cache_read_tokens: 7_500,
-            cached_input: { input_tokens: 10_000, cache_read_tokens: 7_500, sample_count: 23 },
-            total_cache_creation_tokens: 500,
-            success_count: 23,
-            error_count: 1,
-            total_cost_usd: 1.25,
-            total_tool_calls: 15,
-            buckets: [
-              { ts_start: 1_700_000_000, entry_count: 12, success_count: 12, error_count: 0, p50_latency_ms: 800, p95_latency_ms: 1200, error_rate: 0, total_cost_usd: 0.6, cache_hit_ratio: 0.75, cached_input: null },
-              { ts_start: 1_700_003_600, entry_count: 12, success_count: 11, error_count: 1, p50_latency_ms: 840, p95_latency_ms: 1400, error_rate: 0.08, total_cost_usd: 0.65, cache_hit_ratio: 0.78, cached_input: { input_tokens: 1000, cache_read_tokens: 780, sample_count: 3 } },
-            ],
-          }],
+          data: {
+            modelsMetrics: {
+              windowMinutes: 1440,
+              bucketMinutes: 60,
+              totalEntries: 24,
+              totalErrorEntries: 1,
+              models: [{
+                modelId: 'runtime_lane_abcdef012345',
+                entryCount: 24,
+                avgTokPerSec: 48,
+                p50LatencyMs: 820,
+                p95LatencyMs: 1400,
+                totalInputTokens: 10_000,
+                totalOutputTokens: 2_500,
+                totalCacheReadTokens: 7_500,
+                cachedInput: { inputTokens: 10_000, cacheReadTokens: 7_500, sampleCount: 23 },
+                totalCacheCreationTokens: 500,
+                successCount: 23,
+                errorCount: 1,
+                totalCostUsd: 1.25,
+                totalToolCalls: 15,
+                buckets: [
+                  { tsStart: 1_700_000_000, entryCount: 12, successCount: 12, errorCount: 0, p50LatencyMs: 800, p95LatencyMs: 1200, errorRate: 0, totalCostUsd: 0.6, cacheHitRatio: 0.75, cachedInput: null, inputTokens: 5000, outputTokens: 1200 },
+                  { tsStart: 1_700_003_600, entryCount: 12, successCount: 11, errorCount: 1, p50LatencyMs: 840, p95LatencyMs: 1400, errorRate: 0.08, totalCostUsd: 0.65, cacheHitRatio: 0.78, cachedInput: { inputTokens: 1000, cacheReadTokens: 780, sampleCount: 3 }, inputTokens: 5000, outputTokens: 1300 },
+                ],
+              }],
+            },
+          },
         })
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -1040,13 +1145,25 @@ describe('workspaces/runtime', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/keeper-efficiency')) {
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
         return jsonResponse({
-          month: '2026-11',
-          generated_at: 1_700_003_600,
-          days_covered: 10,
-          keepers: [],
-          fleet: { turns_total: 5, calls_per_turn: 2, tool_s_per_turn: 1.2, output_tokens_per_turn: 240, input_tokens_per_turn: 1000, cost_usd_per_turn: 0 },
+          data: {
+            keeperEfficiency: {
+              month: '2026-11',
+              generatedAt: 1_700_003_600,
+              daysCovered: 10,
+              keepers: [],
+              fleet: {
+                turnsTotal: 5,
+                callsPerTurn: 2,
+                toolSPerTurn: 1.2,
+                outputTokensPerTurn: 240,
+                inputTokensPerTurn: 1000,
+                costUsdPerTurn: 0,
+                costComplete: true,
+              },
+            },
+          },
         })
       }
       return jsonResponse({})
@@ -1086,19 +1203,14 @@ describe('workspaces/runtime', () => {
 
   it('virtualizes 240+ Runtime probes cleanly under <1,000 DOM nodes and opens Exact Output Quick-Peek on click', async () => {
     const probes = Array.from({ length: 240 }, (_, i) => ({
-      runtime_id: `rt-${i}`,
-      provider_id: i % 2 === 0 ? 'openai' : 'anthropic',
-      provider_display_name: i % 2 === 0 ? 'OpenAI' : 'Anthropic',
-      model_id: `model-${i}`,
-      protocol: 'openai',
-      runtime_kind: 'http',
-      transport: 'http',
-      status: i % 10 === 0 ? 'http_error' : 'reachable',
+      runtimeId: `rt-${i}`,
+      transport: 'HTTP',
+      status: i % 10 === 0 ? 'HTTP_ERROR' : 'REACHABLE',
       reachable: i % 10 !== 0,
-      http_status: i % 10 === 0 ? 429 : 200,
-      latency_ms: 80 + i,
+      httpStatus: i % 10 === 0 ? 429 : 200,
+      latencyMs: 80 + i,
       error: i % 10 === 0 ? 'rate limited' : null,
-      checked_at: '2026-11-24T00:00:00Z',
+      checkedAt: '2026-11-24T00:00:00Z',
     }))
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
@@ -1113,22 +1225,25 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'sangsu', assignment_source: 'default', resolved: { kind: 'lane', id: 'default' } }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
+      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
         return jsonResponse({
-          generated_at: '2026-11-24T00:00:00Z',
-          cache_ttl_sec: 60,
-          cache_age_sec: 4,
-          cache_hit: true,
-          refresh_state: 'fresh',
-          probe: {
-            status: 'ok',
-            probe_ok: true,
-            checked_at: '2026-11-24T00:00:00Z',
-            summary: { runtimes: 240, probed: 240, reachable: 216, failed: 24, skipped: 0, default_runtime_id: 'rt-0' },
-            providers: probes,
-            errors: [],
-            observations: [],
-            limitations: [],
+          data: {
+            runtimeProbe: {
+              generatedAt: '2026-11-24T00:00:00Z',
+              cacheTtlSec: 60,
+              cacheAgeSec: 4,
+              cacheHit: true,
+              refreshState: 'FRESH',
+              probe: {
+                status: 'OK',
+                probeOk: true,
+                summary: { runtimes: 240, probed: 240, reachable: 216, failed: 24, skipped: 0, defaultRuntimeId: 'rt-0' },
+                providers: probes,
+                errors: [],
+                observations: [],
+                limitations: [],
+              },
+            },
           },
         })
       }
@@ -1574,6 +1689,7 @@ describe('workspaces/runtime', () => {
     registerWorkspaceTargets([{ id: 'alpha', label: 'Alpha', baseUrl: '/ws/alpha' }])
     selectWorkspace('alpha')
     const path = '/ws/alpha/api/v1/runtime/params'
+    const gqlReadPath = '/ws/alpha/graphql'
     const key = 'discord.trigger_policy'
     const readPaths: string[] = []
     const posts: { url: string; body: unknown }[] = []
@@ -1582,12 +1698,25 @@ describe('workspaces/runtime', () => {
     const writeDone = new Promise<void>((resolve) => { finishWrite = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url.endsWith('/api/v1/runtime/params')) {
-        readPaths.push(url)
-        return jsonResponse({ parameters: [{
-          key, current, default: 'mention_only', has_override: current !== 'mention_only',
-          meta: { value_type: 'enum', description: 'Policy', choices: ['all', 'mention_only'] },
-        }] })
+      if (url.startsWith('/ws/alpha/graphql') && url.includes('dashboardRuntimeParamsQuery')) {
+        readPaths.push(url.split('?')[0]!)
+        return jsonResponse({
+          data: {
+            runtimeParams: [{
+              key,
+              current: { __typename: 'RuntimeParamTextValue', textValue: current },
+              default: { __typename: 'RuntimeParamTextValue', textValue: 'mention_only' },
+              hasOverride: current !== 'mention_only',
+              meta: {
+                valueType: 'enum',
+                description: 'Policy',
+                choices: ['all', 'mention_only'],
+                minValue: null,
+                maxValue: null,
+              },
+            }],
+          },
+        })
       }
       if (url.endsWith('/runtime/params/set') || url.endsWith('/runtime/params/clear')) {
         const body = JSON.parse(String(init?.body))
@@ -1626,7 +1755,7 @@ describe('workspaces/runtime', () => {
     await act(() => render(null, { container }))
     await act(() => render(config(), { container }))
     await act(() => button('실시간 파라미터').click())
-    expect(readPaths).toEqual([path])
+    expect(readPaths).toEqual([gqlReadPath])
     expect(observedCurrent()).toBeUndefined()
     finishWrite()
 
@@ -1634,7 +1763,7 @@ describe('workspaces/runtime', () => {
     await act(() => button('기본값 복원').click())
     await vi.waitFor(() => expect(observedCurrent()).toBe('mention_only'))
     expect(posts[1]).toEqual({ url: `${path}/clear`, body: { param_key: key } })
-    expect(readPaths).toEqual([path, path, path])
+    expect(readPaths).toEqual([gqlReadPath, gqlReadPath, gqlReadPath])
   })
 
   it('handles Browser Lane HTTP 503 unattached state gracefully on Addons tab', async () => {
@@ -4064,33 +4193,41 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
+      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
         return jsonResponse({
-          generated_at: '2026-11-26T00:00:00Z',
-          cache_ttl_sec: 60,
-          cache_age_sec: 1,
-          cache_hit: true,
-          refresh_state: 'fresh',
-          probe: {
-            status: 'ok',
-            probe_ok: true,
-            checked_at: '2026-11-26T00:00:00Z',
-            summary: { runtimes: 3, probed: 3, reachable: 3, failed: 0, skipped: 0, default_runtime_id: 'rt-refused' },
-            providers: [
-              { runtime_id: 'rt-refused', provider_id: 'openai', provider_display_name: 'OpenAI', model_id: 'gpt-5', protocol: 'openai', runtime_kind: 'http', transport: 'http', status: 'reachable', reachable: true, http_status: 200, latency_ms: 80, error: null, checked_at: '2026-11-26T00:00:00Z' },
-              { runtime_id: 'rt-limited', provider_id: 'anthropic', provider_display_name: 'Anthropic', model_id: 'claude-4', protocol: 'anthropic', runtime_kind: 'http', transport: 'http', status: 'reachable', reachable: true, http_status: 200, latency_ms: 90, error: null, checked_at: '2026-11-26T00:00:00Z' },
-              { runtime_id: 'rt-paused', provider_id: 'gemini', provider_display_name: 'Gemini', model_id: 'gemini-2.5', protocol: 'gemini', runtime_kind: 'http', transport: 'http', status: 'reachable', reachable: true, http_status: 200, latency_ms: 95, error: null, checked_at: '2026-11-26T00:00:00Z' },
-            ],
-            errors: [], observations: [], limitations: [],
+          data: {
+            runtimeProbe: {
+              generatedAt: '2026-11-26T00:00:00Z',
+              cacheTtlSec: 60,
+              cacheAgeSec: 1,
+              cacheHit: true,
+              refreshState: 'FRESH',
+              probe: {
+                status: 'OK',
+                probeOk: true,
+                summary: { runtimes: 3, probed: 3, reachable: 3, failed: 0, skipped: 0, defaultRuntimeId: 'rt-refused' },
+                providers: [
+                  { runtimeId: 'rt-refused', transport: 'HTTP', status: 'REACHABLE', reachable: true, httpStatus: 200, latencyMs: 80, error: null, checkedAt: '2026-11-26T00:00:00Z' },
+                  { runtimeId: 'rt-limited', transport: 'HTTP', status: 'REACHABLE', reachable: true, httpStatus: 200, latencyMs: 90, error: null, checkedAt: '2026-11-26T00:00:00Z' },
+                  { runtimeId: 'rt-paused', transport: 'HTTP', status: 'REACHABLE', reachable: true, httpStatus: 200, latencyMs: 95, error: null, checkedAt: '2026-11-26T00:00:00Z' },
+                ],
+                errors: [],
+                observations: [],
+                limitations: [],
+              },
+            },
           },
         })
       }
-      if (url === '/api/v1/runtime/config/raw') {
+      if (isGraphqlOp(url, 'LanesTabRuntimeConfigRawQuery')) {
         return jsonResponse({
-          ok: true,
-          source_revision: 'a'.repeat(64),
-          path: '/ws/runtime.toml',
-          source_text: '[runtime]\ndefault = "primary"\n[runtime.lanes.primary]\ncandidates = ["rt-refused", "rt-limited", "rt-paused"]\n',
+          data: {
+            runtimeConfigRaw: {
+              sourceRevision: 'a'.repeat(64),
+              path: '/ws/runtime.toml',
+              sourceText: '[runtime]\ndefault = "primary"\n[runtime.lanes.primary]\ncandidates = ["rt-refused", "rt-limited", "rt-paused"]\n',
+            },
+          },
         })
       }
       return jsonResponse({})
@@ -4242,7 +4379,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
     const cfgToggle = container.querySelector<HTMLButtonElement>('[data-testid="lane-config-toggle"]')!
     cfgToggle.click()
     await flushUi(15)
@@ -4259,7 +4396,7 @@ describe('workspaces/runtime', () => {
     resourceCache.clearAll()
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(30)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
     const settingsBtns = [...container.querySelectorAll('button')].filter((b) =>
       b.textContent?.includes('Open Config Key') || b.textContent?.includes('설정 열기'),
     )
@@ -4350,8 +4487,8 @@ describe('workspaces/runtime', () => {
     await flushUi(30)
 
     // Worker never hits admin-only setup/inventory or runtime/config/raw
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
 
     // A worker's own provider login lives in Account → 제공자 계정 (provider-accounts-tab.test.ts):
     // Quotas holds no key form, no login trigger and no inventory.
@@ -4391,17 +4528,39 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/browser-lane/clients')) {
         return jsonResponse({ ok: true, data: { clients: {}, inventoryComplete: true, inventoryIssues: [] } })
       }
-      if (url.startsWith('/api/v1/models/metrics')) {
-        return jsonResponse({ models: 'broken' })
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
+        return jsonResponse({ data: { modelsMetrics: { windowMinutes: 1440, bucketMinutes: 60, totalEntries: 0, totalErrorEntries: 0, models: 'broken' } } })
       }
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
         return jsonResponse({ keepers: {} })
       }
-      if (url.startsWith('/api/v1/keeper-efficiency')) {
-        return jsonResponse({ keepers: 'bad' })
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+        return jsonResponse({ data: { keeperCosts: { windowMinutes: 1440, keepers: {} } } })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ refresh_state: 'fresh', probe: { providers: 'not-an-array' } })
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
+        return jsonResponse({ data: { keeperEfficiency: { month: '2026-11', generatedAt: 0, daysCovered: 0, fleet: null, keepers: 'bad' } } })
+      }
+      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
+        return jsonResponse({
+          data: {
+            runtimeProbe: {
+              generatedAt: '2026-11-26T00:00:00Z',
+              cacheTtlSec: 60,
+              cacheAgeSec: 0,
+              cacheHit: true,
+              refreshState: 'FRESH',
+              probe: {
+                status: 'OK',
+                probeOk: true,
+                summary: { runtimes: 0, probed: 0, reachable: 0, failed: 0, skipped: 0, defaultRuntimeId: null },
+                providers: 'not-an-array',
+                errors: [],
+                observations: [],
+                limitations: [],
+              },
+            },
+          },
+        })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
         return jsonResponse({
@@ -4416,8 +4575,8 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: 'oops' })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: 'oops', accountEmails: [] } } })
       }
       if (url.startsWith('/api/v1/tool-metrics/series')) {
         return jsonResponse({ buckets: {} })
@@ -4503,8 +4662,8 @@ describe('workspaces/runtime', () => {
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
           return jsonResponse({ state: 'unavailable', reason: 'disabled' })
         }
-        if (url.startsWith('/api/v1/models/metrics')) {
-          return jsonResponse({ models: [] })
+        if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) {
+          return emptyModelsMetricsGql()
         }
         if (url.startsWith('/api/v1/tool-metrics/series')) {
           return jsonResponse({ buckets: [] })
@@ -4512,8 +4671,8 @@ describe('workspaces/runtime', () => {
         if (url.startsWith('/api/v1/dashboard/keeper-costs')) {
           return jsonResponse({ keepers: [] })
         }
-        if (url.startsWith('/api/v1/keeper-efficiency')) {
-          return jsonResponse({ keepers: [] })
+        if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) {
+          return emptyKeeperEfficiencyGql()
         }
         return jsonResponse({})
       }) as typeof fetch
@@ -4553,11 +4712,11 @@ describe('workspaces/runtime', () => {
     let malformedRack = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/setup/inventory') {
-        return jsonResponse({ integrations: [null], account_emails: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: [null], accountEmails: [] } } })
       }
-      if (url === '/api/v1/runtime/config/raw') {
-        return jsonResponse({ source_revision: 'rev-1' })
+      if (isGraphqlOp(url, 'RuntimeConfigRawQuery')) {
+        return jsonResponse({ data: { runtimeConfigRaw: { path: '/ws/runtime.toml', sourceRevision: 'rev-1', sourceText: '' } } })
       }
       if (url.startsWith('/api/v1/runtime/resolved')) {
         return jsonResponse({
@@ -4622,17 +4781,42 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/fusion-runs')) {
         return jsonResponse({ runs: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ probe: { providers: [] } })
+      if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
+        return emptyRuntimeProbeGql()
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) {
-        return jsonResponse({ source_revision: 'rev-admin-1', content: '[runtime]\n' })
-      }
-      if (url.startsWith('/api/v1/setup/inventory')) {
+      if (isGraphqlOp(url, 'LanesTabRuntimeConfigRawQuery') || isGraphqlOp(url, 'HostProvidersPanelRuntimeConfigRawQuery')) {
         return jsonResponse({
-          integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
-          account_emails: [],
+          data: {
+            runtimeConfigRaw: {
+              path: '/ws/runtime.toml',
+              sourceRevision: 'rev-admin-1',
+              sourceText: '[runtime]\n',
+            },
+          },
         })
+      }
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) {
+        return jsonResponse({
+          data: {
+            setupInventory: {
+              defaultRuntimeId: null,
+              integrations: [{
+                integrationId: 'openai',
+                displayName: 'OpenAI',
+                protocol: 'openai',
+                origin: 'AGENT_CORE_CATALOG',
+                setupSupport: 'NEW_CONNECTION',
+                enabled: true,
+                credentialKind: 'FILE',
+                configuredRuntimeIds: [],
+              }],
+              accountEmails: [],
+            },
+          },
+        })
+      }
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) {
+        return emptyQuotasKeeperCostsGql()
       }
       if (url.startsWith('/api/v1/auth/provider-accounts')) return jsonResponse({ provider_accounts: [], runtimes: [] })
       if (url.startsWith('/api/v1/auth/integrations')) return jsonResponse({ integrations: [] })
@@ -4648,19 +4832,29 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
       if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
       if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
-      if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
-      if (url.startsWith('/api/v1/skills')) {
+      if (isGraphqlOp(url, 'ToolsTabSkillsQuery')) {
         return jsonResponse({
-          state: 'ready',
-          snapshot: {
-            snapshot_revision: 'rev-1',
-            skills: [{ identity: { source_id: 'local', package_id: 'core', name: 'audit' }, content_revision: 'c1', description: 'Audit', body_bytes: 42 }],
+          data: {
+            skills: {
+              __typename: 'SkillCatalogReady',
+              snapshotRevision: 'rev-1',
+              surfaces: [{
+                __typename: 'SkillInstructionSurface',
+                reference: {
+                  identity: { sourceId: 'local', packageId: 'core', name: 'audit' },
+                  contentRevision: 'c1',
+                },
+                bodyBytes: 42,
+              }],
+              rejections: [],
+            },
           },
         })
       }
@@ -4709,8 +4903,8 @@ describe('workspaces/runtime', () => {
     })
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/runtime-probe'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
+      expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
+      expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
     })
     const fusionTab = [...container.querySelectorAll<HTMLButtonElement>('button[role="tab"]')]
       .find((b) => b.textContent?.trim() === 'Fusion')!
@@ -4725,11 +4919,11 @@ describe('workspaces/runtime', () => {
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(true)
+      expect(seenUrls.some((u) => isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(true)
     })
     expect(container.querySelector('[data-testid="provider-usage-mode-notice"]')).toBeNull()
-    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/runtime-probe'))).toBe(true)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
+    expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeProbeQuery'))).toBe(true)
+    expect(seenUrls.some((u) => isGraphqlOp(u, 'LanesTabRuntimeConfigRawQuery'))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/fusion-runs'))).toBe(true)
     // Quotas manages no credentials: no personal accounts read, no inventory controls.
     expect(seenUrls.some((u) => u.includes('/api/v1/auth/provider-accounts'))).toBe(false)
@@ -4766,8 +4960,8 @@ describe('workspaces/runtime', () => {
       expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(true)
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
 
     // The Worker's own accounts open on Account; the host panel sends no CanAdmin read for a Worker.
@@ -4780,8 +4974,8 @@ describe('workspaces/runtime', () => {
     render(null, { container })
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await flushUi(10)
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
 
     render(null, { container })
     resourceCache.clearAll()
@@ -4831,7 +5025,7 @@ describe('workspaces/runtime', () => {
     render(html`<${RuntimeWorkspace} subroute="efficiency" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
       expect(seenUrls.some((u) => u.includes('/graphql') && u.includes('EfficiencyTabCacheStatsQuery'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/api/v1/keeper-efficiency'))).toBe(true)
+      expect(seenUrls.some((u) => isGraphqlOp(u, 'EfficiencyTabKeeperEfficiencyQuery'))).toBe(true)
     })
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/exact-lane-runs'))).toBe(false)
 
@@ -5028,7 +5222,8 @@ describe('workspaces/runtime', () => {
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'no history' })
       }
-      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5081,7 +5276,8 @@ describe('workspaces/runtime', () => {
     if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
       return jsonResponse({ error: ACCOUNTS_REFUSAL }, 403)
     }
-    if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+    if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+    if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
     return jsonResponse({})
   }) as typeof fetch
 
@@ -5152,7 +5348,8 @@ describe('workspaces/runtime', () => {
         })]))
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
-      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5204,7 +5401,8 @@ describe('workspaces/runtime', () => {
         })]))
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
-      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       // The now tab's open Exact lane runs (D13): none.
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
         return jsonResponse({ runs: [], count: 0, total: 0, has_more: false, generated_at: '2026-12-10T00:00:00Z' })
@@ -5244,7 +5442,8 @@ describe('workspaces/runtime', () => {
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse({ error: 'accounts body did not parse' }, 400)
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
-      if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+      if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+      if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5288,9 +5487,9 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
       if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
-      if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+      if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -5378,7 +5577,8 @@ describe('workspaces/runtime', () => {
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
           return jsonResponse({ state: 'unavailable', reason: 'no history' })
         }
-        if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+        if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+        if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -5449,7 +5649,8 @@ describe('workspaces/runtime', () => {
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
           return jsonResponse({ state: 'unavailable', reason: 'no history' })
         }
-        if (url.startsWith('/api/v1/setup/inventory')) return jsonResponse({ integrations: [] })
+        if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
+        if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -6320,10 +6521,10 @@ describe('workspaces/runtime', () => {
   }
 
   function mockEfficiencyAuxUrl(url: string): Response | null {
-    if (url.startsWith('/api/v1/models/metrics')) return jsonResponse({ models: [] })
+    if (isGraphqlOp(url, 'EfficiencyTabModelsMetricsQuery')) return emptyModelsMetricsGql()
     if (url.startsWith('/api/v1/tool-metrics/series')) return jsonResponse({ buckets: [] })
     if (url.startsWith('/api/v1/dashboard/keeper-costs')) return jsonResponse({ keepers: [] })
-    if (url.startsWith('/api/v1/keeper-efficiency')) return jsonResponse({ keepers: [] })
+    if (isGraphqlOp(url, 'EfficiencyTabKeeperEfficiencyQuery')) return emptyKeeperEfficiencyGql()
     if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ points: [] })
     if (url.startsWith('/api/v1/exact-lane/runs')) return jsonResponse({ runs: [] })
     return null

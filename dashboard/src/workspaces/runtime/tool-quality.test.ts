@@ -1,11 +1,13 @@
 import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
-import type { Observed } from '../../core'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { authSession, resetAuthStateForTests, resourceCache, type Observed } from '../../core'
+import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   ToolQualityBody,
   decodeToolQualityPayload,
   describeToolQualitySample,
+  loadToolQuality,
   toolQualityCacheKey,
   toolQualityWindowHours,
   type ToolQualityPayload,
@@ -50,6 +52,10 @@ afterEach(() => {
     container.remove()
     container = null
   }
+  resourceCache.clearAll()
+  resetAuthStateForTests()
+  vi.unstubAllGlobals()
+  vi.restoreAllMocks()
 })
 
 const value = (data: ToolQualityPayload): Observed<ToolQualityPayload> => ({
@@ -167,5 +173,49 @@ describe('ToolQualityBody', () => {
 
     const absent = mount(html`<${ToolQualityBody} obs=${{ kind: 'absent' }} win="24h" />`)
     expect(absent.querySelector('[data-testid="tool-quality-absent"]')).not.toBeNull()
+  })
+})
+
+describe('loadToolQuality (GraphQL Query.toolQuality)', () => {
+  it('reads Query.toolQuality via Relay GET /graphql and preserves requested windowHours', async () => {
+    authSession.value = makeSignedInSession({ role: 'worker' })
+    const seen: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      seen.push(url)
+      return new Response(JSON.stringify({
+        data: {
+          toolQuality: {
+            generatedAt: '2026-12-11T01:00:00Z',
+            sampling: 'WINDOW_HOURS',
+            total: 120,
+            success: 102,
+            failure: 15,
+            deferred: 2,
+            unsettled: 1,
+            malformed: 0,
+            successRate: 85,
+            byTool: [
+              { name: 'shell_exec', calls: 80, successPct: 97.5, avgMs: 420, outputTruncatedCount: 3, avgOutputChars: 1800 },
+            ],
+            byKeeper: [{ name: 'alpha', calls: 120, successPct: 85 }],
+            byRuntime: [{ name: 'codex', calls: 120, successPct: 85 }],
+            failureCategories: [{ category: 'web_fetch_timeout', count: 10 }],
+          },
+        },
+      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }))
+
+    const obs = await loadToolQuality('7d', 'manual')
+    expect(obs?.kind).toBe('value')
+    if (obs?.kind !== 'value') return
+    expect(obs.data.window_hours).toBe(168)
+    expect(obs.data.total).toBe(120)
+    expect(obs.data.by_tool[0]?.avg_ms).toBe(420)
+    expect(seen).toHaveLength(1)
+    const parsed = new URL(seen[0]!, 'http://localhost')
+    expect(parsed.pathname).toBe('/graphql')
+    expect(parsed.searchParams.get('operationName')).toBe('ToolQualityQuery')
+    expect(JSON.parse(parsed.searchParams.get('variables') ?? '{}')).toEqual({ windowHours: 168 })
   })
 })

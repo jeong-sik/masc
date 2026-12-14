@@ -4,6 +4,7 @@ import { html } from '../../lib/html'
 import { render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests, resourceCache } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { runtimeTomlSourceGeneration } from '../../lib/runtime-toml-source-generation'
 import { resetShellStateForTests, shellToasts } from '../../shell/shell-state'
 import { makeSignedInSession } from '../../test-support/auth-session'
@@ -18,35 +19,55 @@ async function flushUi(ms = 25): Promise<void> {
   await new Promise(resolve => setTimeout(resolve, ms))
 }
 
-function prompt(key: string, effective: string, source = 'file') {
+function graphqlOp(url: string): string | null {
+  if (!url.includes('/graphql?')) return null
+  return new URL(url, 'http://localhost').searchParams.get('operationName')
+}
+
+function prompt(key: string, effective: string, source: 'FILE' | 'OVERRIDE' = 'FILE') {
   return {
     key,
-    override_default_moved: false,
+    overrideDefaultMoved: false,
     category: 'keeper',
-    operator_surface: 'primary',
-    authoring_issues: [],
+    operatorSurface: 'PRIMARY',
+    authoringIssues: [],
     description: `${key} 설명`,
-    current: effective,
     effective,
-    file_value: effective,
-    override_value: source === 'override' ? effective : null,
-    file_path: '/workspace/.masc/config/prompts/keeper.md',
-    file_exists: true,
+    fileValue: effective,
+    overrideValue: source === 'OVERRIDE' ? effective : null,
+    filePath: '/workspace/.masc/config/prompts/keeper.md',
+    fileExists: true,
     source,
-    has_override: source === 'override',
-    char_count: effective.length,
-    required_file: false,
-    template_variables: [],
+    hasOverride: source === 'OVERRIDE',
+    charCount: effective.length,
+    requiredFile: false,
+    templateVariables: [],
   }
 }
 
 const CATALOG = {
   prompts: [
     prompt('keeper.worldview', '<world>\n</world>'),
-    prompt('judge.board', 'judge the board.', 'override'),
+    prompt('judge.board', 'judge the board.', 'OVERRIDE'),
   ],
-  held_back: [],
-  runtime_assets: [],
+  heldBack: [],
+}
+
+function gqlPresetsListing(names: readonly string[], unreadable: readonly unknown[] = []) {
+  const rest = listing(names, unreadable)
+  return {
+    presets: rest.presets.map(p => ({
+      name: p.name,
+      description: p.description,
+      createdAt: p.created_at,
+      overrideCount: p.override_count,
+      overrideKeys: p.override_keys,
+      keepers: p.keepers,
+      assignmentCount: p.assignment_count,
+      laneCount: p.lane_count,
+    })),
+    unreadable: rest.unreadable,
+  }
 }
 
 interface Post { readonly url: string; readonly body: unknown }
@@ -70,9 +91,16 @@ function serve(options: Serve | Serve['answer']) {
       posts.push({ url, body })
       return answer(url, body)
     }
+    const op = graphqlOp(url)
+    if (op === 'PromptsTabCatalogQuery') {
+      reads.push('/api/v1/prompts')
+      return jsonResponse({ data: { prompts: catalog } })
+    }
+    if (op === 'PresetsPanelListingQuery') {
+      reads.push('/api/v1/presets')
+      return jsonResponse({ data: { presets: gqlPresetsListing(['default', '_autosave', 'night'], unreadable) } })
+    }
     reads.push(url)
-    if (url === '/api/v1/prompts') return jsonResponse(catalog)
-    if (url === '/api/v1/presets') return jsonResponse(listing(['default', '_autosave', 'night'], unreadable))
     if (url.startsWith('/api/v1/presets/show?name=')) return showOf(decodeURIComponent(url.split('=')[1]!))
     return jsonResponse({})
   }) as typeof fetch
@@ -85,7 +113,13 @@ function failReadsAfterWrite(url: string) {
   let wrote = false
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     if (init?.method === 'POST') wrote = true
-    if (wrote && String(input) === url) throw new TypeError('Failed to fetch')
+    const raw = String(input)
+    const op = graphqlOp(raw)
+    const matches =
+      raw === url
+      || (url === '/api/v1/prompts' && op === 'PromptsTabCatalogQuery')
+      || (url === '/api/v1/presets' && op === 'PresetsPanelListingQuery')
+    if (wrote && matches) throw new TypeError('Failed to fetch')
     return served(input, init)
   }) as typeof fetch
 }
@@ -99,6 +133,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({ role: 'admin' })
     resourceCache.clearAll()
     container = document.createElement('div')
@@ -111,6 +146,7 @@ describe('Runtime → Prompts → 프리셋', () => {
     resetShellStateForTests()
     container.remove()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
   })
@@ -150,7 +186,7 @@ describe('Runtime → Prompts → 프리셋', () => {
   it('compares the preset with the text in force and names the overrides a restore clears', async () => {
     serve({
       answer: () => jsonResponse({}),
-      catalog: { ...CATALOG, prompts: [prompt('keeper.worldview', '<world>\n</world>', 'override'), prompt('judge.board', 'judge the board.', 'override')] },
+      catalog: { ...CATALOG, prompts: [prompt('keeper.worldview', '<world>\n</world>', 'OVERRIDE'), prompt('judge.board', 'judge the board.', 'OVERRIDE')] },
     })
     await open('default')
     expect(container.querySelector('[data-testid="preset-override"] summary')?.textContent).toContain('지금과 다름')

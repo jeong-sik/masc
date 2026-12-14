@@ -162,46 +162,34 @@ describe('LanesTab routing target candidates', () => {
           ],
         })
       }
-      if (url.pathname === '/api/v1/dashboard/runtime-probe') {
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeProbeQuery') {
         return json({
-          generated_at: '2026-11-29T00:00:00Z',
-          cache_ttl_sec: 30,
-          cache_age_sec: 1,
-          cache_hit: false,
-          refresh_state: 'fresh',
-          probe: {
-            source: 'runtime.toml',
-            status: 'ok',
-            probe_ok: true,
-            checked_at: '2026-11-29T00:00:00Z',
-            summary: { runtimes: 1, probed: 1, reachable: 1, failed: 0, skipped: 0, default_runtime_id: 'openai.retired' },
-            providers: [{
-              runtime_id: 'openai.retired',
-              provider_id: 'openai',
-              provider_display_name: 'OpenAI',
-              model_id: 'retired',
-              model_api_name: 'retired',
-              protocol: 'openai',
-              runtime_kind: 'http',
-              transport: 'http',
-              auth_kind: 'bearer',
-              credential_required: true,
-              auth_present: true,
-              status: 'reachable',
-              reachable: true,
-              http_status: 200,
-              latency_ms: 50,
-              model_count: null,
-              content_type: null,
-              downloaded_bytes: null,
-              endpoint_url: null,
-              probe_url: null,
-              error: null,
-              checked_at: '2026-11-29T00:00:00Z',
-            }],
-            errors: [],
-            observations: [],
-            limitations: [],
+          data: {
+            runtimeProbe: {
+              generatedAt: '2026-11-29T00:00:00Z',
+              cacheTtlSec: 30,
+              cacheAgeSec: 1,
+              cacheHit: false,
+              refreshState: 'FRESH',
+              probe: {
+                status: 'OK',
+                probeOk: true,
+                summary: { runtimes: 1, probed: 1, reachable: 1, failed: 0, skipped: 0, defaultRuntimeId: 'openai.retired' },
+                providers: [{
+                  runtimeId: 'openai.retired',
+                  transport: 'HTTP',
+                  status: 'REACHABLE',
+                  reachable: true,
+                  httpStatus: 200,
+                  latencyMs: 50,
+                  error: null,
+                  checkedAt: '2026-11-29T00:00:00Z',
+                }],
+                errors: [],
+                observations: [],
+                limitations: [],
+              },
+            },
           },
         })
       }
@@ -212,11 +200,15 @@ describe('LanesTab routing target candidates', () => {
           headers: { 'Content-Type': 'application/json' },
         })
       }
-      if (url.pathname === '/api/v1/runtime/config/raw') {
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeConfigRawQuery') {
         return json({
-          path: '/cfg/runtime.toml',
-          source_revision: configRevision,
-          source_text: '[runtime]\ndefault = "coding"\n\n[runtime.lanes.coding]\ncandidates = ["anthropic.sonnet", "openai.gpt-4o"]\n',
+          data: {
+            runtimeConfigRaw: {
+              path: '/cfg/runtime.toml',
+              sourceRevision: configRevision,
+              sourceText: '[runtime]\ndefault = "coding"\n\n[runtime.lanes.coding]\ncandidates = ["anthropic.sonnet", "openai.gpt-4o"]\n',
+            },
+          },
         })
       }
       return json({})

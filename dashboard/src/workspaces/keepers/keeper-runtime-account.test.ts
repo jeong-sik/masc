@@ -8,6 +8,7 @@ import { html } from '../../lib/html'
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { observedLoading, observedValue, resourceCache } from '../../core/resource-cache'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
@@ -32,25 +33,55 @@ const integration = (id: string, runtimeIds: readonly string[]) => ({
   configured_runtime_ids: runtimeIds,
 })
 
-// The inventory as `GET /api/v1/setup/inventory` sends it.
-const INVENTORY_WIRE = {
-  source_revision: 'rev-1',
-  setup_revision: 'setup-1',
-  default_runtime_id: READ_RUNTIME,
-  runtimes: [],
+// The inventory as `Query.setupInventory` sends it.
+const GQL_INTEGRATIONS = [
+  {
+    integrationId: 'claude_code_ac22e641',
+    displayName: 'Claude Code',
+    protocol: 'claude-code-cli',
+    origin: 'RUNTIME_CONFIG',
+    setupSupport: 'EXISTING_BINDING',
+    enabled: true,
+    credentialKind: 'FILE',
+    configuredRuntimeIds: [READ_RUNTIME, 'claude_code_ac22e641.claude-sonnet'],
+  },
+  {
+    integrationId: 'claude_code_5b7f0c19',
+    displayName: 'Claude Code',
+    protocol: 'claude-code-cli',
+    origin: 'RUNTIME_CONFIG',
+    setupSupport: 'EXISTING_BINDING',
+    enabled: true,
+    credentialKind: 'FILE',
+    configuredRuntimeIds: [NO_ROW_RUNTIME],
+  },
+  {
+    integrationId: 'claude_code_9d3a2e70',
+    displayName: 'Claude Code',
+    protocol: 'claude-code-cli',
+    origin: 'RUNTIME_CONFIG',
+    setupSupport: 'EXISTING_BINDING',
+    enabled: true,
+    credentialKind: 'FILE',
+    configuredRuntimeIds: [UNREAD_RUNTIME],
+  },
+]
+
+const INVENTORY_GQL = {
+  defaultRuntimeId: READ_RUNTIME,
+  integrations: GQL_INTEGRATIONS,
+  accountEmails: [
+    { integrationId: 'claude_code_ac22e641', account: { __typename: 'SetupAccountRead', email: EMAIL, plan: ['max'] } },
+    { integrationId: 'claude_code_9d3a2e70', account: { __typename: 'SetupAccountNotRead', cause: 'source_unavailable' } },
+  ],
+}
+
+const INVENTORY: SetupInventoryPayload = {
   integrations: [
     integration('claude_code_ac22e641', [READ_RUNTIME, 'claude_code_ac22e641.claude-sonnet']),
     integration('claude_code_5b7f0c19', [NO_ROW_RUNTIME]),
     integration('claude_code_9d3a2e70', [UNREAD_RUNTIME]),
   ],
-  account_emails: [
-    { integration_id: 'claude_code_ac22e641', state: 'read', email: EMAIL, plan: ['max'] },
-    { integration_id: 'claude_code_9d3a2e70', state: 'not_read', cause: 'source_unavailable' },
-  ],
-}
-
-const INVENTORY: SetupInventoryPayload = {
-  integrations: INVENTORY_WIRE.integrations,
   account_emails: [
     { integration_id: 'claude_code_ac22e641', state: 'read', email: EMAIL, plan: ['max'] },
     { integration_id: 'claude_code_9d3a2e70', state: 'not_read', cause: 'source_unavailable' },
@@ -86,11 +117,15 @@ function keeper(name: string, runtimeId: string): KeeperRosterItem {
   }
 }
 
-function stubInventoryFetch(inventoryWire: unknown = INVENTORY_WIRE) {
+function isSetupInventoryQuery(url: string): boolean {
+  return url.includes('/graphql?') && new URL(url, 'http://localhost').searchParams.get('operationName') === 'SetupInventoryReadQuery'
+}
+
+function stubInventoryFetch(inventoryGql: unknown = INVENTORY_GQL) {
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.startsWith('/api/v1/setup/inventory')) {
-      return new Response(JSON.stringify(inventoryWire), {
+    if (isSetupInventoryQuery(url)) {
+      return new Response(JSON.stringify({ data: { setupInventory: inventoryGql } }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       })
@@ -127,6 +162,7 @@ function headerRuntimeRow(item: KeeperRosterItem): string {
 describe('Keeper runtime account', () => {
   beforeEach(() => {
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     resetObserverStateForTests()
     resetPortraitCacheForTests()
     resetShellStateForTests()
@@ -137,6 +173,7 @@ describe('Keeper runtime account', () => {
   afterEach(() => {
     cleanup()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
   })
@@ -162,7 +199,7 @@ describe('Keeper runtime account', () => {
 
     const read = await loadSetupInventory('mount')
     expect(read.kind).toBe('value')
-    expect(fetchMock.mock.calls.filter(([input]) => String(input).startsWith('/api/v1/setup/inventory'))).toHaveLength(1)
+    expect(fetchMock.mock.calls.filter(([input]) => isSetupInventoryQuery(String(input)))).toHaveLength(1)
 
     expect(rosterRowText(items, 'alpha')).toContain(`${READ_RUNTIME} · ${EMAIL}`)
     expect(rosterRowText(items, 'beta')).toContain(UNREAD_RUNTIME)
@@ -173,13 +210,14 @@ describe('Keeper runtime account', () => {
   })
 
   it('refuses a read row without an email and a state the server does not send', async () => {
-    const withRows = (rows: readonly unknown[]) => ({ ...INVENTORY_WIRE, account_emails: rows })
+    const withRows = (rows: readonly unknown[]) => ({ ...INVENTORY_GQL, accountEmails: rows })
     for (const row of [
-      { integration_id: 'claude_code_ac22e641', state: 'read' },
-      { integration_id: 'claude_code_ac22e641', state: 'read', email: ' ' },
-      { integration_id: 'claude_code_ac22e641', state: 'signed_in', email: EMAIL },
+      { integrationId: 'claude_code_ac22e641', account: { __typename: 'SetupAccountRead', plan: [] } },
+      { integrationId: 'claude_code_ac22e641', account: { __typename: 'SetupAccountRead', email: ' ', plan: [] } },
+      { integrationId: 'claude_code_ac22e641', account: { __typename: 'SetupAccountFuture', email: EMAIL } },
     ]) {
       resourceCache.clearAll()
+      resetRelayEnvironmentForTest()
       stubInventoryFetch(withRows([row]))
       const read = await loadSetupInventory('mount')
       expect(read.kind).toBe('failed')

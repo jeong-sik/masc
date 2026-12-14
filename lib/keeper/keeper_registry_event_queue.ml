@@ -326,20 +326,19 @@ let enqueue_durable_result ?intake_token ~base_path name stimulus =
   | Error error -> Error (durable_intake_error_to_string error)
 ;;
 
-let enqueue_durable_deferred_notifications_result ~intake_token ~base_path name stimulus =
+type verdict_publication =
+  | Pending_verdict of (unit -> unit)
+  | Settled_verdict
+
+let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name stimulus =
   let publish () =
-    let committed_pending = ref None in
-    Keeper_event_queue_persistence.update_checked_result
+    Keeper_event_queue_persistence.enqueue_verdict_result
       ~base_path ~keeper_name:name
-      ~after_commit:(fun () ->
-        match !committed_pending with
-        | None -> ()
-        | Some pending -> Keeper_event_queue_cells.publish ~base_path name pending)
-      (fun queue ->
-        match enqueue_external_decision queue stimulus with
-        | Error _ as error -> error
-        | Ok pending -> committed_pending := Some pending; Ok pending)
-    |> Result.map (fun () -> fun () -> notify_pending ~base_path name)
+      ~after_commit:(Keeper_event_queue_cells.publish ~base_path name) stimulus
+    |> Result.map (function
+      | Keeper_event_queue_persistence.Verdict_pending ->
+        Pending_verdict (fun () -> notify_pending ~base_path name)
+      | Keeper_event_queue_persistence.Verdict_settled -> Settled_verdict)
   in
   match with_durable_intake ~intake_token ~base_path ~keeper_name:name publish with
   | Ok result -> result

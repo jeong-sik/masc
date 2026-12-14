@@ -1,4 +1,5 @@
 type delivery =
+  | Previously_settled of { keeper_name : string }
   | Queued_for_later of { keeper_name : string }
   | Signaled of { keeper_name : string }
   | Durable_deferred of {
@@ -27,7 +28,7 @@ let producer_keeper
   | Ok (Keeper_producer_route.Keeper keeper_name) -> Ok keeper_name
 ;;
 
-let wake_producer_keeper ~wake_policy ~notify ~(config : Workspace_utils_backend_setup.config)
+let notify_and_wake ~wake_policy ~notify ~(config : Workspace_utils_backend_setup.config)
       ~keeper_name =
   try
     notify ();
@@ -49,6 +50,13 @@ let wake_producer_keeper ~wake_policy ~notify ~(config : Workspace_utils_backend
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn -> Durable_wake_failed { keeper_name; detail = Printexc.to_string exn }
+;;
+
+let wake_producer_keeper ~wake_policy ~publication ~config ~keeper_name =
+  match publication with
+  | Keeper_registry_event_queue.Settled_verdict -> Previously_settled { keeper_name }
+  | Keeper_registry_event_queue.Pending_verdict notify ->
+    notify_and_wake ~wake_policy ~notify ~config ~keeper_name
 ;;
 
 type approval_outcome = Approval_delivery of delivery | Approval_superseded
@@ -82,7 +90,7 @@ let wake_approved_producer
         ~base_path:config.base_path ~keeper_name (fun intake_token ->
           Workspace_task_approval_outbox.deliver_if_pending config ~item
             ~deliver:(fun () ->
-              Keeper_registry_event_queue.enqueue_durable_deferred_notifications_result
+              Keeper_registry_event_queue.enqueue_verdict_deferred_notifications_result
                 ~intake_token ~base_path:config.base_path keeper_name stimulus))
     in
     let failed detail = Approval_delivery (Durable_queue_failed { keeper_name; detail }) in
@@ -92,5 +100,5 @@ let wake_approved_producer
     | Keeper_shutdown_intake_fence.Intake_committed (Error detail) -> failed detail
     | Keeper_shutdown_intake_fence.Intake_committed (Ok Workspace_task_approval_outbox.Superseded) ->
       Approval_superseded
-    | Keeper_shutdown_intake_fence.Intake_committed (Ok (Workspace_task_approval_outbox.Published notify)) ->
-      Approval_delivery (wake_producer_keeper ~wake_policy ~notify ~config ~keeper_name)
+    | Keeper_shutdown_intake_fence.Intake_committed (Ok (Workspace_task_approval_outbox.Published publication)) ->
+      Approval_delivery (wake_producer_keeper ~wake_policy ~publication ~config ~keeper_name)

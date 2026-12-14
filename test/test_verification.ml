@@ -1190,6 +1190,8 @@ let test_system_llm_rejection_is_durably_delivered_to_producer_keeper () =
      | Masc.Completion_authority_wakeup.Delivery
          (Masc.Keeper_task_outcome_wake.Producer_identity_lookup_failed { detail; _ }) ->
        Alcotest.fail detail
+     | Masc.Completion_authority_wakeup.Delivery (Masc.Keeper_task_outcome_wake.Previously_settled _) ->
+       Alcotest.fail "a new verdict cannot have an earlier terminal receipt"
      | Masc.Completion_authority_wakeup.Rejection_superseded _ ->
        Alcotest.fail "current committed rejection was superseded"
      | Masc.Completion_authority_wakeup.Delivery
@@ -1276,6 +1278,8 @@ let test_system_llm_rejection_prefers_registered_producer_binding () =
           | Masc.Completion_authority_wakeup.Delivery
               (Masc.Keeper_task_outcome_wake.Producer_identity_lookup_failed { detail; _ }) ->
             Alcotest.fail detail
+          | Masc.Completion_authority_wakeup.Delivery (Masc.Keeper_task_outcome_wake.Previously_settled _) ->
+            Alcotest.fail "a new verdict cannot have an earlier terminal receipt"
           | Masc.Completion_authority_wakeup.Rejection_superseded _ ->
             Alcotest.fail "current registered rejection was superseded"
           | Masc.Completion_authority_wakeup.Delivery
@@ -1342,6 +1346,8 @@ let test_system_llm_rejection_does_not_derive_unregistered_keeper () =
          | Masc.Completion_authority_wakeup.Delivery
              (Masc.Keeper_task_outcome_wake.Producer_identity_lookup_failed { detail; _ }) ->
            Alcotest.fail detail
+         | Masc.Completion_authority_wakeup.Delivery (Masc.Keeper_task_outcome_wake.Previously_settled _) ->
+           Alcotest.fail "a new verdict cannot have an earlier terminal receipt"
          | Masc.Completion_authority_wakeup.Rejection_superseded _ ->
            Alcotest.fail "current unroutable rejection was superseded"
          | Masc.Completion_authority_wakeup.Delivery

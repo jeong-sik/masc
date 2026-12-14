@@ -443,7 +443,8 @@ let test_an_undecodable_meta_that_appears_before_the_lock_keeps_the_task () =
      | Wake.Delivery (Task_wake.Unroutable_producer _) -> ()
      | Wake.Rejection_superseded _ -> Alcotest.fail "current rejection was superseded"
      | Wake.Delivery
-         ( Task_wake.Queued_for_later _ | Task_wake.Signaled _ | Task_wake.Durable_deferred _
+         ( Task_wake.Previously_settled _ | Task_wake.Queued_for_later _
+         | Task_wake.Signaled _ | Task_wake.Durable_deferred _
          | Task_wake.Durable_wake_failed _ | Task_wake.Producer_identity_lookup_failed _
          | Task_wake.Durable_queue_failed _ ) ->
        Alcotest.fail "the first routing read must find no Keeper");
@@ -616,7 +617,8 @@ let test_enqueue_before_ack_is_idempotent () =
          | Task_wake.Durable_wake_failed _ ) -> ()
      | Wake.Rejection_superseded _ -> Alcotest.fail "current rejection was superseded"
      | Wake.Delivery
-         ( Task_wake.Queued_for_later _ | Task_wake.Unroutable_producer _ | Task_wake.Producer_identity_lookup_failed _
+         ( Task_wake.Previously_settled _ | Task_wake.Queued_for_later _
+         | Task_wake.Unroutable_producer _ | Task_wake.Producer_identity_lookup_failed _
          | Task_wake.Durable_queue_failed _ ) ->
        Alcotest.fail "fixture failed to durably enqueue rejection");
     check_pending config 1;
@@ -849,6 +851,57 @@ let test_approval_route_changes () =
     check_approved config ~verification_ids:[verification_id] ~authority:human;
     check_done config)
 
+let consume_one config =
+  let module Registry = Masc.Keeper_registry_event_queue in
+  let base_path = config.W.base_path in
+  let snapshot = Queue.load_selections_with_errors ~base_path ~keeper_name:producer in
+  let selection = match snapshot.read_errors, snapshot.pending with
+    | [], [selection] -> selection
+    | _ -> Alcotest.fail "expected a readable pending stimulus" in
+  (match ok (Registry.terminalize_pending_turn_completed_result
+               ~base_path producer ~applied_at:(Unix.gettimeofday ()) ~selection) with
+   | Registry.Turn_source_acked (Acked receipt) ->
+     Alcotest.(check int) "consumed" 0 (List.length (queue config));
+     receipt
+   | Registry.Turn_source_acked (Ack_committed_followup_failed {detail; _}) ->
+     Alcotest.fail detail
+   | _ -> Alcotest.fail "first turn must consume the source")
+
+let test_consumed_before_ack approved () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-consume-before-ack" in
+    if approved then (
+      let item = approved_snapshot config verification_id in
+      match dispatch_approval config item with
+      | Task_wake.Approval_delivery (Queued_for_later _) -> ()
+      | _ -> Alcotest.fail "fixture could not enqueue approval")
+    else (
+      persist_producer config;
+      prepare_submission config verification_id;
+      commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+      ignore (Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
+        ~reason ~authority:system));
+    ignore (consume_one config);
+    let restarted = W.default_config config.W.base_path in
+    let published =
+      if approved then (
+        match dispatch_approval restarted (List.hd (approvals restarted)) with
+        | Task_wake.Approval_delivery delivery -> delivery
+        | Task_wake.Approval_superseded -> Alcotest.fail "approval is still pending")
+      else (
+        match Wake.wake_rejected_producer ~config:restarted ~producer ~task_id ~verification_id
+                ~reason ~authority:system with
+        | Wake.Delivery delivery -> delivery
+        | Wake.Rejection_superseded _ -> Alcotest.fail "rejection is still pending")
+    in
+    (match published with
+     | Task_wake.Previously_settled {keeper_name} ->
+       Alcotest.(check string) "no second wake" producer keeper_name
+     | _ -> Alcotest.fail "a terminal source must not wake the Keeper again");
+    reconcile restarted ~delivered:1 ~retained:0;
+    Alcotest.(check int) "consumed verdict must not reappear" 0 (List.length (queue restarted));
+    Alcotest.(check bool) "source confirmed" true (approvals restarted = [] && pending restarted = []))
+
 let test_approval_task_conflicts () =
   with_workspace (fun config ->
     let item = approved_snapshot config "vrf-confirm-owner" in
@@ -1039,7 +1092,8 @@ let expect_superseded ~verification_id = function
     Alcotest.(check string) "superseded task" task_id actual_task;
     Alcotest.(check string) "superseded verification" verification_id actual_verification
   | Wake.Delivery
-      ( Task_wake.Queued_for_later _ | Task_wake.Signaled _ | Task_wake.Durable_deferred _ | Task_wake.Durable_wake_failed _
+      ( Task_wake.Previously_settled _ | Task_wake.Queued_for_later _
+         | Task_wake.Signaled _ | Task_wake.Durable_deferred _ | Task_wake.Durable_wake_failed _
       | Task_wake.Unroutable_producer _ | Task_wake.Producer_identity_lookup_failed _
       | Task_wake.Durable_queue_failed _ ) ->
     Alcotest.fail "old rejection still owned delivery"
@@ -1155,7 +1209,8 @@ let test_corrupt_primary_blocks_wake_without_changing_queue () =
          | Task_wake.Durable_wake_failed _ ) -> ()
      | Wake.Rejection_superseded _
      | Wake.Delivery
-         ( Task_wake.Queued_for_later _ | Task_wake.Unroutable_producer _ | Task_wake.Producer_identity_lookup_failed _
+         ( Task_wake.Previously_settled _ | Task_wake.Queued_for_later _
+         | Task_wake.Unroutable_producer _ | Task_wake.Producer_identity_lookup_failed _
          | Task_wake.Durable_queue_failed _ ) ->
        Alcotest.fail "fixture did not enqueue the current rejection");
     check_pending config 1;
@@ -1170,7 +1225,8 @@ let test_corrupt_primary_blocks_wake_without_changing_queue () =
      | Wake.Delivery (Task_wake.Durable_queue_failed _) -> ()
      | Wake.Rejection_superseded _
      | Wake.Delivery
-         ( Task_wake.Queued_for_later _ | Task_wake.Signaled _ | Task_wake.Durable_deferred _ | Task_wake.Durable_wake_failed _
+         ( Task_wake.Previously_settled _ | Task_wake.Queued_for_later _
+         | Task_wake.Signaled _ | Task_wake.Durable_deferred _ | Task_wake.Durable_wake_failed _
          | Task_wake.Unroutable_producer _ | Task_wake.Producer_identity_lookup_failed _ ) ->
        Alcotest.fail "wake accepted a recovered or corrupt primary backlog");
     Alcotest.(check bool) "standing never trusts recovered primary" true
@@ -1328,6 +1384,8 @@ let () =
       ; Alcotest.test_case "unreadable or mismatched routes retain approval" `Quick
           test_unreadable_route_retains_approval
       ; Alcotest.test_case "an approval route can appear before confirmation" `Quick test_approval_route_changes
+      ; Alcotest.test_case "consume approval before workspace ACK" `Quick (test_consumed_before_ack true)
+      ; Alcotest.test_case "consume rejection before workspace ACK" `Quick (test_consumed_before_ack false)
       ; Alcotest.test_case "contradictory tasks retain an approval" `Quick test_approval_task_conflicts
       ; Alcotest.test_case "approval boot recovery" `Quick
           (test_daemon_delivery ~approve:true ~start_before_commit:false)

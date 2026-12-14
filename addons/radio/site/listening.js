@@ -391,6 +391,7 @@
   configure(window.navigator?.language || document.documentElement?.lang, false);
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
+    cancelPendingSelection() { pendingSelection = false; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };
 })();

@@ -982,7 +982,12 @@
             // A pause that cancels a stall must survive refocus and late
             // provider callbacks. Playing or loading a new deck releases it.
             if (isPlaying) ytBufferPause = null;
-            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) ytBufferPause = { seq: ytLoadSeq };
+            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) {
+              ytBufferPause = { seq: ytLoadSeq };
+              // Supersede a choice waiting for the first poll after focus.
+              // The saved preference still applies to the next song.
+              listening?.cancelPendingSelection?.();
+            }
             if (ev.data !== YT.PlayerState.BUFFERING) clearYouTubeBufferWatch();
             else if (ytPlaying) watchYouTubeBuffer(p, ytLoadSeq);
             ytPlaying = isPlaying;

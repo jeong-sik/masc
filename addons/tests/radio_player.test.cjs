@@ -1953,6 +1953,23 @@ test("restoring Apple access cannot start a paused fallback until the listener c
   }
 });
 
+test("the last player choice or pause before a fresh station response wins", async () => {
+  for (const pauseLast of [true, false]) {
+    const { radio, grant, video, events, listening } = await appleWithVideo();
+    for (const data of [1, 3]) video.onStateChange({ data });
+    radio.onVisible();
+    if (pauseLast) listening.select("apple_music");
+    video.onStateChange({ data: 2 });
+    if (!pauseLast) listening.select("apple_music");
+    grant(true);
+    await flush();
+    radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+    await flush();
+    assert.deepEqual(events.slice(1), pauseLast ? [] : ["stop video", "111", "play", 2]);
+    radio.stop();
+  }
+});
+
 test("a newer pause wins when Apple Connect finishes after a second stall", async () => {
   let accept;
   const { radio, grant, video, events } = await appleWithVideo({

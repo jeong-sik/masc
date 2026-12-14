@@ -510,6 +510,10 @@ or `c` straight into Chat), the top sub-tab bar syncs to all **6 Keeper tabs**
    disconnect OAuth, `K`
    masked GitHub PAT modal — secrets are never echoed or logged, `y` copy OAuth
    authorize URL or GitHub device code; graceful `CanAdmin` notice on 401/403).
+   A service held under an account other than `default` lists each account on
+   a row under the service's row. `r` and `U` act on the selected account's
+   row; on the service's row they reach no account. A login under another account
+   starts from the dashboard's Keeper settings, which ask for its name.
 
 ### `5` Runtime
 

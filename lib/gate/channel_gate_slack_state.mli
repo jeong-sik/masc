@@ -119,18 +119,24 @@ val clear_startup_error : unit -> unit
 
 (** Why the connector cannot do its job. Closed sum: the config boundary
     reports the connector disabled or misconfigured ([Connector_unavailable]
-    carries its operator-facing reason), or one of the two credentials is
-    unset or blank. The app token is named first because without it the
-    gateway never starts at all. *)
+    carries its operator-facing reason), or one of the shared app's two
+    tokens is set and the other is unset or blank. *)
 type credential_error =
   | Connector_unavailable of string
-  | Missing_app_token
-  | Missing_bot_token
+  | Missing_app_token  (** [SLACK_BOT_TOKEN] is set, [SLACK_APP_TOKEN] is not. *)
+  | Missing_bot_token  (** [SLACK_APP_TOKEN] is set, [SLACK_BOT_TOKEN] is not. *)
 
-val credential_error : unit -> credential_error option
-(** The current verdict, read from the config boundary at call time. [None]
-    when the connector is enabled and both tokens are present. This is the
-    value {!status_json} folds into its [error] field. *)
+(** The shared app's credentials. A server that sets neither token does not
+    use the shared app, perhaps running Keeper apps only; that reports no
+    error. *)
+type credentials =
+  | Shared_app_unused
+  | Credentials_ready
+  | Credential_error of credential_error
+
+val credentials : unit -> credentials
+(** The current verdict, read from the config boundary at call time. Only
+    [Credential_error] is folded into {!status_json}'s [error] field. *)
 
 val credential_error_message : credential_error -> string
 (** Operator-facing message for one verdict. Total; never blank. *)

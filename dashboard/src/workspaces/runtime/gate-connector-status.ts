@@ -538,10 +538,13 @@ export function GateConnectorStatus({
 }) {
   const directory = gateway.directory
   const slackApps = gateway.slackApps
-  const sharedEnvAbsent = !gateway.bot_token_present && gateway.app_token_present === false
+  // Neither shared Slack token: the server does not use the shared app, which
+  // is a state, not a missing credential (the server reports no error).
+  const sharedUnused =
+    slackApps !== null && !gateway.bot_token_present && gateway.app_token_present === false
   const keeperApps = slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
   const openKeeperApps = keeperApps.filter((app) => app.phase === 'open')
-  const keeperOnly = slackApps !== null && sharedEnvAbsent && keeperApps.length > 0
+  const keeperOnly = sharedUnused && keeperApps.length > 0
   const state = keeperOnly
     ? openKeeperApps.length > 0
       ? openKeeperApps.some((app) => app.connected)
@@ -550,8 +553,10 @@ export function GateConnectorStatus({
       : keeperApps.some((app) => app.phase === 'verifying')
         ? { label: '확인 중', color: 'var(--warn-fg)' }
         : { label: '비활성', color: 'var(--fg-3)' }
-    : GATEWAY_STATE_DISPLAY[gateway.gateway_state]
-  const missingToken = keeperOnly
+    : sharedUnused
+      ? { label: '미설정', color: 'var(--fg-3)' }
+      : GATEWAY_STATE_DISPLAY[gateway.gateway_state]
+  const missingToken = sharedUnused
     ? null
     : !gateway.bot_token_present
       ? '봇 토큰 없음'
@@ -575,8 +580,10 @@ export function GateConnectorStatus({
             ? openKeeperApps.length > 0
               ? '전용 앱 활성'
               : html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
-            : '토큰 있음'}
-        ${(!keeperOnly || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
+            : sharedUnused
+              ? html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
+              : '토큰 있음'}
+        ${(!sharedUnused || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
       </div>
       <div>
         트리거 <span className="mono">${gateway.trigger_policy}</span>

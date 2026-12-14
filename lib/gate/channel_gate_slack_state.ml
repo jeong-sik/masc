@@ -105,16 +105,27 @@ let credential_error_message = function
     "SLACK_BOT_TOKEN is unset or empty: inbound connects but every outbound \
      chat.postMessage fails"
 
-let credential_error_of_presence ~app_present ~bot_present =
-  match Env_config_slack.unavailable_reason () with
-  | Some reason -> Some (Connector_unavailable reason)
-  | None ->
-    if not app_present then Some Missing_app_token
-    else if not bot_present then Some Missing_bot_token
-    else None
+(* The shared app's credentials. Neither token set means the server does
+   not use the shared app (it may run Keeper apps only): that is a state to
+   show, not an error to report. Only one of the two tokens set is an
+   error, because the operator started configuring the shared app. *)
+type credentials =
+  | Shared_app_unused
+  | Credentials_ready
+  | Credential_error of credential_error
 
-let credential_error () =
-  credential_error_of_presence
+let credentials_of_presence ~app_present ~bot_present =
+  match Env_config_slack.unavailable_reason () with
+  | Some reason -> Credential_error (Connector_unavailable reason)
+  | None -> (
+    match app_present, bot_present with
+    | false, false -> Shared_app_unused
+    | false, true -> Credential_error Missing_app_token
+    | true, false -> Credential_error Missing_bot_token
+    | true, true -> Credentials_ready)
+
+let credentials () =
+  credentials_of_presence
     ~app_present:(Option.is_some (app_token_opt ()))
     ~bot_present:(Option.is_some (bot_token_opt ()))
 
@@ -181,24 +192,22 @@ type status = {
   slack_apps : Channel_gate_connector.slack_apps_status;
 }
 
-let shared_app_row ~app ~shared_opened ~bot_present ~credential_error
+let shared_app_row ~app ~shared_opened ~credentials
     ~startup_error : Channel_gate_connector.slack_app_row =
   let connected = gateway_connected app.Slack_apps.connection in
   let phase, error =
     match startup_error with
     | Some message -> Channel_gate_connector.Slack_app_closed, Some message
     | None -> (
-      match credential_error with
-      | Some (Connector_unavailable _ as err) ->
+      match credentials with
+      | Credential_error (Connector_unavailable _ as err) ->
         Channel_gate_connector.Slack_app_not_configured,
         Some (credential_error_message err)
-      | Some (Missing_app_token as err) when not bot_present ->
-        Channel_gate_connector.Slack_app_not_configured,
-        Some (credential_error_message err)
-      | Some ((Missing_app_token | Missing_bot_token) as err) ->
+      | Shared_app_unused -> Channel_gate_connector.Slack_app_not_configured, None
+      | Credential_error ((Missing_app_token | Missing_bot_token) as err) ->
         Channel_gate_connector.Slack_app_refused,
         Some (credential_error_message err)
-      | None -> (
+      | Credentials_ready -> (
         match app.Slack_apps.connection with
         | Slack_gateway_state.Failed reason ->
           Channel_gate_connector.Slack_app_closed,
@@ -345,9 +354,7 @@ let read_status ~audit_limit =
   let direct_messages_error =
     match direct_messages_read with Ok _ -> None | Error error -> Some error
   in
-  let credential_error =
-    credential_error_of_presence ~app_present ~bot_present
-  in
+  let credentials = credentials_of_presence ~app_present ~bot_present in
   let has_open_keeper_app =
     List.exists
       (fun (k : Slack_apps.keeper_app_snapshot) ->
@@ -381,8 +388,8 @@ let read_status ~audit_limit =
   let connected = gateway_connected gateway_state || has_connected_keeper_app in
   let slack_apps : Channel_gate_connector.slack_apps_status =
     { apps =
-        shared_app_row ~app ~shared_opened:apps_snap.shared_opened ~bot_present
-          ~credential_error ~startup_error
+        shared_app_row ~app ~shared_opened:apps_snap.shared_opened
+          ~credentials ~startup_error
         :: List.map keeper_app_row apps_snap.keepers
     ; stray_files = apps_snap.stray_files
     ; folder_error = apps_snap.folder_unread
@@ -393,16 +400,13 @@ let read_status ~audit_limit =
   let updated_at = Gate_time_util.iso8601_of_unix (Unix.gettimeofday ()) in
   (* A recorded startup error is why the shared gateway is not running; the
      rest of the shared app's reasons are downstream of it, so it stands
-     alone for that app. When Keeper apps are open and the shared app has
-     neither token configured, the shared app's unset-token notice stays on
-     the shared app row rather than marking a Keeper-apps-only server broken
-     (RFC a-keeper-has-its-own-slack-app §3.9). *)
+     alone for that app. A shared app with neither token is not in use, which
+     reports nothing, with or without Keeper apps (RFC
+     a-keeper-has-its-own-slack-app §3.9). *)
   let shared_credential_reason =
-    match credential_error with
-    | Some Missing_app_token when has_open_keeper_app && not bot_present -> None
-    | Some ((Connector_unavailable _ | Missing_app_token | Missing_bot_token) as err) ->
-      Some (credential_error_message err)
-    | None -> None
+    match credentials with
+    | Credential_error err -> Some (credential_error_message err)
+    | Shared_app_unused | Credentials_ready -> None
   in
   let shared_reasons =
     match startup_error with

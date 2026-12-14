@@ -34,7 +34,7 @@ function sampleSlackGateway(): GateConnectorGateway {
           gateway_state: 'disconnected',
           bot_user_id: null,
           workspace_id: null,
-          error: 'SLACK_APP_TOKEN is unset or empty',
+          error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
         },
@@ -288,7 +288,7 @@ describe('GateConnectorStatus', () => {
             gateway_state: 'disconnected',
             bot_user_id: null,
             workspace_id: null,
-            error: 'SLACK_APP_TOKEN is unset or empty',
+            error: null,
             remaining_channels: [],
             remaining_direct_messages: [],
           },
@@ -315,6 +315,54 @@ describe('GateConnectorStatus', () => {
     expect(status.textContent).toContain('게이트웨이 확인 중')
     expect(status.textContent).toContain('공유 앱 미설정')
     expect(status.textContent).not.toContain('봇 토큰 없음')
+  })
+
+  it('shows an unused shared app as not set up, not as a missing token, when no keeper app exists', () => {
+    const gateway: GateConnectorGateway = {
+      gateway_state: 'disconnected',
+      bot_token_present: false,
+      app_token_present: false,
+      trigger_policy: 'mention_or_thread',
+      last_ready_at: '',
+      directory: null,
+      slackApps: {
+        apps: [
+          {
+            kind: 'shared',
+            keeper_name: null,
+            phase: 'not_configured',
+            connected: false,
+            gateway_state: 'disconnected',
+            bot_user_id: null,
+            workspace_id: null,
+            error: null,
+            remaining_channels: [],
+            remaining_direct_messages: [],
+          },
+        ],
+        stray_files: [],
+        folder_error: null,
+      },
+    }
+
+    const view = render(html`<${GateConnectorStatus} gateway=${gateway} />`)
+    const status = view.getByTestId('gate-connector-status')
+    expect(status.textContent).toContain('게이트웨이 미설정')
+    expect(status.textContent).toContain('공유 앱 미설정')
+    expect(status.textContent).not.toContain('봇 토큰 없음')
+    expect(status.textContent).not.toContain('앱 토큰 없음')
+    expect(status.textContent).not.toContain('READY')
+  })
+
+  it('still names the missing token when only one shared token is set', () => {
+    const gateway: GateConnectorGateway = {
+      ...sampleSlackGateway(),
+      bot_token_present: true,
+      app_token_present: false,
+    }
+
+    const view = render(html`<${GateConnectorStatus} gateway=${gateway} />`)
+    expect(view.getByTestId('gate-connector-status').textContent).toContain('앱 토큰 없음')
   })
 
   it('clears typed tokens when switching target keeper via select or rotate button', () => {

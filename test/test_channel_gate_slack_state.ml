@@ -93,13 +93,30 @@ let test_missing_bot_token_is_not_available () =
            scan 0))))
 ;;
 
-let test_missing_app_token_names_the_app_token () =
+(* A server that sets neither shared token does not use the shared app; a
+   Keeper-apps-only server, or one without Slack, reports nothing wrong. *)
+let test_unused_shared_app_reports_no_error () =
   without_env "SLACK_APP_TOKEN" (fun () ->
     without_env "SLACK_BOT_TOKEN" (fun () ->
       status_of (fun status ->
         check bool "not available" false (bool_field status "available");
-        (* App token first: without it the gateway never starts at all, so it
-           is the actionable one. *)
+        check string "no error" "" (string_field status "error");
+        let shared_row =
+          status |> U.member "slack_apps" |> U.member "apps" |> U.to_list |> List.hd
+        in
+        check string "shared row not configured" "not_configured"
+          (shared_row |> U.member "phase" |> U.to_string);
+        check bool "shared row reports no error" true
+          (U.member "error" shared_row = `Null))))
+;;
+
+(* One token set means the operator started configuring the shared app, so
+   the missing one is named. *)
+let test_bot_token_without_app_token_names_the_app_token () =
+  without_env "SLACK_APP_TOKEN" (fun () ->
+    with_env "SLACK_BOT_TOKEN" "xoxb-test" (fun () ->
+      status_of (fun status ->
+        check bool "not available" false (bool_field status "available");
         check string "error names the app token" "SLACK_APP_TOKEN is unset or empty"
           (string_field status "error"))))
 ;;
@@ -254,6 +271,8 @@ let test_keeper_app_only_server_is_available_and_lists_app_rows () =
                (shared_row |> U.member "kind" |> U.to_string);
              check string "shared phase" "not_configured"
                (shared_row |> U.member "phase" |> U.to_string);
+             check bool "an unused shared app row reports no error" true
+               (U.member "error" shared_row = `Null);
              let luna_row = List.nth apps 1 in
              check string "luna phase" "rows_remain"
                (luna_row |> U.member "phase" |> U.to_string);
@@ -694,8 +713,10 @@ let () =
     [ ( "availability"
       , [ test_case "missing bot token => offline with reason" `Quick
             test_missing_bot_token_is_not_available
-        ; test_case "missing app token => named first" `Quick
-            test_missing_app_token_names_the_app_token
+        ; test_case "neither shared token => no error" `Quick
+            test_unused_shared_app_reports_no_error
+        ; test_case "bot token without app token => app token named" `Quick
+            test_bot_token_without_app_token_names_the_app_token
         ; test_case "both credentials => available" `Quick
             test_both_tokens_present_is_available
         ; test_case "startup error => offline, error preserved" `Quick

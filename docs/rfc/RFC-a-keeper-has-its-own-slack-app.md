@@ -473,7 +473,7 @@ val bot_token_for : keeper_name:string -> (string, token_error) result
   - `Rows_remain` 줄에는 그 행들을, `Refused` 와 `Closed` 줄에는 그 이유를 담는다(§3.7).
   - 어느 Keeper 와도 맞지 않는 앱 파일 이름도 담는다(§3.1).
 - 커넥터 단위의 값은 앱 목록에서 낸다.
-  - `available`: 열린 앱이 하나라도 있다. 지금은 공유 토큰 둘이 다 있어야 참이다(`channel_gate_slack_state.ml:225`). 공유 토큰이 없다는 판정(`credential_error`)은 공유 앱 줄의 오류로 옮기고, 커넥터 전체를 `false` 로 만들지 않는다
+  - `available`: 열린 앱이 하나라도 있다. 지금은 공유 토큰 둘이 다 있어야 참이다(`channel_gate_slack_state.ml:225`). 공유 토큰이 둘 다 없으면 공유 앱을 쓰지 않는 상태(`Shared_app_unused`)라 오류가 아니다. 하나만 있으면 그 판정(`credential_error`)을 공유 앱 줄의 오류로 보이고, 커넥터 전체를 `false` 로 만들지 않는다
   - `connected`: 연결된 앱이 하나라도 있다. 프롬프트의 `alive` 는 이 값을 쓰지 않고 Keeper 가 닿는 앱의 연결을 쓴다(§3.6).
   - `error`: 앱마다의 시작 오류를 모은다
 - Keeper 앱만 있고 공유 토큰이 없는 서버도 Slack 을 쓸 수 있는 상태로 보인다.

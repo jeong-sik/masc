@@ -23,9 +23,10 @@
     once its writer passes the same sender gate. Reactions are record-only observability signal on both connectors; a
     reaction never starts a turn.
 
-    Off by default: if [SLACK_APP_TOKEN] is unset the shared app logs a
-    warning and does not start, and Keeper app files still do; the server
-    still boots normally. A message
+    Off by default: with neither shared token the shared app does not start
+    and logs that at info level; with only [SLACK_BOT_TOKEN] it warns that
+    [SLACK_APP_TOKEN] is missing. Keeper app files start either way, and the
+    server still boots normally. A message
     arriving while the keeper is in flight is enqueued with the leaf-owned
     Slack delivery source for deferred delivery, not dropped. *)
 

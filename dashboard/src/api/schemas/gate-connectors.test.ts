@@ -66,7 +66,7 @@ describe('parseGateConnectorsResponse', () => {
           gateway_state: 'disconnected',
           bot_user_id: null,
           workspace_id: null,
-          error: 'SLACK_APP_TOKEN is unset or empty',
+          error: null,
           remaining_channels: [],
           remaining_direct_messages: [],
         },

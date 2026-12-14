@@ -181,15 +181,20 @@ let test_slack_default_paths_resolve_under_base_path () =
    sentinel. [status_json] used to build the credential message as a string,
    with "" meaning "no error", and re-parse that "" back to None three lines
    later before folding it into [error]. This proves the verdict is now typed
-   end to end: [credential_error ()] returns [None] when both tokens are set,
-   [Some Missing_app_token] when SLACK_APP_TOKEN is blank, and the same value
-   is what [status_json] folds into [error] — present in the second case,
-   absent in the first. The helper matches every constructor with no
-   catch-all, so adding or renaming an arm fails to compile here. *)
-let credential_error_label = function
-  | Channel_gate_slack_state.Connector_unavailable _ -> "connector_unavailable"
-  | Channel_gate_slack_state.Missing_app_token -> "missing_app_token"
-  | Channel_gate_slack_state.Missing_bot_token -> "missing_bot_token"
+   end to end: [credentials ()] is [Credentials_ready] when both tokens are
+   set, [Shared_app_unused] when neither is, and [Missing_app_token] when only
+   SLACK_APP_TOKEN is blank; [status_json] folds only the error into [error].
+   The helper matches every constructor with no catch-all, so adding or
+   renaming an arm fails to compile here. *)
+let credentials_label = function
+  | Channel_gate_slack_state.Shared_app_unused -> "shared_app_unused"
+  | Channel_gate_slack_state.Credentials_ready -> "credentials_ready"
+  | Channel_gate_slack_state.Credential_error
+      (Channel_gate_slack_state.Connector_unavailable _) -> "connector_unavailable"
+  | Channel_gate_slack_state.Credential_error Channel_gate_slack_state.Missing_app_token ->
+    "missing_app_token"
+  | Channel_gate_slack_state.Credential_error Channel_gate_slack_state.Missing_bot_token ->
+    "missing_bot_token"
 
 let contains ~needle haystack =
   let n = String.length needle in
@@ -208,9 +213,8 @@ let test_slack_credential_error_is_a_closed_sum () =
     in
     with_env "SLACK_APP_TOKEN" (Some "xapp-test") (fun () ->
       with_env "SLACK_BOT_TOKEN" (Some "xoxb-test") (fun () ->
-        check (option string) "both tokens present => no verdict" None
-          (Option.map credential_error_label
-             (Channel_gate_slack_state.credential_error ()));
+        check string "both tokens present => ready" "credentials_ready"
+          (credentials_label (Channel_gate_slack_state.credentials ()));
         let error =
           Channel_gate_slack_state.status_json ()
           |> U.member "error" |> U.to_string
@@ -219,15 +223,23 @@ let test_slack_credential_error_is_a_closed_sum () =
           (contains ~needle:app_token_message error)));
     with_env "SLACK_APP_TOKEN" None (fun () ->
       with_env "SLACK_BOT_TOKEN" (Some "xoxb-test") (fun () ->
-        check (option string) "blank app token => Missing_app_token"
-          (Some "missing_app_token")
-          (Option.map credential_error_label
-             (Channel_gate_slack_state.credential_error ()));
+        check string "blank app token => Missing_app_token" "missing_app_token"
+          (credentials_label (Channel_gate_slack_state.credentials ()));
         let error =
           Channel_gate_slack_state.status_json ()
           |> U.member "error" |> U.to_string
         in
         check bool "error carries the app token message" true
+          (contains ~needle:app_token_message error)));
+    with_env "SLACK_APP_TOKEN" None (fun () ->
+      with_env "SLACK_BOT_TOKEN" None (fun () ->
+        check string "neither token => unused" "shared_app_unused"
+          (credentials_label (Channel_gate_slack_state.credentials ()));
+        let error =
+          Channel_gate_slack_state.status_json ()
+          |> U.member "error" |> U.to_string
+        in
+        check bool "error carries no credential message" false
           (contains ~needle:app_token_message error))))
 
 let test_telegram_connector_json_reads_runtime_status () =

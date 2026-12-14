@@ -153,7 +153,7 @@ identity = ["cloudflare", "github"]   # config/identity/<id>.toml 의 id
 ```
 
 - `[requires]` 는 고를 수 있는 표다. 없으면 지금과 같다.
-- `identity` 값은 실린 `config/identity/*.toml` 의 id 여야 한다. 모르는 id 면 그룹 파일을 거절한다.
+- `identity` 값은 실린 `config/identity/*.toml` 의 id 여야 한다. 모르는 id 는 그 목록을 쓰는 저장에서 거절한다. 읽을 때는 거절하지 않는다. 나중 릴리스가 서비스를 빼도 저장된 그룹 파일은 읽히고, 그 id 는 그룹 카드에 「모르는 서비스」로 보인다. 이미 적힌 목록은 다른 칸을 고치는 저장에서 다시 따지지 않는다.
 - 자격은 보이기만 한다. 두 곳에서 보인다.
   - **그룹 카드.** 구성원마다 요구한 서비스가 연결 목록에 있는지, 켜져 있는지, 카탈로그를 언제 적었는지 보인다. 모자라면 「자격 모자람」이다. 카탈로그를 읽지 못하면 「읽지 못함」이다. 모르는 것을 없는 것으로 세지 않는다.
   - **자리에 앉힐 Keeper 고르기.** 대시보드에서 Keeper 를 그룹에 넣는 화면은 자격 있는 Keeper 를 먼저 보이고, 다른 Keeper 에게는 모자란 서비스를 적는다. 고르는 것은 운영자다.
@@ -289,7 +289,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 | 층 | 내용 | 확인 |
 |---|---|---|
-| 1 | 그룹 `[requires]` 파싱, 그룹 카드 표시, 자리 고르기 화면의 순서, `saveKeeperGroup` 에 `requires` 인자 | 그룹 파서의 「모르는 칸 거절」과 `saveKeeperGroup` 인자는 같은 PR 에서 바꾼다. `[requires]` 를 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 모르는 서비스 id 는 그룹 파일 거절. 연결 없는 구성원은 「자격 모자람」, 카탈로그를 못 읽은 구성원은 「읽지 못함」으로 보인다. Keeper 의 그룹 쓰기와 부팅은 그대로 된다 |
+| 1 | 그룹 `[requires]` 파싱, 그룹 카드 표시, 자리 고르기 화면의 순서, `saveKeeperGroup` 에 `requiredIdentities` 인자(빼면 파일의 목록을 그대로 둔다) | 그룹 파서의 「모르는 칸 거절」과 `saveKeeperGroup` 인자는 같은 PR 에서 바꾼다. `[requires]` 를 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 모르는 서비스 id 를 쓰는 저장은 거절된다. 연결 없는 구성원은 「자격 모자람」, 카탈로그를 못 읽은 구성원은 「읽지 못함」으로 보인다. Keeper 의 그룹 쓰기와 부팅은 그대로 된다 |
 | 2 | 폴더 템플릿 스캔, `Query.patchbay.templates` 에 그룹, `applyPatchTemplate`, 대시보드 적용 | 실린 템플릿이 모두 읽힌다. 없는 그룹을 가리키면 거절된다. 같은 내용 다시 적용은 통과하고, 다른 내용과 겹치면 아무것도 쓰지 않는다 |
 | 3 | 그룹 `[check]`, `saveKeeperGroup` 에 `check` 인자, 검사 작업 준비 경로(그룹 이미지, 프로필 무관), 검사 도구의 시작·상태·취소, 운영자 취소 mutation, 결과물 묶기, 사슬과 `Check_running`, 끝나는 경로에서 판정 기록, `Check_ref`, 세 잭, `check:` 증거와 `Same_as_checked` | 층 1 처럼 파서와 `saveKeeperGroup` 을 같이 바꾼다. `[check]` 를 쓴 그룹 파일이 읽히고, 저장한 뒤 다시 읽어도 같다. 엔진 시나리오로 확인한다(`test/fixtures/patchbay_scenarios/`). 줄어드는 실패 둘 뒤에 줄지 않는 실패가 오면 `check_stopped` 로 사람 케이블에 닿는다. 정의를 바꾸면 새 사슬이 된다. 목록에 없는 단계는 판정이 아니고, 그때 세 잭은 조용하고 `tool:*.out.failed` 만 울린다. 원격 프로필 Keeper 도 검사를 부르고, 상태를 읽고, 끊을 수 있다. 끊으면 `Check_running` 이 풀린다. 로컬 Docker 가 없거나 이미지가 없으면 `Docker_unavailable`·`Image_unavailable` 로 거절된다 |
 | 4 | 진척 정리를 Rocq 로 증명하고 추출, 층 3 이 추출 코드를 쓴다 | `proofs/` 검사가 통과한다. 층 3 시나리오가 추출 코드로 그대로 통과한다 |

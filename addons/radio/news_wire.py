@@ -349,8 +349,8 @@ async def refresh_news(air, home, fetch=fetch_feed):
         if not ch.enabled or not keys:
             continue
         host, _, start, end = air.effective_host(ch, now, st.tz())
-        if not host or not start <= now < end:
-            continue
+        # The desk must withdraw corrected copy even between shows.
+        on_air = bool(host) and start <= now < end
         copies = {}
         for key in keys:
             for article in by_source.get(key, []):
@@ -361,11 +361,14 @@ async def refresh_news(air, home, fetch=fetch_feed):
         with air.store.transaction():
             for versions in copies.values():
                 saved, conflict = air.store.accept_news_copies(
-                    ch.id, versions, now, withdraw=air.scripts.dismiss_newsroom, complete=complete,
+                    ch.id, versions, now, withdraw=air.scripts.dismiss_newsroom,
+                    complete=complete, on_air=on_air,
                 )
                 conflicts += int(conflict)
                 if saved is not None:
                     new_ids.append(saved)
+            if not on_air:
+                continue
             # Existing Patchbay mic cable. No separate periodic Keeper wake.
             if new_ids:
                 notify_desk(air, ch.id, new_ids[0], now, new_ids)

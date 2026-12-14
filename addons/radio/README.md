@@ -650,6 +650,12 @@ Withdrawing a held item's sources ends that hold permanently. The station
 can detect headline and date changes in a feed. Editors must still check
 the original for changes to the text of the story.
 
+During a break between shows, a correction can still withdraw an earlier
+reading. New leads and presenter notifications wait for a refresh during
+a show. If just one of the disagreeing feeds remains selected, it can
+supply the replacement before its own original deadline after a successful
+refresh.
+
 Only an active channel receives leads. The current presenter receives one
 Patchbay notification per batch of new articles on the microphone cable.
 Rehearsal holds the alert. The worker checks for changes in the live roster

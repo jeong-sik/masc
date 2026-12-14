@@ -3,6 +3,7 @@
 import asyncio
 from email.utils import formatdate
 import json
+import sqlite3
 from pathlib import Path
 import sys
 from unittest.mock import patch
@@ -10,6 +11,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_news_handoff import NewsDeskCase
 from news_wire import refresh_news, sync_feeds
+from store import RadioStore
 
 
 class NewsCorrectionTests(NewsDeskCase):
@@ -31,6 +33,67 @@ class NewsCorrectionTests(NewsDeskCase):
 
         await refresh_news(self.air, self.root, fetch)
         return await self.news()
+
+    async def test_selecting_the_correcting_feed_releases_the_hold_at_its_original_deadline(self):
+        before = self.store.get_newsroom_item(self.item)
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul","seoul-culture"]}}')
+        held = await self.refresh("New edition 1", culture="Postponed")
+        self.assertFalse(held["leads"])
+        self.assertEqual(held["refresh"]["conflicts"], 1)
+
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul-culture"]}}')
+        self.clock.advance(601)
+        replacement, = (await self.refresh("Postponed"))["leads"]
+        self.assertEqual(replacement["expires_at"], self.published + 72 * 3600)
+        original = self.store.get_newsroom_item(self.item)
+        self.assertEqual(original["source"], before["source"])
+        self.assertEqual(original["superseded_by"], replacement["id"])
+
+    async def test_late_feed_can_continue_review_after_a_partial_refresh(self):
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul","seoul-culture"]}}')
+        held = await self.refresh("Postponed", offline="seoul")
+        self.assertFalse(held["leads"])
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul-culture"]}}')
+        replacement, = (await self.refresh("Postponed"))["leads"]
+        self.assertEqual(replacement["title"], "Postponed")
+        self.assertNotEqual(replacement["id"], self.item)
+
+    async def test_correction_between_shows_retires_the_lead_without_alerting_an_empty_booth(self):
+        first = await self.refresh("Open", identifier=2)
+        lead, = (entry for entry in first["leads"] if entry["title"] == "Open")
+        pick = {**self.recommend, "item_id": lead["id"]}
+        self.assertFalse((await self.call(args=pick))["isError"])
+        self.clock.advance(2 * 3600)
+        before = self.store.pending_signals_count()
+        await self.refresh("Closed", identifier=2)
+        await self.refresh("Another story", identifier=3)
+        self.assertEqual(self.store.pending_signals_count(), before)
+        self.assertEqual(self.store.get_newsroom_item(lead["id"])["status"], "dismissed")
+        self.assertTrue((await self.call(args=pick))["isError"])
+        self.clock.advance(21 * 3600 + 50 * 60)
+        stale = await self.news()
+        self.assertFalse(stale["leads"])
+        self.assertIsNone(stale["editor_pick"])
+        corrected, = (await self.refresh("Closed", identifier=2))["leads"]
+        self.assertEqual(corrected["title"], "Closed")
+        self.assertNotEqual(corrected["id"], lead["id"])
+
+    async def test_another_feed_can_resolve_an_initial_dispute_after_joining_late(self):
+        self.cross_post()
+        stamp = formatdate(self.published, usegmt=True)
+
+        async def duplicates(key):
+            titles = ["Open", "Closed"] if key == "seoul" else []
+            items = "".join(f"<item><title>{title}</title><link>https://mediahub.seoul.go.kr/archives/2</link>"
+                            f"<pubDate>{stamp}</pubDate></item>" for title in titles)
+            return f"<rss><channel>{items}</channel></rss>".encode()
+
+        await refresh_news(self.air, self.root, duplicates)
+        await self.refresh("Closed", identifier=2, offline="seoul")
+        self.feeds.write_text('{"version":1,"channels":{"main":["seoul-culture"]}}')
+        news = await self.refresh("Closed", identifier=2)
+        self.assertEqual(news["refresh"]["new_items"], 1)
+        self.assertIn("Closed", [lead["title"] for lead in news["leads"]])
 
     async def test_fresh_review_and_new_id_without_extending_the_deadline(self):
         self.assertFalse((await self.call())["isError"])
@@ -172,6 +235,27 @@ class NewsCorrectionTests(NewsDeskCase):
         self.assertEqual(self.store.get_segment(queued["id"])["status"], "cancelled")
         other, = (await self.news())["leads"]
         self.assertEqual(other["title"], "Museum opens")
+
+    def test_reopening_early_conflicts_still_requires_a_complete_refresh(self):
+        directory = self.root / "prior"
+        directory.mkdir(mode=0o700)
+        url = "https://mediahub.seoul.go.kr/archives/3"
+        db = sqlite3.connect(directory / "radio.sqlite3")
+        try:
+            with db:
+                db.execute("""CREATE TABLE news_initial_conflicts (
+                    channel TEXT NOT NULL, url TEXT NOT NULL, published_at REAL NOT NULL,
+                    PRIMARY KEY(channel, url))""")
+                db.execute("INSERT INTO news_initial_conflicts VALUES ('main',?,?)", (url, self.published))
+        finally:
+            db.close()
+        desk = RadioStore(directory)
+        self.addCleanup(desk.close)
+        desk.withdraw_feeds({"main": ("seoul", "seoul-culture")}, self.clock())
+        source = self.store.get_newsroom_item(self.item)["source"]
+        article = {**source, "title": "Updated", "url": url}
+        self.assertEqual(desk.accept_news_copies("main", [article], self.clock(), complete=False), (None, True))
+        self.assertIsNotNone(desk.accept_lead("main", article, self.clock()))
 
     async def test_first_conflict_survives_a_partial_poll(self):
         self.cross_post()

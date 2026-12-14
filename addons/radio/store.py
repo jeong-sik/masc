@@ -479,6 +479,11 @@ class RadioStore:
         self.db.executescript(SCHEMA)
         self._migrate_schema()
         with self.transaction():
+            holds = {row["name"] for row in self.db.execute("PRAGMA table_info(news_initial_conflicts)")}
+            if "sources_json" not in holds:
+                self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN sources_json TEXT")
+            if "withdrawn_at" not in holds:
+                self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN withdrawn_at REAL")
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
@@ -2799,7 +2804,7 @@ class RadioStore:
         return self.accept_news_copies(channel, [article], now)[0]
 
     def accept_news_copies(self, channel: str, copies: list[dict], now: float, *,
-                           withdraw=None, complete=True) -> tuple[str | None, bool]:
+                           withdraw=None, complete=True, on_air=True) -> tuple[str | None, bool]:
         """Reconcile one URL before waking anyone. Return new item ID and conflict flag."""
         url = copies[0]["url"]
         times = {copy["published_at"] for copy in copies}
@@ -2812,7 +2817,7 @@ class RadioStore:
                      LEFT JOIN news_corrections c ON c.item_id=s.item_id
                     WHERE s.channel=? AND s.url=?""", (channel, url),
             ).fetchone()
-            if not current and not copies:
+            if not current and (not on_air or not copies):
                 return None, False
             if current:
                 if not current["held"] and current["status"] not in ("pending", "approved", "queued"):
@@ -2832,25 +2837,34 @@ class RadioStore:
                         return None, True
             else:
                 initial = self.db.execute(
-                    "SELECT published_at,withdrawn_at FROM news_initial_conflicts WHERE channel=? AND url=?",
+                    "SELECT published_at,withdrawn_at,sources_json FROM news_initial_conflicts WHERE channel=? AND url=?",
                     (channel, url),
                 ).fetchone()
                 if initial:
                     if initial["withdrawn_at"] is not None:
                         return None, False
-                    if not complete:
-                        return None, True
                     times.add(initial["published_at"])
+                    if not complete or len(times) != 1 or len(titles) != 1:
+                        known = set(json.loads(initial["sources_json"] or "[]"))
+                        observed = {c["source_id"] for c in copies if c["published_at"] == initial["published_at"]}
+                        if observed - known:
+                            self.db.execute(
+                                "UPDATE news_initial_conflicts SET sources_json=? WHERE channel=? AND url=?",
+                                (json.dumps(sorted(known | observed)), channel, url),
+                            )
+                        return None, True
             if len(titles) != 1 or len(times) != 1:
                 if not current:
                     self.db.execute(
-                        """INSERT OR IGNORE INTO news_initial_conflicts(channel,url,published_at,sources_json)
+                        """INSERT INTO news_initial_conflicts(channel,url,published_at,sources_json)
                            VALUES (?,?,?,?)""",
                         (channel, url, min(c["published_at"] for c in copies),
                          json.dumps(sorted({c["source_id"] for c in copies}))),
                     )
-                elif not current["held"]:
-                    self._archive_lead(current, now, withdraw)
+                else:
+                    if not current["held"]:
+                        self._archive_lead(current, now, withdraw)
+                    self._remember_feeds(current, copies, now)
                 return None, True
             article = copies[0]
             if current is None:
@@ -2867,23 +2881,34 @@ class RadioStore:
             elif current["held"] or " ".join(current["title"].split()) not in titles:
                 if not current["held"]:
                     self._archive_lead(current, now, withdraw)
-                if not complete:
+                if not on_air or not complete:
+                    self._remember_feeds(current, copies, now)
                     return None, True
                 fresh = self._replace_lead(current, copies, now)
                 return fresh, fresh is None
+            elif not on_air:
+                return None, False
             else:
                 fresh = None
-            others = [copy for copy in copies if copy["source_id"] != current["source_id"]]
-            if others:
-                item_id = fresh or current["item_id"]
-                self.db.executemany(
-                    """INSERT OR IGNORE INTO news_feed_memberships(item_id,source_id,publisher,expires_at)
-                         VALUES (?,?,?,?)""",
-                    [(item_id, f["source_id"], f["publisher"], f["expires_at"]) for f in [current, *others]],
-                )
-                observed = [f["source_id"] for f in [current, *others]]
-                self.selected_feed(item_id, current, observed, commit_at=now)
+            self._remember_feeds(current, copies, now)
             return fresh, False
+
+    def _remember_feeds(self, current, copies, now):
+        """Keep the sources of a disputed URL without changing the archived credit.
+        A replacement takes its own credit only from feeds carrying the new headline.
+        """
+        others = [copy for copy in copies if copy["source_id"] != current["source_id"]
+                  and copy["published_at"] == current["published_at"]]
+        if not others:
+            return
+        item_id = current["item_id"]
+        feeds = [current, *others]
+        self.db.executemany(
+            """INSERT OR IGNORE INTO news_feed_memberships(item_id,source_id,publisher,expires_at)
+                 VALUES (?,?,?,?)""",
+            [(item_id, f["source_id"], f["publisher"], f["expires_at"]) for f in feeds],
+        )
+        self.selected_feed(item_id, current, [f["source_id"] for f in feeds], commit_at=now)
 
     @staticmethod
     def wire_edition(item: dict) -> str | None:
@@ -2943,7 +2968,11 @@ class RadioStore:
             for hold in self.db.execute(
                 "SELECT channel,url,sources_json FROM news_initial_conflicts WHERE withdrawn_at IS NULL",
             ).fetchall():
-                if not set(sources.get(hold["channel"], ())).intersection(json.loads(hold["sources_json"])):
+                selected = sources.get(hold["channel"], ())
+                # Early holds only recorded the URL and time. Keep those on hold
+                # until a complete refresh or explicit removal of every feed.
+                known = hold["sources_json"]
+                if not selected or (known is not None and set(selected).isdisjoint(json.loads(known))):
                     self.db.execute(
                         "UPDATE news_initial_conflicts SET withdrawn_at=? WHERE channel=? AND url=?",
                         (now, hold["channel"], hold["url"]),

@@ -33,7 +33,6 @@ from inputs import Refusal
 from media_vault import HEX64_RE
 from listening import IntervalChecks, LocalMaster, MusicSlot
 from models import (
-    AIR_TICK_SECONDS,
     LiveConfig,
     PlaybackMode,
     ReactionKind,
@@ -639,7 +638,7 @@ def build_app(
             yield track, None
             yield from other_recordings(track)
 
-    async def selected_interval(slot: MusicSlot, *, snapshot_budget: float | None = None):
+    async def selected_interval(slot: MusicSlot, *, snapshot=False):
         if not config.station.station_music or config.last_error or not config.data_dir:
             return None
 
@@ -653,8 +652,7 @@ def build_app(
 
         return await checks.select(
             config.data_dir, slot,
-            refresh=refresh if snapshot_budget is not None else None,
-            budget=snapshot_budget or 0,
+            refresh=refresh if snapshot else None,
             is_current=is_slot_current,
         )
 
@@ -696,9 +694,15 @@ def build_app(
                     current["backchannel"]["audio_base64"] = base64.b64encode(loaded[1]).decode("ascii")
         if slot:
             window = music_slot(cid, slot)
-            interval = await selected_interval(window, snapshot_budget=AIR_TICK_SECONDS)
+            interval = await selected_interval(window, snapshot=True)
             # The slot or its authority can change during the disk read.
             payload, current = await snapshot(cid)
+            if current and (replacement := music_slot(cid, current)) != window:
+                # A different receiver can already have pinned this song.
+                # Give the replacement its own check and readiness cue.
+                window = replacement
+                interval = await selected_interval(window, snapshot=True)
+                payload, current = await snapshot(cid)
             if current:
                 track = current["track"]
                 alternatives = [public_track(candidate) for candidate, _ in other_recordings(track)]
@@ -706,10 +710,6 @@ def build_app(
                     track["alternatives"] = alternatives
                 if config.station.station_music and config.data_dir and not config.last_error:
                     live_slot = music_slot(cid, current)
-                    if live_slot != window:
-                        # The old scan cannot notify this song. Register its
-                        # own readiness cue without spending a second tick.
-                        await selected_interval(live_slot, snapshot_budget=0)
                     if interval and live_slot == window:
                         # Older receivers seek into station_music at the live song offset.
                         key = "announced_interval" if interval.music_after is not None else "station_music"

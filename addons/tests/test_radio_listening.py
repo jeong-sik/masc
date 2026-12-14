@@ -459,36 +459,52 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(notices, ["main"])
         self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
 
-    async def test_rollover_registers_a_fresh_lookup_for_the_song_in_the_response(self):
+    async def test_rollover_uses_the_new_song_after_a_second_listener_has_already_checked_it(self):
         import listening
 
         self.store.start_segment(self.seg["id"], self.now)
-        next_song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG,
-                                               duration=190, now=self.now)
-        original = listening.IntervalChecks.select
-        ready = asyncio.Event()
-
-        def notify(channel, reason, category, data):
-            if channel == "main" and reason == "interval_ready":
-                ready.set()
+        select = listening.IntervalChecks.select
 
         async def rollover(checks, folder, slot, **options):
-            result = await original(checks, folder, slot, **options)
+            choice = await select(checks, folder, slot, **options)
             if slot.id == self.seg["id"]:
                 self.now += 190
                 self.store.finish_segment(slot.id, now=self.now)
-                self.store.start_segment(next_song["id"], self.now)
-            return result
+                song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG,
+                                                  duration=190, now=self.now)
+                self.store.start_segment(song["id"], self.now)
+                second.append(await self.on_air())
+            return choice
 
-        self.air.add_change_listener(notify)
-        self.addCleanup(self.air.remove_change_listener, notify)
+        second = []
         with patch.object(listening.IntervalChecks, "select", rollover):
-            current = await self.on_air()
-            self.assertEqual(current["id"], next_song["id"])
-            self.assertNotIn("station_music", current)
-            self.assertIs(current.get("station_music_pending"), True)
-            await asyncio.wait_for(ready.wait(), 5)
+            first = await self.on_air()
+        self.assertEqual(first["id"], second[0]["id"])
+        self.assertEqual(first["station_music"], second[0]["station_music"])
+        self.assertNotIn("station_music_pending", first)
+
+    async def test_withdrawal_stops_the_file_while_its_replacement_is_still_being_checked(self):
+        import listening
+        import threading
+
+        self.store.start_segment(self.seg["id"], self.now)
         self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
+        self.catalog.write_text("[]")
+        release = threading.Event()
+
+        def rescan(*args):
+            if not release.wait(timeout=5):
+                raise TimeoutError("replacement scan did not resume")
+            return station_interval(*args)
+
+        with patch.object(listening, "station_interval", side_effect=rescan):
+            try:
+                current = await self.on_air()
+                self.assertNotIn("station_music_pending", current)
+                self.assertNotIn("station_music", current)
+            finally:
+                release.set()
+        self.assertEqual((await self.client.get(self.url)).status, 404)
 
     async def test_slow_revalidation_does_not_publish_a_stale_master_or_wait_for_a_new_scan(self):
         import listening

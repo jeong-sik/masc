@@ -228,7 +228,9 @@ class IntervalChecks:
                 self._revalidated.add(asyncio.current_task())
                 return choice
             if self._choice(folder, slot) is choice:
-                del self._choices[slot.channel]
+                # The current file lost approval. Stop using it even if the
+                # replacement scan needs longer than a receiver tick.
+                self._choices[slot.channel] = folder, slot, None
         # Both channels may need the same cold master. Leave the voice and
         # Range read budget free even when verifying a large catalog.
         async with self._lock:
@@ -262,8 +264,7 @@ class IntervalChecks:
         if notify is not None:
             notify()
 
-    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None,
-                     budget: float = AIR_TICK_SECONDS) -> Interval | None:
+    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None) -> Interval | None:
         key = folder, slot
         task = self._pending.get(key)
         if task is None or task.done():
@@ -276,8 +277,7 @@ class IntervalChecks:
         if refresh is not None:
             # An optional alternative gets one clock tick in the on-air
             # response. When it is ready, send a single cue for a fresh read.
-            if budget > 0:
-                await asyncio.wait({task}, timeout=budget)
+            await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
             if not task.done():
                 self._refresh.setdefault(task, refresh)
                 return None

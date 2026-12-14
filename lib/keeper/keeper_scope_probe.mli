@@ -17,19 +17,27 @@
       does not send its own. Any other failure decides nothing, and the
       attempt sends its own.
 
-    No clock, cap or count decides this; the provider's answers do. *)
+    A provider that refused payment (HTTP 402) without a reset gets the
+    same small request while the existing account observation is live.
+    A second 402 skips the turn and carries the new error, including any
+    wait it states, to the ordinary failure handler. An answer clears the
+    original observation and the turn proceeds immediately. A different
+    failure does not confirm that the account still refuses payment.
+    Neither check changes candidate order or sets a new deadline. *)
 
 type outcome =
   | Answered  (** the provider answered the smallest request *)
   | Refused_without_reason of Agent_core.Error.t
       (** refused with no machine-readable reason, as {!refused_without_reason} reads it *)
+  | Payment_refused of Agent_core.Error.t
+      (** The small request received a typed HTTP 402. *)
   | Inconclusive of Agent_core.Error.t
       (** failed some other way (a timeout, a rate limit, a refused
           credential, an empty reply): it neither proves nor clears a note *)
 
 val outcome_label : outcome -> string
-(** ["answered"], ["refused_without_reason"] or ["inconclusive"], for the
-    runtime manifest. *)
+(** ["answered"], ["refused_without_reason"], ["payment_refused"] or
+    ["inconclusive"], for the runtime manifest. *)
 
 val refused_without_reason : Agent_core.Error.t -> bool
 (** The provider refused the request body and the reply named nothing the
@@ -41,7 +49,8 @@ val probe_request :
   Llm_provider.Provider_config.t * Llm_provider.Types.message list
 (** The smallest request on [config]'s binding and credential: one user
     sentence, no system prompt, no tools, no tool choice, no output format or
-    media, and no earlier response to continue. The rest is the binding's
+    media, no turn cache key or explicit cache creation and no earlier
+    response to continue. The rest is the binding's
     provider config as given: its output bound stays, and the turn's own
     thinking control is not applied. *)
 
@@ -69,10 +78,11 @@ val around_attempt :
   error_of:('r -> Agent_core.Error.t option) ->
   skipped:(Agent_core.Error.t -> 'r) ->
   'r
-(** One attempt on [scope], as the module comment says. [probe] runs only
-    before [send] and only on a scope noted [Refused_without_reason] or
-    [Every_request_refused]; [skipped e] is returned in place of [send] when
-    the smallest request is refused without a reason. After [send], an error
+(** One attempt on [scope], as the module comment says. At most one [probe]
+    runs before [send], even if the scope has both reasons for checking.
+    [skipped e] takes the new error only when it repeats a refusal observed
+    on this scope. A rejected credential does not trigger a probe.
+    After [send], an error
     {!refused_without_reason} reads notes [Refused_without_reason] at
     [now ()], unless the scope is noted [Every_request_refused], which it
     keeps. *)

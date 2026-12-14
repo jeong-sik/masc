@@ -4059,10 +4059,9 @@ let run_named
             ; seq_ref
             }
           in
-          (* After a refusal without a reason, the scope's next attempt
-             sends the smallest request before this turn's, and sends this
-             turn's only when that one is not refused the same way (RFC
-             quotas-says-who-works-what-is-usable-and-when-limits-free §4 Q1). *)
+          (* Check an unexplained refusal or an observed 402 without a reset
+             before assembling this turn. Only a repeat of a known refusal
+             skips the turn (RFC quotas-says-who-works-what-is-usable-and-when-limits-free §4 Q1). *)
           Keeper_scope_probe.around_attempt
             ~now:Unix.gettimeofday
             ~scope:(Runtime_instance.quota_scope_of_runtime runtime)

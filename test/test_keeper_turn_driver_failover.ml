@@ -5936,10 +5936,12 @@ let payment_error =
 let with_probe_scope f =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     let scope = Option.get (Runtime.quota_scope_of_runtime_id "other.test_model") in
-    Runtime_credential_refusal.note_answered ~scope;
-    Fun.protect
-      ~finally:(fun () -> Runtime_credential_refusal.note_answered ~scope)
-      (fun () -> f scope))
+    let clear () =
+      Runtime_quota_window.reset_for_testing ();
+      Runtime_credential_refusal.note_answered ~scope
+    in
+    clear ();
+    Fun.protect ~finally:clear (fun () -> f scope))
 ;;
 
 type probe_attempt =
@@ -6019,6 +6021,9 @@ let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
          ~model_id:"probe-test" ~base_url:"http://127.0.0.1:1" ())
       with
       system_prompt = Some "a long Keeper prompt"
+    ; system_prompt_cache_prefix = Some "a long"
+    ; explicit_context_cache_ttl_s = Some 60
+    ; cache_session_key = Some "a real turn"
     ; max_tokens = Some 32_000
     ; enable_thinking = Some true
     ; response_format = Llm_provider.Types.JsonMode
@@ -6033,6 +6038,9 @@ let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
     sent.enable_thinking;
   Alcotest.(check (option string)) "no earlier response" None sent.previous_response_id;
   Alcotest.(check (option string)) "no system prompt" None sent.system_prompt;
+  Alcotest.(check (option string)) "no prefix" None sent.system_prompt_cache_prefix;
+  Alcotest.(check (option int)) "no explicit cache" None sent.explicit_context_cache_ttl_s;
+  Alcotest.(check (option string)) "no turn routing key" None sent.cache_session_key;
   Alcotest.(check bool) "no output format" true (sent.response_format = Llm_provider.Types.Off);
   Alcotest.(check bool) "no tool choice" true (Option.is_none sent.tool_choice);
   Alcotest.(check bool) "no output media" true (Option.is_none sent.output_media);

@@ -1,0 +1,187 @@
+open Alcotest
+module Window = Runtime_quota_window
+module Refusal = Runtime_credential_refusal
+module Probe = Masc.Keeper_scope_probe
+module Http = Llm_provider.Http_client
+module Fixture = Exact_output_fixture
+
+let provider = "payment-fixture"
+let now = Unix.gettimeofday
+let scope = Window.scope_of_credential ~provider_id:provider None
+
+let isolated f () =
+  let clear () =
+    Window.reset_for_testing ();
+    Refusal.note_answered ~scope
+  in
+  clear ();
+  Fun.protect ~finally:clear f
+;;
+
+let attempt ?(at = now) ~probe send =
+  Probe.around_attempt ~now:at ~scope ~probe ~send
+    ~error_of:(function Ok _ -> None | Error error -> Some error)
+    ~skipped:(fun error -> Error error)
+;;
+
+let payment () = Window.note_observed_exhausted ~scope ~source:Window.Payment_refused
+
+let test_no_observed_payment () =
+  let ordinary ?at () =
+    let result = attempt ?at ~probe:(fun () -> fail "unexpected probe") (fun () -> Ok ()) in
+    check bool "ordinary send" true (Result.is_ok result)
+  in
+  ordinary ();
+  let sibling = Window.scope_of_credential ~provider_id:"other-account" None in
+  Window.note_observed_exhausted ~scope:sibling ~source:Payment_refused;
+  ordinary ();
+  Window.note_observed_exhausted ~scope ~source:Provider_quota_refused;
+  ordinary ();
+  payment ();
+  (match Window.rest ~scope ~now:(now ()) with
+   | Some (Observed_until ending) -> ordinary ~at:(fun () -> ending) ()
+   | Some (Reset_stated _) | None -> fail "expected an observation");
+  Window.note_read_without_reset ~scope;
+  ordinary ();
+  Window.note_exhausted ~scope ~source:Payment_refused ~resets_at:(now () +. 60.);
+  ordinary ();
+  Window.reset_for_testing ();
+  payment ();
+  Refusal.note_refused ~scope ~at:(now ()) Credential_rejected;
+  ordinary ()
+;;
+
+let refused ?retry_after_header ~code body =
+  let error = Http.HttpError { code; body = Http.Received body; retry_after_header } in
+  Probe.outcome_of_result ~provider (Error error)
+;;
+
+let test_other_replies_send_the_turn () =
+  List.iter (fun outcome ->
+    payment ();
+    let probes = ref 0 and turns = ref 0 in
+    let result =
+      attempt ~probe:(fun () -> incr probes; outcome)
+        (fun () -> incr turns; Ok ())
+    in
+    check int "one check" 1 !probes;
+    check int "turn assembled" 1 !turns;
+    check bool "turn result" true (Result.is_ok result))
+    [ refused ~code:400 "{}"
+    ; refused ~code:403 {|{"error":{"code":"key_limit_exceeded"}}|}
+    ; refused ~code:401 "{}"
+    ; refused ~code:429 "{}"
+    ; Probe.Inconclusive (Agent_core.Error.Internal "fixture timeout")
+    ]
+;;
+
+let test_first_payment_during_request_check () =
+  Refusal.note_refused ~scope ~at:(now ()) Refused_without_reason;
+  let result =
+    attempt ~probe:(fun () -> refused ~code:402 "{}") (fun () -> Ok ())
+  in
+  check bool "a first 402 cannot confirm an unexplained refusal" true (Result.is_ok result)
+;;
+
+let test_fresh_reset_survives_skip () =
+  payment ();
+  Refusal.note_refused ~scope ~at:(now ()) Refused_without_reason;
+  let probes = ref 0 in
+  let probe () = incr probes; refused ~code:402 ~retry_after_header:60. "{}" in
+  let result = attempt ~probe (fun () -> fail "turn assembled after repeated refusal") in
+  check int "one probe for two prior facts" 1 !probes;
+  match result with
+  | Error (Agent_core.Error.Api
+             (Llm_provider.Retry.PaymentRequired { status = 402; retry_after = Some 60.; _ })) -> ()
+  | _ -> fail "the caller needs the new reset"
+;;
+
+let test_late_answer_preserves_newer_observation () =
+  payment ();
+  let probe () =
+    payment ();
+    Refusal.note_refused ~scope ~at:(now ()) Credential_rejected;
+    Probe.Answered
+  in
+  let result = attempt ~probe (fun () -> Ok ()) in
+  check bool "turn reached send" true (Result.is_ok result);
+  check bool "sibling payment refusal remains" true
+    (Option.is_some (Window.observed_payment ~scope ~now:(now ())));
+  check bool "sibling credential refusal remains" true
+    (Option.map fst (Refusal.refused ~scope) = Some Refusal.Credential_rejected)
+;;
+
+let test_first_refusal_repeat_and_recovery () =
+  Eio_main.run @@ fun env ->
+  let net = Eio.Stdenv.net env and clock = Eio.Stdenv.clock env in
+  Eio_context.set_clock clock;
+  Eio.Switch.run @@ fun sw ->
+  let respond index _ =
+    if index < 2 then `Payment_required, {|{"error":{"message":"no balance"}}|}
+    else `OK, Fixture.openai_response (`String "ok")
+  in
+  let server = Fixture.start_server ~sw ~net ~clock (Fixture.Reply_with respond) in
+  let config =
+    Llm_provider.Provider_config.make ~kind:OpenAI_compat
+      ~model_id:"fixture" ~api_key:"synthetic" ~base_url:server.base_url
+      ~system_prompt:"full system" ~cache_session_key:"turn" ()
+  in
+  let assembled = ref 0 in
+  let send () =
+    incr assembled;
+    let messages = [Llm_provider.Types.user_msg "full history"] in
+    Masc.Keeper_provider_subcall.complete ~sw ~net ~clock ~config ~messages ()
+    |> Result.map_error (Agent_core.Provider_failure_attribution.core_error_of_http_error ~provider)
+  in
+  let run () = attempt ~probe:(fun () -> Probe.probe ~sw ~net ~provider config) send in
+  let require_402 = function
+    | Error (Agent_core.Error.Api
+               (Llm_provider.Retry.PaymentRequired { status = 402; retry_after = None; _ })) -> ()
+    | _ -> fail "expected undated HTTP 402"
+  in
+  require_402 (run ());
+  check int "first call has no probe" 1 (Fixture.post_count server);
+  (* The outer walk records the first refusal for the account. *)
+  payment ();
+  require_402 (run ());
+  check int "repeat sent only the probe" 2 (Fixture.post_count server);
+  check int "no second history assembled" 1 !assembled;
+  check bool "recovery succeeds immediately" true (Result.is_ok (run ()));
+  check int "answer and turn" 4 (Fixture.post_count server);
+  check bool "ordinary turn succeeds" true (Result.is_ok (run ()));
+  check int "no further check" 5 (Fixture.post_count server);
+  check int "exactly three histories assembled" 3 !assembled;
+  let open Yojson.Safe.Util in
+  let messages request = request |> member "messages" |> to_list in
+  let short request =
+    let msg = messages request in
+    check int "only one message" 1 (List.length msg);
+    let item = List.hd msg in
+    check string "one user" "user" (member "role" item |> to_string);
+    check bool "no history" true (member "content" item <> `String "full history");
+    List.iter (fun key -> check bool key true (member key request = `Null))
+      ["tools"; "previous_response_id"; "prompt_cache_key"; "session_id"]
+  in
+  match List.map Yojson.Safe.from_string (Fixture.request_bodies server) with
+  | [first; repeat; recovery; resumed; next] ->
+    short repeat;
+    short recovery;
+    List.iter (fun req -> check int "system and user" 2 (List.length (messages req)))
+      [first; resumed; next]
+  | _ -> fail "unexpected HTTP sequence"
+;;
+
+let () =
+  run "Keeper payment probe"
+    [ "payment",
+      [ test_case "no live payment observation" `Quick (isolated test_no_observed_payment)
+      ; test_case "other replies allow the turn" `Quick (isolated test_other_replies_send_the_turn)
+      ; test_case "first payment refusal during an unrelated check" `Quick
+          (isolated test_first_payment_during_request_check)
+      ; test_case "new reset survives the skip" `Quick (isolated test_fresh_reset_survives_skip)
+      ; test_case "a late answer preserves newer evidence" `Quick
+          (isolated test_late_answer_preserves_newer_observation)
+      ; test_case "HTTP refusal, repeat and recovery" `Quick
+          (isolated test_first_refusal_repeat_and_recovery)
+      ] ]
+;;

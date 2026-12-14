@@ -5,10 +5,26 @@ type queued_job = {
   on_close : unit -> unit;
 }
 
+let next_domain_id = Atomic.make 1
+
 type t = {
+  id : int;
   jobs : queued_job Eio.Stream.t;
   closed : bool Atomic.t;
+  close_hooks : (unit -> unit) list Atomic.t;
 }
+
+let id t = t.id
+
+let run_hook fn =
+  match fn () with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as cancelled) -> raise cancelled
+  | exception _exn -> ()
+
+let run_close_hooks t =
+  let hooks = Atomic.exchange t.close_hooks [] in
+  List.iter run_hook hooks
 
 (* Unbounded command queue: callers are bounded UI/hub fibers, so adding a job
    from the UI domain never blocks a render pass. *)
@@ -23,7 +39,17 @@ let rec drain_closed t =
 
 let close_and_drain t =
   Atomic.set t.closed true;
-  drain_closed t
+  drain_closed t;
+  run_close_hooks t
+
+let rec on_close t fn =
+  if Atomic.get t.closed then run_hook fn
+  else
+    let prev = Atomic.get t.close_hooks in
+    if Atomic.compare_and_set t.close_hooks prev (fn :: prev) then begin
+      if Atomic.get t.closed then run_close_hooks t
+    end else
+      on_close t fn
 
 let enqueue t job =
   if Atomic.get t.closed then job.on_close ()
@@ -36,7 +62,12 @@ let enqueue t job =
 
 let start ~sw ~env =
   Eio.Switch.check sw;
-  let t = { jobs = Eio.Stream.create unbounded; closed = Atomic.make false } in
+  let t = {
+    id = Atomic.fetch_and_add next_domain_id 1;
+    jobs = Eio.Stream.create unbounded;
+    closed = Atomic.make false;
+    close_hooks = Atomic.make [];
+  } in
   Eio.Switch.on_release sw (fun () -> close_and_drain t);
   let domain_mgr =
     Domains.domain_mgr_for Domains.Io (Eio.Stdenv.domain_mgr env)

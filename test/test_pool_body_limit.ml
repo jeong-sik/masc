@@ -50,6 +50,28 @@ let require_response = function
   | Ok response -> response
   | Error error -> Alcotest.fail (Pool.request_error_to_string error)
 
+let gzip_compress data =
+  let length = String.length data in
+  let input = De.bigstring_create De.io_buffer_size in
+  let output = De.bigstring_create De.io_buffer_size in
+  let window = De.Lz77.make_window ~bits:15 in
+  let queue = De.Queue.create 0x1000 in
+  let encoded = Buffer.create (max 64 (length / 4)) in
+  let consumed = ref 0 in
+  let refill buffer =
+    let take = min (Bigstringaf.length buffer) (length - !consumed) in
+    Bigstringaf.blit_from_string data ~src_off:!consumed buffer ~dst_off:0 ~len:take;
+    consumed := !consumed + take;
+    take
+  in
+  let flush buffer written =
+    Buffer.add_string encoded (Bigstringaf.substring buffer ~off:0 ~len:written)
+  in
+  Gz.Higher.compress ~level:4 ~w:window ~q:queue ~refill ~flush ()
+    (Gz.Higher.configuration Gz.Unix (fun () -> 0l))
+    input output;
+  Buffer.contents encoded
+
 type oversized = Fixed | Chunked | Close_delimited
 
 let test_oversized ?(status = 200) kind = with_runtime (fun env sw ->
@@ -246,6 +268,138 @@ let test_empty_success_ends_a_stream = with_runtime (fun env sw ->
   Pool.shutdown pool;
   Eio.Stream.take completed)
 
+let test_gzip_decoded_when_requested = with_runtime (fun env sw ->
+  let plain = String.concat "," (List.init 120 (fun i -> Printf.sprintf {|{"idx":%d}|} i)) in
+  let gz = gzip_compress plain in
+  Alcotest.(check bool) "gzip fixture shrinks payload" true (String.length gz < String.length plain);
+  let url, completed, requests = start_server ~sw env (fun index flow ->
+    let enc = if index = 1 then "gzip" else "x-gzip" in
+    Eio.Flow.copy_string
+      (Printf.sprintf
+         "HTTP/1.1 200 OK\r\nContent-Encoding: %s\r\nContent-Length: %d\r\nX-Test: ok\r\n\r\n%s"
+         enc (String.length gz) gz)
+      flow) in
+  let pool = Pool.create ~sw ~env () in
+  let has_header target hdrs =
+    List.exists (fun (k, _) -> String.equal (String.lowercase_ascii k) target) hdrs in
+  List.iter (fun label ->
+    let response =
+      Pool.request pool ~max_body_bytes:(String.length plain)
+        ~method_:`GET ~url ~headers:[ "Accept-Encoding", "gzip" ] ()
+      |> require_response in
+    Alcotest.(check int) (label ^ " status") 200 response.status;
+    Alcotest.(check string) (label ^ " body") plain response.body;
+    Alcotest.(check bool) (label ^ " strips content-encoding") false
+      (has_header "content-encoding" response.headers);
+    Alcotest.(check bool) (label ^ " strips content-length") false
+      (has_header "content-length" response.headers);
+    Alcotest.(check bool) (label ^ " keeps other headers") true
+      (has_header "x-test" response.headers))
+    [ "gzip"; "x-gzip" ];
+  Alcotest.(check int) "decoded gzip keeps connection reusable" 1
+    (Pool.stats pool).reuse_count_total;
+  Alcotest.(check int) "two requests" 2 !requests;
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
+let test_gzip_passthrough_when_not_requested = with_runtime (fun env sw ->
+  let plain = String.make 256 'a' in
+  let gz = gzip_compress plain in
+  let url, completed, _ = start_server ~sw env (fun _ flow ->
+    Eio.Flow.copy_string
+      (Printf.sprintf
+         "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"
+         (String.length gz) gz)
+      flow) in
+  let pool = Pool.create ~sw ~env () in
+  let response = Pool.request pool ~method_:`GET ~url () |> require_response in
+  Alcotest.(check string) "raw gzip preserved without Accept-Encoding" gz response.body;
+  Alcotest.(check bool) "content-encoding header preserved" true
+    (List.exists (fun (k, v) ->
+       String.equal (String.lowercase_ascii k) "content-encoding"
+       && String.equal (String.lowercase_ascii (String.trim v)) "gzip")
+       response.headers);
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
+let test_gzip_decompressed_body_limit = with_runtime (fun env sw ->
+  let expanded = String.make 4096 'z' in
+  let gz = gzip_compress expanded in
+  let max_bytes = 512 in
+  Alcotest.(check bool) "wire gzip fits below decompressed limit" true
+    (String.length gz < max_bytes);
+  let url, completed, requests = start_server ~sw env (fun index flow ->
+    if index = 1 then
+      Eio.Flow.copy_string
+        (Printf.sprintf
+           "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"
+           (String.length gz) gz)
+        flow
+    else fixed_response flow payload) in
+  let pool = Pool.create ~sw ~env () in
+  (match Pool.request pool ~max_body_bytes:max_bytes ~method_:`GET ~url
+           ~headers:[ "Accept-Encoding", "gzip" ] () with
+   | Ok _ -> Alcotest.fail "oversized decompressed gzip body succeeded"
+   | Error (Pool.Body_limit_exceeded { status = 200; limit = l }) ->
+     Alcotest.(check int) "decompressed limit reported" max_bytes l
+   | Error error ->
+     Alcotest.failf "unexpected error for gzip bomb: %s"
+       (Pool.request_error_to_string error));
+  Eio.Stream.take completed;
+  Alcotest.(check int) "refused gzip connection was not parked" 0
+    (Pool.stats pool).total_idle;
+  let recovery = Pool.request pool ~max_body_bytes:max_bytes ~method_:`GET ~url ()
+    |> require_response in
+  Alcotest.(check string) "fresh connection recovers" payload recovery.body;
+  Alcotest.(check int) "two requests" 2 !requests;
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
+let test_gzip_corrupt_and_bodyless = with_runtime (fun env sw ->
+  let url, completed, requests = start_server ~sw env (fun index flow ->
+    match index with
+    | 1 ->
+      let bad = "not-a-valid-gzip-stream" in
+      Eio.Flow.copy_string
+        (Printf.sprintf
+           "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %d\r\n\r\n%s"
+           (String.length bad) bad)
+        flow
+    | 2 ->
+      Eio.Flow.copy_string
+        "HTTP/1.1 304 Not Modified\r\nContent-Encoding: gzip\r\nETag: W/\"v1\"\r\n\r\n"
+        flow
+    | _ ->
+      Eio.Flow.copy_string
+        "HTTP/1.1 204 No Content\r\nContent-Encoding: gzip\r\n\r\n"
+        flow) in
+  let pool = Pool.create ~sw ~env () in
+  (match Pool.request pool ~method_:`GET ~url
+           ~headers:[ "Accept-Encoding", "gzip" ] () with
+   | Error (Pool.Exchange_failed msg) ->
+     Alcotest.(check bool) "mentions gzip decode failure" true
+       (String.starts_with ~prefix:"gzip decode failed:" msg)
+   | Ok _ -> Alcotest.fail "corrupt gzip body succeeded"
+   | Error error ->
+     Alcotest.failf "unexpected error for corrupt gzip: %s"
+       (Pool.request_error_to_string error));
+  Eio.Stream.take completed;
+  Alcotest.(check int) "corrupt gzip connection was closed" 0
+    (Pool.stats pool).total_idle;
+  let r304 = Pool.request pool ~method_:`GET ~url
+      ~headers:[ "Accept-Encoding", "gzip" ] () |> require_response in
+  Alcotest.(check int) "304 status" 304 r304.status;
+  Alcotest.(check string) "304 empty body" "" r304.body;
+  let r204 = Pool.request pool ~method_:`GET ~url
+      ~headers:[ "Accept-Encoding", "gzip" ] () |> require_response in
+  Alcotest.(check int) "204 status" 204 r204.status;
+  Alcotest.(check string) "204 empty body" "" r204.body;
+  Alcotest.(check int) "304 and 204 reuse connection" 1
+    (Pool.stats pool).reuse_count_total;
+  Alcotest.(check int) "three requests" 3 !requests;
+  Pool.shutdown pool;
+  Eio.Stream.take completed)
+
 let () =
   Alcotest.run "Pool response body limit"
     [ "real HTTP", [
@@ -263,4 +417,12 @@ let () =
           test_empty_failure_ends_a_stream
       ; Alcotest.test_case "an empty success ends a stream" `Quick
           test_empty_success_ends_a_stream
+      ; Alcotest.test_case "gzip and x-gzip decoded when requested" `Quick
+          test_gzip_decoded_when_requested
+      ; Alcotest.test_case "gzip left raw when Accept-Encoding not requested" `Quick
+          test_gzip_passthrough_when_not_requested
+      ; Alcotest.test_case "decompressed gzip enforces max_body_bytes" `Quick
+          test_gzip_decompressed_body_limit
+      ; Alcotest.test_case "corrupt gzip fails and bodyless 304/204 skip gunzip" `Quick
+          test_gzip_corrupt_and_bodyless
       ] ]

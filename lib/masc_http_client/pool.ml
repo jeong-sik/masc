@@ -895,6 +895,116 @@ let read_response_body ?max_body_bytes ~status body : (string, request_error) re
         | Error err -> Error (piaf_failed err)
       with Over_limit -> too_large ()
 
+let header_name_is ~target name =
+  String.equal (String.lowercase_ascii (String.trim name)) target
+
+let parse_accept_encoding_q params =
+  let rec loop = function
+    | [] -> Some 1.0
+    | param :: rest ->
+      match String.split_on_char '=' param with
+      | [k; v] ->
+        if String.equal (String.lowercase_ascii (String.trim k)) "q" then
+          (match float_of_string_opt (String.trim v) with
+           | Some q when Float.is_finite q && q >= 0.0 -> Some q
+           | Some _ | None -> None)
+        else loop rest
+      | [] | [_] | _ :: _ :: _ -> loop rest
+  in
+  loop params
+
+let request_accepts_gzip headers =
+  match headers with
+  | None -> false
+  | Some hdrs ->
+    let offered = ref false in
+    let refused = ref false in
+    List.iter
+      (fun (name, value) ->
+        if header_name_is ~target:"accept-encoding" name then
+          List.iter
+            (fun raw_item ->
+              match String.split_on_char ';' raw_item with
+              | [] -> ()
+              | raw_coding :: params ->
+                let coding = String.lowercase_ascii (String.trim raw_coding) in
+                if String.equal coding "gzip" || String.equal coding "x-gzip" then
+                  match parse_accept_encoding_q params with
+                  | Some q when q > 0.0 -> offered := true
+                  | Some _ -> refused := true
+                  | None -> ())
+            (String.split_on_char ',' value))
+      hdrs;
+    !offered && not !refused
+
+let response_content_codings headers =
+  List.concat_map
+    (fun (name, value) ->
+      if header_name_is ~target:"content-encoding" name then
+        String.split_on_char ',' value
+        |> List.filter_map (fun part ->
+             let coding = String.lowercase_ascii (String.trim part) in
+             if String.equal coding "" then None else Some coding)
+      else [])
+    headers
+
+let is_bodyless_response ~method_ ~status =
+  match method_ with
+  | `HEAD -> true
+  | `GET | `POST | `PUT | `DELETE | `PATCH ->
+    status = 204 || status = 205 || status = 304 || (status >= 100 && status < 200)
+
+let strip_decoded_encoding_headers headers =
+  List.filter
+    (fun (name, _) ->
+      not (header_name_is ~target:"content-encoding" name
+           || header_name_is ~target:"content-length" name))
+    headers
+
+let gunzip_bounded ?max_body_bytes ~status payload : (string, request_error) result =
+  let payload_len = String.length payload in
+  let init_cap =
+    let suggested = max 256 (min 65_536 (payload_len * 2)) in
+    match max_body_bytes with
+    | Some limit -> min limit suggested
+    | None -> suggested
+  in
+  let input = De.bigstring_create De.io_buffer_size in
+  let output = De.bigstring_create De.io_buffer_size in
+  let decoded = Buffer.create init_cap in
+  let consumed = ref 0 in
+  let exception Over_limit of int in
+  let refill buffer =
+    let take = min (Bigstringaf.length buffer) (payload_len - !consumed) in
+    Bigstringaf.blit_from_string payload ~src_off:!consumed buffer ~dst_off:0 ~len:take;
+    consumed := !consumed + take;
+    take
+  in
+  let flush buffer written =
+    (match max_body_bytes with
+     | Some limit when written > limit - Buffer.length decoded ->
+       raise (Over_limit limit)
+     | Some _ | None -> ());
+    Buffer.add_string decoded (Bigstringaf.substring buffer ~off:0 ~len:written)
+  in
+  match Gz.Higher.uncompress ~refill ~flush input output with
+  | Ok (_ : Gz.Higher.metadata) -> Ok (Buffer.contents decoded)
+  | Error (`Msg msg) -> Error (Exchange_failed ("gzip decode failed: " ^ msg))
+  | exception Over_limit limit -> Error (Body_limit_exceeded { status; limit })
+
+let decode_response_encoding ~method_ ~status ~request_headers ?max_body_bytes
+    ~response_headers body : ((string * string) list * string, request_error) result =
+  if not (request_accepts_gzip request_headers)
+     || is_bodyless_response ~method_ ~status
+  then Ok (response_headers, body)
+  else
+    match response_content_codings response_headers with
+    | ["gzip"] | ["x-gzip"] ->
+      gunzip_bounded ?max_body_bytes ~status body
+      |> Result.map (fun decoded ->
+           strip_decoded_encoding_headers response_headers, decoded)
+    | [] | [_] | _ :: _ :: _ -> Ok (response_headers, body)
+
 (* A fixed-length stream waits for the transport to flush its payload before
    closing the writer. Piaf's eager string body closes before flushing; H2
    0.13 can then emit END_STREAM while bytes remain behind a closed send
@@ -961,13 +1071,20 @@ let do_request t ?headers ?body ?max_body_bytes ?resolved_addresses ~method_ uri
             with_client_scope client
               ~on_error:(fun exn -> Exchange_failed (exn_message exn))
               (fun () -> read_response_body ?max_body_bytes ~status (Piaf.Response.body resp)) in
-          (match body_result with
+          let decoded_result =
+            match body_result with
+            | Error _ as error -> error
+            | Ok body_str ->
+              decode_response_encoding ~method_ ~status ~request_headers:headers
+                ?max_body_bytes ~response_headers:headers_list body_str
+          in
+          (match decoded_result with
            | Error error ->
              release_once ~close_only:true;
              Error error
-           | Ok body_str ->
+           | Ok (final_headers, final_body) ->
              release_once ~close_only:(Option.is_some resolved_addresses);
-             Ok { status; headers = headers_list; body = body_str }))
+             Ok { status; headers = final_headers; body = final_body }))
 
 (* The request's wall-clock window, when the caller gave one. The one
    window over a request: [Masc_http_client]'s sync entry points call

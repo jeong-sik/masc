@@ -171,8 +171,13 @@ val request :
 
     [max_body_bytes] optionally bounds received response bytes. An oversized
     fixed length is refused before reading; other bodies are checked before
-    each chunk is appended. Refusal names the HTTP status and closes the
-    partially read connection, without returning a partial body.
+    each chunk is appended. When the request headers offer [gzip] (or [x-gzip])
+    in [Accept-Encoding] and the server returns a non-bodyless response with
+    [Content-Encoding: gzip] (or [x-gzip]), the body is transparently
+    decompressed with [max_body_bytes] also enforced on the decompressed output,
+    and [Content-Encoding] / [Content-Length] are stripped from the returned
+    headers. Refusal names the HTTP status and closes the partially read
+    connection, without returning a partial body.
     Omission leaves response size unrestricted; a negative limit is invalid.
 
     [resolved_addresses] binds this request to addresses the caller resolved

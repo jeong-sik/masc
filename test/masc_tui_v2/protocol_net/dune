@@ -4,6 +4,9 @@
  (name test_protocol_net)
  (modules test_protocol_net)
  (libraries
+  bigstringaf
+  decompress.de
+  decompress.gz
   masc_tui_core
   masc_tui_protocol
   masc.http_client

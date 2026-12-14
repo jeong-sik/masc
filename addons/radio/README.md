@@ -781,7 +781,7 @@ follow `channel.next_queue_offset` with `radio_status(queue_offset=...)`
 until it is null. Restart the read if the revision changes between pages.
 A new turn can use the current tools directly. See the [Lane declaration guide](../../docs/guides/lane-addon-toml.md).
 
-Use `scripts/install-radio.py` for all deployments. Publish from the local
+Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
 `main` branch at the current remote `origin/main` commit. The installer checks
 the shipped files, the manifest template, the shared protocol and its own
 source against that commit. If origin is unreachable it leaves the station
@@ -1010,6 +1010,51 @@ with `before_revision`, or inspect past work with `include_closed=true`
 and `before`. The signed wake contains references only. The public player
 receives no unapproved copy. A stored receipt, a decision, a queue entry,
 on-air state and audio heard at a receiver are separate observations.
+
+## Keep the public address available during a restart
+
+Leave the Lane, Patchbay and station database in place. The optional public
+receiver runs under a separate service supervisor on the same machine.
+Use the public worker port and the same origin as the station. Keep the
+Spotify local mirror and MASC operator port private.
+
+From a checked-out release with Radio's Python dependencies and FFmpeg on
+the path, run the following command in the foreground.
+
+```sh
+python3 -B addons/radio/public_receiver.py \
+  --origin https://radio.example.org --public-port 19424 \
+  --listen-port 19426 --data-dir "$RADIO_HOME"
+```
+
+1. Keep the existing tunnel pointed at the worker during staging. Check the
+   new loopback port using the station's public Host header. Compare
+   `/station`, `/on-air`, the current audio range and the channel list.
+   Check that the receiver can read the approved `station-breaks.json` and
+   its masters. A missing library leaves live forwarding available.
+2. In a rehearsal, disconnect only the test worker. A new listener and a
+   listener already tuned in should see `continuity: true` in the
+   `/on-air` response. Confirm they share the same item ID and elapsed time.
+   Check a channel outside its scheduled hours. It should remain silent.
+3. Restore the test worker. Confirm listeners return to its current item.
+   Run the receiver from a stable release directory under your supervisor
+   and route the tunnel to its loopback port. For rollback, switch the
+   tunnel back to the public worker port before stopping the receiver.
+
+The receiver learns the public station mode and channel schedules from
+`/station`. It needs a successful read after starting. A scheduled channel
+can only use the windows in that snapshot. On demand channels require the
+station. A stop observed before disconnect prevents automatic music.
+To take the whole service offline, stop the public receiver too.
+
+During a lost connection an observed provider song can finish its live
+slot. The receiver then uses approved station originals with introductions
+and evergreen notices that fit the channel and local date. It never replays
+spoken shows or adverts. The station remains the only service accepting
+requests, publishing scripts and reporting plays. A 503 from `/health` or
+an intake endpoint during this interval means the station is unavailable.
+The receiver does not resubmit writes. Inspect its service log separately
+for station breaks. They do not count as presenter appearances.
 
 ## Operator CLI (`scripts/radio-ctl.py`)
 

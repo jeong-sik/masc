@@ -1,0 +1,255 @@
+"""The public receiver's short station breaks. No Lane state or voice archive."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import hashlib
+import logging
+from pathlib import Path
+import tempfile
+from zoneinfo import ZoneInfo
+
+from models import identity, read_private_file
+from station_breaks import MAX_MP3_BYTES, StationClip, load_breaks
+
+LOG = logging.getLogger("radio.receiver")
+
+
+@dataclass(frozen=True)
+class Reserve:
+    """A verified set of master references. The original approvals still govern each read."""
+    home: Path
+    approval: bytes
+    clips: tuple[StationClip, ...]
+
+    @classmethod
+    def load(cls, home: Path) -> Reserve:
+        approval = read_private_file(home / "station-breaks.json")
+        # Use the producer's parser and audio measurements without touching its playback cache.
+        with tempfile.TemporaryDirectory() as scratch:
+            reel = load_breaks(home, Path(scratch))
+            if not reel or read_private_file(home / "station-breaks.json") != approval:
+                raise ValueError("The break library changed while checking it")
+            required = [c for c in reel.short if c.rotation.evergreen_notice]
+            return cls(home, approval, tuple(reel.music + required))
+
+    def current(self) -> bool:
+        try:
+            return self.approval == read_private_file(self.home / "station-breaks.json")
+        except (ValueError, OSError):
+            return False
+
+    def audio(self, clip: StationClip) -> bytes | None:
+        name = clip.filename.removeprefix("station-")
+        try:
+            data = read_private_file(self.home / "station-breaks" / name, max_bytes=MAX_MP3_BYTES)
+            if name == hashlib.sha256(data).hexdigest() + ".mp3" and self.current():
+                return data
+        except (ValueError, OSError):
+            pass
+        return None
+
+
+@dataclass(frozen=True)
+class Playing:
+    channel: str
+    clip: StationClip
+    start: float
+    end: float
+
+    @property
+    def id(self):
+        return identity("radio-receiver", self.channel, self.clip.filename, self.start)
+
+    @property
+    def path(self):
+        return f"/voice/bridge-{self.id}.mp3"
+
+    def view(self, now, name, label):
+        return {
+            "id": self.id, "channel": self.channel, "kind": "spot", "speaker": name,
+            "title": f"{label} · {self.clip.title}", "text": self.clip.notice,
+            "started_at": self.start, "ends_at": self.end, "duration": self.end - self.start,
+            "elapsed": round(now - self.start, 2), "remaining": round(self.end - now, 2),
+            "audio_url": self.path, "music_after": self.clip.music_after,
+            "track": None, "is_panel": False, "is_newsroom": False, "is_standby": False, "source": None,
+        }
+
+
+class Continuity:
+    """One clock per channel, shared by all listeners during a loss of the origin."""
+
+    def __init__(self):
+        self.reserve = None
+        # Requests from the probe and listeners can finish out of order.
+        self.mode_at = self.roster_at = self.revoked_at = -1
+        self.air_at = {}
+        self.station = {}
+        self.channels = {}
+        self.schedule = {}
+        self.playing: dict[str, Playing] = {}
+        self.last_play = {}
+        self.tracks = {}
+
+    def replace(self, reserve):
+        self.reserve = reserve
+        self.playing.clear()
+        self.last_play.clear()
+
+    def _mode(self, mode, seq):
+        if seq > self.mode_at:
+            self.mode_at = seq
+            self.station["mode"] = mode
+            if mode != "live":
+                self.revoked_at = seq
+                self.playing.clear()
+                self.tracks.clear()
+
+    def withdraw(self, seq):
+        if seq > self.roster_at:
+            self._mode("off", seq)
+            self.roster_at = seq
+            self.channels.clear()
+            self.schedule.clear()
+            self.tracks.clear()
+            self.playing.clear()
+            self.air_at.clear()
+
+    def observe_station(self, data, seq):
+        # Never retain a queued script, a credential or a request as backup content.
+        if seq <= max(self.roster_at, self.revoked_at):
+            return
+        station = data["station"]
+        channels = {ch["id"]: ch for ch in data["channels"]}
+        cid = data["selected_channel"]
+        if cid not in channels or not isinstance(data["schedule"], list):
+            raise ValueError("Incomplete receiver schedule")
+        self.tz = ZoneInfo(station["timezone"])
+        self._mode(station["mode"], seq)
+        self.roster_at = seq
+        self.station = {**station, "mode": self.station["mode"]}
+        self.label = "방송 연결 중" if station.get("language", "ko") == "ko" else "Station break"
+        for key in set(self.channels) - set(channels):
+            self.schedule.pop(key, None)
+            self.playing.pop(key, None)
+            self.tracks.pop(key, None)
+            self.air_at.pop(key, None)
+        self.channels = channels
+        windows = data["schedule"]
+        if windows != self.schedule.get(cid):
+            self.schedule[cid] = windows
+            self.air_at[cid] = max(seq, self.air_at.get(cid, -1))
+            self.playing.pop(cid, None)
+            self.tracks.pop(cid, None)
+
+    @property
+    def live(self):
+        return self.station.get("mode") == "live"
+
+    def observe_air(self, data, seq):
+        cid = data["channel"]["id"]
+        if cid not in self.channels or seq <= max(self.air_at.get(cid, -1), self.revoked_at):
+            return
+        self._mode(data.get("mode"), seq)
+        self.air_at[cid] = seq
+        self.playing.pop(cid, None)
+        self.tracks.pop(cid, None)
+        if not self.live or data.get("mode") != "live":
+            return
+        # A connected provider can finish the current song on its own clock.
+        # Never cache or replay speech, a listener request, or an upcoming cue.
+        item = data.get("playing") or {}
+        track = item.get("track") or {}
+        if (data.get("state") == "live" and item.get("kind") == "track" and not item.get("audio_url")
+                and track.get("source") in ("youtube", "apple_music", "spotify", "soundcloud")
+                and not track.get("audio_url") and not item.get("is_newsroom")):
+            self.tracks[cid] = {k: item.get(k) for k in (
+                "id", "channel", "kind", "speaker", "title", "started_at", "ends_at", "duration", "track",
+            )}
+
+    def window(self, cid, now):
+        if not self.live or cid not in self.channels:
+            return None
+        mode = self.channels[cid]["schedule_mode"]
+        if mode == "continuous":
+            return {"start": float("-inf"), "end": float("inf")}
+        if mode == "scheduled":
+            return next((s for s in self.schedule.get(cid, ()) if s["start"] <= now < s["end"]), None)
+        return None
+
+    def channel_id(self, raw):
+        return raw or next(iter(self.channels), None)
+
+    def station_view(self, cid, now):
+        channels = []
+        for key, ch in self.channels.items():
+            window = self.window(key, now)
+            state = ("live" if window else "off_schedule") if self.live else "off"
+            channels.append({
+                **ch, "state": state, "on_schedule": bool(window), "show_title": self.label if window else None,
+                "show_hours": None, "next_show": None, "credit": None, "playing_kind": None, "playing_title": None,
+            })
+        return {
+            "station": self.station, "selected_channel": cid, "channels": channels,
+            "capabilities": {"sse": False, "stage": False, "apple_music": False, "spotify_soloist": False,
+                             "local_channel": None, "voice_buffer": False},
+            "schedule": [{**s, "is_current": s["start"] <= now < s["end"]}
+                         for s in self.schedule.get(cid, ()) if s["end"] > now],
+            "continuity": True,
+        }
+
+    def _valid(self, item, now):
+        live = self.window(item.channel, now)
+        return bool(live and self.reserve and live["start"] <= item.start <= now < item.end <= live["end"]
+                    and item.clip in self.reserve.clips
+                    and item.clip.rotation.eligible(item.channel, item.start, self.tz, item.end - item.start))
+
+    def _next(self, cid, now, end, unavailable):
+        if not self.reserve:
+            return None
+        previous = self.playing.get(cid)
+        if previous and self._valid(previous, now) and previous.clip.filename not in unavailable:
+            return previous
+        self.playing.pop(cid, None)
+        candidates = [
+            c for c in self.reserve.clips if c.filename not in unavailable
+            and c.rotation.eligible(cid, now, self.tz, c.duration)
+            and (now + c.duration <= end or c.rotation.evergreen_notice)
+        ]
+        if not candidates:
+            return None
+        # Music always includes the approval notice. Only a plain ID can be shortened at signoff.
+        clip = min(candidates, key=lambda c: (c.music_after is None, self.last_play.get((cid, c.filename), 0)))
+        item = Playing(cid, clip, now, min(end, now + clip.duration))
+        self.last_play[cid, clip.filename] = now
+        self.playing[cid] = item
+        LOG.info("station break channel=%s recording=%s start=%.3f end=%.3f", cid, clip.filename, now, item.end)
+        return item
+
+    def air_view(self, cid, now, unavailable=frozenset()):
+        ch = self.channels[cid]
+        window = self.window(cid, now)
+        item = None
+        if window:
+            track = self.tracks.get(cid)
+            if track and window["start"] <= track["started_at"] <= now < track["ends_at"] <= window["end"]:
+                item = {**track, "elapsed": now - track["started_at"], "remaining": track["ends_at"] - now}
+            else:
+                self.tracks.pop(cid, None)
+                bridge = self._next(cid, now, window["end"], unavailable)
+                if bridge:
+                    item = bridge.view(now, self.station["name"], self.label)
+        else:
+            self.playing.pop(cid, None)
+            self.tracks.pop(cid, None)
+        state = ("live" if item else "waiting") if window else ("off_schedule" if self.live else "off")
+        return {
+            "channel": {**{k: ch.get(k) for k in ("id", "name", "frequency", "description", "dynamic", "schedule_mode")},
+                        "enabled": True, "on_schedule": bool(window)},
+            "state": state, "mode": self.station["mode"], "now": now,
+            "show": {"title": self.label, "credit": self.station["name"]} if window else None,
+            "next_show": None, "playing": item, "up_next": [], "stage": None, "reactions": {},
+            "continuity": True,
+        }
+
+    def audio_for(self, path, now):
+        return next((item for item in self.playing.values() if item.path == path and self._valid(item, now)), None)

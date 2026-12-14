@@ -1,0 +1,259 @@
+"""Black-box public listener checks using only an HTTP origin and approved breaks."""
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from pathlib import Path
+import sys
+import tempfile
+import threading
+import unittest
+from unittest.mock import patch
+
+ADDONS = Path(__file__).resolve().parents[1]
+for p in (ADDONS, ADDONS / "radio"):
+    sys.path.insert(0, str(p))
+
+try:
+    from aiohttp import web
+    from aiohttp.test_utils import TestClient, TestServer
+    from public_receiver import build_receiver
+    from receiver_breaks import Continuity, Reserve
+except ModuleNotFoundError as exc:
+    if exc.name != "aiohttp":
+        raise
+    web = None
+
+
+@unittest.skipIf(web is None, "aiohttp required")
+class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.now = 1797210000.0
+        self.start = self.now
+        self.mode = "live"
+        self.sent = []
+        self.audio = self.home / "station-breaks"
+        self.audio.mkdir()
+        self.inventory = self.home / "station-breaks.json"
+
+        def clip(label, kind="original", **schedule):
+            data = b"ID3" + label.encode() * 100
+            digest = hashlib.sha256(data).hexdigest()
+            (self.audio / (digest + ".mp3")).write_bytes(data)
+            return dict(title=label, notice="Our station plays " + label, sha256=digest, seconds=30,
+                        music_after=5 if kind == "original" else None, kind=kind, **schedule)
+
+        self.clips = [
+            clip("ID", "bumper"), clip("winter", channels=["main"], months=[12]),
+            clip("new year", months=[1]), clip("cinema", channels=["cinema"]),
+            clip("expired", ends_at="2026-12-01T00:00:00+09:00"),
+            clip("commercial", "ad", minute=30, starts_at="2026-01-01T00:00:00+09:00",
+                 ends_at="2027-01-01T00:00:00+09:00"),
+        ]
+        self.inventory.write_text(json.dumps({"version": 2, "clips": self.clips}))
+        # Keep the fixtures independent of external encoders.
+        durations = patch("station_breaks.probe_audio_duration", return_value=30)
+        durations.start()
+        self.addCleanup(durations.stop)
+        self.origin = TestServer(self.source())
+        await self.origin.start_server()
+        self.addAsyncCleanup(self.origin.close)
+        self.address = dict(Host="radio.example")
+        self.port = self.origin.port
+        app = build_receiver(origin="https://radio.example", port=self.port, data=self.home,
+                             clock=lambda: self.now)
+        self.client = TestClient(TestServer(app))
+        await self.client.start_server()
+        self.addAsyncCleanup(self.client.close)
+
+    def source(self):
+        application = web.Application()
+
+        async def reply(req):
+            ch = req.query.get("ch", "main")
+            if req.path == "/station":
+                start = self.start + (80 if ch == "cinema" else -30)
+                return web.json_response({
+                    "station": {"name": "Test", "timezone": "Asia/Seoul", "mode": self.mode},
+                    "selected_channel": ch,
+                    "channels": [{"id": key, "name": key.upper(), "frequency": key, "schedule_mode": "scheduled",
+                                  "state": "live" if key == "main" else "off_schedule"} for key in ("main", "cinema")],
+                    "schedule": [{"start": start, "end": self.start + 150, "title": "Today", "credit": "Presenter"}],
+                    "capabilities": {"sse": True},
+                })
+            if req.path == "/on-air":
+                return web.json_response({"channel": {"id": ch}, "mode": self.mode, "state": "live",
+                                          "now": self.now, "playing": {"kind": "voice", "id": "spoken",
+                                          "text": "one live sentence", "ends_at": self.now + 35}})
+            if req.path == "/events":
+                out = web.StreamResponse(headers={"Content-Type": "text/event-stream"})
+                await out.prepare(req)
+                await out.write(b"event: update\n\n")
+                await self.finish.wait()
+                return out
+            if req.method == "POST":
+                self.sent.append((req.raw_path, req.headers.get("Origin"), await req.read()))
+                return web.json_response({"accepted": True}, status=201)
+            if req.path == "/voice/live.mp3":
+                return web.Response(body=b"bc", status=206, headers={"Content-Range": "bytes 1-2/4"})
+            raise web.HTTPNotFound()
+
+        application.router.add_route("*", "/{tail:.*}", reply)
+        return application
+
+    async def get(self, path="/on-air", **headers):
+        return await self.client.get(path, headers={**self.address, **headers})
+
+    async def test_request_integrity_and_live_stream(self):
+        resp = await self.get("/voice/live.mp3", Range="bytes=1-2")
+        self.assertEqual((resp.status, resp.headers["Content-Range"], await resp.read()), (206, "bytes 1-2/4", b"bc"))
+        self.assertEqual((await self.get("/missing")).status, 404)
+        self.assertEqual((await self.get("/station", Host="other.example")).status, 403)
+        headers = dict(self.address, Origin="https://radio.example", **{"Content-Type": "application/json"})
+        body = '{"name":"하루"}'.encode()
+        resp = await self.client.post("/request?ch=main", headers=headers, data=body)
+        self.assertEqual(resp.status, 201)
+        self.assertEqual(self.sent, [("/request?ch=main", headers["Origin"], body)])
+        self.finish = asyncio.Event()
+        try:
+            resp = await self.get("/events")
+            self.assertEqual(await asyncio.wait_for(resp.content.readline(), 2), b"event: update\n")
+        finally:
+            self.finish.set()
+
+    async def test_existing_and_new_listeners_share_approved_break_then_rejoin_now(self):
+        self.assertEqual((await (await self.get()).json())["playing"]["id"], "spoken")
+        await self.origin.close()
+        self.now += 3
+        self.assertEqual((await self.get("/")).status, 200)
+        station = await (await self.get("/station")).json()
+        self.assertFalse(station["capabilities"]["sse"])
+        state = await (await self.get()).json()
+        self.assertNotIn("one live sentence", str(state))
+        self.assertTrue(state["continuity"])
+        first = state["playing"]
+        self.assertIn("winter", first["title"])
+        self.assertEqual((first["kind"], first["music_after"], first["elapsed"]), ("spot", 5, 0))
+        self.now += 12
+        second = (await (await self.get("/on-air?ch=main")).json())["playing"]
+        self.assertEqual((second["id"], second["elapsed"]), (first["id"], 12))
+        reply = await self.get(first["audio_url"], Range="bytes=0-8")
+        self.assertEqual((reply.status, await reply.read()), (206, b"ID3winter"))
+        self.assertEqual((await self.get(first["audio_url"], Range="bytes=9000-")).status, 416)
+        self.assertEqual((await self.client.post("/request", headers=self.address, json={})).status, 503)
+        self.assertEqual(self.sent, [])
+        self.assertEqual((await self.get("/health")).status, 503)
+        back = TestServer(self.source(), port=self.port)
+        await back.start_server()
+        self.addAsyncCleanup(back.close)
+        self.now += 1
+        recovered = await (await self.get()).json()
+        self.assertEqual((recovered["now"], recovered["playing"]["id"]), (self.now, "spoken"))
+        self.assertEqual((await self.get(first["audio_url"])).status, 404)
+        self.assertEqual(self.sent, [])
+
+    async def test_join_during_downtime_respects_each_window_without_a_prior_listener(self):
+        await self.origin.close()
+        self.now += 10
+        self.assertEqual((await self.get("/on-air?ch=missing")).status, 400)
+        cinema = await (await self.get("/on-air?ch=cinema")).json()
+        self.assertEqual((cinema["state"], cinema["playing"]), ("off_schedule", None))
+        self.now = self.start + 80
+        film = (await (await self.get("/on-air?ch=cinema")).json())["playing"]
+        self.assertIn("cinema", film["title"])
+        self.assertIn("winter", (await (await self.get()).json())["playing"]["title"])
+        self.now = self.start + 150
+        self.assertEqual((await (await self.get("/on-air?ch=cinema")).json())["state"], "off_schedule")
+        self.assertEqual((await self.get(film["audio_url"])).status, 404)
+
+    async def test_no_air_after_an_observed_stop(self):
+        self.mode = "off"
+        await self.get("/station")
+        await self.origin.close()
+        self.assertIsNone((await (await self.get()).json())["playing"])
+
+    async def test_empty_library_does_not_block_live_station(self):
+        self.inventory.unlink()
+        other = TestClient(TestServer(build_receiver(origin="https://radio.example", port=self.port,
+                                                     data=self.home, clock=lambda: self.now)))
+        await other.start_server()
+        self.addAsyncCleanup(other.close)
+        res = await other.get("/on-air", headers=self.address)
+        self.assertEqual((await res.json())["playing"]["id"], "spoken")
+        await self.origin.close()
+        res = await other.get("/on-air", headers=self.address)
+        self.assertIsNone((await res.json())["playing"])
+
+    async def test_live_recovery_during_disk_read_cannot_publish_a_dead_url(self):
+        await self.origin.close()
+        origin_back = TestServer(self.source(), port=self.port)
+        started, resume = threading.Event(), threading.Event()
+        read = Reserve.audio
+
+        def slow(reserve, clip):
+            started.set()
+            if not resume.wait(5):
+                raise AssertionError("No live recovery")
+            return read(reserve, clip)
+
+        with patch.object(Reserve, "audio", slow):
+            previous = asyncio.create_task(self.get())
+            try:
+                self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                await origin_back.start_server()
+                self.addAsyncCleanup(origin_back.close)
+                self.assertEqual((await (await self.get()).json())["playing"]["id"], "spoken")
+            finally:
+                resume.set()
+            self.assertEqual((await previous).status, 503)
+
+    async def test_only_newer_live_authority_can_resume_after_a_stop(self):
+        info = await (await self.get("/station")).json()
+        old = Continuity()
+        old.replace(Reserve.load(self.home))
+        old.observe_station(info, 1)
+        old.observe_station({**info, "station": {**info["station"], "mode": "off"}}, 3)
+        old.observe_station(info, 2)
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+        old.observe_air({"channel": {"id": "main"}, "state": "live", "mode": "live"}, 4)
+        self.assertEqual(old.air_view("main", self.now)["playing"]["kind"], "spot")
+        old.withdraw(6)
+        old.observe_station(info, 5)
+        self.assertFalse(old.channels)
+
+    async def test_tracks_and_approval_never_migrate_to_later_programmes(self):
+        info = await (await self.get("/station")).json()
+        info["schedule"] = [{"start": self.now - 10, "end": self.now + 30},
+                            {"start": self.now + 30, "end": self.now + 100}]
+        clock = Continuity()
+        clock.replace(Reserve.load(self.home))
+        clock.observe_station(info, 1)
+        s = {"channel": {"id": "main"}, "state": "live", "mode": "live"}
+        song = {"id": "external", "kind": "track", "started_at": self.now - 4, "ends_at": self.now + 25,
+                "track": {"source": "youtube"}}
+        clock.observe_air({**s, "playing": song}, 2)
+        self.assertEqual(clock.air_view("main", self.now)["playing"]["elapsed"], 4)
+        clock.observe_air({**s, "playing": {"kind": "voice"}}, 4)
+        clock.observe_air({**s, "playing": song}, 3)
+        first = clock.air_view("main", self.now)["playing"]
+        self.assertEqual(first["kind"], "spot")
+        changed = {**info, "schedule": [{"start": self.now + 10, "end": self.now + 100}]}
+        clock.observe_station(changed, 5)
+        clock.observe_air({**s, "playing": song}, 6)
+        self.assertIsNone(clock.audio_for(first["audio_url"], self.now + 10))
+        self.assertEqual(clock.air_view("main", self.now + 10)["playing"]["kind"], "spot")
+
+    async def test_withdrawn_approval_or_changed_bytes_cannot_be_fetched(self):
+        await self.origin.close()
+        audio = (await (await self.get()).json())["playing"]["audio_url"]
+        master = self.audio / (self.clips[1]["sha256"] + ".mp3")
+        old = master.read_bytes()
+        master.write_bytes(b"changed")
+        self.assertEqual((await self.get(audio)).status, 404)
+        master.write_bytes(old)
+        self.inventory.write_text("{}")
+        self.assertEqual((await self.get(audio)).status, 404)

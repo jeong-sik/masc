@@ -501,22 +501,29 @@ let test_connector_bind_unbind_requires_admin_session () =
              (admin_json |> U.member "error" |> U.to_string))
         [ "/api/v1/gate/connector/bind"; "/api/v1/gate/connector/unbind" ]))
 
+(* The connector routes commit runtime.toml through the strict check, which
+   refuses a file none of whose provider/model pairs the AGENT_CORE capability
+   catalog knows. The fixture therefore names a catalogued pair. The provider
+   table has to be [deepseek] for that: with the same api-name under another
+   provider key the check still refuses the file and the hot-enable routes
+   answer 400. Only the pair is real. The display name stays a test value and
+   the endpoint is a closed local port, so no request leaves the test. *)
 let runtime_toml = {|
 [runtime]
-default = "test_provider.test_model"
+default = "deepseek.test_model"
 
-[providers.test_provider]
+[providers.deepseek]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 
 [models.test_model]
-api-name = "test-model"
+api-name = "deepseek-v4-pro"
 max-context = 8192
 tools-support = true
 streaming = true
 
-[test_provider.test_model]
+[deepseek.test_model]
 is-default = true
 max-concurrent = 1
 |}

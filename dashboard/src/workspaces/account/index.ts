@@ -4,7 +4,7 @@
  * Exhaustively handles all 5 closed `AuthSession` states:
  * - `probing`: session boot status
  * - `signed_out`: Google OIDC / GitHub OAuth sign-in gate + loopback Local Operator key sign-in (`POST /api/v1/auth/local-login`)
- * - `signed_in`: Profile & Sessions, Personal Access Tokens and Provider Accounts (Admin/Worker), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
+ * - `signed_in`: Profile & Sessions, Personal Access Tokens and Provider Accounts (Admin/Worker), Slack links (everyone), and Admin-only Members/Permission Sets/Invites/Allowlist/Activity Log
  * - `account_changed`: cross-tab session-switch safety guard (sends zero mutations until reloaded)
  * - `unavailable`: explicit error & retry bootstrap
  */
@@ -31,6 +31,7 @@ import { PatsTab } from './pats-tab'
 import { PermissionSetsTab } from './permission-sets-tab'
 import { ProfileSessionsTab } from './profile-tab'
 import { ProviderAccountsTab } from './provider-accounts-tab'
+import { SlackLinksTab } from './slack-links-tab'
 import { ROUTE } from '../../routes/paths'
 
 const accountTabs = WORKSPACE_NAV_BY_ID.account.subtabs
@@ -244,6 +245,8 @@ export function AccountWorkspace(props: WorkspaceViewProps): ReactElement {
                 ? html`<${PatsTab} key=${epoch} />`
                 : activeTab === 'providers'
                   ? html`<${ProviderAccountsTab} key=${epoch} />`
+                : activeTab === 'slack'
+                  ? html`<${SlackLinksTab} key=${epoch} />`
                 : activeTab === 'members'
                   ? html`<${MembersTab} key=${epoch} />`
                   : activeTab === 'permission-sets'

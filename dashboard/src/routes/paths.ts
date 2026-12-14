@@ -35,6 +35,7 @@ export const ROUTE = {
   accountProfile: '/account/profile',
   accountPats: '/account/pats',
   accountProviders: '/account/providers',
+  accountSlack: '/account/slack',
   accountMembers: '/account/members',
   accountPermissionSets: '/account/permission-sets',
   accountInvites: '/account/invites',

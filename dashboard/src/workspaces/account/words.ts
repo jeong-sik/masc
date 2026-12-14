@@ -1,3 +1,5 @@
+import type { ApiError } from '../../core/transport'
+import { SERVER_BOOTING_CODE } from '../../core/server-boot'
 import {
   formatIdentity,
   type AccessChange,
@@ -215,5 +217,73 @@ export function authorWords(author: ChangeAuthor): AuthorWords {
     case 'system_cron': return { label: '시스템(주기 작업)', id: null }
     case 'system_maintenance': return { label: '시스템(정리)', id: null }
     case 'unrecognised': return { label: '알 수 없는 작성자', id: null }
+  }
+}
+
+/** The words of Account → Slack. Statements end in 「~니다」 and requests in 「~세요」. */
+export const SLACK_LINK_WORDS = Object.freeze({
+  title: 'Slack 계정',
+  lead: 'Slack 계정을 내 계정에 연결하면, Slack에서 Keeper에게 말을 걸 때 내 계정으로 답합니다.',
+  connect: 'Slack 연결',
+  connecting: 'Slack으로 가는 중…',
+  reload: '새로 읽기',
+  loading: '연결된 Slack 계정을 불러오는 중…',
+  empty: '연결된 Slack 계정이 없습니다.',
+  notConfigured: '이 서버에는 Slack 연결이 설정되어 있지 않습니다. 이미 연결된 계정은 끊을 수 있습니다.',
+  workspace: '워크스페이스',
+  slackUser: 'Slack 사용자',
+  unlink: '끊기',
+  unlinkWarning: '연결을 끊으면 이 Slack 계정으로 말을 걸어도 Keeper가 내 계정으로 답하지 않습니다.',
+  unlinkConfirm: '끊기 확인',
+  unlinking: '끊는 중…',
+  cancel: '취소',
+  unlinked: 'Slack 계정 연결을 끊었습니다.',
+})
+
+/** What the Slack tab was doing when a request failed. */
+export type SlackLinkAct = 'read' | 'start' | 'unlink'
+
+const SLACK_LINK_ACT_WORDS: Readonly<Record<SlackLinkAct, string>> = Object.freeze({
+  read: '연결된 Slack 계정을 읽지 못했습니다',
+  start: 'Slack 연결을 시작하지 못했습니다',
+  unlink: 'Slack 계정 연결을 끊지 못했습니다',
+})
+
+const SLACK_SIGNED_OUT = '로그인이 끝났습니다. 다시 로그인한 뒤에 해 보세요.'
+
+/** A 404 of the start means the server has no Slack client; of the unlink, a link that is gone. */
+const SLACK_NOT_FOUND_WORDS: Readonly<Record<SlackLinkAct, string | null>> = Object.freeze({
+  read: null,
+  start: '이 서버에는 Slack 연결이 설정되어 있지 않습니다.',
+  unlink: '이 연결은 이미 없습니다. 목록을 다시 읽습니다.',
+})
+const SLACK_ALREADY_LINKED = '이 Slack 계정은 이미 연결되어 있습니다. 연결을 끊은 뒤에 다시 연결하세요.'
+const SLACK_ACCOUNTS_UNAVAILABLE = '지금은 서버가 계정 요청을 받지 않습니다. 계정 기능이 꺼져 있거나 처음 설정을 마치지 않았습니다.'
+const SLACK_UNREACHABLE = '서버에 닿지 못했습니다. 잠시 뒤에 다시 해 보세요.'
+
+/** One sentence for a failed request of the Slack tab, by what the server answered. */
+export function slackLinkFailureWords(act: SlackLinkAct, error: ApiError): string {
+  const lead = SLACK_LINK_ACT_WORDS[act]
+  switch (error.kind) {
+    case 'unauthorized':
+      return SLACK_SIGNED_OUT
+    case 'not_found':
+      return SLACK_NOT_FOUND_WORDS[act] ?? `${lead}: ${error.message}`
+    case 'conflict_cas':
+      return SLACK_ALREADY_LINKED
+    case 'server':
+      if (error.code === SERVER_BOOTING_CODE) return error.message
+      if (error.status === 503) return SLACK_ACCOUNTS_UNAVAILABLE
+      return `${lead}: ${error.message}`
+    case 'network':
+    case 'timeout':
+      return `${lead}. ${SLACK_UNREACHABLE}`
+    case 'forbidden':
+    case 'csrf_rejected':
+    case 'validation':
+    case 'decode':
+    case 'aborted':
+    case 'epoch_stale':
+      return `${lead}: ${error.message}`
   }
 }

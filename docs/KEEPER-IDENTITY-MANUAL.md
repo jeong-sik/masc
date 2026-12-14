@@ -317,6 +317,13 @@ returns to initials. Your choice follows the result between cards and tables
 and does not carry over to other results. Use **이미지 불러오기** separately
 for remote attachments. Initials or file names remain if an image is unavailable.
 
+**File readers** for Docs, Google Docs, Drive and GitHub can also display
+public text embedded in an MCP result when no structured record is present.
+Use the page controls for multiple text resources. Markdown, supported code
+types and complete patches use the same readers as repository files.
+A Drive revision has its own content and does not link to the latest file.
+A resource link, binary handle or flattened reference alone cannot load a document.
+
 **Slack** messages show the sender, channel, local time and reactions.
 Read supported rich text blocks, lists, quotes and inline code directly.
 A complete unified patch in a code block offers side-by-side comparison.

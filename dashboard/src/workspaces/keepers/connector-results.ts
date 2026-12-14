@@ -13,6 +13,7 @@ import { githubPerson, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
+import { driveTextTemplates, embeddedDocument } from './connector-text-documents'
 import { documentTemplates } from './connector-documents'
 import { workspaceTemplates } from './connector-workspace'
 
@@ -35,6 +36,7 @@ const templates = new Map<string, Template>([
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
   ...documentTemplates,
+  ...driveTextTemplates,
   ...operationsTemplates,
   ...metricTemplates,
   ...studioTemplates,
@@ -295,7 +297,9 @@ export function connectorResult(name: string, content: string, input?: unknown):
   } catch {
     return null
   }
-  const view = template.decode(masked, asRecord(masked), input, output.images)
+  const view = template.embeddedText && output.documents
+    ? embeddedDocument(output.documents)
+    : template.decode(masked, asRecord(masked), input, output.images)
   if (!view) return null
   // Rovo can return the continuation beside data. Prefer the nested page's
   // fields when present, without copying the wrapper into the card.

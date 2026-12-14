@@ -212,6 +212,7 @@ export interface AttachmentResult {
 export type Presentation = ChangeSet | SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
 
 export interface Template {
+  readonly embeddedText?: true
   readonly service: Service
   readonly operation: string
   readonly decode: (value: unknown, envelope: Row | null, input?: unknown, images?: readonly InlineImage[]) => Presentation | null

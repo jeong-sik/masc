@@ -2,6 +2,7 @@ import { asRecord, asString } from '../../lib/json-coerce'
 import { parseWorkspaceRasterMime } from '../../lib/keeper-media'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { hasError, type InlineImage, type Row } from './connector-model'
+import type { EmbeddedText } from './connector-text-documents'
 import { inlineImages, userAudience } from './connector-media'
 
 // Skip only whole metadata lines outside the JSON document. Removing them
@@ -40,7 +41,11 @@ function projectedValue(text: string): unknown {
   }
 }
 
-type PublicResult = { readonly value: unknown; readonly images?: readonly InlineImage[] }
+type PublicResult = {
+  readonly value: unknown
+  readonly images?: readonly InlineImage[]
+  readonly documents?: readonly EmbeddedText[]
+}
 
 // A recorded result may be an SDK CallToolResult or the corresponding
 // JSON-RPC response. No tool name, navigation or account comes from it.
@@ -60,7 +65,7 @@ function stringFields(row: Row, keys: readonly string[]) {
   return keys.every(key => !Object.hasOwn(row, key) || typeof row[key] === 'string')
 }
 
-function imageName(block: Row) {
+function publicName(block: Row) {
   const name = asString(block.title) ?? asString(block.name)
   return name && !isSecretJsonValue(name) ? name : undefined
 }
@@ -85,9 +90,10 @@ export function publicToolOutput(text: string): PublicResult | null {
   // blocks are separate documents, with plain text allowed alongside one.
   let value: unknown = structured ? result.structuredContent : undefined
   const blocks: Row[] = []
+  const documents: EmbeddedText[] = []
   const addImage = (block: Row, data: string, mime: unknown) => {
     const mimeType = parseWorkspaceRasterMime(mime)
-    if (mimeType) blocks.push({ type: 'image', name: imageName(block), data, mimeType })
+    if (mimeType) blocks.push({ type: 'image', name: publicName(block), data, mimeType })
   }
   for (const raw of result.content) {
     const block = asRecord(raw)
@@ -117,7 +123,15 @@ export function publicToolOutput(text: string): PublicResult | null {
           || !stringFields(resource, ['uri', 'text', 'blob', 'mimeType', 'mime_type'])
           || (Object.hasOwn(resource, 'mimeType') && Object.hasOwn(resource, 'mime_type'))
           || Object.hasOwn(resource, 'text') === Object.hasOwn(resource, 'blob')) return null
-        if (typeof resource.blob === 'string') addImage(block, resource.blob, resource.mimeType ?? resource.mime_type)
+        const nested = userAudience(resource)
+        if (nested === 'invalid') return null
+        if (nested === 'skip') break
+        const mime = asString(resource.mimeType ?? resource.mime_type)
+        if (typeof resource.blob === 'string') addImage(block, resource.blob, mime)
+        if (typeof resource.text === 'string' && mime && !structured && resource.text.trim()
+          && resource.text !== '[REDACTED]' && !isSecretJsonValue(resource.text)) {
+          documents.push({ text: resource.text, title: publicName(block), mime })
+        }
         break
       }
       case 'resource_link':
@@ -131,6 +145,7 @@ export function publicToolOutput(text: string): PublicResult | null {
 
   // Validate all supported image blocks together under one byte limit.
   const images = blocks.length ? inlineImages(blocks)?.images : undefined
+  if (value === undefined && documents.length) return { value, images, documents }
   if (value === undefined && !images) return null
   return { value, images }
 }

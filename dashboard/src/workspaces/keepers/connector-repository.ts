@@ -1,3 +1,4 @@
+import { textReaders } from './connector-text-documents'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { portraitSource, resultImage } from './connector-media'
 import { asRecord, asString } from '../../lib/json-coerce'
@@ -94,7 +95,7 @@ function comment(row: Row, envelope: Row | null): ConnectorItem | null {
 }
 
 export const repositoryTemplates: Registration[] = [
-  ...operations('github', ['fetch_file'], '파일 보기', sourceFile),
+  ...textReaders('github', ['fetch_file'], '파일 보기', sourceFile),
   ...operations('github', ['fetch_pr_comments', 'fetch_issue_comments', 'list_issue_comments',
     'list_pull_request_review_comments'], '댓글', collection('comments', comment)),
 ]

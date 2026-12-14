@@ -680,6 +680,9 @@ let test_update_replaces_and_republishes () =
          (result.Keeper_tool_execution.disposition = Tool_result.Completed ());
        check string "update status" "updated_and_published" (string_field "status" data);
        check string "file holds the corrected text" corrected (read_file path);
+       check string "the overwritten text is kept" original
+         (read_file
+            (Filename.concat base_path (string_field "previous_body_path" data)));
        let expected = reference_of "proposed" corrected in
        check bool "result names the new revision" true
          (Yojson.Safe.Util.member "reference" data = Skill_reference.to_yojson expected);
@@ -693,7 +696,9 @@ let test_update_replaces_and_republishes () =
           check bool "audit row names the corrected reference" true
             (Yojson.Safe.Util.member "reference" update.details
              = Skill_reference.to_yojson expected);
-          check string "audit agent" keeper_name update.Audit_log.agent_id
+          check string "audit agent" keeper_name update.Audit_log.agent_id;
+          check string "audit row names the overwritten revision" (revision_of original)
+            (string_field "previous_revision" update.details)
         | entries ->
           fail (Printf.sprintf "expected two skill_write rows, got %d" (List.length entries))))
 ;;
@@ -752,6 +757,11 @@ let test_update_stale_revision_refuses_before_write () =
          ~class_:Tool_result.Policy_rejection
          ~effect_disposition:Tool_result.Proven_pre_effect
          outcome;
+       let data = snd outcome in
+       check string "stale refusal returns the current text" other
+         (string_field "current_source_text" data);
+       check string "with the revision of that text" (revision_of other)
+         (string_field "current_content_revision" data);
        check string "stale edit did not overwrite" other (read_file path))
 ;;
 

@@ -64,9 +64,25 @@ type update_outcome =
       (** The file was written, but the catalog snapshot that would make it
           visible was not published. *)
 
+(** The text an update overwrote, kept before the write. [path] is relative to
+    the workspace base path. *)
+type previous_body =
+  { content_revision : string
+  ; path : string
+  }
+
 type outcome =
   { update : update_outcome
   ; audit : audit_observation
+  ; previous : previous_body option
+  }
+
+(** The file as it is now, returned with a stale refusal. The revision is
+    never handed out without the text it names, so a retry has to start from
+    that text. *)
+type current_document =
+  { content_revision : string
+  ; source_text : string
   }
 
 (** Why the request or the editor refused it. The Keeper tool branches on
@@ -92,6 +108,7 @@ type error =
       ; message : string
       ; cause : refusal_cause
       ; audit : audit_observation option
+      ; current : current_document option
       }
 
 (** A refused edit never reaches the hook. *)

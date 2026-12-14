@@ -17,7 +17,8 @@ type subject =
       }
 
 (** Attempt a [skill_write] row. [evidence] is the Keeper's own list and is
-    recorded as given; the operator route passes none. A non-cancellation
+    recorded as given; the operator route passes none. [previous_revision] is
+    the revision an update overwrote. A non-cancellation
     exception is logged and returned as [Audit_unconfirmed]: it can happen
     before or after append. A completed call is not a durable transaction
     with the Skill write. Cancellation is propagated. *)
@@ -28,6 +29,7 @@ val record :
   source_text:string ->
   status:string ->
   ?evidence:string list ->
+  ?previous_revision:string ->
   outcome:Audit_log.outcome ->
   unit ->
   Workspace_skill_publish.audit_observation

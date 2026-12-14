@@ -49,7 +49,10 @@ package, `evidence`를 담은 `skill_write` 행을 시도한다.
 기존 package의 본문은 `keeper_skill_update`로 고친다. `package_id`, frontmatter의 `name`,
 읽은 `expected_content_revision`, `SKILL.md` 전체인 `source_text`, `evidence`를 받는다.
 `project-agents`만 고칠 수 있다. revision이 그 사이 바뀌었으면 쓰기 전에
-`stale_content_revision`으로 거절하고, 본문이 같으면 `unchanged`로 답한다. 권한의 근거는
+`stale_content_revision`으로 거절하고, 현재 원문(`current_source_text`)과 그 revision을 함께
+돌려준다. 본문이 같으면 `unchanged`로 답한다. 전체 원문은 `keeper_skill`에
+`file="SKILL.md"`를 주어 읽는다. 덮어쓰기 전 본문은 `.masc/skill-history/<revision>.md`에
+남고, 감사 행의 `previous_revision`과 Board 영수증이 그 파일을 가리킨다. 권한의 근거는
 [RFC](rfc/RFC-a-keeper-corrects-the-skill-it-can-publish.md)에 있다.
 
 실행 기록에서 후보를 찾고 검증해 발행하는

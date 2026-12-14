@@ -6167,15 +6167,19 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
           | _ -> false);
        (* A caller that has not submitted yet reads the same queue first, and a
           name the inventory does not hold answers with a reason, not facts. *)
-       let targets =
-         Keeper_delegate_targets.body
-           ~config
-           (`Assoc
-              [ "names", `List [ `String meta.name; `String "keeper-nobody-installed" ] ])
+       let read_targets extra =
+         let args = `Assoc
+           (("names", `List [ target; `String "keeper-nobody-installed" ]) :: extra) in
+         match Keeper_tool_surface.dispatch ctx ~name:"masc_keeper_delegate_targets" ~args with
+         | None -> fail "delegate targets did not dispatch"
+         | Some result -> result
        in
+       let targets = read_targets [] in
        check bool "targets reads the queue" true (Tool_result.is_success targets);
        (match Tool_result.data targets with
         | `Assoc [ ("targets", `List [ `Assoc queued; `Assoc absent ]) ] ->
+          check bool "the ordinary queue read omits the roster" false
+            (List.mem_assoc "roster" queued);
           check int "the accepted operation is the one waiting" 1
             Yojson.Safe.Util.(`Assoc queued |> member "queued_count" |> to_int);
           check bool "the queue reports how long its oldest operation has waited" true
@@ -6183,6 +6187,18 @@ let test_agent_delegate_submits_owner_operation_without_waiting ?(with_artifact=
           check string "a name the inventory lacks says why" "unknown_keeper"
             Yojson.Safe.Util.(`Assoc absent |> member "unavailable" |> to_string)
         | other -> fail ("unexpected targets body: " ^ Yojson.Safe.to_string other));
+       let with_roster = read_targets [ "include_roster", `Bool true ] in
+       (match Tool_result.data with_roster with
+        | `Assoc [ ("targets", `List [ `Assoc queued; `Assoc absent ]) ] ->
+          let expected = Keeper_tool_surface_ops.keeper_list_row_json_of_shape
+              ~shape:Roster_row ~runtime_class:"keeper" config meta.name in
+          check bool "the registered target has a short reading" true (Option.is_some expected);
+          check (option json) "the same short status accompanies the queue" expected
+            (List.assoc_opt "roster" queued);
+          check int "the same operation still waits" 1
+            Yojson.Safe.Util.(`Assoc queued |> member "queued_count" |> to_int);
+          check bool "an unknown name has no roster" false (List.mem_assoc "roster" absent)
+        | other -> fail ("unexpected roster body: " ^ Yojson.Safe.to_string other));
        let operation =
          match
            Owner_registry.exact_operation

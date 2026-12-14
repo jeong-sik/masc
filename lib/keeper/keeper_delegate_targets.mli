@@ -49,9 +49,19 @@ val presence : now:float -> base_path:string -> string -> presence
     inventory, which is lock-free, and the registry. *)
 val observe : now:float -> base_path:string -> keeper_name:string -> row
 
-val row_to_json : row -> Yojson.Safe.t
+(** If [roster] is supplied, only candidates with a queue reading and a
+    registry entry get a roster read. [None] means the short status is
+    unavailable, represented by JSON null.
+    An owner/store error keeps its own reason without a roster field. *)
+val row_to_json :
+  ?roster:(string -> Yojson.Safe.t option) -> row -> Yojson.Safe.t
 
-(** The tool body: [{"names": [...]}] in, [{"targets": [row, ...]}] out, in the
-    order asked. A name outside the Keeper name grammar is a rejected input,
-    not an unknown Keeper. *)
-val body : config:Workspace.config -> Yojson.Safe.t -> Keeper_types_profile.tool_result
+(** [names] selects the candidates in request order. [include_roster=true]
+    opts into the same compact status as the Keeper list for operator
+    Keepers. The queue and roster are separate observations. Neither
+    reserves a turn. *)
+val body :
+  config:Workspace.config ->
+  read_roster:(string -> Yojson.Safe.t option) ->
+  Yojson.Safe.t ->
+  Keeper_types_profile.tool_result

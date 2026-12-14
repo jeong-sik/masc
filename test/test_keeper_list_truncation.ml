@@ -530,6 +530,9 @@ let test_named_compact_read_keeps_the_whole_row () =
 
 let test_roster_keeps_the_error_row_of_an_unreadable_keeper () =
   keeper_list ~names:[ "alpha" ] ~args:(`Assoc [])
+    ~after_list:(fun config _read ->
+      check bool "a delegate comparison omits the diagnostic metadata"
+        true (Option.is_none (Keeper_tool_surface_ops.delegate_roster config "broken")))
     ~before_list:(fun config ->
       (* A snapshot without its TOML has no effective meta. *)
       match Keeper_meta_store.replace_snapshot config (make_meta "broken") with

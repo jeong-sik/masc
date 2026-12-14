@@ -666,7 +666,7 @@ let dispatch ?invocation_ref ?judged_keeper ?keeper_caller ctx ~name ~args : too
     | Keeper_tool_name.Keeper_delegate_targets ->
         Some
           (tool_result_with_tool_name ~tool_name:name
-             (Keeper_delegate_targets.body ~config:ctx.config args))
+             (keeper_delegate_targets_body ~config:ctx.config args))
     | Keeper_tool_name.Keeper_down -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_down ?judged_keeper ctx args))
     | Keeper_tool_name.Keeper_list -> Some (tool_result_with_tool_name ~tool_name:name (handle_keeper_list ctx args))
     | Keeper_tool_name.Keeper_audit ->
@@ -888,7 +888,7 @@ let () =
           Some
             (tool_result_with_tool_name
                ~tool_name:name
-               (Keeper_delegate_targets.body ~config args))
+               (keeper_delegate_targets_body ~config args))
         | Keeper_tool_name.Keeper_clear ->
           run_external_effect (fun () ->
             Some (tool_result_with_tool_name ~tool_name:name (keeper_clear_body ?judged_keeper ~config args)))

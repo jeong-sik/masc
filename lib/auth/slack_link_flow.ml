@@ -1,0 +1,134 @@
+(* See the interface. *)
+
+let ( let* ) = Result.bind
+
+module Exchange = Oidc_slack_exchange
+module Transaction = Oidc_login_transaction
+module Subject = Authz_records.Subject
+module Revocation_state = Authz_records.Revocation_state
+
+type started =
+  { sealed : Transaction.Sealed.t
+  ; authorization_url : string
+  }
+
+(* Milliseconds since the epoch. A float holds them exactly for the next few
+   hundred thousand years. *)
+let ms_of instant = Float.to_int (Ptime.to_float_s instant *. 1000.)
+
+let start transactions client ~now ~person ~session ~team ~return_to =
+  Transaction.Slack_link.start transactions ~now_ms:(ms_of (now ())) ~person ~session ~return_to
+  |> Result.map (fun (started : Transaction.Slack_link.started) ->
+    { sealed = started.sealed
+    ; authorization_url =
+        Exchange.authorization_url client ~state:started.state ~nonce:started.nonce ~team
+    })
+;;
+
+type unbound =
+  | Session_inactive of Authz_session_state.inactive
+  | Session_of_another
+  | Session_revocation_pending
+  | Person_inactive
+  | Person_revocation_pending
+  | Browser_of_another of Authz_types.User_id.t
+
+let unbound_to_string = function
+  | Session_inactive Authz_session_state.Unknown -> "the session that started the link is unknown"
+  | Session_inactive Authz_session_state.Ended -> "the session that started the link has ended"
+  | Session_inactive Authz_session_state.Expired -> "the session that started the link has expired"
+  | Session_of_another -> "the session that started the link is another person's"
+  | Session_revocation_pending -> "the session that started the link is being revoked"
+  | Person_inactive -> "the person who started the link is not active"
+  | Person_revocation_pending -> "the person who started the link is being revoked"
+  | Browser_of_another (_ : Authz_types.User_id.t) ->
+    "the browser came back signed in as another person"
+;;
+
+let check condition error = if condition then Ok () else Error error
+
+let not_pending state subject error =
+  match Authz_state.revocation state subject with
+  | Revocation_state.Not_pending -> Ok ()
+  | Revocation_state.Pending -> Error error
+;;
+
+let bound
+  (state : Authz_state.t)
+  ~now_ms
+  ({ person; session; nonce = _; return_to = _ } : Transaction.Slack_link.taken)
+  ~browser
+  =
+  let* { Authz_session_state.user_id; secret_digest = _; issued_at_ms = _; status = _ } =
+    Result.map_error
+      (fun inactive -> Session_inactive inactive)
+      (Authz_session_state.find_active state.sessions session ~now_ms)
+  in
+  let* () = check (Authz_types.User_id.equal user_id person) Session_of_another in
+  let* () = not_pending state (Subject.Session session) Session_revocation_pending in
+  let* () = check (Authz_principal_state.is_active state.principals person) Person_inactive in
+  let* () =
+    not_pending state (Subject.Principal (Authz_types.Principal.Human person)) Person_revocation_pending
+  in
+  match browser with
+  | Some other when not (Authz_types.User_id.equal other person) -> Error (Browser_of_another other)
+  | Some (_ : Authz_types.User_id.t) | None -> Ok ()
+;;
+
+type answer =
+  | Code of string
+  | Refused
+
+type completed =
+  { link_id : Authz_types.Slack_link_id.t
+  ; person : Authz_types.User_id.t
+  ; return_to : Transaction.Local_path.t
+  }
+
+type callback_error =
+  | Transaction_refused of Transaction.open_error
+  | Refused_at_slack
+  | Zone_uncertain of Authz_zone.uncertain
+  | Not_bound of unbound
+  | Exchange_failed of Exchange.error
+  | Link_refused of Authz_slack_link.error
+
+let callback_error_to_string = function
+  | Transaction_refused error -> Transaction.open_error_to_string error
+  | Refused_at_slack -> "Slack did not sign the person in"
+  | Zone_uncertain uncertain -> Authz_zone.uncertain_detail uncertain
+  | Not_bound unbound -> unbound_to_string unbound
+  | Exchange_failed error -> Exchange.error_to_string error
+  | Link_refused error -> Authz_slack_link.error_to_string error
+;;
+
+let callback ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
+  let instant = now () in
+  let now_ms = ms_of instant in
+  let* taken =
+    Transaction.Slack_link.open_ transactions ~now_ms sealed ~state
+    |> Result.map_error (fun error -> Transaction_refused error)
+  in
+  let* code =
+    match answer with
+    | Code code -> Ok code
+    | Refused -> Error Refused_at_slack
+  in
+  let* trusted =
+    Result.map_error (fun uncertain -> Zone_uncertain uncertain) (Authz_zone.read zone)
+  in
+  let* () =
+    Result.map_error
+      (fun unbound -> Not_bound unbound)
+      (bound (trusted :> Authz_zone.snapshot).Authz_zone.state ~now_ms taken ~browser)
+  in
+  let* identity =
+    Exchange.identity ~get ~post cache ~now:instant ~now_ms client ~code ~nonce:taken.nonce
+    |> Result.map_error (fun error -> Exchange_failed error)
+  in
+  let* link_id =
+    Authz_slack_link.link zone ~person:taken.person ~draw identity
+    |> Result.map_error (fun error -> Link_refused error)
+  in
+  Ok { link_id; person = taken.person; return_to = taken.return_to }
+;;

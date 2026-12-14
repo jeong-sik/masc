@@ -275,7 +275,7 @@ function pageInfo(service: Template['service'], row: Row | null) {
   if (!row) return undefined
   const more = row.has_more === true || row.hasMore === true
     || serviceHasMore(service, row)
-    || [row.nextPageToken, row.NextToken, row.ContinuationToken, row['@odata.nextLink'],
+    || [row.nextPageToken, row.next_page_token, row.NextToken, row.ContinuationToken, row['@odata.nextLink'],
       asRecord(row.response_metadata)?.next_cursor, asRecord(row.next_page)?.offset,
       asRecord(row._links)?.next].some(value => !!asString(value))
   const incomplete = row.incompleteSearch === true || row.incomplete_results === true

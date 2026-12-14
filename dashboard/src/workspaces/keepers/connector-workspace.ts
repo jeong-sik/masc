@@ -1,3 +1,4 @@
+import { calendarTemplates } from './connector-calendar'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { portraitSource, resultImage } from './connector-media'
 import {
@@ -219,23 +220,6 @@ const threadSearch: Template['decode'] = (_, envelope) => {
   return { kind: 'list', items }
 }
 
-function event(row: Row): ConnectorItem | null {
-  const title = asString(row.summary)
-  const start = asRecord(row.start)
-  const end = asRecord(row.end)
-  if (!title || !asString(row.id) || !asString(start?.date ?? start?.dateTime)) return null
-  return {
-    kind: 'event', title, href: serviceLink(row.htmlLink, 'calendar.google.com', 'www.google.com'),
-    metadata: meta({
-      start: start?.date ?? start?.dateTime, end: end?.dateTime, endExclusive: end?.date, location: row.location,
-      organizer: asRecord(row.organizer)?.displayName, status: row.status,
-      guests: Array.isArray(row.attendees) ? row.attendees.map(entry =>
-        asString(asRecord(entry)?.displayName)).filter(Boolean).join(', ') : undefined,
-    }),
-    excerpt: asString(row.description),
-  }
-}
-
 function searchHit(row: Row): ConnectorItem | null {
   const title = asString(row.title)
   const url = asString(row.link)
@@ -261,8 +245,6 @@ export const workspaceTemplates: Registration[] = [
   ...operations('resend', ['get_email'], '발송 메일', single(email('resend'))),
   ...operations('microsoft', ['list_messages', 'search_messages'], 'Outlook', collection('value', email('microsoft'))),
   ...operations('microsoft', ['get_message'], 'Outlook', single(email('microsoft'))),
-  ...operations('googlecalendar', ['list_events', 'search_events'], '일정',
-    (value, envelope) => list(envelope?.items ?? envelope?.events ?? value, event)),
-  ...operations('googlecalendar', ['get_event'], '일정 상세', single(event)),
+  ...calendarTemplates,
   ...operations('google', ['search', 'custom_search'], '검색', collection('items', searchHit)),
 ]

@@ -65,6 +65,7 @@ MAX_SEED_BYTES = 4 * 1024 * 1024
 MAX_SIGNAL_ATTEMPTS = 20
 DEFAULT_MAX_PENDING_REQUESTS = 200
 LIVE_ONLY_SIGNALS = (
+    SignalKind.SCRIPT_REVIEW,
     SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
     SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
     SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
@@ -406,7 +407,6 @@ CREATE TABLE IF NOT EXISTS radio_script_versions (
     copy_json TEXT NOT NULL,
     submitted_at REAL NOT NULL,
     review_event_id TEXT UNIQUE,
-    review_reminder_event_id TEXT,
     reviewer TEXT,
     decision TEXT,
     feedback TEXT,
@@ -508,13 +508,6 @@ class RadioStore:
         self.db.executescript(SCHEMA)
         self._migrate_schema()
         with self.transaction():
-            versions = {c["name"] for c in self.db.execute("PRAGMA table_info(radio_script_versions)")}
-            if "review_reminder_event_id" not in versions:
-                self.db.execute("ALTER TABLE radio_script_versions ADD COLUMN review_reminder_event_id TEXT")
-            self.db.execute(
-                """CREATE UNIQUE INDEX IF NOT EXISTS idx_radio_review_reminder
-                   ON radio_script_versions(review_reminder_event_id) WHERE review_reminder_event_id IS NOT NULL"""
-            )
             holds = {row["name"] for row in self.db.execute("PRAGMA table_info(news_initial_conflicts)")}
             if "sources_json" not in holds:
                 self.db.execute("ALTER TABLE news_initial_conflicts ADD COLUMN sources_json TEXT")
@@ -3669,8 +3662,7 @@ class RadioStore:
         # Filter before LIMIT so paused cues cannot hide human requests.
         # Older installations issued panel signals at script submission. Hold
         # those rows until playout without discarding their delivery identity.
-        live = self.mode() == PlaybackMode.LIVE
-        if not live:
+        if self.mode() != PlaybackMode.LIVE:
             exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(
             """
@@ -3678,7 +3670,6 @@ class RadioStore:
             WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
               AND kind NOT IN (SELECT value FROM json_each(?))
               AND COALESCE(NULLIF(return_binding, ''), binding) NOT IN (SELECT value FROM json_each(?))
-              AND (? OR kind != ? OR json_type(payload_json, '$.review_reminder') IS NOT 'true')
               AND (kind != ? OR (? AND json_type(payload_json, '$.prepare')='true') OR NOT EXISTS (
                   SELECT 1 FROM panel_asks a JOIN segments s ON s.id=a.ask_segment_id
                   WHERE a.id=json_extract(signals.payload_json, '$.ask_id')
@@ -3686,8 +3677,8 @@ class RadioStore:
               ))
             ORDER BY priority DESC, created_at ASC LIMIT ?
             """,
-            (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), live, SignalKind.SCRIPT_REVIEW,
-             SignalKind.PANEL_ASK, prepare_panel, max(1, min(int(limit), 50))),
+            (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), SignalKind.PANEL_ASK,
+             prepare_panel, max(1, min(int(limit), 50))),
         ).fetchall()
         return [dict(r) for r in rows]
 

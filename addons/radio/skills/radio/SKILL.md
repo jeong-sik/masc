@@ -29,6 +29,10 @@ Use the actual exchange in `thread_history` for follow-ups. A host can invite a 
 - 검수자는 자신이 받은 `webhook_event_id`로 `radio_scripts`를 엽니다. `history[0].copy.recording`과 실제 문장, 근거, 발음과 프로그램 흐름을 대조합니다. `radio_script_review`는 그 영수증과 원고 ID, 판본을 받습니다. 수정이 필요하면 `revise`에 구체적인 이유를 쓰고, 방송할 수 있으면 `approve`로 해당 판본과 선곡을 함께 등록합니다.
 - 작성자는 `radio_script_revise`로 현재 판본에 대한 수정 전문과 새 동의를 보냅니다. 녹음 자체를 바꿀 때는 해당 판본을 철회하고 새 선곡에 맞는 소개와 감상 포인트를 작성합니다. 예약된 원고가 실제로 방송됐는지는 `voice_status`와 `track_status`에서 확인합니다.
 
+담당 교체나 연결 복구로 검수 요청을 다시 보내야 할 때 작성자나 운영자는 현재 판본의
+`delivery.delivery_id`를 확인해 `radio_script_redispatch`를 쓸 수 있습니다. 이전
+영수증은 효력을 잃습니다. `pending` 상태의 전송은 기존 요청으로 이어집니다.
+
 ## Hosting
 
 Read the live programme and `previous_show_handover` when taking over. Check actual playout before referring to the preceding song. `{previous_song}` binds a back announcement to the current track when the queue is empty.

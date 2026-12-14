@@ -126,6 +126,11 @@ TOOL_SPECS = {
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
     ),
+    "radio_script_redispatch": (
+        "Author or operator only. Replace a retained or failed invitation on the current Patchbay route. "
+        "Use delivery.delivery_id from radio_scripts. The previous invitation loses review authority.",
+        closed({**SCRIPT_REF, "delivery_id": STR}, ("script_id", "revision", "delivery_id")),
+    ),
     "radio_script_revise": (
         "Original author only. Respond to changes_requested with fresh consent and spoken wording for the same song.",
         closed({**SCRIPT_REF, "text": {**STR, "maxLength": 600}, "consent": BOOL,
@@ -1753,7 +1758,7 @@ class RadioWorker:
                 before_revision=require_int(args["before_revision"], "before_revision", minimum=1)
                 if "before_revision" in args else None,
             )
-        if tool in ("radio_script_review", "radio_script_revise", "radio_script_cancel"):
+        if tool in ("radio_script_review", "radio_script_revise", "radio_script_cancel", "radio_script_redispatch"):
             sid = token(args["script_id"])
             revision = require_int(args["revision"], "revision", minimum=1)
             if tool == "radio_script_review":
@@ -1764,7 +1769,9 @@ class RadioWorker:
                     require_str(args["suggestion"], "suggestion", max_len=600) if "suggestion" in args else None,
                     grant, mark_effect,
                 )
-            if tool == "radio_script_revise":
+            if tool == "radio_script_redispatch":
+                result = self.air.scripts.redispatch(actor, sid, revision, token(args["delivery_id"]))
+            elif tool == "radio_script_revise":
                 result = self.air.scripts.revise(
                     actor, sid, revision, require_str(args["text"], "text", max_len=600),
                     require_bool(args["consent"], "consent"),
@@ -2217,7 +2224,7 @@ async def _deliver_one_signal(
     if clock is None:
         clock = time.time
     # An earlier delivery may have yielded to a cancellation or a revision.
-    if not store.signal_pending(sig["id"]):
+    if not store.signal_pending(sig["id"]) or (sig["kind"] in LIVE_ONLY_SIGNALS and store.mode() != PlaybackMode.LIVE):
         return
     # Preserve the recorded role for eligibility checks. Substitute the
     # committed wire only at the last step before signing the delivery.
@@ -2228,10 +2235,7 @@ async def _deliver_one_signal(
         if sig.get("attempts", 0) > 0:
             options["retry"] = True
         if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
-            ref = json.loads(sig["payload_json"])
-            if ref.pop("review_reminder", False) and store.mode() != PlaybackMode.LIVE:
-                return  # Playback may have paused since due_signals selected this batch.
-            options["script_ref"] = ref
+            options["script_ref"] = json.loads(sig["payload_json"])
         receipt, terminal = await deliver(
             workspace, port, installation, sig["binding"], sig["id"], sig["kind"], **options
         )

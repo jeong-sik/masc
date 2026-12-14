@@ -438,8 +438,8 @@ def _keep_clock_owner(declaration: Path, station_socket: Path | None, *, embedde
         live_socket = _live_station_socket(declaration)
     except (OSError, ValueError) as exc:
         if station_socket is not None:
-            # The flag names the owner. Without a readable live socket there is
-            # no running link this update could point away from.
+            # The flag names the owner. MASC cannot load an installation whose
+            # manifest is unreadable, so no running controller depends on it.
             return
         raise ValueError(
             f"Cannot tell whether the live installation drives a separate station: {exc}. "

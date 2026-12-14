@@ -272,6 +272,9 @@ val handle_query_http :
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
+     ?utc_offset_min:int ->
+     ?tool_name:string ->
+     unit ->
      (Tool_metrics_series.t, string) result) ->
   ?models_metrics:
     (window_minutes:int ->
@@ -300,6 +303,9 @@ val handle_request_http :
   ?tool_series:
     (since_hours:float ->
      width:Tool_metrics_series.width ->
+     ?utc_offset_min:int ->
+     ?tool_name:string ->
+     unit ->
      (Tool_metrics_series.t, string) result) ->
   ?models_metrics:
     (window_minutes:int ->

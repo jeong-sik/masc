@@ -1,0 +1,355 @@
+"""Loopback entry point for an independently supervised public Radio receiver.
+
+The Lane remains the only producer and writer. Requests use its public HTTP
+port. The listener can join a station break during a lost connection.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from contextlib import suppress
+from itertools import count
+import json
+import logging
+import os
+from pathlib import Path
+import sys
+import time
+from urllib.parse import urlsplit
+
+from aiohttp import ClientError, ClientSession, ClientTimeout, DummyCookieJar, TCPConnector, web
+from yarl import URL
+
+HERE = Path(__file__).resolve().parent
+if not (HERE / "protocol.py").is_file():
+    sys.path.append(str(HERE.parent))
+
+from receiver_breaks import Continuity, Reserve
+from web import (MAX_AGENT_BODY, STATIC_FILES, _apply_security_headers, _parse_range,
+                 _read_static_safe)
+
+LOG = logging.getLogger("radio.receiver")
+REQUEST_HEADERS = {
+    "origin", "content-type", "range", "cf-connecting-ip",
+    "x-radio-agent", "x-radio-timestamp", "x-radio-signature",
+}
+HOP_HEADERS = {
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
+    "trailer", "transfer-encoding", "upgrade",
+}
+DISCONNECT = (ClientError, TimeoutError, OSError)
+BODY_READ_TIMEOUT = 5.0
+STREAM_WRITE_TIMEOUT = 15.0
+CONNECTOR_LIMIT = 64
+BREAKS_CHECKED = web.AppKey("radio.receiver.breaks_checked", asyncio.Event)
+SCHEDULE_CHECKED = web.AppKey("radio.receiver.schedule_checked", asyncio.Event)
+
+
+def _response_headers(headers):
+    skip = HOP_HEADERS | {v.strip().lower() for value in headers.getall("Connection", []) for v in value.split(",")}
+    skip.add("x-radio-receiver")
+    return [(key, value) for key, value in headers.items() if key.lower() not in skip] + [
+        ("X-Radio-Receiver", "origin"),
+    ]
+
+
+def _bridge_response(response):
+    response.headers["X-Radio-Receiver"] = "continuity"
+    response.headers["Cache-Control"] = "no-store"
+    return _apply_security_headers(response)
+
+
+def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpeg: str | None = None):
+    public = urlsplit(origin)
+    if (not public.hostname or public.username is not None or public.password is not None
+            or public.scheme not in ("http", "https") or public.path not in ("", "/")
+            or public.query or public.fragment or not 0 < port < 65536):
+        raise ValueError("Supply the station origin and public loopback port")
+    authority = public.netloc.lower()
+    hosts = {authority}
+    if public.port is None:
+        hosts.add(authority + (":443" if public.scheme == "https" else ":80"))
+    upstream = f"http://127.0.0.1:{port}"
+
+    @web.middleware
+    async def security_middleware(req: web.Request, handler):
+        try:
+            resp = await handler(req)
+            if not resp.prepared:
+                _apply_security_headers(resp)
+            return resp
+        except web.HTTPException as exc:
+            _apply_security_headers(exc)
+            raise
+        except Exception:
+            LOG.exception("Unhandled error on %s %s", req.method, req.path)
+            return _apply_security_headers(
+                web.json_response({"error": "Internal server error"}, status=500)
+            )
+
+    app = web.Application(
+        middlewares=[security_middleware],
+        client_max_size=MAX_AGENT_BODY * 2,
+        handler_args={"auto_decompress": False},
+    )
+    app[BREAKS_CHECKED] = asyncio.Event()
+    app[SCHEDULE_CHECKED] = asyncio.Event()
+    session: ClientSession
+    fallback = Continuity()
+    observations = count()
+    media = asyncio.Semaphore(4)
+    channel_locks: dict[str, asyncio.Lock] = {}
+
+    async def load_library():
+        if fallback.reserve and await asyncio.to_thread(fallback.reserve.current):
+            return
+        fallback.replace(None)
+        try:
+            reserve = (await asyncio.to_thread(Reserve.load, data, ffmpeg=ffmpeg)
+                       if ffmpeg else await asyncio.to_thread(Reserve.load, data))
+            fallback.replace(reserve)
+            LOG.info("Verified %d station break recordings", len(fallback.reserve.clips))
+        except (OSError, ValueError, OverflowError, TypeError, KeyError, RecursionError):
+            LOG.warning("Waiting for approved station breaks")
+        finally:
+            app[BREAKS_CHECKED].set()
+
+    async def refresh():
+        # The public schedule also warms channels with no listeners. Disabled
+        # channels disappear, and a station in rehearsal must stay off air.
+        async def station(ch=None):
+            seq = next(observations)
+            requested_at = clock()
+            async with session.get(
+                upstream + "/station", params={"ch": ch} if ch else None,
+                headers={"Host": authority}, allow_redirects=False, timeout=ClientTimeout(total=2),
+            ) as res:
+                if res.status != 200:
+                    # A default lookup with no enabled channels returns 400.
+                    # An unknown listener-supplied channel cannot revoke others.
+                    if ch is None and 400 <= res.status < 500:
+                        fallback.withdraw(seq)
+                    return None
+                state = await res.json()
+                fallback.observe_station(state, seq, requested_at=requested_at)
+                return state["selected_channel"]
+
+        try:
+            first = await station()
+            if first:
+                for ch in list(fallback.channels):
+                    if ch != first:
+                        await station(ch)
+        except DISCONNECT:
+            pass
+        except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
+            LOG.warning("No usable station schedule")
+        finally:
+            app[SCHEDULE_CHECKED].set()
+
+    async def run(update):
+        while True:
+            await update()
+            await asyncio.sleep(5)
+
+    async def lifespan(_app):
+        nonlocal session
+        async with ClientSession(
+            connector=TCPConnector(limit=CONNECTOR_LIMIT), cookie_jar=DummyCookieJar(), auto_decompress=False,
+            skip_auto_headers={"Content-Type", "Accept-Encoding"}, trust_env=False,
+        ) as session:
+            # Serving the producer and noticing a signoff must not wait for
+            # a full FFmpeg pass through the station's master recordings.
+            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library)]
+            try:
+                yield
+            finally:
+                for job in jobs:
+                    job.cancel()
+                for job in jobs:
+                    with suppress(asyncio.CancelledError):
+                        await job
+
+    app.cleanup_ctx.append(lifespan)
+
+    async def bridge_audio(req):
+        async with media:
+            item = fallback.audio_for(req.path, clock())
+            if not item or not fallback.reserve:
+                raise web.HTTPNotFound()
+            body = await asyncio.to_thread(fallback.reserve.audio, item.clip)
+        if not body or fallback.audio_for(req.path, clock()) is not item:
+            raise web.HTTPNotFound()
+        headers = {"Accept-Ranges": "bytes"}
+        status = 200
+        if "Range" in req.headers:
+            span = _parse_range(req.headers["Range"], len(body))
+            if not span:
+                return _bridge_response(web.Response(
+                    status=416,
+                    headers={"Content-Range": f"bytes */{len(body)}", "Accept-Ranges": "bytes"},
+                ))
+            a, b = span
+            headers["Content-Range"] = f"bytes {a}-{b}/{len(body)}"
+            body = body[a:b + 1]
+            status = 206
+        return _bridge_response(web.Response(body=body, status=status, headers=headers, content_type="audio/mpeg"))
+
+    async def when_disconnected(req, seq):
+        if req.method in {"GET", "HEAD"} and req.path in STATIC_FILES:
+            filename, mime = STATIC_FILES[req.path]
+            body = await asyncio.to_thread(_read_static_safe, filename)
+            if body:
+                return _bridge_response(web.Response(body=body, headers={"Content-Type": mime}))
+        if fallback.channels and req.method in {"GET", "HEAD"} and req.path in {"/station", "/on-air"}:
+            cid = fallback.channel_id(req.query.get("ch"))
+            if cid not in fallback.channels:
+                raise web.HTTPBadRequest(text="Unknown channel")
+            if req.path == "/station":
+                return _bridge_response(web.json_response(fallback.station_view(cid, clock())))
+            # Only advertise a recording if its current approval and bytes still match.
+            lock = channel_locks.setdefault(cid, asyncio.Lock())
+            async with lock:
+                excluded = set()
+                while True:
+                    if (cid not in fallback.channels or fallback.air_at.get(cid, -1) > seq
+                            or fallback.revoked_at > seq):
+                        raise web.HTTPServiceUnavailable()
+                    now = clock()
+                    view = fallback.air_view(cid, now, excluded)
+                    slot = view["playing"]
+                    if not slot or slot["kind"] != "spot":
+                        break
+                    item = fallback.audio_for(slot["audio_url"], now)
+                    reserve = fallback.reserve
+                    if not item or not reserve:
+                        raise web.HTTPServiceUnavailable()
+                    async with media:
+                        valid = await asyncio.to_thread(reserve.audio, item.clip)
+                    if (cid not in fallback.channels or fallback.air_at.get(cid, -1) > seq
+                            or fallback.revoked_at > seq or fallback.reserve is not reserve):
+                        # A live response, revocation or reload won during the disk check.
+                        raise web.HTTPServiceUnavailable()
+                    if not valid:
+                        excluded.add(item.clip.filename)
+                        continue
+                    after = clock()
+                    if fallback.audio_for(item.path, after) is not item:
+                        if fallback.playing.get(cid) is item and after >= item.end:
+                            # The clip reached its boundary during the disk read; advance cleanly.
+                            continue
+                        raise web.HTTPServiceUnavailable()
+                    break
+            return _bridge_response(web.json_response(view))
+        # Never retry a mutation or report a successful intake without a receipt.
+        return _bridge_response(web.json_response(
+            {"error": "The station connection is unavailable", "continuity": True}, status=503,
+        ))
+
+    async def forward(req):
+        values = req.headers.getall("Host", [])
+        if len(values) != 1 or values[0].strip().lower() not in hosts:
+            raise web.HTTPForbidden()
+        if req.method not in ("GET", "HEAD", "POST"):
+            raise web.HTTPMethodNotAllowed(req.method, ("GET", "HEAD", "POST"))
+        if not req.raw_path.startswith("/") or req.raw_path.startswith("//"):
+            raise web.HTTPBadRequest()
+        if "Content-Encoding" in req.headers:
+            raise web.HTTPUnsupportedMediaType()
+        if req.path.startswith("/voice/bridge-") and req.method in ("GET", "HEAD"):
+            return await bridge_audio(req)
+
+        headers = [(k, v) for k, v in req.headers.items() if k.lower() in REQUEST_HEADERS]
+        headers.append(("Host", authority))
+        body = None
+        if req.can_read_body:
+            try:
+                body = await asyncio.wait_for(req.read(), timeout=BODY_READ_TIMEOUT)
+            except TimeoutError:
+                exc = web.HTTPRequestTimeout(
+                    text=json.dumps({"error": "Request body read timed out"}),
+                    content_type="application/json",
+                )
+                exc.force_close()
+                raise exc
+        snapshot = req.path in {"/station", "/on-air"} and req.method == "GET"
+        seq = next(observations)
+        requested_at = clock() if snapshot and req.path == "/station" else None
+        timeout = ClientTimeout(total=2 if snapshot else None, sock_connect=1, sock_read=45)
+        response = None
+        try:
+            async with session.request(
+                req.method, URL(upstream + req.raw_path, encoded=True), data=body, headers=headers,
+                allow_redirects=False, timeout=timeout,
+            ) as res:
+                out = _response_headers(res.headers)
+                if (snapshot and req.path == "/station" and "ch" not in req.query
+                        and 400 <= res.status < 500):
+                    fallback.withdraw(seq)
+                if snapshot and res.status == 200:
+                    data_bytes = await res.read()
+                    try:
+                        state = json.loads(data_bytes)
+                        if not isinstance(state, dict):
+                            raise ValueError("Expected JSON object")
+                        if req.path == "/station":
+                            accepted = fallback.observe_station(state, seq, requested_at=requested_at)
+                        else:
+                            accepted = fallback.observe_air(state, seq)
+                    except (ValueError, KeyError, TypeError, RecursionError, AttributeError):
+                        LOG.warning("Unusable upstream snapshot on %s", req.path)
+                        return web.json_response(
+                            {"error": "The station response was unavailable"},
+                            status=503,
+                            headers={"Cache-Control": "no-store"},
+                        )
+                    if not accepted:
+                        raise web.HTTPServiceUnavailable(headers={"Cache-Control": "no-store"})
+                    return web.Response(body=data_bytes, headers=out)
+                response = web.StreamResponse(status=res.status, headers=out)
+                _apply_security_headers(response)
+                try:
+                    await asyncio.wait_for(response.prepare(req), timeout=STREAM_WRITE_TIMEOUT)
+                    async for part in res.content.iter_any():
+                        await asyncio.wait_for(response.write(part), timeout=STREAM_WRITE_TIMEOUT)
+                    await asyncio.wait_for(response.write_eof(), timeout=STREAM_WRITE_TIMEOUT)
+                except (TimeoutError, ConnectionError, OSError):
+                    response.force_close()
+                    if req.transport:
+                        req.transport.close()
+                    return response
+                return response
+        except DISCONNECT:
+            if response is not None:
+                # A partial stream or SSE connection cannot turn into a new
+                # HTTP response. Let the browser reconnect at the live edge.
+                response.force_close()
+                if req.transport:
+                    req.transport.close()
+                return response
+            return await when_disconnected(req, seq)
+
+    app.router.add_route("*", "/{path:.*}", forward)
+    return app
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--origin", required=True)
+    parser.add_argument("--public-port", type=int, required=True, help="Existing Radio public HTTP worker port")
+    parser.add_argument("--listen-port", type=int, required=True, help="Separate loopback port for the public tunnel")
+    parser.add_argument("--data-dir", type=Path, required=True, help="Owner-controlled station break library")
+    parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
+    args = parser.parse_args(argv)
+    if args.listen_port == args.public_port or not 0 < args.listen_port < 65536:
+        parser.error("Choose a separate listener port")
+    os.umask(0o077)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
+    app = build_receiver(
+        origin=args.origin, port=args.public_port, data=args.data_dir, ffmpeg=args.ffmpeg,
+    )
+    web.run_app(app, host="127.0.0.1", port=args.listen_port, access_log=None, handler_cancellation=True)
+
+
+if __name__ == "__main__":
+    main()

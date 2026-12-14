@@ -1409,6 +1409,8 @@ function getEl(id) {
   return elems[id];
 }
 let intervals = [];
+let continuity = false, apple = true;
+const availability = [];
 const sandbox = {
   console, URL, URLSearchParams, AbortController,
   Date,
@@ -1416,7 +1418,7 @@ const sandbox = {
     if (url.startsWith("/station")) {
       return { ok: true, json: async () => ({
         station: { name: "Test FM", motto: "Live" },
-        capabilities: { stage: true, apple_music: true, spotify_soloist: false, local_channel: null },
+        continuity, capabilities: { stage: true, apple_music: apple, spotify_soloist: false, local_channel: null },
         selected_channel: "main", channels: [{ id: "main", name: "Main", state: "live" }], schedule: [],
       }) };
     }
@@ -1436,7 +1438,7 @@ const sandbox = {
     history: { replaceState() {} },
     setInterval(fn) { intervals.push(fn); return intervals.length; },
     setTimeout: () => 1, clearTimeout: () => {},
-    RadioPlayer: { setCapabilities() {}, sync() {}, stop() {}, toggleTune: () => true, connectAppleMusic: async () => true },
+    RadioPlayer: { setCapabilities(caps) { availability.push(caps.apple_music); }, sync() {}, stop() {}, toggleTune: () => true, connectAppleMusic: async () => true },
   },
 };
 sandbox.window.document = sandbox.document;
@@ -1449,6 +1451,17 @@ vm.runInNewContext(APP_JS, sandbox);
     await intervals[0]();
   }
   assert.strictEqual(getEl("apple-connect-btn").clickListeners.length, 1);
+  assert.deepStrictEqual(availability, [true]);
+  continuity = true;
+  apple = false;
+  intervals[1]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(getEl("apple-connect-btn").hidden, true);
+  assert.deepStrictEqual(availability, [true]);
+  continuity = false;
+  intervals[1]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepStrictEqual(availability, [true, false]);
 })().catch((err) => { console.error(err); process.exit(1); });
 """
         proc_app = subprocess.run(

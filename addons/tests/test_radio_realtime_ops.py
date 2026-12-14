@@ -3450,6 +3450,7 @@ async function run() {
   const turn = () => new Promise((resolve) => setImmediate(resolve));
   let onAirCalls = 0, playlistCalls = 0;
   let failNext = false, holdAir = false, releaseAir, releaseReact;
+  let continuity = false;
   const ctx = {
     window: null,
     document: {
@@ -3507,7 +3508,7 @@ async function run() {
             if (holdAir) await new Promise((resolve) => { releaseAir = resolve; });
             return {
               channel: { id: channel, name: channel, frequency: "FM 91.9", schedule_mode: "scheduled", on_schedule: true },
-              state: "live", show: { title: "Evening Talk", start: 100 },
+              state: "live", continuity, show: { title: "Evening Talk", start: 100 },
               playing: { id: "s" + onAirCalls, kind: "voice", is_standby: onAirCalls > 1, title: "Break " + onAirCalls, duration: 10, elapsed: 1 },
               up_next: [{ title: channel, duration: 5 }], reactions: { enjoy: 1 },
             };
@@ -3582,6 +3583,19 @@ async function run() {
   assert.strictEqual(playlistCalls, beforeList + 1);
   assert.strictEqual(onAirCalls, beforeAir + 1);
   assert.strictEqual(els.get("rc-enjoy").textContent, "1", "later snapshots still update counters");
+
+  // A reconnected stream does not repeat the item started before hello.
+  continuity = true;
+  await ctx.RadioPlayer.ended();
+  const duringBreak = onAirCalls;
+  await intervals[3000]();
+  assert.strictEqual(onAirCalls, duringBreak + 1);
+  continuity = false;
+  openedSources[0].emit("hello", {});
+  await new Promise((r) => setTimeout(r, 220));
+  assert.strictEqual(onAirCalls, duringBreak + 2);
+  await intervals[3000]();
+  assert.strictEqual(onAirCalls, duringBreak + 2, "regular live polling resumes");
 
   // While a voice drains, retuning must use the newer station snapshot.
   let tuned = true, holdVoice = true;

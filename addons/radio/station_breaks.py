@@ -245,7 +245,8 @@ class StationBreaks:
 
 
 def load_breaks(data_dir: Path | None, audio_dir: Path, *,
-                measurements: dict[str, float] | None = None) -> StationBreaks | None:
+                measurements: dict[str, float] | None = None,
+                ffmpeg: str | None = None) -> StationBreaks | None:
     if data_dir is None:
         return None
     index = data_dir / "station-breaks.json"
@@ -253,11 +254,14 @@ def load_breaks(data_dir: Path | None, audio_dir: Path, *,
         raw = read_private_file(index)
     except FileNotFoundError:
         return None
-    return load_breaks_document(json.loads(raw), data_dir, audio_dir, measurements=measurements)
+    return load_breaks_document(
+        json.loads(raw), data_dir, audio_dir, measurements=measurements, ffmpeg=ffmpeg,
+    )
 
 
 def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *,
-                         measurements: dict[str, float] | None = None) -> StationBreaks:
+                         measurements: dict[str, float] | None = None,
+                         ffmpeg: str | None = None) -> StationBreaks:
     """Validate and materialize a single snapshot for the worker or offline editor."""
     if (not isinstance(doc, dict) or type(doc.get("version")) is not int
             or doc["version"] not in (1, 2) or not isinstance(doc.get("clips"), list)):
@@ -296,7 +300,7 @@ def load_breaks_document(doc: dict, data_dir: Path, audio_dir: Path, *,
         length = (measurements or {}).get(clip.filename)
         if (type(length) not in (int, float) or not 0 < length <= duration + 0.05
                 or abs(duration - length) > 0.05 or (offset is not None and offset >= length)):
-            length = probe_audio_duration(shutil.which("ffmpeg") or "ffmpeg", target)
+            length = probe_audio_duration(ffmpeg or shutil.which("ffmpeg") or "ffmpeg", target)
         if (length is None or not math.isfinite(length) or length <= 0
                 or abs(duration - length) > 0.05 or (offset is not None and offset >= length)):
             raise ValueError("Station break duration differs from the audio")

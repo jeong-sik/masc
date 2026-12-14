@@ -199,6 +199,9 @@
 
   function remainingVoiceTailSec(onAir) {
     if (!tuned || !onAir || onAir.state !== "live") return null;
+    // Rejoin the producer immediately. The temporary break is not a live
+    // introduction that should delay the returning song.
+    if (lastSyncOnAir?.continuity && !onAir.continuity) return null;
     const seg = onAir.playing || null;
     if (!seg || seg.kind !== "track" || seg.id === activeSegId) return null;
     if (!voiceSource || (activeKind !== "voice" && activeKind !== "spot")) return null;

@@ -38,14 +38,29 @@ function tableText(item: ConnectorItem) {
 // a date on this calendar, not UTC midnight on the previous local day.
 function calendarSort(field: Dimension, items: readonly ConnectorItem[]) {
   if ((field !== 'start' && field !== 'end') || !items.some(item => item.agenda)) return
-  return (item: ConnectorItem) => {
+  // Project known instants into a common wall clock, never guess the
+  // offset of a local time during a daylight-saving gap or overlap.
+  const zones = new Set(items.map(item => item.agenda?.wallZones?.[field]).filter(Boolean))
+  const zone = zones.size === 1 ? [...zones][0] : undefined
+  const clock = zone && new Intl.DateTimeFormat('en-GB', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit',
+    hourCycle: 'h23', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3,
+  })
+  const header = columnNames[field] + (zone ? ` (${zone} 기준)` : zones.size ? ' (현지 시각순)' : '')
+  const sortValue = (item: ConnectorItem) => {
     const value = item.metadata[field]
     if (!value) return ''
     const day = /^\d{4}-\d\d-\d\d$/.test(value)
-    if (!day && !/(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value
+    const offset = /(?:Z|[+-]\d\d:\d\d)$/
+    if (zones.size) {
+      if (day || !clock || !offset.test(value)) return value.replace(offset, '')
+      const parts = Object.fromEntries(clock.formatToParts(new Date(value)).map(p => [p.type, p.value]))
+      return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}:${parts.second}.${parts.fractionalSecond}`
+    }
     const instant = new Date(day ? value + 'T00:00:00' : value)
     return Number.isFinite(instant.getTime()) ? instant.toISOString() : value
   }
+  return { header, sortValue }
 }
 
 function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]): DataTableColumn<ConnectorItem>[] {
@@ -77,7 +92,7 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
     ...fields.map(field => ({
       id: field, header: columnNames[field], width: '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
-      sortValue: calendarSort(field, items),
+      ...calendarSort(field, items),
       cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
         ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,
     })),

@@ -9,6 +9,7 @@ export interface Agenda {
   readonly time: string
   readonly range?: boolean
   readonly zone?: string
+  readonly wallZones?: { readonly start?: string; readonly end?: string }
   readonly calendarReply?: string
   readonly guests: readonly { name: string; reply?: string; optional: boolean; resource: boolean }[]
   readonly omitted: boolean
@@ -56,7 +57,11 @@ function times(start: string, end?: string, startZone?: string, endZone?: string
   const first = moment(start, startZone)
   const last = end ? moment(end, endZone ?? startZone) : undefined
   if (!first || (end && !last)) return
-  if (!last) return { day: first.day, time: first.time, zone: first.zone }
+  const wallZones = {
+    start: first.ms === null ? first.zone : undefined,
+    end: last?.ms === null ? last.zone : undefined,
+  }
+  if (!last) return { day: first.day, time: first.time, zone: first.zone, wallZones }
   if (first.ms !== null && last.ms !== null && last.ms < first.ms) return
   if (first.ms === null && last.ms === null && first.zone === last.zone && end) {
     // Compare only the recorded wall times. No UTC offset is implied.
@@ -74,7 +79,7 @@ function times(start: string, end?: string, startZone?: string, endZone?: string
   }
   const time = last.zone === first.zone ? `${first.time} – ${other}${last.time}`
     : `${first.time} ${first.zone} – ${other}${last.time}`
-  return { day: first.day, time, zone: last.zone }
+  return { day: first.day, time, zone: last.zone, wallZones }
 }
 
 function human(person: Row | null) {

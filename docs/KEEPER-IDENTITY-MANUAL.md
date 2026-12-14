@@ -249,8 +249,9 @@ Use **도구 호출** to return to just the tool result cards.
   **패치 열기** to the current patch.
   - **마지막 신호** sits at the cable's newest delivery.
   - **Keeper 큐에 남음** counts the events the cable put in Keeper queues that
-    are still there, at the time the oldest one arrived. Once a Keeper takes
-    them, the next refresh drops the entry.
+    are still there, at the time the oldest one arrived. Once the turn that
+    received them ends, they leave the queue and the next refresh drops the
+    entry.
   - **전하지 않음** counts, for each fault, the events the cable could not
     deliver, at the time it last happened.
   - These entries do not establish receipt or completion.

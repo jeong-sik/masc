@@ -4,6 +4,11 @@ import { ConnectorCode, ConnectorProse } from './connector-prose'
 import { html } from '../../lib/html'
 import type { DocumentResult } from './connector-model'
 
+function sourceLine(href: string | null) {
+  const match = href?.match(/#L([1-9]\d*)(?:-L[1-9]\d*)?$/)
+  return match && Number.isSafeInteger(Number(match[1])) ? Number(match[1]) : undefined
+}
+
 export function ConnectorReader({ doc }: { readonly doc: DocumentResult }) {
   const [current, setCurrent] = useState(0)
   const index = current < doc.pages.length ? current : 0
@@ -27,7 +32,7 @@ export function ConnectorReader({ doc }: { readonly doc: DocumentResult }) {
         ${page.format === 'markdown' && !raw && page.text
           ? html`<${ConnectorProse} source=${page.text} base=${doc.href} />`
           : page.format && page.text
-            ? html`<${ConnectorCode} source=${page.text} language=${page.language ?? 'markdown'} />`
+            ? html`<${ConnectorCode} source=${page.text} language=${page.language ?? 'markdown'} firstLine=${sourceLine(doc.href)} />`
             : html`<p dir="auto">${page.text || '추출한 텍스트가 없습니다.'}</p>`}
       </div>
       ${doc.pages.length > 1 && html`

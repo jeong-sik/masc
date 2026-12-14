@@ -107,7 +107,8 @@ function readDocument(service: Service, envelope: Row | null): DocumentResult | 
       pages.push({ title: heading ?? `${slides ? '슬라이드' : '페이지'} ${pages.length + 1}`, text: text ?? '' })
     }
   } else if (!slides && entries === undefined) {
-    const markdown = asString(doc.markdown) ?? (doc.mimeType === 'text/markdown' ? asString(doc.text) : undefined)
+    const raw = doc.markdown ?? (doc.mimeType === 'text/markdown' ? doc.text : undefined)
+    const markdown = typeof raw === 'string' && raw.trim() ? raw : undefined
     const text = markdown ?? asString(doc.text) ?? pageText(asRecord(doc.body)?.content, false)
     if (text) pages.push({ title, text, ...(markdown && { format: 'markdown' as const }) })
   }

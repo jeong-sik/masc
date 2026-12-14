@@ -25,10 +25,22 @@ const parser = new Marked({
   },
 })
 
+// A link in a GitHub file resolves inside its repository. A leading slash
+// names the repository root, not the root of github.com.
+function relativeDocumentLink(target: string, base: string | null) {
+  if (!base || target.startsWith('//') || target.includes('\\')) return
+  const origin = parseUrl(base)
+  if (!origin) return
+  const blob = origin.hostname === 'github.com' && origin.pathname.match(/^\/([\w.-]+\/[\w.-]+)\/blob\/([^/]+)\//)
+  if (!blob) return target.startsWith('/') ? parseUrl(target, base)?.href : undefined
+  const root = blob[0]
+  const link = parseUrl(target.startsWith('/') ? root + target.slice(1) : target, base)
+  if (link?.origin === origin.origin && link.pathname.startsWith(root)) return link.href
+}
+
 function destination(target: string | null, base: string | null) {
   if (!target) return
-  const resolved = base && target.startsWith('/') && !target.startsWith('//') && !target.includes('\\')
-    ? parseUrl(target, base)?.href : target
+  const resolved = parseUrl(target)?.href ?? relativeDocumentLink(target, base)
   const url = serviceLink(resolved, 'github.com', 'docs.google.com', 'drive.google.com', 'www.notion.so',
     'notion.so', '.notion.site', 'app.asana.com', '.atlassian.net', 'developer.apple.com', 'www.figma.com')
   if (!url || isSecretJsonValue(url)) return
@@ -38,18 +50,22 @@ function destination(target: string | null, base: string | null) {
   return url
 }
 
-export function ConnectorCode({ source, language }: { readonly source: string; readonly language: string }) {
+export function ConnectorCode({ source, language, firstLine }: {
+  readonly source: string
+  readonly language: string
+  readonly firstLine?: number | null
+}) {
   if (language === 'diff' || language === 'patch' || language.startsWith('diff:')) {
     return html`<${UnifiedDiffView} diffText=${source} language=${language.split(':')[1]} allowSplit />`
   }
-  return html`<${HighlightedCodeBlock} source=${source} rawLang=${language} />`
+  return html`<${HighlightedCodeBlock} source=${source} rawLang=${language} firstLine=${firstLine} />`
 }
 
 function prose(source: string, base: string | null, format: 'markdown' | 'html') {
   const markup = format === 'markdown' ? parser.parse(source, { async: false }) : source
   const fragment = document.createElement('template')
   fragment.innerHTML = sanitizeHtml(markup, {
-    ALLOWED_TAGS: tags, ALLOWED_ATTR: ['href', 'class', 'align', 'start'],
+    ALLOWED_TAGS: tags, ALLOWED_ATTR: ['href', 'class', 'align', 'start', 'rowspan', 'colspan'],
     ALLOW_DATA_ATTR: false, ALLOW_ARIA_ATTR: false,
   })
   if (!fragment.content.children.length && markup.includes('<') && fragment.content.textContent === markup) return null
@@ -69,7 +85,7 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
         data-done=${done}>${element.textContent}</span>`
     }
     if (tag === 'pre') {
-      const code = element.querySelector(':scope > code')
+      const code = element.childNodes.length === 1 ? element.querySelector(':scope > code') : null
       const text = (code ?? element).textContent ?? ''
       const lang = code?.className.match(/^language-([a-z0-9_:+.-]+)$/i)?.[1]?.toLowerCase() ?? ''
       return html`<${ConnectorCode} key=${key} source=${text.replace(/\n$/, '')} language=${lang} />`
@@ -87,7 +103,9 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
     }
     if (tag === 'td' || tag === 'th') {
       const align = element.getAttribute('align')
-      if (align === 'left' || align === 'right' || align === 'center') return createElement(tag, { key, style: { textAlign: align } }, children)
+      const cell = element as HTMLTableCellElement
+      const style = align === 'left' || align === 'right' || align === 'center' ? { textAlign: align } : undefined
+      return createElement(tag, { key, style, colSpan: cell.colSpan, rowSpan: cell.rowSpan }, children)
     }
     return createElement(tag, { key }, children)
   }

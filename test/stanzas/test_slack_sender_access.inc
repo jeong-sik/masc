@@ -11,4 +11,4 @@
 (test
  (name test_slack_sender_access)
  (modules test_slack_sender_access)
- (libraries masc masc_test_deps jose mirage-crypto-pk mirage-crypto-rng.unix ptime yojson))
+ (libraries masc masc_test_deps slack_id_token_fixture ptime yojson))

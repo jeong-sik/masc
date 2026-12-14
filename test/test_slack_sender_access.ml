@@ -26,14 +26,7 @@ let client_id = "fixture-client.slack"
 let nonce = "nonce-of-this-link"
 let token_now_s = 1_797_206_400
 
-let key =
-  lazy
-    (Mirage_crypto_rng_unix.use_default ();
-     Jose.Jwk.make_priv_rsa ~use:`Sig (Mirage_crypto_pk.Rsa.generate ~bits:2048 ()))
-;;
-
 let proof account =
-  let key = Lazy.force key in
   let claims =
     [ "iss", `String Oidc_slack.issuer
     ; "aud", `String client_id
@@ -44,24 +37,17 @@ let proof account =
     ; "https://slack.com/user_id", `String account
     ]
   in
-  let token =
-    match
-      Jose.Jws.sign
-        ~header:(Jose.Header.make_header ~typ:"JWT" key)
-        ~payload:(Yojson.Safe.to_string (`Assoc claims))
-        key
-    with
-    | Ok jws -> Jose.Jws.to_string jws
-    | Error (`Msg message) -> fail message
-  in
-  let jwks =
-    Yojson.Safe.to_string
-      (`Assoc [ "keys", `List [ Jose.Jwk.to_pub_json (Jose.Jwk.pub_of_priv key) ] ])
-  in
   match Ptime.of_float_s (Float.of_int token_now_s) with
   | None -> fail "the clock left the range of Ptime"
   | Some now ->
-    (match Oidc_slack.verify ~jwks ~now ~client_id ~nonce token with
+    (match
+       Oidc_slack.verify
+         ~jwks:(Slack_id_token_fixture.jwks ())
+         ~now
+         ~client_id
+         ~nonce
+         (Slack_id_token_fixture.sign claims)
+     with
      | Ok identity -> identity
      | Error error -> failf "the fixture token was refused: %s" (Oidc_slack.error_to_string error))
 ;;

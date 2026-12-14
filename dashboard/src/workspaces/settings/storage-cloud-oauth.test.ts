@@ -21,7 +21,7 @@ const GOOGLE_SETUP = {
   limits: ['만든 계정 하나만 로그인합니다.'],
 }
 
-function drivePreset(registeredName: string | null) {
+function drivePreset(registeredName: string | null, defaultNameTaken = false) {
   return {
     id: 'google-drive-0123456789ab',
     provider: 'GOOGLE_DRIVE',
@@ -30,7 +30,15 @@ function drivePreset(registeredName: string | null) {
     targetPath: '/Users/me/Library/CloudStorage/GoogleDrive-me@example.com/My Drive/MASC',
     directoryExists: registeredName !== null,
     registeredName,
-    defaultNameTaken: false,
+    defaultNameTaken,
+  }
+}
+
+function sharedFolder(name: string, directoryVerified: boolean) {
+  return {
+    backend: 'LOCAL', s3: null, laneGrants: [], volume: null, name,
+    path: `/Users/me/Library/CloudStorage/GoogleDrive-me@example.com/My Drive/MASC`,
+    revision: `${name}-1`, directoryVerified, grants: [],
   }
 }
 
@@ -59,6 +67,7 @@ function setupCloudOAuthHost() {
   const state = {
     keepers: ['sangsu', 'composer'],
     presets: [] as unknown[],
+    folders: [] as unknown[],
     keepersFails: false,
     googleAppOnFile: false,
     dropboxAttached: false,
@@ -129,7 +138,7 @@ function setupCloudOAuthHost() {
     const url = new URL(String(request), 'http://localhost')
     if (url.pathname === '/graphql') {
       return jsonReply({
-        data: { sharedStorage: [], sharedStorageAddons: [], sharedStoragePresets: state.presets },
+        data: { sharedStorage: state.folders, sharedStorageAddons: [], sharedStoragePresets: state.presets },
       })
     }
     if (url.pathname === '/api/v1/gate/keepers') {
@@ -273,12 +282,15 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
   })
 
   it.each([
-    ['missing', [], '내려받기 페이지 열기'],
-    ['found', [drivePreset(null)], '바로 연결을 누르세요'],
-    ['connected', [drivePreset('gdrive')], 'gdrive'],
-  ] as const)('offers the folder route by what the server found: %s', async (kind, presets, shown) => {
+    ['missing', [], [], '내려받기 페이지 열기'],
+    ['found', [drivePreset(null)], [], '바로 연결을 누르세요'],
+    ['found', [drivePreset(null, true)], [], '다른 이름으로 연결하세요'],
+    ['connected', [drivePreset('gdrive')], [sharedFolder('gdrive', true)], 'gdrive'],
+    ['needs_check', [drivePreset('gdrive')], [sharedFolder('gdrive', false)], '경로를 확인해야 합니다'],
+  ] as const)('offers the folder route by what the server found: %s', async (kind, presets, folders, shown) => {
     const server = setupCloudOAuthHost()
     server.presets = [...presets]
+    server.folders = [...folders]
     const view = render(html`<${SharedStoragePanel} />`)
     const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
     const route = await section.findByRole('region', { name: '길 1 · 폴더로 연결' })

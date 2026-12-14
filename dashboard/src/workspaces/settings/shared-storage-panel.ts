@@ -17,7 +17,7 @@ import {
   type GrantEdit, type PresetRegistrationInput, type Receipt, type S3RegistrationInput,
 } from './storage-grants'
 import { StorageCloudOAuth } from './storage-cloud-oauth'
-import type { GoogleDriveFolder } from './storage-google-drive-routes'
+import { driveFolderState } from './storage-google-drive-routes'
 import { StorageQuickConnect } from './storage-quick-connect'
 import { StorageS3Connect } from './storage-s3-connect'
 import { VolumeMeter } from './storage-volume-meter'
@@ -217,17 +217,13 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const observed = inventory.kind === 'value' ? inventory.data.sharedStorage : null
   const running = inventory.kind === 'value' ? (inventory.data.sharedStorageAddons ?? []) : []
   const presets = inventory.kind === 'value' ? (inventory.data.sharedStoragePresets ?? []) : []
-  const drivePreset = presets.find(preset => preset.provider === 'GOOGLE_DRIVE')
-  const googleDriveFolder: GoogleDriveFolder = inventory.kind !== 'value'
-    ? null
-    : drivePreset?.registeredName
-      ? { kind: 'connected', name: drivePreset.registeredName }
-      : drivePreset ? { kind: 'found' } : { kind: 'missing' }
   const addons = addon ? running.filter(a => a.installationId === addon.installationId
     && a.workerRevision === addon.workerRevision) : running
   const folders = keeper && observed
     ? observed.filter(folder => folder.grants.some(g => g.keeperName === keeper))
     : observed
+  const verifiedNames = new Set(folders?.filter(folder => folder.directoryVerified).map(folder => folder.name))
+  const googleDriveFolder = driveFolderState(inventory.kind === 'value', presets, verifiedNames)
   const failed = inventory.kind === 'failed' || inventory.kind === 'absent'
   const allowed = canManageWorkspaceContent(authSession.value)
   const epoch = sessionEpoch.value
@@ -425,7 +421,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       ${!addon && !keeper && allowed && presets.length > 0 && html`
         <${StorageQuickConnect}
           presets=${presets}
-          verifiedNames=${new Set(folders?.filter(folder => folder.directoryVerified).map(folder => folder.name))}
+          verifiedNames=${verifiedNames}
           busy=${saving}
           blocked=${blocked}
           connectingId=${connectingId}

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { html } from '../../lib/html'
+import type { StoragePreset } from '../shared-storage'
 
 // Google's download page for Drive for desktop (macOS and Windows only).
 const GOOGLE_DRIVE_DESKTOP_URL = 'https://www.google.com/drive/download/'
@@ -13,10 +14,33 @@ const DRIVE_FOLDER_SHOWN = '~/Library/CloudStorage/GoogleDrive-<메일>/내 드�
  * null until the shared-storage presets are read.
  */
 export type GoogleDriveFolder =
-  | { readonly kind: 'connected'; readonly name: string }
-  | { readonly kind: 'found' }
+  | { readonly kind: 'connected'; readonly names: readonly string[] }
+  | { readonly kind: 'needs_check'; readonly names: readonly string[] }
+  | { readonly kind: 'found'; readonly oneTouch: boolean }
   | { readonly kind: 'missing' }
   | null
+
+/**
+ * Reads the server's folder scan the way the one-touch cards above read it:
+ * a registered folder counts as connected only when its directory exists and
+ * the folder list verified it. Every Google Drive account the scan found counts.
+ */
+export function driveFolderState(
+  loaded: boolean,
+  presets: readonly StoragePreset[],
+  verifiedNames: ReadonlySet<string>,
+): GoogleDriveFolder {
+  if (!loaded) return null
+  const drives = presets.filter(preset => preset.provider === 'GOOGLE_DRIVE')
+  const registered = drives.flatMap(preset => preset.registeredName
+    ? [{ name: preset.registeredName, ok: preset.directoryExists && verifiedNames.has(preset.registeredName) }]
+    : [])
+  const ok = registered.filter(folder => folder.ok).map(folder => folder.name)
+  if (ok.length > 0) return { kind: 'connected', names: ok }
+  if (registered.length > 0) return { kind: 'needs_check', names: registered.map(folder => folder.name) }
+  if (drives.length > 0) return { kind: 'found', oneTouch: drives.some(preset => !preset.defaultNameTaken) }
+  return { kind: 'missing' }
+}
 
 // The one-touch card the folder route ends on, drawn so the operator knows
 // what to look for above.
@@ -34,15 +58,25 @@ function FolderRouteBody({ folder }: { readonly folder: GoogleDriveFolder }) {
   switch (folder.kind) {
     case 'connected':
       return html`
-        <p className="storage-verified">공유 폴더 <code>${folder.name}</code>로 연결했습니다. 위 목록에서 Keeper 권한을 정하세요.</p>
+        <p className="storage-verified">공유 폴더 <code>${folder.names.join(', ')}</code>로 연결했습니다. 위 목록에서 Keeper 권한을 정하세요.</p>
+      `
+    case 'needs_check':
+      return html`
+        <p className="storage-warning">공유 폴더 <code>${folder.names.join(', ')}</code>의 경로를 확인해야 합니다. 위 「원터치 폴더 연결」의 Google Drive 카드를 보세요.</p>
       `
     case 'found':
       return html`
         <ol className="ap-oauth-guide" aria-label="폴더로 연결하는 순서">
-          <li>
-            <span className="ap-oauth-say">이 서버에서 Google Drive 폴더를 찾았습니다. 위 「원터치 폴더 연결」에서 이 카드의 바로 연결을 누르세요.</span>
-            <${OneTouchShot} />
-          </li>
+          ${folder.oneTouch
+            ? html`
+              <li>
+                <span className="ap-oauth-say">이 서버에서 Google Drive 폴더를 찾았습니다. 위 「원터치 폴더 연결」에서 Google Drive 카드의 바로 연결을 누르세요.</span>
+                <${OneTouchShot} />
+              </li>`
+            : html`
+              <li>
+                <span className="ap-oauth-say">이 서버에서 Google Drive 폴더를 찾았습니다. 기본 이름이 이미 쓰이고 있으니, 위 「원터치 폴더 연결」의 Google Drive 카드에서 다른 이름으로 연결하세요.</span>
+              </li>`}
           <li><span className="ap-oauth-say">연결되면 위 공유 폴더 목록에서 Keeper 권한을 정하세요.</span></li>
         </ol>
       `
@@ -62,7 +96,7 @@ function FolderRouteBody({ folder }: { readonly folder: GoogleDriveFolder }) {
             </div>
           </li>
           <li>
-            <span className="ap-oauth-say">이 화면을 새로 고치고 위 「원터치 폴더 연결」에서 이 카드의 바로 연결을 누르세요.</span>
+            <span className="ap-oauth-say">이 화면을 새로 고치고 위 「원터치 폴더 연결」에서 Google Drive 카드의 바로 연결을 누르세요.</span>
             <${OneTouchShot} />
           </li>
         </ol>

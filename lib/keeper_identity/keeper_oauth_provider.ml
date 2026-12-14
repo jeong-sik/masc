@@ -219,8 +219,8 @@ let setup_step entries =
       | None, Some _ ->
         Error (Wrong_type { field = "value_from"; expected = "\"callback_url\"" })
       | Some _, Some _ ->
-        Error (Wrong_type { field = "value"; expected = "value or value_from, not both" })
-      | None, None -> Error (Missing_field "value")
+        Error (Wrong_type { field = "value_from"; expected = "absent when value is given" })
+      | None, None -> Error (Missing_field "value or value_from")
     in
     Ok (Type_in { field; button; entry; say })
   | "tick" ->

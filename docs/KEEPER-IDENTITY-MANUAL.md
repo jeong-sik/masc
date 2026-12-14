@@ -60,13 +60,15 @@ answer says whether a secret is on file and never what it is.
 enter it against any one of them, and Gmail, Drive, Docs, Sheets, Slides,
 Calendar, Chat and Contacts all read it. A client belongs to an authorization
 server rather than to a resource, and all eight sit behind the same
-`accounts.google.com`. The app form shows Google's personal setup shortcut
-and the steps people miss.
+`accounts.google.com`. The app form, and the Google Drive card under
+Settings → Storage, link Google's personal setup page and draw each step as
+the control that page shows.
 
-**With several Google accounts** the app stays one. Add each account under
-Audience → Test users and sign each one in on its own Keeper: a Keeper holds
-one account per service. A group and its cables bring the results to one
-Keeper.
+**With several Google accounts** only one connects for now. An app made on
+the personal setup page signs in only the Google account that made it;
+another account is refused with `client_user_mismatch`. masc stores one Google
+app so far. Giving each account its own app is in the RFC
+`docs/rfc/RFC-a-keeper-connects-several-accounts-of-one-service.md`.
 
 ### In order
 
@@ -479,7 +481,7 @@ Drop a TOML into `config/identity/` and rebuild. No OCaml. The file name and
 | `client_group` | which app to share; defaults to `id` |
 | `callback` | `"loopback"` for a service that accepts only an RFC 8252 redirect (`http://127.0.0.1:<port>/api/v1/keepers/oauth/callback`); `"https"` for a service that refuses plain `http://` loopback redirects and requires an `https://` callback (via `MASC_HTTP_BASE_URL` or an `https://` request, e.g. Slack and Calendly); absent follows the address the request arrived on (falling back to `MASC_HTTP_BASE_URL` or the bound loopback address). Measure `"loopback"` or `"https"` before writing it. |
 | `[authorize_params]` | anything the service asks for beyond the specs |
-| `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `notes` what that page does not tell you. The dashboard's app form lists them below the Callback URL |
+| `[client_setup]` | for a service whose app you make yourself: `url` is the https page that makes it, `limits` what an app made there cannot do. What to do on that page goes in `[[client_setup.steps]]`, in order. `look` is `type_in` (a text field: `value` or `value_from = "callback_url"`, and an optional `button`), `tick` (a checkbox), `press` (a button) or `copy_back` (`fields` brought back to masc); `field` is the page's own label and `say` the instruction. The dashboard's app form draws each step as that control |
 
 Write the two tables last. A key below a table header belongs to that table:
 `callback` written under `[authorize_params]` is sent to the service as an

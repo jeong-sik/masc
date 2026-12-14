@@ -435,6 +435,20 @@ let place ?(history = empty_history) base_path (transfer : P.accepted_transfer) 
     ~base_path ~keeper_name:transfer.to_keeper ~transfer
     ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())
 
+let test_legacy_arrival_conflict () =
+  List.iter (fun (source : Q.stimulus) ->
+    with_workspace (fun base_path ->
+      let damaged = {source with arrived_at=Float.infinity} in
+      ok (P.update_result ~base_path ~keeper_name (fun q -> Q.enqueue q damaged));
+      P.For_testing.reset_snapshot_cache_for_testing ();
+      let before = pending base_path in
+      Alcotest.(check bool) "legacy infinite arrival survives loading" true
+        (List.map (fun (s : S.pending_selection) -> s.source) before = [damaged]);
+      Alcotest.(check bool) "invalid pending row cannot confirm a valid retry" true
+        (Result.is_error (send base_path source));
+      Alcotest.(check bool) "the damaged source remains pending" true (pending base_path = before)))
+    [approved "task-bad-time"; rejected "invalid clock"]
+
 let test_invalid_verdict_input () =
   let approval = approved "task-alias" and rejection = rejected "needs work" in
   let edit f = match approval.payload with
@@ -911,6 +925,8 @@ let () =
           test_archived_completion
       ; Alcotest.test_case "operation ids belong to the sending keeper" `Quick test_operation_owner
       ; Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
+      ; Alcotest.test_case "an invalid pending arrival cannot confirm a finite retry"
+          `Quick test_legacy_arrival_conflict
       ; Alcotest.test_case "unusable verdict cannot authorize publication or transfer"
           `Quick test_invalid_verdict_input
       ; Alcotest.test_case "invalid outgoing identity" `Quick test_bad_transfer_sender

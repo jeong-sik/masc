@@ -105,7 +105,7 @@ let write_meta config ~keeper_name ~trace_id ~paused =
   meta
 ;;
 
-let with_transfer_lane f =
+let with_transfer_lane ?(source_of = Fun.id) f =
   let base_path = Filename.temp_dir "keeper-paused-transfer-transaction" "" in
   Fun.protect
     ~finally:(fun () ->
@@ -156,6 +156,7 @@ let with_transfer_lane f =
          ; payload = Queue.Hitl_resolved resolution
          }
        in
+       let source = source_of source in
        Persistence.update_result ~base_path ~keeper_name:from_keeper (fun pending ->
          Queue.enqueue pending source)
        |> require_ok "seed transfer source";
@@ -171,7 +172,7 @@ let with_transfer_lane f =
        let request : Transaction.request =
          { source
          ; source_incarnation
-         ; continuation_binding = Receipt.Routed channel
+         ; continuation_binding = Receipt.continuation_binding_of_source source
          ; operator_operation_id = "operator-transfer-1"
          }
        in
@@ -530,18 +531,49 @@ let transfer_receipt ~from_keeper ~to_keeper ~source_trace ~target_trace
   }
 ;;
 
-let stage_source_ack ?(applied_at = 2.) config ~from_keeper ~to_keeper ~source_trace ~target_trace
-      (request : Transaction.request) =
-  let receipt = transfer_receipt ~from_keeper ~to_keeper
-      ~source_trace ~target_trace request in
-  (match
+let save_intent config ~from_keeper receipt =
+  match
      Receipt.with_keeper_lock config ~keeper_name:from_keeper (fun lock ->
        Receipt.save_if_absent lock config receipt)
    with
    | Ok (Ok Receipt.Created) -> ()
    | Ok (Ok Receipt.Queue_conflict) -> Alcotest.fail "source operation already taken"
    | Ok (Ok (Receipt.Existing _)) -> Alcotest.fail "prepared receipt already existed"
-   | Ok (Error detail) | Error detail -> Alcotest.fail detail);
+   | Ok (Error detail) | Error detail -> Alcotest.fail detail
+;;
+
+let test_legacy_intent_before_ack () =
+  let source_of (source : Queue.stimulus) =
+    let row : Queue.task_outcome =
+      { to_task_id="task-before-ack"; to_verification_id="approval-id"
+      ; to_producer=" paused-transfer-source "
+      ; to_authority=Masc_domain.Human_operator {operator_id="judge"} } in
+    {source with post_id=Queue.task_outcome_post_id row; payload=Queue.Task_outcome row}
+  in
+  with_transfer_lane ~source_of @@ fun config from_keeper to_keeper source_meta target_meta request ->
+  let receipt = transfer_receipt ~from_keeper ~to_keeper
+      ~source_trace:source_meta.runtime.trace_id ~target_trace:target_meta.runtime.trace_id request in
+  save_intent config ~from_keeper receipt;
+  let base_path = config.Workspace.base_path in
+  let load keeper_name = Persistence.load_state_result ~base_path ~keeper_name
+      |> require_ok "inspect legacy transfer" in
+  let before = load from_keeper in
+  let run = Transaction.transfer_pending config ~from_keeper ~to_keeper request
+    |> Result.map_error Transaction.error_to_string |> require_ok "load earlier intent" in
+  Alcotest.(check bool) "the saved intent remains exact" true
+    (run.commit_status = Transaction.Already_committed && Receipt.equal receipt run.receipt);
+  Alcotest.(check bool) "no new ACK, revision or outbox" true (before = load from_keeper);
+  Alcotest.(check bool) "no projection at target" true (State.pending_selections (load to_keeper) = []);
+  match run.projection with
+  | Committed_followup_failed (Committed_projection_failed {stage=Source_ack; _}) -> ()
+  | _ -> Alcotest.fail "an ambiguous saved intent authorized source removal"
+;;
+
+let stage_source_ack ?(applied_at = 2.) config ~from_keeper ~to_keeper ~source_trace ~target_trace
+      (request : Transaction.request) =
+  let receipt = transfer_receipt ~from_keeper ~to_keeper
+      ~source_trace ~target_trace request in
+  save_intent config ~from_keeper receipt;
   let causal : Keeper_registry_event_queue.accepted_transfer =
     { source = request.source
     ; source_incarnation = request.source_incarnation
@@ -1185,6 +1217,7 @@ let () =
         ; Alcotest.test_case "target metadata has another name" `Quick (test_metadata_owner false)
         ; Alcotest.test_case "reconstruct the whole compact receipt"
             `Quick test_compact_transfer_rechecks_all_fields
+        ; Alcotest.test_case "ambiguous saved intent before source ACK" `Quick test_legacy_intent_before_ack
         ; Alcotest.test_case "source receipt time mismatch" `Quick test_wrong_transfer_time
         ; Alcotest.test_case "refuse a conflicting target before accepting the transfer"
             `Quick test_new_transfer_checks

@@ -109,8 +109,10 @@ let return_signature ~owner ~arrival (transfer : State.accepted_transfer) =
 let inspect source_kind (source : Q.stimulus) state =
   let observe ~terminal (candidate : Q.stimulus) =
     let target = String.equal candidate.post_id source.post_id in
-    let exact = target && Q.stimulus_identity_equal source
-        {candidate with urgency = source.urgency} in
+    (* A retry may differ in time and priority. It cannot turn an
+       unusable stored source into evidence for a Workspace ACK. *)
+    let exact = target && Result.is_ok (Keeper_verdict_input.check candidate)
+        && Q.stimulus_identity_equal source {candidate with urgency = source.urgency} in
     Laws.observe target exact terminal
   in
   let candidates = List.filter (fun (entry : State.pending_selection) ->
@@ -140,7 +142,8 @@ let inspect source_kind (source : Q.stimulus) state =
     | State.Current_receipt r -> full r acc (State.transition_source r.transition)
     | State.Projected_witness witness ->
       let target = String.equal witness.post_id source.post_id in
-      let exact = target && source_kind = witness.source_kind
+      let exact = target && Float.is_finite witness.source_arrived_at
+          && source_kind = witness.source_kind
           && String.equal witness.source_ref
                (State.source_snapshot_ref {source with urgency = witness.urgency;
                                                        arrived_at = witness.source_arrived_at}) in

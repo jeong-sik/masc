@@ -2059,14 +2059,20 @@ let transfer_pending_accepted_result
     (fun owner state ->
        if not (accepts_transfer owner Outgoing transfer)
        then Error "source transfer owner does not match the durable queue owner"
-       else commit_transition_unlocked
-         owner
-         ~after_commit
-         (State.transfer_pending_accepted
-            ~applied_at
-            ~transfer)
-         state
-       |> Result.map fst)
+       else
+         (* A saved operator intent can predate verdict validation.
+            A new source removal still needs valid input. Replaying a
+            committed source or loading its WAL must remain possible. *)
+         let apply state =
+           let open Result.Syntax in
+           let* next, outcome = State.transfer_pending_accepted ~applied_at ~transfer state in
+           let+ () = match outcome with
+             | Transition_already_applied _ -> Ok ()
+             | Transition_applied _ -> Keeper_verdict_input.check transfer.source
+           in
+           next, outcome
+         in
+         commit_transition_unlocked owner ~after_commit apply state |> Result.map fst)
 ;;
 
 let ack_source_terminal_with ~before_write

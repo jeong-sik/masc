@@ -69,7 +69,7 @@ val light_runtime_resolution_json :
     heavy runtime-resolution checks on the header hot path. *)
 
 val shell_light_runtime_resolution :
-  profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
+  profiles:Server_routes_http_runtime_health_fleet.shell_profiles ->
   fleet:shell_fleet option ->
   Workspace.config -> Yojson.Safe.t
 (** Complete the shell pair, reading independently when the full section

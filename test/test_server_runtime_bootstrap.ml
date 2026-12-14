@@ -1675,17 +1675,32 @@ let test_shell_fleet_observation () =
           let module Info = Server_dashboard_http_runtime_info in
           let _, fleet = Info.shell_runtime_resolution config in
           let fleet = Option.get fleet in
-          let profiles () = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
-          let light profile_snapshot () =
-            Info.shell_light_runtime_resolution ~profile_snapshot ~fleet:(Some fleet) config
+          let profiles () = Server_routes_http_runtime_health_fleet.read_shell_profiles config in
+          let light profiles () =
+            Info.shell_light_runtime_resolution ~profiles ~fleet:(Some fleet) config
           in
           let captured = profiles () in
           ignore (during "same membership and epoch" 0. (light captured) : Yojson.Safe.t);
           write_config_root_keeper_toml config_root "another";
           ignore (during "different declared set" 1. (light (profiles ())) : Yojson.Safe.t);
+          let before_switch = profiles () in
+          write_config_root_keeper_toml ~autoboot_enabled:false config_root "another";
           (match Mcp_server.set_workspace_config state config with
            | Error error -> Alcotest.fail (Mcp_server.workspace_switch_error_to_string error)
            | Ok () -> ());
+          let _, replacement = Info.shell_runtime_resolution config in
+          let has_another runtime =
+            runtime |> member "keeper_fleet_safety" |> member "autoboot_enabled_keeper_names"
+            |> to_list |> List.map to_string |> List.mem "another"
+          in
+          let check_scope label fleet =
+            let runtime = Info.shell_light_runtime_resolution
+                ~profiles:before_switch ~fleet config in
+            Alcotest.(check bool) label false (has_another runtime)
+          in
+          check_scope "a missing full result ignores the old profile" None;
+          check_scope "a new full result cannot validate an older profile" replacement;
+          write_config_root_keeper_toml config_root "another";
           ignore (during "a new epoch at identical paths" 1. (light captured) : Yojson.Safe.t))))
 ;;
 

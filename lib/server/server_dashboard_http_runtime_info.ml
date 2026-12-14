@@ -1955,7 +1955,7 @@ let tools_runtime_resolution_json config =
   fst (runtime_resolution_json_with_fleet_fields fields config)
 ;;
 
-let render_light_runtime ?profile_snapshot ?fleet (config : Workspace.config) =
+let render_light_runtime ~fleet_fields (config : Workspace.config) =
   let build = Build_identity.current () in
   let base_path_input =
     Env_config_core.base_path_source_opt ()
@@ -1975,13 +1975,7 @@ let render_light_runtime ?profile_snapshot ?fleet (config : Workspace.config) =
     | Some server_repo_path -> server_workspace_mismatch ~server_repo_path config
     | None -> false
   in
-  let fleet_fields =
-    match fleet, profile_snapshot with
-    | Some observation, Some profile_snapshot ->
-      Fleet.paired_light_fields ~config ~profile_snapshot observation
-    | _ ->
-      Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ?profile_snapshot ()
-  in
+  let fleet_fields = fleet_fields () in
   let fleet_safety =
     match List.assoc_opt "keeper_fleet_safety" fleet_fields with
     | Some ((`Assoc _) as json) -> Some json
@@ -2049,11 +2043,15 @@ let render_light_runtime ?profile_snapshot ?fleet (config : Workspace.config) =
 ;;
 
 let light_runtime_resolution_json ?profile_snapshot config =
-  render_light_runtime ?profile_snapshot config
+  let fleet_fields () =
+    Server_routes_http_runtime.keeper_fleet_runtime_resolution_light_fields ?profile_snapshot ()
+  in
+  render_light_runtime ~fleet_fields config
 ;;
 
-let shell_light_runtime_resolution ~profile_snapshot ~fleet config =
-  render_light_runtime ~profile_snapshot ?fleet config
+let shell_light_runtime_resolution ~profiles ~fleet config =
+  let fleet_fields () = Fleet.paired_light_fields ~config ~profiles ~fleet in
+  render_light_runtime ~fleet_fields config
 ;;
 
 (* A source change invalidates this cache

@@ -790,8 +790,7 @@ let light_fields ~phase_snapshot reading =
   @ [ "fd_accountant", fd_accountant_snapshot_json () ]
 ;;
 
-let keeper_fleet_runtime_resolution_light_fields ?profile_snapshot () =
-  let scope = current_scope () in
+let light_fields_for_scope ?profile_snapshot scope =
   let phase_snapshot = phases_for scope in
   let read (scope : Mcp_server.workspace_scope) =
     let config = scope.config in
@@ -805,19 +804,50 @@ let keeper_fleet_runtime_resolution_light_fields ?profile_snapshot () =
   light_fields ~phase_snapshot (Option.map read scope)
 ;;
 
-let same_scope config observation =
-  match current_scope () with
-  | Some scope ->
-    scope.config == config
-    && Mcp_server.Workspace_scope_epoch.equal scope.epoch observation.scope.epoch
+let keeper_fleet_runtime_resolution_light_fields ?profile_snapshot () =
+  light_fields_for_scope ?profile_snapshot (current_scope ())
+;;
+
+type shell_profiles =
+  { snapshot : Keeper_types_profile.keeper_profile_snapshot
+  ; observed_epoch : Mcp_server.Workspace_scope_epoch.t option
+  }
+
+(* Profile collection can yield before we observe the full fleet. The
+   fleet's later epoch alone cannot vouch for these earlier declarations. *)
+let read_shell_profiles config =
+  let observed_epoch =
+    match current_scope () with
+    | Some scope when scope.config == config -> Some scope.epoch
+    | Some _ | None -> None
+  in
+  let snapshot = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
+  { snapshot; observed_epoch }
+;;
+
+let shell_profile_snapshot profiles = profiles.snapshot
+
+let scope_matches config scope epoch =
+  match scope with
+  | Some (scope : Mcp_server.workspace_scope) ->
+    scope.config == config && Mcp_server.Workspace_scope_epoch.equal scope.epoch epoch
   | None -> false
 ;;
 
-let paired_light_fields ~config ~profile_snapshot observation =
-  if same_scope config observation
-  then (
-    match with_matching_profiles observation.reading profile_snapshot with
-    | Some reading -> light_fields ~phase_snapshot:observation.phases (Some reading)
-    | None -> keeper_fleet_runtime_resolution_light_fields ~profile_snapshot ())
-  else keeper_fleet_runtime_resolution_light_fields ()
+let paired_light_fields ~config ~profiles ~fleet =
+  (* Pin every fallback to the same scope we checked. A standalone light
+     view and a failed full section have no fleet, but both still have
+     the epoch from before their profile read. *)
+  let scope = current_scope () in
+  match profiles.observed_epoch with
+  | Some epoch when scope_matches config scope epoch ->
+    let profile_snapshot = profiles.snapshot in
+    let read () = light_fields_for_scope ~profile_snapshot scope in
+    (match fleet with
+     | Some observation when scope_matches config scope observation.scope.epoch ->
+       (match with_matching_profiles observation.reading profile_snapshot with
+        | Some reading -> light_fields ~phase_snapshot:observation.phases (Some reading)
+        | None -> read ())
+     | Some _ | None -> read ())
+  | Some _ | None -> light_fields_for_scope scope
 ;;

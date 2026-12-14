@@ -86,7 +86,14 @@ type shell_fleet
 
 val shell_fleet_fields : unit -> (string * Yojson.Safe.t) list * shell_fleet option
 
+type shell_profiles
+(** A profile snapshot bound to the workspace epoch before collection.
+    Its lifetime is a single shell publication. *)
+
+val read_shell_profiles : Workspace.config -> shell_profiles
+val shell_profile_snapshot : shell_profiles -> Keeper_types_profile.keeper_profile_snapshot
+
 val paired_light_fields :
   config:Workspace.config ->
-  profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  shell_fleet -> (string * Yojson.Safe.t) list
+  profiles:shell_profiles ->
+  fleet:shell_fleet option -> (string * Yojson.Safe.t) list

@@ -435,6 +435,119 @@ let place ?(history = empty_history) base_path (transfer : P.accepted_transfer) 
     ~base_path ~keeper_name:transfer.to_keeper ~transfer
     ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())
 
+let test_damaged_sibling_replay () =
+  List.iter (fun arrived_at ->
+    with_workspace (fun base_path ->
+      let damaged = {(approved "task-bad-clock") with arrived_at} in
+      let live = approved "task-live-clock" in
+      ok (P.update_result ~base_path ~keeper_name (fun q -> Q.enqueue q damaged));
+      let initial = List.hd (pending base_path) in
+      check Verdict_pending (send base_path live);
+      Alcotest.(check bool) "a stored NaN is a stable observation" true
+        (Result.is_ok (P.observe_state_result ~base_path ~keeper_name));
+      let selection = List.find (fun (row : S.pending_selection) -> row.source=live)
+          (pending base_path) in
+      let file = Filename.concat (directory base_path) P.snapshot_filename in
+      let original = In_channel.with_open_bin file In_channel.input_all in
+      (match ok (P.terminalize_pending_turn_completed_result
+                   ~base_path ~keeper_name ~applied_at:4. ~selection ()) with
+       | Turn_terminal_committed (Transition_applied _) -> ()
+       | _ -> Alcotest.fail "the valid sibling could not finish");
+      let journal = wal base_path in
+      Alcotest.(check int) "one physical WAL row" 1
+        (List.length (String.split_on_char '\n' journal) - 1);
+      (* The rename may not have survived. Only the pre-state and WAL remain. *)
+      let rec change = function
+        | `Float t when not (Float.is_finite t) -> `Float 0.
+        | `List entries -> `List (List.map change entries)
+        | `Assoc fields -> `Assoc (List.map (fun (k,v) -> k,change v) fields)
+        | value -> value in
+      let altered = change (Yojson.Safe.from_string original) |> Yojson.Safe.to_string in
+      ok (Fs_compat.save_file_atomic file altered);
+      P.For_testing.reset_snapshot_cache_for_testing ();
+      Alcotest.(check bool) "a different sibling still prevents WAL replay" true
+        (Result.is_error (P.validate_existing_state_read_only_result ~base_path ~keeper_name));
+      ok (Fs_compat.save_file_atomic file original);
+      P.For_testing.reset_snapshot_cache_for_testing ();
+      let state = load base_path in
+      Alcotest.(check int) "one transition to project" 1 (List.length (S.transition_outbox state));
+      ok (project base_path);
+      check Verdict_settled (send base_path live);
+      match pending base_path with
+      | [row] ->
+        Alcotest.(check bool) "only the exact damaged sibling survives" true
+          (Stdlib.compare initial row = 0 && Float.equal row.source.arrived_at arrived_at)
+      | _ -> Alcotest.fail "the sibling was lost or the completed source returned"))
+    [Float.infinity; Float.neg_infinity; Float.nan]
+
+let damage_recorded_arrival base_path =
+  let file = Filename.concat (directory base_path) P.snapshot_filename in
+  let rec nonfinite = function
+    | `Assoc fields -> `Assoc (List.map (function
+        | "arrived_at_unix", _ -> "arrived_at_unix", `Float infinity
+        | k,v -> k,nonfinite v) fields)
+    | `List rows -> `List (List.map nonfinite rows)
+    | value -> value in
+  let original = In_channel.with_open_bin file In_channel.input_all |> Yojson.Safe.from_string in
+  let damaged = nonfinite original in
+  Alcotest.(check bool) "changed the old completion time" true (damaged <> original);
+  ok (Fs_compat.save_file_atomic file (Yojson.Safe.pretty_to_string damaged));
+  P.For_testing.reset_snapshot_cache_for_testing ()
+
+let test_invalid_schedule_times () =
+  with_workspace (fun base_path ->
+    let occurrence_id = "bad-clock" in
+    let schedule due_at : Q.stimulus =
+      { post_id=occurrence_id; urgency=Normal; arrived_at=1.
+      ; payload=Schedule_due { occurrence_id; schedule_instance_id="instance"
+          ; schedule_id="schedule"; due_at; title=None; message="wake"
+          ; payload_digest="digest"; result_delivery=None; patchbay=None } } in
+    let set time =
+      ok (P.update_result ~base_path ~keeper_name (fun _ -> Q.enqueue Q.empty (schedule time))) in
+    set Float.infinity;
+    let selection = List.hd (pending base_path) in
+    Alcotest.(check bool) "the ledger also needs a finite due time" true
+      (Result.is_error (P.terminalize_pending_turn_completed_result
+         ~base_path ~keeper_name ~applied_at:3. ~selection ()));
+    Alcotest.(check bool) "no invalid WAL" true (pending base_path = [selection]);
+    set 1.;
+    complete base_path;
+    ok (project base_path);
+    damage_recorded_arrival base_path;
+    check Verdict_pending (send base_path (approved "task-next"));
+    complete base_path;
+    Alcotest.(check bool) "cannot evict an unrecordable schedule" true
+      (Result.is_error (project base_path));
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    Alcotest.(check int) "new source remains available for repair" 1
+      (List.length (S.transition_outbox (load base_path))))
+
+let test_old_cancel_before_replacement () =
+  with_workspace (fun base_path ->
+    let source = approved "task-before-clock-check" in
+    check Verdict_pending (send base_path source);
+    let source_incarnation = (List.hd (pending base_path)).admitted_revision in
+    ignore (ok (P.cancel_pending_accepted_result ~base_path ~keeper_name ~applied_at:3.
+      ~cancellation:{source; source_incarnation; operator_operation_id="legacy-cancel";
+                     reason="withdraw"} ()));
+    ok (project base_path);
+    damage_recorded_arrival base_path;
+    check Verdict_pending (send base_path (approved "task-after-clock-check"));
+    complete base_path;
+    let appended = ref false in
+    let result = P.project_transition_outbox_result ~base_path ~keeper_name
+        ~append_before_retire:(fun _ _ -> appended := true; Ok ())
+        ~retain_previous:(fun _ -> true) in
+    Alcotest.(check bool) "no unreadable compact witness" true (Result.is_error result);
+    Alcotest.(check bool) "refuse before appending" false !appended;
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let restored = load base_path in
+    Alcotest.(check int) "later outbox remains" 1 (List.length (S.transition_outbox restored));
+    match S.last_transition restored with
+    | Some { transition=Cancel_accepted old; _ } ->
+      Alcotest.(check bool) "full source remains" true (Float.is_infinite old.source.arrived_at)
+    | _ -> Alcotest.fail "invalid full cancellation was lost")
+
 let test_legacy_arrival_conflict () =
   List.iter (fun (source : Q.stimulus) ->
     with_workspace (fun base_path ->
@@ -446,7 +559,35 @@ let test_legacy_arrival_conflict () =
         (List.map (fun (s : S.pending_selection) -> s.source) before = [damaged]);
       Alcotest.(check bool) "invalid pending row cannot confirm a valid retry" true
         (Result.is_error (send base_path source));
-      Alcotest.(check bool) "the damaged source remains pending" true (pending base_path = before)))
+      Alcotest.(check bool) "the damaged source remains pending" true (pending base_path = before);
+      (* A pre-upgrade consumer may have completed the source. Replacing
+         the last full receipt must not turn it into a successful replay. *)
+      let refused stage =
+        P.For_testing.reset_snapshot_cache_for_testing ();
+        Alcotest.(check bool) stage true (Result.is_error (send base_path source)) in
+      let selection = List.hd before in
+      let source_incarnation = selection.admitted_revision in
+      let cancel = P.cancel_pending_accepted_result ~base_path ~keeper_name ~applied_at:3.
+          ~cancellation:{source=damaged;source_incarnation;operator_operation_id="invalid";
+                         reason="withdraw"} () in
+      Alcotest.(check bool) "invalid cancellation cannot commit" true (Result.is_error cancel);
+      Alcotest.(check bool) "invalid completion cannot commit" true
+        (Result.is_error (P.terminalize_pending_turn_completed_result
+           ~base_path ~keeper_name ~applied_at:3. ~selection ()));
+      Alcotest.(check bool) "no unusable WAL commitment" true
+        (pending base_path = before && S.transition_outbox (load base_path) = []);
+      ok (P.update_result ~base_path ~keeper_name (fun _ -> Q.enqueue Q.empty source));
+      complete base_path;
+      ok (project base_path);
+      damage_recorded_arrival base_path;
+      refused "old full completion";
+      let other = approved "task-independent" in
+      check Verdict_pending (send base_path other);
+      complete base_path;
+      ok (project base_path);
+      check Verdict_settled (send base_path other);
+      refused "invalid time cannot become a valid digest";
+      Alcotest.(check bool) "no replayed work" true (pending base_path = [])))
     [approved "task-bad-time"; rejected "invalid clock"]
 
 let test_invalid_verdict_input () =
@@ -925,6 +1066,12 @@ let () =
           test_archived_completion
       ; Alcotest.test_case "operation ids belong to the sending keeper" `Quick test_operation_owner
       ; Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
+      ; Alcotest.test_case "invalid schedule times cannot create unreadable evidence"
+          `Quick test_invalid_schedule_times
+      ; Alcotest.test_case "invalid retained cancellation never becomes unreadable history"
+          `Quick test_old_cancel_before_replacement
+      ; Alcotest.test_case "a damaged sibling survives a valid turn and WAL replay"
+          `Quick test_damaged_sibling_replay
       ; Alcotest.test_case "an invalid pending arrival cannot confirm a finite retry"
           `Quick test_legacy_arrival_conflict
       ; Alcotest.test_case "unusable verdict cannot authorize publication or transfer"

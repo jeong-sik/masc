@@ -662,8 +662,14 @@ let transition_wal_entry_to_line owner ~pre_state outbox_entry =
     ; "pre_state", State.to_yojson pre_state
     ; "outbox_entry", State.outbox_entry_to_yojson outbox_entry
     ]
-  |> Yojson.Safe.to_string
+  |> Keeper_event_queue_encoding.line
   |> fun row -> row ^ "\n"
+;;
+
+(* Preserve field order and every sibling. A NaN read twice from the
+   same snapshot cannot compare equal under structural [=]. *)
+let same_snapshot first second =
+  Stdlib.compare (State.to_yojson first) (State.to_yojson second) = 0
 ;;
 
 let validate_transition_wal_row pre_state outbox_entry =
@@ -768,7 +774,7 @@ let replay_transition_wal_bytes ~wal_only owner state bytes =
       | ({pre_state; outbox_entry = entry}, Coverage.Replay) :: rest ->
         let current = if wal_only && first then pre_state else current in
         if not (row_is_already_projected entry current || row_in_outbox entry current
-                || State.to_yojson current = State.to_yojson pre_state)
+                || same_snapshot current pre_state)
         then Error (read_failure Invalid_content
           "transition WAL pre-state conflicts with its durable snapshot")
         else
@@ -1052,7 +1058,7 @@ let read_only_observation_error_to_string = function
 ;;
 
 let stable_read_only_observation ~keeper_name first second =
-  if State.to_yojson first = State.to_yojson second
+  if same_snapshot first second
   then Ok second
   else
     Error
@@ -1851,6 +1857,19 @@ let ack_pending_unless_result ?(after_commit = fun _ -> ()) ~base_path ~keeper_n
       State.ack_pending ~selection state |> Result.map (fun state -> state, Ack_committed))
 ;;
 
+(* A legacy snapshot may contain nonfinite numbers. They can survive
+   unchanged in siblings, but a new transition must be writable to the
+   compact reaction ledger, including any timestamps inside its payload. *)
+let ledger_compatible (receipt : State.transition_receipt) =
+  let rec finite : Yojson.Safe.t -> bool = function
+    | `Float value -> Float.is_finite value
+    | `List items -> List.for_all finite items
+    | `Assoc fields -> List.for_all (fun (_, value) -> finite value) fields
+    | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ -> true
+  in
+  finite (State.transition_receipt_to_yojson receipt)
+;;
+
 let commit_transition_unlocked_with
       ?(before_wal_write = fun () -> ())
       ~save_checkpoint
@@ -1864,6 +1883,8 @@ let commit_transition_unlocked_with
   | Error _ as error -> error
   | Ok (state, State.Transition_already_applied receipt) ->
     Ok (Transition_already_applied receipt, State.pending state)
+  | Ok (_, State.Transition_applied receipt) when not (ledger_compatible receipt) ->
+    Error "nonfinite transition cannot enter the reaction ledger"
   | Ok (state, State.Transition_applied receipt) ->
     (match
        List.find_opt
@@ -2163,13 +2184,7 @@ let project_selected_outbox_entry_unlocked
   match select_entry (State.transition_outbox state) with
   | None -> Ok ()
   | Some (entry : State.outbox_entry) ->
-    (* The current full transition is itself durable evidence. Preserve it
-       before replacement, including when an older binary projected it. *)
-    let* () = match State.last_transition state with
-      | None -> Ok ()
-      | Some previous -> Keeper_verdict_receipt.record ~owner
-          ~directory:(keeper_runtime_dir_of_owner owner) previous in
-    let* () = append_before_retire state entry in
+    (* Do not append if the replacement checkpoint cannot be read back. *)
     let* projected =
       mark_transition_projected_result
         state
@@ -2177,6 +2192,16 @@ let project_selected_outbox_entry_unlocked
         ~retain_previous
     in
     let* projected = bump_revision projected in
+    (* The current full transition is itself durable evidence. Preserve it
+       before replacement, including when an older binary projected it. *)
+    let* () = match State.last_transition state with
+      | None -> Ok ()
+      | Some previous when is_scheduled_source (State.transition_source previous.transition)
+                           && not (ledger_compatible previous) ->
+        Error "cannot confirm an invalid historical schedule occurrence"
+      | Some previous -> Keeper_verdict_receipt.record ~owner
+          ~directory:(keeper_runtime_dir_of_owner owner) previous in
+    let* () = append_before_retire state entry in
     let* () =
       if Keeper_verdict_receipt.is_verdict entry.receipt then
         save_state_unlocked_with ~notify:false ~save_snapshot:(save_snapshot_atomic_strict ~sync) owner projected

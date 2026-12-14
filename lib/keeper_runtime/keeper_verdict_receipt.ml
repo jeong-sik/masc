@@ -26,7 +26,12 @@ let fingerprint (source : Q.stimulus) =
   (* Arrival time and urgency are queue observations. A previous release
      issued Immediate approvals. Preserve the original queue row on replay. *)
   let normalized = {source with urgency = Q.Low; arrived_at = 0.} in
-  State.source_snapshot_ref normalized
+  let payload = State.source_snapshot_ref normalized in
+  if Float.is_finite source.arrived_at then payload
+  else
+    (* Displacing an invalid legacy completion must keep that post in
+       conflict after the full receipt has left the snapshot. *)
+    digest ["masc.keeper.task-verdict.invalid-time.v1"; payload]
 
 let signature owner (source : Q.stimulus) =
   digest [key owner source.post_id; fingerprint source] ^ "\n"

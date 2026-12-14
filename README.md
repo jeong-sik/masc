@@ -76,14 +76,14 @@ Use **⌘K** or **Ctrl+K** to find a screen. **Settings** holds workspace defaul
 
 Think of a Eurorack patch cable. One end goes into an event output, the other
 into the input that should react. In **Lanes → Workflows → Patchbay (패치베이)**, choose
-the two ports, preview the route and save it. Check **List (목록)** for recent signals. Operators can inspect
-incomplete handoffs under **전체 전달 대기** in Patchbay.
+the two ports, preview the route and save it. Check **List (목록)** for recent signals. In Patchbay, each
+cable's **통과 기록** shows whether an event was delivered, and why not.
 
 | Output | Input | Result |
 | --- | --- | --- |
 | A signed [Webhook Add-on](docs/guides/lane-webhooks.md) event | Keeper inbox | Read the event now or carry it into the next turn. |
 | A Task submitted by the builders | An idle reviewer in a group | Hand off the work and exclude the author. |
-| A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | A gate checking for an idle responder | Wake a responder when one is available. |
+| A [tool failure](docs/examples/patches/02-tool-failure-tapout-and-carry.toml) | One member of a responder group | Wake an idle responder. When all are busy, the event waits in one member's queue. |
 | A schedule tick with `delivery = "patchbay"` | The inbox of the Keeper named in the schedule | Route a recurring alarm through a visible cable. |
 | A Task submission or a Fusion result | Webhook Add-on's `send` action | Deliver to the operator-configured HTTPS receiver. |
 
@@ -93,9 +93,9 @@ Event hooks observe what happened. A tool output cannot force a Keeper to run
 that tool. [Routing examples and supported events (Korean)](docs/guides/patchbay-walkthrough.md)
 
 **What happens on a retry?** In an isolated MASC 0.83.60 workspace, sending the
-same signed webhook **10 times** produced **one event ID and one `carry` entry**.
-Nine responses reported `already_retained`. Changing the payload under that ID
-returned HTTP 409. This measures receipt and routing only. No model ran.
+same signed webhook **10 times** produced **one event ID**. Nine responses
+reported `already_retained`. Changing the payload under that ID returned
+HTTP 409. This measures receipt only. No model ran.
 [Repeat the check](docs/guides/lane-webhooks.md#check-a-retry)
 
 ## Start here

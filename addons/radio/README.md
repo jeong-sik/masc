@@ -153,8 +153,8 @@ participating Keepers through Patchbay cables.
   **Back to Latest Scripts** to resume live updates.
 - **Shipped MASC Patchbay Preset (`11 · 방송국 운영`)**: `config/patch-templates/preset-broadcast-station.toml`
   wires external Agent and human requests, media generation, stage cues, live host
-  script review, director QC switch (`approve` → `addon:radio/radio.in.refresh`,
-  `reject` → producer revision), and stall escalation. The installer wires invitations to each named panelist.
+  script review and a director QC switch (`approve` → `addon:radio/radio.in.refresh`,
+  `reject` → producer revision). The installer wires invitations to each named panelist.
 
 ## External Data Directory Layout
 
@@ -682,8 +682,8 @@ feed can send `news_unavailable` once per channel and local date. Check the
 `news.refresh` field for the affected sources. Both desks use
 `radio_newsroom_brief` with the channel and reason. Each requires the named
 `desk-<keeper>` output and Patchbay cable. Check `editor_wired` in
-`station_calendar` or `news` for the output and check delivery receipts for the
-cable. Omitting an editor keeps the existing presenter workflow. No editor
+`station_calendar` or `news` for the output and the cable's passage record for
+the delivery. Omitting an editor keeps the existing presenter workflow. No editor
 alert starts playback or adds a repeating Keeper job.
 
 ### Live news desk
@@ -1128,7 +1128,7 @@ when the presenter and booking stay the same.
 
 ### Live return cues
 
-After upgrading the server and all readers to support [Patchbay steer](../../docs/guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification),
+After upgrading the server to a build with [Patchbay steer](../../docs/guides/patchbay-walkthrough.md#keeper에게-전달하는-시점),
 add `--steer` to the station installation command. The installer creates one
 `return-…` output for each participating host or panelist in the same add-on,
 even if they cover several channels. It never changes the default wake policy
@@ -1163,7 +1163,7 @@ workspace check and each HTTP request separately. A failed ownership check
 still stops the command before it reads the session.
 
 To retire the feature, change the return cables to `wake = "now"` and allow
-pending webhooks and Keeper receipts to drain before reinstalling without
+pending webhooks and queued Keeper rows to drain before reinstalling without
 `--steer`. Reinstall the wiring after adding new presenters.
 
 Inspect the shipped Patchbay preset template (`11 · 방송국 운영`) with this command.
@@ -1188,6 +1188,17 @@ authorize a review. No editor name or group membership belongs in station data.
    to its review group, apply the preset, then enable the patch and save it
    again. If multiple recipients act, the first committed decision closes
    that revision.
+   Only a patch with `operator_authority = true` delivers to a personal
+   Keeper (one with an account owner). The patch the installer writes for
+   a new station is one. Preset 11 and a patch wired without that flag are
+   not. With those, use operator Keepers for editors, hosts and panelists,
+   or wire their cables in an operator patch. From the dashboard, only an
+   account with CanAdmin can save an operator patch.
+   A reinstall keeps an existing station patch, so one an earlier
+   installer wrote keeps `operator_authority = false`. Change that line to
+   `true` in the file at `patch_path` in the installer's output, or
+   regenerate the patch with `--replace-patch`. Regenerating drops cables
+   wired by hand; pass `--review-to` again for the review cable.
 2. Connect each `script-<author>` return output to its writer. The installer
    creates those cables and the panel invitation outputs. Use the output
    names printed at install time for handles that require encoding.
@@ -1225,7 +1236,8 @@ authorize a review. No editor name or group membership belongs in station data.
    Use `{song}` in place of
    the spoken name only when the catalog label reads well. The editor can
    compare the words with `history[0].copy.recording` before approval.
-4. On a review wake, pass the receipt's `webhook_event_id` to `radio_scripts`.
+4. On a review wake, pass the `webhook_event_id` its Work Events row names to
+   `radio_scripts`.
    Check the programme, language, recording and actual copy. Call
    `radio_script_review` with that ID, `script_id`, `revision`, and either
    `decision="revise"` plus specific `feedback` and optional `suggestion`,

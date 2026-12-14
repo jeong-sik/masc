@@ -62,7 +62,7 @@ A 를 택해요. 거부가 오류의 타입에 있고, 클라이언트가 읽는
 - 규칙은 하나예요. **호출자의 권한이나 소유 때문에 읽을 수 없으면 `Forbidden`, 서버 설정이나 입력이 틀렸으면 `Failed`** 예요. 생성자만 고르고 문구는 보지 않아요.
 - `Forbidden` 인 자리: `authorize` 에서 `Auth_gate.holds` 가 거부한 경우, `read_readable_keeper` 의 "caller is not authorized for this Keeper", 같은 문구의 inline Keeper 검사(`graphql_api.ml` 의 두 번째 자리), `read_board_hearths` 의 "member access requires an active workspace member". 이 목록은 찾은 자리이고 전수가 아니에요. 구현 PR 은 모든 `Error` 를 `Forbidden` 이나 `Failed` 로 바꿔야 컴파일되므로, 그때 자리마다 규칙으로 고르고 PR 본문에 목록을 적어요.
 - `Failed` 인 자리: "introspection-only context", `authorize_entry` 의 "Missing permission declaration", "Keeper read judge is not configured", 입력 검증 오류. `authorize_entry` 호출처 63곳은 결과를 그대로 넘겨서 모양이 바뀌지 않아요.
-- 나머지 resolver 의 `Error "…"` 는 `Error (Failed "…")` 로 바꿔요. `Error` 낱말 수는 `graphql_api.ml` 202, `graphql_patchbay.ml` 107, `graphql_patchbay_dock.ml` 4, `graphql_patchbay_cable_wakes.ml` 2 이고, 이 수는 상한이에요. 컴파일러가 빠진 자리를 모두 알려 줘요.
+- 나머지 resolver 의 `Error "…"` 는 `Error (Failed "…")` 로 바꿔요. `Error` 낱말 수는 `graphql_api.ml` 202, `graphql_patchbay.ml` 107, `graphql_patchbay_dock.ml` 4 이고, 이 수는 상한이에요. 컴파일러가 빠진 자리를 모두 알려 줘요.
 - 응답: `{ "message": …, "path": […], "extensions": { "code": "FORBIDDEN" } }`. HTTP 상태, 메시지 문구, 권한 판정은 바뀌지 않아요.
 
 **TUI**

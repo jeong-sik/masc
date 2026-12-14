@@ -40,9 +40,9 @@ The driver verifies the native build commit, clean embedded source identity,
 Dashboard build identity and committed harness bytes before the journey.
 
 Each run logs in as that fresh workspace's local operator through the normal HTTP
-route. Playwright selects IT Studio from the shipped presets, previews eight
+route. Playwright selects IT Studio from the shipped presets, previews its five
 cables, applies/saves the disabled patch, reads the real GraphQL projection,
-reloads and reopens it, and compares all eight source/target pairs with the
+reloads and reopens it, and compares all five source/target pairs with the
 server template. After it records the reopened patch, Playwright switches to a
 320×784 viewport. It opens Presets, Walkthrough, Filter, Modules and Add. Each
 panel must fit inside the viewport without horizontal scrolling. End must reach
@@ -52,10 +52,10 @@ return focus to the trigger.
 
 Readbacks use Chromium `fetch` from the authenticated Dashboard page in both
 phases. This keeps Secure session cookie handling consistent on HTTP loopback.
-After a clean shutdown, the driver writes a version-2 engine state and five
-disabled patch files, then restarts that installation.
+After a clean shutdown, the driver writes five disabled patch files, then
+restarts that installation.
 
-- The saved IT Studio patch must still be disabled. The eight cable IDs and
+- The saved IT Studio patch must still be disabled. The five cable IDs and
   both endpoints must match the first saved readback, including after restart.
 - The `schedule:probe.out.tick` cable must load with its direct Keeper inbox
   destination. The patch stays disabled. This checks the stored address only.
@@ -63,8 +63,6 @@ disabled patch files, then restarts that installation.
 - `schedule:probe.out.failed`, Connector, Candle and Artifacts must each produce
   an `invalid_schema` refusal at the source jack. Schedule has a tick producer
   and no failed output.
-- GraphQL must report the version-2 state as malformed, and the file must
-  remain byte-for-byte unchanged after shutdown.
 
 The workflow uploads only the contents of `evidence/`.
 

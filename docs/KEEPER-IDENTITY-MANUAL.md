@@ -244,12 +244,16 @@ service. For example, **발신 → Webhook** shows installation and binding name
 and the HTTP status when available. Search a channel name under **수신 → Slack**.
 Use **도구 호출** to return to just the tool result cards.
 
-- Select **패치** to see the latest recorded signal per saved cable and
-  pending deliveries. Filter by patch ID in **범위** or follow **패치 열기**
-  to the current patch. Signal entries show current wiring. Pending entries
-  show the original wiring when recorded, at the delivery plan's reference
-  time. These observations do not establish receipt or completion. Refresh
-  replaces this snapshot, so a settled pending item will disappear.
+- Select **패치** to see three kinds of entries for each saved cable. Every
+  entry shows the current wiring. Filter by patch ID in **범위** or follow
+  **패치 열기** to the current patch.
+  - **마지막 신호** sits at the cable's newest delivery.
+  - **Keeper 큐에 남음** counts the events the cable put in Keeper queues that
+    are still there, at the time the oldest one arrived. Once a Keeper takes
+    them, the next refresh drops the entry.
+  - **전하지 않음** counts, for each fault, the events the cable could not
+    deliver, at the time it last happened.
+  - These entries do not establish receipt or completion.
 - In messenger settings the service's activity link opens its history, limited
   to the selected Keeper if one was specified. Choose **도구 호출 기록** in
   Keeper settings to follow one Keeper's tool calls across services.

@@ -1733,13 +1733,9 @@ let apply_move (m : Model.t) dir =
                                       ~delta:(scroll_delta dir) m.keeper_context
                                 | Keymap.Up | Keymap.Down | Keymap.Home
                                 | Keymap.End | Keymap.Left | Keymap.Right ->
-                                    m.keeper_context
-                                    |> Keeper_context_store.move_identity_selection
-                                         ~keeper:name ~rows
-                                         ~delta:(move_delta dir)
-                                    |> Keeper_context_store.move_identity_scroll
-                                         ~keeper:name ~max_scroll
-                                         ~delta:(scroll_delta dir)
+                                    Keeper_context_store.move_identity_selection
+                                      ~keeper:name ~rows ~max_scroll
+                                      ~delta:(move_delta dir) m.keeper_context
                               in
                               ({ m with keeper_context }, [])
                           | Nav.Keeper_memory ->

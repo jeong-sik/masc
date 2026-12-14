@@ -2795,16 +2795,22 @@ let identity_row_index ~rows selected =
       in
       go 0 rows
 
-let move_identity_selection ~keeper ~rows ~delta t =
+let move_identity_selection ~keeper ~rows ?(max_scroll = 0) ~delta t =
   update_keeper ~keeper
     (fun ks ->
-      let next =
-        match identity_row_index ~rows ks.identity_selected with
-        | Some current -> Store_scroll.clamp_index (List.length rows) (current + delta)
-        (* The selected row went: a key lands on the first row. *)
-        | None -> 0
-      in
-      { ks with identity_selected = List.nth_opt rows next })
+      match identity_row_index ~rows ks.identity_selected with
+      | Some current ->
+          let next = Store_scroll.clamp_index (List.length rows) (current + delta) in
+          {
+            ks with
+            identity_selected = List.nth_opt rows next;
+            identity_scroll_offset =
+              Store_scroll.clamp_scroll ~max_scroll:(max 0 max_scroll)
+                (ks.identity_scroll_offset + delta);
+          }
+      (* The selected row went: a key lands on the first row, and the view
+         goes back to the top where that row is. *)
+      | None -> { ks with identity_selected = List.nth_opt rows 0; identity_scroll_offset = 0 })
     t
 
 let select_identity_row ~keeper row t =

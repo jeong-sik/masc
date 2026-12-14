@@ -9582,6 +9582,28 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (any_post (snd (step m_zoom_gone (char_key "l"))));
   Alcotest.(check string) "a key after the selected service went lands on the first row" "anthropic"
     (selected_key (fst (step m_zoom_gone (mk_key Keymap.Input.Down))));
+  (* The first row is at the top of the view, so a move from a row that went
+     scrolls back there; the scroll left by the gone row would hide it. *)
+  let scrolled =
+    Keeper_context_store.move_identity_scroll ~keeper:"alpha" ~max_scroll:10 ~delta:5
+      m_zoom_gone.keeper_context
+  in
+  let rows =
+    List.map Update_nav.identity_row_of_entry
+      (Update_nav.keeper_identity_entries m_zoom_gone ~name:"alpha")
+  in
+  let offset_after_down kc =
+    (Keeper_context_store.get_keeper ~keeper:"alpha"
+       (Keeper_context_store.move_identity_selection ~keeper:"alpha" ~rows ~max_scroll:10
+          ~delta:1 kc))
+      .identity_scroll_offset
+  in
+  Alcotest.(check int) "a move from a row that went scrolls back to the top" 0
+    (offset_after_down scrolled);
+  Alcotest.(check int) "a move from a row on the tab scrolls with it" 6
+    (offset_after_down
+       (Keeper_context_store.select_identity_row ~keeper:"alpha"
+          (Keeper_context_store.Identity_row_service "anthropic") scrolled));
   Alcotest.(check (list string)) "a service held under work alone says default is not held"
     [ "service:per-account:no-default"; "work"; "github" ]
     (row_names (with_accounts (Wire_keeper_context.Accounts_listed [ held "work" 2 ])));

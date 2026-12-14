@@ -92,7 +92,7 @@ class Continuity:
     def __init__(self):
         self.reserve = None
         # Requests from the probe and listeners can finish out of order.
-        self.mode_at = self.roster_at = self.revoked_at = -1
+        self.mode_at = self.roster_at = self.revoked_at = self.station_epoch = -1
         self.schedule_at = {}
         self.retired_at = {}
         self.air_at = {}
@@ -137,8 +137,17 @@ class Continuity:
         self.air_at[cid] = max(seq, self.air_at.get(cid, -1))
         self.sampled_at.pop(cid, None)
 
+    def _station_mode(self, mode, seq):
+        # A change in /station carries no producer clock. A timestamp from
+        # before this change cannot date events in the new broadcast.
+        if seq > self.mode_at and (mode != "live" or self.station.get("mode") not in (None, mode)):
+            self.station_epoch = seq
+            self.sampled_at.clear()
+            self.stopped_at = float("-inf")
+        self._mode(mode, seq)
+
     def withdraw(self, seq):
-        self._mode("off", seq)
+        self._station_mode("off", seq)
         if seq > self.roster_at:
             self.roster_at = seq
             for cid in list(self.channels):
@@ -154,7 +163,7 @@ class Continuity:
         if cid not in channels or not isinstance(data["schedule"], list):
             raise ValueError("Incomplete receiver schedule")
         tz = ZoneInfo(station["timezone"])
-        self._mode(station["mode"], seq)
+        self._station_mode(station["mode"], seq)
         if seq < self.revoked_at:
             return False
         if seq > self.roster_at:
@@ -182,6 +191,7 @@ class Continuity:
             self.playing.pop(cid, None)
             if seq >= self.air_at.get(cid, -1):
                 self.air_at[cid] = seq
+                self.sampled_at.pop(cid, None)
                 self.last_content.pop(cid, None)
                 self.tracks.pop(cid, None)
         return self.station["mode"] == station["mode"]
@@ -210,18 +220,23 @@ class Continuity:
         cid = data["channel"]["id"]
         mode = data["mode"]
         sampled = data.get("now")
-        if seq <= self.retired_at.get(cid, -1):
+        if seq <= max(self.retired_at.get(cid, -1), self.station_epoch):
             return False
         if mode != "live":
             return self._stop(mode, seq, sampled)
-        if seq <= self.revoked_at or (sampled is not None and sampled < self.stopped_at):
+        if sampled is not None and sampled < self.stopped_at:
             return False
+        if seq <= self.revoked_at:
+            if sampled is None or self.stopped_at == float("-inf") or sampled <= self.stopped_at:
+                return False
+            seq = max(seq, self.mode_at)
         # Two listeners can finish identical requests in either order.
         item = data.get("playing") or {}
         digest = _air_content(data)
         last = self.air_at.get(cid, -1)
         previous = self.sampled_at.get(cid)
-        newer = seq > last
+        newer = seq > last or (seq == last and sampled is not None and sampled > self.stopped_at
+                               and self.stopped_at != float("-inf"))
         if sampled is not None and previous is not None and sampled != previous:
             newer = sampled > previous
         if not newer:

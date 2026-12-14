@@ -373,6 +373,24 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(old.live)
         self.assertTrue(old.observe_air(live, 6))
 
+    async def test_clock_comparison_does_not_cross_a_station_mode_change(self):
+        info = await (await self.get("/station")).json()
+        old = Continuity()
+        old.observe_station(info, 1)
+        live = {"channel": {"id": "main"}, "mode": "live", "now": self.now}
+        old.observe_air(live, 2)
+        stopped = {**live, "mode": "off", "now": self.now + 2}
+        self.assertTrue(old.observe_air(stopped, 4))
+        self.assertTrue(old.observe_air({**live, "now": self.now + 3}, 3))
+        self.assertTrue(old.live)
+        old.observe_station({**info, "station": {**info["station"], "mode": "off"}}, 6)
+        old.observe_station(info, 7)
+        self.assertFalse(old.observe_air({**stopped, "now": self.now + 4}, 5))
+        self.assertTrue(old.live)
+        self.assertTrue(old.observe_air({**live, "now": self.now + 5}, 8))
+        self.assertTrue(old.observe_station({**info, "schedule": []}, 10))
+        self.assertFalse(old.observe_air({**live, "now": self.now + 6}, 9))
+
     async def test_empty_library_does_not_block_live_station(self):
         self.inventory.unlink()
         other = TestClient(TestServer(build_receiver(origin="https://radio.example", port=self.port,

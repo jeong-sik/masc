@@ -56,6 +56,10 @@
 - Add bounded strict full-stat (`File_version_cache.Strict`) backing-file caches for TUI preferences, wiki pages/log/lint/index, goal/verification/measurement/link stores, keeper metadata, channel gate bindings/audit, and prompt presets so warm GraphQL and dashboard reads skip redundant disk reads and parses while invalidating immediately on writes, renames, deletes, or permission changes (#59530).
 - Cap pooled outbound Piaf HTTP clients to HTTP/1.1, avoid O(N*K) main-domain checkpoint list appends and unshed run-registry JSONL disk rescans, remove per-byte string-scan allocations in secret redaction and tool patching, drop duplicate decoded-message retention and copy churn in checkpoint objects/JSON/SHA-256 paths, and cache SHA-256-verified lane-addon canonical and routing metadata to reduce live server heap retention and event-loop stalls (#59531).
 
+### Internal
+
+- Align `?tool_series` on `Graphql_api.handle_query_http` and `Graphql_api.handle_request_http` in `lib/graphql_api.mli` with `handle_query`, `handle_request`, and `Server_routes_http_pages` after #59529 and #59532 (#59541).
+
 ## [0.83.65] - 2026-12-14
 
 ### Upgrade notes

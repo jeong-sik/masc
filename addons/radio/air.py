@@ -73,6 +73,11 @@ from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer,
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
+STANDBY_REPLY_HINT = (
+    "For one live line, use this inbox entry's id as offer_id in radio_standby_reply with "
+    "decision='accept', consent=true and your own text. A song and search are optional. "
+    "To pass, send just offer_id and decision='decline'."
+)
 
 
 def _safe_unlink(path: Path):
@@ -340,8 +345,8 @@ class AirEngine:
         self._pending_wake_at: dict[tuple[str, str], tuple[int, float]] = {}
         self._pre_break_sent: dict[str, tuple[str, float]] = {}
         self._reminder_sent_key: dict[str, str] = {}
-        self._host_silent_since: dict[str, tuple[str, int, float]] = {}
-        self._active_slot_state: dict[str, tuple[str | None, int]] = {}
+        self._host_silent_since: dict[str, tuple[str, str | None, float]] = {}
+        self._active_slot_state: dict[str, tuple[str | None, str | None]] = {}
         self._auto_dj_segment_ids: deque[str] = deque(maxlen=64)
         self._change_listeners: list = []
 
@@ -1028,18 +1033,29 @@ class AirEngine:
                     and not self.store.count_pending_requests(ch.id)
                     and not self._has_live_question(ch.id, now))
 
-    def standby_current(self, offer: dict, now: float) -> bool:
+    def _relief_fits(self, ch: ChannelConfig, current: dict | None, now: float, end: int, *,
+                     duration: float = 1.0, handoff: bool = False) -> bool:
+        # A substitute waits behind the entire queue, including an automatic song.
+        if not ch.shows:
+            return True
+        start = max(now, current["ends_at"]) if current else now
+        finish = start + self.store.reserved_seconds(ch.id) + max(1.0, duration)
+        return finish + AIR_TICK_SECONDS < end if handoff else finish <= end
+
+    def standby_current(self, offer: dict, now: float, *, handoff: bool = False) -> bool:
         if offer["state"] != StandbyState.OPEN or now >= offer["expires_at"] or not offer["programme_key"]:
             return False
         st = self.config.station
         ch = next((c for c in st.channels if c.enabled and c.id == offer["channel"]), None)
         if not ch or self._programme_key(ch, now) != offer["programme_key"]:
             return False
-        host, row, start, _ = self.effective_host(ch, now, st.tz())
-        if self._covered_handover(ch, row, self.current_air(ch, now), now):
+        host, row, start, end = self.effective_host(ch, now, st.tz())
+        current = self.current_air(ch, now)
+        if self._covered_handover(ch, row, current, now):
             return False
         guest = offer["relief_host"]
-        return (start == offer["slot_start"] and host == offer["primary_host"]
+        return ((not ch.shows or start == offer["slot_start"]) and host == offer["primary_host"]
+                and self._relief_fits(ch, current, now, end, handoff=handoff)
                 and st.is_standby_host(guest) and guest not in self._unavailable_for_relief(st, now, ch.id))
 
     def standby_offers(self, now: float, *, channel=None, relief_host=None, limit=10) -> list[dict]:
@@ -1622,12 +1638,17 @@ class AirEngine:
                     (self.stage_active_fn and self.stage_active_fn(ch.id, now))
                     or (ch.shows and (seg["created_at"] < start or now + seg["duration"] > end))
                 )
+                # Recheck the actual cut. Earlier audio can finish after its planned handoff.
+                finish = now + seg["duration"]
+                late_relief = (ch.shows and seg["kind"] == SegmentKind.VOICE
+                               and finish + AIR_TICK_SECONDS >= end and self.store.is_relief_segment(seg["id"])
+                               and (finish > end or self.store.has_queued_song_after(ch.id, seg["id"])))
                 late_panel = (ch.shows and seg["thread_id"] and now + seg["duration"] + AIR_TICK_SECONDS >= end
                               and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
                 # A delayed tick can consume the margin left at admission.
                 # Starting even one second would mark this request played.
                 late_request = self._late_song_request(ch, seg, now, end)
-                if (stale_notice or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
+                if (stale_notice or late_relief or late_panel or late_request or not self._matches_programme(seg, ch, key, now)
                         or (seg["is_panel"] and not self.store.reply_origin_current(seg["id"], now, starting=True))):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
@@ -1826,7 +1847,8 @@ class AirEngine:
                 ) and belongs_to_presenter(ask):
                     withdrawn.append(ask)
         self.store.expire_stale_standby_offers(ch.id, now)
-        slot_state = (active_host, slot_start)
+        # Hourly ledger rows on a continuous channel do not change the programme.
+        slot_state = (active_host, key)
         prev_slot_state = self._active_slot_state.get(ch.id)
         if prev_slot_state is not None and prev_slot_state != slot_state:
             self.store.cancel_open_standby_offers(ch.id, reason="slot_changed", now=now)
@@ -1850,7 +1872,7 @@ class AirEngine:
         panel_just_closed = bool(expired_asks or withdrawn)
         if panel_just_closed and active_host:
             self._reset_host_wait(ch.id)
-            self._host_silent_since[ch.id] = (active_host, slot_start, now)
+            self._host_silent_since[ch.id] = (active_host, key, now)
             self._pending_wake_at[(ch.id, active_host)] = (slot_start, now)
             last_exp = (expired_asks or withdrawn)[-1]
             self.store.enqueue_signal(
@@ -1926,7 +1948,7 @@ class AirEngine:
                     if reason == "pre_break":
                         self._pre_break_sent[ch.id] = (cur["id"], now)
                         self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
-                        self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
+                        self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
@@ -2040,7 +2062,7 @@ class AirEngine:
                 and not (started_fill or has_queued or has_open_panel)
                 and ch.id not in self._host_silent_since and cur and self._idle_notice(cur)
                 and self.store.count_pending_requests(ch.id)):
-            self._host_silent_since[ch.id] = (active_host, slot_start, now)
+            self._host_silent_since[ch.id] = (active_host, key, now)
         needs_host = started_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
@@ -2051,7 +2073,7 @@ class AirEngine:
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
-                    _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, slot_start, now))
+                    _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     if not started_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     self.store.enqueue_signal(
@@ -2081,7 +2103,8 @@ class AirEngine:
                 and cur["ends_at"] is not None
                 and 0 < (cur["ends_at"] - now) <= lead
             )
-            if (dead_air_due or auto_dj_due) and not self.store.open_standby_offers(channel=ch.id, active_at=now, limit=1):
+            if ((dead_air_due or auto_dj_due) and self._relief_fits(ch, cur, now, slot_end)
+                    and not self.store.open_standby_offers(channel=ch.id, active_at=now, limit=1)):
                 cooldown_since = max(silent_info[2], now - 600.0)
                 excluded = (
                     {active_host}
@@ -2115,12 +2138,8 @@ class AirEngine:
                             "show_title": show.title if show else ch.name,
                             "scope": "one_break_relief_only",
                             "expires_at": offer["expires_at"],
-                            "tools": ["radio_inbox", "radio_search", "radio_standby_reply"],
-                            "action_hint": (
-                                f"Primary host {st.participant_credit(active_host)} is temporarily silent on '{ch.id}'. "
-                                f"Call radio_inbox({{}}) and radio_standby_reply(offer_id='{offer['id']}', "
-                                "decision='accept', consent=true, text=..., track_id=...) for 1 relief break, or decision='decline'."
-                            ),
+                            "tools": ["radio_inbox", "radio_standby_reply", "radio_search"],
+                            "action_hint": "Check radio_inbox({}) for a current offer. " + STANDBY_REPLY_HINT,
                         },
                         dedup_key=f"standby:{offer['id']}",
                         coalesce_key=f"standby:{ch.id}:{relief}",
@@ -3256,7 +3275,7 @@ class AirEngine:
             at = float(self.clock()) if now is None else now
             latest = self.store.get_standby_offer(oid)
             if not (self.store.mode() == PlaybackMode.LIVE and latest and latest["relief_host"] == speaker
-                    and self.standby_current(latest, at)):
+                    and self.standby_current(latest, at, handoff=track is not None)):
                 return False
             if track_id:
                 self.scripts.check_unreserved(ch_id, track_id, at)
@@ -3286,6 +3305,10 @@ class AirEngine:
                 if track_id:
                     self.scripts.check_unreserved(ch_id, track_id, post_ts)
                 self._check_intro(ch_id, track, previous_id, now=post_ts)
+                _, _, end = ch_post.current_show(post_ts, st_post.tz())
+                if not self._relief_fits(ch_post, self.current_air(ch_post, post_ts), post_ts, end,
+                                         duration=dur, handoff=track is not None):
+                    raise Refusal("no_airtime", "There is no room for this relief break before the handover.")
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_id,
                     kind=SegmentKind.VOICE,
@@ -3329,7 +3352,7 @@ class AirEngine:
         self._idle_since.pop(ch_id, None)
         self._pending_wake_at.pop((ch_id, offer["primary_host"]), None)
         self.notify_change(ch_id, "standby_reply")
-        if self.store.current_segment(ch_id) is None and self.store.mode() == PlaybackMode.LIVE:
+        if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
             await self.tick(now)
 
         return {

@@ -23,7 +23,7 @@ let first_auth_header names headers =
     | name :: rest ->
         (match header_values name headers with
          | [] -> find rest
-         | [value] when value <> "" -> Ok value
+         | [value] when value <> "" -> Ok (name, value)
          | [_] | _ :: _ :: _ -> Error Invalid_authentication)
   in
   find names
@@ -262,17 +262,16 @@ let verify_vercel inbound headers body =
     Ok {delivery_id; payload=data}
 
 let verify_hmac_sha256 inbound headers body =
-  let* raw_sig =
+  let* header, raw_sig =
     match header_values "sentry-hook-signature" headers, header_values "x-sentry-hook-signature" headers with
     | _ :: _, _ :: _ -> Error Invalid_authentication
-    | _ :: _, [] -> one_header "sentry-hook-signature" headers
-    | [], _ ->
+    | _ :: _, [] | [], _ ->
         (* Keep the existing custom SHA256 header aliases. Native Vercel
            deliveries have their own explicitly selected inbound profile. *)
         first_auth_header
           ["x-signature-256"; "x-hub-signature-256"; "x-webhook-signature";
-           "x-shopify-hmac-sha256"; "x-vercel-signature"; "x-sentry-hook-signature";
-           "linear-signature"; "x-signature"]
+           "x-shopify-hmac-sha256"; "x-vercel-signature"; "sentry-hook-signature";
+           "x-sentry-hook-signature"; "linear-signature"; "x-signature"]
           headers
   in
   let candidate =
@@ -293,14 +292,20 @@ let verify_hmac_sha256 inbound headers body =
   else
     let* data = payload_result (parse_body body) in
     let delivery_id =
-      match first_delivery_id
-        ["idempotency-key"; "x-delivery-id"; "x-github-delivery"; "linear-delivery";
-         "x-shopify-webhook-id"; "x-request-id"; "x-webhook-id"] headers with
-      | Some id -> id
-      | None ->
-          (match json_string_field data "id" with
-           | Some id -> id
-           | None -> "hmac:" ^ body_fingerprint body)
+      match header with
+      | "sentry-hook-signature" | "x-sentry-hook-signature" ->
+          (* A proxy may allocate a fresh request id on every retry. The
+             same issue can also generate several different actions. *)
+          "hmac:" ^ body_fingerprint body
+      | _ ->
+          match first_delivery_id
+            ["idempotency-key"; "x-delivery-id"; "x-github-delivery"; "linear-delivery";
+             "x-shopify-webhook-id"; "x-request-id"; "x-webhook-id"] headers with
+          | Some id -> id
+          | None ->
+              (match json_string_field data "id" with
+               | Some id -> id
+               | None -> "hmac:" ^ body_fingerprint body)
     in
     Ok {delivery_id; payload=data}
 
@@ -313,7 +318,7 @@ let verify_bearer inbound headers body =
          | Some _ | None -> Error Invalid_authentication)
     | _ :: _ :: _ -> Error Invalid_authentication
     | [] ->
-        first_auth_header ["x-webhook-token"; "x-gitlab-token"; "x-api-key"] headers
+        first_auth_header ["x-webhook-token"; "x-gitlab-token"; "x-api-key"] headers |> Result.map snd
   in
   if not (Binding.verify_token inbound ~candidate) then Error Invalid_authentication
   else

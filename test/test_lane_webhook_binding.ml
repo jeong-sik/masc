@@ -797,11 +797,18 @@ let test_all_webhook_protocols_and_dynamic_ports () =
          ~headers:["X-Shopify-Hmac-Sha256", shopify_sig] ~body:shopify_body));
     let sentry_body = {|{"action":"created","data":{"issue":{"id":"s-1"}}}|} in
     let digest = B.hex_mac hmac_out ~message:sentry_body in
-    let sentry header = Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
-        ~headers:[header, digest] ~body:sentry_body |> wire_ok in
-    let event = sentry "Sentry-Hook-Signature" in
-    check bool "Sentry legacy header and canonical header have the same delivery"
-      true (event = sentry "X-Sentry-Hook-Signature");
+    let receive header request body =
+      Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
+        ~headers:[header, B.hex_mac hmac_out ~message:body; "X-Request-Id", request] ~body |> wire_ok in
+    let event = receive "Sentry-Hook-Signature" "request-a" sentry_body in
+    check bool "Sentry retry keeps one delivery across header aliases and proxy ids"
+      true (event = receive "X-Sentry-Hook-Signature" "request-b" sentry_body);
+    let changed = receive "Sentry-Hook-Signature" "request-a"
+        {|{"action":"resolved","data":{"issue":{"id":"s-1"}}}|} in
+    check bool "another Sentry action keeps a distinct delivery" true
+      (event.delivery_id <> changed.delivery_id);
+    let generic = receive "X-Signature-256" "request-a" sentry_body in
+    check string "generic sender can still provide a delivery id" "request-a" generic.delivery_id;
     check bool "competing Sentry headers are ambiguous" true
       (Result.is_error (Lane_webhook_wire.authenticate ~inbound:hmac_in ~now
         ~headers:["Sentry-Hook-Signature",digest; "X-Sentry-Hook-Signature",digest] ~body:sentry_body));

@@ -2,6 +2,14 @@
     Keep a terminal digest after projection can forget a source. *)
 type admission = Insert | Resume | Confirm
 
+val capture_return :
+  owner:Keeper_event_queue_owner_lock.t -> directory:string ->
+  current:Keeper_event_queue_state.t -> next:Keeper_event_queue_state.t ->
+  Keeper_event_queue_state.accepted_transfer -> (unit, string) result
+(** Bind a fresh local arrival to its incoming transfer before installing
+    the queue. Never invoked when attaching to an existing entry or replaying
+    the same binding. *)
+
 val classify :
   ?sync_receipt:(string -> (unit, string) result) ->
   owner:Keeper_event_queue_owner_lock.t ->

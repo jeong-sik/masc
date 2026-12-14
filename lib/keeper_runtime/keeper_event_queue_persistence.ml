@@ -1738,6 +1738,11 @@ let project_accepted_transfer_guarded_result
               (next == current) authorize_first_projection with
       | Error error -> Ok (First_projection_rejected error)
       | Ok () ->
+        let* () = match result with
+          | Transfer_already_projected -> Ok ()
+          | Transfer_projected ->
+            Keeper_verdict_receipt.capture_return ~owner
+              ~directory:(keeper_runtime_dir_of_owner owner) ~current ~next transfer in
         commit_loaded_unlocked ~strict_snapshot_durability:true
           ~schedule_changed:(is_scheduled_source transfer.source)
           ~refresh:after_commit owner ~after_commit ~current ~next

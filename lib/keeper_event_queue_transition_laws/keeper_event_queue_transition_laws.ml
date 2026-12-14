@@ -414,3 +414,91 @@ module Destination =
           | [] -> if identical p then Attach else Source_conflict
           | _ :: _ -> Ambiguous))
  end
+
+module ReturnedVerdict =
+ struct
+  type plan =
+  | Ordinary of Receipt.action
+  | Sync_return
+
+  (** val route :
+      bool -> Verdict.evidence -> Verdict.evidence -> Verdict.evidence -> plan **)
+
+  let route received pending past digest =
+    if received
+    then (match pending with
+          | Verdict.Absent ->
+            Ordinary (Receipt.route digest (Verdict.combine pending past))
+          | Verdict.Pending ->
+            (match past with
+             | Verdict.Absent ->
+               (match digest with
+                | Verdict.Absent ->
+                  Ordinary
+                    (Receipt.route digest (Verdict.combine pending past))
+                | Verdict.Pending ->
+                  Ordinary
+                    (Receipt.route digest (Verdict.combine pending past))
+                | Verdict.Settled -> Sync_return
+                | Verdict.Conflict ->
+                  Ordinary
+                    (Receipt.route digest (Verdict.combine pending past)))
+             | Verdict.Pending ->
+               Ordinary (Receipt.route digest (Verdict.combine pending past))
+             | Verdict.Settled ->
+               (match digest with
+                | Verdict.Absent -> Ordinary Receipt.Resume
+                | Verdict.Pending ->
+                  Ordinary
+                    (Receipt.route digest (Verdict.combine pending past))
+                | Verdict.Settled -> Sync_return
+                | Verdict.Conflict ->
+                  Ordinary
+                    (Receipt.route digest (Verdict.combine pending past)))
+             | Verdict.Conflict ->
+               Ordinary (Receipt.route digest (Verdict.combine pending past)))
+          | Verdict.Settled ->
+            Ordinary (Receipt.route digest (Verdict.combine pending past))
+          | Verdict.Conflict ->
+            Ordinary (Receipt.route digest (Verdict.combine pending past)))
+    else Ordinary (Receipt.route digest (Verdict.combine pending past))
+ end
+
+module VerdictArchive =
+ struct
+  type history =
+  | Missing
+  | Forwarded
+  | Finished
+  | Invalid
+
+  (** val store : history -> bool -> history **)
+
+  let store prior forward =
+    match prior with
+    | Missing -> if forward then Forwarded else Finished
+    | Forwarded -> if forward then Forwarded else Finished
+    | Finished -> Finished
+    | Invalid -> Invalid
+
+  (** val route :
+      history -> bool -> Verdict.evidence -> Verdict.evidence ->
+      ReturnedVerdict.plan **)
+
+  let route prior received pending past =
+    let evidence0 =
+      match prior with
+      | Missing -> Verdict.Absent
+      | Forwarded -> Verdict.Settled
+      | Finished -> Verdict.Settled
+      | Invalid -> Verdict.Conflict
+    in
+    let eligible =
+      match prior with
+      | Missing -> received
+      | Forwarded -> received
+      | Finished -> false
+      | Invalid -> false
+    in
+    ReturnedVerdict.route eligible pending past evidence0
+ end

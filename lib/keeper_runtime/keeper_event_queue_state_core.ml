@@ -446,14 +446,14 @@ let transition_receipt_is_projected receipt state =
 (* A wire snapshot can list different urgencies in any order. Regroup in
    linear time, preserving the order and incarnation of every existing entry
    within its lane. The new arrival goes last in its own lane. *)
-let insert_new_source ~first_admitted_at (source : Keeper_event_queue.stimulus) state =
+let insert_new_source ~admitted_revision ~first_admitted_at (source : Keeper_event_queue.stimulus) state =
   if List.compare_length_with state.pending_entries max_pending_entries >= 0 then
     Error (Printf.sprintf "event queue pending capacity reached (%d)" max_pending_entries)
   else if Int64.equal state.next_arrival Int64.max_int then
     Error "event queue arrival number exhausted"
   else
     let inserted =
-      { source; admitted_revision = state.revision; arrival = state.next_arrival
+      { source; admitted_revision; arrival = state.next_arrival
       ; checkpoint_retentions = 0; first_admitted_at }
     in
     let ordered immediate normal low =
@@ -500,7 +500,8 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
     else
       Ok (Admit (fun ~admitted_at ->
         if Float.is_finite admitted_at
-        then insert_new_source ~first_admitted_at:(Some admitted_at) source state
+        then insert_new_source ~admitted_revision:state.revision
+               ~first_admitted_at:(Some admitted_at) source state
         else Error "event queue admission time must be finite"))
   in
   match identity with
@@ -541,8 +542,18 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
       transfer.from_keeper transfer.operator_operation_id
       candidate.from_keeper candidate.operator_operation_id
   in
+  let unique_post (stimulus : Keeper_event_queue.stimulus) =
+    match stimulus.payload with
+    | Task_outcome _ | Completion_authority_rejected _ | Schedule_due _ -> true
+    | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap
+    | Tool_result_ready _ | Fusion_completed _ | Connector_attention _ | Hitl_resolved _
+    | Ask_answered _ | Task_cancelled _ | Workspace_message _ | Delegate_completed _
+    | Composition_completed _ | Owned_job_completed _ -> false
+  in
   let matches (entry : pending_selection) =
-    Keeper_event_queue.stimulus_identity_equal entry.source transfer.source
+    String.equal entry.source.post_id transfer.source.post_id
+    && (unique_post transfer.source || unique_post entry.source
+        || Keeper_event_queue.stimulus_identity_equal entry.source transfer.source)
   in
   let bind next =
     { next with
@@ -562,8 +573,14 @@ let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state 
     | Replay -> Ok (state, Transfer_already_projected)
     | Operation_conflict -> Error "target transfer operation ID conflicts with its durable projection"
     | Receive ->
-      let* next = insert_new_source ~first_admitted_at:admitted_at transfer.source state in
-      Ok (bind next, Transfer_projected)
+      (* A source transition can still be represented by the WAL alone.
+         Replaying it does not advance the snapshot revision. As with
+         reprioritization, fence the new entry with its commit revision. *)
+      if Int64.equal state.revision Int64.max_int then Error "event queue revision exhausted"
+      else
+        let* next = insert_new_source ~admitted_revision:(Int64.succ state.revision)
+            ~first_admitted_at:admitted_at transfer.source state in
+        Ok (bind next, Transfer_projected)
     | Attach -> Ok (bind state, Transfer_already_projected)
     | Source_conflict -> Error "target transfer source identity has a different durable snapshot"
     | Ambiguous -> Error "target transfer source identity is duplicated in durable state"

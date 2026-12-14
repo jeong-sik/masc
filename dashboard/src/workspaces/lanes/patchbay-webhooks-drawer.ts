@@ -43,6 +43,7 @@ import {
 } from '../runtime/addon-webhooks'
 import { AddonWebhooksPanel } from '../runtime/addon-webhooks-panel'
 import { PatchbayTriggerLogsPanel } from './patchbay-trigger-logs'
+import { PatchbayWebhookTunnelStrip } from './patchbay-webhook-tunnel-strip'
 import {
   PatchbayTriggerWizard,
   type WizardGroupOption,
@@ -651,6 +652,8 @@ export function PatchbayWebhooksDrawer(props: PatchbayWebhooksDrawerProps) {
           <span>수발신 기록</span>
         </button>
       </div>
+
+      ${(drawerTab === 'webhooks' || drawerTab === 'logs') && html`<${PatchbayWebhookTunnelStrip} />`}
 
       ${drawerTab === 'wizard' && html`
         <div key=${tabSyncKey} className="pb-wh-drawer-body">

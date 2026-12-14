@@ -447,6 +447,8 @@ let keeper_row_json ~request ~runtime_class config name =
             (Keeper_meta_contract.runtime_id_of_meta meta)
       in
       match request with
+      (* Registration can end after the queue was sampled for this name. *)
+      | Delegate_candidate _ when Option.is_none registry_entry -> None
       | List_row Roster_row | Delegate_candidate _ ->
         Some
           (`Assoc

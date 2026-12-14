@@ -210,7 +210,7 @@ let webhook_diagnostics_and_v0_migration () =
 
 let continuation_tenants () =
   in_workspace @@ fun base_path _ ->
-  let continuation = Keeper_continuation_channel.slack_direct_message
+  let continuation = Keeper_continuation_channel.slack_direct_message ~sender_team_id:None
     ~direct_messages_team_id:"T123" ~team_id:(Some "T456")
     ~channel_id:"D1" ~thread_ts:None ~user_id:"U1" |> Result.get_ok in
   let put service channel_id at interaction =

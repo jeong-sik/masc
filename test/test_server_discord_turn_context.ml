@@ -208,7 +208,7 @@ let test_a_slack_turn_names_its_message_ts () =
   let thread_ts = "1712345678.000001" in
   let source =
     Result.bind
-      (Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id:"T123"
+      (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T123"
          ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts) ~user_id:"U1")
       (fun continuation_channel ->
          Masc.Keeper_chat_operation_payload.source_to_json ~submitted_by:"slack-user"

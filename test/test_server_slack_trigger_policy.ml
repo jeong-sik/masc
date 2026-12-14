@@ -2125,7 +2125,7 @@ let test_the_stop_button_stops_only_its_threads_work () =
   let queue_dm ~id ~thread_ts ~posted_at =
     queue_slack_work base ~keeper_name:"sol" ~id ~channel_id:"D777" ~thread_ts
       ~continuation:
-        (Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id:"T123"
+        (Keeper_continuation_channel.slack_direct_message ~sender_team_id:None ~direct_messages_team_id:"T123"
            ~team_id:(Some "T123") ~channel_id:"D777" ~thread_ts:(Some thread_ts)
            ~user_id:"U123"
          |> expect_value)
@@ -2142,7 +2142,7 @@ let test_the_stop_button_stops_only_its_threads_work () =
   queue_slack_work base ~keeper_name:"luna" ~id:"kmsg-channel-thread"
     ~channel_id:"C123" ~thread_ts:channel_thread
     ~continuation:
-      (Keeper_continuation_channel.slack ~team_id:(Some "T123") ~channel_id:"C123"
+      (Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123") ~channel_id:"C123"
          ~thread_ts:(Some channel_thread) ~user_id:"U123"
        |> expect_value)
     ~posted_at:channel_thread;
@@ -2214,7 +2214,7 @@ let test_slack_image_payload_roundtrip () =
   let module Payload = Keeper_chat_operation_payload in
   let valid_id = "att_" ^ String.make 64 'a' in
   let route =
-    Keeper_continuation_channel.slack ~team_id:(Some "T123")
+    Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "T123")
       ~channel_id:"C123" ~thread_ts:(Some "1700000000.000100") ~user_id:"U123"
     |> expect_value
   in

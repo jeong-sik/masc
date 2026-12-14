@@ -236,10 +236,13 @@ let drop_row_for_own_app_keeper (resolution : State.keeper_binding_resolution) =
    direct-messages row routed carries that workspace in its continuation, so
    [keeper_surface_post] can answer in that DM while the row still names the
    Keeper. A channel row's message carries nothing extra. *)
-let slack_continuation ~matched ~conversation ~team_id ~channel_id ~thread_ts ~user_id =
-  let channel () = Keeper_continuation_channel.slack ~team_id ~channel_id ~thread_ts ~user_id in
+let slack_continuation ~matched ~conversation ~team_id ~channel_id ~thread_ts ~user_id
+    ~sender_team_id =
+  let channel () =
+    Keeper_continuation_channel.slack ~sender_team_id ~team_id ~channel_id ~thread_ts ~user_id
+  in
   let direct_message direct_messages_team_id =
-    Keeper_continuation_channel.slack_direct_message ~direct_messages_team_id
+    Keeper_continuation_channel.slack_direct_message ~sender_team_id ~direct_messages_team_id
       ~team_id ~channel_id ~thread_ts ~user_id
   in
   match matched with
@@ -257,7 +260,7 @@ let slack_continuation ~matched ~conversation ~team_id ~channel_id ~thread_ts ~u
       channel ())
 
 let slack_delivery ~matched ~conversation ~team_id ~channel_id ~channel_name
-    ~reply_to_thread_ts ~user_id ~ts ~attachments
+    ~reply_to_thread_ts ~user_id ~sender_team_id ~ts ~attachments
   : (Gate_keeper_backend.connector_delivery, string) result
   =
   Result.map
@@ -276,7 +279,7 @@ let slack_delivery ~matched ~conversation ~team_id ~channel_id ~channel_name
        ; workspace_id = team_id
        })
     (slack_continuation ~matched ~conversation
-       ~team_id ~channel_id ~thread_ts:(Some reply_to_thread_ts) ~user_id)
+       ~team_id ~channel_id ~thread_ts:(Some reply_to_thread_ts) ~user_id ~sender_team_id)
 
 (* ---------------------------------------------------------------- *)
 (* Ambient lane (parity with the Discord gateway)                   *)
@@ -425,8 +428,11 @@ let finish_ambient_original ~base_dir ~keeper_name ~matched ~conversation ~team_
     ~speaker:{Keeper_chat_store.speaker_id=Some original_user;
       speaker_name=original.actor.display_name; speaker_authority=original.actor.authority} ()
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
+  (* The attention record keeps no writer's workspace, so this route names
+     none and a Person Keeper never takes it for its owner. *)
   let* channel = slack_continuation ~matched ~conversation ~team_id:original_team
     ~channel_id:original_channel ~thread_ts:original_thread ~user_id:original_user
+    ~sender_team_id:None
     |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
   let* () = Server_connector_attention_delivery.deliver ~base_path:base_dir
     ~keeper_name ~event_id:original.event_id ~channel
@@ -754,7 +760,7 @@ let download_and_persist_slack_images ~base_dir ~clock ~app ~user_id
 
 let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
-    ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
+    ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~files ~ts ~mentions_bot
     ~is_app_mention ~conversation ~context_entities =
   record_event_workspace app team_id;
   match resolved_binding with
@@ -885,7 +891,7 @@ let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
              match slack_delivery ~matched:resolution.State.matched ~conversation
                ~team_id:stored_team ~channel_id:stored_channel
                ~channel_name:stored_channel_name ~reply_to_thread_ts
-               ~user_id:stored_user ~ts:stored_message ~attachments with
+               ~user_id:stored_user ~sender_team_id ~ts:stored_message ~attachments with
              | Error detail -> Error (Channel_gate.Internal detail)
              | Ok delivery -> Channel_gate.handle_inbound ~dispatch:(dispatch_for_delivery delivery) msg)
     in
@@ -973,7 +979,7 @@ let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
   | Gw.Message_create
       { channel_id; thread_ts; user_id; user_name; text; ts; mentions_bot
       ; bot_id; files; conversation; team_id = event_team_id; parent_user_id = _
-      ; mentioned_user_ids = _; context_entities } -> (
+      ; mentioned_user_ids = _; context_entities; sender_team_id } -> (
     (* Files posted with no message arrive with [text] empty; the files are
        then the whole message. Both lanes compose the same body. *)
     let text = Gw.text_with_files ~text ~files in
@@ -990,15 +996,15 @@ let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
         ~route:Slack_observability.Triggered Slack_observability.Message_create;
       accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
         ~download_file ~clock ~base_dir ~team_id ~event_team_id ~channel_id
-        ~thread_ts ~user_id ~user_name ~text ~files ~ts ~mentions_bot
+        ~thread_ts ~user_id ~sender_team_id ~user_name ~text ~files ~ts ~mentions_bot
         ~is_app_mention:false ~conversation ~context_entities)
-  | Gw.App_mention { channel_id; thread_ts; user_id; text; ts; files } ->
+  | Gw.App_mention { channel_id; thread_ts; user_id; text; ts; files; sender_team_id } ->
     let text = Gw.text_with_files ~text ~files in
     Slack_observability.record_gateway_event ~route:Slack_observability.Triggered
       Slack_observability.App_mention;
     accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
       ~download_file ~clock ~base_dir ~team_id ~event_team_id:None ~channel_id
-      ~thread_ts ~user_id ~user_name:None ~text ~files ~ts ~mentions_bot:true
+      ~thread_ts ~user_id ~sender_team_id ~user_name:None ~text ~files ~ts ~mentions_bot:true
       ~is_app_mention:true
       ~conversation:None ~context_entities:[]
   | Gw.Reaction_added _ ->

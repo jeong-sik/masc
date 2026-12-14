@@ -445,7 +445,7 @@ let test_pending_origin_projection_and_audit_keep_actual_witness () =
           ~turn_ref:(Ids.Turn_ref.make ~trace_id:"actual-origin-trace" ~absolute_turn:12)
         |> Result.get_ok
       in
-      let channel = Keeper_continuation_channel.slack ~team_id:(Some "actual-team")
+      let channel = Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "actual-team")
           ~channel_id:"actual-channel" ~thread_ts:(Some "123.456") ~user_id:"actual-user"
         |> Result.get_ok
       in

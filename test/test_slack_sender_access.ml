@@ -3,7 +3,9 @@
    an Operator Keeper and a member's Person Keeper, where Slack accounts are
    linked through ID tokens signed with an RSA key made for the run. The
    gateway that applies the decision is tested in
-   test_server_slack_sender_gate. No network. *)
+   test_server_slack_sender_gate. The "turn" group checks that a queued
+   Slack message's turn finds its person from the link log when it starts.
+   No network. *)
 
 open Alcotest
 open Masc
@@ -250,6 +252,72 @@ let a_linked_person_is_judged_as_their_session () =
       (judgments state (linked t.worker_user_id) person_keeper))
 ;;
 
+(* ---- the turn finds its speaker when it starts ---- *)
+
+(* A DM to the Person Keeper's own app, as the gateway routes it. *)
+let dm_route ?(sender_team_id = Some team) account =
+  match
+    Keeper_continuation_channel.slack_direct_message ~sender_team_id
+      ~direct_messages_team_id:team ~team_id:(Some team) ~channel_id:"D0WORKER"
+      ~thread_ts:None ~user_id:account
+  with
+  | Ok route -> route
+  | Error detail -> failf "the fixture route was refused: %s" detail
+;;
+
+(* The owner check of a queued Slack message's turn, which carries no
+   dashboard person. *)
+let turn_owner ?route keeper =
+  match
+    Keeper_agent_run.resolve_turn_walk_owner ~keeper_name:keeper
+      ~turn_kind:Turn_record.Direct ~wake_reason:(Some Keeper_registry.Chat_request)
+      ~person_caller:None ~continuation_channel:route
+  with
+  | Ok (Keeper_turn_driver.Person_keeper_turn { owner; _ }) ->
+    "person " ^ Authz_types.User_id.to_string owner
+  | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
+  | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
+  | Error (_ : Agent_core.Error.t) -> "refused"
+;;
+
+let person (user_id : Authz_types.User_id.t) = "person " ^ Authz_types.User_id.to_string user_id
+
+let the_owner_s_slack_message_starts_their_keeper_s_turn () =
+  with_installation (fun t ->
+    check string "the owner's DM" (person t.worker_user_id)
+      (turn_owner ~route:(dm_route "U0MEMBER1") person_keeper))
+;;
+
+let an_account_that_is_not_the_owner_starts_no_turn () =
+  with_installation (fun t ->
+    ignore (t : F.t);
+    check string "an unlinked account" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper);
+    check string "the Admin's linked account" "refused"
+      (turn_owner ~route:(dm_route "U0ADMIN1") person_keeper);
+    check string "no workspace named" "refused"
+      (turn_owner ~route:(dm_route ~sender_team_id:None "U0MEMBER1") person_keeper);
+    check string "no route" "refused" (turn_owner person_keeper))
+;;
+
+let an_unlink_while_the_message_waits_stops_the_turn () =
+  with_installation (fun t ->
+    let route = dm_route "U0MEMBER1" in
+    check string "linked when it arrived" (person t.worker_user_id) (turn_owner ~route person_keeper);
+    (match
+       Authz_slack_link.unlink t.zone ~person:t.worker_user_id
+         (get (Authz_types.Slack_link_id.of_string "link-u0member1"))
+     with
+     | Ok () -> ()
+     | Error error -> failf "the unlink was refused: %s" (Authz_slack_link.error_to_string error));
+    check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
+;;
+
+let an_operator_keeper_s_turn_does_not_read_the_route () =
+  with_installation (fun t ->
+    ignore (t : F.t);
+    check string "the Admin's DM" "fleet" (turn_owner ~route:(dm_route "U0ADMIN1") operator_keeper))
+;;
+
 let () =
   run
     "slack_sender_access"
@@ -263,5 +331,11 @@ let () =
         ] )
     ; ( "keeper_access"
       , [ test_case "as their session" `Quick a_linked_person_is_judged_as_their_session ] )
+    ; ( "turn"
+      , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
+        ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
+        ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
+        ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
+        ] )
     ]
 ;;

@@ -1853,7 +1853,7 @@ let test_single_user_decoded_person_caller_is_refused () =
        (Some person_caller)
        decoded.person_caller);
   match
-    Keeper_agent_run.resolve_turn_walk_owner
+    Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
       ~keeper_name:"operator-keeper"
       ~turn_kind:Turn_record.Direct
       ~wake_reason:None
@@ -1876,7 +1876,7 @@ let test_55931_rbac_fixture_coexistence () =
       ~engine_name:"kp-worker";
     (* Operator Keeper resolves to Fleet_keeper_turn with no person_caller and refuses person_caller. *)
     (match
-       Keeper_agent_run.resolve_turn_walk_owner
+       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
          ~keeper_name:"op-fleet"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None
@@ -1893,7 +1893,7 @@ let test_55931_rbac_fixture_coexistence () =
       { user_id = fx.admin_user_id; stored_scope = Authz_types.Authorization_scope.all }
     in
     (match
-       Keeper_agent_run.resolve_turn_walk_owner
+       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
          ~keeper_name:"kp-worker"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None
@@ -1904,7 +1904,7 @@ let test_55931_rbac_fixture_coexistence () =
        Alcotest.(check string) "engine_name matches" "kp-worker" engine_name
      | Ok _ | Error _ -> Alcotest.fail "expected Person_keeper_turn for owner");
     (match
-       Keeper_agent_run.resolve_turn_walk_owner
+       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
          ~keeper_name:"kp-worker"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None
@@ -1913,7 +1913,7 @@ let test_55931_rbac_fixture_coexistence () =
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "Admin must not drive another user's Person Keeper");
     (match
-       Keeper_agent_run.resolve_turn_walk_owner
+       Keeper_agent_run.resolve_turn_walk_owner ~continuation_channel:None
          ~keeper_name:"unregistered-keeper"
          ~turn_kind:Turn_record.Direct
          ~wake_reason:None

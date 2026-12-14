@@ -801,7 +801,7 @@ when = "any"
 ;;
 
 let radio_channel () =
-  Keeper_continuation_channel.slack ~team_id:(Some "team-1")
+  Keeper_continuation_channel.slack ~sender_team_id:None ~team_id:(Some "team-1")
     ~channel_id:"private-radio-channel" ~thread_ts:(Some "1710000000.100")
     ~user_id:"user-1" |> Result.get_ok
 ;;
@@ -1534,7 +1534,7 @@ let test_routed_schedule_carries_occurrence_destination_to_keeper () =
   @@ fun config ->
   let channel =
     match
-      Keeper_continuation_channel.slack
+      Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team-1")
         ~channel_id:"channel-1"
         ~thread_ts:(Some "1710000000.100")
@@ -1607,7 +1607,7 @@ let test_recurring_wake_supersedes_the_earlier_pending_occurrence () =
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let channel =
     match
-      Keeper_continuation_channel.slack
+      Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team-1")
         ~channel_id:"channel-1"
         ~thread_ts:(Some "1710000000.100")
@@ -1731,7 +1731,7 @@ let test_supersede_withdraws_the_wake_a_failed_turn_left_pending () =
   ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
   let channel =
     match
-      Keeper_continuation_channel.slack
+      Keeper_continuation_channel.slack ~sender_team_id:None
         ~team_id:(Some "team-1")
         ~channel_id:"channel-1"
         ~thread_ts:(Some "1710000000.100")

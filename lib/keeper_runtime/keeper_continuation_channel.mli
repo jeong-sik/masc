@@ -29,6 +29,13 @@ type t = private
       channel_id : string;
       thread_ts : string option;
       user_id : string;
+      sender_team_id : string option;
+          (** The workspace of the person who wrote, as the event names it.
+              With [user_id] it is the Slack account a link names
+              ({!Slack_sender_access}), so a turn of a Person Keeper finds
+              its speaker from it when it starts. In a Slack Connect channel
+              it is not [team_id]. [None] when the event named none: such a
+              message is never taken for a linked person. *)
       direct_messages_team_id : string option;
           (** The workspace of the DM this message came from: the
               direct-messages binding of the shared app gave it to the
@@ -85,6 +92,7 @@ val discord :
 val discord_thread_parent : t -> parent_channel_id:string -> t
 
 val slack :
+  sender_team_id:string option ->
   team_id:string option ->
   channel_id:string ->
   thread_ts:string option ->
@@ -93,6 +101,7 @@ val slack :
 (** A Slack message a channel binding gave to the Keeper. *)
 
 val slack_direct_message :
+  sender_team_id:string option ->
   direct_messages_team_id:string ->
   team_id:string option ->
   channel_id:string ->

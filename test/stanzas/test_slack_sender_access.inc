@@ -2,8 +2,8 @@
 ; Admin, a member, a Player, an Operator Keeper and a member's Person Keeper,
 ; whose Slack accounts are linked through ID tokens signed with a run-time
 ; RSA key: the decision for one writer, the permission of the dashboard's
-; turn route, and a linked person judged as their browser session. No
-; network.
+; turn route, a linked person judged as their browser session, and the
+; owner check of a Slack message's turn when it starts. No network.
 ;
 ; There is no (action ...) field, so the targeted CI runner builds the
 ; executable before the suite starts and only the run is under the timeout.
@@ -11,4 +11,11 @@
 (test
  (name test_slack_sender_access)
  (modules test_slack_sender_access)
- (libraries masc masc_test_deps slack_id_token_fixture ptime yojson))
+ (libraries
+  masc
+  masc_test_deps
+  masc.keeper_runtime
+  masc.masc_types
+  slack_id_token_fixture
+  ptime
+  yojson))

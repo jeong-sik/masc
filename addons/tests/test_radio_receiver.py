@@ -316,6 +316,19 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(old.observe_air({"channel": {"id": "main"}, "mode": "live", "now": self.now - 1}, 3))
         self.assertIsNone(old.air_view("main", self.now)["playing"])
 
+    async def test_snapshot_clock_preserves_recovery_and_only_allows_the_same_stage(self):
+        info = await (await self.get("/station")).json()
+        old = Continuity()
+        old.observe_station(info, 1)
+        stage = {"id": "stage-a", "elapsed": 2, "remaining": 38}
+        live = {"channel": {"id": "main"}, "mode": "live", "stage": stage, "now": self.now}
+        self.assertTrue(old.observe_air(live, 4))
+        self.assertTrue(old.observe_air({**live, "stage": {**stage, "elapsed": 1, "remaining": 39}}, 3))
+        self.assertFalse(old.observe_air({**live, "stage": {**stage, "id": "other"}}, 2))
+        self.assertFalse(old.observe_air({**live, "mode": "off", "now": self.now - 1}, 5))
+        self.assertTrue(old.live)
+        self.assertTrue(old.observe_air(live, 6))
+
     async def test_empty_library_does_not_block_live_station(self):
         self.inventory.unlink()
         other = TestClient(TestServer(build_receiver(origin="https://radio.example", port=self.port,

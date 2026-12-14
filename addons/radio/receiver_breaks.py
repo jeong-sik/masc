@@ -15,6 +15,16 @@ from station_breaks import MAX_MP3_BYTES, StationClip, load_breaks_document
 LOG = logging.getLogger("radio.receiver")
 
 
+def _air_content(data):
+    # Only compare public content. The listener's elapsed time and reaction
+    # counters can change even between simultaneous requests for the same cue.
+    def cue(value):
+        return {k: v for k, v in (value or {}).items() if k not in ("elapsed", "remaining")}
+
+    return identity({k: v for k, v in data.items() if k not in ("now", "playing", "stage", "reactions")},
+                    cue(data.get("playing")), cue(data.get("stage")))
+
+
 @dataclass(frozen=True)
 class Reserve:
     """A verified set of master references. The original approvals still govern each read."""
@@ -101,6 +111,11 @@ class Continuity:
         self.playing.clear()
         self.last_play.clear()
 
+    def _forget(self, cid):
+        self.playing.pop(cid, None)
+        self.tracks.pop(cid, None)
+        self.last_content.pop(cid, None)
+
     def _mode(self, mode, seq):
         if mode != "live" and seq > self.revoked_at:
             # An earlier stop still invalidates pre-stop music on OTHER channels,
@@ -108,9 +123,7 @@ class Continuity:
             self.revoked_at = seq
             for cid in set(self.playing) | set(self.tracks) | set(self.last_content):
                 if self.air_at.get(cid, -1) <= seq:
-                    self.playing.pop(cid, None)
-                    self.tracks.pop(cid, None)
-                    self.last_content.pop(cid, None)
+                    self._forget(cid)
         if seq > self.mode_at:
             self.mode_at = seq
             self.station["mode"] = mode
@@ -120,10 +133,8 @@ class Continuity:
         self.schedule_at[cid] = seq
         self.retired_at[cid] = seq
         self.schedule.pop(cid, None)
-        self.playing.pop(cid, None)
-        self.tracks.pop(cid, None)
+        self._forget(cid)
         self.air_at[cid] = max(seq, self.air_at.get(cid, -1))
-        self.last_content.pop(cid, None)
         self.sampled_at.pop(cid, None)
 
     def withdraw(self, seq):
@@ -184,19 +195,23 @@ class Continuity:
         mode = data["mode"]
         sampled = data.get("now")
         if mode != "live":
-            self._mode(mode, seq)
-        if sampled is not None:
-            if mode != "live":
+            if sampled is not None:
                 self.stopped_at = max(self.stopped_at, sampled)
-            elif sampled < self.stopped_at:
-                return False
+                # Requests on separate connections can reach the producer in
+                # reverse order. Keep newer live samples even from earlier requests.
+                if self.live and any(t > sampled for t in self.sampled_at.values()):
+                    for key in self.channels:
+                        if self.sampled_at.get(key, float("-inf")) <= sampled:
+                            self._forget(key)
+                    return False
+            self._mode(mode, seq)
+        elif sampled is not None and sampled < self.stopped_at:
+            return False
         if seq < self.revoked_at or seq <= self.retired_at.get(cid, -1):
             return False
-        # Two listeners can finish identical requests in either order. Compare
-        # the full public content except advancing clocks, retaining only a digest.
+        # Two listeners can finish identical requests in either order.
         item = data.get("playing") or {}
-        digest = identity({k: v for k, v in data.items() if k not in ("now", "playing")},
-                          {k: v for k, v in item.items() if k not in ("elapsed", "remaining")})
+        digest = _air_content(data)
         if (seq <= self.air_at.get(cid, -1)
                 or (sampled is not None and sampled < self.sampled_at.get(cid, float("-inf")))):
             return (self.station.get("mode") == mode and cid in self.channels and cid not in self.playing

@@ -1030,6 +1030,9 @@ python3 -B addons/radio/public_receiver.py \
 1. Keep the existing tunnel pointed at the worker during staging. Check the
    new loopback port using the station's public Host header. Compare
    `/station`, `/on-air`, the current audio range and the channel list.
+   A forwarded response carries `X-Radio-Receiver: origin`. A local station
+   break carries `X-Radio-Receiver: continuity`. Check the header on the
+   public address again after switching each tunnel connector.
    Check that the receiver can read the approved `station-breaks.json` and
    its masters. A missing library leaves live forwarding available.
 2. In a rehearsal, disconnect only the test worker. A new listener and a

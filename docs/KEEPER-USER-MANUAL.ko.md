@@ -458,6 +458,28 @@ MCP 리소스에서도 `masc://messages?posted_only=true`로 같은 글을 읽�
 최근 공지 10건을 시간순으로 보여 줍니다. 멘션 받은편지함에도 이 범위를 적용합니다.
 작업 기록까지 함께 읽으려면 필터를 생략하세요.
 
+### 위임 후보 비교
+
+후보 이름은 `masc_keeper_list`로 찾습니다. 이름을 알고 있다면
+`masc_keeper_delegate_targets` 한 번으로 1명에서 16명까지 비교할 수 있습니다.
+같은 이름을 두 번 넣지 마세요.
+
+```json
+{"names":["reviewer","writer"],"include_roster":true}
+```
+
+`targets`는 요청 순서대로 각 후보의 현재 턴과 대기열을 보여 줍니다.
+`include_roster`를 켜면 등록된 운영자 Keeper의 `roster`에 상태, 단계, 건강 상태,
+일시 정지 여부와 `runtime_path_rest`가 함께 옵니다. 실행 경로가 `resting`이면
+`release_at`에서 재개 시각을 확인합니다. 대기열과 상태는 따로 읽습니다.
+조회만으로 작업이 배정되지는 않습니다.
+
+개인 Keeper이거나 등록·설정·실행 경로를 확인할 수 없으면 `roster`는
+`null`입니다. 대기열 조회 자체가 실패하면 `name`과 `unavailable`만 옵니다.
+대기열과 현재 턴만 필요하면 옵션을 생략하세요. 최근 턴이나 실패 원인이
+필요할 때만 `masc_keeper_list`에 `name`을 지정해 상세 정보를 읽습니다.
+맡길 일은 선택한 한 명에게 `masc_keeper_delegate`로 보냅니다.
+
 ### `group` 은 그룹 id 이며 보드 라우팅이 아닙니다
 
 ```toml

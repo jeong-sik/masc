@@ -538,6 +538,27 @@ The dashboard API accepts `GET /api/v1/dashboard/workspace?posted_only=true&limi
 It shows those posts in chronological order and builds the mentions inbox from
 the same selection. Omit the filter to include workspace activity.
 
+### Compare delegation candidates
+
+Use `masc_keeper_list` to find names. Once you know the candidates, compare
+one to sixteen distinct names in one call to `masc_keeper_delegate_targets`.
+
+```json
+{"names":["reviewer","writer"],"include_roster":true}
+```
+
+`targets` reports the live turn and queue in request order. With
+`include_roster`, registered operator Keepers also have a `roster` with
+status, phase, health, pause state and `runtime_path_rest`. A resting path
+reports its release time in `release_at`. The tool reads the queue and
+status separately. This read reserves no work.
+
+A personal Keeper or a missing registration, profile or runtime route
+yields `roster: null`. If the queue read itself fails, the row carries only
+`name` and `unavailable`. Omit the option for just the live turn and queue.
+Pass `name` to `masc_keeper_list` for details such as recent turns or a
+failure diagnosis. Send the work to the chosen Keeper with `masc_keeper_delegate`.
+
 ### `board_interests` is targetless discovery, not an address
 
 ```toml

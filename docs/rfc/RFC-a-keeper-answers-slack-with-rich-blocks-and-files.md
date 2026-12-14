@@ -378,10 +378,12 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | `data_table` 은 어떻게 보이는가 | 4줄을 `page_size: 2` 로 보내자 2쪽 표가 됐다. 검색·확대·열 정렬 메뉴가 붙었다 |
 | 답 스트림 `blocks` 청크 | `data_table`·`table`·`data_visualization`·`carousel`·`actions` 모두 `ok` 다. 글 청크와 번갈아 보내자 보낸 순서대로 한 메시지에 그려졌다. `stopStream` 의 `blocks` 는 맨 끝에 붙었다 |
 | Keeper 답의 마크다운 표 | Keeper 앱 DM 에서 표로 그려졌다(`<table>` 요소). 이것만 masc 를 거쳤다 |
-| 시험 앱 scope | 두 앱 모두 `files:read`·`files:write` 가 없다. 그래서 받은 이미지 내려받기, 파일 올리기를 재지 못했다 |
-| `completeUploadExternal` 의 `blocks` | 재지 못함(층 0) |
-| 공유하지 않은 파일의 `slack_file` | 재지 못함(층 0) |
-| `data_table` 의 최대 줄 수 | 재지 못함(층 0). 문서에 없다 |
+| 시험 앱 scope | 처음엔 `files:read`·`files:write` 가 없었다. 운영자가 두 앱에 더하고 다시 설치한 뒤 아래 네 줄을 쟀다 |
+| `completeUploadExternal` 의 `blocks` | `ok` 다. `markdown`+`data_table`, `markdown`+`data_visualization` 을 CSV 파일과 보내자 글·표(또는 차트)·파일 미리보기가 한 메시지에 그려졌다 |
+| 같은 호출에 `initial_comment` 도 주면 | `ok` 지만 `initial_comment` 만 보이고 `blocks` 는 버려진다 |
+| 공유하지 않은 파일의 `slack_file` | `channel_id` 없이 올린 PNG 를 바로 `image` 블록(`slack_file {id}`)으로 보내자 `ok` 이고, 올린 봇이 아닌 채널 사람(워크스페이스 주인)의 화면에 그려졌다 |
+| `data_table` 의 최대 줄 수 | `rows` 는 201개까지다(머리 줄 포함). 1001개를 보내자 `invalid_blocks`, 「no more than 201 items allowed [json-pointer:/blocks/0/rows]」. 101개는 그려졌다 |
+| 일반 메시지의 `data_visualization` 개수 | 2개까지다. 3개를 보내자 `invalid_blocks`, 「A message can contain a maximum of 2 data_visualization blocks [json-pointer:/blocks/2]」 |
 | 스트림한 메시지나 블록 메시지를 `chat.update` 로 고치기 | 재지 못함(층 6) |
 | 세션이 `processing` 이고 스트림이 열린 DM 스레드에 보통 메시지를 올리면 | 재지 못함(층 0). 진행 표시와 정지 버튼이 어떻게 되는지 본다 |
 
@@ -395,9 +397,6 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 ## 8. 열린 질문
 
-- `completeUploadExternal` 의 `blocks` 가 `data_table`·`data_visualization` 을 받는가.
-- `channel_id` 없이 올린 파일의 `slack_file` 이미지 블록이 채널 사람에게 보이는가.
-- `data_table` 은 몇 줄까지 받는가.
-- 메시지 하나의 `data_visualization` 2개 제한은 Slackbot MCP 응답 문서에 있다. 일반 메시지에도 있는가.
+- 워크스페이스 주인이 아닌 보통 사람에게도 공유하지 않은 파일의 `slack_file` 이미지가 보이는가. §6 은 주인 화면만 봤다.
 - §3.5 의 인라인 읽기 상한(256 KiB, `Output_too_large`)을 넘는 큰 `Text` 파일(수 MB CSV·로그)과 미지원 파일(zip 등)은 Keeper sandbox 에 놓아 도구로 읽게 할 것인가.
 - 워크스페이스가 자기 템플릿을 더하게 할 것인가. 더한다면 같은 id 는 어느 쪽이 이기는가.

@@ -2892,6 +2892,26 @@ let test_broadcast_records_external_credential_origin () =
            (event |> member "mention" |> to_string));
       Alcotest.(check bool) "one copy despite repeated addresses" true
         (Option.is_none (take ()))) recipients;
+    let activity =
+      Masc.Workspace.broadcast ~audience:Workspace_broadcast.System_record
+        config ~from_agent:agent_name ~content:"started processing"
+      |> Result.get_ok
+    in
+    let latest args =
+      let result =
+        Mcp_eio.execute_tool_eio ~sw ~clock ~workspace_scope:(Mcp_server.workspace_scope state)
+          ~bearer:(Masc_test_deps.gate_principal agent_name) state ~name:"masc_messages"
+          ~arguments:(`Assoc (("agent_name", `String agent_name) :: ("limit", `Int 1) :: args))
+      in
+      if not (Tool_result.is_success result) then Alcotest.fail (Tool_result.message result);
+      Tool_result.message result |> String.split_on_char '\n'
+      |> List.find (String.starts_with ~prefix:"[seq=")
+      |> fun line -> Scanf.sscanf line "[seq=%d]" Fun.id
+    in
+    Alcotest.(check int) "full log keeps activity" activity.seq (latest []);
+    Alcotest.(check int) "a posted mention stays visible after activity"
+      Yojson.Safe.Util.(addressed |> member "seq" |> to_int)
+      (latest [ "posted_only", `Bool true ]);
     match Masc.Workspace.get_messages_matching config ~since_seq:0 ~limit:2
       ~keep:(fun message -> String.equal message.content content) with
     | [ message ] ->

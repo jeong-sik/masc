@@ -187,6 +187,10 @@ val is_agent_session_bound : config -> agent_name:string -> bool
 
 (** {1 Messages} *)
 
+(** A post has a producer-recorded external, operator or Keeper origin.
+    Rows without that evidence remain available in the full log. *)
+val is_posted_message : Masc_domain.message -> bool
+
 (** Return raw messages since [since_seq], up to [limit]. *)
 val get_messages_raw :
   config -> since_seq:int -> limit:int -> Masc_domain.message list
@@ -219,10 +223,11 @@ val list_tasks :
 (** AwaitingVerification tasks expose request metadata only. Submitted evidence
     is available through the authenticated completion-authority boundary. *)
 
-(** Format messages with their durable sequence numbers. [since_seq = None]
+(** Format messages with their durable sequence numbers. With [posted_only],
+    only {!is_posted_message} rows count towards [limit]. [since_seq = None]
     selects the newest window, newest first. [Some seq] starts at the oldest
     message after [seq] so the final displayed sequence can resume the read. *)
-val get_messages : config -> since_seq:int option -> limit:int -> string
+val get_messages : ?posted_only:bool -> config -> since_seq:int option -> limit:int -> string
 
 (** {1 Filename Validation} *)
 

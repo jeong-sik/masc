@@ -1004,7 +1004,10 @@ let get_messages_matching config ~since_seq ~limit ~keep =
       ~scan:(Matching keep)
       ~warn_label:"message"
 
-let get_messages_after config ~since_seq ~limit =
+let is_posted_message (message : Masc_domain.message) =
+  Option.is_some message.sender_origin
+
+let get_messages_after config ~since_seq ~limit ~keep =
   if limit <= 0 || not (is_initialized config) then []
   else
     let msgs_path = messages_dir config in
@@ -1028,7 +1031,8 @@ let get_messages_after config ~since_seq ~limit =
           let _, name = Array.unsafe_get entries idx in
           let path = Filename.concat msgs_path name in
           match read_cached_message config ~use_cache ~now path with
-          | Ok msg when msg.seq > since_seq -> loop (idx - 1) (remaining - 1) (msg :: acc)
+          | Ok msg when msg.seq > since_seq && keep msg ->
+            loop (idx - 1) (remaining - 1) (msg :: acc)
           | Ok _ | Error _ -> loop (idx - 1) remaining acc
           | exception (Eio.Cancel.Cancelled _ as e) -> raise e
           | exception e ->
@@ -1042,7 +1046,7 @@ let get_messages_after config ~since_seq ~limit =
       loop (count - 1) limit []
 
 let get_all_messages_raw config ~since_seq =
-  get_messages_after config ~since_seq ~limit:max_int
+  get_messages_after config ~since_seq ~limit:max_int ~keep:(Fun.const true)
 
 (** List tasks *)
 let list_tasks ?(include_done = false) ?(include_cancelled = false) ?status config =
@@ -1115,15 +1119,18 @@ let list_tasks ?(include_done = false) ?(include_cancelled = false) ?status conf
   end
 
 (** Get recent messages *)
-let get_messages config ~since_seq ~limit =
+let get_messages ?(posted_only = false) config ~since_seq ~limit =
   ensure_initialized config;
 
   let buf = Buffer.create 256 in
   Buffer.add_string buf "Recent Messages\n";
   Buffer.add_string buf "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n";
-  let messages = match since_seq with
-    | None -> get_messages_raw config ~since_seq:0 ~limit
-    | Some since_seq -> get_messages_after config ~since_seq ~limit
+  let messages = match since_seq, posted_only with
+    | None, false -> get_messages_raw config ~since_seq:0 ~limit
+    | None, true -> get_messages_matching config ~since_seq:0 ~limit ~keep:is_posted_message
+    | Some since_seq, _ ->
+      let keep = if posted_only then is_posted_message else Fun.const true in
+      get_messages_after config ~since_seq ~limit ~keep
   in
   List.iter
     (fun msg ->

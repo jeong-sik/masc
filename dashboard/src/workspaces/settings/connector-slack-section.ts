@@ -136,8 +136,18 @@ export function isSlackDisabled(row: GateConnectorRow): boolean {
   return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)
 }
 
+export function slackConfigInvalidReason(row: GateConnectorRow): string | null {
+  const cs = row.gateway?.config_state
+  return cs?.state === 'invalid' ? cs.reason : null
+}
+
 function isPartialEnvSharedToken(row: GateConnectorRow): boolean {
-  if (row.credential_source !== 'env' || isSlackDisabled(row) || row.gateway === null) {
+  if (
+    row.credential_source !== 'env'
+    || isSlackDisabled(row)
+    || slackConfigInvalidReason(row) !== null
+    || row.gateway === null
+  ) {
     return false
   }
   const hasApp = Boolean(row.gateway.app_token_present)
@@ -192,6 +202,9 @@ function slackConnectionSummary(
 ): { readonly label: string; readonly tone: PillTone } {
   if (isSlackDisabled(row)) {
     return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
+  }
+  if (slackConfigInvalidReason(row) !== null) {
+    return { label: '설정 오류', tone: 'warn' }
   }
   const connectedDedicated = keeperApps.some((app) => app.phase === 'open' && app.connected)
   const bindingsUnreadable =
@@ -301,6 +314,9 @@ export function SlackConnectorSection({
   const [toggleError, setToggleError] = useState<string | null>(null)
 
   const slackDisabled = isSlackDisabled(row)
+  const configInvalidReason = slackConfigInvalidReason(row)
+  const connectorUnavailable = slackDisabled || configInvalidReason !== null
+  const configDisabledFlag = row.enabled === false || row.gateway?.enabled === false
 
   // Dedicated app form & row action states
   const [appKeeper, setAppKeeper] = useState(normalizedPreselected)
@@ -617,7 +633,7 @@ export function SlackConnectorSection({
 
   const handleAppUpsert = async (ev: SyntheticEvent) => {
     ev.preventDefault()
-    if (!canAdmin || appBusy || inFlightRef.current || slackDisabled) return
+    if (!canAdmin || appBusy || inFlightRef.current || connectorUnavailable) return
 
     const targetKeeper = effectiveAppKeeper.trim()
     const trimmedApp = appToken.trim()
@@ -1025,13 +1041,15 @@ export function SlackConnectorSection({
   else if (copyState === 'failed') copyButtonLabel = '복사 실패'
 
   let dedicatedCountBadge: string | null = null
-  if (!slackDisabled && activeDedicatedCount > 0) dedicatedCountBadge = `전용 봇 ${activeDedicatedCount}개 동작 중`
+  if (!connectorUnavailable && activeDedicatedCount > 0) dedicatedCountBadge = `전용 봇 ${activeDedicatedCount}개 동작 중`
   else if (keeperApps.length > 0) dedicatedCountBadge = `전용 봇 ${keeperApps.length}개 등록됨`
 
   const showChannelPicker = bindKind === 'channel' && channelDirectory.mappings.length > 0 && !manualChannelInput
-  const canSubmitApp = !slackDisabled && !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
+  const canSubmitApp = !connectorUnavailable && !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
   const canSubmitSharedBind = !sharedBusy && bindTargetId.trim() !== '' && effectiveBindKeeper.trim() !== ''
   const rawRowErrorText = visibleSlackRowError(row.error, slackDisabled)
+  const extraRowErrorText =
+    configInvalidReason !== null && rawRowErrorText === configInvalidReason ? '' : rawRowErrorText
 
   const formatRemainingOverlap = (
     channels: readonly string[],
@@ -1096,7 +1114,7 @@ export function SlackConnectorSection({
             >
               ${copyButtonLabel}
             </button>
-            ${!slackDisabled && canAdmin && html`
+            ${!slackDisabled && !configDisabledFlag && canAdmin && html`
               <button
                 type="button"
                 className="btn-ghost btn-sm"
@@ -1114,7 +1132,7 @@ export function SlackConnectorSection({
           </div>
         </div>
 
-        ${!slackDisabled && canAdmin && confirmDisableSlack && html`
+        ${!slackDisabled && !configDisabledFlag && canAdmin && confirmDisableSlack && html`
           <div className="conn-confirm-bar" role="region" aria-label="Slack 끄기 확인" data-testid="slack-disable-confirm-bar">
             <span className="conn-confirm-text">
               Slack 커넥터를 끄면 연결된 모든 Slack 봇이 즉시 중단됩니다.
@@ -1175,12 +1193,34 @@ export function SlackConnectorSection({
           </div>
         `}
 
+        ${configInvalidReason !== null && html`
+          <div className="conn-disabled-callout" role="alert" data-testid="slack-config-invalid-callout">
+            <div className="conn-disabled-callout-body">
+              <strong className="conn-disabled-callout-title">Slack 커넥터 설정 오류</strong>
+              <p className="conn-disabled-callout-desc">${configInvalidReason}</p>
+            </div>
+            ${canAdmin && configDisabledFlag && html`
+              <div className="conn-row-actions">
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  data-testid="slack-enable-btn"
+                  disabled=${toggleBusy}
+                  onClick=${() => void handleSetSlackEnabled(true)}
+                >
+                  ${toggleBusy ? '켜는 중…' : 'Slack 커넥터 켜기 (즉시 적용)'}
+                </button>
+              </div>
+            `}
+          </div>
+        `}
+
         ${toggleError !== null && html`
           <div role="alert" className="ap-error" data-testid="slack-toggle-error">${toggleError}</div>
         `}
 
-        ${rawRowErrorText !== '' && html`
-          <div role="alert" className="ap-error" data-testid="slack-connector-error">${rawRowErrorText}</div>
+        ${extraRowErrorText !== '' && html`
+          <div role="alert" className="ap-error" data-testid="slack-connector-error">${extraRowErrorText}</div>
         `}
 
         <details className="ap-disclosure" data-testid="slack-setup-guide">
@@ -1540,6 +1580,11 @@ export function SlackConnectorSection({
                 ${slackDisabled && html`
                   <p className="conn-muted" data-testid="slack-app-disabled-note">
                     위 1단계에서 Slack 커넥터를 먼저 켜면 전용 봇을 바로 등록할 수 있어요.
+                  </p>
+                `}
+                ${configInvalidReason !== null && html`
+                  <p className="conn-muted" data-testid="slack-app-config-invalid-note">
+                    위 1단계의 Slack 커넥터 설정 오류를 먼저 해결하면 전용 봇을 등록할 수 있어요.
                   </p>
                 `}
 

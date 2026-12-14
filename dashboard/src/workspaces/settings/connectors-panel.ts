@@ -25,9 +25,9 @@ import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
 import { connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
-import { DiscordConnectorSection, isDiscordDisabled } from './connector-discord-section'
+import { DiscordConnectorSection, discordConfigInvalidReason, isDiscordDisabled } from './connector-discord-section'
 import { isSimpleConnectorDisabled, SimpleConnectorSection } from './connector-simple-section'
-import { isSlackDisabled, SlackConnectorSection } from './connector-slack-section'
+import { isSlackDisabled, slackConfigInvalidReason, SlackConnectorSection } from './connector-slack-section'
 import {
   fetchGateConnectorsApi,
   fetchKeeperRosterNamesApi,
@@ -87,6 +87,9 @@ function summarizeConnectorTile(
     if (isSlackDisabled(row)) {
       return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
     }
+    if (slackConfigInvalidReason(row) !== null) {
+      return { id, displayName, tone: 'warn', meta: '설정 오류', row }
+    }
     const keeperApps = row.gateway?.slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
     const connectedKeeperApps = keeperApps.filter((app) => app.phase === 'open' && app.connected)
     const bindingsUnreadable =
@@ -132,6 +135,9 @@ function summarizeConnectorTile(
   if (row.connector_id === 'discord') {
     if (isDiscordDisabled(row)) {
       return { id, displayName, tone: 'warn', meta: '설정에서 꺼짐', row }
+    }
+    if (discordConfigInvalidReason(row) !== null) {
+      return { id, displayName, tone: 'warn', meta: '설정 오류', row }
     }
     // Gateway connectivity does not imply that the connector can read its targets.
     if (row.bindings.kind === 'unreadable') {

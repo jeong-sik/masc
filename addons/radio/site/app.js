@@ -1000,7 +1000,8 @@
       const qs = channelQuery();
       const data = await fetchJson(`/on-air${qs ? "?" + qs : ""}`, ctrl.signal);
       if (mySeq !== channelSeq || myOnAirSeq !== onAirSeq) return;
-      const recovering = onAirFailures > 0;
+      // A missed snapshot leaves the current deck playing until the stop threshold.
+      const recovering = onAirFailures >= ON_AIR_FAIL_STOP_THRESHOLD;
       onAirFailures = 0;
       // A newer reaction cue supersedes only the counters, not the playback snapshot.
       if (pushSeqAtRequest === reactionPushSeq) renderReactions(data.reactions || {});

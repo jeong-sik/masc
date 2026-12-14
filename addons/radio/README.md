@@ -996,7 +996,8 @@ entry has an invitation ID and `accept` or `decline`, even after the cue was
 delivered. For actual appearances use the playout log.
 
 During preparation, `radio_inbox(include_history=true)` includes the addressed
-guest's own earlier accepted exchanges in `thread_history`. Use the host's
+guest's own accepted exchanges scheduled before this question in `thread_history`.
+A late reply scheduled after the question stays out of its history. Use the host's
 actual `text` to respond when `question` is a summary. Lines with a null
 `started_at` are private until playout. Other guests cannot read those lines.
 

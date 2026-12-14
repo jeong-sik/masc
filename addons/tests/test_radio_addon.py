@@ -2022,6 +2022,28 @@ id = "cinema" """))
             third["voice_segment"]["id"],
         ])
 
+    async def test_prepared_history_uses_the_real_position_of_a_late_answer(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        second = await self._prepared_followup(first)
+        self.now += 1
+        late = await self.answer_panel(first)
+        q1 = first["voice_segment"]["id"]
+        q2 = second["voice_segment"]["id"]
+        song = first["track_segment"]["id"]
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")], [q2, late["id"]])
+        history = (await self._panel_inbox_entry(second))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [q1, song, q2])
+
+        ready = await self.answer_panel(second)
+        third = await self._prepared_followup(second, question="다른 악기도 있었어요?")
+        q3 = third["voice_segment"]["id"]
+        expected = [q2, ready["id"], late["id"], q3]
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")], expected)
+        history = (await self._panel_inbox_entry(third))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [q1, song, *expected])
+
     async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):
         self.air.wired_outputs.discard("panel-guest-c")
         await self._question_during_music()

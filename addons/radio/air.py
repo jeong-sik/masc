@@ -1156,9 +1156,8 @@ class AirEngine:
         # the answers. Do not infer participation from a shared thread alone.
         ch = self.config.station.channel(ask["channel"])
         key = self._programme_key(ch, now)
-        for qid, rid in self.store.earlier_panel_pairs(ask, limit):
-            question, reply = self.store.get_segment(qid), self.store.get_segment(rid)
-            if not (question and reply and self._matches_programme(reply, ch, key, now)
+        for question, reply in self.store.earlier_panel_pairs(ask, limit):
+            if not (question and self._matches_programme(reply, ch, key, now)
                     and self._voice_ready(reply)):
                 continue
             if question["started_at"] is None:

@@ -225,6 +225,34 @@
   grid-template-columns: repeat(auto-fit, minmax(min(16rem, 100%), 1fr));
 }
 
+/* Google Drive carries two routes side by side, so it takes the whole row. */
+.storage-oauth .storage-oauth-wide {
+  grid-column: 1 / -1;
+}
+
+.storage-drive-routes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+  gap: var(--sp-2);
+}
+
+.storage-drive-route {
+  display: grid;
+  align-content: start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg-1);
+}
+
+.storage-drive-route > strong {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2);
+}
+
 .storage-oauth-keeper {
   display: flex;
   flex-wrap: wrap;

@@ -168,10 +168,13 @@ let test_rejects_a_missing_field () =
 let with_client_setup lines =
   atlassian_toml ^ "\n[client_setup]\n" ^ String.concat "\n" lines ^ "\n"
 
+let page = {|url = "https://example.com/apps"|}
+
 (* [client_setup] is optional. Its page must be https like every other
-   address here, notes need the page they describe, and a key the table does
+   address here, steps need the page they describe, and a key the table does
    not read is refused: a top-level key written below its header lands
-   inside it, and [callback] there would otherwise vanish. *)
+   inside it, and [callback] there would otherwise vanish. Each step look
+   reads only its own keys, for the same reason. *)
 let test_client_setup_is_read_and_a_stray_key_is_refused () =
   check Alcotest.bool "absent is none" true
     (Option.is_none
@@ -179,20 +182,70 @@ let test_client_setup_is_read_and_a_stray_key_is_refused () =
   (match
      (load_or_fail
         (with_client_setup
-           [ {|url = "https://example.com/apps"|}; {|notes = ["하나", "둘"]|} ]))
+           [ page
+           ; {|limits = ["한 계정만"]|}
+           ; {|[[client_setup.steps]]|}
+           ; {|look = "type_in"|}
+           ; {|field = "Redirect"|}
+           ; {|button = "+ Add"|}
+           ; {|value_from = "callback_url"|}
+           ; {|say = "붙여 넣으세요"|}
+           ; {|[[client_setup.steps]]|}
+           ; {|look = "type_in"|}
+           ; {|field = "Name"|}
+           ; {|value = "masc"|}
+           ; {|say = "이름"|}
+           ; {|[[client_setup.steps]]|}
+           ; {|look = "tick"|}
+           ; {|field = "Agent"|}
+           ; {|say = "체크"|}
+           ; {|[[client_setup.steps]]|}
+           ; {|look = "press"|}
+           ; {|field = "Continue"|}
+           ; {|say = "누르세요"|}
+           ; {|[[client_setup.steps]]|}
+           ; {|look = "copy_back"|}
+           ; {|fields = ["Client ID", "Client Secret"]|}
+           ; {|say = "가져오세요"|}
+           ]))
        .Keeper_oauth_provider.client_setup
    with
-   | Some { Keeper_oauth_provider.url; notes } ->
+   | Some { Keeper_oauth_provider.url; steps; limits } ->
        check str "url" "https://example.com/apps" url;
-       check (Alcotest.list str) "notes, in order" [ "하나"; "둘" ] notes
+       check (Alcotest.list str) "limits" [ "한 계정만" ] limits;
+       let open Keeper_oauth_provider in
+       check Alcotest.bool "every look, in order" true
+         (match steps with
+          | [ Type_in { field = "Redirect"; button = Some "+ Add"; entry = Callback_url; say = "붙여 넣으세요" }
+            ; Type_in { field = "Name"; button = None; entry = Text "masc"; say = "이름" }
+            ; Tick { field = "Agent"; say = "체크" }
+            ; Press { field = "Continue"; say = "누르세요" }
+            ; Copy_back { fields = [ "Client ID"; "Client Secret" ]; say = "가져오세요" }
+            ] -> true
+          | _ -> false)
    | None -> Alcotest.fail "a declared client_setup was dropped");
+  let step lines = with_client_setup ([ page; {|[[client_setup.steps]]|} ] @ lines) in
   expect_rejected ~why:"names a plaintext app page"
     (with_client_setup [ {|url = "http://example.com/apps"|} ]);
-  expect_rejected ~why:"gives notes without the page"
-    (with_client_setup [ {|notes = ["하나"]|} ]);
-  expect_rejected ~why:"writes callback under [client_setup]"
+  expect_rejected ~why:"gives steps without the page"
     (with_client_setup
-       [ {|url = "https://example.com/apps"|}; {|callback = "https"|} ])
+       [ {|[[client_setup.steps]]|}; {|look = "press"|}; {|field = "Go"|}; {|say = "x"|} ]);
+  expect_rejected ~why:"writes callback under [client_setup]"
+    (with_client_setup [ page; {|callback = "https"|} ]);
+  expect_rejected ~why:"names a look nobody draws"
+    (step [ {|look = "drag"|}; {|field = "Go"|}; {|say = "x"|} ]);
+  expect_rejected ~why:"gives a field both a value and a value_from"
+    (step
+       [ {|look = "type_in"|}; {|field = "F"|}; {|value = "v"|}
+       ; {|value_from = "callback_url"|}; {|say = "x"|} ]);
+  expect_rejected ~why:"takes a value from something the server does not know"
+    (step [ {|look = "type_in"|}; {|field = "F"|}; {|value_from = "home"|}; {|say = "x"|} ]);
+  expect_rejected ~why:"gives a tick a value"
+    (step [ {|look = "tick"|}; {|field = "F"|}; {|value = "v"|}; {|say = "x"|} ]);
+  expect_rejected ~why:"copies back nothing"
+    (step [ {|look = "copy_back"|}; {|fields = []|}; {|say = "x"|} ]);
+  expect_rejected ~why:"leaves out what to say"
+    (step [ {|look = "press"|}; {|field = "Go"|} ])
 
 (* ── discovery ──────────────────────────────────────────────────────── *)
 

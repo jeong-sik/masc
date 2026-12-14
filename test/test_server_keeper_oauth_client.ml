@@ -317,7 +317,40 @@ let test_each_provider_names_the_callback_it_accepts () =
           (Option.bind (row "calendly") (List.assoc_opt "callback")
            = Some (`Assoc [ "kind", `String "https"; "url", `String public ]));
         check Alcotest.bool "linear's row names none of its own" true
-          (Option.bind (row "linear") (List.assoc_opt "callback") = None))))
+          (Option.bind (row "linear") (List.assoc_opt "callback") = None);
+        (* The listing a screen reads before a Keeper is picked also says
+           where to make the app, so the first app can be made from it. *)
+        let setup_url id =
+          match Option.bind (row id) (List.assoc_opt "client_setup") with
+          | Some (`Assoc fields) ->
+            (match List.assoc_opt "url" fields with
+             | Some (`String url) -> Some url
+             | Some _ | None -> None)
+          | Some _ | None -> None
+        in
+        check Alcotest.bool "googledrive's row names where to make its app" true
+          (match setup_url "googledrive" with
+           | Some url -> String.starts_with ~prefix:"https://console.cloud.google.com/" url
+           | None -> false);
+        (* The callback step names where its value comes from rather than a
+           value, so the screen fills in the address it shows beside it. *)
+        check Alcotest.bool "googledrive's steps ask for the callback by name" true
+          (match Option.bind (row "googledrive") (List.assoc_opt "client_setup") with
+           | Some (`Assoc fields) ->
+             (match List.assoc_opt "steps" fields with
+              | Some (`List steps) ->
+                List.exists
+                  (function
+                    | `Assoc step ->
+                      List.assoc_opt "look" step = Some (`String "type_in")
+                      && List.assoc_opt "value_from" step = Some (`String "callback_url")
+                      && List.assoc_opt "value" step = None
+                    | _ -> false)
+                  steps
+              | Some _ | None -> false)
+           | Some _ | None -> false);
+        check (Alcotest.option Alcotest.string) "linear's row names no app page" None
+          (setup_url "linear"))))
 
 let contains_sub ~sub text =
   let sub_len = String.length sub in

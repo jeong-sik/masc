@@ -32,9 +32,20 @@ type callback =
   | Loopback_callback
   | Https_callback
 
+type entry =
+  | Text of string
+  | Callback_url
+
+type setup_step =
+  | Type_in of { field : string; button : string option; entry : entry; say : string }
+  | Tick of { field : string; say : string }
+  | Press of { field : string; say : string }
+  | Copy_back of { fields : string list; say : string }
+
 type client_setup = {
   url : string;
-  notes : string list;
+  steps : setup_step list;
+  limits : string list;
 }
 
 type t = {
@@ -186,18 +197,93 @@ let only_fields ~known entries =
   | Some (name, _) -> Error (Unknown_field name)
   | None -> Ok ()
 
+let step_looks = "\"type_in\", \"tick\", \"press\" or \"copy_back\""
+
+(* One [[client_setup.steps]] table. Each look reads only its own keys, so a
+   key meant for another look is refused rather than dropped. *)
+let setup_step entries =
+  let* look = string_field entries "look" in
+  let* say = string_field entries "say" in
+  let only extra = only_fields ~known:([ "look"; "say" ] @ extra) entries in
+  match look with
+  | "type_in" ->
+    let* () = only [ "field"; "button"; "value"; "value_from" ] in
+    let* field = string_field entries "field" in
+    let* button = optional_string_field entries "button" in
+    let* value = optional_string_field entries "value" in
+    let* value_from = optional_string_field entries "value_from" in
+    let* entry =
+      match value, value_from with
+      | Some text, None -> Ok (Text text)
+      | None, Some "callback_url" -> Ok Callback_url
+      | None, Some _ ->
+        Error (Wrong_type { field = "value_from"; expected = "\"callback_url\"" })
+      | Some _, Some _ ->
+        Error (Wrong_type { field = "value_from"; expected = "absent when value is given" })
+      | None, None -> Error (Missing_field "value or value_from")
+    in
+    Ok (Type_in { field; button; entry; say })
+  | "tick" ->
+    let* () = only [ "field" ] in
+    let* field = string_field entries "field" in
+    Ok (Tick { field; say })
+  | "press" ->
+    let* () = only [ "field" ] in
+    let* field = string_field entries "field" in
+    Ok (Press { field; say })
+  | "copy_back" ->
+    let* () = only [ "fields" ] in
+    let* fields = string_list_field entries "fields" in
+    (match fields with
+     | [] -> Error (Missing_field "fields")
+     | _ :: _ -> Ok (Copy_back { fields; say }))
+  | _ -> Error (Wrong_type { field = "look"; expected = step_looks })
+
+(* [[client_setup.steps]] or an inline array of tables, absent meaning none. *)
+let setup_steps entries =
+  let key = "steps" in
+  let read_all items =
+    let rec collect acc index = function
+      | [] -> Ok (List.rev acc)
+      | item :: rest ->
+        let at = Printf.sprintf "%s[%d]" key index in
+        (match item with
+         | Otoml.TomlTable fields | Otoml.TomlInlineTable fields ->
+           let* step = Result.map_error (within at) (setup_step fields) in
+           collect (step :: acc) (index + 1) rest
+         | Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+         | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+         | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+         | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ->
+           Error (Wrong_type { field = at; expected = "a table" }))
+    in
+    collect [] 0 items
+  in
+  match List.assoc_opt key entries with
+  | None -> Ok []
+  | Some (Otoml.TomlTableArray items) | Some (Otoml.TomlArray items) -> read_all items
+  | Some
+      ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
+      | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _
+      | Otoml.TomlLocalDateTime _ | Otoml.TomlLocalDate _
+      | Otoml.TomlLocalTime _ | Otoml.TomlTable _ | Otoml.TomlInlineTable _ ) ->
+    Error (Wrong_type { field = key; expected = "an array of tables" })
+
 (* An optional [client_setup] table. Its url is the one thing it cannot do
-   without; notes alone would tell an operator what to watch for on a page
-   nobody named. *)
+   without; steps alone would tell an operator what to do on a page nobody
+   named. *)
 let client_setup_field pairs =
   let key = "client_setup" in
   match List.assoc_opt key pairs with
   | None -> Ok None
   | Some (Otoml.TomlTable entries) | Some (Otoml.TomlInlineTable entries) ->
-    let* () = Result.map_error (within key) (only_fields ~known:[ "url"; "notes" ] entries) in
+    let* () =
+      Result.map_error (within key) (only_fields ~known:[ "url"; "steps"; "limits" ] entries)
+    in
     let* url = Result.map_error (within key) (https_field entries "url") in
-    let* notes = Result.map_error (within key) (string_list_field entries "notes") in
-    Ok (Some { url; notes })
+    let* steps = Result.map_error (within key) (setup_steps entries) in
+    let* limits = Result.map_error (within key) (string_list_field entries "limits") in
+    Ok (Some { url; steps; limits })
   | Some
       ( Otoml.TomlString _ | Otoml.TomlInteger _ | Otoml.TomlFloat _
       | Otoml.TomlBoolean _ | Otoml.TomlOffsetDateTime _

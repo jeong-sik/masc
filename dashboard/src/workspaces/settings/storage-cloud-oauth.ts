@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Cloud, ExternalLink, KeyRound, Link2 } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { OAuthClientSetupGuide, setupShowsCallback } from '../../components/common/oauth-client'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import {
   apiGet,
@@ -18,7 +19,9 @@ import {
   type KeeperOAuthFlowHandle,
 } from '../../core'
 import { html } from '../../lib/html'
+import { decodeOAuthClientSetup, type OAuthClientSetup } from '../../lib/oauth-client-setup'
 import { isRecord } from '../../lib/type-guards'
+import { GoogleDriveRoutes, type GoogleDriveFolder } from './storage-google-drive-routes'
 
 const CLOUD_DRIVE_ORDER = ['googledrive', 'dropbox', 'box'] as const
 type CloudDriveProviderId = (typeof CLOUD_DRIVE_ORDER)[number]
@@ -29,7 +32,7 @@ const CLOUD_DRIVE_META: Readonly<Record<CloudDriveProviderId, {
 }>> = {
   googledrive: {
     requiresApp: true,
-    hint: 'Google Workspace 공식 원격 MCP · 최초 1회 OAuth 앱 등록 시 Docs·Sheets·Gmail 등 8개 Google 서비스와 공유됩니다.',
+    hint: 'Google Drive MCP 도구입니다. 같은 OAuth 앱을 Google 서비스 8개가 같이 쓰고, 로그인은 서비스마다 따로 합니다.',
   },
   dropbox: {
     requiresApp: false,
@@ -55,6 +58,8 @@ interface CloudOAuthRow {
   readonly toolCount: number
   readonly alsoOn: readonly string[]
   readonly appState: AppState
+  /** Where to make the app and what that page will not say, when the provider declares it. */
+  readonly clientSetup: OAuthClientSetup | null
   readonly callbackUrl: string | null
   readonly callbackProblem: string | null
   readonly problem: string | null
@@ -114,6 +119,7 @@ function decodeDeclarationRows(raw: unknown): readonly CloudOAuthRow[] {
       toolCount: 0,
       alsoOn: [],
       appState: decodeAppState(item.app_state),
+      clientSetup: decodeOAuthClientSetup(item.client_setup) ?? null,
       callbackUrl,
       callbackProblem,
       problem: asStr(item.problem),
@@ -144,6 +150,7 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
       toolCount: tools.length,
       alsoOn,
       appState: decodeAppState(item.app_state),
+      clientSetup: decodeOAuthClientSetup(item.client_setup) ?? null,
       callbackUrl,
       callbackProblem,
       problem: asStr(item.problem),
@@ -177,7 +184,7 @@ interface CloudOAuthNotice {
   readonly text: string
 }
 
-export function StorageCloudOAuth() {
+export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveFolder: GoogleDriveFolder }) {
   const allowed = canManageWorkspaceContent(authSession.value)
   const epoch = sessionEpoch.value
   const identitySeq = keeperIdentityChanges.value
@@ -541,9 +548,33 @@ export function StorageCloudOAuth() {
           const isEditingApp = appEditorId === row.id && editableApp
           const isConfirmingDisconnect = confirmDisconnectId === row.id && row.attached && keeperValid
           const canConnectNow = keeperValid && editableApp && !needsApp && !row.callbackProblem
+          // Google Drive shows two routes; its OAuth buttons sit inside the OAuth route.
+          const showsDriveRoutes = row.id === 'googledrive' && !row.attached
+          const oauthActions = html`
+            <span className="storage-actions">
+              ${editableApp && !isEditingApp && html`
+                <button type="button" className=${needsApp ? 'btn-primary' : 'btn-ghost'}
+                  disabled=${busy}
+                  aria-label=${`${row.label} OAuth 앱 설정`}
+                  onClick=${() => openAppEditor(row)}>
+                  <${KeyRound} size=${14} aria-hidden="true" />
+                  ${row.appState.kind === 'on_file' ? '앱 설정 변경' : 'OAuth 앱 설정'}
+                </button>
+              `}
+              ${canConnectNow && html`
+                <button type="button" className="btn-primary" disabled=${busy}
+                  aria-label=${`${row.label} OAuth로 바로 연결`}
+                  onClick=${() => startOAuth(row)}>
+                  <${Link2} size=${14} aria-hidden="true" />
+                  OAuth로 바로 연결
+                </button>
+              `}
+            </span>
+          `
 
           return html`
-            <div key=${row.id} className="storage-preset-card" data-oauth-provider=${row.id}>
+            <div key=${row.id} className=${row.id === 'googledrive' ? 'storage-preset-card storage-oauth-wide' : 'storage-preset-card'}
+              data-oauth-provider=${row.id}>
               <div className="storage-preset-head">
                 <span className="storage-preset-title">
                   <${Cloud} size=${16} aria-hidden="true" />
@@ -570,7 +601,9 @@ export function StorageCloudOAuth() {
                             : html`<span className="storage-warning">상태 확인 필요</span>`}
               </div>
 
-              <p className="storage-note">${meta.hint}</p>
+              ${showsDriveRoutes
+                ? html`<${GoogleDriveRoutes} folder=${googleDriveFolder} actions=${oauthActions} />`
+                : html`<p className="storage-note">${meta.hint}</p>`}
 
               ${row.alsoOn.length > 0 && html`
                 <p className="storage-note">다른 연결 Keeper: <code>${row.alsoOn.join(', ')}</code></p>
@@ -580,7 +613,7 @@ export function StorageCloudOAuth() {
                 <p className="storage-warning">${row.problem ?? appProblem ?? row.switchProblem ?? row.callbackProblem}</p>
               `}
 
-              <div className="storage-preset-foot">
+              ${!showsDriveRoutes && html`<div className="storage-preset-foot">
                 ${row.attached ? html`
                   <span className="storage-actions">
                     <button type="button" className="btn-ghost"
@@ -599,28 +632,8 @@ export function StorageCloudOAuth() {
                         }}>해제</button>
                     `}
                   </span>
-                ` : html`
-                  <span className="storage-actions">
-                    ${editableApp && !isEditingApp && html`
-                      <button type="button" className=${needsApp ? 'btn-primary' : 'btn-ghost'}
-                        disabled=${busy}
-                        aria-label=${`${row.label} OAuth 앱 설정`}
-                        onClick=${() => openAppEditor(row)}>
-                        <${KeyRound} size=${14} aria-hidden="true" />
-                        ${row.appState.kind === 'on_file' ? '앱 설정 변경' : 'OAuth 앱 설정'}
-                      </button>
-                    `}
-                    ${canConnectNow && html`
-                      <button type="button" className="btn-primary" disabled=${busy}
-                        aria-label=${`${row.label} OAuth로 바로 연결`}
-                        onClick=${() => startOAuth(row)}>
-                        <${Link2} size=${14} aria-hidden="true" />
-                        OAuth로 바로 연결
-                      </button>
-                    `}
-                  </span>
-                `}
-              </div>
+                ` : oauthActions}
+              </div>`}
 
               ${isConfirmingDisconnect && html`
                 <div className="storage-editor" role="region" aria-label=${`${row.label} OAuth 해제 확인`}>
@@ -640,17 +653,21 @@ export function StorageCloudOAuth() {
                 <form className="storage-editor" aria-label=${`${row.label} OAuth 앱 설정`}
                   onSubmit=${(e: FormEvent<HTMLFormElement>) => void submitApp(e, row)}>
                   <strong>${row.label} OAuth 앱 등록 (최초 1회)</strong>
-                  ${row.callbackUrl ? html`
+                  ${row.callbackUrl ? !setupShowsCallback(row.clientSetup) && html`
                     <div className="storage-example">
+                      <span>Callback URL</span>
                       <code dir="auto">${row.callbackUrl}</code>
                       <button type="button" className="btn-ghost" onClick=${async () => {
-                        setCopyFeedback(await copyToClipboard(row.callbackUrl!) ? 'Redirect URI를 복사했습니다.' : '직접 선택해 복사하세요.')
-                      }}>Redirect URI 복사</button>
+                        setCopyFeedback(await copyToClipboard(row.callbackUrl!) ? 'Callback URL을 복사했습니다.' : '직접 선택해 복사하세요.')
+                      }}>Callback URL 복사</button>
                     </div>
                   ` : row.callbackProblem && html`
                     <p className="storage-warning">${row.callbackProblem}</p>
                   `}
                   ${copyFeedback && html`<span role="status" className="storage-note">${copyFeedback}</span>`}
+                  ${row.clientSetup && html`
+                    <${OAuthClientSetupGuide} providerLabel=${row.label} setup=${row.clientSetup} callbackUrl=${row.callbackUrl} />
+                  `}
                   <label className="storage-field">
                     <span>Client ID</span>
                     <input type="text" className="ap-input" aria-label="Client ID"

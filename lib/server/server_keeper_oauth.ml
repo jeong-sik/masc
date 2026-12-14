@@ -235,6 +235,44 @@ let app_state_to_json = function
     `Assoc [ "kind", `String "problem"; "problem", `String problem ]
 ;;
 
+let setup_step_json = function
+  | Provider.Type_in { field; button; entry; say } ->
+    `Assoc
+      ([ "look", `String "type_in"; "field", `String field; "say", `String say ]
+       @ (match button with
+          | Some button -> [ "button", `String button ]
+          | None -> [])
+       @
+       match entry with
+       | Provider.Text text -> [ "value", `String text ]
+       | Provider.Callback_url -> [ "value_from", `String "callback_url" ])
+  | Provider.Tick { field; say } ->
+    `Assoc [ "look", `String "tick"; "field", `String field; "say", `String say ]
+  | Provider.Press { field; say } ->
+    `Assoc [ "look", `String "press"; "field", `String field; "say", `String say ]
+  | Provider.Copy_back { fields; say } ->
+    `Assoc
+      [ "look", `String "copy_back"
+      ; "fields", `List (List.map (fun field -> `String field) fields)
+      ; "say", `String say
+      ]
+;;
+
+let client_setup_fields (provider : Provider.t) =
+  match provider.Provider.client_setup with
+  | None -> []
+  | Some { Provider.url; steps; limits } ->
+    [ ( "client_setup"
+      , `Assoc
+          [ "url", `String url
+          ; "steps", `List (List.map setup_step_json steps)
+          ; "limits", `List (List.map (fun limit -> `String limit) limits)
+          ] )
+    ]
+;;
+
+(* The listing a screen reads before any Keeper is picked. It carries the
+   app-making steps too, so the first app can be made from it. *)
 let declarations_json ?request_authority ~base_path () =
   `List
     (List.map
@@ -245,6 +283,7 @@ let declarations_json ?request_authority ~base_path () =
               ; "label", `String provider.Provider.label
               ; "app_state", app_state ~base_path ~provider |> app_state_to_json
               ]
+              @ client_setup_fields provider
               @ row_callback_fields ?request_authority provider)
          | Declarations.Unreadable { id; problem } ->
            `Assoc [ "id", `String id; "problem", `String problem ])
@@ -395,18 +434,6 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~acco
 
 let keywords_json (provider : Provider.t) =
   `List (List.map (fun word -> `String word) provider.Provider.keywords)
-;;
-
-let client_setup_fields (provider : Provider.t) =
-  match provider.Provider.client_setup with
-  | None -> []
-  | Some { Provider.url; notes } ->
-    [ ( "client_setup"
-      , `Assoc
-          [ "url", `String url
-          ; "notes", `List (List.map (fun note -> `String note) notes)
-          ] )
-    ]
 ;;
 
 let attached_tools_json ?request_authority ~base_path ~keeper () =

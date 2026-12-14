@@ -5,6 +5,7 @@
 ### Upgrade notes
 
 - The first activity write upgrades the local activity database to version 3. Retain a pre-upgrade copy if you plan to roll back to an older reader (#59134).
+- Always-Allowed rules for Google tool calls ask once more after upgrading, and a Google call waiting for approval, or approved but not yet run, is refused as "provider declaration changed" (#59403).
 
 ### Added
 
@@ -48,6 +49,30 @@
 - Settings → Storage now offers one-touch connection cards for server-detected iCloud Drive, Dropbox, Google Drive, OneDrive, and local shared folders, an optional custom name/subfolder form, and two-step revision-checked folder disconnection directly in the Dashboard (#59320).
 - Radio operators can run the station separately from MASC. The clock, queue and listeners stay up when MASC restarts, and a replacement controller can reconnect to the same station (#59317).
 - `masc_keeper_delegate_targets` accepts `include_roster=true` to show each registered operator Keeper's short status and runtime wait alongside its turn and queue. The default stays queue-only (#59353).
+- Browse recorded GitHub patches by filename, compare old and new lines side by side, and copy a selected diff (#59291).
+- Read a GitHub README, issue, PR or comment with Markdown formatting, code highlighting and expandable diffs in the dashboard (#59292).
+- Compare the two strings submitted to Keeper Edit side by side, and switch Markdown file previews between source and formatted views in chat (#59295).
+- Read calendar invitations, guest responses, and meeting details on the connector timeline. All-day ranges show the final included date (#59300).
+- Radio can now ask a directly connected panel guest for a reply while a song is playing. A reviewed question stays private until approved, and its answer can air only after that question. The guest still accepts, declines or withdraws each turn (#59305).
+- Listeners can adjust the host, guests, music and station announcements independently in My mixer. The browser remembers these settings and keeps the master mute unchanged (#59306).
+- Read Gmail, Outlook and Resend messages in the timeline, with sender, labels, attachment sizes and optional HTML formatting (#59307).
+- Radio guests can add a short reaction to a specific moment in the host’s question. The receiver checks consent again before mixing the two voices, and a late reaction never holds up the main answer (#59308).
+- Station operators can choose a dialect, delivery notes and an ordered voice model list for each Keeper. Supertonic can run locally, and named routes apply to relief introductions and personal news bulletins as well as dialogue (#59309).
+- A returning panel guest can read their own earlier accepted exchange while preparing a follow-up during a song. Other guests see only their own prepared conversation and what has already aired (#59309).
+- Read Notion database fields, Asana sections and Jira code reviews. Side-by-side comparisons start with wrapping enabled (#59311).
+- Browse recording covers, video statistics and Figma layers with on-demand previews (#59314).
+- Inspect GitHub Actions jobs, deployment contexts, log tags and individual Sentry time buckets in the connector timeline (#59316).
+- Read formatted Slack threads, quotes and lists and compare complete patches inside code blocks (#59322).
+- Switch between embedded Markdown, source and patch documents in supported file readers and open recorded Drive revisions (#59327).
+- Manage Google Drive, Dropbox and Box connections for each Keeper in Settings → Storage. If a change succeeds but the updated status cannot load, the panel keeps the confirmation and lets you retry the read without sending the change twice (#59374).
+- Auto-discover writable owner-owned external drives (`/Volumes/*`, `/media/<user>/*`, `/run/media/<user>/*`) as one-touch `EXTERNAL_DRIVE` presets in Settings → Storage, and fall back safely from `$HOME` to absolute `$XDG_DATA_HOME/masc-shared` or non-git `<base_path>/shared` on headless Linux/container deployments (#59391).
+- Keepers see the IDs of their other claimed and in-progress tasks alongside the current task in direct and autonomous turns. Ambiguous IDs are excluded (#59409).
+- Add pure AWS Signature Version 4 (`masc.s3_sigv4`) request signing, strict HTTPS endpoint/bucket/credential validation, and streaming `Xmlm` decoders for AWS S3, Cloudflare R2, and S3-compatible object storage (#59424).
+- Add host-side S3 / Cloudflare R2 client (`Keeper_s3_client`) with SSRF-pinned HTTPS transport, server-only `0600` credential storage under `.masc/storage/.credentials/`, and `Keeper_storage` / `Keeper_host_exchange` S3 object transfer support for Keepers and Lane Add-ons (#59425).
+- Add connection and a Keeper's service list find external tools by the words a declaration lists under `keywords`, such as 캘린더 for Google Calendar. Every typed word must match (#59400).
+- OAuth app drawers show the steps a provider declares under `[client_setup]`, with a link to its setup page. The eight Google services link Google's personal setup shortcut and name the steps people miss. A `[client_setup]` table with a key it does not know is refused (#59401).
+- The trigger wizard offers Google Apps Script and iPhone Shortcuts and writes the Apps Script to paste. Each Google account that runs it sends its calendar changes and new inbox mail, named by account, to one webhook (#59402).
+- Connect, probe via AWS SigV4, manage Keeper/Lane Add-on grants, and disconnect Cloudflare R2, AWS S3, and S3-compatible HTTPS buckets through GraphQL (`registerSharedStorageS3`, `testSharedStorageS3`) and Dashboard Settings → Storage (#59427).
 
 ### Changed
 
@@ -58,6 +83,10 @@
 - Clarify who can inspect live verification coverage and check automatic refresh through the observer stream (#59275).
 - After a payment refusal without a retry time, a Keeper first sends a short check on that account. A repeat HTTP 402 skips assembling the conversation. Recovery can add one short model call (#59298).
 - Keepers can discover names with `masc_keeper_list` and compare a shortlist with `masc_keeper_delegate_targets` without loading each detailed profile. Both manuals show when to request queue and roster data together (#59354).
+- Keeper guidance now covers continuing independent work during a block and checking the latest submission before revising rejected evidence (#59410).
+- Radio presenters can check their pending script separately from playable audio. Shift and news status report live facts, and the review guide keeps spoken titles tied to verified recordings (#59381).
+- Radio authors and operators can replace a failed or retained review invitation on the current Patchbay route while keeping the same script and recording. An earlier receipt loses review authority (#59389).
+- During review, radio can call the host as standby music plays or a delivery retries. Panel and relief invitations carry the relevant IDs and tools without generated directions (#59389).
 
 ### Fixed
 
@@ -135,6 +164,42 @@
 - Retry a legacy interval by its original post and confirm schedule receipts before retiring their source (#59338).
 - A DJ can finish searching for a song and recording an introduction while the station rotates through announcements and originals. A changed queue, a new controller or the end of a presenter’s opening still requires a fresh decision (#59343).
 - Listeners polling at the instant a recording ends can receive the next live item in the same response without briefly losing the player to a waiting screen (#59343).
+- A Radio DJ can search for a recording and submit its live introduction while the station plays automatic notices and interludes. Changes to scheduled announcements, presenter assignments and queued material still require a fresh decision. (#59342)
+- A Keeper with a pending retry now keeps its checkpoint when another Keeper learns the provider's reset during a short account check. A repeated refusal can omit its own retry time. The original refusal remains visible (#59358).
+- Radio listeners keep the confirmed song at a programme change if the station feed drops. A late schedule response can no longer restart a paused, ended or disabled channel (#59361).
+- Keep transferred work recoverable until the destination queue confirms it (#59362).
+- Keep paused transfers recoverable and distinguish senders that use the same operation ID (#59363).
+- Retain final task verdicts when a transfer returns before the original projection finishes (#59364).
+- Order recurring schedule receipts by queue admission and retry inconsistent reads once (#59365).
+- Check retained cancellations and completions before admitting a transferred event (#59366).
+- Verify paused transfer receipts, source time and destination identity before publishing work (#59367).
+- Require an exact original transfer or a confirmed binding when retrying compacted history (#59368).
+- Prevent paused work and ordinary queue operations from taking each other's pending IDs (#59369).
+- The Radio controller can connect while the independent station scans its music library. Commands wait for startup to finish, and a controller that disconnects during startup releases its place (#59371).
+- Radio rotates approved station instrumentals by channel when a listener needs an alternative to the scheduled recording. Reloading the player keeps the same selection for everyone on that channel during the song (#59372).
+- The optional Radio controller can start just before its independent station. It waits for the private socket within the existing five-second handshake limit and leaves connected sessions alone (#59375).
+- Keep replacement rejections intact when a previous delivery acknowledges the same verification (#59376).
+- Exclude retired Task verdicts from retry counts when another delivery finishes first (#59377).
+- Release Keeper intake on Memory backlog contention and keep cold verdict reads off a blocked worker (#59378).
+- Preserve Task verdicts when older producer names could refer to an existing Keeper (#59380).
+- Prevented stale or revalidated station-interval checks from evicting the active song's pinned station recording when a channel rolls over (#59386).
+- Radio listeners using Station audio hear a short local chime when a song is about to end and there is no time to introduce the station instrumental. Playback continues with the next segment automatically (#59387).
+- Radio keeps a listener request pending if the song can no longer finish before the next show. It skips a delayed introduction with its song and can still fit a shorter request or an immediate sign-off (#59388).
+- Check verdict identity and arrival before publishing or projecting a new transfer (#59392).
+- Keep an ambiguous historical verdict pending while admitting independent work into the turn (#59393).
+- Validate a saved transfer intent before removing its source and verify pending evidence on retry (#59394).
+- Distinguish an ambiguous Task owner from a Keeper record that cannot be read (#59395).
+- Preserve valid sibling acknowledgements and recovery evidence alongside older nonfinite queue timestamps (#59396).
+- Recheck Task verdicts in active tool previews and Librarian context before presenting them to a model (#59397).
+- Rebuild readable working context after withholding a mixed summary and document Task verdict recovery (#59398).
+- Radio substitutes can see the programme and time left in their inbox and cover one break with a short remark. The station checks that the recording fits before accepting it. An hourly ledger update keeps the offer open on an unchanged continuous channel (#59399).
+- Keep missing track lengths and workflow durations last in either sort direction, while preserving zero durations and the source order of ties (#59408).
+- Keep nonfinite event timestamps out of Keeper tools and working context while showing unaffected sources (#59429).
+- Check event timestamps before assigning heartbeat slots or promoting a schedule (#59430).
+- Avoid follow-up cycles and shortened idle periods triggered only by invalid event times or malformed Task verdicts (#59431).
+- Radio uses only station-declared sources for the same recording. A shorter broadcast slot cannot authorize a shorter edit, and old video guesses no longer change the song (#59428).
+- A Google login shows Google's account chooser, so a second Google account can be picked (#59403).
+- Radio installations now include the optional public receiver. Operators can run it from the station package so new listeners get the same player and mixer during a restart (#59436).
 
 ### Performance
 
@@ -151,10 +216,12 @@
 - Read short Keeper log windows with smaller buffers and reuse bytes already read under the same file lock (#59323).
 - Reduce repeated Librarian health work by reusing validated turn row kinds only when the current bytes match, while checking the read position and request boundaries each time (#59324).
 - Refresh Librarian health rows in one cancellable worker job while keeping a separate lock for each log window (#59325).
+- Compaction producers given a checkpoint tail commit over the whole history: the store reads the messages before the tail's base and refuses when the head no longer begins with them (`Base_moved`); Agent Core, Codex and Claude Code move the eviction chosen over the tail onto the whole list by message number, and ACP compacts the whole history; a tail's messages before its base count as left out, so the compaction anchor rides as it would over the whole history; nothing passes a tail yet (#59405)
 
 ### Documentation
 
 - Added an RFC for Keepers answering Slack with rich Block Kit blocks, named templates and files in one message, and reading the files people post (#59303).
+- Added an RFC for one Keeper connecting several accounts of the same OAuth service, such as work and personal Google accounts, with one tool set per service and an account argument (#59406).
 
 ### Internal
 

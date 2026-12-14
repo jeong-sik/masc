@@ -32,31 +32,22 @@ let profile_defaults ?profile_snapshot config name =
   | None -> Keeper_types_profile.load_keeper_profile_defaults_result_for_base_path
       ~base_path:config.Workspace.base_path name
 
-let effective_activation_mode ?profile_snapshot config name meta =
-  match profile_defaults ?profile_snapshot config name with
-  | Error _ -> meta.Keeper_meta_contract.activation_mode
-  (* DET-OK: falls back to the keeper's own stored meta, not a random or clock-derived value. *)
-  | Ok defaults -> Option.value defaults.activation_mode ~default:meta.Keeper_meta_contract.activation_mode
+let activation_mode ~default = function
+  (* DET-OK: a paused diagnostic reports its stored mode on profile failure. *)
+  | Error _ -> default
+  | Ok (defaults : Keeper_types_profile.keeper_profile_defaults) ->
+    Option.value defaults.activation_mode ~default
 
-(* Whether the keeper's activation mode alone admits it. Not the answer to
-   "should this keeper be running" -- that one reads [paused] as well and
-   lives in [Keeper_runtime.autoboot_exclusion_reason]. The two readers left
-   here ask about mode on purpose: the paused-keeper detail says which of
-   the paused would boot if resumed, and the autoboot target count pairs it
-   with its own [not meta.paused]. *)
+(* The paused detail asks whether a Keeper would boot if resumed. An
+   unreadable profile cannot enable autoboot, even if the stored mode
+   still makes sense as a diagnostic. *)
+let mode_allows_autoboot ~default profile =
+  Result.is_ok profile
+  && Keeper_activation_mode.restore_owner (activation_mode ~default profile)
+
 let effective_autoboot_enabled ?profile_snapshot config name meta =
-  match profile_defaults ?profile_snapshot config name with
-  | Error _ -> false
-  (* DET-OK: falls back to the keeper's own stored meta, not a random or clock-derived value. *)
-  | Ok defaults -> Keeper_activation_mode.restore_owner
-      (Option.value defaults.activation_mode ~default:meta.Keeper_meta_contract.activation_mode)
-
-let declarative_autoboot_enabled ?profile_snapshot config name =
-  match profile_defaults ?profile_snapshot config name with
-  | Error _ -> false
-  (* DET-OK: falls back to the fixed Autonomous default, not random or clock-derived. *)
-  | Ok defaults -> Keeper_activation_mode.restore_owner
-      (Option.value defaults.activation_mode ~default:Keeper_activation_mode.Autonomous)
+  mode_allows_autoboot ~default:meta.Keeper_meta_contract.activation_mode
+    (profile_defaults ?profile_snapshot config name)
 
 type keeper_meta_read = {
   meta_name : string;
@@ -65,7 +56,8 @@ type keeper_meta_read = {
 
 type keeper_meta_reading = {
   scope : Workspace.config;
-  profiles : Keeper_types_profile.keeper_profile_snapshot option;
+  profile_for : string ->
+    (Keeper_types_profile.keeper_profile_defaults, Keeper_types_profile.keeper_toml_load_error) result;
   declared_names : string list;
   persisted_names : (string list, string) result;
   catalog_metas : keeper_meta_read list;
@@ -128,12 +120,33 @@ let read_keeper_metas ?profile_snapshot config =
   let declared_metas = List.map read declared_names in
   let owner_metas = List.map read owner_names in
   { scope = config;
-    profiles = profile_snapshot;
+    profile_for = profile_defaults ?profile_snapshot config;
     declared_names;
     persisted_names;
     catalog_metas;
     declared_metas;
     owner_metas }
+
+(* Full runtime and Tools need the boot path's per-filename lookup.
+   A directory snapshot can reject a name claimed by a second file.
+   Keep both successes and failures for this projection alone, and
+   retain the existing lookup for persisted-only or owner-only names. *)
+let read_boot_fleet config =
+  let reading = read_keeper_metas config in
+  let load = reading.profile_for in
+  let profiles =
+    List.fold_left
+      (fun acc name -> String_map.add name (load name) acc)
+      String_map.empty
+      reading.declared_names
+  in
+  let profile_for name =
+    match String_map.find_opt name profiles with
+    | Some profile -> profile
+    | None -> load name
+  in
+  { reading with profile_for }
+;;
 
 (* Match Dashboard_http_keeper.running_keeper_count. The registry may
    also have owners that have no readable persisted metadata. Those
@@ -163,7 +176,9 @@ let with_matching_profiles reading profile_snapshot =
     |> sorted_unique_strings
   in
   if List.equal String.equal reading.declared_names declared
-  then Some { reading with profiles = Some profile_snapshot }
+  then (
+    let profile_for = Keeper_types_profile.snapshot_profile_defaults profile_snapshot in
+    Some { reading with profile_for })
   else None
 ;;
 
@@ -175,18 +190,13 @@ let effective_meta_of_read reading read =
   | Error _ as error -> error
   | Ok None -> Ok None
   | Ok (Some meta) ->
-    match reading.profiles with
-    | None ->
-      Keeper_meta_contract.effective_meta_result
-        ~base_path:reading.scope.Workspace.base_path meta
+    match reading.profile_for meta.name with
+    | Error error ->
+      Error (Printf.sprintf "invalid keeper profile for keeper %s: %s"
+               meta.name (Keeper_types_profile.keeper_toml_load_error_to_string error))
+    | Ok defaults ->
+      Keeper_meta_contract.effective_meta_of_profile_defaults defaults meta
       |> Result.map Option.some
-    | Some _ ->
-      match profile_defaults ?profile_snapshot:reading.profiles reading.scope meta.name with
-      | Error error -> Error (Printf.sprintf "invalid keeper profile for keeper %s: %s"
-          meta.name (Keeper_types_profile.keeper_toml_load_error_to_string error))
-      | Ok defaults ->
-        Keeper_meta_contract.effective_meta_of_profile_defaults defaults meta
-        |> Result.map Option.some
 
 let pause_elapsed_sec now (meta : Keeper_meta_contract.keeper_meta) =
   match Workspace_resilience.Time.parse_iso8601_opt meta.updated_at with
@@ -295,8 +305,6 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
      projection's shared metadata reads. *)
   (* NDT-OK: request-boundary wall clock only for dashboard pause-age display. *)
   let now = Unix.gettimeofday () in
-  let profile_snapshot = reading.profiles in
-  let config = reading.scope in
   let declared_set = String_set.of_list reading.declared_names in
   let is_configured name = String_set.mem name declared_set in
   let should_count_autoboot_target name = is_configured name in
@@ -320,7 +328,9 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
            in
            match meta_read with
            | Ok (Some meta) ->
-             let autoboot_enabled = effective_autoboot_enabled ?profile_snapshot config name meta in
+             let profile = reading.profile_for name in
+             let default = meta.Keeper_meta_contract.activation_mode in
+             let autoboot_enabled = mode_allows_autoboot ~default profile in
              let acc =
                if
                  (not meta.paused)
@@ -352,7 +362,7 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
                           paused_keeper_detail_json
                             ~now
                             ~name:meta.name
-                            ~activation_mode:(effective_activation_mode ?profile_snapshot config name meta)
+                            ~activation_mode:(activation_mode ~default profile)
                             meta
                           :: acc.paused_scan.details
                         else acc.paused_scan.details);
@@ -362,7 +372,8 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
            | Ok None ->
              if
                should_count_autoboot_target name
-               && declarative_autoboot_enabled ?profile_snapshot config name
+               && mode_allows_autoboot ~default:Keeper_activation_mode.Autonomous
+                    (reading.profile_for name)
              then add_autoboot acc name |> fun acc -> add_bootable acc name
              else acc
            | Error err ->
@@ -429,9 +440,7 @@ let keeper_fleet_meta_scan ?(include_paused_details = true) reading =
 let boot_path_bootable_names reading =
   reading.declared_metas
   |> List.filter_map (fun { meta_name; meta_read } ->
-    let profile =
-      profile_defaults ?profile_snapshot:reading.profiles reading.scope meta_name
-    in
+    let profile = reading.profile_for meta_name in
     let excluded =
       match meta_read with
       | Ok meta ->
@@ -989,8 +998,6 @@ let compare_excluded_keeper_reason (left_name, _) (right_name, _) =
   String.compare left_name right_name
 
 let keeper_agent_bindings reading =
-  let profile_snapshot = reading.profiles in
-  let config = reading.scope in
   reading.declared_metas
   |> List.fold_left
        (fun scan { meta_name = name; meta_read } ->
@@ -1017,7 +1024,7 @@ let keeper_agent_bindings reading =
                 scan error naming the keeper, kept apart from meta read
                 errors: the meta was read, so the scan still knows every
                 other name is not a keeper. *)
-             let profile = profile_defaults ?profile_snapshot config keeper_name in
+             let profile = reading.profile_for keeper_name in
              match
                Keeper_runtime.autoboot_exclusion_reason_of_reads ~meta ~profile, profile
              with

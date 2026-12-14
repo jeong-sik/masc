@@ -3,8 +3,9 @@
 
     A missing Keeper queue means that a verdict cannot be delivered to that
     queue. The owner may still be an active external session. An unreadable
-    Keeper record is distinct from a missing queue. Neither observation is a
-    question or proof that only an operator can move the Task.
+    Keeper record is distinct from a missing queue. A legacy producer with
+    surrounding whitespace can also make the destination ambiguous. These
+    observations do not prove that only an operator can move the Task.
 
     A submission awaiting a verdict is listed whether its review is running,
     has not started or has stopped. The list does not tell these apart; the
@@ -25,6 +26,12 @@ type item =
       { task_id : string
       ; title : string
       ; assignee : string
+      ; since : string
+      }
+  | Producer_identity_ambiguous of
+      { task_id : string
+      ; title : string
+      ; producer : string
       ; since : string
       }
   | Producer_record_unreadable of

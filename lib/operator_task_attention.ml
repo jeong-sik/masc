@@ -5,6 +5,12 @@ type item =
       ; assignee : string
       ; since : string
       }
+  | Producer_identity_ambiguous of
+      { task_id : string
+      ; title : string
+      ; producer : string
+      ; since : string
+      }
   | Producer_record_unreadable of
       { task_id : string
       ; title : string
@@ -21,18 +27,21 @@ type item =
 
 let task_id = function
   | Held_without_keeper_route { task_id; _ }
+  | Producer_identity_ambiguous { task_id; _ }
   | Producer_record_unreadable { task_id; _ }
   | Awaiting_verdict { task_id; _ } -> task_id
 ;;
 
 let title = function
   | Held_without_keeper_route { title; _ }
+  | Producer_identity_ambiguous { title; _ }
   | Producer_record_unreadable { title; _ }
   | Awaiting_verdict { title; _ } -> title
 ;;
 
 let waiting_since = function
   | Held_without_keeper_route { since; _ }
+  | Producer_identity_ambiguous { since; _ }
   | Producer_record_unreadable { since; _ }
   | Awaiting_verdict { since; _ } -> since
 ;;
@@ -52,6 +61,13 @@ let summary ~ko = function
        else "%s: held by %s, which has no Keeper queue")
       (task_label ~task_id ~title)
       assignee
+  | Producer_identity_ambiguous { task_id; title; producer; _ } ->
+    Printf.sprintf
+      (if ko
+       then "%s · 담당자 이름 %S 양끝의 공백 때문에 수신자를 확인할 수 없음"
+       else "%s · whitespace around the task owner %S leaves the recipient unclear")
+      (task_label ~task_id ~title)
+      producer
   | Producer_record_unreadable { task_id; title; producer; detail; _ } ->
     Printf.sprintf
       (if ko
@@ -71,6 +87,8 @@ let summary ~ko = function
 
 let next_step = function
   | Held_without_keeper_route _ -> "inspect the task owner before choosing recovery"
+  | Producer_identity_ambiguous _ ->
+    "compare the Task owner, verdict and queue history before repairing the producer name"
   | Producer_record_unreadable _ -> "repair the Keeper record, then this resolves itself"
   | Awaiting_verdict _ -> "read the verification request; decide it if the review does not"
 ;;
@@ -83,6 +101,8 @@ let classify_held ~config ~task_id ~title ~assignee ~since =
   | Ok (Keeper_producer_route.Keeper _) -> None
   | Ok Keeper_producer_route.No_keeper ->
     Some (Held_without_keeper_route { task_id; title; assignee; since })
+  | Error _ when not (String.equal assignee (String.trim assignee)) ->
+    Some (Producer_identity_ambiguous { task_id; title; producer = assignee; since })
   | Error detail ->
     Some (Producer_record_unreadable { task_id; title; producer = assignee; since; detail })
 ;;

@@ -46,6 +46,8 @@
 - Radio can keep its public receiver online during a Lane restart. Listeners share an announced station break on the current channel and rejoin the live programme on recovery. The optional receiver runs under its own supervisor. See [listener setup](../addons/radio/README.md#keep-the-public-address-available-during-a-restart) (#59312).
 - Shared storage now supports server-discovered operator-owned local and cloud-sync presets (`sharedStoragePresets`), one-touch unassigned preset registration (`registerSharedStoragePreset`), and revision-checked folder removal (`removeSharedStorage`) without accepting arbitrary host paths over GraphQL (#59319).
 - Settings → Storage now offers one-touch connection cards for server-detected iCloud Drive, Dropbox, Google Drive, OneDrive, and local shared folders, an optional custom name/subfolder form, and two-step revision-checked folder disconnection directly in the Dashboard (#59320).
+- Radio operators can run the station separately from MASC. The clock, queue and listeners stay up when MASC restarts, and a replacement controller can reconnect to the same station (#59317).
+- `masc_keeper_delegate_targets` accepts `include_roster=true` to show each registered operator Keeper's short status and runtime wait alongside its turn and queue. The default stays queue-only (#59353).
 
 ### Changed
 
@@ -55,6 +57,7 @@
 - Keeper turn selection uses Rocq to distinguish the primary channel from accompanying schedule, backlog and approval work (#59227).
 - Clarify who can inspect live verification coverage and check automatic refresh through the observer stream (#59275).
 - After a payment refusal without a retry time, a Keeper first sends a short check on that account. A repeat HTTP 402 skips assembling the conversation. Recovery can add one short model call (#59298).
+- Keepers can discover names with `masc_keeper_list` and compare a shortlist with `masc_keeper_delegate_targets` without loading each detailed profile. Both manuals show when to request queue and roster data together (#59354).
 
 ### Fixed
 
@@ -118,6 +121,20 @@
 - Keep the first words of radio introductions after a brief standby, including when the listener returns to the tab before the introduction starts (#59340).
 - When a playing YouTube song gets stuck buffering, the radio tries another available source and respects manual pauses and the live cutoff (#59351).
 - A slow Radio Patchbay receipt no longer holds up every available DJ and guest route. Retries keep the original event ID, and the operator timeout now covers the workspace check as well as individual HTTP requests. (#59352)
+- Radio listeners can buffer the next eligible station announcement or original recording during a gap. The presenter keeps the next opening, and the clock rechecks the actual airtime before releasing the audio (#59315).
+- Keep a compact receipt when a Keeper finishes a Task verdict so a later notification cannot erase its delivery record (#59328).
+- Settle consumed approvals and rejections without adding a second queue entry or waking the Keeper again (#59329).
+- Confirm the queue snapshot and its parent directories before retiring a durable transition log (#59330).
+- Retire a covered log without repeating its terminal transitions during recovery (#59331).
+- Recover pre-upgrade Task verdicts from retained terminal receipts after a restart (#59332).
+- Republish a scheduled wake to the registered Keeper after an interrupted directory sync (#59333).
+- Let verdict recovery progress with one shared worker and preserve pending work on incomplete history (#59334).
+- Recheck the verdict receipt file after a failed directory sync even when the queue itself is confirmed (#59335).
+- Check the original schedule payload and result destination on retries and dashboard reads (#59336).
+- Reject transfers belonging to a different queue owner and verify compact transfer fingerprints (#59337).
+- Retry a legacy interval by its original post and confirm schedule receipts before retiring their source (#59338).
+- A DJ can finish searching for a song and recording an introduction while the station rotates through announcements and originals. A changed queue, a new controller or the end of a presenter’s opening still requires a fresh decision (#59343).
+- Listeners polling at the instant a recording ends can receive the next live item in the same response without briefly losing the player to a waiting screen (#59343).
 
 ### Performance
 
@@ -131,6 +148,9 @@
 - Count running Keepers from the readable persisted metadata already collected for a full dashboard view (#59346).
 - Batch the dashboard worker’s Keeper metadata reads with cancellation checks between files (#59347).
 - Use each declared Keeper’s boot profile once per full dashboard or Tools projection and pick up file changes on the next projection (#59348).
+- Read short Keeper log windows with smaller buffers and reuse bytes already read under the same file lock (#59323).
+- Reduce repeated Librarian health work by reusing validated turn row kinds only when the current bytes match, while checking the read position and request boundaries each time (#59324).
+- Refresh Librarian health rows in one cancellable worker job while keeping a separate lock for each log window (#59325).
 
 ### Documentation
 

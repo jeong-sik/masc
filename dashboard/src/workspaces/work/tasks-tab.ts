@@ -37,7 +37,6 @@ import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiMutate } from '../../core/transport'
 import { VerificationSubmission } from './verification-submission'
 import { InlineSpinner } from '../../components/common/inline-spinner'
-import { decodeVerificationCoverage, type VerificationCoverage } from '../../lib/verification-coverage'
 import { KeeperBadge } from '../../components/keeper-badge'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives/refresh-button'
@@ -50,11 +49,9 @@ import {
   callMcpToolViaCore,
   checkTaskGoalLinkable,
   computeTaskFilterCounts,
-  decodeVerificationRequestItem,
   filterTasksByChip,
   goalChoiceLabel,
   goalSelectChoices,
-  isRecord,
   readWorkspacePrecondition,
   toExpectedWorkspaceBody,
   type TaskFilterChip,
@@ -72,6 +69,7 @@ import {
 import {
   inspectedTask, loadTaskInspection, taskInspectionKey, TaskInspectionNotice, type TaskInspection,
 } from './task-inspection'
+import { fetchTaskVerifications, type TaskVerificationReport } from './task-verifications-read'
 import { orderTasksForChip, TaskRejectionBadge, TaskStateAge } from './task-state-age'
 import { ROUTE, entityPath } from '../../routes/paths'
 import { isImeComposing } from '../../lib/keyboard'
@@ -83,29 +81,11 @@ interface TaskReadOwner {
 
 const verificationTopics = ['verification', 'verification_requests']
 
-interface TaskVerificationReport {
-  readonly rows: readonly VerificationRequestItem[]
-  readonly coverage: VerificationCoverage
-  readonly malformedRows: number
-}
-
 type TaskVerificationRead = TaskReadOwner & (
   | { readonly kind: 'loading'; readonly report: TaskVerificationReport | null }
   | { readonly kind: 'ready'; readonly report: TaskVerificationReport }
   | { readonly kind: 'failed'; readonly report: TaskVerificationReport | null; readonly message: string }
 )
-
-function decodeTaskVerifications(raw: unknown, expectedTaskId: string): TaskVerificationReport {
-  if (!isRecord(raw) || !Array.isArray(raw.requests)) {
-    throw new Error('응답에 검증 이력이 없습니다')
-  }
-  const rows: VerificationRequestItem[] = []
-  for (const row of raw.requests) {
-    const item = decodeVerificationRequestItem(row)
-    if (item?.taskId === expectedTaskId) rows.push(item)
-  }
-  return { rows, coverage: decodeVerificationCoverage(raw), malformedRows: raw.requests.length - rows.length }
-}
 
 const tasksTabVerificationEvidenceQuery = graphql`
   query TasksTabVerificationEvidenceQuery($taskId: String!, $verificationId: String!) {
@@ -583,10 +563,7 @@ export function TasksTab(props: TasksTabProps) {
     const lastReport = (read: TaskVerificationRead | null) =>
       read?.taskId === scope.taskId && read.epoch === scope.epoch ? read.report : null
     setTaskVerificationRead((read) => ({ ...scope, kind: 'loading', report: lastReport(read) }))
-    void apiGet<TaskVerificationReport>(
-      `/api/v1/verification/requests?view=all&task_id=${encodeURIComponent(selectedTaskKey)}&limit=10`,
-      { signal: controller.signal, decode: (raw) => decodeTaskVerifications(raw, selectedTaskKey) },
-    ).then((res) => {
+    void fetchTaskVerifications(selectedTaskKey, controller.signal).then((res) => {
       if (controller.signal.aborted || !isEpochCurrent(epoch)) return
       if (res.ok) {
         setTaskVerificationRead({ ...scope, kind: 'ready', report: res.value })

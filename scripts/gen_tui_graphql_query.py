@@ -13,9 +13,13 @@ reads added at the same time do not conflict. The operation name is
 [Tui<Name>Query] and the description is the folder's name with spaces.
 
 A query that takes arguments declares a record [query_variables] in its ATD.
-Each field is a required GraphQL variable of the same JSON name (int, string,
-float, bool, an enum, or a [string list] declared [[String!]!]), passed to the one field of [query_root] as an
-argument of that name, and [get_path] takes each as a labelled argument.
+Each non-nullable field is a required GraphQL variable of the same JSON name
+(int, string, float, bool, an enum, or a [string list] declared [[String!]!]),
+and each [nullable] scalar or enum field is an optional GraphQL variable
+(without [!]) that [get_path] accepts as an [option] and omits from the JSON
+variables object when [None]. All variables are passed to the one field of
+[query_root] as arguments of those names, and [get_path] takes each as a
+labelled argument.
 
 An enum variable is an ATD sum type of plain constructors declared with
 <ocaml repr="classic">. Its GraphQL type is the ATD type name in PascalCase
@@ -38,9 +42,10 @@ import urllib.parse
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 ROOT_TYPE = "query_root"
-# Optional record of query variables. Each field becomes a required GraphQL
-# variable of the same JSON name, passed to the one field of [query_root] as
-# an argument of that name.
+# Optional record of query variables. Non-nullable fields become required
+# GraphQL variables (!); [nullable] fields become optional GraphQL variables
+# omitted from the variables JSON when [None]. Each is passed to the one field
+# of [query_root] as an argument of the same JSON name.
 VARIABLES_TYPE = "query_variables"
 # ATD scalar -> (GraphQL scalar, Yojson constructor) for a query variable.
 VARIABLE_SCALARS = {
@@ -532,10 +537,10 @@ def parse_variables(
             f"but '{ROOT_TYPE}' has {len(root.fields)}"
         )
     for field in record.fields:
-        if field.optional:
+        if field.is_list and field.optional:
             raise ValueError(
-                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is nullable; "
-                "optional variables are not supported"
+                f"{atd_path}: '{VARIABLES_TYPE}.{field.ocaml_name}' is a nullable list; "
+                "nullable list variables are not supported"
             )
         if field.is_list and field.base_type != "string":
             raise ValueError(
@@ -562,15 +567,16 @@ def get_path_declarations(
     """(mli signature, ml parameters) of [get_path]."""
     if not variables:
         return "string", ""
-    labels = [
-        f"{v.ocaml_name}:"
-        + (
-            f"{types_module}.{v.base_type}"
-            if enum_variable(defs, v) is not None
-            else (f"{v.base_type} list" if v.is_list else v.base_type)
-        )
-        for v in variables
-    ]
+    labels: list[str] = []
+    for v in variables:
+        if enum_variable(defs, v) is not None:
+            base = f"{types_module}.{v.base_type}"
+        elif v.is_list:
+            base = f"{v.base_type} list"
+        else:
+            base = v.base_type
+        typ = f"{base} option" if v.optional else base
+        labels.append(f"{v.ocaml_name}:{typ}")
     params = " ".join(f"~{v.ocaml_name}" for v in variables)
     return " -> ".join(labels) + " -> string", f" {params}"
 
@@ -601,6 +607,54 @@ def variable_entry(
     )
 
 
+def optional_aware_variable_entry(
+    variable: Field, defs: dict[str, RecordDef | SumDef], types_module: str
+) -> str:
+    wire = ocaml_string_literal(variable.wire_name)
+    enum = enum_variable(defs, variable)
+    if variable.optional:
+        if enum is None:
+            ctor = VARIABLE_SCALARS[variable.base_type][1]
+            return (
+                f"          Option.map\n"
+                f"            (fun value -> ({wire}, `{ctor} value))\n"
+                f"            {variable.ocaml_name};"
+            )
+        arms = "\n".join(
+            f"                   | {types_module}.{arm.ocaml_name} -> `String {ocaml_string_literal(arm.wire_name)}"
+            for arm in enum.variants
+        )
+        return (
+            f"          Option.map\n"
+            f"            (fun value ->\n"
+            f"               ({wire},\n"
+            f"                (match value with\n"
+            f"{arms})))\n"
+            f"            {variable.ocaml_name};"
+        )
+    if enum is None and variable.is_list:
+        return (
+            f"          Some\n"
+            f"            ({wire},\n"
+            f"             `List\n"
+            f"               (List.map\n"
+            f"                  (fun item -> `{VARIABLE_SCALARS[variable.base_type][1]} item)\n"
+            f"                  {variable.ocaml_name}));"
+        )
+    if enum is None:
+        return f"          Some ({wire}, `{VARIABLE_SCALARS[variable.base_type][1]} {variable.ocaml_name});"
+    arms = "\n".join(
+        f"               | {types_module}.{arm.ocaml_name} -> `String {ocaml_string_literal(arm.wire_name)}"
+        for arm in enum.variants
+    )
+    return (
+        f"          Some\n"
+        f"            ({wire},\n"
+        f"             (match {variable.ocaml_name} with\n"
+        f"{arms}));"
+    )
+
+
 def get_path_body(
     prefix: str,
     variables: tuple[Field, ...],
@@ -609,6 +663,21 @@ def get_path_body(
 ) -> str:
     if not variables:
         return f"  {ocaml_string_literal(prefix)}\n"
+    if any(v.optional for v in variables):
+        entries = "\n".join(
+            optional_aware_variable_entry(v, defs, types_module) for v in variables
+        )
+        return (
+            "  let variables =\n"
+            "    Yojson.Safe.to_string\n"
+            "      (`Assoc\n"
+            "         (List.filter_map Fun.id\n"
+            "            [\n"
+            f"{entries}\n"
+            "            ]))\n"
+            "  in\n"
+            f"  {ocaml_string_literal(prefix + '&variables=')} ^ Wire_common.percent_encode variables\n"
+        )
     entries = "\n".join(variable_entry(v, defs, types_module) for v in variables)
     return (
         "  let variables =\n"
@@ -640,7 +709,8 @@ def generate_modules(
     var_decls = (
         "("
         + ", ".join(
-            f"${v.wire_name}: {variable_graphql_type(defs, v)}!" for v in variables
+            f"${v.wire_name}: {variable_graphql_type(defs, v)}{'' if v.optional else '!'}"
+            for v in variables
         )
         + ")"
         if variables

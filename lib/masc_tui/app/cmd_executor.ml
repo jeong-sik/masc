@@ -2187,7 +2187,7 @@ let rec execute_get t ~epoch req =
                    ~decode:(Wire_runtime.decode_tool_series_chart ~bucket_width:bucket))
             in
             Msg.Http_reply { epoch; reply }
-        | Cmd.Get_tool_series_filtered { since_hours; tool; _ } ->
+        | Cmd.Get_tool_series_filtered { bucket; since_hours; tool } ->
             let reply =
               Msg.Reply_tool_series_summary
                 {
@@ -2195,7 +2195,9 @@ let rec execute_get t ~epoch req =
                   since_hours;
                   result =
                     fetch_and_decode_get t ~path
-                      ~decode:Wire_runtime.decode_tool_series_summary;
+                      ~decode:
+                        (Wire_runtime.decode_tool_series_summary_graphql
+                           ~bucket_width:bucket ?tool_filter:tool);
                 }
             in
             Msg.Http_reply { epoch; reply }

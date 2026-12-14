@@ -2704,10 +2704,12 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
   let raw = Cmd.Get_tool_series { bucket = `Hour; since_hours = 24 } in
   let summary = Cmd.Get_tool_series_filtered { bucket = `Hour; since_hours = 24; tool = None } in
   let raw_path = Cmd.get_request_path raw and summary_path = Cmd.get_request_path summary in
-  let decoded_raw_path = percent_decoded raw_path in
-  Alcotest.(check bool) "the chart reads GraphQL and the summary reads REST" true
+  let decoded_raw_path = percent_decoded raw_path
+  and decoded_summary_path = percent_decoded summary_path in
+  Alcotest.(check bool) "both chart and summary read distinct GraphQL queries" true
     (String.starts_with ~prefix:"/graphql?query=" raw_path
-     && String.starts_with ~prefix:"/api/v1/tool-metrics/series?" summary_path);
+     && String.starts_with ~prefix:"/graphql?query=" summary_path
+     && not (String.equal decoded_raw_path decoded_summary_path));
   let first, first_arrived = Eio.Promise.create () and second, second_arrived = Eio.Promise.create () in
   let release_raw, finish_raw = Eio.Promise.create () and release_summary, finish_summary = Eio.Promise.create () in
   let calls = ref 0 in
@@ -2720,14 +2722,32 @@ let test_tool_series_readers_each_receive_the_latest_reply () =
      | 2 -> Eio.Promise.resolve second_arrived (); Eio.Promise.await release_summary
      | _ -> ());
     let generated_at = `Float (Float.of_int generation) in
-    if String.equal (percent_decoded received) decoded_raw_path then
+    let decoded_received = percent_decoded received in
+    if String.equal decoded_received decoded_raw_path then
       (200, `Assoc [ "data", `Assoc [ "toolSeries", `Assoc [
         "generatedAt", generated_at;
         "buckets", `List [`Assoc [ "start", `Float 0.; "callCount", `Int 0; "failureCount", `Int 0;
                                    "deferredCount", `Int 0; "p95Ms", `Null ]] ] ] ])
-    else if String.equal received summary_path then
-      (200, `Assoc [ "generated_at", generated_at; "bucket", `String "hour";
-                     "buckets", `List [`Assoc ["start", `Int 0; "call_count", `Int 0; "failure_count", `Int 0]] ])
+    else if String.equal decoded_received decoded_summary_path then
+      (200, `Assoc [ "data", `Assoc [ "toolSeries", `Assoc [
+        "generatedAt", generated_at;
+        "total", `Assoc [
+          "callCount", `Int 0;
+          "failureCount", `Int 0;
+          "failureClasses", `Assoc [
+            "dependencyUnavailable", `Int 0;
+            "policyRejection", `Int 0;
+            "runtimeFailure", `Int 0;
+            "workflowRejection", `Int 0;
+            "operatorCancelled", `Int 0;
+          ];
+          "failureUnclassifiedCount", `Int 0;
+          "deferredCount", `Int 0;
+          "p50Ms", `Null;
+          "p95Ms", `Null;
+        ];
+        "buckets", `List [`Assoc [ "start", `Float 0.; "callCount", `Int 0; "failureCount", `Int 0;
+                                   "deferredCount", `Int 0; "p95Ms", `Null ]] ] ] ])
     else Alcotest.failf "unexpected request %s" received in
   with_loopback_executor ~respond @@ fun clock bus exec ->
   let get req = Cmd_executor.execute exec (Cmd.Http_get {epoch = Epoch.initial; req}) in

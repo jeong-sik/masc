@@ -1,0 +1,62 @@
+(* TUI read model for filtered/summary GraphQL [Query.toolSeries].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [tool_series_summary_graphql_query.ml] and
+   [tool_series_summary_graphql_query.mli].
+
+   [query_variables] are the arguments of the one field of [query_root]:
+   [bucket] and [since_hours] are required variables, while [tool_name] is a
+   nullable variable omitted from the JSON object when [None].
+
+   The answer carries neither the bucket width, the clock offset, nor the
+   echoed tool filter: the reader asked for the width and optional tool filter,
+   and the server reads at offset 0, so the TUI fills them from its request.
+   [p50_ms] and [p95_ms] are null when nothing ran. *)
+
+type tool_series_width = [
+  | Width_hour <json name="HOUR">
+  | Width_day <json name="DAY">
+] <ocaml repr="classic">
+
+type failure_classes = {
+  dependency_unavailable <json name="dependencyUnavailable"> : int;
+  policy_rejection <json name="policyRejection"> : int;
+  runtime_failure <json name="runtimeFailure"> : int;
+  workflow_rejection <json name="workflowRejection"> : int;
+  operator_cancelled <json name="operatorCancelled"> : int;
+}
+
+type total = {
+  call_count <json name="callCount"> : int;
+  failure_count <json name="failureCount"> : int;
+  failure_classes <json name="failureClasses"> : failure_classes;
+  failure_unclassified_count <json name="failureUnclassifiedCount"> : int;
+  deferred_count <json name="deferredCount"> : int;
+  p50_ms <json name="p50Ms"> : float nullable;
+  p95_ms <json name="p95Ms"> : float nullable;
+}
+
+type bucket = {
+  start : float;
+  call_count <json name="callCount"> : int;
+  failure_count <json name="failureCount"> : int;
+  deferred_count <json name="deferredCount"> : int;
+  p95_ms <json name="p95Ms"> : float nullable;
+}
+
+type series = {
+  generated_at <json name="generatedAt"> : float;
+  total : total;
+  buckets : bucket list;
+}
+
+type query_variables = {
+  bucket : tool_series_width;
+  since_hours <json name="sinceHours"> : int;
+  tool_name <json name="toolName"> : string nullable;
+}
+
+type query_root = {
+  tool_series <json name="toolSeries"> : series;
+}

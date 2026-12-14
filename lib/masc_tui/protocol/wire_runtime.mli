@@ -54,11 +54,13 @@ val models_metrics_stream_path : string
     the chart's snapshot. *)
 val runtime_metrics_path : string
 val tool_series_path : bucket:[ `Hour | `Day ] -> since_hours:int -> string
-(** [GET /graphql] path of [Query.toolSeries]: every tool, the clock at offset 0,
-    a span under one hour read as one. The filtered read below keeps the REST
-    path. *)
+(** [GET /graphql] path of [Query.toolSeries] for the bucket chart: every tool,
+    the clock at offset 0, a span under one hour read as one. *)
 val tool_series_filtered_path :
   bucket:[ `Hour | `Day ] -> since_hours:int -> ?tool:string -> unit -> string
+(** [GET /graphql] path of [Query.toolSeries] with window totals, failure
+    classes, and an optional trimmed [toolName] filter; the clock stays at
+    offset 0 and a span under one hour reads as one. *)
 val dashboard_tools_path : ?keeper:string -> unit -> string
 val tool_quality_path : window_hours:int -> string
 val keeper_waiting_inventory_path : keeper:string -> string
@@ -758,6 +760,17 @@ type tool_series_summary = {
 
 val decode_tool_series_summary :
   Yojson.Safe.t -> (tool_series_summary, string) result
+(** Decodes a REST/SSE tool-metrics series summary payload (used by the
+    [/api/v1/tool-metrics/series/stream] SSE stream). *)
+
+val decode_tool_series_summary_graphql :
+  bucket_width:[ `Hour | `Day ] ->
+  ?tool_filter:string ->
+  Yojson.Safe.t ->
+  (tool_series_summary, string) result
+(** Decodes a GraphQL [Query.toolSeries] summary response from
+    {!tool_series_filtered_path}, filling [bucket_width], offset [0], and the
+    trimmed [tool_filter] from the request. *)
 
 (** One tool row's reading of a field the server sends per tool. *)
 type 'a tool_field =

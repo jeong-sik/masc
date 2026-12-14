@@ -2433,6 +2433,23 @@ id = "cinema" """))
         self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "withdrawn")
         self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
 
+    async def test_handoff_follows_actual_playout_when_both_questions_were_queued_first(self):
+        first = await self._question_during_music()
+        second = await self.air.speak(actor="host-a", consent=True, text="다른 악기는요?",
+                                      thread_id=first["panel_ask"]["thread_id"], ask_guest="guest-c")
+        answer = await self.answer_panel(first)
+        reply = await self.answer_panel(second)
+        played = []
+        for segment in (first["voice_segment"], answer, second["voice_segment"], reply):
+            self.assertEqual((await self.finish_current())["id"], segment["id"])
+            self.assertEqual(self.air.public_on_air("main")["finished_voice_ids"], played[-2:][::-1])
+            played.append(segment["id"])
+        reopened = RadioStore(self.store.state_dir)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.finished_voice_ids("main"), [second["voice_segment"]["id"], answer["id"]])
+        await self.air.control(actor="host-a", command=ControlCommand.STOP, channel="main")
+        self.assertFalse(reopened.finished_voice_ids("main"))
+
     async def test_retracting_a_later_guest_does_not_cancel_the_earlier_exchange(self):
         first = await self._question_during_music()
         answer = await self.answer_panel(first)

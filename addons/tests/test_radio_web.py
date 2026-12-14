@@ -1470,7 +1470,11 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(clip.status, 200)
         self.assertEqual(clip.headers.get("Cache-Control"), "no-store")
         self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-3"})).status, 206)
-        self.now += 0.1
+        self.now += 0.54
+        await self.air.tick()
+        expired = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
+        self.assertEqual(expired["backchannel"], {"at_ms": 2500, "duration": 0.52, "window_closed": True})
+        self.assertEqual((await self.client.get(url)).status, 404)
         await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
         self.assertEqual((await self.client.get(url)).status, 404)
         self.assertFalse((self.store.audio_dir / cue.filename).exists())

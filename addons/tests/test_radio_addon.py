@@ -2309,6 +2309,11 @@ id = "cinema" """))
             self.assertEqual(play.await_args.args[0]["audio_file"], self.air.panel_mix.clips[qid].filename)
             may_start = play.await_args.kwargs["may_start"]
             self.assertTrue(may_start())
+            self.now += 0.51
+            self.assertFalse(may_start())
+            await self.air.tick()
+            stop.assert_not_awaited()
+            play.assert_awaited_once()
             self.now = self.store.current_segment("main")["ends_at"] - 0.1
             self.assertFalse(may_start())
             await self.air.panel_withdraw(actor="guest-c", ask_id=aid)

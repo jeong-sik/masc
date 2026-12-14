@@ -216,8 +216,8 @@ class LocalPlayback:
         ch_id = seg.get("channel")
         if seg.get("audio_file"):
             gen = self._bump_gen(ch_id)
-            await asyncio.to_thread(self._start_file_sync, gen, audio_dir / seg["audio_file"], audio_dir,
-                                    may_start=may_start)
+            options = {"may_start": may_start} if may_start is not None else {}
+            await asyncio.to_thread(self._start_file_sync, gen, audio_dir / seg["audio_file"], audio_dir, **options)
             return
         tr = seg.get("track")
         if tr and tr.get("source") == TrackSource.SPOTIFY and self.spotify_sync is not None:
@@ -3457,7 +3457,12 @@ class AirEngine:
             }
             if clip := self.panel_mix.scheduled(cur, ts):
                 cue = {"at_ms": clip.cue.at_ms, "duration": clip.seconds}
-                if ts >= started + clip.cue.at_ms / 1000:
+                opens = started + clip.cue.at_ms / 1000
+                if ts >= opens + clip.seconds:
+                    # A slow receiver may still be finishing authorized audio.
+                    # Only withdrawal removes the cue while the host continues.
+                    cue["window_closed"] = True
+                elif ts >= opens:
                     cue.update(speaker=clip.credit, text=clip.cue.text, audio_url=f"/voice/{clip.filename}")
                 playing["backchannel"] = cue
 

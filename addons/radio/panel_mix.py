@@ -51,7 +51,6 @@ class PanelMix:
         self.clips: dict[str, Clip] = {}
         self.jobs: set[asyncio.Task] = set()
         self.monitored: str | None = None
-        self.monitor_end = 0.0
         self.closed = False
 
     def available(self, ask: dict) -> bool:
@@ -136,14 +135,16 @@ class PanelMix:
         if not clip or question["status"] != SegmentStatus.PLAYING or not self._valid(question, clip.reply, now):
             return None
         end = question["started_at"] + clip.cue.at_ms / 1000 + clip.seconds
-        if now < question["started_at"] or now >= end or end > question["ends_at"]:
+        if not question["started_at"] <= now < question["ends_at"] or end > question["ends_at"]:
             return None
         return clip if voice_stamp(self.store.audio_dir, clip.filename) is not None else None
 
     def active(self, question: dict, now: float) -> Clip | None:
         clip = self.scheduled(question, now)
-        if clip and now >= question["started_at"] + clip.cue.at_ms / 1000:
-            return clip
+        if clip:
+            start = question["started_at"] + clip.cue.at_ms / 1000
+            if start <= now < start + clip.seconds:
+                return clip
         return None
 
     async def retire(self, question_id: str):
@@ -160,8 +161,6 @@ class PanelMix:
             question = self.store.get_segment(qid)
             if question and question["status"] == SegmentStatus.QUEUED and self._valid(question, clip.reply, now):
                 continue
-            if self.monitored == qid and now < self.monitor_end and self._valid(question, clip.reply, now):
-                continue
             if not question or not self.scheduled(question, now):
                 await self.retire(qid)
                 continue
@@ -171,14 +170,18 @@ class PanelMix:
             if now < start:
                 if self.air._next_boundary is None or start < self.air._next_boundary:
                     self.air._next_boundary = start
-            elif (self.monitored != qid and self.air.local.playing_channel == question["channel"]
+            elif (self.monitored != qid and now < start + clip.seconds
+                  and self.air.local.playing_channel == question["channel"]
                   and now + clip.seconds <= question["ends_at"]):
                 self.monitored = qid
-                self.monitor_end = now + clip.seconds
-                deadline = question["ends_at"] - clip.seconds
+
+                def may_start(opens=start, latest=question["ends_at"] - clip.seconds, closes=start + clip.seconds):
+                    at = float(self.air.clock())
+                    return not self.closed and opens <= at < closes and at <= latest
+
                 await self.monitor.play_segment_async(
                     {"channel": question["channel"], "audio_file": clip.filename}, self.store.audio_dir,
-                    may_start=lambda: not self.closed and float(self.air.clock()) <= deadline,
+                    may_start=may_start,
                 )
 
     async def stop(self):

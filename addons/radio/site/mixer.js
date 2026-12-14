@@ -145,6 +145,10 @@
   }
 
   function scheduleCue(id, data, start, end, fetchAudio, decode) {
+    if (data.window_closed) {
+      if (interjection?.id !== id || !interjection.source) stopCue();
+      return;
+    }
     if (interjection?.id === id) return;
     stopCue();
     if (!context || start < context.currentTime || end <= start || !(data.duration > 0)) return;

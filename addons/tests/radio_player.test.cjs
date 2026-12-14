@@ -201,6 +201,11 @@ test("a timed guest shares the host's clock, ducks once and withdraws without st
   r.advance(0.2);
   r.mixer.showCue();
   assert.equal(caption.hidden, false);
+  r.advance(0.41);
+  const closed = conversation();
+  closed.playing.backchannel = { window_closed: true, at_ms: 2800, duration: 0.6 };
+  r.radio.sync(closed);
+  assert.equal(guest.stopped, undefined);
   r.radio.sync(conversation(false));
   assert.equal(caption.hidden, true);
   assert.equal(guest.stopped, true);

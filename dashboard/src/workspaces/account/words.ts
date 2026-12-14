@@ -257,8 +257,9 @@ const SLACK_NOT_FOUND_WORDS: Readonly<Record<SlackLinkAct, string | null>> = Obj
   start: '이 서버에는 Slack 연결이 설정되어 있지 않습니다.',
   unlink: '이 연결은 이미 없습니다. 목록을 다시 읽습니다.',
 })
-const SLACK_ALREADY_LINKED = '이 Slack 계정은 이미 연결되어 있습니다. 연결을 끊은 뒤에 다시 연결하세요.'
-const SLACK_ACCOUNTS_UNAVAILABLE = '지금은 서버가 계정 요청을 받지 않습니다. 계정 기능이 꺼져 있거나 처음 설정을 마치지 않았습니다.'
+// A 503 of these routes names no cause the tab can read: accounts off, a zone that cannot be trusted and a
+// stopped store answer alike, so the sentence names none.
+const SLACK_UNAVAILABLE = '지금은 서버가 요청을 받을 수 없습니다. 잠시 뒤에 다시 해 보세요.'
 const SLACK_UNREACHABLE = '서버에 닿지 못했습니다. 잠시 뒤에 다시 해 보세요.'
 
 /** One sentence for a failed request of the Slack tab, by what the server answered. */
@@ -269,17 +270,16 @@ export function slackLinkFailureWords(act: SlackLinkAct, error: ApiError): strin
       return SLACK_SIGNED_OUT
     case 'not_found':
       return SLACK_NOT_FOUND_WORDS[act] ?? `${lead}: ${error.message}`
-    case 'conflict_cas':
-      return SLACK_ALREADY_LINKED
     case 'server':
       if (error.code === SERVER_BOOTING_CODE) return error.message
-      if (error.status === 503) return SLACK_ACCOUNTS_UNAVAILABLE
+      if (error.status === 503) return SLACK_UNAVAILABLE
       return `${lead}: ${error.message}`
     case 'network':
     case 'timeout':
       return `${lead}. ${SLACK_UNREACHABLE}`
     case 'forbidden':
     case 'csrf_rejected':
+    case 'conflict_cas':
     case 'validation':
     case 'decode':
     case 'aborted':

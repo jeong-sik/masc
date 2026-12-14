@@ -145,7 +145,7 @@ describe('Account → Slack (SlackLinksTab)', () => {
     expect(sent.map(request => `${request.method} ${request.url}`)).toEqual([`GET ${SLACK_LINKS_PATH}`])
   })
 
-  it('starts a link with the CSRF header and the dashboard as the way back, then leaves for Slack', async () => {
+  it('starts a link with the CSRF header and the dashboard as the way back, then leaves for Slack and frees the tab', async () => {
     const leave = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
     const { sent } = slackServer({ links: [LINK_A] })
     await openTab()
@@ -159,14 +159,18 @@ describe('Account → Slack (SlackLinksTab)', () => {
       csrf: CSRF,
       body: { return: 'dashboard' },
     })
-    expect(button(container, 'connect')?.disabled).toBe(true)
+    // A page that asks before it unloads can keep the person here: the tab must not stay busy then.
+    await waitFor(() => expect(button(container, 'connect')?.disabled).toBe(false))
+    expect(button(container, 'connect')?.textContent?.trim()).toBe('Slack 연결')
+    expect(button(container, 'unlink')?.disabled).toBe(false)
   })
 
   it.each([
     ['a server without a Slack client (404)', () => jsonResp({ error: 'not configured' }, 404), '이 서버에는 Slack 연결이 설정되어 있지 않습니다.'],
-    ['an account linked already (409)', () => jsonResp({ error: 'already linked' }, 409), '이 Slack 계정은 이미 연결되어 있습니다. 연결을 끊은 뒤에 다시 연결하세요.'],
-    ['accounts off or before bootstrap (503)', () => jsonResp({ error: 'accounts are off' }, 503), '지금은 서버가 계정 요청을 받지 않습니다. 계정 기능이 꺼져 있거나 처음 설정을 마치지 않았습니다.'],
-    ['an address that is not https', () => jsonResp({ authorization_url: 'javascript:alert(1)' }), 'Slack 연결을 시작하지 못했습니다: The authorization_url is not https'],
+    ['a server that takes no request now (503)', () => jsonResp({ error: 'accounts are off' }, 503), '지금은 서버가 요청을 받을 수 없습니다. 잠시 뒤에 다시 해 보세요.'],
+    ['a javascript: address', () => jsonResp({ authorization_url: 'javascript:alert(1)' }), 'Slack 연결을 시작하지 못했습니다: The authorization_url is not https'],
+    ['an http: address', () => jsonResp({ authorization_url: 'http://slack.com/openid/connect/authorize' }), 'Slack 연결을 시작하지 못했습니다: The authorization_url is not https'],
+    ['a data: address', () => jsonResp({ authorization_url: 'data:text/html,<p>x</p>' }), 'Slack 연결을 시작하지 못했습니다: The authorization_url is not https'],
   ])('does not leave when the start is refused: %s', async (_label, start, words) => {
     const leave = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
     slackServer({ links: [LINK_A], start })
@@ -230,7 +234,7 @@ describe('Account → Slack (SlackLinksTab)', () => {
   })
 
   it.each([
-    ['accounts off or before bootstrap (503)', 503, '지금은 서버가 계정 요청을 받지 않습니다. 계정 기능이 꺼져 있거나 처음 설정을 마치지 않았습니다.'],
+    ['a server that takes no request now (503)', 503, '지금은 서버가 요청을 받을 수 없습니다. 잠시 뒤에 다시 해 보세요.'],
     ['a session that ended (401)', 401, '로그인이 끝났습니다. 다시 로그인한 뒤에 해 보세요.'],
     ['a failure of the server (500)', 500, '연결된 Slack 계정을 읽지 못했습니다: store offline'],
   ])('says why the list was not read, with no empty state and no start: %s', async (_label, status, words) => {

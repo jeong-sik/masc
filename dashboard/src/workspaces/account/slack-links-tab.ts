@@ -5,6 +5,7 @@
  *
  * The start answers Slack's address and the page leaves for it. The server sends the browser back to this tab
  * after Slack, linked or refused; a refusal shows its reason on the server's page first, with a link back here.
+ * An already linked Slack account is one such refusal (409): only that page says so, the JSON routes never do.
  */
 
 import { html } from '../../lib/html'
@@ -20,7 +21,7 @@ type Read =
   | { readonly kind: 'failed'; readonly words: string }
   | { readonly kind: 'loaded'; readonly value: SlackLinks }
 
-/** At most one request of the tab is out at a time. */
+/** At most one request of the tab is out at a time. The start's ends when the page is handed Slack's address. */
 type Busy =
   | { readonly kind: 'connecting' }
   | { readonly kind: 'unlinking'; readonly linkId: string }
@@ -72,13 +73,12 @@ export function SlackLinksTab(): ReactElement {
     setBanner(null)
     const res = await startSlackLink()
     if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
-    if (res.ok) {
-      // The button stays busy: the page is leaving.
-      leaveFor(res.value)
-      return
-    }
     setBusy(null)
-    if (!isMoot(res.error)) setBanner(slackLinkFailureWords('start', res.error))
+    // The tab is free again once the page has the address: a page that asks before it unloads (unsaved patchbay
+    // or music drafts) can keep the person here, and no event says so. A page restored from the back-forward
+    // cache comes back free as well.
+    if (res.ok) leaveFor(res.value)
+    else if (!isMoot(res.error)) setBanner(slackLinkFailureWords('start', res.error))
   }
 
   const unlink = async (linkId: string) => {

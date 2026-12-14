@@ -652,7 +652,7 @@ let test_effects_answer_what_happened () =
   let last () = List.hd !asked in
   let runs () = List.length !asked in
   let opened_page label = answered (obj ["label",str label;"error",`Null;
-    "tab",obj ["url",str "https://slack.com/";"title",str "Slack";"active",`Bool true]]) in
+    "tab",obj ["url",str "https://slack.com/";"title",str "Slack";"active",`Bool true];"downloads",`List []]) in
   reply := (fun _ -> opened_page "p4");
   (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/")) with
    | Ok receipt -> check string "the new tab" {|{"inputReadiness":"command_settled","tabId":4,"action":"open_tab","created":true,"url":"https://slack.com/","title":"Slack","active":true}|}
@@ -664,7 +664,7 @@ let test_effects_answer_what_happened () =
   check string "a page ego would not create" "before effect"
     (failure_kind (dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://slack.com/"))));
   reply := (fun _ -> answered (obj ["label",str "p5";"error",str "page.goto failed: net::ERR_NAME_NOT_RESOLVED";
-    "tab",obj ["url",str "https://nowhere.test/";"title",str "";"active",`Bool true]]));
+    "tab",obj ["url",str "https://nowhere.test/";"title",str "";"active",`Bool true];"downloads",`List []]));
   (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://nowhere.test/")) with
    | Error (Live.Partial_failure {tab_id; receipt; message}) ->
      check int "the created tab" 5 tab_id;
@@ -687,7 +687,7 @@ let test_effects_answer_what_happened () =
   reply := (fun _ -> refused "the SDK refused native navigation before acting");
   check string "a native navigation refusal remains before-effect" "before effect"
     (failure_kind (dispatch peer Live.Page_goto (obj ["tabId",`Int 3;"url",str "https://slack.com/"])));
-  reply := (fun _ -> answered (obj ["error",`Null;"tab",obj ["url",str "https://slack.com/c";"title",str "Channel"]]));
+  reply := (fun _ -> answered (obj ["error",`Null;"tab",obj ["url",str "https://slack.com/c";"title",str "Channel"];"downloads",`List []]));
   (match dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://slack.com/c"]) with
    | Ok receipt -> check string "the move" {|{"inputReadiness":"command_settled","tabId":1,"action":"goto","url":"https://slack.com/c","title":"Channel"}|}
        (Yojson.Safe.to_string receipt)
@@ -697,7 +697,7 @@ let test_effects_answer_what_happened () =
    | Ok _ -> () | Error _ -> fail "reload failed");
   check (float 0.) "reload uses the SDK-owned runner" 0. (last ()).window_s;
   reply := (fun _ -> answered (obj ["error",str "page.goto failed: net::ERR_UNSAFE_PORT";
-    "tab",obj ["url",str "http://127.0.0.1:9/";"title",str "127.0.0.1"]]));
+    "tab",obj ["url",str "http://127.0.0.1:9/";"title",str "127.0.0.1"];"downloads",`List []]));
   (match dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "http://127.0.0.1:9/"]) with
    | Error (Live.Partial_failure {tab_id; receipt; _}) ->
      check int "the moved tab" 1 tab_id;
@@ -1894,12 +1894,12 @@ let test_the_scripts_parse_as_modules () =
     | "page.target" -> answered resolved
     | "page.pointer" | "page.keyboard" | "page.touch" -> input_answer ()
     | "page.input" -> dom_answer (obj ["action",str "fill"])
-    | "page.open" -> answered (obj ["label",str "p4";"error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "New";"active",`Bool true]])
-    | "page.goto" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Next"]])
+    | "page.open" -> answered (obj ["label",str "p4";"error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "New";"active",`Bool true];"downloads",`List []])
+    | "page.goto" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Next"];"downloads",`List []])
     | "page.stop_loading" -> answered (obj ["spaceId",`Int 51;"label",str "p1";"targetId",str "T1";
         "openedBy",str "agent";"method",str "Page.stopLoading";"returned",`Bool true])
     | "page.close" -> answered (obj ["closed",`Bool true])
-    | "page.reload" | "page.history" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Back"]])
+    | "page.reload" | "page.history" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Back"];"downloads",`List []])
     | "page.snapshot" -> answered (obj ["label",str "p1";"url",str "u";"title",str "T";"snapshot",str "root";"truncated",`Bool false;"chars",`Int 4])
     | "page.dialog" -> answered (obj ["answered",`Bool true;"dialog",ego_dialog ~default:"def" "prompt" "name?"])
     | "page.target_input" -> answered (obj ["urlBefore",str observed_url;"receipt",obj [];"error",`Null;
@@ -2056,8 +2056,8 @@ let test_the_peer_serves_what_the_lane_table_says () =
         "urlBefore",str "https://app.slack.com/";"url",str "https://app.slack.com/";"title",str "Slack";
         "active",`Bool true;"window",obj ["windowId",`Int 7;"stateBefore",str "normal";"stateAfter",str "normal";"restored",`Bool false]])
     | "page.context" -> answered (obj ["dialog",`Null])
-    | "page.open" -> answered (obj ["label",str "p4";"error",`Null;"tab",obj ["url",str "https://example.test/new";"title",str "New";"active",`Bool true]])
-    | "page.goto" | "page.history" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/next";"title",str "Next"]])
+    | "page.open" -> answered (obj ["label",str "p4";"error",`Null;"tab",obj ["url",str "https://example.test/new";"title",str "New";"active",`Bool true];"downloads",`List []])
+    | "page.goto" | "page.history" -> answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/next";"title",str "Next"];"downloads",`List []])
     | "page.stop_loading" -> answered (obj ["spaceId",`Int 51;"label",str "p1";"targetId",str "T1";
         "openedBy",str "agent";"method",str "Page.stopLoading";"returned",`Bool true])
     | "page.close" -> answered (obj ["closed",`Bool true])
@@ -3353,7 +3353,7 @@ let test_the_download_wait_runs_in_node () =
     | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
     | "tabs.list" -> answered (`List [tab_row ~label:(str "p1") ~target:"T1" ~title:"Files" ~url:"https://example.test/" ~active:true ()])
     | "page.goto" -> program := silent script :: !program;
-      answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Files"]])
+      answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Files"];"downloads",`List []])
     | "page.downloads" ->
       output := in_node (String.concat "\n" (List.rev (("{\n" ^ script ^ "\n}") :: !program)));
       Ok !output
@@ -3398,6 +3398,71 @@ let test_the_download_wait_runs_in_node () =
     check string "the failed one" "interrupted" (text (field "status" failed));
     check string "says why" "network failed" (text (field "reason" failed))
   | other -> failf "the listing has %d rows" (List.length other)
+
+(* A move to a file's address does not move the page: ego's page.goto rejects
+   with the browser's abort and the download starts on that tab. The answer
+   names the download the step started, so the abort does not read as a bare
+   failure. The goto script runs in node against the download stand-in. *)
+let test_a_move_to_a_file_reports_the_download_it_started () =
+  let root = Unix.realpath (capture_directory ()) in
+  let downloads = {Peer.root; publish = (fun _ -> Ok (obj ["downloadSnapshot",str "snapshot-1"]))} in
+  let aborting = {js|
+page.goto = async () => { seen.push("goto"); fire("report.csv", null); await settle(); throw new Error("page.goto failed: net::ERR_ABORTED"); };
+|js} in
+  let reply = ref (fun script -> answered (obj ["script",str script])) in
+  let run ~window_s script =
+    let sent = sent_of ~window_s script in
+    match sent.step with
+    | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
+    | "tabs.list" -> answered (`List [tab_row ~label:(str "p1") ~target:"T1" ~title:"Files" ~url:"https://example.test/" ~active:true ()])
+    | "page.goto" | "page.open" -> !reply script
+    | other -> failf "unexpected step %s" other in
+  let peer = match Peer.open_space ~downloads ~run ~run_native:(run ~window_s:0.) ~now ~admission:(Browser_configuration.Agent_space 51) ~version:"0.6.0.16" ~capture_directory:(capture_directory ()) with
+    | Ok peer -> peer | Error detail -> fail detail in
+  ignore (dispatch peer Live.Tabs_list (obj []));
+  let goto () = dispatch peer Live.Page_goto (obj ["tabId",`Int 1;"url",str "https://example.test/report.csv"]) in
+  reply := (fun script -> Ok (in_node (download_stand_in ^ aborting ^ script)));
+  (match goto () with
+   | Error (Live.Partial_failure {tab_id; message; receipt}) ->
+     check int "the tab that took the download" 1 tab_id;
+     check string "where the tab still is" "https://example.test/" (text (field "url" receipt));
+     (match Yojson.Safe.Util.to_list (field "downloads" receipt) with
+      | [started] ->
+        check string "the file it started" "report.csv" (text (field "suggestedFilename" started));
+        check bool "by the id its download list uses, a UUID the answer had to carry" true (text (field "downloadId" started) <> "")
+      | other -> failf "the receipt names %d downloads" (List.length other));
+     check bool "the message says where the file is" true (String_util.contains_substring message "read that tab's downloads")
+   | other -> failf "a move to a file was %s" (failure_kind other));
+  let moved downloads = answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Files"];"downloads",downloads]) in
+  List.iter (fun (case, answer) ->
+      reply := (fun _ -> answer);
+      check string case "unknown" (failure_kind (goto ())))
+    ["an answer without the downloads it started", answered (obj ["error",`Null;"tab",obj ["url",str "https://example.test/";"title",str "Files"]]);
+     "a started download without a UUID", moved (`List [obj ["id",str "../escape";"suggestedFilename",str "report.csv"]]);
+     "a started download without its name", moved (`List [obj ["id",str "6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40"]])];
+  reply := (fun _ -> answered (obj ["error",str "page.goto failed: net::ERR_NAME_NOT_RESOLVED";
+    "tab",obj ["url",str "https://example.test/";"title",str "Files"];"downloads",`List [obj ["id",str "../escape"]]]));
+  (match goto () with
+   | Error (Live.Outcome_unknown detail) ->
+     check bool "a malformed list keeps the move's own failure" true (String_util.contains_substring detail "ERR_NAME_NOT_RESOLVED")
+   | other -> failf "a failed move with a malformed list was %s" (failure_kind other));
+  reply := (fun _ -> answered (obj ["label",str "p2";"error",str "page.goto failed: net::ERR_ABORTED";
+    "tab",obj ["url",str "about:blank";"title",str "";"active",`Bool true];
+    "downloads",`List [obj ["id",str "6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40";"suggestedFilename",str "report.csv"]]]));
+  (match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://example.test/report.csv")) with
+  | Error (Live.Partial_failure {receipt; message; _}) ->
+    check string "a new tab whose first address is a file names its download"
+      {|[{"downloadId":"6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40","suggestedFilename":"report.csv"}]|}
+      (Yojson.Safe.to_string (field "downloads" receipt));
+    check bool "and says not to open another" true (String_util.contains_substring message "Do not open another tab")
+  | other -> failf "a new tab on a file was %s" (failure_kind other));
+  reply := (fun _ -> answered (obj ["label",str "p3";"error",str "page.goto failed: net::ERR_ABORTED";"tab",`Null;
+    "downloads",`List [obj ["id",str "6f1c1d5e-2b0a-4c3e-9a51-0d2f6d1b7e40";"suggestedFilename",str "report.csv"]]]));
+  match dispatch peer Live.Page_act (act_args (Lane.Action.Open_tab "https://example.test/report.csv")) with
+  | Error (Live.Partial_failure {message; _}) ->
+    check bool "a new tab not listed afterwards gives no read to do" false (String_util.contains_substring message "read that tab's downloads");
+    check bool "and says it was not listed" true (String_util.contains_substring message "not listed afterwards")
+  | other -> failf "a new tab gone after a file was %s" (failure_kind other)
 
 (* An upload hands the worker's copies to the native SDK and records the
    chosen metadata. The page reads the files later, so the copies outlive the
@@ -4580,7 +4645,7 @@ let test_a_space_that_did_not_open_is_looked_up_once () =
     match sent.step with
     | "space.open" -> answered (obj ["spaceId",`Int 51;"name",str "SDK Space";"ownership",str "agent"])
     | ("tabs.list" | "page.open") when !opens -> if sent.step="tabs.list" then answered tabs
-      else answered (obj ["label",str "p4";"error",`Null;"tab",obj ["url",str "https://slack.com/";"title",str "Slack";"active",`Bool true]])
+      else answered (obj ["label",str "p4";"error",`Null;"tab",obj ["url",str "https://slack.com/";"title",str "Slack";"active",`Bool true];"downloads",`List []])
     | "tabs.list" | "page.open" -> output:=in_node (missing_task_space ^ script); Ok !output
     | "space.status" ->
       lookups:=sent.window_s :: !lookups;
@@ -4817,6 +4882,7 @@ let () =
       test_case "selectors use ego SDK" `Quick test_selector_input_uses_ego_sdk;
       test_case "downloads are listed and published once" `Quick test_downloads_are_listed_and_published_once;
       test_case "the download wait runs against a stand-in in node" `Quick test_the_download_wait_runs_in_node;
+      test_case "a move to a file's address reports the download it started" `Quick test_a_move_to_a_file_reports_the_download_it_started;
       test_case "an upload keeps its files until the space ends" `Quick test_an_upload_keeps_its_files_until_the_space_ends;
       test_case "the upload script runs against a stand-in in node" `Quick test_the_upload_script_runs_in_node;
       test_case "an upload through a file chooser answers what it handed" `Quick test_an_upload_through_a_file_chooser_answers_what_it_handed;

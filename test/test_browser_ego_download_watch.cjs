@@ -6,7 +6,7 @@ const test=require('node:test');
 // The production watcher and the production read filter, unchanged.
 const peer=fs.readFileSync(path.join(__dirname,'../lib/browser_ego_peer.ml'),'utf8');
 const watcher=peer.split('let download_watch = {js|')[1].split('|js}')[0];
-const filter=peer.match(/rows: registry\.rows\.filter\((row => [^)]*\))\)\}\}\);/)[1];
+const filter=peer.split('let tab_download_row = {js|')[1].split('|js}')[0];
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
 // A Page whose waits the test settles one by one, as ego's events would.
 function page(label){

@@ -39,7 +39,7 @@ let wake_rejected_producer
           Workspace_task_rejection_outbox.deliver_if_pending config
             ~task_id ~verification_id ~producer ~reason ~authority
             ~deliver:(fun () ->
-              Keeper_registry_event_queue.enqueue_durable_deferred_notifications_result
+              Keeper_registry_event_queue.enqueue_verdict_deferred_notifications_result
                 ~intake_token ~base_path:config.base_path keeper_name stimulus))
     in
     (match publication with
@@ -47,13 +47,13 @@ let wake_rejected_producer
        Delivery (Keeper_task_outcome_wake.Durable_queue_failed { keeper_name; detail })
      | Ok Workspace_task_rejection_outbox.Superseded ->
        Rejection_superseded { task_id; verification_id }
-     | Ok (Workspace_task_rejection_outbox.Published notify) ->
+     | Ok (Workspace_task_rejection_outbox.Published publication) ->
        (* The producer Keeper owns current-task projection. Its next cycle
           reconciles that projection from the committed backlog before it
           renders this durable rejection stimulus. Keeping that mutation out
           of the authority-to-queue boundary means a best-effort Keeper
           projection can never prevent durable delivery or the live wake. *)
-       Delivery (Keeper_task_outcome_wake.wake_producer_keeper ~wake_policy ~notify ~config ~keeper_name))
+       Delivery (Keeper_task_outcome_wake.wake_producer_keeper ~wake_policy ~publication ~config ~keeper_name))
 
 
 type recovery_report = { delivered : int; unroutable : int; retained : int }
@@ -185,7 +185,9 @@ let reconcile_rejections ~config =
                 ~task_id:item.task_id ~verification_id:item.verification_id
                 ~reason:item.reason ~authority:item.authority with
         | Rejection_superseded _ -> Ok `Superseded
-        | Delivery (Keeper_task_outcome_wake.Signaled _ | Keeper_task_outcome_wake.Queued_for_later _) -> Ok `Queued
+        | Delivery (Keeper_task_outcome_wake.Previously_settled _
+                   | Keeper_task_outcome_wake.Signaled _
+                   | Keeper_task_outcome_wake.Queued_for_later _) -> Ok `Queued
         | Delivery (Keeper_task_outcome_wake.Durable_deferred { keeper_name; _ }) ->
           Log.Misc.warn
             "completion repair queued; Keeper wake deferred task_id=%s keeper=%s"
@@ -223,7 +225,7 @@ let reconcile_rejections ~config =
       | Ok `Superseded -> report
       | Ok `Queued ->
         Log.Misc.info
-          "completion repair queued task_id=%s verification_id=%s producer=%s"
+          "completion repair confirmed task_id=%s verification_id=%s producer=%s"
           item.task_id item.verification_id item.producer;
         { report with delivered = report.delivered + 1 }
       | Ok (`Released (previous_status, backlog_version)) ->
@@ -265,7 +267,7 @@ let reconcile_approvals ~config =
       in
       match wake_approved_producer ~config ~item with
       | Approval_superseded -> Ok `Superseded
-      | Approval_delivery (Queued_for_later _ | Signaled _ | Durable_deferred _) ->
+      | Approval_delivery (Previously_settled _ | Queued_for_later _ | Signaled _ | Durable_deferred _) ->
         acknowledge Approval.Queued
       | Approval_delivery (Durable_wake_failed { keeper_name; detail }) ->
         Log.Misc.warn "approval queued; live wake failed task_id=%s keeper=%s detail=%s"
@@ -279,7 +281,7 @@ let reconcile_approvals ~config =
     match acknowledged with
     | Ok `Superseded -> report
     | Ok `Queued ->
-      Log.Misc.info "completion approval queued task_id=%s verification_id=%s producer=%s"
+      Log.Misc.info "completion approval confirmed task_id=%s verification_id=%s producer=%s"
         item.task_id item.verification_id item.producer;
       { report with delivered = report.delivered + 1 }
     | Ok `Unroutable ->

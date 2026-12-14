@@ -70,6 +70,6 @@ val reconcile_pending :
     authority ends there rather than becoming the permanent retry this path
     was built to remove. The verdict's reason travels on the handoff context;
     typed verdict, rejection and delivery records carry the verification id.
-    Delivery is at
-    least once across the queue-write/source-ack crash window; the
-    verification-keyed stimulus is information, not permission to mutate. *)
+    A previously settled verdict counts as delivered on confirmation.
+    An exact terminal receipt prevents re-insertion across the queue-write
+    and source-ack crash window. The stimulus grants no mutation authority. *)

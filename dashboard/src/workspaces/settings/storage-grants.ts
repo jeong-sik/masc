@@ -98,7 +98,9 @@ const removeFolderMutation = graphql`
 
 export type GrantEdit = StorageGrantsChangeMutation$variables | StorageGrantsAddonMutation$variables
 export type PresetRegistrationInput = StorageGrantsRegisterPresetMutation$variables & {
-  readonly expectedName: string
+  readonly name: string
+  /** The preview is only for comparing the refreshed inventory. */
+  readonly expectedPath: string
 }
 export type FolderRemovalInput = StorageGrantsRemoveMutation$variables
 export type Receipt = { readonly saved: boolean; readonly text: string }
@@ -206,7 +208,7 @@ export async function registerPresetFolder(input: PresetRegistrationInput): Prom
   const epoch = currentSessionEpoch()
   const outcome = await commitRegisterPreset({
     presetId: input.presetId,
-    name: input.name ?? null,
+    name: input.name,
     subfolder: input.subfolder ?? null,
   }).catch(() => 'UNCONFIRMED' as const)
   if (!isEpochCurrent(epoch)) return null
@@ -215,7 +217,7 @@ export async function registerPresetFolder(input: PresetRegistrationInput): Prom
   const failed = (text: string) => ({ saved: false, text })
   switch (outcome) {
     case 'ALREADY_REGISTERED':
-      return failed(`${input.expectedName} 이름은 이미 등록되어 있습니다. 다른 이름을 지정하거나 기존 폴더를 확인하세요.`)
+      return failed(`${input.name} 이름은 이미 등록되어 있습니다. 다른 이름을 지정하거나 기존 폴더를 확인하세요.`)
     case 'PRESET_UNAVAILABLE':
       return failed('선택한 연결 위치를 서버에서 확인할 수 없습니다. 목록을 새로고침하세요.')
     case 'INVALID_NAME':
@@ -228,13 +230,13 @@ export async function registerPresetFolder(input: PresetRegistrationInput): Prom
       if (inventory.kind !== 'value' || inventory.stale) {
         return failed('서버에 연결했지만 최신 목록을 확인하지 못했습니다. 새로고침하세요.')
       }
-      const created = inventory.data.sharedStorage.find(f => f.name === input.expectedName)
-      if (!created) {
+      const created = inventory.data.sharedStorage.find(f => f.name === input.name)
+      if (!created || created.path.normalize('NFC') !== input.expectedPath.normalize('NFC')) {
         return failed('연결 후 목록이 달라졌습니다. 최신 목록을 확인하세요.')
       }
       return {
         saved: true,
-        text: `${input.expectedName} 공유 폴더를 연결했습니다. 아래에서 Keeper나 Add-on 권한을 할당하세요.`,
+        text: `${input.name} 공유 폴더를 연결했습니다. 아래에서 Keeper나 Add-on 권한을 할당하세요.`,
       }
     }
     default:

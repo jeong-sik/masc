@@ -65,18 +65,24 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
     if (blocked) return
     void onConnect({
       presetId: preset.id,
-      expectedName: preset.defaultName,
+      // Account discovery order can change the default before the write.
+      name: preset.defaultName,
+      expectedPath: preset.targetPath,
     })
   }
 
+  const previewPath = selectedPreset
+    ? `${selectedPreset.targetPath}${trimmedSubfolder ? `/${trimmedSubfolder}` : ''}`
+    : null
+
   const submitCustom = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (blocked || !selectedPreset || !nameValid || !subfolderValid) return
+    if (blocked || !selectedPreset || !previewPath || !nameValid || !subfolderValid) return
     const saved = await onConnect({
       presetId: selectedPreset.id,
       name: trimmedName,
       subfolder: trimmedSubfolder || undefined,
-      expectedName: trimmedName,
+      expectedPath: previewPath,
     })
     if (saved) {
       setCustomOpen(false)
@@ -84,10 +90,6 @@ export function StorageQuickConnect({ presets, busy, blocked, connectingId, onCo
       setSubfolder('')
     }
   }
-
-  const previewPath = selectedPreset
-    ? `${selectedPreset.targetPath}${trimmedSubfolder ? `/${trimmedSubfolder}` : ''}`
-    : null
 
   return html`
     <section className="storage-quick" aria-label="원터치 폴더 연결">

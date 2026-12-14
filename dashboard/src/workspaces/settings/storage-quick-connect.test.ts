@@ -123,7 +123,7 @@ describe('One-touch shared storage presets and removal', () => {
     await view.findByText(/icloud 공유 폴더를 연결했습니다/)
     expect(server.writes).toEqual([{
       op: 'register',
-      variables: { presetId: 'icloud', name: null, subfolder: null },
+      variables: { presetId: 'icloud', name: 'icloud', subfolder: null },
     }])
     expect(server.tokens).toEqual(['csrf-test-token'])
     expect(quick.getByText('연결됨 · icloud')).toBeTruthy()
@@ -163,6 +163,46 @@ describe('One-touch shared storage presets and removal', () => {
       op: 'register',
       variables: { presetId: 'local', name: 'studio', subfolder: '작업실' },
     })
+  })
+
+  it('keeps the displayed cloud folder name when another account changes the default order', async () => {
+    const server = setupHost([], [gdrivePreset])
+    server.registerReply = () => {
+      const name = String(server.writes[0]?.variables.name ?? 'gdrive-2')
+      server.folders = [{
+        name, path: gdrivePreset.targetPath, revision: 'rev-new',
+        directoryVerified: true, grants: [], laneGrants: [],
+      }]
+      server.presets = [{ ...gdrivePreset, defaultName: 'gdrive-2', registeredName: name }]
+      return reply({ registerSharedStoragePreset: 'REGISTERED' })
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    fireEvent.click(await view.findByRole('button', { name: /Google Drive .* 바로 연결/ }))
+    await waitFor(() => expect(server.writes).toHaveLength(1))
+    expect(server.writes[0]?.variables.name).toBe('gdrive')
+    await view.findByText(/gdrive 공유 폴더를 연결했습니다/)
+  })
+
+  it('keeps the custom form open if another change replaced the same name with a different folder', async () => {
+    const server = setupHost([], [localPreset])
+    server.registerReply = () => {
+      server.folders = [{
+        name: 'studio', path: localPreset.targetPath + '/other', revision: 'rev-replaced',
+        directoryVerified: true, grants: [], laneGrants: [],
+      }]
+      return reply({ registerSharedStoragePreset: 'REGISTERED' })
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    fireEvent.click(await view.findByRole('button', { name: /이름·하위 폴더 직접 지정/ }))
+    const form = within(view.getByRole('form', { name: '직접 폴더 연결' }))
+    fireEvent.input(form.getByRole('textbox', { name: '공유 폴더 이름' }), { target: { value: 'studio' } })
+    fireEvent.input(form.getByRole('textbox', { name: '하위 폴더 (선택)' }), { target: { value: 'renders' } })
+    fireEvent.click(form.getByRole('button', { name: '폴더 연결' }))
+    await view.findByRole('article', { name: 'studio' })
+    expect(view.queryByText(/studio 공유 폴더를 연결했습니다/)).toBeNull()
+    expect((await view.findByRole('alert')).textContent).toMatch(/목록이 달라졌습니다/)
+    expect(view.getByRole('form', { name: '직접 폴더 연결' })).toBeTruthy()
+    expect(server.writes).toHaveLength(1)
   })
 
   it('disconnects an offline folder with two-step confirmation and CAS revision check', async () => {
@@ -240,12 +280,12 @@ describe('One-touch shared storage presets and removal', () => {
     await roView.findByText(localPreset.targetPath)
     expect(roView.queryByRole('region', { name: '원터치 폴더 연결' })).toBeNull()
     expect(roView.queryByRole('button', { name: 'shared 연결 해제' })).toBeNull()
-    expect(await registerPresetFolder({ presetId: 'local', expectedName: 'shared' })).toBeNull()
+    expect(await registerPresetFolder({ presetId: 'local', name: 'shared', expectedPath: localPreset.targetPath })).toBeNull()
     expect(await removeSharedFolder({ storage: 'shared', expectedRevision: 'rev-1' })).toBeNull()
 
     authSession.value = makeSignedInSession({ role: 'worker' })
     bumpSessionEpoch()
-    expect(await registerPresetFolder({ presetId: 'local', expectedName: 'shared' })).toBeNull()
+    expect(await registerPresetFolder({ presetId: 'local', name: 'shared', expectedPath: localPreset.targetPath })).toBeNull()
     expect(await removeSharedFolder({ storage: 'shared', expectedRevision: 'rev-1' })).toBeNull()
     expect(server.writes).toHaveLength(0)
   })

@@ -1301,7 +1301,7 @@ let keeper_state ~busy rows =
   if busy then Busy else row_state rows
 ;;
 
-let source_counts rows =
+let source_count_pairs rows =
   rows
   |> List.fold_left
        (fun counts row ->
@@ -1314,7 +1314,10 @@ let source_counts rows =
           Keeper_registry.StringMap.add key (prev + 1) counts)
        Keeper_registry.StringMap.empty
   |> Keeper_registry.StringMap.bindings
-  |> List.map (fun (source, count) -> source, `Int count)
+;;
+
+let source_counts rows =
+  List.map (fun (source, count) -> source, `Int count) (source_count_pairs rows)
 ;;
 
 let busy_keeper_names ~base_path =
@@ -1804,17 +1807,51 @@ let waiting_heads rows =
   |> List.rev
 ;;
 
-let keeper_turns_json keeper_name ~busy rows =
+type keeper_turn_waiting =
+  { keeper_name : string
+  ; state : keeper_state
+  ; waiting_count : int
+  ; state_holding_count : int
+  ; sources : (string * int) list
+  ; since : float option
+  ; due_at : float option
+  ; waiting_heads : waiting_row list
+  }
+
+type turns_waiting_typed =
+  | Typed_waiting_by_name of (string * keeper_turn_waiting) list
+  | Typed_waiting_unavailable of
+      { keeper_names : string list
+      ; errors : waiting_row list
+      }
+
+let keeper_turn_waiting_of_rows keeper_name ~busy rows =
+  { keeper_name
+  ; state = keeper_state ~busy rows
+  ; waiting_count = List.length rows
+  ; state_holding_count = List.length (List.filter holds_state rows)
+  ; sources = source_count_pairs rows
+  ; since = earliest (fun row -> row.since) rows
+  ; due_at = earliest (fun row -> row.due_at) rows
+  ; waiting_heads = waiting_heads rows
+  }
+;;
+
+let keeper_turns_json_of_waiting (w : keeper_turn_waiting) =
   `Assoc
-    [ "keeper_name", `String keeper_name
-    ; "state", `String (keeper_state_to_string (keeper_state ~busy rows))
-    ; "waiting_count", `Int (List.length rows)
-    ; "state_holding_count", `Int (List.length (List.filter holds_state rows))
-    ; "sources", `Assoc (source_counts rows)
-    ; "since", Json_util.float_opt_to_json (earliest (fun row -> row.since) rows)
-    ; "due_at", Json_util.float_opt_to_json (earliest (fun row -> row.due_at) rows)
-    ; "waiting_heads", `List (List.map waiting_head_json (waiting_heads rows))
+    [ "keeper_name", `String w.keeper_name
+    ; "state", `String (keeper_state_to_string w.state)
+    ; "waiting_count", `Int w.waiting_count
+    ; "state_holding_count", `Int w.state_holding_count
+    ; "sources", `Assoc (List.map (fun (s, c) -> s, `Int c) w.sources)
+    ; "since", Json_util.float_opt_to_json w.since
+    ; "due_at", Json_util.float_opt_to_json w.due_at
+    ; "waiting_heads", `List (List.map waiting_head_json w.waiting_heads)
     ]
+;;
+
+let keeper_turns_json keeper_name ~busy rows =
+  keeper_turns_json_of_waiting (keeper_turn_waiting_of_rows keeper_name ~busy rows)
 ;;
 
 type turns_waiting =
@@ -1824,7 +1861,7 @@ type turns_waiting =
       ; errors : Yojson.Safe.t list
       }
 
-let turns_waiting_of_snapshot snapshot =
+let turns_waiting_typed_of_snapshot snapshot =
   let fleet_read_errors =
     List.filter
       (fun row -> row.source = Read_error || row.source = Observation_unavailable)
@@ -1844,20 +1881,19 @@ let turns_waiting_of_snapshot snapshot =
   in
   match fleet_read_errors @ recovery_errors with
   | [] ->
-    Waiting_by_name
+    Typed_waiting_by_name
       (List.map
          (fun (keeper_name, busy, _queue_residence, rows) ->
-           keeper_name, keeper_turns_json keeper_name ~busy rows)
+           keeper_name, keeper_turn_waiting_of_rows keeper_name ~busy rows)
          snapshot.per_keeper)
   | errors ->
-    Waiting_unavailable
-      { keeper_names = snapshot.keeper_names; errors = List.map waiting_row_json errors }
+    Typed_waiting_unavailable { keeper_names = snapshot.keeper_names; errors }
 ;;
 
 (* The same ordered census supplies both the membership of the response
    and every waiting row. A failed census cannot establish membership,
    even when the other sources can be read. *)
-let keeper_turns_json_by_name config =
+let keeper_turns_by_name config =
   match Keeper_meta_store.keeper_names_result config with
   | Error _ as error -> error
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -1869,7 +1905,20 @@ let keeper_turns_json_by_name config =
         ~read_pending:Keeper_approval_queue.list_pending_entries_with_read_errors_for_workspace
         config
     in
-    Ok (turns_waiting_of_snapshot snapshot)
+    Ok (turns_waiting_typed_of_snapshot snapshot)
+;;
+
+let keeper_turns_json_by_name config =
+  match keeper_turns_by_name config with
+  | Error _ as error -> error
+  | Ok (Typed_waiting_by_name rows) ->
+    Ok
+      (Waiting_by_name
+         (List.map (fun (name, w) -> name, keeper_turns_json_of_waiting w) rows))
+  | Ok (Typed_waiting_unavailable { keeper_names; errors }) ->
+    Ok
+      (Waiting_unavailable
+         { keeper_names; errors = List.map waiting_row_json errors })
 ;;
 
 (* What the dashboard read and the typed read both report from one snapshot:

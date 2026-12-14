@@ -1144,21 +1144,22 @@ let handle_get_graphql state request reqd =
            respond_graphql_no_store ~prefers_graphql_response request reqd
              `Bad_request body
        | Ok variables_json ->
+           let scope = Mcp_server.workspace_scope state in
+           let config = scope.Mcp_server.config in
+           let observer_instance_id = Server_observer_scope.instance_id scope in
            let response =
              Graphql_api.handle_query_http
-               ~config:(Mcp_server.workspace_config state)
+               ~config
                ~caller
                ~read_cache_stats:Dashboard_cache.stats_snapshot
-               ~keeper_costs:
-                 (read_keeper_costs ~config:(Mcp_server.workspace_config state))
+               ~keeper_costs:(read_keeper_costs ~config)
                ~runtime_probe:read_runtime_probe
-               ~tool_series:
-                 (read_tool_series ~config:(Mcp_server.workspace_config state))
-               ~models_metrics:
-                 (read_models_metrics ~config:(Mcp_server.workspace_config state))
+               ~tool_series:(read_tool_series ~config)
+               ~models_metrics:(read_models_metrics ~config)
                ~reads_keeper
                ~board_reader
                ~authz_state
+               ~observer_instance_id
                ~allow_mutations:false
                ?variables_json
                ?operation_name
@@ -1183,7 +1184,9 @@ let handle_get_graphql state request reqd =
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
   with_graphql_caller reqd @@ fun caller reads_keeper board_reader authz_state ->
-  let config = Mcp_server.workspace_config state in
+  let scope = Mcp_server.workspace_scope state in
+  let config = scope.Mcp_server.config in
+  let observer_instance_id = Server_observer_scope.instance_id scope in
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
       Graphql_api.handle_request_http ~config ~caller
@@ -1192,7 +1195,7 @@ let handle_post_graphql state request reqd =
         ~runtime_probe:read_runtime_probe
         ~tool_series:(read_tool_series ~config)
         ~models_metrics:(read_models_metrics ~config) ~reads_keeper
-        ~board_reader ~authz_state body_str
+        ~board_reader ~authz_state ~observer_instance_id body_str
     in
     let status =
       (graphql_effective_status ~prefers_graphql_response response

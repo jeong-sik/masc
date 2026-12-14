@@ -227,6 +227,7 @@ val handle_query :
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
+  ?observer_instance_id:string ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -273,7 +274,10 @@ val handle_query :
     closed with a GraphQL error.
     [authz_state] is the authorization state the request was judged against:
     when it is omitted, queries selecting [Query.personalKeepers] or
-    [Query.providerAccounts] fail closed with a GraphQL error. *)
+    [Query.providerAccounts] fail closed with a GraphQL error.
+    [observer_instance_id] identifies the captured workspace scope instance
+    ([Server_observer_scope.instance_id]); it defaults to
+    {!Build_identity.runtime_instance_id} when omitted. *)
 
 val handle_query_http :
   config:Workspace.config ->
@@ -295,6 +299,7 @@ val handle_query_http :
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
+  ?observer_instance_id:string ->
   ?allow_mutations:bool ->
   ?variables_json:Yojson.Safe.t ->
   ?operation_name:string ->
@@ -326,6 +331,7 @@ val handle_request_http :
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
+  ?observer_instance_id:string ->
   string ->
   http_response
 (** Like {!handle_request}, returning {!http_response} for HTTP handlers. *)
@@ -350,6 +356,7 @@ val handle_request :
   ?reads_keeper:(string -> bool) ->
   ?board_reader:Masc_board_handlers.Board_access.reader ->
   ?authz_state:Authz_state.t ->
+  ?observer_instance_id:string ->
   string ->
   response
 (** Parse a JSON HTTP POST body ([\{ "query": ..., "variables"?, "operationName"? \}])

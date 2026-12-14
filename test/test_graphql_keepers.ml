@@ -1,0 +1,707 @@
+(** Tests for standalone [Graphql_keepers] ([Query.keepers], [Query.keeperTurns])
+    and [KeeperToolStats.projectionDiagnostics]. *)
+
+open Masc
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_keepers_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let rec mkdir_p path =
+  if Sys.file_exists path then ()
+  else begin
+    mkdir_p (Filename.dirname path);
+    try Unix.mkdir path 0o755 with Unix.Unix_error (Unix.EEXIST, _, _) -> ()
+  end
+
+let cleanup_dir dir =
+  let rec rm path =
+    if Sys.file_exists path then
+      if Sys.is_directory path then begin
+        Array.iter (fun name -> rm (Filename.concat path name)) (Sys.readdir path);
+        Unix.rmdir path
+      end
+      else Unix.unlink path
+  in
+  try rm dir with Unix.Unix_error _ | Sys_error _ -> ()
+
+let write_file path content =
+  mkdir_p (Filename.dirname path);
+  Out_channel.with_open_bin path (fun ch -> Out_channel.output_string ch content)
+
+let ok_or_fail label = function
+  | Ok v -> v
+  | Error msg -> Alcotest.failf "%s: %s" label msg
+
+let id_or_fail label = function
+  | Ok v -> v
+  | Error err -> Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
+
+(* [keeper_list_row_json] resolves the default runtime id per row, which fails
+   closed when no runtime catalog is loaded. *)
+let test_runtime_toml =
+  {|
+[runtime]
+default = "test_provider.test_model"
+
+[providers.test_provider]
+display-name = "Test Provider"
+protocol = "openai-compatible-http"
+endpoint = "http://127.0.0.1:1"
+
+[models.test_model]
+api-name = "test-model"
+max-context = 8192
+tools-support = true
+streaming = true
+
+[test_provider.test_model]
+is-default = true
+max-concurrent = 1
+|}
+
+let runtime_initialized = ref false
+
+let ensure_runtime () =
+  if not !runtime_initialized then begin
+    let path = Filename.temp_file "test-graphql-keepers-runtime-" ".toml" in
+    Fun.protect
+      ~finally:(fun () -> try Sys.remove path with Sys_error _ -> ())
+      (fun () ->
+        Out_channel.with_open_bin path (fun oc ->
+          output_string oc test_runtime_toml);
+        match Runtime.init_default ~config_path:path with
+        | Ok () -> runtime_initialized := true
+        | Error err -> Alcotest.failf "Runtime.init_default failed: %s" err)
+  end
+
+let with_pending_confirm_read_result value f =
+  let previous = Atomic.get Workspace_hooks.operator_pending_confirm_read_result_fn in
+  Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn (fun _ -> value);
+  Fun.protect
+    ~finally:(fun () ->
+      Atomic.set Workspace_hooks.operator_pending_confirm_read_result_fn previous)
+    f
+
+let with_workspace f =
+  Masc_test_deps.with_process_env "MASC_CONFIG_DIR" None @@ fun () ->
+  Config_dir_resolver.reset ();
+  Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
+  let base_path = temp_dir () in
+  let config = Workspace.default_config base_path in
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  ensure_runtime ();
+  ignore (Workspace.init config ~agent_name:None);
+  Fun.protect
+    ~finally:(fun () ->
+      ignore (Workspace.reset config);
+      Keeper_registry.For_testing.clear ();
+      Keeper_tool_surface.For_testing.reset_keeper_list_cache ();
+      Keeper_runtime.reset_test_state base_path;
+      Config_dir_resolver.reset ();
+      Fs_compat.clear_fs ();
+      cleanup_dir base_path)
+    (fun () -> f ~base_path ~config)
+
+let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
+    ?reads_keeper ?authz_state ?observer_instance_id ?variables_json query =
+  let resp =
+    Graphql_api.handle_query ~config ~caller ?reads_keeper ?authz_state
+      ?observer_instance_id ?variables_json ~allow_mutations:false ~query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
+  Yojson.Safe.from_string resp.body
+
+let error_messages json =
+  let open Yojson.Safe.Util in
+  match json |> member "errors" with
+  | `Null -> []
+  | errs -> List.map (fun e -> e |> member "message" |> to_string) (to_list errs)
+
+let seed_declaration ~base_path ?group name =
+  let path = Config_dir_resolver.keeper_toml_path_for_base_path ~base_path name in
+  let group_line =
+    match group with
+    | Some g -> Printf.sprintf "group = %S\n" g
+    | None -> ""
+  in
+  write_file path
+    (Printf.sprintf
+       "[keeper]\n\
+        activation_mode = \"manual\"\n\
+        sandbox_profile = \"docker\"\n\
+        sandbox_image = \"base\"\n\
+        instructions = \"Test keeper.\"\n\
+        %s"
+       group_line)
+
+let seed_persisted_snapshot ~config name =
+  let meta =
+    ok_or_fail ("meta fixture " ^ name)
+      (Masc_test_deps.meta_of_json_fixture (`Assoc [ ("name", `String name) ]))
+  in
+  ok_or_fail ("replace_snapshot " ^ name)
+    (Keeper_meta_store.replace_snapshot config meta)
+
+let seed_persisted_keeper ~base_path ~config ?group name =
+  seed_declaration ~base_path ?group name;
+  seed_persisted_snapshot ~config name
+
+let test_field_permissions_and_denied_callers () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  List.iter
+    (fun field_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name)
+        true
+        (List.exists
+           (fun (parent, field, perm) ->
+             parent = "Query" && field = field_name
+             && perm = Graphql_api.Holds Masc_domain.CanReadState)
+           Graphql_api.field_permissions))
+    [ "keepers"; "keeperTurns" ];
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-keepers-no-read")
+  in
+  let narrowed =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing =
+        Auth.Narrowed_by
+          { permission_set_id = ps_id
+          ; name = "broadcast-only"
+          ; permissions =
+              Authz_permission_set_event.Permissions.of_list
+                [ Masc_domain.CanBroadcast ]
+          }
+    }
+  in
+  let player =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Player
+    ; narrowing = Auth.Unnarrowed
+    }
+  in
+  List.iter
+    (fun (label, caller) ->
+      Alcotest.(check bool) (label ^ " denied Query.keepers") true
+        (List.length
+           (error_messages (exec_ok ~config ~caller "{ keepers { total } }"))
+         >= 1);
+      Alcotest.(check bool) (label ^ " denied Query.keeperTurns") true
+        (List.length
+           (error_messages
+              (exec_ok ~config ~caller ~reads_keeper:(fun _ -> true)
+                 "{ keeperTurns { observerInstanceId } }"))
+         >= 1))
+    [ ("narrowed worker", narrowed); ("player", player) ];
+  let no_policy =
+    exec_ok ~config "{ keeperTurns { observerInstanceId } }"
+  in
+  Alcotest.(check (list string))
+    "Query.keeperTurns fails closed when reads_keeper is absent"
+    [ "Keeper read policy is not configured" ]
+    (error_messages no_policy)
+
+let test_keeper_tool_stats_projection_diagnostics () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  let open Yojson.Safe.Util in
+  let query =
+    {|{
+        keeperToolStats(keeper: "alpha", windowHours: 24) {
+          keeper
+          windowHours
+          totalEntries
+          health
+          staleReason
+          projectionDiagnostics {
+            cacheState
+            lastSuccessAt
+            staleReason
+          }
+        }
+      }|}
+  in
+  let json =
+    exec_ok ~config ~reads_keeper:(fun k -> String.equal k "alpha") query
+  in
+  Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
+  let stats = json |> member "data" |> member "keeperToolStats" in
+  Alcotest.(check string) "keeper" "alpha" (stats |> member "keeper" |> to_string);
+  Alcotest.(check int) "windowHours" 24
+    (stats |> member "windowHours" |> to_int);
+  let diag = stats |> member "projectionDiagnostics" in
+  Alcotest.(check string) "projectionDiagnostics.cacheState" "fresh"
+    (diag |> member "cacheState" |> to_string);
+  let last_success = diag |> member "lastSuccessAt" |> to_string in
+  Alcotest.(check bool) "projectionDiagnostics.lastSuccessAt is non-empty ISO"
+    true
+    (String.length last_success >= 20 && String.ends_with ~suffix:"Z" last_success);
+  Alcotest.(check bool) "projectionDiagnostics.staleReason is null" true
+    (diag |> member "staleReason" = `Null)
+
+let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
+  with_workspace @@ fun ~base_path ~config ->
+  Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ "alpha" ]
+  @@ fun fx ->
+  Masc_test_rbac_fixture.create_person_keeper fx ~owner:fx.worker_user_id
+    ~keeper_id:"beta" ~engine_name:"beta";
+  let trusted =
+    match Authz_zone.read fx.zone with
+    | Ok snapshot -> snapshot
+    | Error _ -> Alcotest.fail "Authz_zone.read failed"
+  in
+  let authz_state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  let admin_pat_caller =
+    let req : Auth_gate.request =
+      { credentials =
+          { authorization =
+              [ "Bearer " ^ Authz_credential_token.Pat.to_string fx.admin_pat ]
+          ; internal_token = []
+          ; session_cookies = []
+          ; query_credential = false
+          }
+      ; method_ = Authz_browser_request.Safe
+      ; origin = Authz_browser_request.No_origin
+      ; csrf = None
+      }
+    in
+    match
+      Auth_gate.decide trusted ~now_ms:(fx.now_ms ()) Route_access.Read_auth req
+    with
+    | Ok (Auth_gate.Authenticated caller) -> caller
+    | Ok (Auth_gate.Anonymous | Auth_gate.Judged_by_route) | Error _ ->
+        Alcotest.fail "fixture admin PAT refused by Auth_gate"
+  in
+  seed_persisted_keeper ~base_path ~config ~group:"ops" "alpha";
+  seed_persisted_keeper ~base_path ~config "beta";
+  seed_declaration ~base_path ~group:"lab" "gamma";
+  (* Persisted snapshot with TOML missing sandbox_profile surfaces
+     KeeperRosterUnreadable with effectiveMetaError and persistedMeta. *)
+  write_file
+    (Config_dir_resolver.keeper_toml_path_for_base_path ~base_path "delta")
+    "[keeper]\ninstructions = \"Missing sandbox profile\"\n";
+  seed_persisted_snapshot ~config "delta";
+  let open Yojson.Safe.Util in
+  let query =
+    {|query Keepers($limit: Int, $offset: Int, $name: String, $fresh: Boolean) {
+        keepers(limit: $limit, offset: $offset, name: $name, fresh: $fresh) {
+          observerInstanceId
+          count
+          total
+          limit
+          truncated
+          offset
+          nextOffset
+          rosterRevision
+          name
+          projectionCacheBypassed
+          candle {
+            __typename
+            ... on KeeperCandleOff { status }
+            ... on KeeperCandleDisabled { status reason }
+            ... on KeeperCandleReady { status issuedMilli burnedMilli circulatingMilli }
+          }
+          candleDecay {
+            issuedMilli
+            burnedMilli
+            halfLifeHours
+            keepers { keeper since amountMilli }
+          }
+          keepers {
+            __typename
+            ... on KeeperRosterReady {
+              name
+              group
+              ownership { kind ownerAccountId }
+              meta { name sandboxProfile }
+              status
+              phase
+              health
+              paused
+              keepaliveRunning
+              activationMode
+              runtimeId
+              attention { state summary }
+              runtimePathRest { status runtimeId }
+              context { provenance contextRatio }
+              portrait {
+                __typename
+                ... on KeeperPortraitReady { equipment { face neck head hand base back } }
+                ... on KeeperPortraitUnavailable { reason }
+              }
+              candleBalanceMilli
+              candleAccountRevision
+            }
+            ... on KeeperRosterDeclared {
+              name
+              group
+              ownership { kind ownerAccountId }
+              status
+              phase
+              keepaliveRunning
+              attention { state }
+              preparationRequirements
+              portrait { __typename }
+              candleBalanceMilli
+              candleAccountRevision
+            }
+            ... on KeeperRosterUnreadable {
+              name
+              ownership { kind ownerAccountId }
+              effectiveMetaError { keeper terminalReason severity operatorActionRequired }
+              persistedMeta { name }
+              portrait { __typename }
+              candleBalanceMilli
+              candleAccountRevision
+            }
+          }
+        }
+      }|}
+  in
+  let admin_json =
+    exec_ok ~config ~authz_state ~observer_instance_id:"inst-test.42"
+      ~variables_json:(`Assoc [ ("fresh", `Bool true) ])
+      query
+  in
+  Alcotest.(check (list string)) "admin keepers has no errors" []
+    (error_messages admin_json);
+  let page = admin_json |> member "data" |> member "keepers" in
+  Alcotest.(check string) "observerInstanceId echoes workspace scope instance"
+    "inst-test.42"
+    (page |> member "observerInstanceId" |> to_string);
+  Alcotest.(check int) "total" 4 (page |> member "total" |> to_int);
+  Alcotest.(check int) "count" 4 (page |> member "count" |> to_int);
+  Alcotest.(check bool) "truncated" false (page |> member "truncated" |> to_bool);
+  Alcotest.(check bool) "projectionCacheBypassed" true
+    (page |> member "projectionCacheBypassed" |> to_bool);
+  Alcotest.(check string) "admin session receives Candle observation"
+    "KeeperCandleOff"
+    (page |> member "candle" |> member "__typename" |> to_string);
+  let rows = page |> member "keepers" |> to_list in
+  let find_row name =
+    match
+      List.find_opt (fun r -> String.equal (r |> member "name" |> to_string) name)
+        rows
+    with
+    | Some r -> r
+    | None -> Alcotest.failf "missing row %s" name
+  in
+  let alpha = find_row "alpha" in
+  Alcotest.(check string) "alpha typename" "KeeperRosterReady"
+    (alpha |> member "__typename" |> to_string);
+  Alcotest.(check (option string)) "alpha group" (Some "ops")
+    (alpha |> member "group" |> to_string_option);
+  Alcotest.(check string) "alpha ownership kind" "OPERATOR"
+    (alpha |> member "ownership" |> member "kind" |> to_string);
+  Alcotest.(check string) "alpha portrait typename" "KeeperPortraitReady"
+    (alpha |> member "portrait" |> member "__typename" |> to_string);
+  let beta = find_row "beta" in
+  Alcotest.(check string) "beta typename" "KeeperRosterReady"
+    (beta |> member "__typename" |> to_string);
+  Alcotest.(check string) "beta ownership kind" "PERSON"
+    (beta |> member "ownership" |> member "kind" |> to_string);
+  Alcotest.(check (option string)) "beta ownerAccountId"
+    (Some (Authz_types.User_id.to_string fx.worker_user_id))
+    (beta |> member "ownership" |> member "ownerAccountId" |> to_string_option);
+  let gamma = find_row "gamma" in
+  Alcotest.(check string) "gamma typename" "KeeperRosterDeclared"
+    (gamma |> member "__typename" |> to_string);
+  Alcotest.(check string) "gamma status" "unbooted"
+    (gamma |> member "status" |> to_string);
+  Alcotest.(check (list string)) "gamma preparationRequirements"
+    [ "RUNTIME_CHECK_REQUIRED"; "SANDBOX_CHECK_REQUIRED" ]
+    (gamma |> member "preparationRequirements" |> to_list |> List.map to_string);
+  let delta = find_row "delta" in
+  Alcotest.(check string) "delta typename" "KeeperRosterUnreadable"
+    (delta |> member "__typename" |> to_string);
+  Alcotest.(check string) "delta terminalReason" "effective_meta_read_failed"
+    (delta |> member "effectiveMetaError" |> member "terminalReason" |> to_string);
+  Alcotest.(check string) "delta persistedMeta.name" "delta"
+    (delta |> member "persistedMeta" |> member "name" |> to_string);
+  (* Worker session AND Admin PAT receive roster + ownership, NEVER Candle data. *)
+  let worker =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    }
+  in
+  List.iter
+    (fun (label, caller) ->
+      let resp_json =
+        exec_ok ~config ~caller ~authz_state
+          ~variables_json:(`Assoc [ ("fresh", `Bool true) ])
+          query
+      in
+      Alcotest.(check (list string)) (label ^ " keepers has no errors") []
+        (error_messages resp_json);
+      let cpage = resp_json |> member "data" |> member "keepers" in
+      Alcotest.(check int) (label ^ " sees all 4 keepers") 4
+        (cpage |> member "total" |> to_int);
+      Alcotest.(check bool) (label ^ " candle is null") true
+        (cpage |> member "candle" = `Null);
+      Alcotest.(check bool) (label ^ " candleDecay is null") true
+        (cpage |> member "candleDecay" = `Null);
+      List.iter
+        (fun r ->
+          Alcotest.(check bool) (label ^ " row candleBalanceMilli is null") true
+            (r |> member "candleBalanceMilli" = `Null);
+          Alcotest.(check bool) (label ^ " row candleAccountRevision is null")
+            true
+            (r |> member "candleAccountRevision" = `Null))
+        (cpage |> member "keepers" |> to_list))
+    [ ("worker", worker); ("admin PAT", admin_pat_caller) ];
+  (* Pagination, observer-instance epoch binding, and authz_head binding *)
+  let page1 =
+    exec_ok ~config ~authz_state ~observer_instance_id:"inst-test.42"
+      ~variables_json:(`Assoc [ ("limit", `Int 2); ("offset", `Int 0) ])
+      query
+    |> member "data" |> member "keepers"
+  in
+  Alcotest.(check int) "page1 count" 2 (page1 |> member "count" |> to_int);
+  Alcotest.(check int) "page1 total" 4 (page1 |> member "total" |> to_int);
+  Alcotest.(check bool) "page1 truncated" true
+    (page1 |> member "truncated" |> to_bool);
+  Alcotest.(check (option int)) "page1 nextOffset" (Some 2)
+    (page1 |> member "nextOffset" |> to_int_option);
+  let rev1 =
+    match page1 |> member "rosterRevision" |> to_string_option with
+    | Some rev -> rev
+    | None -> Alcotest.fail "page1 rosterRevision must be present"
+  in
+  let page1_next_epoch =
+    exec_ok ~config ~authz_state ~observer_instance_id:"inst-test.43"
+      ~variables_json:(`Assoc [ ("limit", `Int 2); ("offset", `Int 0) ])
+      query
+    |> member "data" |> member "keepers"
+  in
+  Alcotest.(check string) "new epoch observerInstanceId" "inst-test.43"
+    (page1_next_epoch |> member "observerInstanceId" |> to_string);
+  let rev_next_epoch =
+    match page1_next_epoch |> member "rosterRevision" |> to_string_option with
+    | Some rev -> rev
+    | None -> Alcotest.fail "page1_next_epoch rosterRevision must be present"
+  in
+  Alcotest.(check bool) "workspace scope epoch change rotates rosterRevision"
+    true
+    (not (String.equal rev1 rev_next_epoch));
+  (* Mutating ownership in authz_zone advances authz_head and rotates rosterRevision. *)
+  Masc_test_rbac_fixture.register_operator_keeper fx "gamma";
+  let updated_authz_state =
+    match Authz_zone.read fx.zone with
+    | Ok snap -> (snap :> Authz_zone.snapshot).Authz_zone.state
+    | Error _ -> Alcotest.fail "Authz_zone.read failed after ownership update"
+  in
+  let page1_after_authz =
+    exec_ok ~config ~authz_state:updated_authz_state
+      ~observer_instance_id:"inst-test.42"
+      ~variables_json:(`Assoc [ ("limit", `Int 2); ("offset", `Int 0) ])
+      query
+    |> member "data" |> member "keepers"
+  in
+  let rev_after_authz =
+    match page1_after_authz |> member "rosterRevision" |> to_string_option with
+    | Some rev -> rev
+    | None -> Alcotest.fail "page1_after_authz rosterRevision must be present"
+  in
+  Alcotest.(check bool) "authz_head advance rotates rosterRevision" true
+    (not (String.equal rev1 rev_after_authz));
+  let page2 =
+    exec_ok ~config ~authz_state
+      ~variables_json:(`Assoc [ ("limit", `Int 2); ("offset", `Int 2) ])
+      query
+    |> member "data" |> member "keepers"
+  in
+  Alcotest.(check int) "page2 count" 2 (page2 |> member "count" |> to_int);
+  Alcotest.(check bool) "page2 truncated" false
+    (page2 |> member "truncated" |> to_bool);
+  Alcotest.(check (option int)) "page2 nextOffset" None
+    (page2 |> member "nextOffset" |> to_int_option);
+  (* Named single-keeper read *)
+  let named =
+    exec_ok ~config ~authz_state
+      ~variables_json:(`Assoc [ ("name", `String "alpha") ])
+      query
+    |> member "data" |> member "keepers"
+  in
+  Alcotest.(check int) "named count" 1 (named |> member "count" |> to_int);
+  Alcotest.(check (option string)) "named echo" (Some "alpha")
+    (named |> member "name" |> to_string_option);
+  Alcotest.(check bool) "named bypasses cache" true
+    (named |> member "projectionCacheBypassed" |> to_bool);
+  (* Invalid arguments fail closed *)
+  Alcotest.(check bool) "name + offset rejected" true
+    (List.length
+       (error_messages
+          (exec_ok ~config ~authz_state
+             ~variables_json:
+               (`Assoc [ ("name", `String "alpha"); ("offset", `Int 0) ])
+             query))
+     >= 1);
+  Alcotest.(check bool) "negative offset rejected" true
+    (List.length
+       (error_messages
+          (exec_ok ~config ~authz_state
+             ~variables_json:(`Assoc [ ("offset", `Int (-1)) ])
+             query))
+     >= 1);
+  Alcotest.(check bool) "invalid keeper name rejected" true
+    (List.length
+       (error_messages
+          (exec_ok ~config ~authz_state
+             ~variables_json:(`Assoc [ ("name", `String "bad name!") ])
+             query))
+     >= 1)
+
+let test_keeper_turns_filtering_and_owner_states () =
+  with_workspace @@ fun ~base_path ~config ->
+  seed_persisted_keeper ~base_path ~config "alpha";
+  seed_persisted_keeper ~base_path ~config "beta";
+  let open Yojson.Safe.Util in
+  let query =
+    {|query Turns($prep: String) {
+        keeperTurns(preparationDetailsFor: $prep) {
+          observerInstanceId
+          waitingErrors { source waitingOn }
+          keepers {
+            __typename
+            ... on KeeperTurnReady {
+              keeperName
+              chatControlToken
+              turn { lane interruptToken }
+              waiting {
+                keeperName
+                state
+                waitingCount
+                stateHoldingCount
+                sources { source count }
+                waitingHeads { source waitingOn what wakeProducer nextAction }
+              }
+            }
+            ... on KeeperTurnUnavailable {
+              keeperName
+              detail
+              waiting {
+                keeperName
+                state
+                waitingCount
+                sources { source count }
+              }
+            }
+          }
+        }
+      }|}
+  in
+  with_pending_confirm_read_result (Ok []) @@ fun () ->
+  (* Before owners are installed: visible keeper reports KeeperTurnUnavailable,
+     reads_keeper hides unreadable keepers, and per-keeper owner read errors
+     surface as waiting.state = WAITING with read_error rows. *)
+  let before_json =
+    exec_ok ~config ~reads_keeper:(fun k -> String.equal k "alpha")
+      ~observer_instance_id:"inst-turns.7" query
+  in
+  Alcotest.(check (list string)) "no GraphQL errors before owners" []
+    (error_messages before_json);
+  let before = before_json |> member "data" |> member "keeperTurns" in
+  Alcotest.(check string) "observerInstanceId echoes workspace scope instance"
+    "inst-turns.7"
+    (before |> member "observerInstanceId" |> to_string);
+  Alcotest.(check int) "no global waitingErrors before owners" 0
+    (List.length (before |> member "waitingErrors" |> to_list));
+  let row0 =
+    match before |> member "keepers" |> to_list with
+    | [ row ] -> row
+    | rows ->
+        Alcotest.failf "reads_keeper must yield exactly 1 row, got %d"
+          (List.length rows)
+  in
+  Alcotest.(check string) "only alpha visible" "alpha"
+    (row0 |> member "keeperName" |> to_string);
+  Alcotest.(check string) "uninstalled owner is KeeperTurnUnavailable"
+    "KeeperTurnUnavailable"
+    (row0 |> member "__typename" |> to_string);
+  Alcotest.(check bool) "unavailable detail non-empty" true
+    (String.length (row0 |> member "detail" |> to_string) > 0);
+  Alcotest.(check string) "uninstalled owner waiting state WAITING" "WAITING"
+    (row0 |> member "waiting" |> member "state" |> to_string);
+  Alcotest.(check bool) "uninstalled owner waitingCount >= 1" true
+    (row0 |> member "waiting" |> member "waitingCount" |> to_int >= 1);
+  (* After owners are installed: rows resolve as KeeperTurnReady with live
+     chatControlToken, idle turn = null, and waiting.state = IDLE. *)
+  Eio.Switch.run @@ fun sw ->
+  (match
+     Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config
+   with
+   | Ok count -> Alcotest.(check int) "installed 2 owners" 2 count
+   | Error err ->
+       Alcotest.fail (Keeper_owner_registry.install_error_to_string err));
+  let after_json =
+    exec_ok ~config ~reads_keeper:(fun _ -> true)
+      ~variables_json:(`Assoc [ ("prep", `String "alpha") ])
+      query
+  in
+  Alcotest.(check (list string)) "no GraphQL errors after owners" []
+    (error_messages after_json);
+  let after = after_json |> member "data" |> member "keeperTurns" in
+  Alcotest.(check int) "no waitingErrors" 0
+    (List.length (after |> member "waitingErrors" |> to_list));
+  let after_rows = after |> member "keepers" |> to_list in
+  Alcotest.(check (list string)) "sorted keeper names" [ "alpha"; "beta" ]
+    (List.map (fun r -> r |> member "keeperName" |> to_string) after_rows);
+  List.iter
+    (fun r ->
+      Alcotest.(check string) "ready typename" "KeeperTurnReady"
+        (r |> member "__typename" |> to_string);
+      Alcotest.(check bool) "chatControlToken non-empty" true
+        (String.length (r |> member "chatControlToken" |> to_string) > 0);
+      Alcotest.(check bool) "idle turn is null" true (r |> member "turn" = `Null);
+      Alcotest.(check string) "waiting state IDLE" "IDLE"
+        (r |> member "waiting" |> member "state" |> to_string);
+      Alcotest.(check int) "waitingCount 0" 0
+        (r |> member "waiting" |> member "waitingCount" |> to_int))
+    after_rows;
+  (* Fleet waiting read failure surfaces in waitingErrors while keeping rows
+     with waiting = null. *)
+  with_pending_confirm_read_result (Error "pending-confirm store offline")
+  @@ fun () ->
+  let degraded_json = exec_ok ~config ~reads_keeper:(fun _ -> true) query in
+  Alcotest.(check (list string)) "no GraphQL errors on waitingErrors" []
+    (error_messages degraded_json);
+  let degraded = degraded_json |> member "data" |> member "keeperTurns" in
+  let waiting_errors = degraded |> member "waitingErrors" |> to_list in
+  Alcotest.(check bool) "waitingErrors reports pending confirm store failure"
+    true
+    (List.exists
+       (fun e ->
+         String.equal (e |> member "source" |> to_string) "read_error"
+         && String.equal
+              (e |> member "waitingOn" |> to_string)
+              "operator_pending_confirm_store")
+       waiting_errors);
+  List.iter
+    (fun r ->
+      Alcotest.(check bool) "degraded row waiting is null" true
+        (r |> member "waiting" = `Null))
+    (degraded |> member "keepers" |> to_list)
+
+let () =
+  Alcotest.run "GraphQL keepers (B2d)"
+    [ ( "keepers"
+      , [ Alcotest.test_case "field_permissions, narrowing, and missing reads_keeper"
+            `Quick test_field_permissions_and_denied_callers
+        ; Alcotest.test_case "KeeperToolStats.projectionDiagnostics" `Quick
+            test_keeper_tool_stats_projection_diagnostics
+        ; Alcotest.test_case
+            "Query.keepers roster rows, ownership, pagination, and admin Candle gate"
+            `Quick test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate
+        ; Alcotest.test_case "Query.keeperTurns reads_keeper filter and owner states"
+            `Quick test_keeper_turns_filtering_and_owner_states
+        ] )
+    ]

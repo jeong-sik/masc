@@ -32,7 +32,7 @@ import urllib.error
 import urllib.request
 
 from audio_files import AudioStamp, stat_voice_safe
-from models import DialogueModel, LiveConfig, identity, read_private_file
+from models import DialogueModel, LiveConfig, SpeechProfile, identity, read_private_file
 from spot_mix import elevenlabs_spot_profile, infer_spot_kind, mix_spot_sync, normalize_spot_mood, station_chime_expression
 
 LOG = logging.getLogger("radio.voice")
@@ -885,31 +885,33 @@ class VoiceSynthesizer:
 class DialogueVoices:
     """Choose one Keeper's configured renderers without mutating another concurrent turn."""
 
-    def __init__(self, config: LiveConfig, default: DialogueModel | str, **options):
+    def __init__(self, config: LiveConfig, default: DialogueModel | str | None, **options):
         self.config = config
         self.options = options
-        self.default = VoiceSynthesizer(dialogue_model=default, **options)
-        self.ffmpeg = self.default.ffmpeg
-        self.clients: dict[tuple[DialogueModel, str | None], VoiceSynthesizer] = {}
+        self.default = DialogueModel(default) if default else None
+        self.ffmpeg = options.get("ffmpeg") or shutil.which("ffmpeg")
+        self.clients: dict[tuple[str, DialogueModel, str | None, bool], VoiceSynthesizer] = {}
 
-    def _routes(self, speaker: str) -> tuple[VoiceSynthesizer, ...]:
-        profile = self.config.station.speech.get(speaker)
-        if not profile or not profile.models:
-            return (self.default,)
+    def _routes(self, speaker: str, profile: SpeechProfile | None) -> tuple[VoiceSynthesizer, ...]:
+        explicit = bool(profile and profile.models)
+        models = profile.models if explicit else ((self.default,) if self.default else ())
         routes = []
-        for model in profile.models:
-            preset = profile.supertonic_voice if model == DialogueModel.SUPERTONIC else None
-            key = model, preset
+        for model in models:
+            preset = profile.supertonic_voice if profile and model == DialogueModel.SUPERTONIC else None
+            key = speaker, model, preset, explicit
             if key not in self.clients:
                 self.clients[key] = VoiceSynthesizer(
-                    dialogue_model=model, exclusive=True, supertonic_voice=preset, **self.options,
+                    dialogue_model=model, exclusive=explicit, supertonic_voice=preset, **self.options,
                 )
             routes.append(self.clients[key])
         return tuple(routes)
 
     async def synthesize(self, speaker: str, words: str, *, key: str = "", language: str = "ko",
                          timing: SpeechTiming = SpeechTiming.NORMAL) -> tuple[str | None, float]:
-        for renderer in self._routes(speaker):
+        original = self.config.station.speech.get(speaker)
+        for renderer in self._routes(speaker, original):
+            if self.config.station.speech.get(speaker) != original or self.config.last_error:
+                break
             name, seconds = await renderer.synthesize(speaker, words, key=key, language=language, timing=timing)
             if name:
                 return name, seconds

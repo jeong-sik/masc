@@ -185,6 +185,38 @@ dialect = "경남"
             post.assert_called_once()
             self.assertEqual(json.loads(post.call_args.args[0].data)["text"], LINE)
 
+    async def test_runtime_failure_for_one_speaker_does_not_skip_another_speakers_runtime(self):
+        self.path.write_text(self.path.read_text().split("[participants.speech.")[0])
+        self.config.reload_strict()
+        clients = DialogueVoices(self.config, "runtime", audio_dir=self.root, base_path=self.root)
+        with (
+            patch.object(VoiceSynthesizer, "_resolve_runtime_tts_bin", return_value="masc"),
+            patch("voice._probe_mp3_duration", return_value=0.08),
+            patch.object(VoiceSynthesizer, "_synth_supertonic_sync", return_value=False),
+            patch.object(VoiceSynthesizer, "_synth_macos_say_sync", return_value=False),
+            patch.object(VoiceSynthesizer, "_master_audio_bytes", return_value=MP3),
+            patch("voice.subprocess.run", side_effect=[MagicMock(returncode=1), MagicMock(returncode=0, stdout=MP3)]) as run,
+        ):
+            self.assertIsNone((await clients.synthesize("host-a", LINE))[0])
+            self.assertIsNone((await clients.synthesize("host-a", LINE))[0])
+            self.assertTrue((await clients.synthesize("guest-c", LINE))[0])
+            self.assertEqual(run.call_count, 2)
+            self.assertIn("guest-c", run.call_args.args[0])
+
+    async def test_a_reloaded_plan_cannot_start_a_removed_paid_fallback(self):
+        self.path.write_text(self.path.read_text().replace('"eleven_flash_v2_5", "runtime"',
+                                                           '"runtime", "eleven_flash_v2_5"'))
+        self.config.reload_strict()
+
+        async def reload_then_fail(*args, **options):
+            self.path.write_text(self.path.read_text().replace('"runtime", "eleven_flash_v2_5", ', ""))
+            self.config.reload_strict()
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=reload_then_fail) as call:
+            self.assertIsNone((await self.voices.synthesize("guest-c", LINE))[0])
+            call.assert_awaited_once()
+
     async def test_presets_are_isolated_across_config_reload_and_cache_hits(self):
         calls = []
 

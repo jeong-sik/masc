@@ -938,8 +938,8 @@ publish the installation without `--station-socket` and reattach it in MASC.
 
 To give panel conversations a dedicated voice provider, add one
 `--dialogue-model` option to the installation command. Omitting it keeps
-the station's normal synthesis chain. Intros outside a thread and station
-spots retain their existing profiles.
+the station's normal synthesis chain for speakers without a model list.
+Station spots retain their existing profiles.
 
 | Option | How each turn is rendered |
 | --- | --- |
@@ -960,10 +960,11 @@ and an open invitation available for retry. Rehearsal cannot publish a
 reply to a live invitation. Use `--runtime-tts` to include the workspace
 fallback for direct ElevenLabs calls.
 
-With a dialogue model enabled, `[participants.speech.<handle>]` in the
+Independently, `[participants.speech.<handle>]` in the
 external station TOML can set a private `dialect` and `direction` and an
 ordered `models` list of dialogue model IDs. The list is exhaustive for that
-speaker's own introductions and dialogue. Each listed ElevenLabs model
+speaker's own introductions, relief shifts, named news bulletins and dialogue.
+These explicit lists work even without a station-wide model. Each listed ElevenLabs model
 requires a direct speaker mapping in `voices.json`. The local model accepts
 `supertonic_voice` such as `F2`. The workspace controls routing within
 `runtime`. Profiles without a model list keep the installed defaults.
@@ -1003,7 +1004,7 @@ lead and the reply keeps its full tail. Later replies, closing lines
 and ordinary song introductions get the normal padding. The provider's
 own pauses, playout clock and network also affect the audible gap.
 
-With both `--prepare-panel` and a dialogue model, a prepared answer uses
+With `--prepare-panel` and a dialogue model for the speaker, a prepared answer uses
 an 80 ms lead and a 160 ms tail. An immediate return to the host in the
 same thread uses an 80 ms lead. With FFmpeg the invited Keeper can include an optional
 `backchannel` object with their own `text` and `at_ms` from the start of

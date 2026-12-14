@@ -2586,7 +2586,7 @@ async def run_station(args, sock):
         )
         voice = VoiceSynthesizer(**voice_options)
         dialogue_model = getattr(args, "dialogue_model", None)
-        dialogue_voice = DialogueVoices(config, dialogue_model, **voice_options) if dialogue_model else None
+        dialogue_voice = DialogueVoices(config, dialogue_model, **voice_options)
         dialogue_chime = None
         if getattr(args, "dialogue_chime", False):
             dialogue_chime = await asyncio.to_thread(DialogueChime.prepare, voice.ffmpeg)

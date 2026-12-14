@@ -55,6 +55,7 @@ class PanelMix:
 
     def available(self, ask: dict) -> bool:
         return bool(self.air.dialogue_voice and self.air.dialogue_voice.ffmpeg
+                    and self.air.speaker_voice(ask["guest"], dialogue=True)
                     and self.air._preparation_wired(ask["guest"])
                     and ask["ask_segment_id"] and not self.closed)
 

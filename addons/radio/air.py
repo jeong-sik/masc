@@ -2327,6 +2327,18 @@ class AirEngine:
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
 
+    def speaker_voice(self, speaker: str, *, dialogue: bool = False):
+        """Honor named routes for introductions, relief, bulletins and conversations alike."""
+        profile = self.config.station.speech.get(speaker)
+        renderer = self.dialogue_voice
+        if profile and profile.models:
+            if renderer is None:
+                raise ValueError("No renderer available for the configured speaker models")
+            return renderer
+        if dialogue and (not isinstance(renderer, DialogueVoices) or renderer.default is not None):
+            return renderer
+        return None
+
     def _host_timing(self, ch: ChannelConfig, thread_id: str, guest: str | None, now: float) -> SpeechTiming:
         if self.prepare_panel:
             count = self.store.count_segments(SegmentStatus.QUEUED, ch.id)
@@ -2441,11 +2453,11 @@ class AirEngine:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
-        profile = st.speech.get(speaker)
-        if self.dialogue_voice and (effective_thread_id is not None or (profile and profile.models)):
+        renderer = self.speaker_voice(speaker, dialogue=effective_thread_id is not None)
+        if renderer:
             timing = (self._host_timing(ch, effective_thread_id, clean_guest, ts)
                       if effective_thread_id is not None else SpeechTiming.NORMAL)
-            audio_file, dur = await self.dialogue_voice.synthesize(
+            audio_file, dur = await renderer.synthesize(
                 speaker, words, key=audio_key, language=st.language, timing=timing,
             )
         else:
@@ -2813,7 +2825,7 @@ class AirEngine:
 
         issued = self._programme_key(ch, ts)
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
-        if self.dialogue_voice:
+        if renderer := self.speaker_voice(speaker, dialogue=True):
             question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
             adjacent = question and (
                 question["status"] == SegmentStatus.QUEUED
@@ -2827,7 +2839,7 @@ class AirEngine:
             timing = SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL
             if preparing:
                 timing = SpeechTiming.PICKUP
-            audio_file, dur = await self.dialogue_voice.synthesize(
+            audio_file, dur = await renderer.synthesize(
                 speaker, words, key=audio_key, language=st.language, timing=timing,
             )
         else:
@@ -3110,7 +3122,8 @@ class AirEngine:
 
         issued = self._programme_key(ch, ts)
         audio_key = f"standby:{oid}:{os.urandom(6).hex()}"
-        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        renderer = self.speaker_voice(speaker) or self.voice
+        audio_file, dur = await renderer.synthesize(speaker, words, key=audio_key, language=st.language)
         post_ts = float(self.clock()) if now is None else now
 
         track_seg = None
@@ -3260,7 +3273,9 @@ class AirEngine:
             )
             seg_kind = SegmentKind.SPOT
         else:
-            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+            personal = self.speaker_voice(speaker) if actor and kind == NewsroomKind.BULLETIN else None
+            renderer = personal or self.voice
+            audio_file, dur = await renderer.synthesize(speaker, words, key=audio_key, language=st.language)
             seg_kind = SegmentKind.SPOT if kind == NewsroomKind.SPOT else SegmentKind.VOICE
         post_ts = float(self.clock()) if now is None else now
 

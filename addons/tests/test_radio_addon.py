@@ -2229,6 +2229,11 @@ id = "cinema" """))
         self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
 
     async def test_only_the_speaker_gets_their_private_dialect_and_editorial_direction(self):
+        from voice import DialogueVoices
+
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
+                                                 ffmpeg="test-encoder")
+        self.assertIsNone(self.air.speaker_voice("guest-c", dialogue=True))
         self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
 [participants.speech.guest-c]
 dialect = "부산"
@@ -2237,8 +2242,11 @@ models = ["supertonic"]
 supertonic_voice = "M2"
 """, encoding="utf-8")
         self.config.reload_strict()
+        self.assertIs(self.air.speaker_voice("guest-c"), self.air.dialogue_voice)
+        self.assertIsNone(self.air.speaker_voice("host-a", dialogue=True))
         await self._question_during_music()
         guest = await self._call_keeper("guest-c", "radio_inbox", {})
+        self.assertIn("backchannel", guest["structuredContent"]["questions"][0])
         profile = guest["structuredContent"]["questions"][0]["my_speech"]
         self.assertEqual(profile, {"dialect": "부산", "direction": "리듬의 구체적인 차이 한 가지를 짚어주세요."})
         for who in ("host-a", "guest-c"):

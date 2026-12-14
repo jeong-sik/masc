@@ -22,3 +22,14 @@ Print Assumptions validate_snapshot_changed_only_from_changed_source.
 Print Assumptions validate_incarnation_changed_only_from_fenced_entry.
 Print Assumptions validate_absent_and_duplicated_only_from_count.
 Print Assumptions transition_enumerations_complete_and_nodup.
+Print Assumptions Verdict.observe_exact.
+Print Assumptions Verdict.order_independent.
+Print Assumptions Verdict.evidence_append.
+Print Assumptions Verdict.insert_iff.
+Print Assumptions Verdict.resume_iff.
+Print Assumptions Verdict.confirm_iff.
+Print Assumptions Verdict.conflict_dominates.
+Print Assumptions Verdict.settled_never_requeues.
+Print Assumptions Verdict.project_then_retire.
+Print Assumptions Verdict.left_scan.
+Print Assumptions Verdict.interrupted_publication.

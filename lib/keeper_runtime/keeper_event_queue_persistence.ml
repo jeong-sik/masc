@@ -1638,6 +1638,31 @@ let enqueue_stimulus_once_result
     ~base_path ~keeper_name stimulus
 ;;
 
+type verdict_admission = Verdict_pending | Verdict_settled
+
+let enqueue_verdict_with ?confirm_snapshot ~after_commit ~base_path ~keeper_name stimulus =
+  let open Result.Syntax in
+  let* owner = resolve_owner ~base_path ~keeper_name in
+  let directory = keeper_runtime_dir_of_owner owner in
+  commit_transform_for_owner ?confirm_snapshot ~strict_snapshot_durability:true
+    owner ~after_commit (fun state ->
+      let* action = Keeper_verdict_receipt.classify ~owner ~directory stimulus state in
+      match action with
+      | Keeper_verdict_receipt.Confirm -> Ok (state, Verdict_settled)
+      | Keeper_verdict_receipt.Resume -> Ok (state, Verdict_pending)
+      | Keeper_verdict_receipt.Insert ->
+        let* plan = State.plan_admission Unique_post_id stimulus state in
+        match plan with
+        | State.Accounted_for -> Error "Task verdict conflicts with queue admission"
+        | State.Admit insert ->
+          let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+          next, Verdict_pending)
+;;
+
+let enqueue_verdict_result ?(after_commit = ignore) ~base_path ~keeper_name stimulus =
+  enqueue_verdict_with ~after_commit ~base_path ~keeper_name stimulus
+;;
+
 type 'authorization_error guarded_transfer_projection_result =
   | Transfer_projection_result of transfer_projection_result
   | First_projection_rejected of 'authorization_error
@@ -2031,6 +2056,12 @@ let project_selected_outbox_entry_unlocked
   match select_entry (State.transition_outbox state) with
   | None -> Ok ()
   | Some (entry : State.outbox_entry) ->
+    (* The current full transition is itself durable evidence. Preserve it
+       before replacement, including when an older binary projected it. *)
+    let* () = match State.last_transition state with
+      | None -> Ok ()
+      | Some previous -> Keeper_verdict_receipt.record ~owner
+          ~directory:(keeper_runtime_dir_of_owner owner) previous in
     let* () = append_before_retire state entry in
     let* projected =
       mark_transition_projected_result
@@ -2039,7 +2070,11 @@ let project_selected_outbox_entry_unlocked
         ~retain_previous
     in
     let* projected = bump_revision projected in
-    let* () = save_state_unlocked ~notify:false owner projected in
+    let* () =
+      if Keeper_verdict_receipt.is_verdict entry.receipt then
+        save_state_unlocked_with ~notify:false ~save_snapshot:save_snapshot_atomic_strict owner projected
+      else save_state_unlocked ~notify:false owner projected
+    in
     let* () = compact_transition_wals_unlocked owner in
     notify_state_change_observer ~schedule_changed:(is_scheduled_transition entry.receipt) owner;
     Ok ()
@@ -2178,6 +2213,14 @@ module For_testing = struct
       ~rename:Fs_compat.rename_noreplace ~before_clear:ignore
       ~base_path ~keeper_name ~rejected_path_of
     |> Result.map (fun _ -> ())
+  ;;
+
+  let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =
+    enqueue_verdict_with ~confirm_snapshot ~after_commit:ignore ~base_path ~keeper_name stimulus
+  ;;
+
+  let verdict_receipt_path owner ~post_id =
+    Keeper_verdict_receipt.path ~owner ~directory:(keeper_runtime_dir_of_owner owner) ~post_id
   ;;
 
   let enqueue_stimulus_once_with_confirmation

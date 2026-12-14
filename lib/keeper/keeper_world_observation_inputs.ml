@@ -7,7 +7,10 @@ open Keeper_context_runtime
 
 type current_task_observation =
   | No_current_task
-  | Current_task of Masc_domain.task
+  | Current_task of
+      { task : Masc_domain.task
+      ; other_held_ids : Keeper_id.Task_id.t list
+      }
   | Recovered_current_task of
       { task : Masc_domain.task
       ; recovery : Workspace.backlog_recovery
@@ -293,6 +296,19 @@ let read_backlog_snapshot ~(config : Workspace.config) ~(meta : keeper_meta) ~ac
     raise ex
 ;;
 
+(* Ownership alone cannot disambiguate two rows with different assignees.
+   Check the other IDs together, against every status in this same snapshot. *)
+let other_held_ids ~config ~keeper_name ~current_id backlog =
+  let held =
+    Workspace_task.active_owned_task_ids_for_agent config ~agent_name:keeper_name backlog
+  in
+  match List.partition (String.equal current_id) held with
+  | [], _ | _, [] -> []
+  | _ :: _, (_ :: _ as candidates) ->
+    Workspace_task_id.unique_task_ids_in ~candidates backlog.tasks
+    |> List.filter_map (fun id -> Keeper_id.Task_id.of_string id |> Result.to_option)
+;;
+
 (** Resolve the keeper's claimed task to a source-preserving observation. *)
 let read_current_task ~(config : Workspace.config) ~(meta : keeper_meta)
   : current_task_observation
@@ -320,13 +336,17 @@ let read_current_task ~(config : Workspace.config) ~(meta : keeper_meta)
         Current_task_unavailable { task_id; error = message }
       | Ok { Workspace.observed_backlog = backlog; recovered_from = None } ->
         let task_id_string = Keeper_id.Task_id.to_string task_id in
-        (match
-           List.find_opt
-             (fun (t : Masc_domain.task) -> String.equal t.id task_id_string)
-             backlog.tasks
-         with
-         | Some task -> Current_task task
-         | None -> Current_task_missing { task_id; recovery = None })
+        (match Workspace_task_lifecycle.find_for_update ~task_id:task_id_string backlog.tasks with
+         | Error reason ->
+           let error = Masc_domain.masc_error_to_string reason in
+           record_unavailable error;
+           Current_task_unavailable { task_id; error }
+         | Ok (Some task) ->
+           let other_held_ids =
+             other_held_ids ~config ~keeper_name:meta.name ~current_id:task_id_string backlog
+           in
+           Current_task { task; other_held_ids }
+         | Ok None -> Current_task_missing { task_id; recovery = None })
       | Ok
           { Workspace.observed_backlog = backlog
           ; recovered_from = Some recovery

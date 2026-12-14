@@ -256,6 +256,7 @@ val keeper_world_current_task_status_todo : string
 val keeper_world_current_task_status_done : string
 val keeper_world_current_task_status_cancelled : string
 val keeper_world_current_task_row : string
+val keeper_world_current_task_other_held : string
 val keeper_world_current_task_handoff : string
 val keeper_world_current_task_handoff_next_step : string
 val keeper_world_current_task_handoff_evidence : string

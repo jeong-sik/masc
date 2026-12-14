@@ -271,6 +271,7 @@ let keeper_world_current_task_status_cancelled =
 ;;
 
 let keeper_world_current_task_row = "keeper.world.current_task.row"
+let keeper_world_current_task_other_held = "keeper.world.current_task.other_held"
 let keeper_world_current_task_handoff = "keeper.world.current_task.handoff"
 
 let keeper_world_current_task_handoff_next_step =

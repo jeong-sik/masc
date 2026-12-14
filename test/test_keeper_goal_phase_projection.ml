@@ -112,7 +112,8 @@ let task_named id : Masc_domain.task =
 ;;
 
 let current_task_of id =
-  Keeper_world_observation_inputs.Current_task (task_named id)
+  Keeper_world_observation_inputs.Current_task
+    { task = task_named id; other_held_ids = [] }
 ;;
 
 let get_ok = function

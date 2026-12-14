@@ -162,6 +162,8 @@ let make_task ?(handoff_context = None) ~task_status () : Masc_domain.task =
     execution_links = Masc_domain.no_execution_links;
   }
 
+let single_task task = Inputs.Current_task { task; other_held_ids = [] }
+
 let user_message ?turn_decision ?current_task ?active_goal_summaries
     observation =
   let turn_decision =
@@ -171,7 +173,7 @@ let user_message ?turn_decision ?current_task ?active_goal_summaries
   in
   let current_task =
     match current_task with
-    | Some task -> Inputs.Current_task task
+    | Some task -> single_task task
     | None -> Inputs.No_current_task
   in
   let { Prompt.world_state = user; _ } =
@@ -829,6 +831,82 @@ let render_direct_context ~current_task
       ~telemetry_feedback_text ~turn_instructions_text ~carry_text:"" () in
   Direct_context.project prepared ~workspace_memory_access
 
+let test_other_held_task_ids_follow_primary_ownership () =
+  let module W = Masc.Workspace in
+  let module D = Masc_domain in
+  let root = Masc_test_deps.setup_test_workspace () in
+  Fun.protect ~finally:(fun () -> Masc_test_deps.cleanup_test_workspace root) @@ fun () ->
+  let config = W.default_config root in
+  let _ = W.init config ~agent_name:None in
+  let now = "2026-12-01T00:00:00Z" in
+  let active assignee = D.InProgress { assignee; started_at = now } in
+  let current = make_task ~task_status:(active meta.name) () in
+  let meta = { meta with current_task_id = Some (task_id_exn current.id) } in
+  let other id task_status =
+    { current with id; task_status; title = "unrelated task text" }
+  in
+  let observe tasks =
+    let backlog = W.read_backlog config in
+    (match W.write_backlog_result config { backlog with tasks } with
+     | Ok _ -> ()
+     | Error reason -> fail reason);
+    Inputs.read_current_task ~config ~meta
+  in
+  let claimed = other "task-44" (D.Claimed { assignee = meta.name; claimed_at = now }) in
+  let running = other "task-43" (active meta.name) in
+  let submitted =
+    other "task-45" (D.AwaitingVerification
+      { assignee = meta.name; started_at = now; submitted_at = now; verification_id = "v" })
+  in
+  let others =
+    [ claimed; other "task-46" (active "someone-else"); submitted; running
+    ; other "task-47" D.Todo
+    ; other "task-48" (D.Done { assignee = meta.name; completed_at = now; notes = None })
+    ; other "task-49" (D.Cancelled { cancelled_by = meta.name; cancelled_at = now; reason = None })
+    ; other "not an id" (active meta.name)
+    ]
+  in
+  let current_task = observe (current :: others) in
+  let wake =
+    Prompt.build_prompt ~origin_channel:None
+      ~turn_decision:(WO.keeper_cycle_decision ~meta base_observation)
+      ~current_task ~observation:base_observation ()
+  in
+  let direct =
+    render_direct_context ~current_task ~workspace_memory_access:None
+      ~wiki_contents:Masc.Keeper_wiki_contents.Off ~lane_updates:(Ok (`List []))
+      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
+      ~approval_authority_text:"" ~recent_direct_conversation_text:"" ~worktree_text:""
+      ~telemetry_feedback_text:"" ~turn_instructions_text:""
+  in
+  List.iter (fun body ->
+    List.iter (fun needle -> check int needle 1 (count_occurrences ~needle body))
+      [ current.id; running.id; claimed.id ];
+    List.iter (fun needle -> check bool needle false (contains ~needle body))
+      [ running.title; "task-45"; "task-46"; "task-47"; "task-48"; "task-49"; "not an id" ])
+    [ wake.world_state; direct ];
+  let render = Prompt.format_current_task_observation in
+  check (option string) "a backlog reorder leaves the prompt stable"
+    (render current_task) (render (observe (List.rev (current :: others))));
+  check (option string) "released work leaves no extra context"
+    (render (single_task current)) (render (observe [ current; submitted ]));
+  let moved = { current with task_status = active "someone-else" } in
+  check (option string) "stale selection cannot anchor a list of owned tasks"
+    (render (single_task moved)) (render (observe [ moved; running ]));
+  List.iter (fun tasks ->
+    match observe tasks with
+    | Inputs.Current_task_unavailable _ -> ()
+    | _ -> fail "ambiguous selection exposed a current task")
+    [ [ moved; current; running ]; [ current; moved; running ] ];
+  let conflict = other running.id (active "someone-else") in
+  let alias = other (" " ^ running.id) D.Todo in
+  let expected = render (observe [ current; claimed ]) in
+  List.iter (fun tasks ->
+    check (option string) "only the unambiguous other ID remains"
+      expected (render (observe (current :: claimed :: tasks))))
+    [ [ running; conflict ]; [ conflict; running ]; [ running; alias ]; [ alias; running ] ]
+;;
+
 let test_direct_turn_reuses_current_task_context () =
   let task =
     make_task
@@ -854,7 +932,7 @@ let test_direct_turn_reuses_current_task_context () =
       ~wiki_contents:Masc.Keeper_wiki_contents.Off
       ~lane_updates:(Ok (`List []))
       ~workspace_memory:Masc.Workspace_memory_ledger.Missing
-      ~current_task:(Inputs.Current_task task)
+      ~current_task:(single_task task)
       ~approval_authority_text:"approval authority"
       ~recent_direct_conversation_text:"recent owner message"
       ~worktree_text:"worktree state"
@@ -1620,7 +1698,7 @@ let test_autonomous_turn_recovers_task_free_work_from_history () =
 let test_prepared_prompt_keeps_turn_inputs_and_request_authority () =
   Eio_main.run (fun _ ->
     let module Ask = Masc.Keeper_ask in
-    let held id = Inputs.Current_task
+    let held id = single_task
       {(make_task ~task_status:(Masc_domain.InProgress {assignee=meta.name;started_at="2026-10-17T00:00:00Z"}) ())
        with id} in
     let question =
@@ -1744,7 +1822,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
              { assignee = meta.name; started_at = "2026-10-17T00:00:00Z" }) ())
           with id = task_id } in
       Direct_context.prepare ~direct_input_source:None
-        ~active_goal_summaries:(Ok []) ~current_task:(Inputs.Current_task task)
+        ~active_goal_summaries:(Ok []) ~current_task:(single_task task)
         ~workspace_memory ~wiki_contents
         ~lane_updates:(Ok (`List [lane_notice]))
         ~approval_authority_text:"ORIGINAL_APPROVAL_OBSERVATION\n"
@@ -1825,6 +1903,8 @@ let () =
             test_current_task_missing_is_explicit;
           test_case "recovery task is explicitly non-authoritative" `Quick
             test_recovered_current_task_is_non_authoritative;
+          test_case "direct and autonomous turns show only other held IDs" `Quick
+            test_other_held_task_ids_follow_primary_ownership;
           test_case "direct reply receives the held task and handoff" `Quick
             test_direct_turn_reuses_current_task_context;
           test_case "direct reply invents no task when none is held" `Quick

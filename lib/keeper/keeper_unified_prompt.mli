@@ -47,15 +47,18 @@ val autonomous_wake_marker : string
     turn was autonomous: operators can change the value, and that classifier
     would then be wrong for exactly the deployments that configured it. *)
 
-val format_current_task : Masc_domain.task -> string
+val format_current_task
+  :  ?other_held_ids:Keeper_id.Task_id.t list
+  -> Masc_domain.task
+  -> string
 
 val format_current_task_observation
   :  Keeper_world_observation_inputs.current_task_observation
   -> string option
-(** Render one held task as per-turn observation context. The direct-message
-    lane reuses this renderer so it sees the same task identity, status,
-    provenance, and handoff as an autonomous wake without persisting that
-    context. Storage error text is not model-facing content. *)
+(** Render the selected task and any other held IDs as per-turn observation
+    context. Direct and autonomous turns share this renderer. Only the
+    selected task carries its title, status, provenance and handoff.
+    Storage error text is not model-facing content. *)
 
 val format_approval_authority_observation :
   Keeper_world_observation.approval_authority_observation -> string

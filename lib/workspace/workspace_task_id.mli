@@ -12,6 +12,11 @@ open Masc_domain
     (missing prefix, empty suffix, or non-integer suffix). *)
 val task_id_to_int : string -> int option
 
+(** Keep only candidates with one canonical row in this snapshot. A repeated
+    ID or a padded alias excludes that ID regardless of owner or status.
+    No storage read. The result is in ascending ID order. *)
+val unique_task_ids_in : candidates:string list -> task list -> string list
+
 (** Read every task id stored in [tasks-archive.json] under the
     config's base path.  Returns an empty list when the archive
     file does not exist. *)

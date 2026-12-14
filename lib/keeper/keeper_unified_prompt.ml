@@ -548,7 +548,7 @@ let format_goal_observations (summaries : goal_summary list) : string =
     The scheduled cycle always runs when proactive lifecycle is enabled, and
     the model must see the work it is holding: id, title, status, and the prior
     owner's handoff summary when one exists. *)
-let format_current_task_with_heading ~heading
+let format_current_task_with_heading ~heading ?(other_held_ids = [])
       (task : Masc_domain.task) : string =
   let status_line =
     match task.Masc_domain.task_status with
@@ -649,13 +649,19 @@ let format_current_task_with_heading ~heading
              [ "attribution", attribution; "refs", String.concat ", " refs ]
            ^ "\n"))
    | None -> ());
-  Buffer.add_string buf
-    "\n";
+  (match other_held_ids with
+   | [] -> ()
+   | ids ->
+     let task_ids = String.concat ", " (List.map Keeper_id.Task_id.to_string ids) in
+     Buffer.add_string buf
+       (render_fragment Prompt_names.keeper_world_current_task_other_held
+          [ "task_ids", task_ids ] ^ "\n"));
+  Buffer.add_char buf '\n';
   Buffer.contents buf
 
 (* A submitted Task waits for a verdict, so its heading says that instead of
    "held by you". The status is on the row underneath. *)
-let format_current_task (task : Masc_domain.task) =
+let format_current_task ?other_held_ids (task : Masc_domain.task) =
   let heading =
     match task.Masc_domain.task_status with
     | Masc_domain.AwaitingVerification _ ->
@@ -667,7 +673,7 @@ let format_current_task (task : Masc_domain.task) =
     | Masc_domain.Cancelled _ ->
       render_fragment Prompt_names.keeper_world_current_task_heading_held []
   in
-  format_current_task_with_heading ~heading task
+  format_current_task_with_heading ~heading ?other_held_ids task
 
 (** Format one conversation endpoint presence line. *)
 let format_surface_presence (p : Gate_surface.surface_presence) : string =
@@ -724,8 +730,8 @@ let observation_prose key vars ~fallback =
 
 let format_current_task_observation = function
   | Keeper_world_observation_inputs.No_current_task -> None
-  | Keeper_world_observation_inputs.Current_task task ->
-    Some (format_current_task task)
+  | Keeper_world_observation_inputs.Current_task { task; other_held_ids } ->
+    Some (format_current_task ~other_held_ids task)
   | Keeper_world_observation_inputs.Recovered_current_task { task; recovery } ->
     Some
       (format_current_task_with_heading
@@ -1856,7 +1862,7 @@ let prepare_prompt_internal
   let current_task_id =
     match current_task with
     | Keeper_world_observation_inputs.No_current_task -> None
-    | Current_task task | Recovered_current_task {task; _} -> Some task.Masc_domain.id
+    | Current_task { task; _ } | Recovered_current_task { task; _ } -> Some task.Masc_domain.id
     | Current_task_missing {task_id; _} | Current_task_unavailable {task_id; _} ->
       Some (Keeper_id.Task_id.to_string task_id)
   in

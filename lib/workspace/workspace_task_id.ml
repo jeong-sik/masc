@@ -131,6 +131,16 @@ let task_ids tasks =
   List.fold_left (fun index (task : task) -> track_id index task.id)
     (Archive_id_set.empty, Archive_id_set.empty) tasks
 
+let unique_task_ids_in ~candidates tasks =
+  let wanted = Archive_id_set.of_list candidates in
+  let seen, blocked =
+    tasks
+    |> List.filter (fun (task : task) -> Archive_id_set.mem (String.trim task.id) wanted)
+    |> task_ids
+  in
+  Archive_id_set.elements (Archive_id_set.diff seen blocked)
+;;
+
 let add_id_fields ids fields =
   List.fold_left (fun ids -> function
     | "id", `String id when String.trim id <> "" -> Archive_id_set.add (String.trim id) ids

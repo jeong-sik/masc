@@ -539,8 +539,11 @@ class RadioStore:
         if "fallback_video" not in cols:
             self.db.execute("ALTER TABLE tracks ADD COLUMN fallback_video TEXT")
 
-        if "return_binding" not in {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}:
+        signals = {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}
+        if "return_binding" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN return_binding TEXT")
+        if "live_retry_base" not in signals:
+            self.db.execute("ALTER TABLE signals ADD COLUMN live_retry_base INTEGER")
 
     def configure_returns(self, station: StationConfig, outputs: set[str]):
         """A named return line may be shared by a host and panelist with the same handle."""
@@ -3422,6 +3425,33 @@ class RadioStore:
         ).fetchone()
         return (row[0], row[1]) if row else None
 
+    @staticmethod
+    def _signal_id(binding: str, kind: SignalKind, dedup_key: str) -> str:
+        return identity("radio-sig-v2", binding, kind.value, dedup_key)
+
+    def activate_prepared_invitation(self, guest: str, dedup_key: str, now: float) -> bool:
+        """At playout, reuse a private cue even if the installer has since rewired it."""
+        sig_id = self._signal_id(binding_id("panel", guest), SignalKind.PANEL_ASK, dedup_key)
+        with self.transaction():
+            if not self.db.execute(
+                "SELECT 1 FROM signals WHERE id=? AND json_type(payload_json,'$.prepare')='true'",
+                (sig_id,),
+            ).fetchone():
+                return False
+            # Preserve the original wire, signed event and attempt count. A
+            # late failure of an in-flight send uses the new live backoff.
+            cur = self.db.execute(
+                """UPDATE signals SET next_attempt_at=?, terminal_error=NULL, live_retry_base=attempts
+                   WHERE id=? AND delivered_at IS NULL AND live_retry_base IS NULL
+                     AND (terminal_error IS NULL OR terminal_error='superseded')""",
+                (now, sig_id),
+            )
+        if cur.rowcount:
+            self._notify_signal_listeners()
+        # A delivered or permanently rejected cue also owns the invitation.
+        # Do not issue a second event through the shared channel.
+        return True
+
     def enqueue_signal(
         self,
         *,
@@ -3434,7 +3464,7 @@ class RadioStore:
         now: float | None = None,
     ) -> str:
         ts = time.time() if now is None else now
-        sig_id = identity("radio-sig-v2", binding, kind.value, dedup_key)
+        sig_id = self._signal_id(binding, kind, dedup_key)
         prio = _signal_priority(kind)
         inserted = False
         with self.transaction():
@@ -3540,10 +3570,13 @@ class RadioStore:
 
     def fail_signal(self, signal_id: str, now: float, *, terminal: str | None = None):
         with self.transaction():
-            if not self.signal_pending(signal_id):
+            row = self.db.execute(
+                """SELECT attempts, live_retry_base FROM signals
+                   WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""", (signal_id,),
+            ).fetchone()
+            if row is None:
                 return
-            row = self.db.execute("SELECT attempts FROM signals WHERE id = ?", (signal_id,)).fetchone()
-            attempts = (int(row["attempts"]) if row else 0) + 1
+            attempts = row["attempts"] + 1
             if terminal is not None:
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, terminal_error = ? WHERE id = ?",
@@ -3555,7 +3588,8 @@ class RadioStore:
                     (attempts, signal_id),
                 )
             else:
-                backoff = min(300.0, float(2 ** min(attempts, 8)))
+                failures = attempts - (row["live_retry_base"] or 0)
+                backoff = min(300.0, float(2 ** min(failures, 8)))
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, next_attempt_at = ? WHERE id = ?",
                     (attempts, now + backoff, signal_id),

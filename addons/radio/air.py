@@ -2563,6 +2563,9 @@ class AirEngine:
         await self.tick()
 
     def _invite_panel(self, ask: dict, now: float, *, prepare: bool = False):
+        dedup_key = f"ask:{ask['id']}"
+        if not prepare and self.store.activate_prepared_invitation(ask["guest"], dedup_key, now):
+            return
         self.store.enqueue_signal(
             binding=self._panel_binding(ask["guest"]),
             kind=SignalKind.PANEL_ASK,
@@ -2573,7 +2576,7 @@ class AirEngine:
                 "action_hint": "Read radio_inbox and use radio_panel_reply with this ask_id.",
                 **({"prepare": True} if prepare else {}),
             },
-            dedup_key=f"ask:{ask['id']}", now=now,
+            dedup_key=dedup_key, now=now,
         )
 
     def _announce(self, voice_seg: dict, clean_guest: str | None,

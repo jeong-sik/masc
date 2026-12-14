@@ -1979,6 +1979,149 @@ id = "cinema" """))
                 release.set()
                 await deliveries.close()
 
+    async def _prepared_wake_outage(self, song_seconds, online_at):
+        from worker import pump_signals_once
+
+        self.store.db.execute("UPDATE tracks SET seconds=? WHERE id=?", (song_seconds, self.track["id"]))
+        turn = await self._question_during_music()
+        start = self.now
+        attempts, received = [], []
+
+        async def receive(_ws, _port, _inst, binding, sid, kind, **options):
+            if kind == SignalKind.PANEL_ASK:
+                attempts.append((self.now - start, binding, sid, options))
+                if self.now < start + online_at:
+                    return None, False
+                received.append(self.now - start)
+            return sid, False
+
+        with patch("worker.deliver", receive):
+            for elapsed in range(song_seconds + self.config.station.panel_ask_timeout_seconds):
+                self.now = start + elapsed
+                if elapsed == song_seconds:
+                    self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
+                await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(len(received), 1)
+        self.assertEqual(len({(binding, sid) for _, binding, sid, _ in attempts}), 1)
+        self.assertEqual(attempts[0][3], {"context": {"channel": "main"}})
+        for _, _, _, options in attempts[1:]:
+            self.assertEqual(options, {"context": {"channel": "main"}, "retry": True})
+        return received[0]
+
+    async def test_prepared_wake_recovers_on_air_after_a_music_outage(self):
+        self.assertEqual(await self._prepared_wake_outage(185, 130), 185)
+
+    async def test_prepared_wake_retries_inside_the_live_window_when_recovery_is_late(self):
+        self.assertGreaterEqual(await self._prepared_wake_outage(260, 270), 270)
+
+    async def test_prepared_wake_does_not_repeat_an_acknowledged_invitation_after_rewiring(self):
+        from worker import pump_signals_once
+
+        await self._question_during_music()
+        with patch("worker.deliver", return_value=("retained", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.air.wired_outputs.discard("panel-guest-c")
+            await self.finish_current()
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
+                         ["panel-guest-c"])
+
+    async def test_prepared_wake_resumes_a_superseded_invitation_on_its_original_wire(self):
+        from worker import pump_signals_once
+
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+        before, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(before["id"], self.now, terminal="superseded")
+        self.store.configure_returns(self.config.station, set())
+        self.air.wired_outputs.discard("return-guest-c")
+        await self.finish_current()
+        after, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        for field in ("id", "binding", "return_binding", "payload_json", "created_at"):
+            self.assertEqual(after[field], before[field])
+        with patch("worker.deliver", return_value=("retained", False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertFalse(any(c.args[5] == SignalKind.PANEL_ASK for c in send.await_args_list))
+            self.air.wired_outputs.add("return-guest-c")
+            self.now += 1
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
+                         ["return-guest-c"])
+
+    async def test_prepared_wake_does_not_revive_a_withdrawn_question(self):
+        turn = await self._question_during_music()
+        before, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(before["id"], self.now, terminal="superseded")
+        await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+        await self.finish_current()
+        self.assertFalse(self.store.signal_pending(before["id"]))
+        self.assertIsNone(self.store.get_segment(turn["voice_segment"]["id"])["started_at"])
+
+    async def test_prepared_wake_retries_the_same_signed_bytes_when_the_receipt_is_lost(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        expected = patchbay_signal.event_id("radio", first["binding"], first["id"])
+        sends = []
+
+        class Receiver:
+            def __init__(self, *args, **kwargs):
+                self.timeout = args[args.index("--max-time") + 1]
+
+            async def communicate(self, body):
+                sends.append((self.timeout, body))
+                self.returncode = 28 if len(sends) == 1 else 0
+                return json.dumps({"state": "already_retained", "event_id": expected}).encode() + b"\n202", b""
+
+        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
+              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
+              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=Receiver)):
+            await deliver_signal(self.air, self.root, 8935, "radio", first)
+            await self.finish_current()
+            retry, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+            await deliver_signal(self.air, self.root, 8935, "radio", retry)
+        self.assertEqual([t for t, _ in sends], ["5", "20"])
+        self.assertEqual(sends[0][1], sends[1][1])
+        self.assertFalse(self.store.signal_pending(first["id"]))
+
+    async def test_prepared_wake_does_not_revive_a_permanent_rejection(self):
+        await self._question_during_music()
+        before, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                   if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(before["id"], self.now, terminal="rejected_or_unconfigured")
+        await self.finish_current()
+        self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
+
+    async def test_prepared_wake_late_failure_uses_the_live_retry_delay(self):
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        for _ in range(6):
+            self.store.fail_signal(first["id"], self.now)
+            self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?",
+                                             (first["id"],)).fetchone()[0]
+        self.now = self.store.current_segment("main")["ends_at"] - 1
+        pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK]
+
+        async def fail_after_playout(*args, **options):
+            await self.finish_current()
+            return None, False
+
+        with patch("worker.deliver", fail_after_playout):
+            await deliver_signal(self.air, self.root, 8935, "radio", pending)
+        retried, = [s for s in self.store.due_signals(self.now + 2) if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual((retried["id"], retried["attempts"]), (first["id"], pending["attempts"] + 1))
+        self.assertEqual(retried["next_attempt_at"], self.now + 2)
+
     async def test_preparation_never_starts_a_reply_to_a_missing_question(self):
         turn = await self._question_during_music()
         reply = await self.answer_panel(turn)

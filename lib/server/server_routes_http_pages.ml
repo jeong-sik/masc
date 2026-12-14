@@ -646,17 +646,12 @@ let graphql_content_type ~prefers_graphql_response =
   if prefers_graphql_response then graphql_response_content_type
   else graphql_json_content_type
 
-let graphql_response_has_data body =
-  match Safe_ops.parse_json_safe ~context:"graphql_response" body with
-  | Ok (`Assoc fields) -> List.mem_assoc "data" fields
-  | Ok _ | Error _ -> false
-
 let graphql_effective_status ~prefers_graphql_response
-    (response : Graphql_api.response) : [ `OK | `Bad_request ] =
-  match response.status with
+    (response : Graphql_api.http_response) : [ `OK | `Bad_request ] =
+  match response.http_status with
   | `Bad_request -> `Bad_request
   | `OK ->
-      if prefers_graphql_response && not (graphql_response_has_data response.body)
+      if prefers_graphql_response && not response.has_data
       then `Bad_request
       else `OK
 
@@ -697,62 +692,89 @@ let with_graphql_caller reqd f =
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
 
-let graphql_response_has_errors body =
-  match Safe_ops.parse_json_safe ~context:"graphql_response" body with
-  | Ok (`Assoc fields) ->
-      (match List.assoc_opt "errors" fields with
-       | Some (`List (_ :: _)) -> true
-       | Some (`List []) | Some _ | None -> false)
-  | Ok _ | Error _ -> true
+let serialize_graphql_payload = function
+  | Graphql_api.Response_error_body s -> s
+  | Graphql_api.Response_json json -> Yojson.Basic.to_string json
 
-let respond_graphql_no_store ~prefers_graphql_response request reqd status body
-    =
+let graphql_accept_encoding request =
+  Http_response_payload.accept_encoding_fields
+    (Httpun.Headers.get_multi request.Httpun.Request.headers "accept-encoding")
+
+let graphql_if_none_match request =
+  match Httpun.Headers.get_multi request.Httpun.Request.headers "if-none-match" with
+  | [] -> None
+  | fields -> Some (String.concat ", " fields)
+
+let respond_graphql_no_store_payload ~prefers_graphql_response request reqd status
+    (payload : Graphql_api.http_payload) =
+  let accept_encoding = graphql_accept_encoding request in
+  let encoded_body, encoding_headers =
+    match payload with
+    | Graphql_api.Response_error_body body ->
+        Http_response_payload.compress_body_on_cpu ~compress:true ~accept_encoding
+          body
+    | Graphql_api.Response_json json ->
+        Domain_pool_ref.submit_cpu_or_inline
+          ~name:"Server_routes_http_pages.encode_graphql_no_store" (fun () ->
+            let body = Yojson.Basic.to_string json in
+            Http_response_payload.compress_body ~compress:true ~accept_encoding
+              body)
+  in
   let headers =
-    Httpun.Headers.of_list
-      (("content-type", graphql_content_type ~prefers_graphql_response)
-       :: ("content-length", string_of_int (String.length body))
-       :: ("cache-control", "no-store")
-       :: ("vary", "accept")
-       :: admitted_cors_headers request)
-  in
-  let http_response = Httpun.Response.create ~headers status in
-  let wire_body =
-    match Http.Request.method_ request with
-    | `HEAD -> ""
-    | `GET | `POST | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other _ ->
-        body
-  in
-  Http_reqd.respond_with_string reqd http_response wire_body
-
-let respond_graphql_response_json_cached request reqd body =
-  let etag = Http.Response.weak_etag_value body in
-  let base_headers =
-    ("etag", etag)
-    :: ("cache-control", Http.Response.json_revalidate_cache_control)
+    ("cache-control", "no-store")
     :: ("vary", "accept")
     :: admitted_cors_headers request
+    @ encoding_headers
   in
-  match Httpun.Headers.get request.Httpun.Request.headers "if-none-match" with
-  | Some client_tag when Http.Response.client_tag_matches ~etag ~client_tag ->
-      let headers = Httpun.Headers.of_list base_headers in
-      let http_response = Httpun.Response.create ~headers `Not_modified in
-      Http_reqd.respond_with_string reqd http_response ""
-  | Some _ | None ->
+  Http.Response.bytes ~status ~headers
+    ~content_type:(graphql_content_type ~prefers_graphql_response)
+    encoded_body reqd
+
+let respond_graphql_no_store ~prefers_graphql_response request reqd status body =
+  respond_graphql_no_store_payload ~prefers_graphql_response request reqd status
+    (Graphql_api.Response_error_body body)
+
+let respond_graphql_cached ~prefers_graphql_response request reqd
+    (payload : Graphql_api.http_payload) =
+  let accept_encoding = graphql_accept_encoding request in
+  let if_none_match = graphql_if_none_match request in
+  let prepared =
+    Domain_pool_ref.submit_cpu_or_inline
+      ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
+        let body = serialize_graphql_payload payload in
+        let etag = Http.Response.weak_etag_value body in
+        match if_none_match with
+        | Some client_tag
+          when Http.Response.client_tag_matches ~etag ~client_tag ->
+            `Not_modified etag
+        | Some _ | None ->
+            let encoded_body, encoding_headers =
+              Http_response_payload.compress_body ~compress:true ~accept_encoding
+                body
+            in
+            `Body (etag, encoded_body, encoding_headers))
+  in
+  match prepared with
+  | `Not_modified etag ->
       let headers =
-        Httpun.Headers.of_list
-          (("content-type", graphql_response_content_type)
-           :: ("content-length", string_of_int (String.length body))
-           :: base_headers)
+        ("etag", etag)
+        :: ("cache-control", Http.Response.json_revalidate_cache_control)
+        :: ("vary", "accept")
+        :: Http_response_payload.vary_accept_encoding
+        :: admitted_cors_headers request
       in
-      let http_response = Httpun.Response.create ~headers `OK in
-      let wire_body =
-        match Http.Request.method_ request with
-        | `HEAD -> ""
-        | `GET | `POST | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE
-        | `Other _ ->
-            body
+      Http.Response.not_modified ~headers reqd
+  | `Body (etag, encoded_body, encoding_headers) ->
+      let headers =
+        ("etag", etag)
+        :: ("cache-control", Http.Response.json_revalidate_cache_control)
+        :: ("vary", "accept")
+        :: admitted_cors_headers request
+        @ encoding_headers
       in
-      Http_reqd.respond_with_string reqd http_response wire_body
+      Http.Response.bytes ~status:`OK ~headers
+        ~content_type:(graphql_content_type ~prefers_graphql_response)
+        encoded_body reqd
 
 let handle_get_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
@@ -801,7 +823,7 @@ let handle_get_graphql state request reqd =
              `Bad_request body
        | Ok variables_json ->
            let response =
-             Graphql_api.handle_query
+             Graphql_api.handle_query_http
                ~config:(Mcp_server.workspace_config state)
                ~caller
                ~read_cache_stats:Dashboard_cache.stats_snapshot
@@ -826,23 +848,15 @@ let handle_get_graphql state request reqd =
            in
            (match status with
             | `OK ->
-                if graphql_response_has_errors response.body then
-                  respond_graphql_no_store ~prefers_graphql_response request
-                    reqd `OK response.body
-                else if prefers_graphql_response then
-                  respond_graphql_response_json_cached request reqd
-                    response.body
+                if response.has_errors then
+                  respond_graphql_no_store_payload ~prefers_graphql_response
+                    request reqd `OK response.http_payload
                 else
-                  let prepared =
-                    Server_cached_read_http.prepare_json_string response.body
-                  in
-                  Server_cached_read_http.respond_prepared
-                    ~extra_headers:
-                      (("vary", "accept") :: admitted_cors_headers request)
-                    ~request reqd prepared
+                  respond_graphql_cached ~prefers_graphql_response request reqd
+                    response.http_payload
             | `Bad_request ->
-                respond_graphql_no_store ~prefers_graphql_response request reqd
-                  `Bad_request response.body))
+                respond_graphql_no_store_payload ~prefers_graphql_response
+                  request reqd `Bad_request response.http_payload))
 
 let handle_post_graphql state request reqd =
   let prefers_graphql_response = prefers_graphql_response_json request in
@@ -850,7 +864,7 @@ let handle_post_graphql state request reqd =
   let config = Mcp_server.workspace_config state in
   Http.Request.read_body_async reqd (fun body_str ->
     let response =
-      Graphql_api.handle_request ~config ~caller
+      Graphql_api.handle_request_http ~config ~caller
         ~read_cache_stats:Dashboard_cache.stats_snapshot
         ~keeper_costs:(read_keeper_costs ~config)
         ~runtime_probe:read_runtime_probe
@@ -862,8 +876,8 @@ let handle_post_graphql state request reqd =
       (graphql_effective_status ~prefers_graphql_response response
         :> Httpun.Status.t)
     in
-    respond_graphql_no_store ~prefers_graphql_response request reqd status
-      response.body
+    respond_graphql_no_store_payload ~prefers_graphql_response request reqd
+      status response.http_payload
   )
 
 let handle_graphql state request reqd =

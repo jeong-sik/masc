@@ -14,22 +14,22 @@ let check_plan name ~shared ~read ~codec (plan : Domain_budget.plan) =
 
 let test_sixteen_cores () =
   let p = plan ~recommended:16 ~fixed:3 ~override:None in
-  check_plan "16 cores" ~shared:8 ~read:2 ~codec:2 p;
+  check_plan "16 cores" ~shared:6 ~read:4 ~codec:2 p;
   Alcotest.(check int) "total is the limit" 15 (Domain_budget.total p);
   Alcotest.(check bool) "within limit" true (Domain_budget.within_limit p);
   let serving = plan ~recommended:16 ~fixed:4 ~override:None in
-  check_plan "serving domain on" ~shared:7 ~read:2 ~codec:2 serving
+  check_plan "serving domain on" ~shared:5 ~read:4 ~codec:2 serving
 
 let test_override () =
-  check_plan "override 6" ~shared:6 ~read:2 ~codec:2
+  check_plan "override 4" ~shared:4 ~read:4 ~codec:2
+    (plan ~recommended:16 ~fixed:3 ~override:(Some 4));
+  check_plan "override at the limit" ~shared:6 ~read:4 ~codec:2
     (plan ~recommended:16 ~fixed:3 ~override:(Some 6));
-  check_plan "override at the limit" ~shared:8 ~read:2 ~codec:2
-    (plan ~recommended:16 ~fixed:3 ~override:(Some 8));
-  match Domain_budget.plan ~recommended:16 ~fixed:3 ~override:(Some 9) with
+  match Domain_budget.plan ~recommended:16 ~fixed:3 ~override:(Some 7) with
   | Ok _ -> Alcotest.fail "an override above the limit was accepted"
   | Error (Domain_budget.Override_exceeds_limit { override; limit; fixed; read_pool; execution_codec })
     ->
-    Alcotest.(check (list int)) "error fields" [ 9; 15; 3; 2; 2 ]
+    Alcotest.(check (list int)) "error fields" [ 7; 15; 3; 4; 2 ]
       [ override; limit; fixed; read_pool; execution_codec ]
 
 let test_small_host () =
@@ -41,6 +41,10 @@ let test_small_host () =
   check_plan "one core" ~shared:1 ~read:1 ~codec:1 (plan ~recommended:1 ~fixed:3 ~override:None)
 
 let test_shrink_order () =
+  (* limit 11, fixed 3: eight left, read 4 and codec 2 leave the shared pool 2. *)
+  check_plan "12 cores" ~shared:2 ~read:4 ~codec:2 (plan ~recommended:12 ~fixed:3 ~override:None);
+  (* limit 10, fixed 3: seven left, read steps down to 2 before codec shrinks. *)
+  check_plan "11 cores" ~shared:3 ~read:2 ~codec:2 (plan ~recommended:11 ~fixed:3 ~override:None);
   (* limit 9, fixed 3: six left, codec 2 and read 2 leave the shared pool 2. *)
   check_plan "10 cores" ~shared:2 ~read:2 ~codec:2 (plan ~recommended:10 ~fixed:3 ~override:None);
   (* limit 8, fixed 3: five left, the codec gives up its second domain first. *)

@@ -26,7 +26,7 @@ import {
   useRelayEnvironment,
   type PreloadedQuery,
 } from 'react-relay'
-import { graphql } from 'relay-runtime'
+import { graphql, readInlineData } from 'relay-runtime'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import type {
@@ -41,6 +41,7 @@ import type {
   GoalVerificationRunsProof_goal$data,
   GoalVerificationRunsProof_goal$key,
 } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
+import type { GoalVerificationRunsProofVerdict_verdict$key } from '../../__generated__/GoalVerificationRunsProofVerdict_verdict.graphql'
 
 /** Runs asked for per "더 보기". The first page size is the `count` default below. */
 const NEXT_PAGE_SIZE = 5
@@ -118,6 +119,22 @@ const goalVerificationRunsQuery = graphql`
   }
 `
 
+const goalVerificationRunsProofVerdictFragment = graphql`
+  fragment GoalVerificationRunsProofVerdict_verdict on GoalProofVerdict @inline {
+    verificationRunId
+    verificationRun {
+      __typename
+      ... on GoalVerificationReviewRun {
+        runId
+        ...GoalVerificationRunsRow_run @alias
+      }
+      ... on GoalVerificationReviewRunUnavailable {
+        reason
+      }
+    }
+  }
+`
+
 const goalVerificationRunsProofFragment = graphql`
   fragment GoalVerificationRunsProof_goal on Goal {
     verification {
@@ -127,47 +144,17 @@ const goalVerificationRunsProofFragment = graphql`
           __typename
           ... on GoalProofProven {
             verdict {
-              verificationRunId
-              verificationRun {
-                __typename
-                ... on GoalVerificationReviewRun {
-                runId
-                ...GoalVerificationRunsRow_run @alias
-                }
-                ... on GoalVerificationReviewRunUnavailable {
-                  reason
-                }
-              }
+              ...GoalVerificationRunsProofVerdict_verdict
             }
           }
           ... on GoalProofRefuted {
             verdict {
-              verificationRunId
-              verificationRun {
-                __typename
-                ... on GoalVerificationReviewRun {
-                runId
-                ...GoalVerificationRunsRow_run @alias
-                }
-                ... on GoalVerificationReviewRunUnavailable {
-                  reason
-                }
-              }
+              ...GoalVerificationRunsProofVerdict_verdict
             }
           }
           ... on GoalHumanConfirmed {
             verdict {
-              verificationRunId
-              verificationRun {
-                __typename
-                ... on GoalVerificationReviewRun {
-                runId
-                ...GoalVerificationRunsRow_run @alias
-                }
-                ... on GoalVerificationReviewRunUnavailable {
-                  reason
-                }
-              }
+              ...GoalVerificationRunsProofVerdict_verdict
             }
           }
           ... on GoalStaleCriterion {
@@ -175,47 +162,17 @@ const goalVerificationRunsProofFragment = graphql`
               __typename
               ... on GoalHistoricalProofProven {
                 verdict {
-                  verificationRunId
-                  verificationRun {
-                    __typename
-                    ... on GoalVerificationReviewRun {
-                    runId
-                    ...GoalVerificationRunsRow_run @alias
-                    }
-                    ... on GoalVerificationReviewRunUnavailable {
-                      reason
-                    }
-                  }
+                  ...GoalVerificationRunsProofVerdict_verdict
                 }
               }
               ... on GoalProofRefuted {
                 verdict {
-                  verificationRunId
-                  verificationRun {
-                    __typename
-                    ... on GoalVerificationReviewRun {
-                    runId
-                    ...GoalVerificationRunsRow_run @alias
-                    }
-                    ... on GoalVerificationReviewRunUnavailable {
-                      reason
-                    }
-                  }
+                  ...GoalVerificationRunsProofVerdict_verdict
                 }
               }
               ... on GoalHistoricalHumanConfirmed {
                 verdict {
-                  verificationRunId
-                  verificationRun {
-                    __typename
-                    ... on GoalVerificationReviewRun {
-                    runId
-                    ...GoalVerificationRunsRow_run @alias
-                    }
-                    ... on GoalVerificationReviewRunUnavailable {
-                      reason
-                    }
-                  }
+                  ...GoalVerificationRunsProofVerdict_verdict
                 }
               }
             }
@@ -384,7 +341,10 @@ export function GoalProofRun(props: { readonly goal: GoalVerificationRunsProof_g
   const goal = useFragment(goalVerificationRunsProofFragment, props.goal)
   const shown = proofVerdict(goal)
   if (shown.kind === 'none') return null
-  const { verificationRunId, verificationRun: run } = shown.verdict
+  const { verificationRunId, verificationRun: run } = readInlineData<GoalVerificationRunsProofVerdict_verdict$key>(
+    goalVerificationRunsProofVerdictFragment,
+    shown.verdict,
+  )
   // `undefined`: this field is not in the store yet, so nothing is known.
   if (run === undefined) return null
   if (run.__typename !== 'GoalVerificationReviewRun') {

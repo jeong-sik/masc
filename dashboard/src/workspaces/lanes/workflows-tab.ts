@@ -8,10 +8,6 @@ import { html } from '../../lib/html'
 import { Suspense, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { computed, useSignal } from '@preact/signals-react'
 import { RelayEnvironmentProvider, usePreloadedQuery, useRelayEnvironment } from 'react-relay'
-import { readInlineData } from 'relay-runtime'
-import goalsTabCoreGoalFragment, {
-  type GoalsTabCoreGoal_goal$key,
-} from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { WorkflowsTabQuery } from '../../__generated__/WorkflowsTabQuery.graphql'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import {
@@ -59,7 +55,7 @@ import { keeperTurnsObservation } from '../keepers/turn-elapsed'
 import { readLaneAddons } from '../runtime/addon-address'
 import { rackOf } from '../runtime/addon-rack'
 import { LANE_ADDONS_CACHE_KEY, type LaneAddonsPayload } from '../runtime/types'
-import { mapRelayGoalToItem, relayGoalStoreUnavailableError } from '../work/planning-relay'
+import { mapRelayGoalToItem, readGoalsTabCoreGoal, relayGoalStoreUnavailableError } from '../work/planning-relay'
 import { executionKey, loadTaskSources, type ExecutionTasks } from '../work/task-sources'
 import type { GoalItem, TaskItem } from '../work/types'
 import type { WorkspaceViewProps } from '../types'
@@ -172,9 +168,7 @@ function extractGoalsFromPlanning(planning: WorkflowsTabQueryData['planning']): 
       }
     }
     if (planning.__typename === 'PlanningSnapshot') {
-      const goals = planning.goals.map((ref) =>
-        mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
-      )
+      const goals = planning.goals.map((ref) => mapRelayGoalToItem(readGoalsTabCoreGoal(ref)))
       return { goals, goalsKnown: true, warning: null }
     }
     return {

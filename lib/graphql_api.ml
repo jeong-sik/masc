@@ -10,6 +10,17 @@ type response = {
   body : string;
 }
 
+type http_payload =
+  | Response_json of Yojson.Basic.t
+  | Response_error_body of string
+
+type http_response = {
+  http_status : response_status;
+  http_payload : http_payload;
+  has_data : bool;
+  has_errors : bool;
+}
+
 type cache_ready_state = Cache_stats_types.cache_ready_state =
   | Cache_fresh
   | Cache_stale
@@ -48,6 +59,10 @@ let max_query_depth = Graphql_schema_meta.max_query_depth
 let planning_cache_ttl_s = 60.0
 let harness_health_cache_ttl_s = 60.0
 let harness_health_cache_max_entries = 64
+let workspace_memory_cache_ttl_s = 60.0
+let workspace_memory_cache_max_entries = 64
+let validated_doc_cache_max_entries = 128
+let validated_doc_cache_max_query_bytes = 32_768
 
 (* ------------------------------------------------------------------------- *)
 (* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
@@ -646,7 +661,6 @@ type goal_links_entry = {
 }
 
 type goal_links_table = {
-  tasks : Masc_domain.task list;
   keeper_metas : Keeper_meta_contract.keeper_meta list;
   entries : goal_links_entry StringMap.t;
 }
@@ -832,22 +846,30 @@ type ctx =
 (* Lock-free domain value cache (invalidated on Goal / Task mutations)       *)
 (* ------------------------------------------------------------------------- *)
 
-let planning_cache : cached_entry StringMap.t Atomic.t =
-  Atomic.make StringMap.empty
+type planning_cache_state = {
+  pc_gen : int;
+  pc_entries : cached_entry StringMap.t;
+}
 
-let planning_cache_gen : int Atomic.t = Atomic.make 0
+let planning_cache : planning_cache_state Atomic.t =
+  Atomic.make { pc_gen = 0; pc_entries = StringMap.empty }
 
 let rec atomic_update_cache f =
   let cur = Atomic.get planning_cache in
-  let next = f cur in
-  if not (Atomic.compare_and_set planning_cache cur next) then
-    atomic_update_cache f
+  match f cur with
+  | None -> ()
+  | Some next ->
+      if not (Atomic.compare_and_set planning_cache cur next) then
+        atomic_update_cache f
 
 let invalidate_planning_cache ?base_path () =
-  ignore (Atomic.fetch_and_add planning_cache_gen 1);
-  match base_path with
-  | None -> Atomic.set planning_cache StringMap.empty
-  | Some path -> atomic_update_cache (fun m -> StringMap.remove path m)
+  atomic_update_cache (fun cur ->
+      let pc_entries =
+        match base_path with
+        | None -> StringMap.empty
+        | Some path -> StringMap.remove path cur.pc_entries
+      in
+      Some { pc_gen = cur.pc_gen + 1; pc_entries })
 
 let compute_task_backlog_counts (tasks : Masc_domain.task list) :
     task_backlog_counts =
@@ -877,64 +899,81 @@ let compute_task_backlog config =
 
 let load_tasks_uncached (config : Workspace_utils.config) :
     (memoized_tasks, string) result =
-  if not (Workspace.is_initialized config) then
-    Ok
-      {
-        mt_tasks = [];
-        mt_by_id = StringMap.empty;
-        mt_unanswered_by_task_id = StringMap.empty;
-      }
-  else
-    Result.map
-      (fun (b : Masc_domain.backlog) ->
-        let mt_by_id =
-          List.fold_left
-            (fun acc (t : Masc_domain.task) -> StringMap.add t.id t acc)
-            StringMap.empty b.tasks
-        in
-        let mt_unanswered_by_task_id =
-          let with_pending =
-            List.fold_left
-              (fun acc (r : Masc_domain.pending_completion_rejection) ->
-                StringMap.add r.task_id
-                  (Workspace.Rejection_awaiting_delivery r) acc)
-              StringMap.empty b.pending_completion_rejections
-          in
-          List.fold_left
-            (fun acc (r : Masc_domain.pending_completion_rejection) ->
-              StringMap.add r.task_id (Workspace.Rejection_delivered r) acc)
-            with_pending b.delivered_completion_rejections
-        in
-        { mt_tasks = b.tasks; mt_by_id; mt_unanswered_by_task_id })
-      (Workspace_backlog.read_backlog_observation_r config)
+  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+      if not (Workspace.is_initialized config) then
+        Ok
+          {
+            mt_tasks = [];
+            mt_by_id = StringMap.empty;
+            mt_unanswered_by_task_id = StringMap.empty;
+          }
+      else
+        Result.map
+          (fun (b : Masc_domain.backlog) ->
+            let mt_by_id =
+              List.fold_left
+                (fun acc (t : Masc_domain.task) -> StringMap.add t.id t acc)
+                StringMap.empty b.tasks
+            in
+            let mt_unanswered_by_task_id =
+              let with_pending =
+                List.fold_left
+                  (fun acc (r : Masc_domain.pending_completion_rejection) ->
+                    StringMap.add r.task_id
+                      (Workspace.Rejection_awaiting_delivery r) acc)
+                  StringMap.empty b.pending_completion_rejections
+              in
+              List.fold_left
+                (fun acc (r : Masc_domain.pending_completion_rejection) ->
+                  StringMap.add r.task_id (Workspace.Rejection_delivered r) acc)
+                with_pending b.delivered_completion_rejections
+            in
+            { mt_tasks = b.tasks; mt_by_id; mt_unanswered_by_task_id })
+          (Workspace_backlog.read_backlog_observation_r config))
 
 let load_planning_cached (config : Workspace_utils.config) =
   let now = Time_compat.now () in
   let base_path = config.base_path in
-  match StringMap.find_opt base_path (Atomic.get planning_cache) with
+  match StringMap.find_opt base_path (Atomic.get planning_cache).pc_entries with
   | Some entry
     when now >= entry.cached_at && now -. entry.cached_at <= planning_cache_ttl_s ->
       Ok entry.snapshot
   | Some _ | None ->
-      let start_gen = Atomic.get planning_cache_gen in
-      (match Goal_store.list_goals_result config () with
+      let start_gen = (Atomic.get planning_cache).pc_gen in
+      let read_started_at = Time_compat.now () in
+      (match
+         Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+             match Goal_store.list_goals_result config () with
+             | Error unavailable -> Error unavailable
+             | Ok goals -> Ok (goals, compute_task_backlog config))
+       with
        | Error unavailable ->
            invalidate_planning_cache ~base_path ();
            Error unavailable
-       | Ok goals ->
+       | Ok (goals, task_backlog) ->
            let snapshot : planning_snapshot =
              {
                generated_at = Masc_domain.now_iso ();
                goals;
                rollup = Goal_store.compute_rollup goals;
-               task_backlog = compute_task_backlog config;
+               task_backlog;
              }
            in
-           if Atomic.get planning_cache_gen = start_gen then
-             atomic_update_cache (fun m ->
-                 if Atomic.get planning_cache_gen = start_gen then
-                   StringMap.add base_path { cached_at = now; snapshot } m
-                 else m);
+           atomic_update_cache (fun cur ->
+               if cur.pc_gen <> start_gen then None
+               else
+                 match StringMap.find_opt base_path cur.pc_entries with
+                 | Some existing when existing.cached_at > read_started_at ->
+                     None
+                 | Some _ | None ->
+                     Some
+                       {
+                         pc_gen = cur.pc_gen;
+                         pc_entries =
+                           StringMap.add base_path
+                             { cached_at = read_started_at; snapshot }
+                             cur.pc_entries;
+                       });
            Ok snapshot)
 
 (* ------------------------------------------------------------------------- *)
@@ -1001,7 +1040,10 @@ let project_criterion_review records =
                         })))
 
 let project_verification config =
-  match Goal_verification.load_records_by_goal_id_authoritative config with
+  match
+    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+        Goal_verification.load_records_by_goal_id_authoritative config)
+  with
   | Error detail -> fun _goal -> Error detail
   | Ok by_id ->
       fun (goal : Goal_store.goal) ->
@@ -1096,110 +1138,111 @@ let project_goal_links config pending_approvals_lookup load_tasks =
   match Lazy.force pending_approvals_lookup with
   | Error err ->
       Error (Keeper_approval_queue_result.storage_error_to_string err)
-  | Ok pending_approvals -> (
-      match Workspace_goal_index.read_goal_task_links_authoritative_r config with
-      | Error detail -> Error detail
-      | Ok goal_task_links -> (
-          match load_tasks () with
+  | Ok pending_approvals ->
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          match Workspace_goal_index.read_goal_task_links_authoritative_r config with
           | Error detail -> Error detail
-          | Ok (mt : memoized_tasks) ->
-              let tasks = mt.mt_tasks in
-          let task_goal_index =
-            Workspace_goal_index.build_task_goal_index ~goal_task_links ()
-          in
-          let keeper_metas =
-            (match Keeper_meta_store.keeper_names_result config with
-             | Ok names -> names
-             | Error detail ->
-                 Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
-                 [])
-            |> List.filter_map (fun keeper_name ->
-                   match Keeper_meta_store.read_meta config keeper_name with
-                   | Ok (Some meta) -> Some meta
-                   | Ok None | Error _ -> None)
-          in
-          let keeper_name_set =
-            List.fold_left
-              (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
-                StringSet.add meta.name acc)
-              StringSet.empty keeper_metas
-          in
-          let tasks_by_goal_id =
-            List.fold_left
-              (fun acc (task : Masc_domain.task) ->
-                let goal_ids =
-                  Option.value ~default:[]
-                    (Hashtbl.find_opt task_goal_index task.id)
-                  |> StringSet.of_list
-                in
-                StringSet.fold
-                  (fun goal_id inner ->
-                    let existing =
-                      Option.value ~default:[] (StringMap.find_opt goal_id inner)
-                    in
-                    StringMap.add goal_id (task :: existing) inner)
-                  goal_ids acc)
-              StringMap.empty tasks
-            |> StringMap.map List.rev
-          in
-          let approvals_by_goal_id =
-            List.fold_left
-              (fun acc approval_json ->
-                StringSet.fold
-                  (fun goal_id inner ->
-                    let existing =
-                      Option.value ~default:[] (StringMap.find_opt goal_id inner)
-                    in
-                    StringMap.add goal_id (approval_json :: existing) inner)
-                  (approval_goal_ids approval_json) acc)
-              StringMap.empty pending_approvals
-            |> StringMap.map List.rev
-          in
-          let all_goal_ids =
-            StringSet.union
-              (StringMap.fold
-                 (fun k _ acc -> StringSet.add k acc)
-                 tasks_by_goal_id StringSet.empty)
-              (StringMap.fold
-                 (fun k _ acc -> StringSet.add k acc)
-                 approvals_by_goal_id StringSet.empty)
-          in
-          let entries =
-            StringSet.fold
-              (fun goal_id acc ->
-                let linked_tasks =
-                  Option.value ~default:[]
-                    (StringMap.find_opt goal_id tasks_by_goal_id)
-                in
-                let linked_approvals =
-                  Option.value ~default:[]
-                    (StringMap.find_opt goal_id approvals_by_goal_id)
-                in
-                let summary = summarize_linked_tasks linked_tasks in
-                let linked_keeper_names =
-                  linked_tasks
-                  |> List.filter_map (fun (task : Masc_domain.task) ->
-                         match
-                           Masc_domain.task_performer_of_status task.task_status
-                         with
-                         | Some assignee
-                           when StringSet.mem assignee keeper_name_set ->
-                             Some assignee
-                         | Some _ | None -> None)
-                  |> List.sort_uniq String.compare
-                in
-                StringMap.add goal_id
-                  {
-                    linked_tasks;
-                    linked_approvals;
-                    summary;
-                    pending_approval_count = List.length linked_approvals;
-                    linked_keeper_names;
-                  }
-                  acc)
-              all_goal_ids StringMap.empty
-          in
-          Ok { tasks; keeper_metas; entries }))
+          | Ok goal_task_links -> (
+              match load_tasks () with
+              | Error detail -> Error detail
+              | Ok (mt : memoized_tasks) ->
+                  let tasks = mt.mt_tasks in
+                  let task_goal_index =
+                    Workspace_goal_index.build_task_goal_index ~goal_task_links ()
+                  in
+                  let keeper_metas =
+                    (match Keeper_meta_store.keeper_names_result config with
+                     | Ok names -> names
+                     | Error detail ->
+                         Log.Keeper.warn "graphql goals: keeper names unread: %s" detail;
+                         [])
+                    |> List.filter_map (fun keeper_name ->
+                           match Keeper_meta_store.read_meta config keeper_name with
+                           | Ok (Some meta) -> Some meta
+                           | Ok None | Error _ -> None)
+                  in
+                  let keeper_name_set =
+                    List.fold_left
+                      (fun acc (meta : Keeper_meta_contract.keeper_meta) ->
+                        StringSet.add meta.name acc)
+                      StringSet.empty keeper_metas
+                  in
+                  let tasks_by_goal_id =
+                    List.fold_left
+                      (fun acc (task : Masc_domain.task) ->
+                        let goal_ids =
+                          Option.value ~default:[]
+                            (Hashtbl.find_opt task_goal_index task.id)
+                          |> StringSet.of_list
+                        in
+                        StringSet.fold
+                          (fun goal_id inner ->
+                            let existing =
+                              Option.value ~default:[] (StringMap.find_opt goal_id inner)
+                            in
+                            StringMap.add goal_id (task :: existing) inner)
+                          goal_ids acc)
+                      StringMap.empty tasks
+                    |> StringMap.map List.rev
+                  in
+                  let approvals_by_goal_id =
+                    List.fold_left
+                      (fun acc approval_json ->
+                        StringSet.fold
+                          (fun goal_id inner ->
+                            let existing =
+                              Option.value ~default:[] (StringMap.find_opt goal_id inner)
+                            in
+                            StringMap.add goal_id (approval_json :: existing) inner)
+                          (approval_goal_ids approval_json) acc)
+                      StringMap.empty pending_approvals
+                    |> StringMap.map List.rev
+                  in
+                  let all_goal_ids =
+                    StringSet.union
+                      (StringMap.fold
+                         (fun k _ acc -> StringSet.add k acc)
+                         tasks_by_goal_id StringSet.empty)
+                      (StringMap.fold
+                         (fun k _ acc -> StringSet.add k acc)
+                         approvals_by_goal_id StringSet.empty)
+                  in
+                  let entries =
+                    StringSet.fold
+                      (fun goal_id acc ->
+                        let linked_tasks =
+                          Option.value ~default:[]
+                            (StringMap.find_opt goal_id tasks_by_goal_id)
+                        in
+                        let linked_approvals =
+                          Option.value ~default:[]
+                            (StringMap.find_opt goal_id approvals_by_goal_id)
+                        in
+                        let summary = summarize_linked_tasks linked_tasks in
+                        let linked_keeper_names =
+                          linked_tasks
+                          |> List.filter_map (fun (task : Masc_domain.task) ->
+                                 match
+                                   Masc_domain.task_performer_of_status task.task_status
+                                 with
+                                 | Some assignee
+                                   when StringSet.mem assignee keeper_name_set ->
+                                     Some assignee
+                                 | Some _ | None -> None)
+                          |> List.sort_uniq String.compare
+                        in
+                        StringMap.add goal_id
+                          {
+                            linked_tasks;
+                            linked_approvals;
+                            summary;
+                            pending_approval_count = List.length linked_approvals;
+                            linked_keeper_names;
+                          }
+                          acc)
+                      all_goal_ids StringMap.empty
+                  in
+                  Ok { keeper_metas; entries }))
 
 let read_keeper_runtime_trust_safe ~config
     ~(meta : Keeper_meta_contract.keeper_meta) =
@@ -1226,37 +1269,45 @@ let project_goal_activity config goal_links_lookup =
               acc)
           StringMap.empty table.keeper_metas
       in
-      let assigned_keeper_names =
-        List.fold_left
-          (fun acc (task : Masc_domain.task) ->
-            match Masc_domain.task_performer_of_status task.task_status with
-            | Some assignee when StringMap.mem assignee keeper_metas_by_name ->
-                StringSet.add assignee acc
-            | Some _ | None -> acc)
-          StringSet.empty table.tasks
+      (* Only Keepers linked to at least one Goal can contribute to any Goal's
+         activity lookup; load their latest receipt and runtime trust snapshot
+         together off the main Eio domain. *)
+      let linked_keeper_names =
+        StringMap.fold
+          (fun _ (entry : goal_links_entry) acc ->
+            List.fold_left (fun s k -> StringSet.add k s) acc entry.linked_keeper_names)
+          table.entries StringSet.empty
         |> StringSet.elements
       in
-      let latest_receipts_by_keeper =
-        Keeper_execution_receipt.latest_json_by_keeper config
-          assigned_keeper_names
-        |> List.fold_left
-             (fun acc (keeper_name, receipt) ->
-               StringMap.update keeper_name
-                 (function Some _ as existing -> existing | None -> Some receipt)
-                 acc)
-             StringMap.empty
+      let latest_receipts_by_keeper, runtime_trust_by_keeper =
+        match linked_keeper_names with
+        | [] -> (StringMap.empty, StringMap.empty)
+        | _ :: _ ->
+            Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+                let receipts =
+                  Keeper_execution_receipt.latest_json_by_keeper config
+                    linked_keeper_names
+                  |> List.fold_left
+                       (fun acc (keeper_name, receipt) ->
+                         StringMap.update keeper_name
+                           (function Some _ as existing -> existing | None -> Some receipt)
+                           acc)
+                       StringMap.empty
+                in
+                let trusts =
+                  List.fold_left
+                    (fun acc keeper_name ->
+                      match StringMap.find_opt keeper_name keeper_metas_by_name with
+                      | None -> acc
+                      | Some meta ->
+                          let trust = read_keeper_runtime_trust_safe ~config ~meta in
+                          StringMap.add keeper_name trust acc)
+                    StringMap.empty linked_keeper_names
+                in
+                (receipts, trusts))
       in
-      let trust_cache = ref StringMap.empty in
       let runtime_trust_of keeper_name =
-        match StringMap.find_opt keeper_name !trust_cache with
-        | Some trust -> Some trust
-        | None -> (
-            match StringMap.find_opt keeper_name keeper_metas_by_name with
-            | None -> None
-            | Some meta ->
-                let trust = read_keeper_runtime_trust_safe ~config ~meta in
-                trust_cache := StringMap.add keeper_name trust !trust_cache;
-                Some trust)
+        StringMap.find_opt keeper_name runtime_trust_by_keeper
       in
       let trust_latest_event json =
         match Json_util.assoc_member_opt "latest_causal_event" json with
@@ -1414,12 +1465,20 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       board_reader;
       authz_state;
       criterion_review_lookup =
-        lazy (project_criterion_review (Goal_criterion_review.load config));
+        lazy
+          (project_criterion_review
+             (Domain_pool_ref.submit_io_or_inline
+                ~name:"Graphql_api.load_criterion_review" (fun () ->
+                  Goal_criterion_review.load config)));
       verification_lookup = lazy (project_verification config);
       pending_approvals_lookup;
       goal_links_lookup;
       goal_activity_lookup;
-      measurement_lookup = lazy (Goal_measurement.load config);
+      measurement_lookup =
+        lazy
+          (Domain_pool_ref.submit_io_or_inline
+             ~name:"Graphql_api.load_goal_measurement" (fun () ->
+               Goal_measurement.load config));
       goals_cache = ref None;
       tasks_cache;
       task_goal_map_cache = ref None;
@@ -1448,15 +1507,16 @@ let consume_entity_edge_budget (live : live_ctx) (count : int) :
 let load_goals_memoized (live : live_ctx) :
     (memoized_goals, Goal_store.unavailable) result =
   memoize "goals" live.goals_cache (fun () ->
-      Result.map
-        (fun mg_goals ->
-          let mg_by_id =
-            List.fold_left
-              (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
-              StringMap.empty mg_goals
-          in
-          { mg_goals; mg_by_id })
-        (Goal_store.list_goals_result live.workspace_config ()))
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Result.map
+            (fun mg_goals ->
+              let mg_by_id =
+                List.fold_left
+                  (fun acc (g : Goal_store.goal) -> StringMap.add g.id g acc)
+                  StringMap.empty mg_goals
+              in
+              { mg_goals; mg_by_id })
+            (Goal_store.list_goals_result live.workspace_config ())))
 
 let load_tasks_memoized (live : live_ctx) : (memoized_tasks, string) result =
   memoize "tasks" live.tasks_cache (fun () ->
@@ -1465,10 +1525,11 @@ let load_tasks_memoized (live : live_ctx) : (memoized_tasks, string) result =
 let load_task_goal_map_memoized (live : live_ctx) :
     (string list Workspace_goal_index.Task_id_map.t, string) result =
   memoize "task_goal_map" live.task_goal_map_cache (fun () ->
-      Result.map
-        (fun goal_task_links ->
-          Workspace_goal_index.build_task_goal_map ~goal_task_links ())
-        (Workspace_goal_index.read_goal_task_links_r live.workspace_config))
+      Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
+          Result.map
+            (fun goal_task_links ->
+              Workspace_goal_index.build_task_goal_map ~goal_task_links ())
+            (Workspace_goal_index.read_goal_task_links_r live.workspace_config)))
 
 let load_verification_runs_memoized (live : live_ctx) :
     memoized_verification_runs =
@@ -10771,6 +10832,86 @@ let invalidate_harness_health_cache ?base_path () =
       in
       Some { hhc_gen = cur.hhc_gen + 1; hhc_entries })
 
+type 'a cached_workspace_memory_entry = {
+  wm_cached_at : float;
+  wm_value : 'a;
+}
+
+type 'a workspace_memory_cache_state = {
+  wmc_gen : int;
+  wmc_entries : 'a cached_workspace_memory_entry StringMap.t;
+}
+
+let workspace_memory_ledger_cache :
+    Workspace_memory_ledger_view.view workspace_memory_cache_state Atomic.t =
+  Atomic.make { wmc_gen = 0; wmc_entries = StringMap.empty }
+
+let workspace_memory_context_cache :
+    Workspace_memory_context.view workspace_memory_cache_state Atomic.t =
+  Atomic.make { wmc_gen = 0; wmc_entries = StringMap.empty }
+
+let rec atomic_update_workspace_memory_cache cache f =
+  let cur = Atomic.get cache in
+  match f cur with
+  | None -> ()
+  | Some next ->
+      if not (Atomic.compare_and_set cache cur next) then
+        atomic_update_workspace_memory_cache cache f
+
+let is_workspace_memory_entry_live ~now entry =
+  now >= entry.wm_cached_at
+  && now -. entry.wm_cached_at <= workspace_memory_cache_ttl_s
+
+let insert_bounded_workspace_memory_cache ~now key entry entries =
+  let live_entries =
+    StringMap.filter
+      (fun _ e -> now -. e.wm_cached_at <= workspace_memory_cache_ttl_s)
+      entries
+  in
+  let with_entry =
+    match StringMap.find_opt key live_entries with
+    | Some existing when existing.wm_cached_at > entry.wm_cached_at ->
+        live_entries
+    | Some _ | None -> StringMap.add key entry live_entries
+  in
+  let rec trim_to_max map =
+    if StringMap.cardinal map <= workspace_memory_cache_max_entries then map
+    else
+      let victim =
+        StringMap.fold
+          (fun k e best ->
+            if String.equal k key then best
+            else
+              match best with
+              | None -> Some (k, e)
+              | Some (best_k, best_e) ->
+                  let cmp_ts = Float.compare e.wm_cached_at best_e.wm_cached_at in
+                  if cmp_ts < 0 || (cmp_ts = 0 && String.compare k best_k < 0) then
+                    Some (k, e)
+                  else best)
+          map None
+      in
+      match victim with
+      | None -> map
+      | Some (victim_k, _) -> trim_to_max (StringMap.remove victim_k map)
+  in
+  trim_to_max with_entry
+
+let invalidate_workspace_memory_cache_cell cache ?base_path () =
+  atomic_update_workspace_memory_cache cache (fun cur ->
+      let wmc_entries =
+        match base_path with
+        | None -> StringMap.empty
+        | Some path -> StringMap.remove path cur.wmc_entries
+      in
+      Some { wmc_gen = cur.wmc_gen + 1; wmc_entries })
+
+let invalidate_workspace_memory_cache ?base_path () =
+  invalidate_workspace_memory_cache_cell workspace_memory_ledger_cache
+    ?base_path ();
+  invalidate_workspace_memory_cache_cell workspace_memory_context_cache
+    ?base_path ()
+
 let is_valid_yyyy_mm_dd (s : string) : bool =
   Option.is_some (Dated_jsonl.Layout.parse_date s)
 
@@ -15071,11 +15212,77 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"workspaceMemoryLedger"
           with
           | Error msg -> Error msg
-          | Ok live ->
+          | Ok live -> (
               let base_path = live.workspace_config.base_path in
-              (* Reads the ledger file and every Keeper memory store. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Workspace_memory_ledger_view.observe ~base_path))
+              let now = Time_compat.now () in
+              match
+                StringMap.find_opt base_path
+                  (Atomic.get workspace_memory_ledger_cache).wmc_entries
+              with
+              | Some entry when is_workspace_memory_entry_live ~now entry ->
+                  Ok entry.wm_value
+              | Some _ | None ->
+                  (* Reads the ledger file and every Keeper memory store. *)
+                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                    (fun () ->
+                      let start_gen =
+                        (Atomic.get workspace_memory_ledger_cache).wmc_gen
+                      in
+                      let read_started_at = Time_compat.now () in
+                      match Workspace_memory_ledger_view.observe ~base_path with
+                      | Error _ as err -> err
+                      | Ok view ->
+                          let has_unavailable_fact facts =
+                            List.exists
+                              (fun (f : Workspace_memory_ledger_view.fact_row) ->
+                                match f.source_state with
+                                | Workspace_memory_ledger_view.Source_unavailable
+                                  ->
+                                    true
+                                | Workspace_memory_ledger_view.Source_present
+                                | Workspace_memory_ledger_view.Source_absent ->
+                                    false)
+                              facts
+                          in
+                          let should_cache =
+                            match view with
+                            | Workspace_memory_ledger_view.Ledger_missing -> true
+                            | Workspace_memory_ledger_view.Ledger_available
+                                {
+                                  source_resolution =
+                                    Workspace_memory_ledger_view.Sources_resolved;
+                                  facts;
+                                  _;
+                                } ->
+                                not (has_unavailable_fact facts)
+                            | Workspace_memory_ledger_view.Ledger_available
+                                {
+                                  source_resolution =
+                                    Workspace_memory_ledger_view.Sources_unavailable
+                                      _;
+                                  _;
+                                } ->
+                                false
+                          in
+                          if should_cache then (
+                            let sweep_now = Time_compat.now () in
+                            atomic_update_workspace_memory_cache
+                              workspace_memory_ledger_cache (fun cur ->
+                                if cur.wmc_gen = start_gen then
+                                  Some
+                                    {
+                                      wmc_gen = cur.wmc_gen;
+                                      wmc_entries =
+                                        insert_bounded_workspace_memory_cache
+                                          ~now:sweep_now base_path
+                                          {
+                                            wm_cached_at = read_started_at;
+                                            wm_value = view;
+                                          }
+                                          cur.wmc_entries;
+                                    }
+                                else None));
+                          Ok view)))
     ; Schema.io_field "keeperToolApprovals"
         ~typ:
           (Schema.non_null
@@ -15644,11 +15851,60 @@ let schema : ctx Schema.schema =
             authorize_entry info.ctx ~parent:"Query" ~field:"workspaceMemoryContext"
           with
           | Error msg -> Error msg
-          | Ok live ->
+          | Ok live -> (
               let base_path = live.workspace_config.base_path in
-              (* Reads the Keeper directory and every Keeper memory store. *)
-              Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Ok (Workspace_memory_context.observe ~base_path)))
+              let now = Time_compat.now () in
+              match
+                StringMap.find_opt base_path
+                  (Atomic.get workspace_memory_context_cache).wmc_entries
+              with
+              | Some entry when is_workspace_memory_entry_live ~now entry ->
+                  Ok entry.wm_value
+              | Some _ | None ->
+                  (* Reads the Keeper directory and every Keeper memory store. *)
+                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                    (fun () ->
+                      let start_gen =
+                        (Atomic.get workspace_memory_context_cache).wmc_gen
+                      in
+                      let read_started_at = Time_compat.now () in
+                      let view = Workspace_memory_context.observe ~base_path in
+                      let is_observation_unavailable = function
+                        | Workspace_memory_context.Unavailable _ -> true
+                        | Workspace_memory_context.Missing
+                        | Workspace_memory_context.Available _ ->
+                            false
+                      in
+                      let should_cache =
+                        match view.Workspace_memory_context.discovery with
+                        | Error _ -> false
+                        | Ok keepers ->
+                            not
+                              (List.exists
+                                 (fun (k : Workspace_memory_context.keeper) ->
+                                   is_observation_unavailable k.ordinary
+                                   || is_observation_unavailable k.source_bound)
+                                 keepers)
+                      in
+                      if should_cache then (
+                        let sweep_now = Time_compat.now () in
+                        atomic_update_workspace_memory_cache
+                          workspace_memory_context_cache (fun cur ->
+                            if cur.wmc_gen = start_gen then
+                              Some
+                                {
+                                  wmc_gen = cur.wmc_gen;
+                                  wmc_entries =
+                                    insert_bounded_workspace_memory_cache
+                                      ~now:sweep_now base_path
+                                      {
+                                        wm_cached_at = read_started_at;
+                                        wm_value = view;
+                                      }
+                                      cur.wmc_entries;
+                                }
+                            else None));
+                      Ok view)))
     ; Schema.io_field "runtimeParams"
         ~typ:(Schema.non_null (Schema.list (Schema.non_null runtime_param_typ)))
         ~args:Arg.[]
@@ -16114,67 +16370,200 @@ let parse_query_safe query =
   try Graphql_parser.parse query
   with Failure msg -> Error ("Invalid query literal: " ^ msg)
 
-let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+module Validated_doc_cache_key = struct
+  type t = {
+    vdc_query : string;
+    vdc_allow_mutations : bool;
+    vdc_operation_name : string option;
+  }
+
+  let compare a b =
+    let c = Bool.compare a.vdc_allow_mutations b.vdc_allow_mutations in
+    if c <> 0 then c
+    else
+      let c = Option.compare String.compare a.vdc_operation_name b.vdc_operation_name in
+      if c <> 0 then c
+      else String.compare a.vdc_query b.vdc_query
+end
+
+module ValidatedDocCacheMap = Map.Make (Validated_doc_cache_key)
+
+type validated_doc_entry = {
+  vdc_seq : int;
+  vdc_doc : Graphql_parser.document;
+  vdc_op : Graphql_parser.operation;
+}
+
+type validated_doc_cache_state = {
+  vdc_next_seq : int;
+  vdc_entries : validated_doc_entry ValidatedDocCacheMap.t;
+}
+
+let validated_doc_cache : validated_doc_cache_state Atomic.t =
+  Atomic.make { vdc_next_seq = 0; vdc_entries = ValidatedDocCacheMap.empty }
+
+let rec cache_validated_doc (key : Validated_doc_cache_key.t) doc op =
+  let cur = Atomic.get validated_doc_cache in
+  if ValidatedDocCacheMap.mem key cur.vdc_entries then ()
+  else
+    let seq = cur.vdc_next_seq in
+    let with_entry =
+      ValidatedDocCacheMap.add key
+        { vdc_seq = seq; vdc_doc = doc; vdc_op = op }
+        cur.vdc_entries
+    in
+    let entries =
+      if ValidatedDocCacheMap.cardinal with_entry <= validated_doc_cache_max_entries
+      then with_entry
+      else
+        let victim =
+          ValidatedDocCacheMap.fold
+            (fun k e best ->
+              if Validated_doc_cache_key.compare k key = 0 then best
+              else
+                match best with
+                | None -> Some (k, e.vdc_seq)
+                | Some (_, best_seq) when e.vdc_seq < best_seq -> Some (k, e.vdc_seq)
+                | Some _ -> best)
+            with_entry None
+        in
+        match victim with
+        | None -> with_entry
+        | Some (victim_k, _) -> ValidatedDocCacheMap.remove victim_k with_entry
+    in
+    let next = { vdc_next_seq = seq + 1; vdc_entries = entries } in
+    if not (Atomic.compare_and_set validated_doc_cache cur next) then
+      cache_validated_doc key doc op
+
+let parse_and_validate_cached ~allow_mutations ?operation_name query =
+  let cacheable = String.length query <= validated_doc_cache_max_query_bytes in
+  let key =
+    {
+      Validated_doc_cache_key.vdc_query = query;
+      vdc_allow_mutations = allow_mutations;
+      vdc_operation_name = operation_name;
+    }
+  in
+  match
+    if cacheable then
+      ValidatedDocCacheMap.find_opt key (Atomic.get validated_doc_cache).vdc_entries
+    else None
+  with
+  | Some entry -> Ok (entry.vdc_doc, entry.vdc_op)
+  | None -> (
+      match parse_query_safe query with
+      | Error err -> Error err
+      | Ok doc -> (
+          match
+            Graphql_schema_meta.validate_document schema_meta ~allow_mutations
+              ?operation_name doc
+          with
+          | Error err -> Error err
+          | Ok op ->
+              if cacheable then cache_validated_doc key doc op;
+              Ok (doc, op)))
+
+let inspect_graphql_json (json : Yojson.Basic.t) : bool * bool =
+  match json with
+  | `Assoc fields ->
+      let has_data = List.mem_assoc "data" fields in
+      let has_errors =
+        match List.assoc_opt "errors" fields with
+        | Some (`List (_ :: _)) -> true
+        | Some
+            (`List [] | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Null | `String _)
+        | None ->
+            false
+      in
+      (has_data, has_errors)
+  | `Bool _ | `Float _ | `Int _ | `List _ | `Null | `String _ -> (false, true)
+
+let error_http_response status message : http_response =
+  {
+    http_status = status;
+    http_payload = Response_error_body (graphql_error message);
+    has_data = false;
+    has_errors = true;
+  }
+
+let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
     ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state ?(allow_mutations = true) ?variables_json ?operation_name ~query () :
-    response =
+    http_response =
   let operation_name = normalize_operation_name operation_name in
   match parse_raw_variables variables_json with
-  | Error msg -> { status = `Bad_request; body = graphql_error msg }
+  | Error msg -> error_http_response `Bad_request msg
   | Ok raw_vars ->
-      (match parse_query_safe query with
-       | Error err -> { status = `Bad_request; body = graphql_error err }
-       | Ok doc ->
+      (match parse_and_validate_cached ~allow_mutations ?operation_name query with
+       | Error err -> error_http_response `Bad_request err
+       | Ok (doc, op) ->
            (match
-              Graphql_schema_meta.validate_document schema_meta ~allow_mutations
-                ?operation_name doc
+              Graphql_schema_meta.validate_variables schema_meta op
+                raw_vars
             with
-            | Error err -> { status = `Bad_request; body = graphql_error err }
-            | Ok op ->
-                (match
-                   Graphql_schema_meta.validate_variables schema_meta op
-                     raw_vars
-                 with
-                 | Error err -> { status = `OK; body = graphql_error err }
-                 | Ok variables ->
-                     let ctx =
-                       make_live_ctx ~config ~caller ?read_cache_stats
-                         ?keeper_costs ?runtime_probe ?tool_series
-                         ?models_metrics ?reads_keeper ?board_reader
-                         ?authz_state ()
-                     in
-                     let result =
-                       match variables with
-                       | [] -> Schema.execute schema ctx ?operation_name doc
-                       | vars ->
-                           Schema.execute schema ctx ~variables:vars
-                             ?operation_name doc
-                     in
-                     (match result with
-                      | Ok (`Response json) ->
-                          { status = `OK; body = Yojson.Basic.to_string json }
-                      | Ok (`Stream _) ->
-                          {
-                            status = `Bad_request;
-                            body =
-                              graphql_error "Subscriptions are not supported";
-                          }
-                      | Error err_json ->
-                          {
-                            status = `OK;
-                            body = Yojson.Basic.to_string err_json;
-                          }))))
+            | Error err -> error_http_response `OK err
+            | Ok variables ->
+                let ctx =
+                  make_live_ctx ~config ~caller ?read_cache_stats
+                    ?keeper_costs ?runtime_probe ?tool_series
+                    ?models_metrics ?reads_keeper ?board_reader
+                    ?authz_state ()
+                in
+                let result =
+                  match variables with
+                  | [] -> Schema.execute schema ctx ?operation_name doc
+                  | vars ->
+                      Schema.execute schema ctx ~variables:vars
+                        ?operation_name doc
+                in
+                (match result with
+                 | Ok (`Response json) ->
+                     let has_data, has_errors = inspect_graphql_json json in
+                     {
+                       http_status = `OK;
+                       http_payload = Response_json json;
+                       has_data;
+                       has_errors;
+                     }
+                 | Ok (`Stream _) ->
+                     error_http_response `Bad_request
+                       "Subscriptions are not supported"
+                 | Error err_json ->
+                     let has_data, _ = inspect_graphql_json err_json in
+                     {
+                       http_status = `OK;
+                       http_payload = Response_json err_json;
+                       has_data;
+                       has_errors = true;
+                     })))
 
-let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
+let response_of_http (r : http_response) : response =
+  let body =
+    match r.http_payload with
+    | Response_error_body s -> s
+    | Response_json json -> Yojson.Basic.to_string json
+  in
+  { status = r.http_status; body }
+
+let handle_query ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+    ?tool_series ?models_metrics ?reads_keeper
+    ?board_reader ?authz_state ?allow_mutations ?variables_json ?operation_name ~query () :
+    response =
+  handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_probe
+    ?tool_series ?models_metrics ?reads_keeper
+    ?board_reader ?authz_state ?allow_mutations ?variables_json ?operation_name ~query ()
+  |> response_of_http
+
+let handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state body_str :
-    response =
+    http_response =
   match Safe_ops.parse_json_safe ~context:"graphql" body_str with
-  | Error msg -> { status = `Bad_request; body = graphql_error msg }
+  | Error msg -> error_http_response `Bad_request msg
   | Ok (`Assoc fields) ->
       (match List.assoc_opt "query" fields with
        | None | Some `Null ->
-           { status = `Bad_request; body = graphql_error "Missing query field" }
+           error_http_response `Bad_request "Missing query field"
        | Some (`String query) ->
            let op_name_res =
              match List.assoc_opt "operationName" fields with
@@ -16191,19 +16580,22 @@ let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
            in
            (match op_name_res, ext_res with
             | Error msg, (Ok () | Error _) | Ok _, Error msg ->
-                { status = `Bad_request; body = graphql_error msg }
+                error_http_response `Bad_request msg
             | Ok operation_name, Ok () ->
                 let variables_json = List.assoc_opt "variables" fields in
-                handle_query ~config ~caller ?read_cache_stats ?keeper_costs
+                handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs
                   ?runtime_probe ?tool_series ?models_metrics ?reads_keeper ?board_reader ?authz_state ~allow_mutations:true ?variables_json ?operation_name ~query
                   ())
        | Some _ ->
-           {
-             status = `Bad_request;
-             body = graphql_error "Field \"query\" must be a string";
-           })
+           error_http_response `Bad_request "Field \"query\" must be a string")
   | Ok _ ->
-      {
-        status = `Bad_request;
-        body = graphql_error "Request body must be a JSON object";
-      }
+      error_http_response `Bad_request "Request body must be a JSON object"
+
+let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?board_reader ?authz_state body_str :
+    response =
+  handle_request_http ~config ~caller ?read_cache_stats ?keeper_costs
+    ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
+    ?board_reader ?authz_state body_str
+  |> response_of_http

@@ -32,6 +32,7 @@ let with_workspace f =
     ~finally:(fun () ->
       Graphql_api.invalidate_planning_cache ~base_path ();
       Graphql_api.invalidate_harness_health_cache ~base_path ();
+      Graphql_api.invalidate_workspace_memory_cache ~base_path ();
       cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -5724,6 +5725,7 @@ let with_workspace_under component f =
     ~finally:(fun () ->
       Graphql_api.invalidate_planning_cache ~base_path ();
       Graphql_api.invalidate_harness_health_cache ~base_path ();
+      Graphql_api.invalidate_workspace_memory_cache ~base_path ();
       cleanup_dir root)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
@@ -8640,6 +8642,92 @@ let test_patchbay_jack_parts () =
             (gql_string_opt (gql_member "argument" parts)))
     out_jacks
 
+let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () =
+  with_workspace (fun ~base_path ~config ->
+    let caller = Masc_test_deps.operator_caller () in
+    let ok_res =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:"{ __typename }" ()
+    in
+    Alcotest.(check bool) "ok_res status OK" true (ok_res.http_status = `OK);
+    Alcotest.(check bool) "ok_res has_data" true ok_res.has_data;
+    Alcotest.(check bool) "ok_res has_errors false" false ok_res.has_errors;
+    (match ok_res.http_payload with
+     | Graphql_api.Response_json _ -> ()
+     | Graphql_api.Response_error_body _ -> Alcotest.fail "expected Response_json");
+    let bad_res =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:"{ nonexistentField }" ()
+    in
+    Alcotest.(check bool) "bad_res status Bad_request" true (bad_res.http_status = `Bad_request);
+    Alcotest.(check bool) "bad_res has_data false" false bad_res.has_data;
+    Alcotest.(check bool) "bad_res has_errors true" true bad_res.has_errors;
+    (* Caching a mutation under allow_mutations:true must never bypass GET allow_mutations:false. *)
+    let mut_query =
+      "mutation { deletePatch(id: \"nonexistent\") { __typename } }"
+    in
+    let post_mut =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:true
+        ~query:mut_query ()
+    in
+    Alcotest.(check bool) "POST mutation executes" true (post_mut.http_status = `OK);
+    let get_mut =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:mut_query ()
+    in
+    Alcotest.(check bool) "GET mutation still refused" true (get_mut.http_status = `Bad_request);
+    Alcotest.(check bool) "GET mutation has_errors" true get_mut.has_errors;
+    (* Workspace memory cache serves cached snapshot until invalidated.
+       Ensure the configured keepers directory exists so discovery succeeds
+       and the observed snapshot is eligible for caching. *)
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    mkdir_p keepers_dir;
+    let ctx_q =
+      "{ workspaceMemoryContext { generatedAt discovery { __typename ... on \
+       WorkspaceMemoryContextDiscovered { keepers { keeperId } } } } }"
+    in
+    let r1 =
+      Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+        ~query:ctx_q ()
+    in
+    Alcotest.(check bool) "workspaceMemoryContext initial OK" true (r1.status = `OK);
+    let d1 =
+      Yojson.Safe.from_string r1.body
+      |> gql_member "data" |> gql_member "workspaceMemoryContext"
+      |> gql_member "discovery"
+    in
+    Alcotest.(check string) "initial discovery succeeded"
+      "WorkspaceMemoryContextDiscovered" (gql_string (gql_member "__typename" d1));
+    Alcotest.(check int) "initial keeper count is 0" 0
+      (List.length (gql_list (gql_member "keepers" d1)));
+    (* Mutate keepers dir on disk; cached hit still returns the pre-mutation snapshot. *)
+    write_raw (Filename.concat keepers_dir "alpha.toml") "";
+    let r2 =
+      Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+        ~query:ctx_q ()
+    in
+    Alcotest.(check string) "workspaceMemoryContext cached hit" r1.body r2.body;
+    Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+    let r3 =
+      Graphql_api.handle_query ~config ~caller ~allow_mutations:false
+        ~query:ctx_q ()
+    in
+    Alcotest.(check bool) "workspaceMemoryContext post-invalidation OK" true
+      (r3.status = `OK);
+    let d3 =
+      Yojson.Safe.from_string r3.body
+      |> gql_member "data" |> gql_member "workspaceMemoryContext"
+      |> gql_member "discovery"
+    in
+    Alcotest.(check string) "post-invalidation discovery succeeded"
+      "WorkspaceMemoryContextDiscovered" (gql_string (gql_member "__typename" d3));
+    let keeper_ids =
+      gql_list (gql_member "keepers" d3)
+      |> List.map (fun k -> gql_string (gql_member "keeperId" k))
+    in
+    Alcotest.(check (list string)) "post-invalidation observes new keeper"
+      [ "alpha" ] keeper_ids)
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -8799,6 +8887,8 @@ let () =
             `Quick test_pre_execution_validation_and_mutation_gate
         ; test_case "Relay fragment spread, inline fragments, variables, directives"
             `Quick test_relay_shaped_query
+        ; test_case "HTTP envelope flags, validated-doc cache mutation gate, workspace memory cache invalidation"
+            `Quick test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation
         ] )
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools"

@@ -20,7 +20,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 
 이 RFC 는 Keeper 가 Slack 에서 블록과 파일을 마음껏 주고받게 한다.
 
-- 근거 기준: 코드는 main `d4e8422ab27` 에서 읽었다.
+- 근거 기준: 코드는 main `4b91d3181d1` 에서 읽었다.
 - Slack 문서는 2026-12-14 에 docs.slack.dev 에서 읽었다. 출처는 §1 표에 있다.
 - 실측은 2026-12-14 시험 워크스페이스(시험 앱 두 개)에서 Web API 를 직접 불러 했다(§6).
 
@@ -32,7 +32,7 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 - **[사실]** 받은 파일 중 이미지가 아닌 것은 `[file] 이름 · 크기 · 종류 링크` 한 줄이다(`lib/gate/slack_gateway_state.ml:529-559`).
 - **[사실]** Keeper 블록의 버튼을 누르면 ack 만 하고 버린다(`slack_gateway_state.ml:828`).
 - **[결정]** 템플릿은 Slack 공식 Block Kit 템플릿의 분류를 본뜬다(사용자, 12-14).
-- **[결정]** 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 한다. 이 RFC 에 넣지 않는다.
+- **[결정]** 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합). 이 RFC 에 넣지 않는다.
 - **[제안]** 여섯 가지를 한다.
   1. Slack 이 거절한 이유를 Keeper 에게 그대로 돌려준다(§3.1).
   2. 블록과 파일을 한 메시지로 보낸다(§3.2).
@@ -63,13 +63,13 @@ Slack 이 블록을 거절하면 Keeper 는 `invalid_blocks` 한 낱말만 받�
 
 | 할 일 | masc |
 |---|---|
-| 블록 보내기 | `keeper_surface_post` 의 `blocks`(50개까지, Slack 만). 턴을 끝내는 도구이고 Gate 를 거친다(`keeper_tool_in_process_runtime.ml:1895-1905`) |
+| 블록 보내기 | `keeper_surface_post` 의 `blocks`(50개까지, Slack 만). 턴을 끝내는 도구이고 Gate 를 거친다(`keeper_tool_in_process_runtime.ml:1896-1906`) |
 | 거절 이유 | `Slack_api { error }` 만 남는다(`keeper_chat_slack.ml:501-504`) |
-| 블록 + 파일 | 거절한다. 도구 입구(`keeper_tool_in_process_runtime.ml:2810-2817`)와 승인 뒤 다시 보낼 때(`keeper_connector_post_replay.ml:244-248`) 두 곳이다. 파일 올리기 요청에 `blocks` 칸이 없다(`lib/gate/slack_rest_client.ml:941-977`) |
+| 블록 + 파일 | 거절한다. 도구 입구(`keeper_tool_in_process_runtime.ml:2812-2819`)와 승인 뒤 다시 보낼 때(`keeper_connector_post_replay.ml:244-248`) 두 곳이다. 파일 올리기 요청에 `blocks` 칸이 없다(`lib/gate/slack_rest_client.ml:941-977`) |
 | 답 스트림 | 청크는 `markdown_text`·`task_update`·`plan_update` 셋이다(`lib/gate/slack_chat_stream.ml:25-28`). 도구를 부를 때 스트림에 글이 있으면 그 스트림을 멈추고 지운다(`keeper_chat_slack.ml:2366-2368`, `:1553-1586`). 카드만 있는 스트림은 남는다. 끝에 붙는 블록은 링크·이미지·오디오·피드백 버튼뿐이다(`keeper_chat_slack.ml:2430-2466`) |
 | 답에 쓴 마크다운 표 | 표로 그려진다(§6) |
 | 턴이 만든 이미지 | 스트림이 끝난 뒤 파일로 따로 올린다(`keeper_chat_slack.ml:1346-1378`) |
-| 받은 이미지 | Socket Mode ack 3초 안에 2초 예산으로 내려받는다(`server_slack_in_process_gateway.ml:597-600`). triggered 길에서만 받는다 |
+| 받은 이미지 | Socket Mode ack 3초 안에 2초 예산으로 내려받는다(`server_slack_in_process_gateway.ml:633-636`). triggered 길에서만 받는다 |
 | 받은 그 밖의 파일 | 한 줄 메타데이터다. 첨부 저장소는 txt·csv·json 같은 형식을 모르는 형식으로 거절한다(`lib/attachment_store/attachment_store.ml:1472-1476`) |
 | 버튼 클릭 | 피드백 버튼과 도구 승인 버튼만 읽는다. 나머지는 `Ignored_event "block_actions"` 다(`slack_gateway_state.ml:828`) |
 | 템플릿 | 없다 |
@@ -88,7 +88,7 @@ Slack refused the message: invalid_blocks
 Keeper 는 어느 블록을 고칠지 알고 다시 보낼 수 있다.
 masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이 한다.
 
-결과의 effect 분류는 반응 도구의 규칙을 따른다(`keeper_tool_in_process_runtime.ml:2240-2245`).
+결과의 effect 분류는 반응 도구의 규칙을 따른다(`keeper_tool_in_process_runtime.ml:2242-2247`).
 
 - 거절(`invalid_blocks` 같은 `ok:false`)과 rate limit 은 `Proven_pre_effect` 다. 메시지가 생기지 않았다.
 - `internal_error`·`fatal_error` 와 전송 실패는 `Effect_outcome_unknown` 이다. 메시지가 생겼는지 모른다.
@@ -213,7 +213,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 - 받는 것: `content`(알림·검색에 쓰이는 대체 글, 필수), `blocks` 나 `template`+`values`, 이미지 `attachment_ids`.
 - 보낼 곳은 고를 수 없다. 이 턴이 온 채널과 스레드, 그 턴을 받은 앱이다.
 - 올리기 전에 연결을 다시 확인한다. Gate 가 없으니 이 두 검사가 막는 자리다.
-  - `keeper_surface_slack_session` 처럼 그 채널에 닿는 길을 다시 찾고, 앱 토큰의 길이 다르면 거절한다(`keeper_tool_in_process_runtime.ml:2606-2630`).
+  - `keeper_surface_slack_session` 처럼 그 채널에 닿는 길을 다시 찾고, 앱 토큰의 길이 다르면 거절한다(`keeper_tool_in_process_runtime.ml:2608-2632`).
   - 답 스트림처럼 그 채널이 아직 이 Keeper 를 가리키는지 본다(`server_routes_http_keeper_stream.ml:3398-3407`). 턴 도중에 연결이 풀렸으면 올리지 않는다.
 - 이 턴이 Slack 대화에서 오지 않았으면 거절한다. 이유와 함께 `keeper_surface_post` 를 쓰라고 알린다.
 - 턴을 끝내지 않는다. Slack 의 결과(§3.1)를 바로 돌려준다. 거절되면 Keeper 가 같은 턴에서 고쳐 다시 보낼 수 있다.
@@ -263,14 +263,14 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 - `url` 버튼은 `masc.link:<n>` 이다. 누르면 ack 만 한다. 링크를 열 때마다 턴이 생기지 않는다.
 - Keeper 가 직접 쓴 `blocks` 도 이 모양을 쓸 수 있다.
 - `decode_interactive` 가 `masc.keeper:` 버튼을 새 사건으로 읽는다. 누른 사람, 채널, 메시지 ts, 스레드, 버튼 글자, `value`, `action_ts` 를 싣는다.
-- 받는 Keeper 를 확인한다. Keeper 앱이면 그 앱의 Keeper 여야 한다. 공유 앱이면 그 채널에 연결된 Keeper 여야 한다. 도구 승인 버튼이 연결을 확인하는 방법과 같다(`server_slack_in_process_gateway.ml:1234`). 다른 Keeper 이름을 적은 버튼은 여기서 걸러진다. 그래서 보낼 때는 따로 검사하지 않는다.
+- 받는 Keeper 를 확인한다. Keeper 앱이면 그 앱의 Keeper 여야 한다. 공유 앱이면 그 채널에 연결된 Keeper 여야 한다. 도구 승인 버튼이 연결을 확인하는 방법과 같다(`server_slack_in_process_gateway.ml:1271`). 다른 Keeper 이름을 적은 버튼은 여기서 걸러진다. 그래서 보낼 때는 따로 검사하지 않는다.
 - 누른 사람은 그 채널에서 멘션으로 그 Keeper 를 부를 수 있는 사람이어야 한다. 아니면 도구 승인 버튼처럼 그 사람에게만 보이는 안내를 보낸다.
 - Keeper 에게는 triggered 길로 간다. 본문은 「<사람>이 <메시지 링크>의 「승인」 버튼을 눌렀어요 (value=approve)」 다. 스레드는 그 메시지의 스레드다.
-- 클릭은 메시지 ts 대신 `action_ts` 로 센다. operation 중복 키는 `slack-action-<action_ts>` 다(지금 메시지는 `slack-msg-<ts>`, `server_slack_in_process_gateway.ml:794`). 주의 기록 키(`slack:<conv>:<ts>`, `:287-298`)와 `external_message_id`(`:242`)도 `action_ts` 를 쓴다. 메시지 ts 를 쓰면 투표 메시지의 두 번째 클릭이 첫 클릭과 같은 것으로 버려진다.
+- 클릭은 메시지 ts 대신 `action_ts` 로 센다. operation 중복 키는 `slack-action-<action_ts>` 다(지금 메시지는 `slack-msg-<ts>`, `server_slack_in_process_gateway.ml:830`). 주의 기록 키(`slack:<conv>:<ts>`, `:320-331`)와 `external_message_id`(`:274`)도 `action_ts` 를 쓴다. 메시지 ts 를 쓰면 투표 메시지의 두 번째 클릭이 첫 클릭과 같은 것으로 버려진다.
 - `once` 버튼이면 masc 가 그 `actions` 블록을 「<사람>이 「승인」을 눌렀어요」 한 줄로 바꾼다(`chat.update`). 바뀌기 전에 거의 같이 눌린 클릭은 각각 Keeper 에게 간다. Keeper 는 두 클릭을 모두 본다.
 
 도구 승인 버튼(`masc_tool_approval_*`)은 지금 규칙 그대로다.
-승인 클릭은 masc 가 올린 메시지의 ts 와 맞아야 통과한다(`server_slack_in_process_gateway.ml:1269-1284`).
+승인 클릭은 masc 가 올린 메시지의 ts 와 맞아야 통과한다(`server_slack_in_process_gateway.ml:1306-1321`).
 Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는다.
 
 ## 4. 하지 않는 것
@@ -283,7 +283,7 @@ Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는
 - Discord·Telegram 템플릿은 다음 일이다.
 - 주변 메시지와 기록 읽기 길의 파일은 다음 일이다. 둘 다 지금도 한 줄 메타데이터만 싣는다.
 - 워크스페이스가 자기 템플릿을 더하는 폴더는 만들지 않는다(§8).
-- 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 한다.
+- 공유 앱·Discord 토큰을 TOML 로 옮기는 일은 #59126 이 했다(병합).
 
 ## 5. 순서
 

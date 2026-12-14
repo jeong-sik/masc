@@ -710,7 +710,7 @@ let reader_of_declaration ~endpoint path =
 
 let declaration_invalid fmt = Printf.ksprintf (fun m -> Error (Reader_declaration_invalid m)) fmt
 
-let reader_of_table entries =
+let declaration_of_table entries =
   match List.find_opt (fun (key, _) -> not (List.exists (String.equal key) known_keys)) entries with
   | Some (key, _) -> declaration_invalid "[%s] has unknown key %S" repositories_table key
   | None ->
@@ -722,7 +722,7 @@ let reader_of_table entries =
           bad endpoint is invalid rather than silently defaulted. *)
        (match endpoint_of_entries entries with
         | Error reason -> Error (Reader_declaration_invalid reason)
-        | Ok endpoint -> reader_of_declaration ~endpoint path)
+        | Ok endpoint -> Ok (endpoint, path))
      | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _) | Some (Otoml.TomlBoolean _)
      | Some (Otoml.TomlOffsetDateTime _) | Some (Otoml.TomlLocalDateTime _)
      | Some (Otoml.TomlLocalDate _) | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
@@ -731,6 +731,38 @@ let reader_of_table entries =
          "[%s] %s must be an absolute file path string"
          repositories_table
          github_token_file_key)
+
+(* Cache only the pure TOML declaration of runtime.toml by exact text bytes,
+   never the token file contents: [reader_of_declaration] still reads the token
+   file on every resolve so replacing the token takes effect immediately. *)
+type kept_declaration =
+  { content : string
+  ; declaration : (endpoint * string, reader) result
+  }
+
+let last_declaration : kept_declaration option Atomic.t = Atomic.make None
+
+let declaration_of_toml_text text =
+  match Atomic.get last_declaration with
+  | Some last when String.equal last.content text -> last.declaration
+  | Some _ | None ->
+    let declaration =
+      match Otoml.Parser.from_string_result text with
+      | Error reason -> Error (Reader_declaration_invalid reason)
+      | Ok toml ->
+        (match Otoml.find_opt toml Fun.id [ repositories_table ] with
+         | None -> Error Reader_not_declared
+         | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
+           declaration_of_table entries
+         | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
+         | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
+         | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
+         | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _)
+         | Some (Otoml.TomlTableArray _) ->
+           declaration_invalid "[%s] must be a table" repositories_table)
+    in
+    Atomic.set last_declaration (Some { content = text; declaration });
+    declaration
 
 let resolve_reader ~(config : Workspace.config) =
   let base_path = config.base_path in
@@ -741,17 +773,9 @@ let resolve_reader ~(config : Workspace.config) =
     match Safe_ops.read_file_safe path with
     | Error reason -> Error (Reader_declaration_invalid reason)
     | Ok text ->
-      (match Otoml.Parser.from_string_result text with
-       | Error reason -> Error (Reader_declaration_invalid reason)
-       | Ok toml ->
-         (match Otoml.find_opt toml Fun.id [ repositories_table ] with
-          | None -> Error Reader_not_declared
-          | Some (Otoml.TomlTable entries | Otoml.TomlInlineTable entries) ->
-            reader_of_table entries
-          | Some (Otoml.TomlString _) | Some (Otoml.TomlInteger _) | Some (Otoml.TomlFloat _)
-          | Some (Otoml.TomlBoolean _) | Some (Otoml.TomlOffsetDateTime _)
-          | Some (Otoml.TomlLocalDateTime _) | Some (Otoml.TomlLocalDate _)
-          | Some (Otoml.TomlLocalTime _) | Some (Otoml.TomlArray _) | Some (Otoml.TomlTableArray _) -> declaration_invalid "[%s] must be a table" repositories_table)))
+      (match declaration_of_toml_text text with
+       | Error err -> Error err
+       | Ok (endpoint, token_path) -> reader_of_declaration ~endpoint token_path))
 
 (* A digest, so the snapshot can tell a new token from the refused one without
    holding either. *)

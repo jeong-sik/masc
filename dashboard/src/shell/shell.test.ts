@@ -1868,9 +1868,9 @@ describe('Proposal A+ Shell components', () => {
     }
   })
 
-  it('carries over unsettled in-flight HITL sources when a scoped refresh aborts an earlier refresh', async () => {
+  it('preserves unsettled in-flight HITL sources without aborting them when a disjoint scoped refresh runs', async () => {
     authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
-    let firstApprovalsPending = true
+    let approvalsAborts = 0
     const fetchedUrls: string[] = []
     let releaseFirstApprovals: () => void = () => {}
     const firstApprovalsGate = new Promise<void>((resolve) => {
@@ -1883,22 +1883,21 @@ describe('Proposal A+ Shell components', () => {
       const url = String(input)
       fetchedUrls.push(url)
       if (isKeeperToolApprovalsRead(url)) {
-        if (firstApprovalsPending) {
-          firstApprovalsPending = false
-          return await new Promise<Response>((resolve, reject) => {
-            const onAbort = () => reject(new DOMException('aborted', 'AbortError'))
-            if (init?.signal?.aborted) {
-              onAbort()
-              return
-            }
-            init?.signal?.addEventListener('abort', onAbort, { once: true })
-            void firstApprovalsGate.then(() => {
-              resolve(okJson({ data: keeperToolApprovalsData() }))
-            })
+        return await new Promise<Response>((resolve, reject) => {
+          const onAbort = () => {
+            approvalsAborts += 1
+            reject(new DOMException('aborted', 'AbortError'))
+          }
+          if (init?.signal?.aborted) {
+            onAbort()
+            return
+          }
+          init?.signal?.addEventListener('abort', onAbort, { once: true })
+          void firstApprovalsGate.then(() => {
+            resolve(okJson({
+              data: keeperToolApprovalsData([{ approvalId: 'apr-inflight', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
+            }))
           })
-        }
-        return okJson({
-          data: keeperToolApprovalsData([{ approvalId: 'apr-carried', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
         })
       }
       if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
@@ -1920,16 +1919,162 @@ describe('Proposal A+ Shell components', () => {
     const firstRefresh = refreshPendingHitl(mockFetch as unknown as typeof fetch)
     await new Promise((r) => setTimeout(r, 10))
 
-    // Scoped refresh aborts the still-in-flight approvals request and must carry it over.
+    // Disjoint scoped refresh must NOT abort the in-flight approvals request.
     const scopedRefresh = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['planning'] })
-    releaseFirstApprovals()
-    await Promise.all([firstRefresh, scopedRefresh])
-
+    await scopedRefresh
+    expect(approvalsAborts).toBe(0)
     expect(hitlSourceStatus.value.planning.kind).toBe('ok')
-    expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
-    expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-carried'])
     expect(pendingGoalConfirmations.value.map((g) => g.goalId)).toEqual(['goal-1'])
-    expect(fetchedUrls.filter(isKeeperToolApprovalsRead).length).toBe(2)
+
+    releaseFirstApprovals()
+    await firstRefresh
+
+    expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
+    expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-inflight'])
+    expect(fetchedUrls.filter(isKeeperToolApprovalsRead).length).toBe(1)
+  })
+
+  it('coalesces overlapping refreshes for the same HITL source into one trailing pass without aborting mid-flight', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    let approvalsCalls = 0
+    let approvalsAborts = 0
+    let releaseFirstApprovals: () => void = () => {}
+    const firstApprovalsGate = new Promise<void>((resolve) => {
+      releaseFirstApprovals = resolve
+    })
+    const okJson = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        approvalsCalls += 1
+        if (approvalsCalls === 1) {
+          return await new Promise<Response>((resolve, reject) => {
+            const onAbort = () => {
+              approvalsAborts += 1
+              reject(new DOMException('aborted', 'AbortError'))
+            }
+            if (init?.signal?.aborted) {
+              onAbort()
+              return
+            }
+            init?.signal?.addEventListener('abort', onAbort, { once: true })
+            void firstApprovalsGate.then(() => {
+              resolve(okJson({
+                data: keeperToolApprovalsData([{ approvalId: 'apr-first', keeper: 'k1', toolCallId: 'tc-1', tool: 'bash' }]),
+              }))
+            })
+          })
+        }
+        return okJson({
+          data: keeperToolApprovalsData([{ approvalId: 'apr-trailing', keeper: 'k1', toolCallId: 'tc-2', tool: 'bash' }]),
+        })
+      }
+      return okJson({ ok: true })
+    })
+
+    const first = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['approvals'] })
+    await new Promise((r) => setTimeout(r, 10))
+
+    // Two overlapping bursts coalesce into a single trailing refresh without aborting.
+    const second = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['approvals'] })
+    const third = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['approvals'] })
+    expect(approvalsAborts).toBe(0)
+    expect(approvalsCalls).toBe(1)
+
+    releaseFirstApprovals()
+    await Promise.all([first, second, third])
+
+    expect(approvalsAborts).toBe(0)
+    expect(approvalsCalls).toBe(2)
+    expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
+    expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-trailing'])
+  })
+
+  it('resets hitlLoading to false when sessionEpoch changes mid-flight without starting a new read', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    let releaseApprovals!: () => void
+    const approvalsGate = new Promise<void>((resolve) => {
+      releaseApprovals = resolve
+    })
+    const okJson = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (isKeeperToolApprovalsRead(String(input))) {
+        return await new Promise<Response>((resolve, reject) => {
+          const onAbort = () => reject(new DOMException('aborted', 'AbortError'))
+          if (init?.signal?.aborted) {
+            onAbort()
+            return
+          }
+          init?.signal?.addEventListener('abort', onAbort, { once: true })
+          void approvalsGate.then(() => resolve(okJson({ data: keeperToolApprovalsData() })))
+        })
+      }
+      return okJson({ ok: true })
+    })
+
+    const stopShell = installShellObservers(mockFetch as unknown as typeof fetch)
+    try {
+      const pending = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['approvals'] })
+      await new Promise((r) => setTimeout(r, 10))
+      expect(hitlLoading.value).toBe(true)
+
+      // Sign out + bump epoch while approvals is still in flight.
+      authSession.value = { kind: 'signed_out', authMethods: AUTH_METHODS }
+      sessionEpoch.value = sessionEpoch.peek() + 1
+      await pending
+      expect(hitlLoading.value).toBe(false)
+    } finally {
+      releaseApprovals()
+      stopShell()
+    }
+  })
+
+  it('preserves an explicit unscoped HITL retry coalesced onto an in-flight source that returns 403', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin', authMethods: AUTH_METHODS })
+    let approvalsCalls = 0
+    let releaseFirst!: () => void
+    const firstGate = new Promise<void>((resolve) => {
+      releaseFirst = resolve
+    })
+    const okJson = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const mockFetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (isKeeperToolApprovalsRead(url)) {
+        approvalsCalls += 1
+        if (approvalsCalls === 1) {
+          await firstGate
+          return new Response(JSON.stringify({ error: 'forbidden' }), {
+            status: 403,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return okJson({
+          data: keeperToolApprovalsData([{ approvalId: 'apr-retried', keeper: 'k1', toolCallId: 'tc-9', tool: 'bash' }]),
+        })
+      }
+      if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
+      if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
+      if (url.includes('/graphql')) {
+        return okJson({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+      }
+      if (url.includes('/api/v1/verification/requests')) return okJson({ requests: [] })
+      return okJson({ ok: true })
+    })
+
+    const scoped = refreshPendingHitl(mockFetch as unknown as typeof fetch, { sources: ['approvals'] })
+    await new Promise((r) => setTimeout(r, 10))
+    const explicitRetry = refreshPendingHitl(mockFetch as unknown as typeof fetch)
+
+    releaseFirst()
+    await Promise.all([scoped, explicitRetry])
+
+    expect(approvalsCalls).toBe(2)
+    expect(hitlSourceStatus.value.approvals.kind).toBe('ok')
+    expect(pendingApprovals.value.map((a) => a.approvalId)).toEqual(['apr-retried'])
   })
 
   describe('provenance build probe', () => {

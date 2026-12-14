@@ -470,7 +470,9 @@ let test_router_serves_png_with_a_strong_tag () =
     let first = get ~router ~headers (path ~size:"72" keeper) in
     check int "200 with read credential" 200 first.status;
     check string "content type" "image/png" (header first "content-type");
-    check string "revalidate" "no-cache" (header first "cache-control");
+    check string "private avatar cache" "private, max-age=60, stale-while-revalidate=300"
+      (header first "cache-control");
+    check string "200 varies on credentials" "Cookie, Authorization" (header first "vary");
     let tag = header first "etag" in
     check bool "strong tag" false (String.starts_with ~prefix:"W/" tag);
     let width, height, _, _ = ihdr first.body in
@@ -483,6 +485,9 @@ let test_router_serves_png_with_a_strong_tag () =
     check int "304 on the tag" 304 cached.status;
     check string "no body on 304" "" cached.body;
     check string "304 repeats the tag" tag (header cached "etag");
+    check string "304 repeats private cache policy" "private, max-age=60, stale-while-revalidate=300"
+      (header cached "cache-control");
+    check string "304 varies on credentials" "Cookie, Authorization" (header cached "vary");
     let listed = get ~router ~headers ~if_none_match:("\"stale\", " ^ tag) (path ~size:"72" keeper) in
     check int "304 when the tag is in a list" 304 listed.status;
     let weak = get ~router ~headers ~if_none_match:("W/" ^ tag) (path ~size:"72" keeper) in
@@ -1390,6 +1395,8 @@ beanie = %d
     check bool "mismatch publishes no PNG" false (String.starts_with ~prefix:png_signature refused.body);
     let bound = get ~router ~headers:reader (bound_path ~size:"96" expected keeper) in
     check int "matching equipment publishes current B" 200 bound.status;
+    check string "equipment-bound portrait revalidates" "no-cache" (header bound "cache-control");
+    check string "equipment-bound portrait varies on credentials" "Cookie, Authorization" (header bound "vary");
     check string "bound and unbound B share actual PNG"
       (get ~router ~headers:reader (path ~size:"96" keeper)).body bound.body;
     check int "matching equipment preserves 304" 304

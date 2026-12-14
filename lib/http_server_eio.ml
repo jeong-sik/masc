@@ -401,19 +401,19 @@ module Response = struct
          `Not_modified)
       ""
 
-  let bytes_not_modified ~etag ~cache_control reqd =
+  let bytes_not_modified ?(extra_headers = []) ~etag ~cache_control reqd =
     Http_reqd.respond_with_string reqd
       (Httpun.Response.create
-         ~headers:(Httpun.Headers.of_list (bytes_validator ~etag ~cache_control))
+         ~headers:(Httpun.Headers.of_list (bytes_validator ~etag ~cache_control @ extra_headers))
          `Not_modified)
       ""
 
-  let bytes_cached ~etag ~cache_control ~request ~content_type body reqd =
+  let bytes_cached ?(extra_headers = []) ~etag ~cache_control ~request ~content_type body reqd =
     if request_holds_tag ~etag request
-    then bytes_not_modified ~etag ~cache_control reqd
+    then bytes_not_modified ~extra_headers ~etag ~cache_control reqd
     else
       Http_reqd.respond_with_string reqd
-        (response ~after_headers:(bytes_validator ~etag ~cache_control) ~content_type `OK body)
+        (response ~after_headers:(bytes_validator ~etag ~cache_control @ extra_headers) ~content_type `OK body)
         body
 
   let not_found reqd =

@@ -23,20 +23,44 @@ import { addShellNotifications } from './store'
 /** Resolutions cost one read each; past this the row says only that the ask left. */
 export const MAX_ASK_RESOLUTION_READS_PER_REFRESH = 5
 
+export type NotificationFeedKey = 'board' | 'tasks' | 'asks' | 'schedules'
+
+const ALL_NOTIFICATION_FEEDS: readonly NotificationFeedKey[] = ['board', 'tasks', 'asks', 'schedules']
+
 const differ = new NotificationDiffer()
 let inFlight = false
+const queuedFeeds = new Set<NotificationFeedKey>()
+let queuedReason: FetchReason = 'sse'
+let queuedEpoch: number | null = null
 
-export async function refreshNotifications(reason: FetchReason): Promise<void> {
-  if (inFlight || !canAccessMemberWorkspace(authSession.peek())) return
+export async function refreshNotifications(
+  reason: FetchReason,
+  opts?: { readonly feeds?: readonly NotificationFeedKey[] },
+): Promise<void> {
+  if (!canAccessMemberWorkspace(authSession.peek())) return
+  const requested = opts?.feeds?.length ? opts.feeds : ALL_NOTIFICATION_FEEDS
+  if (inFlight) {
+    const curEpoch = sessionEpoch.peek()
+    if (queuedEpoch !== curEpoch) {
+      queuedFeeds.clear()
+      queuedReason = reason
+      queuedEpoch = curEpoch
+    } else if (queuedReason !== 'manual' || reason === 'manual') {
+      queuedReason = reason
+    }
+    for (const feed of requested) queuedFeeds.add(feed)
+    return
+  }
   inFlight = true
   const epoch = sessionEpoch.peek()
+  const feedSet = new Set<NotificationFeedKey>(requested)
   try {
     const observedAt = Date.now()
     const [board, tasks, asks, schedules] = await Promise.all([
-      readBoardFeed(reason),
-      readTasksFeed(reason),
-      readOpenAsksFeed(reason),
-      readSchedulesFeed(reason),
+      feedSet.has('board') ? readBoardFeed(reason) : Promise.resolve(null),
+      feedSet.has('tasks') ? readTasksFeed(reason) : Promise.resolve(null),
+      feedSet.has('asks') ? readOpenAsksFeed(reason) : Promise.resolve(null),
+      feedSet.has('schedules') ? readSchedulesFeed(reason) : Promise.resolve(null),
     ])
     // The session or workspace changed while reading: the snapshots belong to
     // the previous one and would read as a flood of additions and removals.
@@ -65,10 +89,32 @@ export async function refreshNotifications(reason: FetchReason): Promise<void> {
     // A read that throws leaves every baseline as it was; the next refresh reads again.
   } finally {
     inFlight = false
+    const curEpoch = sessionEpoch.peek()
+    if (
+      queuedFeeds.size > 0
+      && queuedEpoch === curEpoch
+      && canAccessMemberWorkspace(authSession.peek())
+    ) {
+      const nextFeeds = Array.from(queuedFeeds)
+      const nextReason = queuedReason
+      queuedFeeds.clear()
+      queuedReason = 'sse'
+      queuedEpoch = null
+      void refreshNotifications(nextReason, { feeds: nextFeeds })
+    } else {
+      queuedFeeds.clear()
+      queuedReason = 'sse'
+      queuedEpoch = null
+    }
   }
 }
 
 /** Forgets every baseline; the next accepted snapshot per feed primes again. */
-export function resetNotificationEngine(): void {
+export function resetNotificationEngine(opts?: { readonly preserveCurrentEpochQueue?: boolean }): void {
+  if (!opts?.preserveCurrentEpochQueue || queuedEpoch !== sessionEpoch.peek()) {
+    queuedFeeds.clear()
+    queuedReason = 'sse'
+    queuedEpoch = null
+  }
   differ.reset()
 }

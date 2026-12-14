@@ -101,6 +101,12 @@ let revision_to_json r = `Assoc (revision_fields r)
 let summary_to_json ~id r =
   `Assoc (("id", `String id) :: ("url", `String (url id)) :: revision_fields r)
 
+(* Listing payloads carry metadata and the content-addressed blob identity
+   (sha256, bytes, mime) without repeating kilobytes of HTML/Markdown preview
+   text per row; single-document reads still return full content and summary. *)
+let list_summary_to_json ~id r =
+  summary_to_json ~id { r with body = Tool_output.with_preview r.body "" }
+
 let publication_to_json ?(media_refs = []) ?(missing_media_refs = []) ~id r =
   let missing_fields =
     match missing_media_refs with

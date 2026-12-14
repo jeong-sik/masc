@@ -447,10 +447,12 @@ let sum_tallies = function
   | [] -> None
   | first :: rest -> Some (List.fold_left merge_tally first rest)
 
+let tally_at tallies ~patch_id ~cable_id ~ends =
+  find_at_ends (under tallies ~patch_id ~cable_id) ends
+
 let tally_of tallies ~patch_id (cable : Patchbay_signal.cable) =
-  find_at_ends
-    (under tallies ~patch_id ~cable_id:cable.id)
-    (Patchbay_signal.ends_of_cable cable)
+  tally_at tallies ~patch_id ~cable_id:cable.id
+    ~ends:(Patchbay_signal.ends_of_cable cable)
 
 let tally_under tallies ~patch_id ~cable_id =
   sum_tallies (List.map snd (under tallies ~patch_id ~cable_id))
@@ -550,14 +552,9 @@ let waiting_by_cable rows ~pending =
     Cable_map.empty
     (List.sort_uniq Pair.compare pending)
 
-let sum_waiting = function
-  | [] -> None
-  | (first : waiting) :: rest -> Some (List.fold_left merge_waiting first rest)
+let waiting_at waitings ~patch_id ~cable_id ~ends =
+  find_at_ends (under waitings ~patch_id ~cable_id) ends
 
 let waiting_of waitings ~patch_id (cable : Patchbay_signal.cable) =
-  find_at_ends
-    (under waitings ~patch_id ~cable_id:cable.id)
-    (Patchbay_signal.ends_of_cable cable)
-
-let waiting_under waitings ~patch_id ~cable_id =
-  sum_waiting (List.map snd (under waitings ~patch_id ~cable_id))
+  waiting_at waitings ~patch_id ~cable_id:cable.id
+    ~ends:(Patchbay_signal.ends_of_cable cable)

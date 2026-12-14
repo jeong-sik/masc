@@ -5724,6 +5724,7 @@
   masc.patchbay
   masc.patchbay_fusion
   masc.patchbay_stage
+  masc.patchbay_task_input
   masc_schedule))
 
 

@@ -87,8 +87,9 @@ val make_fields :
     a stored patch gets, and [patchbayReseat] reads it with another module in
     a seat it names ({!Patchbay_reseat}); neither stores anything.
     [patchbayCablePassages] reads the newest lines the passage record holds
-    for one cable ({!Patchbay_passage_store.cable_lines}); a caller that is
-    not an operator reads the host paths in them as placeholders.
+    for one cable's two jacks ({!Patchbay_passage_store.cable_lines_at}); a
+    caller that is not an operator reads the host paths in them as
+    placeholders.
     It also says, for each line that added a row to a Keeper's queue, whether
     the queue holds the row at the time of the call.
     Must be invoked exactly once at top level when constructing the schema so

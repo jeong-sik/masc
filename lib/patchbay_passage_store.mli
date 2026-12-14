@@ -51,6 +51,19 @@ val cable_lines :
     lines are found. Lines of one day keep the order they were written in.
     A line that is not a passage line is passed over. *)
 
+val cable_lines_at :
+  masc_root:string ->
+  now:float ->
+  patch_id:string ->
+  cable_id:string ->
+  ends:Patchbay_signal.cable_ends ->
+  limit:int ->
+  (cable_lines, string) result
+(** Like {!cable_lines}, restricted to lines written with [ends]
+    ({!Patchbay_signal.equal_cable_ends}). Lines from an earlier wiring that
+    reused the same [cable_id] with different jacks are excluded from both
+    [newest] and [total]. *)
+
 val waiting :
   masc_root:string ->
   pending:(string * string * float) list ->

@@ -378,12 +378,14 @@ let note ~path ~now reason =
           let next = { file with held = Some (hold ~now reason file.held) } in
           if equal_file file next then Ok () else unusable (save path next))
 
-(* The row's event is routed, and then the file is saved. A Keeper's queue
-   that does not take the event leaves a line in the passage record, and the
-   cursor still moves past the row. While the server shuts down, or while a
-   patch could not be read, the row is not passed: [None], and the cursor
-   stays where it is for the next pass ({!Patchbay_runtime.emit_kept}). The
-   rack shows a patch that could not be read. *)
+(* The row's event is routed, and then the file is saved. A settled refusal
+   (such as a Keeper whose shutdown holds its intake) leaves a line in the
+   passage record and the cursor moves past the row. While the server shuts
+   down, while a patch could not be read, or when a receiver fails with a
+   retryable error (such as a queue storage or ledger read failure), the row
+   is not passed: [None], and the cursor stays where it is for the next pass
+   ({!Patchbay_runtime.emit_kept}). The rack shows a patch that could not be
+   read. *)
 let ring ~config ~now ~path ~on_disk next (signal : Source.signal) =
   if_unmoved ~path ~on_disk (fun (_ : file option) ->
       match
@@ -393,6 +395,10 @@ let ring ~config ~now ~path ~on_disk next (signal : Source.signal) =
       | Error `Server_stopping -> Ok None
       | Error (`Patches_unread detail) ->
           warn "the row waits for the next pass: %s" detail;
+          Ok None
+      | Error (`Receiver_refused detail) ->
+          warn "a receiver refused the event, so the row waits for the next pass: %s"
+            detail;
           Ok None
       | Ok effects ->
           let* () = unusable (save path next) in

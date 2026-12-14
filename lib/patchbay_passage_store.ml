@@ -179,24 +179,34 @@ let lines_of_tally (tally : P.tally) =
 
 (* A day file is in the order it was written, so consing leaves the day's
    newest line first. *)
-let take_cable_line ~patch_id ~cable_id found entry =
+let take_cable_line ~patch_id ~cable_id ~ends found entry =
   match line_of_entry entry with
   | Ok (line : P.t)
     when String.equal line.patch_id patch_id
-         && String.equal line.cable_id cable_id ->
+         && String.equal line.cable_id cable_id
+         &&
+         (match ends with
+         | None -> true
+         | Some expected -> Patchbay_signal.equal_cable_ends line.ends expected)
+    ->
       line :: found
   | Ok _ | Error _ -> found
 
-let cable_lines ~masc_root ~now ~patch_id ~cable_id ~limit =
+let cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
   guarded (fun () ->
       let store = Dated_jsonl.open_store (location masc_root) in
       let* lines = refresh_lines store ~masc_root ~now in
+      let tally_of_file (file : reading) =
+        match ends with
+        | None -> P.tally_under file.tallies ~patch_id ~cable_id
+        | Some ends -> P.tally_at file.tallies ~patch_id ~cable_id ~ends
+      in
       (* How many lines of the cable each day holds, newest day first. A day
          whose file was rotated has more than one file, one after another. *)
       let days =
         Days.fold lines ~init:[]
           ~f:(fun newer (day : Days.day) (file : reading) ->
-            match P.tally_under file.tallies ~patch_id ~cable_id with
+            match tally_of_file file with
             | None -> newer
             | Some tally -> (
                 let count = lines_of_tally tally in
@@ -220,7 +230,7 @@ let cable_lines ~masc_root ~now ~patch_id ~cable_id ~limit =
         | (day, _) :: older -> (
             match
               Days.refresh store ~days:[ day ] ~init:[]
-                ~f:(take_cable_line ~patch_id ~cable_id)
+                ~f:(take_cable_line ~patch_id ~cable_id ~ends)
                 Days.empty
             with
             | Error error -> Error (read_error error)
@@ -237,6 +247,13 @@ let cable_lines ~masc_root ~now ~patch_id ~cable_id ~limit =
                   older)
       in
       gather [] 0 limit days)
+
+let cable_lines ~masc_root ~now ~patch_id ~cable_id ~limit =
+  cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends:None ~limit
+
+let cable_lines_at ~masc_root ~now ~patch_id ~cable_id ~ends ~limit =
+  cable_lines_filtered ~masc_root ~now ~patch_id ~cable_id ~ends:(Some ends)
+    ~limit
 
 let waiting ~masc_root ~pending =
   match pending with

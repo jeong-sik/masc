@@ -1976,6 +1976,88 @@ let test_a_cables_newest_lines_come_first () =
     [ "ev-6"; "ev-5"; "ev-4"; "ev-1" ]
     (events (read ~limit:10))
 
+(* Reusing a cable id with different jacks keeps each wiring's passage lines
+   and waiting count separate: [cable_lines_at] and [waiting_at] match both
+   ends, as [tally_of] and [waiting_of] do on the rack. *)
+let test_reused_cable_id_keeps_passage_lines_apart_by_ends () =
+  with_workspace @@ fun ~base_path:_ ~config_root:_ ~config ->
+  let masc_root = Workspace.masc_dir config in
+  let now = Unix.gettimeofday () in
+  let old_ends : Patchbay_signal.cable_ends =
+    {
+      from_end = { FC.owner = FC.Mod_tasks; port = FC.Out_task_submitted };
+      to_end = { FC.target = FC.Mod_keeper "alpha"; port = FC.In_keeper_inbox };
+    }
+  in
+  let new_ends : Patchbay_signal.cable_ends =
+    {
+      from_end = { FC.owner = FC.Mod_tasks; port = FC.Out_task_created };
+      to_end = { FC.target = FC.Mod_keeper "beta"; port = FC.In_keeper_inbox };
+    }
+  in
+  let line ~at ~ends ~keeper ~event_id : Patchbay_passage.t =
+    {
+      at;
+      patch_id = "p";
+      cable_id = "cable-1";
+      ends;
+      envelope = task_submitted ~event_id ~task_id:("task-" ^ event_id);
+      receiver = Patchbay_passage.Keeper { name = keeper; wake = FC.Wake_carry };
+      outcome = Patchbay_passage.Delivered { row_id = Some event_id };
+    }
+  in
+  List.iter
+    (fun line ->
+      match Masc.Patchbay_passage_store.append ~masc_root line with
+      | Ok () -> ()
+      | Error detail -> Alcotest.failf "append: %s" detail)
+    [ line ~at:(now -. 3.0) ~ends:old_ends ~keeper:"alpha" ~event_id:"ev-old-1"
+    ; line ~at:(now -. 2.0) ~ends:old_ends ~keeper:"alpha" ~event_id:"ev-old-2"
+    ; line ~at:(now -. 1.0) ~ends:new_ends ~keeper:"beta" ~event_id:"ev-new-1"
+    ];
+  let read_at ends =
+    match
+      Masc.Patchbay_passage_store.cable_lines_at ~masc_root ~now ~patch_id:"p"
+        ~cable_id:"cable-1" ~ends ~limit:10
+    with
+    | Ok lines -> lines
+    | Error detail -> Alcotest.failf "cable_lines_at: %s" detail
+  in
+  let events (lines : Masc.Patchbay_passage_store.cable_lines) =
+    List.map
+      (fun (line : Patchbay_passage.t) -> line.envelope.event_id)
+      lines.newest
+  in
+  let for_new = read_at new_ends in
+  Alcotest.(check (list string))
+    "new ends see only lines written for those ends" [ "ev-new-1" ]
+    (events for_new);
+  Alcotest.(check int) "new ends total excludes old wiring" 1 for_new.total;
+  let for_old = read_at old_ends in
+  Alcotest.(check (list string))
+    "old ends keep their own lines newest first" [ "ev-old-2"; "ev-old-1" ]
+    (events for_old);
+  Alcotest.(check int) "old ends total counts only old wiring" 2 for_old.total;
+  match
+    Masc.Patchbay_passage_store.waiting ~masc_root
+      ~pending:[ ("alpha", "ev-old-1", now -. 3.0) ]
+  with
+  | Error detail -> Alcotest.failf "waiting: %s" detail
+  | Ok waitings ->
+      Alcotest.(check bool)
+        "old wiring's queued row does not count under new ends" true
+        (Option.is_none
+           (Patchbay_passage.waiting_at waitings ~patch_id:"p"
+              ~cable_id:"cable-1" ~ends:new_ends));
+      (match
+         Patchbay_passage.waiting_at waitings ~patch_id:"p" ~cable_id:"cable-1"
+           ~ends:old_ends
+       with
+      | Some (held : Patchbay_passage.waiting) ->
+          Alcotest.(check int) "old ends still count their waiting row" 1
+            held.rows
+      | None -> Alcotest.fail "expected waiting row under old ends")
+
 (* A Task's submission told through the hook the backlog calls points at the
    Goal the Task is linked to, so a goal filter on the submission jack hears
    the Tasks of its Goal. When the link registry does not read, the
@@ -2496,6 +2578,78 @@ let test_an_event_routed_again_reaches_the_member_that_took_it () =
         "routed again, the event adds no row to the other member" [ first ]
         (holders ()))
 
+(* A queue storage failure keeps the Task outbox row so the next recovery pass
+   delivers it once the store is readable again. A single Keeper's shutdown
+   fence is a settled refusal that does not stall the outbox for other
+   receivers. *)
+let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
+  with_workspace @@ fun ~base_path ~config_root ~config ->
+  write_carry_patch ~config_root ~name:"task-retry"
+    [ carry_cable ~id:"c-watch" ~from:"domain:tasks.out.task_submitted"
+        ~to_:"keeper:watcher.in.inbox"
+    ];
+  let outbox_head () =
+    Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs
+  in
+  let queue_path =
+    Filename.concat
+      (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) "watcher")
+      "event-queue-v19.json"
+  in
+  mkdir_p queue_path;
+  with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"worker-1" ~task_id:"task-retry" ())
+        ();
+      Alcotest.(check bool)
+        "queue storage error leaves the Task outbox row pending" true
+        (Option.is_some (outbox_head ()));
+      Alcotest.(check bool)
+        "the failed delivery is recorded as Refused" true
+        (List.exists
+           (fun (line : Patchbay_passage.t) ->
+             String.equal line.cable_id "c-watch"
+             &&
+             match line.outcome with
+             | Patchbay_passage.Refused _ -> true
+             | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+             | Patchbay_passage.Not_delivered _ ->
+                 false)
+           (passage_lines ~config));
+      cleanup_dir queue_path;
+      Patchbay_runtime.recover_sources ~config;
+      Alcotest.(check bool)
+        "recover_sources drains the Task outbox once the queue is readable" true
+        (Option.is_none (outbox_head ()));
+      Alcotest.(check int)
+        "the Keeper receives the retried Task event once" 1
+        (List.length (queued_events ~config "watcher"));
+      let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+      (match
+         Masc.Keeper_shutdown_intake_fence.begin_shutdown ~base_path
+           ~keeper_name:"watcher" ~operation_id
+       with
+      | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
+      | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
+          Alcotest.fail "watcher was already shutting down");
+      Fun.protect
+        ~finally:(fun () ->
+          ignore
+            (Masc.Keeper_shutdown_intake_fence.rollback_shutdown ~base_path
+               ~keeper_name:"watcher" ~operation_id
+              : Masc.Keeper_shutdown_intake_fence.rollback_result))
+        (fun () ->
+          publish_committed_move config
+            (submitted_move ~agent_name:"worker-1" ~task_id:"task-shutdown" ())
+            ());
+      Alcotest.(check bool)
+        "a Keeper shutdown fence does not stall the Task outbox" true
+        (Option.is_none (outbox_head ()));
+      Alcotest.(check int)
+        "the shutdown-refused event was not queued" 1
+        (List.length (queued_events ~config "watcher")))
+
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "routing"
@@ -2580,6 +2734,9 @@ let () =
             `Quick test_a_delivery_is_a_line_of_the_passage_record
         ; Alcotest.test_case "a cable's newest lines come first" `Quick
             test_a_cables_newest_lines_come_first
+        ; Alcotest.test_case
+            "a reused cable id keeps passage lines and waiting apart by ends"
+            `Quick test_reused_cable_id_keeps_passage_lines_apart_by_ends
         ; Alcotest.test_case "an unread declaration is not an empty group"
             `Quick test_an_unread_declaration_is_not_an_empty_group
         ] )
@@ -2607,5 +2764,8 @@ let () =
         ; Alcotest.test_case
             "an event routed again reaches the member that took it" `Quick
             test_an_event_routed_again_reaches_the_member_that_took_it
+        ; Alcotest.test_case
+            "a queue storage failure keeps the Task outbox row until recovered"
+            `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row
         ] )
     ]

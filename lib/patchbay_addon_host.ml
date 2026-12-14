@@ -176,13 +176,20 @@ let advance ~(config : Workspace.config) ~masc_dir ~request_id =
   with_ledger (fun () ->
       AD.advance_request ~masc_dir ~now ~lane:(lane ~config ()) ~request_id)
 
+type act_outcome =
+  | Act_delivered of { row_id : string }
+  | Act_already_held of { row_id : string }
+  | Act_not_delivered of Patchbay_passage.not_delivered
+  | Act_aborted of string
+  | Act_retryable_refusal of string
+
 (* What the add-on did with an [Act] that was just sent. A receipt that
    closed as aborted is the worker's refusal, or a request that could not be
    built. *)
-let outcome_of_sent ~request_id : AD.progress -> Patchbay_passage.outcome =
+let outcome_of_sent ~request_id : AD.progress -> act_outcome =
   function
   | AD.Closed { AC.phase = AC.Emitted (AC.Action_aborted { reason }); _ } ->
-      Patchbay_passage.Refused { detail = reason }
+      Act_aborted reason
   | AD.Closed
       { AC.phase =
           ( AC.Emitted (AC.Action_confirmed _)
@@ -191,7 +198,7 @@ let outcome_of_sent ~request_id : AD.progress -> Patchbay_passage.outcome =
       ; _
       }
   | AD.Waiting_on_worker _ | AD.Owes_completed_signal _ ->
-      Patchbay_passage.Delivered { row_id = Some request_id }
+      Act_delivered { row_id = request_id }
 
 (* The webhook sender for a request made for a Fusion ending, built before
    the request takes its receipt: a result that cannot be read then leaves no
@@ -210,7 +217,7 @@ let prepared_for ~config ~masc_dir ~terminal (req : AD.request) =
           |> Result.map_error Patchbay_webhook_outbound.error_to_string)
 
 let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
-    Patchbay_passage.outcome =
+    act_outcome =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
   let terminal = Patchbay_webhook_outbound.terminal_of_event event in
@@ -229,7 +236,7 @@ let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
            cable=%s target=%s/%s action=%s request_id=%s"
           req.patch_id req.cable_id req.run_id req.installation_id
           req.action_id request_id;
-        Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
+        Act_not_delivered Patchbay_passage.Addon_not_live
     | Ok (AD.Not_dispatched (AD.Ambiguous_instances instance_ids)) ->
         Log.Keeper.warn
           "patchbay_addon_host: addon act not sent, %d live instances \
@@ -237,14 +244,14 @@ let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
           (List.length instance_ids)
           req.patch_id req.cable_id req.run_id req.installation_id
           req.action_id request_id;
-        Patchbay_passage.Not_delivered Patchbay_passage.Addon_ambiguous
+        Act_not_delivered Patchbay_passage.Addon_ambiguous
     | Ok (AD.Dispatched progress) ->
         let outcome = outcome_of_sent ~request_id progress in
         conclude ~masc_dir ~emit ~request_id (Ok (Some progress));
         outcome
     | Ok (AD.Continued progress) ->
         conclude ~masc_dir ~emit ~request_id (Ok (Some progress));
-        Patchbay_passage.Already_held { row_id = request_id }
+        Act_already_held { row_id = request_id }
     | Error detail ->
         (* [Act] may have reached the worker without an answer. Reading its
            receipt now settles which, and nothing is sent a second time. *)
@@ -252,7 +259,7 @@ let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
           request_id detail;
         conclude ~masc_dir ~emit ~request_id
           (advance ~config ~masc_dir ~request_id);
-        Patchbay_passage.Refused { detail }
+        Act_retryable_refusal detail
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -262,7 +269,7 @@ let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
       Log.Keeper.warn
         "patchbay_addon_host: addon act dispatch request_id=%s raised: %s"
         request_id detail;
-      Patchbay_passage.Refused { detail }
+      Act_retryable_refusal detail
 
 let settle ~(config : Workspace.config) ~emit ~request_id =
   let masc_dir = Workspace.masc_dir config in

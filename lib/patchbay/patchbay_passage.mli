@@ -135,13 +135,22 @@ val tally_line : tallies -> t -> tallies
 val merge_tallies : tallies -> tallies -> tallies
 (** The lines of both. The order of the two does not matter. *)
 
+val tally_at :
+  tallies ->
+  patch_id:string ->
+  cable_id:string ->
+  ends:Patchbay_signal.cable_ends ->
+  tally option
+(** What is counted for the lines under [cable_id] that were written with
+    [ends] ({!Patchbay_signal.equal_cable_ends}). [None] when there is no such
+    line. *)
+
 val tally_of :
   tallies -> patch_id:string -> Patchbay_signal.cable -> tally option
-(** What is counted for the cable as it is: the lines under its id that
-    were written with the two ends it has now
-    ({!Patchbay_signal.equal_cable_ends}). [None] when there is no such
-    line. A line a group's cable wrote for a member stays the cable's when
-    the member leaves the group: the line carries the group's jack. *)
+(** What is counted for the cable as it is: {!tally_at} with the two ends the
+    cable has now. [None] when there is no such line. A line a group's cable
+    wrote for a member stays the cable's when the member leaves the group: the
+    line carries the group's jack. *)
 
 val tally_under : tallies -> patch_id:string -> cable_id:string -> tally option
 (** Every line under the id, whatever the cable was when each was written.
@@ -186,11 +195,16 @@ val waiting_by_cable :
 (** [pending] names the rows the Keepers' queues still hold, each as Keeper
     name and event id. *)
 
+val waiting_at :
+  waitings ->
+  patch_id:string ->
+  cable_id:string ->
+  ends:Patchbay_signal.cable_ends ->
+  waiting option
+(** The rows still waiting that were added under [cable_id] with [ends], as
+    {!tally_at} counts its lines. [None] when none waits. *)
+
 val waiting_of :
   waitings -> patch_id:string -> Patchbay_signal.cable -> waiting option
 (** The rows still waiting that the cable added with the two ends it has
     now, as {!tally_of} counts its lines. [None] when none waits. *)
-
-val waiting_under :
-  waitings -> patch_id:string -> cable_id:string -> waiting option
-(** Every row waiting under the id. [None] when none waits. *)

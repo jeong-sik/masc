@@ -958,13 +958,12 @@ let load_passages ~(config : Workspace_utils.config) : passages =
         queues_unread;
       }
 
-(* The Keepers a line under the cable id added a row for, whatever the cable
-   was when the line was written. *)
-let row_keepers_under (reading : Patchbay_passage_store.reading) ~patch_id
-    ~cable_id =
+(* The Keepers a line under the cable id with [ends] added a row for. *)
+let row_keepers_at (reading : Patchbay_passage_store.reading) ~patch_id
+    ~cable_id ~ends =
   Option.fold ~none:[]
     ~some:(fun (tally : Patchbay_passage.tally) -> tally.row_keepers)
-    (Patchbay_passage.tally_under reading.tallies ~patch_id ~cable_id)
+    (Patchbay_passage.tally_at reading.tallies ~patch_id ~cable_id ~ends)
 
 (* The rows [held] finds among those still waiting. [None] when the queues
    were not read, or the queue of one of [row_keepers] was not: a row may
@@ -1052,16 +1051,15 @@ let line_in_queue (passages : passages) (line : Patchbay_passage.t) =
                  (name, line.envelope.event_id)
                  passages.rows_pending))
 
-(* The newest lines under a cable id, whatever the cable was when each was
-   written, then what the Keepers' queues hold of the rows those lines added.
-   The queues are read after the lines, so the second read asks every Keeper
-   a line names. *)
+(* The newest lines under a cable id written with [ends], then what the
+   Keepers' queues hold of the rows those lines added. The queues are read
+   after the lines, so the second read asks every Keeper a line names. *)
 let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
-    ~limit =
+    ~ends ~limit =
   match
-    Patchbay_passage_store.cable_lines
+    Patchbay_passage_store.cable_lines_at
       ~masc_root:(Workspace.masc_dir config)
-      ~now:(Time_compat.now ()) ~patch_id ~cable_id ~limit
+      ~now:(Time_compat.now ()) ~patch_id ~cable_id ~ends ~limit
   with
   | Error detail -> Error detail
   | Ok (lines : Patchbay_passage_store.cable_lines) -> (
@@ -1069,7 +1067,9 @@ let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
       match passages.passage_reading with
       | Error detail -> Error detail
       | Ok reading ->
-          let row_keepers = row_keepers_under reading ~patch_id ~cable_id in
+          let row_keepers =
+            row_keepers_at reading ~patch_id ~cable_id ~ends
+          in
           Ok
             {
               newest_lines =
@@ -1083,7 +1083,8 @@ let view_cable_lines ~(config : Workspace_utils.config) ~patch_id ~cable_id
               lines_total = lines.total;
               lines_waiting =
                 rows_waiting_view passages ~row_keepers (fun waiting ->
-                    Patchbay_passage.waiting_under waiting ~patch_id ~cable_id);
+                    Patchbay_passage.waiting_at waiting ~patch_id ~cable_id
+                      ~ends);
               lines_unread_queues =
                 List.filter
                   (fun keeper -> StringSet.mem keeper passages.queues_unread)
@@ -4260,45 +4261,58 @@ let make_fields (type ctx)
   let cable_passages_field =
     Schema.io_field "patchbayCablePassages"
       ~doc:
-        "The newest lines the passage record holds for one cable. Nothing is \
-         stored."
+        "The newest lines the passage record holds for one cable's two jacks. \
+         Nothing is stored."
       ~typ:(Schema.non_null passage_lines_result_typ)
       ~args:
         Arg.
           [ arg "patchId" ~typ:(non_null string)
           ; arg "cableId" ~typ:(non_null string)
+          ; arg "fromJack" ~typ:(non_null string)
+          ; arg "toJack" ~typ:(non_null string)
           ; arg "limit" ~typ:(non_null int)
           ]
-      ~resolve:(fun info () patch_id cable_id limit ->
+      ~resolve:(fun info () patch_id cable_id from_jack to_jack limit ->
         if limit < 1 then Error "limit must be at least 1"
         else
           match authorize_cable_passages info.ctx with
           | Error msg -> Error msg
-          | Ok (config, access) ->
-              Ok
-                (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                     let sanitize =
-                       sanitize_host_paths ~base_path:config.base_path
-                         ~config_root:(config_root_of config) ~access
-                     in
-                     match view_cable_lines ~config ~patch_id ~cable_id ~limit with
-                     | Ok lines ->
-                         passage_lines_as_lines
-                           {
-                             lines with
-                             newest_lines =
-                               List.map
-                                 (fun (view : passage_line_view) ->
+          | Ok (config, access) -> (
+              match Patchbay_first_class.parse_out_jack from_jack with
+              | Error detail -> Error ("invalid fromJack: " ^ detail)
+              | Ok from_end -> (
+                  match Patchbay_first_class.parse_in_jack to_jack with
+                  | Error detail -> Error ("invalid toJack: " ^ detail)
+                  | Ok to_end ->
+                      let ends = { Patchbay_signal.from_end; to_end } in
+                      Ok
+                        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                           (fun () ->
+                             let sanitize =
+                               sanitize_host_paths ~base_path:config.base_path
+                                 ~config_root:(config_root_of config) ~access
+                             in
+                             match
+                               view_cable_lines ~config ~patch_id ~cable_id
+                                 ~ends ~limit
+                             with
+                             | Ok lines ->
+                                 passage_lines_as_lines
                                    {
-                                     view with
-                                     passage_line =
-                                       passage_line_for_reader ~sanitize
-                                         view.passage_line;
-                                   })
-                                 lines.newest_lines;
-                           }
-                     | Error detail ->
-                         passage_lines_as_unreadable (sanitize detail))))
+                                     lines with
+                                     newest_lines =
+                                       List.map
+                                         (fun (view : passage_line_view) ->
+                                           {
+                                             view with
+                                             passage_line =
+                                               passage_line_for_reader
+                                                 ~sanitize view.passage_line;
+                                           })
+                                         lines.newest_lines;
+                                   }
+                             | Error detail ->
+                                 passage_lines_as_unreadable (sanitize detail))))))
   in
   let draft_field =
     Schema.io_field "patchbayDraft"

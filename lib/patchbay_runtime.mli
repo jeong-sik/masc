@@ -116,13 +116,16 @@ val emit_trigger :
     one of whose turns took it. An event routed again therefore reaches the
     member it reached before, whatever the members' standing has become.
 
-    A Keeper's queue that does not take the event (a shutdown holds its
-    intake, or its store failed) leaves a
-    [Refused] line in the passage record, and the event is not sent to that
-    Keeper again. No producer waits for a queue: a queue is one Keeper's, and
-    the intake of a Keeper whose shutdown does not finish stays held
-    ({!Keeper_shutdown_intake_fence}), so a producer that waited would stop
-    its events for every other receiver. *)
+    A Keeper's queue that does not take the event leaves a [Refused] line in
+    the passage record. For {!emit_trigger} (events with no kept source), the
+    event is not sent again. For kept sources ({!emit_kept},
+    {!offer_webhook_sources}, {!recover_sources}), a retryable failure (queue
+    storage or reaction-ledger read error, unreadable identity check, webhook
+    grant write error, or host storage/runtime failure) leaves the source row
+    pending for the next pass; a settled refusal (a Keeper whose shutdown
+    holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
+    webhook recipient, a rejected add-on request, or an aborted add-on action)
+    passes so one stalled Keeper does not block every other receiver behind it. *)
 
 val emit_kept :
   config:Workspace.config ->
@@ -130,7 +133,9 @@ val emit_kept :
   happened_at:float ->
   Patchbay_signal.trigger_envelope ->
   ( Patchbay_engine.dispatched_effect list,
-    [ `Server_stopping | `Patches_unread of string ] )
+    [ `Server_stopping
+    | `Patches_unread of string
+    | `Receiver_refused of string ] )
   result
 (** {!emit_trigger} for a producer that keeps its place in its own source
     until the event is routed, and moves on only after [Ok]. [happened_at]
@@ -149,7 +154,12 @@ val emit_kept :
     a deliberation its request once; an add-on refresh the pass reached reads
     again.
 
-    A refusal at any other time is the passage record's line, as for
+    [Error (`Receiver_refused detail)] when a receiver failed with a retryable
+    refusal (queue storage or ledger read failure, unreadable identity check,
+    or host storage/runtime failure): the receivers the pass reached hold the
+    event, and the producer leaves its place where it is for its next pass.
+
+    A settled refusal at any other time is the passage record's line, as for
     {!emit_trigger}. A pass that raises raises here. *)
 
 val deliver_to_keeper :
@@ -296,10 +306,14 @@ val offer_webhook_sources : config:Workspace.config -> unit
 
     Nothing is routed while the server shuts down, and a delivery a receiver
     refused during the shutdown stays in the store: the next start routes
-    it. A refusal at any other time is a line of the passage record and the
-    delivery leaves the store. The store hands its rows over in order, and a
-    Keeper whose shutdown does not finish refuses for as long, so a row that
-    waited for it would hold every other receiver's deliveries behind it. *)
+    it. A retryable refusal (queue storage or reaction-ledger read failure,
+    webhook grant write failure, unreadable Keeper identity, or host
+    storage/runtime failure) also keeps the delivery in the store for the next
+    pass. A settled refusal at any other time (a Keeper whose shutdown holds
+    its intake, an unregistered Keeper with no webhook recipient identity, a
+    rejected add-on request, or an aborted add-on action) is a line of the
+    passage record and the delivery leaves the store so other receivers'
+    deliveries are not held behind it. *)
 
 val recover_sources : config:Workspace.config -> unit
 (** Routes the Task facts and the webhook deliveries that are still in their

@@ -679,6 +679,41 @@ let keeper_declaration ~(config : Workspace.config) keeper_name =
       Declaration_unread
         (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
 
+(* Whether a receiver's refusal can clear on a later pass, or will stay
+   refused and would block every other receiver in an ordered store. *)
+type refusal =
+  | Retryable of string
+      (* A queue/ledger storage failure, unreadable identity check, webhook
+         grant write failure, or host storage/runtime failure. *)
+  | Settled of string
+      (* A Keeper whose shutdown holds its intake, a Keeper not registered for
+         a webhook body grant, a rejected add-on request, or an add-on action
+         whose receipt is already closed as aborted. *)
+
+let refusal_detail = function
+  | Retryable detail | Settled detail -> detail
+
+(* What executing one effect came to: every refusal explicitly classifies
+   whether a kept source holds its row for the next pass. *)
+type delivery_outcome =
+  | Delivery_delivered of { row_id : string option }
+  | Delivery_already_held of { row_id : string }
+  | Delivery_not_delivered of Patchbay_passage.not_delivered
+  | Delivery_refused of refusal
+
+let passage_outcome_of = function
+  | Delivery_delivered { row_id } -> Patchbay_passage.Delivered { row_id }
+  | Delivery_already_held { row_id } -> Patchbay_passage.Already_held { row_id }
+  | Delivery_not_delivered reason -> Patchbay_passage.Not_delivered reason
+  | Delivery_refused refusal ->
+      Patchbay_passage.Refused { detail = refusal_detail refusal }
+
+let addon_error_refusal ~detail = function
+  | Lane_addon_runtime.Runtime_failed (_ : string) -> Retryable detail
+  | Lane_addon_runtime.Request_rejected (_ : string)
+  | Lane_addon_runtime.Policy_rejected (_ : string) ->
+      Settled detail
+
 (* A webhook's body is read by the Keeper its connection belongs to, by the
    operator, and by a Keeper the delivery was routed to
    ([Lane_webhook_ingress_store.owned_body]). The third is written here,
@@ -686,7 +721,7 @@ let keeper_declaration ~(config : Workspace.config) keeper_name =
    names who the Keeper is now, so a Keeper that takes the name later does
    not read with it. An event that is not a webhook delivery needs none. *)
 let give_webhook_body ~config ~keeper_name
-    (envelope : Patchbay_signal.trigger_envelope) =
+    (envelope : Patchbay_signal.trigger_envelope) : (unit, refusal) result =
   match Lane_webhook_ingress_store.source_event_ids envelope with
   | [] -> Ok ()
   | (_ : string) :: (_ : string list) -> (
@@ -695,32 +730,34 @@ let give_webhook_body ~config ~keeper_name
           try
             Lane_webhook_ingress_store.grant_keeper ~config ~keeper:keeper_name
               ~expected_principal:(Some principal) envelope
+            |> Result.map_error (fun detail -> Retryable detail)
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn -> Error (Printexc.to_string exn))
+          | exn -> Error (Retryable (Printexc.to_string exn)))
       | `Unregistered ->
           Error
-            "the Keeper is not registered, so nothing names who would read \
-             the body"
-      | `Uncertain -> Error "who the Keeper is could not be read")
+            (Settled
+               "the Keeper is not registered, so nothing names who would read \
+                the body")
+      | `Uncertain -> Error (Retryable "who the Keeper is could not be read"))
 
-let deliver_to_keeper ~(config : Workspace.config) ~now ?happened_at ?outcome
-    ~keeper_name ~wake ~cable_id ~operator_authority
+let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
+    ?outcome ~keeper_name ~wake ~cable_id ~operator_authority
     ?(record = fun (_ : Patchbay_passage.outcome) -> ())
-    (envelope : Patchbay_signal.trigger_envelope) : Patchbay_passage.outcome =
+    (envelope : Patchbay_signal.trigger_envelope) : delivery_outcome =
   let base_path = config.base_path in
   let not_before = Option.value happened_at ~default:now in
   let event_id = envelope.event_id in
   let answered outcome =
-    record outcome;
+    record (passage_outcome_of outcome);
     outcome
   in
-  let refused detail =
+  let refused refusal =
     Log.Keeper.warn
       "patchbay_runtime: keeper queue refused the event keeper=%s cable=%s \
        event=%s: %s"
-      keeper_name cable_id event_id detail;
-    answered (Patchbay_passage.Refused { detail })
+      keeper_name cable_id event_id (refusal_detail refusal);
+    answered (Delivery_refused refusal)
   in
   let declared =
     match keeper_declaration ~config keeper_name with
@@ -741,15 +778,15 @@ let deliver_to_keeper ~(config : Workspace.config) ~now ?happened_at ?outcome
       "patchbay_runtime: event not delivered, no keeper has the name \
        keeper=%s cable=%s event=%s"
       keeper_name cable_id event_id;
-    answered (Patchbay_passage.Not_delivered Patchbay_passage.Keeper_absent))
+    answered (Delivery_not_delivered Patchbay_passage.Keeper_absent))
   else
     match give_webhook_body ~config ~keeper_name envelope with
-    | Error detail ->
+    | Error refusal ->
         Log.Keeper.warn
           "patchbay_runtime: event not delivered, the webhook's body was not \
            given to the keeper keeper=%s cable=%s event=%s: %s"
-          keeper_name cable_id event_id detail;
-        answered (Patchbay_passage.Refused { detail })
+          keeper_name cable_id event_id (refusal_detail refusal);
+        answered (Delivery_refused refusal)
     | Ok () -> (
         let stimulus =
           keeper_event_stimulus ~now ~wake ~operator_authority ~outcome
@@ -774,7 +811,7 @@ let deliver_to_keeper ~(config : Workspace.config) ~now ?happened_at ?outcome
             (* The row is in the queue, so the answer is recorded before the wake,
                which a cancellation of the routing can still stop. *)
             let delivered =
-              answered (Patchbay_passage.Delivered { row_id = Some stimulus.post_id })
+              answered (Delivery_delivered { row_id = Some stimulus.post_id })
             in
             (try
                hint_keeper_wake ~base_path ~now ~keeper_name ~event_id
@@ -794,15 +831,23 @@ let deliver_to_keeper ~(config : Workspace.config) ~now ?happened_at ?outcome
               "patchbay_runtime: event already delivered keeper=%s cable=%s \
                event=%s"
               keeper_name cable_id event_id;
-            answered (Patchbay_passage.Already_held { row_id = stimulus.post_id })
+            answered (Delivery_already_held { row_id = stimulus.post_id })
         | Keeper_registry_event_queue.Stimulus_shutdown_reserved operation_id ->
             refused
-              (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
+              (Settled
+                 (Keeper_registry_event_queue.shutdown_reserved_detail
+                    operation_id))
         | Keeper_registry_event_queue.Stimulus_storage_error detail ->
-            refused detail)
+            refused (Retryable detail))
+
+let deliver_to_keeper ~config ~now ?happened_at ?outcome ~keeper_name ~wake
+    ~cable_id ~operator_authority ?record envelope : Patchbay_passage.outcome =
+  deliver_to_keeper_classified ~config ~now ?happened_at ?outcome ~keeper_name
+    ~wake ~cable_id ~operator_authority ?record envelope
+  |> passage_outcome_of
 
 let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
-    ~cable_id : Patchbay_passage.outcome =
+    ~cable_id : delivery_outcome =
   try
     match
       Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
@@ -814,7 +859,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
         Log.Keeper.info
           "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
           cable_id run_id installation_id detail;
-        Patchbay_passage.Refused { detail }
+        Delivery_refused (addon_error_refusal ~detail err)
     | Ok snap_json -> (
         match
           Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
@@ -825,14 +870,14 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
               "patchbay_runtime: addon refresh inspect unreadable cable=%s \
                %s/%s: %s"
               cable_id run_id installation_id detail;
-            Patchbay_passage.Refused { detail }
+            Delivery_refused (Retryable detail)
         | Ok [] ->
             Log.Keeper.info
               "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
               cable_id run_id installation_id;
             Lane_addon_runtime.notify_activity ~config
               ~activity:Lane_addon_sources.Tool_completed;
-            Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
+            Delivery_not_delivered Patchbay_passage.Addon_not_live
         | Ok ids -> (
             let failures =
               List.filter_map
@@ -850,19 +895,26 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
                         "patchbay_runtime: addon refresh observe failed \
                          cable=%s instance=%s: %s"
                         cable_id instance_id detail;
-                      Some (Printf.sprintf "instance %s: %s" instance_id detail))
+                      let message =
+                        Printf.sprintf "instance %s: %s" instance_id detail
+                      in
+                      Some (addon_error_refusal ~detail:message err))
                 ids
             in
             match failures with
-            | [] -> Patchbay_passage.Delivered { row_id = None }
+            | [] -> Delivery_delivered { row_id = None }
             | _ :: _ ->
-                Patchbay_passage.Refused
-                  {
-                    detail =
-                      Printf.sprintf "%d of %d observes failed: %s"
-                        (List.length failures) (List.length ids)
-                        (String.concat "; " failures);
-                  }))
+                let detail =
+                  Printf.sprintf "%d of %d observes failed: %s"
+                    (List.length failures) (List.length ids)
+                    (String.concat "; " (List.map refusal_detail failures))
+                in
+                if
+                  List.exists
+                    (function Retryable _ -> true | Settled _ -> false)
+                    failures
+                then Delivery_refused (Retryable detail)
+                else Delivery_refused (Settled detail)))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -870,7 +922,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
       Log.Keeper.warn
         "patchbay_runtime: addon refresh raised cable=%s %s/%s: %s" cable_id
         run_id installation_id detail;
-      Patchbay_passage.Refused { detail }
+      Delivery_refused (Retryable detail)
 
 (* Runs [f] where a cancellation of the calling fiber does not stop it. *)
 let uncancelled f =
@@ -930,10 +982,10 @@ type host_emit =
 
 let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
     ~(emit : host_emit) ~owner_of ~members_unread
-    (effect_ : Patchbay_engine.dispatched_effect) : Patchbay_passage.outcome =
+    (effect_ : Patchbay_engine.dispatched_effect) : delivery_outcome =
   let line ~patch_id ~cable_id ~ends ~envelope ~receiver outcome =
     record_passage ~config ~now ~patch_id ~cable_id ~ends ~envelope ~receiver
-      outcome;
+      (passage_outcome_of outcome);
     outcome
   in
   match effect_ with
@@ -947,8 +999,8 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       ; also_via
       ; operator_authority
       } ->
-      deliver_to_keeper ~config ~now ?happened_at ?outcome ~keeper_name ~wake
-        ~cable_id ~operator_authority
+      deliver_to_keeper_classified ~config ~now ?happened_at ?outcome
+        ~keeper_name ~wake ~cable_id ~operator_authority
         ~record:
           (record_wake ~config ~now ~keeper_name ~wake ~patch_id ~cable_id
              ~ends ~also_via ~envelope)
@@ -977,7 +1029,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Keeper { name = keeper_name; wake })
-        (Patchbay_passage.Not_delivered reason)
+        (Delivery_not_delivered reason)
   | Patchbay_engine.Withheld_goal_links_unread
       { patch_id; cable_id; ends; envelope } ->
       Log.Keeper.info
@@ -986,7 +1038,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         patch_id cable_id envelope.event_id;
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Patchbay_passage.Not_delivered Patchbay_passage.Goal_links_unread)
+        (Delivery_not_delivered Patchbay_passage.Goal_links_unread)
   | Patchbay_engine.Withheld_no_member { patch_id; cable_id; ends; envelope } ->
       let reason =
         match Option.bind (group_of_jack ends.to_end) members_unread with
@@ -1006,7 +1058,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Patchbay_passage.Not_delivered reason)
+        (Delivery_not_delivered reason)
   | Patchbay_engine.Withheld_quorum_short
       { patch_id; cable_id; ends; required; available; envelope } ->
       let reason =
@@ -1027,7 +1079,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Patchbay_passage.Not_delivered reason)
+        (Delivery_not_delivered reason)
   | Patchbay_engine.Withheld_gate_unread { patch_id; cable_id; ends; envelope }
     ->
       Log.Keeper.info
@@ -1036,7 +1088,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
         patch_id cable_id envelope.event_id;
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Patchbay_passage.Not_delivered Patchbay_passage.Gate_unread)
+        (Delivery_not_delivered Patchbay_passage.Gate_unread)
   (* A condition that is shut and an event that went on through a Gate or a
      Switch are what the patch asks for. The record keeps them; the log does
      not. *)
@@ -1044,11 +1096,11 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
     ->
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Patchbay_passage.Not_delivered Patchbay_passage.Gate_shut)
+        (Delivery_not_delivered Patchbay_passage.Gate_shut)
   | Patchbay_engine.Passed_on { patch_id; cable_id; ends; envelope } ->
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Cable_end ends.to_end)
-        (Patchbay_passage.Delivered { row_id = None })
+        (Delivery_delivered { row_id = None })
   | Patchbay_engine.Withheld_loop { patch_id; cable_id; ends; held; envelope }
     ->
       Log.Keeper.info
@@ -1064,7 +1116,7 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
                Patchbay_passage.Addon_act { run_id; installation_id; action_id }
            | Patchbay_engine.Loop_refresh { run_id; installation_id } ->
                Patchbay_passage.Addon_refresh { run_id; installation_id })
-        (Patchbay_passage.Not_delivered Patchbay_passage.Self_running_loop)
+        (Delivery_not_delivered Patchbay_passage.Self_running_loop)
   | Patchbay_engine.Trigger_addon_refresh
       { patch_id; run_id; installation_id; envelope; cable_id; ends } ->
       line ~patch_id ~cable_id ~ends ~envelope
@@ -1083,22 +1135,37 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       ; cable_id
       ; ends
       } ->
+      let outcome =
+        match
+          Patchbay_addon_host.dispatch_act ~config ~emit:(emit ~outcome:None)
+            ~event:envelope
+            { Patchbay_addon_driver.request_id
+            ; patch_id
+            ; cable_id
+            ; run_id
+            ; installation_id
+            ; action_id
+            ; subject_key
+            ; input_revision_digest = revision_digest
+            ; source_event_id = envelope.event_id
+            ; refs = envelope.refs
+            }
+        with
+        | Patchbay_addon_host.Act_delivered { row_id } ->
+            Delivery_delivered { row_id = Some row_id }
+        | Patchbay_addon_host.Act_already_held { row_id } ->
+            Delivery_already_held { row_id }
+        | Patchbay_addon_host.Act_not_delivered reason ->
+            Delivery_not_delivered reason
+        | Patchbay_addon_host.Act_aborted detail ->
+            Delivery_refused (Settled detail)
+        | Patchbay_addon_host.Act_retryable_refusal detail ->
+            Delivery_refused (Retryable detail)
+      in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:
           (Patchbay_passage.Addon_act { run_id; installation_id; action_id })
-        (Patchbay_addon_host.dispatch_act ~config ~emit:(emit ~outcome:None)
-           ~event:envelope
-           { Patchbay_addon_driver.request_id
-           ; patch_id
-           ; cable_id
-           ; run_id
-           ; installation_id
-           ; action_id
-           ; subject_key
-           ; input_revision_digest = revision_digest
-           ; source_event_id = envelope.event_id
-           ; refs = envelope.refs
-           })
+        outcome
   | Patchbay_engine.Trigger_fusion_deliberate
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
@@ -1109,15 +1176,28 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       ; cable_id
       ; ends
       } ->
+      let outcome =
+        match
+          Patchbay_fusion_host.dispatch_deliberate
+            ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
+            ~config
+            ~emit:(fun ~happened_at ~outcome envelope ->
+              emit ~happened_at ~outcome:(Some outcome) envelope)
+            ~headline:(note_sentence (envelope_note envelope))
+            ~patch_id ~cable_id ~preset ~graph envelope
+        with
+        | Patchbay_passage.Delivered { row_id } ->
+            Delivery_delivered { row_id }
+        | Patchbay_passage.Already_held { row_id } ->
+            Delivery_already_held { row_id }
+        | Patchbay_passage.Not_delivered reason ->
+            Delivery_not_delivered reason
+        | Patchbay_passage.Refused { detail } ->
+            Delivery_refused (Retryable detail)
+      in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Fusion { preset })
-        (Patchbay_fusion_host.dispatch_deliberate
-           ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
-           ~config
-           ~emit:(fun ~happened_at ~outcome envelope ->
-             emit ~happened_at ~outcome:(Some outcome) envelope)
-           ~headline:(note_sentence (envelope_note envelope))
-           ~patch_id ~cable_id ~preset ~graph envelope)
+        outcome
 
 (* Runs the effects of one routing step in order, tells the screens, and
    answers each effect with what became of it. A delivery that is cancelled
@@ -1373,46 +1453,73 @@ type pass = {
   effects : Patchbay_engine.dispatched_effect list;
   run :
     Patchbay_engine.dispatched_effect list ->
-    (Patchbay_engine.dispatched_effect * Patchbay_passage.outcome) list;
+    (Patchbay_engine.dispatched_effect * delivery_outcome) list;
 }
 
 (* What the source of a kept row does with the row when a receiver refused
    its event. *)
 type on_refusal =
-  | Row_stays
-      (* The source hands the row over again. For a row that is for one
-         Keeper alone: nothing else waits behind it. *)
-  | Row_passes
-      (* The refusal is a line of the passage record and the row leaves its
-         store. For a store that hands its rows over in order: a Keeper whose
-         shutdown does not finish refuses for as long
-         ([Keeper_shutdown_intake_fence]), and every other receiver's events
-         would wait behind the row. Only the server's own shutdown keeps such
-         a row: every receiver refuses then, and the next start routes it. *)
+  | Keep_every_refusal
+      (* The source hands the row over again on any refusal, including a
+         Keeper shutdown fence. For a row that is for one Keeper alone:
+         nothing else waits behind it. *)
+  | Keep_retryable
+      (* A retryable refusal (queue/ledger storage failure, unreadable
+         identity, webhook grant write failure, host storage/runtime failure)
+         keeps the row in its source so the next pass delivers it. A settled
+         refusal (a Keeper whose shutdown holds its intake, a Keeper not
+         registered for a webhook body grant, a rejected add-on request, or
+         an aborted add-on action) leaves a line in the passage record and
+         lets the ordered store move on so other receivers are not held
+         behind it, except during the server's own shutdown when every
+         receiver refuses and the next start routes the row again. *)
 
-type kept_row = Row_done | Row_kept of string
+type keep_reason =
+  | Kept_server_stopping of string
+  | Kept_receiver_refused of string
+
+type kept_row = Row_done | Row_kept of keep_reason
 
 let server_stopping =
   "the server is shutting down, so the row stays for the next start"
 
 let after_pass ~on_refusal routed =
-  let refusal =
-    List.find_map
-      (fun ((_ : Patchbay_engine.dispatched_effect), outcome) ->
+  let retryable, settled =
+    List.fold_left
+      (fun (retryable, settled)
+           ((_ : Patchbay_engine.dispatched_effect), outcome) ->
         match outcome with
-        | Patchbay_passage.Refused { detail } -> Some detail
-        | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
-        | Patchbay_passage.Not_delivered _ ->
-            None)
-      routed
+        | Delivery_refused (Retryable detail) ->
+            ( (match retryable with None -> Some detail | Some _ -> retryable),
+              settled )
+        | Delivery_refused (Settled detail) ->
+            ( retryable,
+              match settled with None -> Some detail | Some _ -> settled )
+        | Delivery_delivered _ | Delivery_already_held _
+        | Delivery_not_delivered _ ->
+            (retryable, settled))
+      (None, None) routed
   in
-  match (refusal, on_refusal) with
-  | None, (Row_stays | Row_passes) -> Row_done
-  | Some detail, Row_stays -> Row_kept ("a receiver refused the event: " ^ detail)
-  | Some detail, Row_passes ->
+  let keep_for detail =
+    if Shutdown.is_shutting_down_global () then
+      Row_kept
+        (Kept_server_stopping
+           (server_stopping ^ "; a receiver refused the event: " ^ detail))
+    else
+      Row_kept (Kept_receiver_refused ("a receiver refused the event: " ^ detail))
+  in
+  match (retryable, settled, on_refusal) with
+  | Some detail, (None | Some (_ : string)), (Keep_every_refusal | Keep_retryable)
+    ->
+      keep_for detail
+  | None, Some detail, Keep_every_refusal -> keep_for detail
+  | None, Some detail, Keep_retryable ->
       if Shutdown.is_shutting_down_global () then
-        Row_kept (server_stopping ^ "; a receiver refused the event: " ^ detail)
+        Row_kept
+          (Kept_server_stopping
+             (server_stopping ^ "; a receiver refused the event: " ^ detail))
       else Row_done
+  | None, None, (Keep_every_refusal | Keep_retryable) -> Row_done
 
 (* A routing pass for an event whose source keeps it until the pass answers
    [Ok]: the Task outbox, a webhook's store, the scheduler, a host's receipt.
@@ -1439,7 +1546,8 @@ let kept_pass ~on_refusal (plan : unit -> pass) =
     | Error held -> Error held
     | Ok routed -> (
         match after_pass ~on_refusal routed with
-        | Row_kept why -> Error why
+        | Row_kept (Kept_server_stopping why | Kept_receiver_refused why) ->
+            Error why
         | Row_done -> Ok ())
 
 let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
@@ -1504,8 +1612,7 @@ let rec plan ~(config : Workspace.config) ?now ?happened_at ?goal_links
 (* A pass for an event no source hands over again: it routes through the
    patches it read. *)
 and route ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner
-    envelope : (Patchbay_engine.dispatched_effect * Patchbay_passage.outcome) list
-    =
+    envelope : (Patchbay_engine.dispatched_effect * delivery_outcome) list =
   let pass =
     plan ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner envelope
   in
@@ -1518,7 +1625,7 @@ and route ~config ?now ?happened_at ?goal_links ?outcome ~subject_owner
    ([offer_host_signals]). *)
 and emit_for_host ~config : host_emit =
  fun ~happened_at ~outcome envelope ->
-  kept_pass ~on_refusal:Row_passes (fun () ->
+  kept_pass ~on_refusal:Keep_retryable (fun () ->
       plan ~config ~happened_at ?outcome ~subject_owner:Owner_in_backlog
         envelope)
 
@@ -1644,9 +1751,11 @@ let emit_kept ~config ?now ~happened_at envelope =
     | _ :: _ as unread -> Error (`Patches_unread (patches_unread_detail unread))
     | [] -> (
         let routed = pass.run pass.effects in
-        match after_pass ~on_refusal:Row_passes routed with
+        match after_pass ~on_refusal:Keep_retryable routed with
         | Row_done -> Ok (List.map fst routed)
-        | Row_kept (_ : string) -> Error `Server_stopping)
+        | Row_kept (Kept_server_stopping (_ : string)) -> Error `Server_stopping
+        | Row_kept (Kept_receiver_refused detail) ->
+            Error (`Receiver_refused detail))
 
 (* What becomes of a due occurrence of a schedule. The scheduler keeps the
    occurrence until it is accepted and hands it over again otherwise. *)
@@ -1755,7 +1864,7 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
                        | _ :: _ ->
                            let (_ :
                                  (Patchbay_engine.dispatched_effect
-                                 * Patchbay_passage.outcome)
+                                 * delivery_outcome)
                                  list) =
                              pass.run others
                            in
@@ -1771,7 +1880,8 @@ let schedule_tick ~(config : Workspace.config) ~now ~due_at ~schedule_id
                        (fun () ->
                          (* The pass was read when the tick was decided,
                             with every patch read. *)
-                         kept_pass ~on_refusal:Row_stays (fun () -> pass));
+                         kept_pass ~on_refusal:Keep_every_refusal (fun () ->
+                             pass));
                    }))
 
 (* What a Task fact leaves in the backlog's outbox, written by the commit
@@ -1908,7 +2018,7 @@ let route_task_row ~config (row : Patchbay_task_input.committed) =
   in
   route_kept_row ~config ~happened_at:input.observed_at
     ~goal_links:(Patchbay_producer.goal_links fact)
-    ~subject_owner:(Owner_at_event input.owner) ~on_refusal:Row_passes
+    ~subject_owner:(Owner_at_event input.owner) ~on_refusal:Keep_retryable
     (Patchbay_producer.envelope fact)
 
 (* A webhook delivery the ingress store holds, routed as the event its row
@@ -1917,7 +2027,7 @@ let route_webhook_row ~config (row : Lane_webhook_ingress_store.row) =
   Result.bind (Lane_webhook_ingress_store.envelope row)
     (route_kept_row ~config
        ~happened_at:row.Lane_webhook_ingress_store.observed_at
-       ~subject_owner:Owner_in_backlog ~on_refusal:Row_passes)
+       ~subject_owner:Owner_in_backlog ~on_refusal:Keep_retryable)
 
 (* One pass over a store at a time. A call that arrives during a pass asks
    for one more after it, so a row committed while the pass was reading its

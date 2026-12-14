@@ -26,12 +26,25 @@ type emit =
 val requester : string
 (** The requester name every patchbay [Act] carries in the worker's receipt. *)
 
+(** What became of an [Act] dispatch, for both the passage record and whether a
+    kept source holds its row on refusal. *)
+type act_outcome =
+  | Act_delivered of { row_id : string }
+  | Act_already_held of { row_id : string }
+  | Act_not_delivered of Patchbay_passage.not_delivered
+  | Act_aborted of string
+      (** The worker refused the action or the request could not be built, and
+          the receipt is already closed as aborted. *)
+  | Act_retryable_refusal of string
+      (** A receipt read or write, outbound preflight, or runtime failure that
+          may clear on a later pass. *)
+
 val dispatch_act :
   config:Workspace.config ->
   emit:emit ->
   event:Patchbay_signal.trigger_envelope ->
   Patchbay_addon_driver.request ->
-  Patchbay_passage.outcome
+  act_outcome
 (** Hands one [Trigger_addon_act] to the add-on's live worker. Nothing is sent
     unless exactly one live instance belongs to the add-on. When the worker
     answers with a finished action, the completed signal is published before
@@ -44,16 +57,18 @@ val dispatch_act :
     Fusion host recorded for it; a result that cannot be read refuses the
     request before it takes a receipt.
 
-    The answer is what became of the request, for the passage record:
-    - [Delivered] with the request id: a receipt was written and [Act] was
+    The answer is what became of the request, for the passage record and
+    kept-row retry:
+    - [Act_delivered] with the request id: a receipt was written and [Act] was
       sent.
-    - [Already_held] with the request id: a receipt already named the
+    - [Act_already_held] with the request id: a receipt already named the
       request, so nothing was sent again.
-    - [Refused]: the worker refused the action, the request could not be
-      built, the Fusion result a webhook post carries could not be read, or
-      the call failed. A call that failed may still have reached the worker;
-      the receipt settles which.
-    - [Not_delivered]: [Addon_not_live] or [Addon_ambiguous]. *)
+    - [Act_aborted]: the worker refused the action or the request could not be
+      built, and the receipt is already closed as aborted.
+    - [Act_retryable_refusal]: the Fusion result a webhook post carries could
+      not be read, or the receipt/dispatch call failed. A call that failed may
+      still have reached the worker; the receipt settles which.
+    - [Act_not_delivered]: [Addon_not_live] or [Addon_ambiguous]. *)
 
 val settle : config:Workspace.config -> emit:emit -> request_id:string -> unit
 (** Reads the worker's answer for a request sent earlier and moves its receipt

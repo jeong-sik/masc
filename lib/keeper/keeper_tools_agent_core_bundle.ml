@@ -700,6 +700,8 @@ let make_tool_bundle_for_capability_surface
             ~keeper_name:meta.name
             ~available_list
             ~instruction_skills:skills
+            ~skill_row_for_name:
+              (Keeper_capability_surface.skill_row_for_name capability_surface)
             ()
         in
         let loading =

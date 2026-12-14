@@ -132,6 +132,12 @@ val tool_row_availability_for_name : t -> string -> capability_availability opti
     when no row does. A dispatch rejection reports this instead of a bare
     "outside the surface" when a row exists. *)
 
+val skill_row_for_name : t -> string -> skill_capability option
+(** The inventory row for the Skill this name selects, or [None] when neither
+    the catalog nor the profile names a Skill of that name. A [keeper_skill]
+    rejection reports the row's availability instead of a bare "no Skill is
+    named" when a row exists. *)
+
 val skill_projection : t -> Keeper_skill_catalog.turn_projection
 val skill_catalog : t -> Keeper_skill_catalog.t
 val tool_capabilities : t -> tool_capability list

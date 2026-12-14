@@ -269,11 +269,48 @@ let emit_skill_read_telemetry ?keeper_name ~kind ~(reference : Skill_reference.t
     bytes
 ;;
 
+(* Why a name the call wrote reads nothing. The carried list holds only what
+   this turn can execute, so on its own every absent name reads the same. The
+   row comes from the frozen capability surface: its availability tells a
+   Skill outside the keeper's [skills] names selection from a name no source
+   holds. *)
+let uncarried_skill_text ~skill_row_for_name name =
+  let named = quoted_name name in
+  match skill_row_for_name name with
+  | None -> Printf.sprintf "no Skill of the catalog is named %s" named
+  | Some (row : Keeper_capability_surface.skill_capability) ->
+    (match row.availability with
+     | Keeper_capability_surface.Outside_skill_surface ->
+       Printf.sprintf
+         "a Skill named %s is in the catalog, but it is outside this keeper's \
+          [skills] names selection"
+         named
+     | Keeper_capability_surface.Not_model_invocable ->
+       Printf.sprintf
+         "a Skill named %s is in the catalog and no [skills] names selection \
+          excludes it, but this keeper's turn cannot execute it"
+         named
+     | Keeper_capability_surface.Invalid_definition ->
+       Printf.sprintf
+         "a Skill named %s is in the catalog, but its definition does not load"
+         named
+     | Keeper_capability_surface.Missing_configured_skill ->
+       Printf.sprintf
+         "this keeper's profile names a Skill %s that no source holds"
+         named
+     | Keeper_capability_surface.Active
+     | Keeper_capability_surface.Denied_by_profile
+     | Keeper_capability_surface.Refused_by_sandbox _
+     | Keeper_capability_surface.Node_tools_outside_surface _ ->
+       Printf.sprintf "a Skill named %s is in the catalog, but it is not carried" named)
+;;
+
 let make_instruction_skill_tool
       ~(config : Workspace.config)
       ?keeper_name
       ?assess_applicability
       ?on_result
+      ?(skill_row_for_name = fun _name -> None)
       ~available_list
       ~instruction_skills
       ()
@@ -503,8 +540,8 @@ let make_instruction_skill_tool
                      with
                      | [] ->
                        Printf.sprintf
-                         "no instruction Skill is named %s; this keeper carries: %s"
-                         (quoted_name selector.name)
+                         "%s; this keeper carries: %s"
+                         (uncarried_skill_text ~skill_row_for_name selector.name)
                          (carried_names_text instruction_skills)
                      | _ :: _ as named ->
                        Printf.sprintf

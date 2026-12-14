@@ -68,6 +68,8 @@ val make_instruction_skill_tool
   -> ?assess_applicability:
        (reference:Skill_reference.t -> body:string -> Typesafeai_skill_applicability.t)
   -> ?on_result:(input:Yojson.Safe.t -> Tool_result.result -> unit)
+  -> ?skill_row_for_name:
+       (string -> Keeper_capability_surface.skill_capability option)
   -> available_list:Skill_source_config.available_list
   -> instruction_skills:instruction_skill list
   -> unit
@@ -80,7 +82,11 @@ val make_instruction_skill_tool
     call writes must equal the carried Skill's own. The call reads the one
     carried Skill it admits. When it admits none or several it is refused, and
     the refusal prints the references carried under that name, or the carried
-    names when no Skill has that name.
+    names when no Skill has that name. Given [skill_row_for_name] (the frozen
+    surface's {!Keeper_capability_surface.skill_row_for_name}), the last
+    refusal also says why: no Skill of that name is in the catalog, or the
+    Skill is outside the keeper's [[skills] names] selection, or this turn
+    cannot execute it.
 
     A body, or a resource up to its location's
     [resource_read_max_bytes] ({!Skill_source_config.skill_file_max_bytes}),

@@ -649,10 +649,17 @@ let parent_outside_runtime ~root_stat ~config parent_dir =
 let discover_local_candidate ~base_real ~root_stat ~config ~home_real ?xdg_data_home () =
   let usable_local ~dir ~leaf =
     parent_outside_runtime ~root_stat ~config dir
-    && (is_writable_dir dir
-        || match step_owned_dir dir leaf with
-           | Some (existing, _) -> is_writable_dir existing
-           | None -> false)
+    && (if is_writable_dir dir then
+          (* A regular file already occupies this folder name. Leave it
+             alone and try the next location instead of hiding all presets. *)
+          match Unix.lstat (Filename.concat dir leaf) with
+          | stat -> stat.st_kind <> Unix.S_REG
+          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> true
+          | exception Unix.Unix_error _ -> false
+        else
+          match step_owned_dir dir leaf with
+          | Some (existing, _) -> is_writable_dir existing
+          | None -> false)
   in
   match home_real with
   | Some dir when usable_local ~dir ~leaf:"MASC-Shared" ->

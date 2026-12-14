@@ -586,6 +586,24 @@ let test_external_drives_and_linux_fallbacks ~base_path ~root:_ ~path:_ =
   Fun.protect ~finally:(fun () ->
     try Unix.chmod ro_dmg 0o700 with Unix.Unix_error _ -> ())
   @@ fun () ->
+  (* A writable parent cannot turn an ordinary file into a preset folder. *)
+  let home_dir = Filename.concat base_path "home-collision" in
+  Fs_compat.mkdir_p home_dir;
+  let home_file = Filename.concat home_dir "MASC-Shared" in
+  let xdg_file = Filename.concat xdg_dir "masc-shared" in
+  let local_ids home_dir =
+    ok (Storage.presets ~home_dir ~xdg_data_home:xdg_dir ~external_roots:[] ~base_path ())
+    |> List.map (fun (p : Storage.preset) -> p.id)
+  in
+  Fs_compat.save_file home_file "existing home data";
+  Alcotest.(check (list string)) "occupied HOME location falls back to XDG"
+    ["local-xdg"] (local_ids home_dir);
+  Fs_compat.save_file xdg_file "existing XDG data";
+  Alcotest.(check (list string)) "occupied XDG location falls back to workspace"
+    ["local-workspace"] (local_ids missing_home);
+  Alcotest.(check string) "home data preserved" "existing home data" (Fs_compat.load_file home_file);
+  Alcotest.(check string) "XDG data preserved" "existing XDG data" (Fs_compat.load_file xdg_file);
+  Unix.unlink xdg_file;
   (* Missing HOME falls back to XDG_DATA_HOME, while external roots discover only writable owned drives. *)
   let discovered =
     ok (Storage.presets ~home_dir:missing_home ~xdg_data_home:xdg_dir

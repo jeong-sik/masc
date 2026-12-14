@@ -331,9 +331,10 @@ val hidden_verif_toast_msg : Model.t -> Say.t
 (** What a service's row of the identity tab reaches. *)
 type identity_service_accounts =
   | Default_only  (** The service's row acts on [default]. *)
-  | Account_rows_follow
+  | Account_rows_follow of { default_held : bool }
       (** Refresh and disconnect on the service's row reach no account; a
-          login there still starts [default], the account it names. *)
+          login there still starts [default], the account it names, which
+          [default_held] says is held or not. *)
   | Accounts_unlisted of string
       (** The service's row acts on [default]; the account folders did not list. *)
 
@@ -355,6 +356,11 @@ type keeper_identity_entry =
       enabled : bool option;
     }
   | Identity_github
+
+val identity_row_of_entry : keeper_identity_entry -> Keeper_context_store.identity_row
+
+val selected_identity_entry : Model.t -> name:string -> keeper_identity_entry option
+(** The selected row of a Keeper's identity tab, found by what it names. *)
 
 val acting_keepers : Model.t -> string list
 val keeper_facts_categories :

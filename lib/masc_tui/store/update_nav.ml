@@ -4085,9 +4085,10 @@ let code_fuzzy_matches ~query (m : Model.t) : string list =
    is the service's on every row. *)
 type identity_service_accounts =
   | Default_only  (** The service's row acts on [default]. *)
-  | Account_rows_follow
+  | Account_rows_follow of { default_held : bool }
       (** Refresh and disconnect on the service's row reach no account; a
-          login there still starts [default], the account it names. *)
+          login there still starts [default], the account it names, which
+          [default_held] says is held or not. *)
   | Accounts_unlisted of string
       (** The service's row acts on [default]; the account folders did not list. *)
 
@@ -4127,7 +4128,17 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
       match accounts, apart with
       | Wire_keeper_context.Accounts_unlisted problem, _ -> Accounts_unlisted problem
       | Wire_keeper_context.Accounts_listed _, [] -> Default_only
-      | Wire_keeper_context.Accounts_listed _, _ :: _ -> Account_rows_follow
+      | Wire_keeper_context.Accounts_listed _, (_ :: _ as rows) ->
+          Account_rows_follow
+            {
+              default_held =
+                List.exists
+                  (fun account ->
+                    String.equal
+                      (Wire_keeper_context.oauth_account_name account)
+                      Wire_keeper_context.default_account)
+                  rows;
+            }
     in
     acc := Identity_oauth { provider; label; attached; enabled; accounts } :: !acc;
     List.iter
@@ -4220,6 +4231,22 @@ type enter_plan =
 
 (* Enter on a memory row opens its reading, unless a reading or a memory
    diagram is already open; with nothing selected it does [otherwise]. *)
+
+let identity_row_of_entry = function
+  | Identity_oauth { provider; _ } -> Keeper_context_store.Identity_row_service provider
+  | Identity_oauth_account { provider; account; _ } ->
+      Keeper_context_store.Identity_row_account
+        { provider; account = Wire_keeper_context.oauth_account_name account }
+  | Identity_github -> Keeper_context_store.Identity_row_github
+
+let selected_identity_entry (m : Model.t) ~name =
+  let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
+  let entries = keeper_identity_entries m ~name in
+  List.nth_opt entries
+    (Keeper_context_store.identity_row_index
+       ~rows:(List.map identity_row_of_entry entries)
+       ks.identity_selected)
+
 let memory_reading_plan ?force_diff ~keeper_opt ~otherwise (m : Model.t) =
   if
     Option.is_some m.knowledge.memory_reading
@@ -4285,11 +4312,7 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
           | None -> Enter_noop)
       | None -> Enter_noop)
   | Nav.Keeper_identity -> (
-      let entries = keeper_identity_entries m ~name in
-      match
-        List.nth_opt entries
-          (clamp_index (List.length entries) ks.identity_selected_idx)
-      with
+      match selected_identity_entry m ~name with
       | Some
           ( Identity_oauth { provider; enabled; _ }
           | Identity_oauth_account { provider; enabled; _ } ) ->
@@ -6589,7 +6612,11 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   let w = max 1 width in
   let ks = Keeper_context_store.get_keeper ~keeper:name m.keeper_context in
   let entries = keeper_identity_entries m ~name in
-  let sel = clamp_index (List.length entries) ks.identity_selected_idx in
+  let sel =
+    Keeper_context_store.identity_row_index
+      ~rows:(List.map identity_row_of_entry entries)
+      ks.identity_selected
+  in
   let lines = ref [] in
   let push ?(tone = Line_plain) s = lines := styled_line ~tone s :: !lines in
   let push_all ?(tone = Line_plain) xs =
@@ -6624,7 +6651,8 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
           let st =
             match accounts with
             | Default_only -> held
-            | Account_rows_follow -> "per account"
+            | Account_rows_follow { default_held = true } -> "per account"
+            | Account_rows_follow { default_held = false } -> "per account · no default"
             | Accounts_unlisted _ -> held ^ " · ⚠ accounts unlisted"
           in
           let en =
@@ -6696,7 +6724,18 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
           (match p.accounts with
           | Wire_keeper_context.Accounts_unlisted pr ->
               push ~tone:Line_warn ("  [" ^ p.provider ^ " accounts problem]: " ^ pr)
-          | Wire_keeper_context.Accounts_listed _ -> ());
+          | Wire_keeper_context.Accounts_listed accounts ->
+              (* An account's row cuts its reason to the width; here it wraps whole. *)
+              List.iter
+                (function
+                  | Wire_keeper_context.Account_unreadable { account; problem } ->
+                      push_all ~tone:Line_warn
+                        (wrap_lines ~width:w
+                           (Printf.sprintf "  [%s problem]: %s"
+                              (Wire_keeper_context.account_scoped ~provider:p.provider ~account)
+                              problem))
+                  | Wire_keeper_context.Account_held _ -> ())
+                accounts);
           if p.tools <> [] then
             push_all
               (wrap_lines ~width:w

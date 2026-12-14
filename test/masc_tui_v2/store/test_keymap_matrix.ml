@@ -9385,8 +9385,12 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     List.map
       (function
         | Update_nav.Identity_oauth { accounts = Update_nav.Default_only; _ } -> "service"
-        | Update_nav.Identity_oauth { accounts = Update_nav.Account_rows_follow; _ } ->
+        | Update_nav.Identity_oauth
+            { accounts = Update_nav.Account_rows_follow { default_held = true }; _ } ->
             "service:per-account"
+        | Update_nav.Identity_oauth
+            { accounts = Update_nav.Account_rows_follow { default_held = false }; _ } ->
+            "service:per-account:no-default"
         | Update_nav.Identity_oauth { accounts = Update_nav.Accounts_unlisted _; _ } ->
             "service:unlisted"
         | Update_nav.Identity_oauth_account { account; _ } ->
@@ -9403,21 +9407,34 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   (* Puts the selection on the row named [row], so a check on what a row does
      fails when the row is not where it is looked for. *)
   let select row (m : Model.t) =
-    let rows = row_names m in
+    let names = row_names m in
     let rec index i = function
-      | [] -> Alcotest.failf "no %s row in [%s]" row (String.concat "; " rows)
+      | [] -> Alcotest.failf "no %s row in [%s]" row (String.concat "; " names)
       | r :: _ when String.equal r row -> i
       | _ :: rest -> index (i + 1) rest
     in
+    let rows =
+      List.map Update_nav.identity_row_of_entry
+        (Update_nav.keeper_identity_entries m ~name:"alpha")
+    in
     let current =
-      (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context).identity_selected_idx
+      Keeper_context_store.identity_row_index ~rows
+        (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context).identity_selected
     in
     {
       m with
       keeper_context =
-        Keeper_context_store.move_identity_selection ~keeper:"alpha"
-          ~count:(List.length rows) ~delta:(index 0 rows - current) m.keeper_context;
+        Keeper_context_store.move_identity_selection ~keeper:"alpha" ~rows
+          ~delta:(index 0 names - current) m.keeper_context;
     }
+  in
+  let selected_name (m : Model.t) =
+    match Update_nav.selected_identity_entry m ~name:"alpha" with
+    | Some (Update_nav.Identity_oauth _) -> "service"
+    | Some (Update_nav.Identity_oauth_account { account; _ }) ->
+        Wire_keeper_context.oauth_account_name account
+    | Some Update_nav.Identity_github -> "github"
+    | None -> "none"
   in
   let disconnects account = function
     | Cmd.Http_post
@@ -9441,6 +9458,10 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   let armed_on_work, _ = press_u (select "work" m_two) in
   Alcotest.(check bool) "U on work then U on default disconnects nothing" false
     (has_cmd any_disconnect (snd (press_u (select "default" armed_on_work))));
+  let logs_in_any = function
+    | Cmd.Http_post { req = Cmd.Post_oauth_login { provider = "openai"; _ }; _ } -> true
+    | _ -> false
+  in
   let refreshes account = function
     | Cmd.Http_post
         { req = Cmd.Post_oauth_identity_refresh { provider = "openai"; account = a; _ }; _ } ->
@@ -9480,6 +9501,39 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     (has_cmd (disconnects "default") (press_u_twice (select "service:unlisted" m_unlisted)));
   Alcotest.(check bool) "refresh on an unlisted service row refreshes default" true
     (has_cmd (refreshes "default") (refresh (select "service:unlisted" m_unlisted)));
+  (* The selection keeps the row it names as rows come and go: an account's
+     row that goes leaves the selection on its service's row, not on
+     whatever row slid into its place. *)
+  let collapse (m : Model.t) =
+    let snap =
+      {
+        sample_oauth_snap with
+        providers =
+          List.map
+            (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+              {
+                p with
+                accounts = Wire_keeper_context.Accounts_listed [ held "default" 1 ];
+              })
+            sample_oauth_snap.providers;
+      }
+    in
+    {
+      m with
+      keeper_context =
+        Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
+          ~keeper:"alpha" snap m.keeper_context;
+    }
+  in
+  Alcotest.(check string) "the selection on a row that goes falls back to its service" "service"
+    (selected_name (collapse (select "work" m_two)));
+  Alcotest.(check string) "the selection below rows that go stays on its row" "github"
+    (selected_name (collapse (select "github" m_two)));
+  Alcotest.(check bool) "l after the selected account row went starts no GitHub login" true
+    (has_cmd logs_in_any (snd (step (collapse (select "work" m_two)) (char_key "l"))));
+  Alcotest.(check (list string)) "a service held under work alone says default is not held"
+    [ "service:per-account:no-default"; "work"; "github" ]
+    (row_names (with_accounts (Wire_keeper_context.Accounts_listed [ held "work" 2 ])));
   (* [l] logs default in from its row; another account's login carries a
      name the pending login does not keep, so it sends nothing. *)
   let logs_in = function

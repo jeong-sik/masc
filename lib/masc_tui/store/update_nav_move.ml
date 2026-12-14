@@ -1667,8 +1667,8 @@ let apply_move (m : Model.t) dir =
                               move_keeper_config_selection ~embedded
                                 ~name ~delta:(move_delta dir) m
                           | Nav.Keeper_identity ->
-                              let entries_count =
-                                List.length
+                              let rows =
+                                List.map identity_row_of_entry
                                   (keeper_identity_entries m ~name)
                               in
                               let max_scroll =
@@ -1685,7 +1685,7 @@ let apply_move (m : Model.t) dir =
                                 | Keymap.End | Keymap.Left | Keymap.Right ->
                                     m.keeper_context
                                     |> Keeper_context_store.move_identity_selection
-                                         ~keeper:name ~count:entries_count
+                                         ~keeper:name ~rows
                                          ~delta:(move_delta dir)
                                     |> Keeper_context_store.move_identity_scroll
                                          ~keeper:name ~max_scroll

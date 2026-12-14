@@ -432,6 +432,52 @@ type eviction =
   ; later : int list
   }
 
+(* An atom index of [part] goes over by the message number of the message
+   that opens it: the same message opens an atom of [whole], or joins one
+   when [part] heads with a message that continues an atom of the messages
+   before it. *)
+let eviction_in_whole ~first_message ~part ~whole { prefix; later } =
+  if first_message = 0
+  then Ok { prefix; later }
+  else (
+    let module Window = Runtime_model_input_tail_window in
+    let part_openings = Window.openings_from ~first_message part in
+    let whole_openings = Window.openings whole in
+    let message_opening index =
+      match Window.message_of_position part_openings index with
+      | Some message -> Ok message
+      | None ->
+        Error
+          (Printf.sprintf "evicted atom %d lies outside the list's %d atoms" index
+             (Window.openings_atom_count part_openings))
+    in
+    let* prefix_message = message_opening prefix in
+    let* prefix =
+      match Window.position_of_message whole_openings prefix_message with
+      | Window.Position position -> Ok position
+      | Window.Before_list | Window.Past_list ->
+        Error
+          (Printf.sprintf "message %d, where the evicted prefix ends, lies outside the history"
+             prefix_message)
+    in
+    let* later =
+      List.fold_right
+        (fun index acc ->
+           let* acc = acc in
+           let* message = message_opening index in
+           match Window.atom_opened_by whole_openings ~message with
+           | Some whole_index -> Ok (whole_index :: acc)
+           | None ->
+             Error
+               (Printf.sprintf "later evicted atom %d opens at message %d, which opens no atom \
+                                of the history"
+                  index message))
+        later
+        (Ok [])
+    in
+    Ok { prefix; later })
+;;
+
 type advance =
   { coverage : coverage
   ; fresh : int list

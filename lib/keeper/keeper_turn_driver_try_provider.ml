@@ -344,7 +344,10 @@ type try_provider_ctx =
   ; request_input : request_input
   ; turn_boundary : Keeper_carried_front.turn_start
   ; this_turn_start : int option
-  ; first_message : int
+  ; history_front : Keeper_turn_history.front
+      (* Where [messages] starts in the stored history: its message number
+         names the atoms the ledger, the seed and the forecast count, and a
+         compaction producer reads what comes before it from here. *)
   ; carried_front_after_refusal : unit -> Keeper_carried_front.seed option
   ; (* Where a front moved after a refusal is kept for the rest of the
        turn. The position is a fact about the history, not about the
@@ -1094,10 +1097,27 @@ let load_persisted_compaction_anchor ~base_path ~keeper_name =
        None)
 ;;
 
+(* A producer names its eviction over [messages], the list from the
+   history's front on, and commits over the whole history's list: atoms are
+   named by their turn and their place in it, counted from the whole
+   history's front, so a tail would name them differently (RFC
+   keeper-checkpoint-cost-follows-what-a-turn-touches, S3d6). A history read
+   whole commits over [messages] itself. When the messages before a tail
+   cannot be read, or moved, nothing is committed and the reason is logged:
+   the evicted atoms stay unarchived, as after a failed commit. *)
+let whole_for_eviction ~keeper_name ~history_front ~eviction messages =
+  match Keeper_turn_history.whole_for_eviction history_front messages eviction with
+  | Ok whole -> Some whole
+  | Error reason ->
+    Log.Keeper.warn ~keeper_name "anchored compaction skipped: %s" reason;
+    None
+;;
+
 let commit_compaction
       ?max_anchor_bytes
       ~base_path
       ~keeper_name
+      ~history_front
       ~trigger
       ~(state : attempt_state)
       ~(eviction : Keeper_compaction_atom.eviction)
@@ -1106,37 +1126,42 @@ let commit_compaction
   match keepers_dir_for_base_path base_path with
   | None -> false
   | Some keepers_dir ->
-    (match
-       Keeper_compaction.compact_evicted_messages
-         ?max_anchor_bytes
-         ~keepers_dir
-         ~keeper_id:keeper_name
-         ~trigger
-         ~frame:Keeper_compaction_atom.Message_history
-         ~messages
-         ~eviction
-         ()
-     with
-     | Ok (Some anchor) ->
-       state.compaction_anchor := Some anchor;
-       Log.Keeper.info ~keeper_name
-         "anchored compaction committed epoch=%d covers=%s"
-         anchor.epoch_id
-         (Keeper_compaction_atom.coverage_to_string anchor.coverage);
-       true
-     | Ok None -> false
-     | Error err ->
-       Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
-         (Keeper_compaction.store_error_to_string err);
-       false)
+    (match whole_for_eviction ~keeper_name ~history_front ~eviction messages with
+     | None -> false
+     | Some (messages, eviction) ->
+       (match
+          Keeper_compaction.compact_evicted_messages
+            ?max_anchor_bytes
+            ~keepers_dir
+            ~keeper_id:keeper_name
+            ~trigger
+            ~frame:Keeper_compaction_atom.Message_history
+            ~messages
+            ~eviction
+            ()
+        with
+        | Ok (Some anchor) ->
+          state.compaction_anchor := Some anchor;
+          Log.Keeper.info ~keeper_name
+            "anchored compaction committed epoch=%d covers=%s"
+            anchor.epoch_id
+            (Keeper_compaction_atom.coverage_to_string anchor.coverage);
+          true
+        | Ok None -> false
+        | Error err ->
+          Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
+            (Keeper_compaction.store_error_to_string err);
+          false))
 ;;
 
 let commit_compaction_for_evicted
-      ?max_anchor_bytes ~base_path ~keeper_name ~trigger ~first_atom ~state messages =
+      ?max_anchor_bytes ~base_path ~keeper_name ~history_front ~trigger ~first_atom ~state
+      messages =
   commit_compaction
     ?max_anchor_bytes
     ~base_path
     ~keeper_name
+    ~history_front
     ~trigger
     ~state
     ~eviction:{ Keeper_compaction_atom.prefix = first_atom; later = [] }
@@ -1169,33 +1194,37 @@ let carried_anchor (state : attempt_state) =
    ([settle_refusal_anchor]). A later step of the same request moves further
    over the same store, so its summary replaces the one before. *)
 let prepare_refusal_anchor
-      ?max_anchor_bytes ~base_path ~keeper_name ~trigger ~pending ~eviction messages =
+      ?max_anchor_bytes ~base_path ~keeper_name ~history_front ~trigger ~pending ~eviction
+      messages =
   match keepers_dir_for_base_path base_path with
   | None -> ()
   | Some keepers_dir ->
-    (match
-       Keeper_compaction.prepare_evicted_anchor
-         ?max_anchor_bytes
-         ~keepers_dir
-         ~keeper_id:keeper_name
-         ~trigger
-         ~frame:Keeper_compaction_atom.Message_history
-         ~messages
-         ~eviction
-         ()
-     with
-     | Ok (Some prepared) ->
-       pending := Some prepared;
-       let anchor = Keeper_compaction.prepared_anchor prepared in
-       Log.Keeper.info ~keeper_name
-         "anchored compaction prepared epoch=%d covers=%s: it commits when the \
-          request sent instead is accepted or refused for size"
-         anchor.epoch_id
-         (Keeper_compaction_atom.coverage_to_string anchor.coverage)
-     | Ok None -> ()
-     | Error err ->
-       Log.Keeper.warn ~keeper_name "anchored compaction prepare failed: %s"
-         (Keeper_compaction.store_error_to_string err))
+    (match whole_for_eviction ~keeper_name ~history_front ~eviction messages with
+     | None -> ()
+     | Some (messages, eviction) ->
+       (match
+          Keeper_compaction.prepare_evicted_anchor
+            ?max_anchor_bytes
+            ~keepers_dir
+            ~keeper_id:keeper_name
+            ~trigger
+            ~frame:Keeper_compaction_atom.Message_history
+            ~messages
+            ~eviction
+            ()
+        with
+        | Ok (Some prepared) ->
+          pending := Some prepared;
+          let anchor = Keeper_compaction.prepared_anchor prepared in
+          Log.Keeper.info ~keeper_name
+            "anchored compaction prepared epoch=%d covers=%s: it commits when the \
+             request sent instead is accepted or refused for size"
+            anchor.epoch_id
+            (Keeper_compaction_atom.coverage_to_string anchor.coverage)
+        | Ok None -> ()
+        | Error err ->
+          Log.Keeper.warn ~keeper_name "anchored compaction prepare failed: %s"
+            (Keeper_compaction.store_error_to_string err)))
 ;;
 
 (* What the answer to a request sent instead of a refused one says about the
@@ -1204,29 +1233,35 @@ type held_front_answer =
   | Front_stays
   | Front_given_back
 
-(* R3 and R4: the summary prepared for that request commits exactly when the
-   front stays, and is dropped when the front goes back, so the store's epoch
-   stays where it was for a refusal that was not about size (#57364). A
-   failed commit is logged and the next request carries [committed] again
-   (D3). *)
-let settle_refusal_anchor ~keeper_name ~committed ~pending answer =
+(* R3 and R4: only a retained front may commit the prepared summary. A
+   rollback (#57364) or a changed checkpoint prefix leaves the epoch in
+   place. After a failed commit the next request carries [committed] (D3). *)
+let settle_refusal_anchor ~history_front ~keeper_name ~committed ~pending answer =
   match !pending with
   | None -> ()
   | Some prepared ->
     pending := None;
     (match answer with
      | Front_stays ->
-       (match Keeper_compaction.commit_prepared_anchor prepared with
-        | Ok (Some (anchor : Keeper_compaction.compaction_anchor)) ->
-          committed := Some anchor;
-          Log.Keeper.info ~keeper_name
-            "anchored compaction committed epoch=%d covers=%s"
-            anchor.epoch_id
-            (Keeper_compaction_atom.coverage_to_string anchor.coverage)
-        | Ok None -> ()
-        | Error err ->
-          Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
-            (Keeper_compaction.store_error_to_string err))
+       (* The resend may have waited while another writer replaced the
+          checkpoint. Recheck the prefix used to prepare the anchor.
+          A whole history reads nothing and an append keeps the prefix. *)
+       (match Keeper_turn_history.whole history_front [] with
+        | Error error ->
+          Log.Keeper.warn ~keeper_name "anchored compaction skipped at settlement: %s"
+            (Keeper_checkpoint_store.before_base_error_to_string error)
+        | Ok _ ->
+          match Keeper_compaction.commit_prepared_anchor prepared with
+          | Ok (Some (anchor : Keeper_compaction.compaction_anchor)) ->
+            committed := Some anchor;
+            Log.Keeper.info ~keeper_name
+              "anchored compaction committed epoch=%d covers=%s"
+              anchor.epoch_id
+              (Keeper_compaction_atom.coverage_to_string anchor.coverage)
+          | Ok None -> ()
+          | Error err ->
+            Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
+              (Keeper_compaction.store_error_to_string err))
      | Front_given_back ->
        Log.Keeper.info ~keeper_name
          "anchored compaction prepared epoch=%d dropped: the request sent instead \
@@ -1874,12 +1909,14 @@ let anchor_covers_past ~read_end (anchor : Keeper_compaction.compaction_anchor) 
    atoms before its read end, so a range that opens past that read end
    leaves the atoms between them to the anchor, when it covers one. Without
    a working state the anchor stands in for every atom left out, a completed
-   tool round the turn dropped from its own atoms included. Under a working
+   tool round the turn dropped from its own atoms included, and a tail's
+   messages before its base ([first_message] past 0). Under a working
    state a dropped round alone does not bring the anchor: whether the anchor
    covers that round is not read here. *)
-let anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anchor messages =
+let anchor_rides
+      ~working_state ~first_message ~first_atom ~has_dropped_current_turn_atoms anchor messages =
   match (working_state : Keeper_model_input_ledger.working_state option) with
-  | None -> first_atom > 0 || has_dropped_current_turn_atoms
+  | None -> first_atom > 0 || first_message > 0 || has_dropped_current_turn_atoms
   | Some { Keeper_model_input_ledger.read_end; text = _ } ->
     first_atom > read_end && anchor_covers_past ~read_end anchor messages
 ;;
@@ -1909,7 +1946,9 @@ let project_range_start_with_anchor
   let anchor_ahead =
     match compaction_anchor with
     | Some anchor
-      when anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anchor messages ->
+      when anchor_rides
+             ~working_state ~first_message ~first_atom ~has_dropped_current_turn_atoms anchor
+             messages ->
       [ Keeper_compaction.anchor_to_message anchor ]
     | Some _ | None -> []
   in
@@ -1955,11 +1994,12 @@ let project_range_start
 
 (* Whether a range that left [first_atom] atoms out left one out that
    [working_state] does not stand in for: an anchor committed after the
-   range was composed belongs in it. *)
+   range was composed belongs in it. A tail leaves out its messages before
+   the base ([first_message] past 0) too. *)
 let leaves_out_past_working_state
-      ~(working_state : Keeper_model_input_ledger.working_state option) ~first_atom =
+      ~(working_state : Keeper_model_input_ledger.working_state option) ~first_message ~first_atom =
   match working_state with
-  | None -> first_atom > 0
+  | None -> first_atom > 0 || first_message > 0
   | Some { Keeper_model_input_ledger.read_end; text = _ } -> first_atom > read_end
 ;;
 
@@ -2865,7 +2905,9 @@ let bounded_model_input_projection
        over the carried range alone ([request_view]). *)
     let history_openings =
       offload_model_input_cpu (fun () ->
-        Runtime_model_input_tail_window.openings_from ~first_message:ctx.first_message messages)
+        Runtime_model_input_tail_window.openings_from
+          ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
+          messages)
     in
     let history_digest_at = Runtime_model_input_tail_window.opening_digest history_openings in
     if !(state.ledger_unread)
@@ -3017,7 +3059,7 @@ let bounded_model_input_projection
         ~front
         ~accepted
         ~history_digest_at
-        ~first_message:ctx.first_message
+        ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
         ~current_turn_results
         ~base_path:demotion_base_path
         ~turn_boundary:ctx.turn_boundary
@@ -3066,6 +3108,7 @@ let bounded_model_input_projection
           commit_compaction_for_evicted
             ~base_path:ctx.base_path
             ~keeper_name:ctx.keeper_name
+            ~history_front:ctx.history_front
             ~trigger:
               (Keeper_compaction.Explicit_hard_limit
                  { capacity_bytes =
@@ -3087,6 +3130,7 @@ let bounded_model_input_projection
         if anchor_updated
            && leaves_out_past_working_state
                 ~working_state:view.composed.working_state
+                ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
                 ~first_atom:view.composed.projection.Runtime_model_input_tail_window.dropped_atoms
         then build_view ()
         else Ok view
@@ -3096,7 +3140,9 @@ let bounded_model_input_projection
        with no Librarian working state jumps straight to [From_turn_boundary]
        and drops older history atoms, commit a compaction anchor covering the
        evicted prefix once per attempt and re-project so that history is
-       anchored rather than dropped behind a static omission preamble. *)
+       anchored rather than dropped behind a static omission preamble. A tail
+       leaves out the messages before its base as well, so a request that
+       drops none of the tail still drops older history atoms. *)
     let* view =
       if !boundary_anchor_checked
       then Ok view
@@ -3104,7 +3150,8 @@ let bounded_model_input_projection
         match view.composed.origin, view.composed.working_state with
         | ( (Keeper_carried_front.Turn_start _ | Keeper_carried_front.Turn_start_unknown _)
           , None )
-          when view.composed.projection.Runtime_model_input_tail_window.dropped_atoms > 0 ->
+          when view.composed.projection.Runtime_model_input_tail_window.dropped_atoms > 0
+               || Keeper_turn_history.front_first_message ctx.history_front > 0 ->
           boundary_anchor_checked := true;
           let first_atom =
             view.composed.projection.Runtime_model_input_tail_window.dropped_atoms
@@ -3113,6 +3160,7 @@ let bounded_model_input_projection
             commit_compaction_for_evicted
               ~base_path:ctx.base_path
               ~keeper_name:ctx.keeper_name
+              ~history_front:ctx.history_front
               ~trigger:
                 (Keeper_compaction.Provider_context_overflow
                    { provider_limit_tokens = !(state.last_input_limit) })
@@ -3171,7 +3219,7 @@ let bounded_model_input_projection
                  ~front
                  ~accepted
                  ~history_digest_at
-                 ~first_message:ctx.first_message
+                 ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
                  ~current_turn_results:
                    (Current_turn_demoted { refused_atom_count = history_atom_count })
                  ~base_path:demotion_base_path
@@ -3607,6 +3655,7 @@ let history_rungs (ctx : try_provider_ctx) ~(state : attempt_state) ~(continuity
            ?max_anchor_bytes:(refusal_anchor_budget ~trigger state)
            ~base_path:ctx.base_path
            ~keeper_name:ctx.keeper_name
+           ~history_front:ctx.history_front
            ~trigger
            ~pending:state.pending_anchor
            ~eviction:{ Keeper_compaction_atom.prefix = front.first_atom; later = [] }
@@ -3775,11 +3824,11 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
       | Agent_core.Hooks.AfterTurn { turn; _ } ->
         observed_provider_turn_ordinal := Some turn;
         (* The provider accepted a request: one a refusal step sent instead
-           keeps the front it moved, and the summary it carried commits
+           keeps the front it moved. Settle the summary against its base
            (RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted,
            R3 and R5). *)
         state.in_run_answer := None;
-        settle_refusal_anchor ~keeper_name:ctx.keeper_name
+        settle_refusal_anchor ~history_front:ctx.history_front ~keeper_name:ctx.keeper_name
           ~committed:state.compaction_anchor ~pending:state.pending_anchor Front_stays;
         Agent_core.Hooks.Continue
       (* A restored turn is a replay: it emits no new AfterTurn witness. *)
@@ -4276,6 +4325,7 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
               prepare_refusal_anchor
                 ~base_path:ctx.base_path
                 ~keeper_name:ctx.keeper_name
+                ~history_front:ctx.history_front
                 ~trigger:
                   (Keeper_compaction.Provider_context_overflow
                      { provider_limit_tokens = !(state.last_input_limit) })
@@ -4837,8 +4887,8 @@ let settle_in_run_answer (ctx : try_provider_ctx) ~(state : attempt_state) resul
      | Front_given_back, In_run_front_held { before } -> ctx.restore_carried_front before
      | Front_given_back, In_run_rounds_dropped
      | Front_stays, (In_run_front_held _ | In_run_rounds_dropped) -> ());
-    settle_refusal_anchor ~keeper_name:ctx.keeper_name ~committed:state.compaction_anchor
-      ~pending:state.pending_anchor answer
+    settle_refusal_anchor ~history_front:ctx.history_front ~keeper_name:ctx.keeper_name
+      ~committed:state.compaction_anchor ~pending:state.pending_anchor answer
 ;;
 
 (* The lane's answer to a size refusal of a range that opened before this
@@ -5013,8 +5063,8 @@ let run_try_provider_with_history_recovery
     ~attempt:attempt_once () in
   let rungs = history_rungs ctx ~state ~continuity in
   let settle_anchor =
-    settle_refusal_anchor ~keeper_name:ctx.keeper_name ~committed:state.compaction_anchor
-      ~pending:state.pending_anchor
+    settle_refusal_anchor ~history_front:ctx.history_front ~keeper_name:ctx.keeper_name
+      ~committed:state.compaction_anchor ~pending:state.pending_anchor
   in
   (* The lane's own answer to a size refusal, which depends on where the
      range started; what is left after it is the current turn's demotion. *)
@@ -5358,7 +5408,7 @@ module For_testing = struct
     | Demote_and_preview_closed_current_turn_tools of { refused_atom_count : int }
 
   let compaction_bytes_of_tokens = compaction_bytes_of_tokens
-  let prepare_refusal_anchor = prepare_refusal_anchor
+  let prepare_refusal_anchor = prepare_refusal_anchor ~history_front:Keeper_turn_history.starts_whole
   let settle_refusal_anchor = settle_refusal_anchor
   let droppable_current_turn_tool_atoms = droppable_current_turn_tool_atoms
   (* The suites compose whole histories, which start at message 0. *)

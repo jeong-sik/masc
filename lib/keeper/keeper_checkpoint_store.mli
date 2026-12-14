@@ -674,6 +674,30 @@ val tail_shows_prefix :
   chain:Agent_core.Checkpoint_objects.chain ->
   (bool, prefix_error) result
 
+(** {1 The messages before a tail} *)
+
+type before_base_error =
+  | Before_base_unreadable of checkpoint_load_error
+  | Base_chain_unreadable of checkpoint_ref_load_error
+  | Base_moved
+      (** The stored head's chain at [base_messages] is not [base_chain]:
+          another writer replaced or cut the messages before the base after
+          the tail was read. *)
+
+val before_base_error_to_string : before_base_error -> string
+
+(** The stored head's first [base.base_messages] messages, the ones a tail
+    read at [base] leaves on disk. The whole head is decoded, as
+    {!load_agent_core} decodes it, and the read's proof is not kept, so the
+    proof the turn's next save uses does not change. [Base_moved] when the
+    head no longer holds those messages. [Ok []] for a base at message 0,
+    with nothing read. *)
+val load_agent_core_before_base :
+  session_dir:string ->
+  session_id:string ->
+  base:Agent_core.Checkpoint_objects.tail_base ->
+  (Agent_core.Types.message list, before_base_error) result
+
 (** Load head bytes {!persist_exact_snapshot} returned, with the objects they
     name read from [session_dir]. The reference is the head's content
     digest. *)

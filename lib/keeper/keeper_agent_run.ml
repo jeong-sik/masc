@@ -1875,7 +1875,8 @@ let run_turn
                           Some (Keeper_turn_checkpoint.saved_tool_boundary_is_current checkpoints)
                         | Turn_record.Direct -> None)
                       ~initial_messages
-                      ~first_message:(Keeper_turn_history.first_message history)
+                      ~history_front:
+                        (Keeper_turn_history.front ~session_dir:session.session_dir history)
                       ~argument_demotion_seed
                       ~this_turn_opening:
                         (Keeper_run_prompt.this_turn_opening prompt_user_turn_record)

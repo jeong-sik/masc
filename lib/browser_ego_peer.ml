@@ -696,7 +696,7 @@ let downloads t args =
   let* value = ask t ~step:"page.downloads" ~args:(obj ["label",label]) (String.concat "\n" [
       "  const registry = globalThis.mascDownloads;";
       "  emit({ok: true, value: registry === undefined ? {since: null, rows: []}";
-      "    : {since: registry.since, rows: registry.rows.filter(row => row.label === args.label)}});" ]) in
+      "    : {since: registry.since, rows: registry.rows.filter(row => row.label === args.label || row.openers.includes(args.label))}});" ]) in
   let* since, rows = match field "since" value, field "rows" value with
     | Some ((`Null | `String _) as since), Some (`List rows) -> Ok (since, rows)
     | _ -> Error "ego answered downloads without their rows or since when they were watched" in
@@ -780,34 +780,67 @@ let capture t args =
    one started again after a stopped command lists what it saw from [since].
    A wait that fails for any reason, its page closing included, stops, and
    the next step on that page arms it again. Nothing in it may throw: a
-   rejection no one handles ends ego's Node process. *)
-let download_wait_ms = 2_147_483_647 (* the longest JavaScript timer *)
-let download_watch = String.concat "\n" [
-  "  const watchDownloads = (page, label) => {";
-  "    const registry = globalThis.mascDownloads ??= {since: new Date().toISOString(), rows: [], watched: new Set()};";
-  "    registry.handles ??= new Map();";
-  "    if (registry.watched.has(label)) return;";
-  "    registry.watched.add(label);";
-  "    const root = args.downloads;";
-  "    (async () => {";
-  "      for (;;) {";
-  "        let download;";
-  "        try { download = await page.waitForEvent(\"download\", {timeout: " ^ string_of_int download_wait_ms ^ "}); }";
-  "        catch (error) { break; }";
-  "        try {";
-  "          const row = {id: crypto.randomUUID(), label, source: \"native_download\", url: download.url(), suggestedFilename: download.suggestedFilename(), state: \"pending\", path: null, reason: null};";
-  "          registry.rows.push(row);";
-  "          registry.handles.set(row.id, {label, download});";
-  "          const path = root + \"/\" + row.id;";
-  "          download.saveAs(path).then(() => download.failure()).then(";
-  "            failure => { if (failure === null) { row.state = \"completed\"; row.path = path; } else { row.state = \"interrupted\"; row.reason = String(failure); } },";
-  "            error => { row.state = \"interrupted\"; row.reason = String(error && error.message || error); })";
-  "            .then(() => { registry.handles.delete(row.id); return download.delete(); }).catch(() => {});";
-  "        } catch (error) {}";
-  "      }";
-  "      registry.watched.delete(label);";
-  "    })().catch(() => { registry.watched.delete(label); });";
-  "  };" ]
+   rejection no one handles ends ego's Node process.
+   A popup exists only after its opener opened it, so no step can arm its
+   wait before the click that opens it. The watched page therefore also
+   waits for its popups (Page.waitForEvent "popup"), and each popup ego
+   hands over is watched as the page was, its own popups included. That
+   catches a popup that stays open and starts a download later. A popup's
+   rows carry the labels of the pages that opened it ([openers]), and an
+   opener's read lists them too: the tab list drops a popup once it closes.
+   A popup whose first address is the file itself is different: the
+   browser closes it as the download begins, and ego hands that download
+   to no wait, the popup's and the opener's alike (measured with ego
+   0.6.4.33 on 2026-12-14: the popup's wait ends with "Session with given
+   id not found" even when it was armed before the server answered).
+   Moving a managed tab to the file's address starts the download on that
+   tab instead. A popup without a label is not a managed Page, so nothing
+   reads its downloads and it is not watched. A popup's [openers] are kept
+   per label and read when a row or a nested popup is made, so they hold
+   whichever arm, the popup's own step or its opener's handover, comes
+   first. *)
+let download_watch = {js|  const watchDownloads = (page, label, openers = []) => {
+    const registry = globalThis.mascDownloads ??= {since: new Date().toISOString(), rows: [], watched: new Set()};
+    registry.handles ??= new Map();
+    registry.popupsWatched ??= new Set();
+    registry.openers ??= new Map();
+    if (openers.length > 0 || !registry.openers.has(label)) registry.openers.set(label, openers);
+    const root = args.downloads;
+    const longestWaitMs = 2147483647;
+    if (!registry.popupsWatched.has(label)) {
+      registry.popupsWatched.add(label);
+      (async () => {
+        for (;;) {
+          let popup;
+          try { popup = await page.waitForEvent("popup", {timeout: longestWaitMs}); }
+          catch (error) { break; }
+          try { if (typeof popup.label === "string" && popup.label !== "") watchDownloads(popup, popup.label, [label, ...registry.openers.get(label)]); }
+          catch (error) {}
+        }
+        registry.popupsWatched.delete(label);
+      })().catch(() => { registry.popupsWatched.delete(label); });
+    }
+    if (registry.watched.has(label)) return;
+    registry.watched.add(label);
+    (async () => {
+      for (;;) {
+        let download;
+        try { download = await page.waitForEvent("download", {timeout: longestWaitMs}); }
+        catch (error) { break; }
+        try {
+          const row = {id: crypto.randomUUID(), label, openers: registry.openers.get(label), source: "native_download", url: download.url(), suggestedFilename: download.suggestedFilename(), state: "pending", path: null, reason: null};
+          registry.rows.push(row);
+          registry.handles.set(row.id, {label, download});
+          const path = root + "/" + row.id;
+          download.saveAs(path).then(() => download.failure()).then(
+            failure => { if (failure === null) { row.state = "completed"; row.path = path; } else { row.state = "interrupted"; row.reason = String(failure); } },
+            error => { row.state = "interrupted"; row.reason = String(error && error.message || error); })
+            .then(() => { registry.handles.delete(row.id); return download.delete(); }).catch(() => {});
+        } catch (error) {}
+      }
+      registry.watched.delete(label);
+    })().catch(() => { registry.watched.delete(label); });
+  };|js}
 let watch_managed_page = "    watchDownloads(task.page(args.label), args.label);"
 
 let find_managed_tab = "  const tab = (await task.tabs()).find(item => item.label === args.label);"

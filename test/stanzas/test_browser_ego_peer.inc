@@ -30,6 +30,11 @@
  (action (run node --test %{dep:test_browser_ego_native_input.cjs})))
 
 (rule
+ (alias runtest-test_browser_ego_download_watch)
+ (deps test_browser_ego_download_watch.cjs ../lib/browser_ego_peer.ml)
+ (action (run node --test %{dep:test_browser_ego_download_watch.cjs})))
+
+(rule
  (alias runtest-test_browser_ego_page_management)
  (deps test_browser_ego_page_management.cjs ../lib/browser_ego_peer.ml)
  (action (run node --test %{dep:test_browser_ego_page_management.cjs})))
@@ -72,4 +77,5 @@
   (alias runtest-test_browser_ego_upload)
   (alias runtest-test_browser_ego_native_input)
   (alias runtest-test_browser_ego_page_management)
+  (alias runtest-test_browser_ego_download_watch)
   (alias runtest-ego-takeover-js)))

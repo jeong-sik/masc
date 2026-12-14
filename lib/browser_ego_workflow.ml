@@ -241,7 +241,7 @@ let script = {js|async function nativeWorkflow(page, args, task, watchPage) {
           const registry = globalThis.mascDownloads ??= {
             since: new Date().toISOString(), rows: [], watched: new Set()
           };
-          const row = {id, label: pages === null ? args.label : pages.current.label, source: 'fetch', url: step.url,
+          const row = {id, label: pages === null ? args.label : pages.current.label, openers: [], source: 'fetch', url: step.url,
             suggestedFilename: options.saveAs, state: 'pending', path: null, reason: null};
           registry.rows.push(row);
           try {
@@ -269,10 +269,11 @@ let script = {js|async function nativeWorkflow(page, args, task, watchPage) {
         }
         case 'download.cancel': {
           const registry = globalThis.mascDownloads;
-          const row = registry?.rows.find(row => row.id === step.downloadId && row.label === (pages === null ? args.label : pages.current.label)
+          const current = pages === null ? args.label : pages.current.label;
+          const row = registry?.rows.find(row => row.id === step.downloadId && (row.label === current || row.openers.includes(current))
             && row.source === 'native_download' && row.state === 'pending');
           const handle = registry?.handles?.get(step.downloadId);
-          if (row === undefined || handle === undefined || handle.label !== (pages === null ? args.label : pages.current.label))
+          if (row === undefined || handle === undefined || handle.label !== row.label)
             return failure(index, 'downloadPreflight', 'no pending native Download handle on this Page; re-read downloads');
           effect = effectStarted = pageResult = true;
           await handle.download.cancel();

@@ -37,7 +37,19 @@ function holdGoalsChunk() {
 // The tab's code is mounted once its Goal list has an answer.
 function answerReads() {
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => String(input).startsWith('/graphql')
-    ? Response.json({ data: { goals: { __typename: 'GoalsSnapshot', goals: [] } } })
+    ? Response.json({
+        data: {
+          goals: { __typename: 'GoalsSnapshot', goals: [] },
+          verificationRequests: {
+            truncated: false,
+            backlogError: null,
+            backlogRecovery: null,
+            awaitingUnresolvedTotal: 0,
+            unreadableTotal: 0,
+            requests: [],
+          },
+        },
+      })
     : Response.json({}))
 }
 

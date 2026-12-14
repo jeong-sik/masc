@@ -73,14 +73,33 @@ describe('published artifact native wire contract', () => {
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const method = (init?.method ?? 'GET').toUpperCase()
-      expect(url).toBe('/api/v1/published-artifact-checks')
-      expect(init?.credentials).toBe('same-origin')
       if (method === 'GET') {
-        return new Response(JSON.stringify({ checks: [check], diagnostics: [] }), {
+        expect(url).toContain('/graphql?')
+        expect(url).toContain('PublishedArtifactChecksQuery')
+        expect(init?.credentials).toBe('same-origin')
+        return new Response(JSON.stringify({
+          data: {
+            publishedArtifactChecks: {
+              __typename: 'ArtifactChecksListing',
+              checks: [{
+                artifactId: check.id,
+                revision: check.revision,
+                bodySha256: check.body_sha256,
+                state: check.checked ? 'CHECKED' : 'UNCHECKED',
+                changeId: check.change_id,
+                changedBy: check.changed_by,
+                changedAt: check.changed_at,
+              }],
+              diagnostics: [],
+            },
+          },
+        }), {
           status: 200,
           headers: { 'content-type': 'application/json' },
         })
       }
+      expect(url).toBe('/api/v1/published-artifact-checks')
+      expect(init?.credentials).toBe('same-origin')
       expect(method).toBe('POST')
       expect((init?.headers as Record<string, string>)['x-masc-csrf-token']).toBe('csrf-artifact-check')
       expect(JSON.parse(String(init?.body))).toEqual({
@@ -98,6 +117,52 @@ describe('published artifact native wire contract', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
     expect(post).not.toHaveBeenCalled()
     expect(resolveArtifactCheck(artifact, { checks: [{ ...check, body_sha256: '0'.repeat(64) }], diagnostics: [] }).kind).toBe('unknown')
+  })
+
+  it('preserves multiple revisions of the same artifact without Relay store id collisions and surfaces ArtifactChecksUnavailable', async () => {
+    const id = `artifact-${'f'.repeat(32)}`
+    const rev1 = {
+      id, revision: 1, body_sha256: '1'.repeat(64), checked: true,
+      change_id: `check-${'1'.repeat(32)}`, changed_by: 'alice', changed_at: '2026-10-21T08:00:00Z',
+    }
+    const rev2 = {
+      id, revision: 2, body_sha256: '2'.repeat(64), checked: false,
+      change_id: `check-${'2'.repeat(32)}`, changed_by: 'bob', changed_at: '2026-10-21T09:00:00Z',
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: {
+        publishedArtifactChecks: {
+          __typename: 'ArtifactChecksListing',
+          checks: [rev1, rev2].map((c) => ({
+            artifactId: c.id,
+            revision: c.revision,
+            bodySha256: c.body_sha256,
+            state: c.checked ? 'CHECKED' : 'UNCHECKED',
+            changeId: c.change_id,
+            changedBy: c.changed_by,
+            changedAt: c.changed_at,
+          })),
+          diagnostics: [],
+        },
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+
+    expect(await fetchArtifactChecks()).toEqual({ checks: [rev1, rev2], diagnostics: [] })
+
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      data: {
+        publishedArtifactChecks: {
+          __typename: 'ArtifactChecksUnavailable',
+          detail: 'artifact checks directory unreadable',
+        },
+      },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+
+    await expect(fetchArtifactChecks()).rejects.toMatchObject({
+      status: 500,
+      errorCode: 'artifact_checks_unavailable',
+      detail: 'artifact checks directory unreadable',
+    })
   })
 
   it('publishes and reads linked material within the signed-in workspace', async () => {

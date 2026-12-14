@@ -12,8 +12,11 @@ import {
   isEpochCurrent,
   isSharedWorkspaceReadOnly,
 } from '../../core/auth'
+import { graphql } from 'relay-runtime'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
+import { apiGet, type ApiError } from '../../core/transport'
+import type { MarkdownEmbedRuntimeWikiIndexQuery } from '../../__generated__/MarkdownEmbedRuntimeWikiIndexQuery.graphql'
 import {
   classifyWorkspaceMediaMime,
   extractAttachmentIdFromPath,
@@ -73,15 +76,32 @@ function decodeError(message: string): ApiError {
   }
 }
 
+const markdownEmbedRuntimeWikiIndexQuery = graphql`
+  query MarkdownEmbedRuntimeWikiIndexQuery {
+    wikiIndex {
+      pages {
+        slug
+        title
+        summary
+        revision
+      }
+    }
+  }
+`
+
 async function loadWikiIndexMetaMap(signal: AbortSignal): Promise<Result<Map<string, EmbedMetadata>, ApiError>> {
-  const res = await apiGetV2<unknown>('/api/v1/wiki', { signal })
+  const res = await fetchRelayQuery<MarkdownEmbedRuntimeWikiIndexQuery>(
+    markdownEmbedRuntimeWikiIndexQuery,
+    {},
+    { signal },
+  )
   if (!res.ok) return res
-  if (!isRecord(res.value) || !Array.isArray(res.value.pages)) {
-    return err(decodeError('Invalid GET /api/v1/wiki index payload'))
+  const pages = res.value?.wikiIndex?.pages
+  if (!pages || !Array.isArray(pages as unknown)) {
+    return err(decodeError('Invalid wikiIndex GraphQL payload'))
   }
   const map = new Map<string, EmbedMetadata>()
-  for (const row of res.value.pages) {
-    if (!isRecord(row)) continue
+  for (const row of pages) {
     const slug = nonEmptyStr(row.slug)
     if (!slug) continue
     const title = nonEmptyStr(row.title) ?? slug

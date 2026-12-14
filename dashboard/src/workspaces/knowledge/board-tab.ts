@@ -3,9 +3,9 @@
  *
  * - `MasterDetail` + `VirtualList` (zero eager 200-post DOM explosion).
  * - Signal-only default filter ON (matching TUI `#6`), toggleable to All.
- * - Workspace members read the feed from `GET /api/v1/dashboard/board` and
- *   post detail, hearths, and sub-boards from `/api/v1/board/*`.
- * - Sub-boards & Hearths filter (`/api/v1/board/hearths`, `/api/v1/board/sub-boards`).
+ * - Workspace members read the feed from `GET /api/v1/dashboard/board`,
+ *   hearths from `Query.boardHearths`, and post detail / sub-boards from `/api/v1/board/*`.
+ * - Sub-boards & Hearths filter (`Query.boardHearths`, `/api/v1/board/sub-boards`).
  * - Succession Chain folding (closed posts with `successor_id` fold into head thread).
  * - Zero-count emoji reactions collapsed behind a single `[+☺]` trigger (`#29` V2!).
  * - Member CRUD (Admin + Worker): create post, reply/comment, upvote/downvote, react.
@@ -50,8 +50,11 @@ import {
   subscribeObserverReconnect,
   subscribeObserverResync,
 } from '../../core/observer'
+import { graphql } from 'relay-runtime'
+import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { apiGet, apiMutate, type ApiError } from '../../core/transport'
+import type { BoardTabHearthsQuery } from '../../__generated__/BoardTabHearthsQuery.graphql'
 import { formatRelativeTime } from '../../lib/format-time'
 import { ok } from '../../lib/result'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -248,6 +251,15 @@ function ReactionBar(props: {
   `
 }
 
+const boardTabHearthsQuery = graphql`
+  query BoardTabHearthsQuery {
+    boardHearths {
+      name
+      count
+    }
+  }
+`
+
 const EMPTY_BOARD_BUNDLE: BoardBundle = {
   posts: [],
   hearths: [],
@@ -377,7 +389,7 @@ export function BoardTab(props: WorkspaceViewProps) {
       async (signal) => {
         const [postsRes, hearthsRes, subBoardsRes] = await Promise.all([
           apiGet<unknown>(`/api/v1/dashboard/board?${params.toString()}`, { signal }),
-          apiGet<unknown>('/api/v1/board/hearths', { signal }),
+          fetchRelayQuery<BoardTabHearthsQuery>(boardTabHearthsQuery, {}, { signal }),
           apiGet<unknown>('/api/v1/board/sub-boards', { signal }),
         ])
         if (!postsRes.ok) return postsRes
@@ -393,9 +405,9 @@ export function BoardTab(props: WorkspaceViewProps) {
 
         const hearths: BoardHearthItem[] = []
         const filterFailures: string[] = []
-        if (hearthsRes.ok && isRecord(hearthsRes.value) && Array.isArray(hearthsRes.value.hearths)) {
-          for (const h of hearthsRes.value.hearths) {
-            if (!isRecord(h)) continue
+        const rawHearths = hearthsRes.ok ? hearthsRes.value?.boardHearths : undefined
+        if (rawHearths && Array.isArray(rawHearths as unknown)) {
+          for (const h of rawHearths) {
             const name = asNonEmptyString(h.name)
             if (name) hearths.push({ name, count: asSafeInt(h.count) ?? 0 })
           }

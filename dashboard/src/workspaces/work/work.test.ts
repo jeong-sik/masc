@@ -136,6 +136,60 @@ function gqlPlanning(goals: unknown[] = []): Response {
   })
 }
 
+function isGoalsVerificationRead(url: string, init?: RequestInit): boolean {
+  if (!url.startsWith('/graphql')) return false
+  const asked = typeof init?.body === 'string' ? init.body : url
+  return asked.includes('GoalsTabReadsVerificationRequestsQuery')
+}
+
+function isTasksVerificationEvidenceRead(url: string, init?: RequestInit): boolean {
+  if (!url.startsWith('/graphql')) return false
+  const asked = typeof init?.body === 'string' ? init.body : url
+  return asked.includes('TasksTabVerificationEvidenceQuery')
+}
+
+function gqlVerificationRequest(overrides: Record<string, unknown> = {}) {
+  return {
+    requestId: 'vr-1',
+    taskId: 'task-1',
+    taskTitle: null,
+    createdAt: null,
+    submittedBy: null,
+    completionContract: [],
+    requiredArtifacts: [],
+    submittedEvidence: [],
+    submittedEvidenceError: null,
+    evidenceProjectionError: null,
+    review: null,
+    ...overrides,
+  }
+}
+
+function gqlVerificationRequests(
+  opts: {
+    requests?: readonly Record<string, unknown>[]
+    truncated?: boolean
+    backlogError?: string | null
+    backlogRecovery?: string | null
+    awaitingUnresolvedTotal?: number | null
+    unreadableTotal?: number | null
+  } = {},
+  status = 200,
+): Response {
+  return jsonResponse({
+    data: {
+      verificationRequests: {
+        truncated: opts.truncated ?? false,
+        backlogError: opts.backlogError ?? null,
+        backlogRecovery: opts.backlogRecovery ?? null,
+        awaitingUnresolvedTotal: opts.awaitingUnresolvedTotal ?? null,
+        unreadableTotal: opts.unreadableTotal ?? null,
+        requests: opts.requests ?? [],
+      },
+    },
+  }, status)
+}
+
 async function flushUi(rounds = 6): Promise<void> {
   for (let i = 0; i < rounds; i++) {
     await new Promise((r) => setTimeout(r, 0))
@@ -441,6 +495,27 @@ describe('workspaces/work', () => {
         postCalls.push({ url, body: JSON.parse(String(init.body)) })
         return jsonResponse({ ok: true })
       }
+      if (isGoalsVerificationRead(url, init)) {
+        return gqlVerificationRequests({
+          requests: [
+            gqlVerificationRequest({
+              requestId: 'vr-goal-task',
+              taskId: 'task-42',
+              completionContract: ['Reopen the saved report'],
+              requiredArtifacts: ['report.pdf'],
+              submittedEvidence: [],
+              submittedEvidenceError: 'Submitted snapshot is unreadable',
+              evidenceProjectionError: 'Submitted snapshot is unreadable',
+            }),
+            gqlVerificationRequest({
+              requestId: 'vr-unrelated-999',
+              taskId: 'other-task-999',
+              taskTitle: 'Unrelated Goal Task',
+              createdAt: '2026-11-24T05:00:00Z',
+            }),
+          ],
+        })
+      }
       if (url.startsWith('/graphql')) {
         return gqlGoals([
           gqlGoal({
@@ -462,33 +537,6 @@ describe('workspaces/work', () => {
             ],
           }),
         ])
-      }
-      if (url.startsWith('/api/v1/verification/requests')) {
-        return jsonResponse({
-          requests: [
-            {
-              request_id: 'vr-goal-task',
-              task_id: 'task-42',
-              completion_contract: ['Reopen the saved report'],
-              required_artifacts: ['report.pdf'],
-              submitted_evidence: [],
-              required_artifacts_error: null,
-              submitted_evidence_error: 'Submitted snapshot is unreadable',
-              evidence_projection_error: 'Submitted snapshot is unreadable',
-            },
-            {
-              request_id: 'vr-unrelated-999',
-              task_id: 'other-task-999',
-              task_title: 'Unrelated Goal Task',
-              status: 'pending',
-              worker: 'other-keeper',
-              verifier: null,
-              completion_contract: [],
-              created_at: '2026-11-24T05:00:00Z',
-              verdict: null,
-            },
-          ],
-        })
       }
       if (url.startsWith('/health?full=1')) {
         return jsonResponse({
@@ -600,15 +648,15 @@ describe('workspaces/work', () => {
     beforeEach(() => {
       reads = { goals: 0, verification: 0 }
       goalsReply = () => gqlGoals([gqlGoal({ id: 'g', title: 'Read once' })])
-      globalThis.fetch = vi.fn(async (input) => {
+      globalThis.fetch = vi.fn(async (input, init) => {
         const url = String(input)
+        if (isGoalsVerificationRead(url, init)) {
+          reads.verification += 1
+          return gqlVerificationRequests()
+        }
         if (url.startsWith('/graphql')) {
           reads.goals += 1
           return goalsReply()
-        }
-        if (url.startsWith('/api/v1/verification/requests')) {
-          reads.verification += 1
-          return jsonResponse({ requests: [] })
         }
         return jsonResponse({})
       })
@@ -997,8 +1045,12 @@ describe('workspaces/work', () => {
       observer = undefined
       stream = new ReadableStream({ start: controller => { events = controller } })
       const firstReads = new Promise<void>(resolve => { releaseMount = resolve })
-      globalThis.fetch = vi.fn(async (input) => {
+      globalThis.fetch = vi.fn(async (input, init) => {
         const url = String(input)
+        if (isGoalsVerificationRead(url, init)) {
+          if (++reads.verification === 1) await firstReads
+          return gqlVerificationRequests({}, verificationStatus)
+        }
         if (url.startsWith('/graphql')) {
           const revision = ++reads.goals
           if (revision === 1) await firstReads
@@ -1017,10 +1069,6 @@ describe('workspaces/work', () => {
               procedure: 'Read the revision',
             }),
           ])
-        }
-        if (url.startsWith('/api/v1/verification/requests')) {
-          if (++reads.verification === 1) await firstReads
-          return jsonResponse({ requests: [] }, verificationStatus)
         }
         return jsonResponse({}, 404)
       })
@@ -1142,22 +1190,22 @@ describe('workspaces/work', () => {
         { taskId: 'task-linked', title: 'Linked task', priority: 2, lifecycle: { __typename: 'TaskTodo' } },
       ],
     })
-    const request = {
-      request_id: 'verification-live',
-      task_id: 'task-linked',
-      task_title: 'Linked task',
-      review_observation: { state: 'running' },
-    }
+    const request = gqlVerificationRequest({
+      requestId: 'verification-live',
+      taskId: 'task-linked',
+      taskTitle: 'Linked task',
+      review: { state: 'RUNNING', detail: null, actor: null },
+    })
     let resolveVerification!: (response: Response) => void
     let verification = new Promise<Response>((resolve) => { resolveVerification = resolve })
     let goalReads = 0
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return (await verification).clone()
       if (url.startsWith('/graphql')) {
         goalReads += 1
         return gqlGoals([goal])
       }
-      if (url.startsWith('/api/v1/verification/requests')) return (await verification).clone()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1166,8 +1214,8 @@ describe('workspaces/work', () => {
     const panel = container.querySelector('[aria-label="연결 Task 검증 판정"]')!
     const refresh = [...panel.querySelectorAll('button')]
       .find((button) => button.textContent?.trim() === '검증 다시 읽기')!
-    const readAgain = async (body: unknown, status = 200) => {
-      verification = Promise.resolve(jsonResponse(body, status))
+    const readAgain = async (response: Response) => {
+      verification = Promise.resolve(response)
       refresh.click()
       await flushUi()
     }
@@ -1176,35 +1224,35 @@ describe('workspaces/work', () => {
     expect(panel.querySelector('[role="status"] [data-inline-spinner]')).not.toBeNull()
     expect(panel.textContent).not.toContain(empty)
 
-    resolveVerification(jsonResponse({ requests: [request], truncated: false }))
+    resolveVerification(gqlVerificationRequests({ requests: [request], truncated: false }))
     await flushUi()
     expect(panel.textContent).toContain('검토 중')
     expect(panel.querySelector('button.wk-btn-ok')?.hasAttribute('disabled')).toBe(false)
 
-    await readAgain({ requests: [], backlog_error: 'Primary backlog unavailable' })
+    await readAgain(gqlVerificationRequests({ requests: [], backlogError: 'Primary backlog unavailable' }))
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain('Primary backlog unavailable')
-    expect(panel.textContent).toContain(request.request_id)
+    expect(panel.textContent).toContain(request.requestId)
     expect(panel.querySelector('button.wk-btn-ok')?.hasAttribute('disabled')).toBe(true)
     expect(panel.querySelector('[data-inline-spinner]')).toBeNull()
     expect(panel.textContent).not.toContain(empty)
 
-    await readAgain({ error: { message: 'Verification temporarily unavailable' } }, 503)
+    await readAgain(jsonResponse({ error: { message: 'Verification temporarily unavailable' } }, 503))
     expect(panel.querySelector('[role="alert"]')?.textContent).toContain('검증 목록 조회 불가')
     expect(panel.textContent).not.toContain(empty)
 
-    await readAgain({ requests: [], truncated: true })
+    await readAgain(gqlVerificationRequests({ requests: [], truncated: true }))
     expect(panel.textContent).toContain('읽은 범위에 이 목표의 검증 제출이 없습니다.')
     expect(panel.textContent).not.toContain(empty)
 
-    await readAgain({ requests: [], truncated: false })
+    await readAgain(gqlVerificationRequests({ requests: [], truncated: false }))
     expect(panel.textContent).toContain(empty)
 
     // A review that stopped is named as the rest of the dashboard names it,
     // with the server's reason under it.
-    await readAgain({
-      requests: [{ ...request, review_observation: { state: 'not_reviewed', detail: 'no evaluator runtime', actor: 'verifier' } }],
+    await readAgain(gqlVerificationRequests({
+      requests: [{ ...request, review: { state: 'NOT_REVIEWED', detail: 'no evaluator runtime', actor: 'verifier' } }],
       truncated: false,
-    })
+    }))
     expect(panel.textContent).toContain('판정을 받지 못함')
     expect(panel.textContent).not.toContain('not_reviewed')
     expect(panel.textContent).toContain('no evaluator runtime')
@@ -1227,8 +1275,8 @@ describe('workspaces/work', () => {
     const writes: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlGoals(tree)
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/health?full=1')) return (await health).clone()
       if (init?.method === 'POST') writes.push(url)
       return jsonResponse({})
@@ -1259,9 +1307,10 @@ describe('workspaces/work', () => {
   it('Goals tab allows Worker reads & member mutations while skipping Admin-only /api/v1/goals/confirmation, and denies Player all fetches', async () => {
     authSession.value = makeSignedInSession({ role: 'worker' })
     const fetchedUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       fetchedUrls.push(url)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) {
         return gqlGoals([
           gqlGoal({
@@ -1274,7 +1323,6 @@ describe('workspaces/work', () => {
           }),
         ])
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
@@ -1284,7 +1332,7 @@ describe('workspaces/work', () => {
     )
     await flushUi()
 
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/verification/requests'))).toBe(true)
+    expect(fetchedUrls.some((u) => isGoalsVerificationRead(u))).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
     expect(container.querySelector('[aria-label="목표 단계 전환"]')).not.toBeNull()
     expect(container.textContent).toContain('+ 새 목표')
@@ -1360,7 +1408,11 @@ describe('workspaces/work', () => {
       expect(buttonNames).not.toContain('Cancel Task')
       expect(buttonNames).not.toContain('Delete Task')
       expect(buttonNames).not.toContain('Goal 연결')
-      expect(calls.some(({ url }) => url.startsWith('/api/v1/verification/requests') || url.startsWith('/api/v1/goals/confirmation'))).toBe(false)
+      expect(calls.some(({ url }) =>
+        isGoalsVerificationRead(url)
+        || url.startsWith('/api/v1/verification/requests')
+        || url.startsWith('/api/v1/goals/confirmation'),
+      )).toBe(false)
       // The goals GraphQL query exceeds the GET URL limit and arrives as a
       // read-only POST; every other call must stay GET.
       expect(calls.every(({ url, method }) => method === 'GET' || url.startsWith('/graphql'))).toBe(true)
@@ -2824,8 +2876,11 @@ describe('workspaces/work', () => {
         },
       },
     }
-    globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) {
+        return Promise.resolve(gqlVerificationRequests())
+      }
       if (url.startsWith('/graphql')) {
         goalCalls += 1
         if (goalCalls === 1) return Promise.resolve(jsonResponse(goalPayload))
@@ -2841,9 +2896,6 @@ describe('workspaces/work', () => {
         confirmCalls += 1
         if (confirmCalls === 1) return Promise.resolve(jsonResponse(confirmationPayload))
         return new Promise<Response>((resolve) => { resolveSecondConfirm = resolve })
-      }
-      if (url.startsWith('/api/v1/verification/requests')) {
-        return Promise.resolve(jsonResponse({ requests: [] }))
       }
       return Promise.resolve(jsonResponse({}))
     })
@@ -2905,8 +2957,9 @@ describe('workspaces/work', () => {
   })
 
   function goalsFetch(tree: readonly { id: string; title: string; phase: 'EXECUTING' | 'COMPLETED' }[]) {
-    return vi.fn(async (input: RequestInfo | URL) => {
+    return vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) {
         return gqlGoals(
           tree.map((goal) =>
@@ -2921,7 +2974,6 @@ describe('workspaces/work', () => {
           ),
         )
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     }) as typeof fetch
   }
@@ -2970,8 +3022,9 @@ describe('workspaces/work', () => {
   it('uses PopoverMenu for Goals phase filter and secondary detail actions, and collapses 0-hold Candle diagnostics by default', async () => {
     const onNavigate = vi.fn()
     const onInspect = vi.fn()
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) {
         return gqlGoals([
           gqlGoal({
@@ -2983,9 +3036,6 @@ describe('workspaces/work', () => {
             procedure: 'Run vitest',
           }),
         ])
-      }
-      if (url.startsWith('/api/v1/verification/requests')) {
-        return jsonResponse({ requests: [] })
       }
       if (url.startsWith('/api/v1/candle/ledger')) {
         return jsonResponse({
@@ -3078,8 +3128,9 @@ describe('workspaces/work', () => {
       recordedAt: '2026-11-26T06:00:00Z',
     })
 
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) {
         return gqlGoals([
           gqlGoal({
@@ -3181,9 +3232,6 @@ describe('workspaces/work', () => {
             },
           }),
         ])
-      }
-      if (url.startsWith('/api/v1/verification/requests')) {
-        return jsonResponse({ requests: [] })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -3677,12 +3725,12 @@ describe('workspaces/work', () => {
         criterionRevision: 'crev-1',
         criterionReview: { __typename: 'GoalCriterionReviewViable', reason: 'Concrete' },
       })
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) {
         return gqlGoals([goal('goal-1', 'First goal'), goal('goal-2', 'Linked goal')])
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -4024,8 +4072,9 @@ describe('workspaces/work', () => {
   })
 
   it('Goals says a linked goal is not in the list, and shows no other goal in its place', async () => {
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      if (isGoalsVerificationRead(url, init)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) {
         return gqlGoals([
           gqlGoal({
@@ -4040,7 +4089,6 @@ describe('workspaces/work', () => {
           }),
         ])
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -4081,6 +4129,9 @@ describe('workspaces/work', () => {
       }
       if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/graphql')) {
+        if (asked.includes('GoalsTabReadsVerificationRequestsQuery')) {
+          return gqlVerificationRequests()
+        }
         if (asked.includes('GoalsTabGoalsQuery')) {
           return gqlGoals([
             gqlGoal({
@@ -4575,8 +4626,22 @@ describe('workspaces/work', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/verification/evidence')) {
-        return jsonResponse({ ok: true, result: { task_id: 'task-goalless-1', verification_id: 'vr-100', evidence: { state: 'available' } } })
+      if (isTasksVerificationEvidenceRead(url, init)) {
+        return jsonResponse({
+          data: {
+            verificationEvidence: {
+              taskId: 'task-goalless-1',
+              verificationId: 'vr-100',
+              producer: 'sangsu',
+              authorityKind: 'HUMAN_OPERATOR',
+              authorityActor: 'admin',
+              access: {
+                __typename: 'VerificationEvidenceAvailable',
+                items: [{ __typename: 'VerificationEvidenceNote', content: 'Verified locally' }],
+              },
+            },
+          },
+        })
       }
       if (url === '/api/v1/verification/verdict' && method === 'POST') {
         return jsonResponse({ ok: true })

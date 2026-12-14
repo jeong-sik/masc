@@ -348,7 +348,22 @@ describe('Relay schema, artifacts, and transport contract', () => {
       'fetch',
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+        const asked = typeof init?.body === 'string' ? init.body : url
         fetched.push({ url, method: init?.method ?? 'GET' })
+        if (url.startsWith('/graphql') && asked.includes('GoalsTabReadsVerificationRequestsQuery')) {
+          return jsonResponse({
+            data: {
+              verificationRequests: {
+                truncated: false,
+                backlogError: null,
+                backlogRecovery: null,
+                awaitingUnresolvedTotal: 0,
+                unreadableTotal: 0,
+                requests: [],
+              },
+            },
+          })
+        }
         if (url.startsWith('/graphql')) {
           return jsonResponse({
             data: {
@@ -382,9 +397,6 @@ describe('Relay schema, artifacts, and transport contract', () => {
             },
           })
         }
-        if (url.startsWith('/api/v1/verification/requests')) {
-          return jsonResponse({ requests: [] })
-        }
         return jsonResponse({})
       }),
     )
@@ -394,14 +406,12 @@ describe('Relay schema, artifacts, and transport contract', () => {
       expect(view.container.textContent).toContain('Relay Degraded Goal')
       expect(view.container.textContent).toContain('연결된 Task 목록을 모두 확인하지 못했습니다.')
     })
-    // The goals query outgrew the GET URL budget, so the transport falls
-    // back to POST; the property under test is one request, not the method.
+    // Both GoalsTabGoalsQuery and GoalsTabReadsVerificationRequestsQuery travel over /graphql.
     const gqlCalls = fetched.filter((call) => call.url.startsWith('/graphql'))
-    expect(gqlCalls).toHaveLength(1)
+    expect(gqlCalls).toHaveLength(2)
     const allowedPrefixes = [
       '/api/v1/goals/confirmation',
       '/api/v1/published-artifacts',
-      '/api/v1/verification/requests',
       '/graphql',
     ]
     expect(

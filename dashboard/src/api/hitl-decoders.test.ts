@@ -85,8 +85,22 @@ describe('Shared HITL wire decoders (SSOT)', () => {
       const json = (d: unknown) => new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g1', keeper_name: 'k', tool_name: 'bash' }] })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
-      if (url.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] }, ...keeperToolApprovalsData() } })
-      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
+      if (url.startsWith('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: {
+              truncated: false,
+              backlogError: null,
+              backlogRecovery: null,
+              awaitingUnresolvedTotal: 0,
+              unreadableTotal: 0,
+              requests: [],
+            },
+            ...keeperToolApprovalsData(),
+          },
+        })
+      }
       return json({})
     })
     await refreshPendingHitl(malformedGateFetch as unknown as typeof fetch)

@@ -25,8 +25,11 @@ import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent, canWriteWorkspaceContent,
   isEpochCurrent, isSharedWorkspaceReadOnly, sessionEpoch,
 } from '../../core/auth'
+import { graphql } from 'relay-runtime'
 import { fetchVerificationRuns, type VerificationRunRecord } from '../../api/dashboard-verification-runs'
 import { markViewSynced } from '../../core/observer'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { TasksTabVerificationEvidenceQuery } from '../../__generated__/TasksTabVerificationEvidenceQuery.graphql'
 import { currentRoute } from '../../routes/router'
 import { routedTaskFilter } from '../../routes/work-tasks-view'
 import { useLateRead } from '../../core/late-read'
@@ -102,6 +105,190 @@ function decodeTaskVerifications(raw: unknown, expectedTaskId: string): TaskVeri
     if (item?.taskId === expectedTaskId) rows.push(item)
   }
   return { rows, coverage: decodeVerificationCoverage(raw), malformedRows: raw.requests.length - rows.length }
+}
+
+const tasksTabVerificationEvidenceQuery = graphql`
+  query TasksTabVerificationEvidenceQuery($taskId: String!, $verificationId: String!) {
+    verificationEvidence(taskId: $taskId, verificationId: $verificationId) {
+      taskId
+      verificationId
+      producer
+      authorityKind
+      authorityActor
+      access {
+        __typename
+        ... on VerificationEvidenceAvailable {
+          items {
+            __typename
+            ... on VerificationEvidenceNote {
+              content
+            }
+            ... on VerificationEvidenceArtifact {
+              reference
+              content
+              bytes
+            }
+            ... on VerificationEvidenceStoredBody {
+              reference
+              bytes
+              sha256
+            }
+            ... on VerificationEvidenceBinary {
+              reference
+              bytes
+              sha256
+              format
+              body
+            }
+            ... on VerificationEvidenceCollaboration {
+              reference
+              content
+              sha256
+            }
+            ... on VerificationEvidenceUnreadable {
+              reference
+              code
+              detail
+              cap
+              atLeast
+            }
+            ... on VerificationEvidenceInvalidReference {
+              invalidReference
+            }
+          }
+        }
+        ... on VerificationEvidenceUnavailable {
+          reason
+        }
+      }
+    }
+  }
+`
+
+type RelayVerificationEvidence = TasksTabVerificationEvidenceQuery['response']['verificationEvidence']
+type RelayEvidenceAccess = RelayVerificationEvidence['access']
+type RelayEvidenceItem = Extract<
+  RelayEvidenceAccess,
+  { readonly __typename: 'VerificationEvidenceAvailable' }
+>['items'][number]
+type RelayUnreadableCode = Extract<
+  RelayEvidenceItem,
+  { readonly __typename: 'VerificationEvidenceUnreadable' }
+>['code']
+
+function mapAuthorityKind(kind: RelayVerificationEvidence['authorityKind']): string {
+  switch (kind) {
+    case 'SYSTEM_LLM_AGENT':
+      return 'system_llm_agent'
+    case 'HUMAN_OPERATOR':
+      return 'human_operator'
+    default: {
+      const unnamed: '%future added value' = kind
+      return String(unnamed).toLowerCase()
+    }
+  }
+}
+
+function mapEvidenceUnreadableCode(code: RelayUnreadableCode): string {
+  switch (code) {
+    case 'MISSING':
+      return 'missing'
+    case 'NOT_REGULAR_FILE':
+      return 'not_regular_file'
+    case 'OUTSIDE_WORKER_PLAYGROUND':
+      return 'outside_worker_playground'
+    case 'INVALID_UTF8':
+      return 'invalid_utf8'
+    case 'SYMBOLIC_LINK':
+      return 'symbolic_link'
+    case 'CHANGED_DURING_READ':
+      return 'changed_during_read'
+    case 'READ_ERROR':
+      return 'read_error'
+    case 'TOO_LARGE':
+      return 'too_large'
+    case 'STORAGE_FAILED':
+      return 'storage_failed'
+    default: {
+      const unnamed: '%future added value' = code
+      return String(unnamed).toLowerCase()
+    }
+  }
+}
+
+function mapEvidenceItem(item: RelayEvidenceItem): Record<string, unknown> {
+  switch (item.__typename) {
+    case 'VerificationEvidenceNote':
+      return { kind: 'note', content: item.content }
+    case 'VerificationEvidenceArtifact':
+      return { kind: 'artifact', reference: item.reference, content: item.content, bytes: item.bytes }
+    case 'VerificationEvidenceStoredBody':
+      return { kind: 'artifact_body', reference: item.reference, bytes: item.bytes, sha256: item.sha256 }
+    case 'VerificationEvidenceBinary':
+      return {
+        kind: 'artifact_binary',
+        reference: item.reference,
+        bytes: item.bytes,
+        sha256: item.sha256,
+        format: item.format,
+        ...(item.body != null ? { body: item.body } : {}),
+      }
+    case 'VerificationEvidenceCollaboration':
+      return {
+        kind: 'collaboration',
+        reference: item.reference,
+        content: item.content,
+        sha256: item.sha256,
+      }
+    case 'VerificationEvidenceUnreadable':
+      return {
+        kind: 'artifact_unreadable',
+        reference: item.reference,
+        code: mapEvidenceUnreadableCode(item.code),
+        ...(item.detail != null ? { detail: item.detail } : {}),
+        ...(item.cap != null ? { cap: item.cap } : {}),
+        ...(item.atLeast != null ? { at_least: item.atLeast } : {}),
+      }
+    case 'VerificationEvidenceInvalidReference':
+      return { kind: 'invalid_reference', invalid_reference: item.invalidReference }
+    default: {
+      const unnamed: '%other' = item.__typename
+      return { kind: 'unknown', typename: String(unnamed) }
+    }
+  }
+}
+
+function mapEvidenceAccess(access: RelayEvidenceAccess): Record<string, unknown> {
+  switch (access.__typename) {
+    case 'VerificationEvidenceAvailable':
+      return {
+        access: 'available',
+        items: access.items.map(mapEvidenceItem),
+      }
+    case 'VerificationEvidenceUnavailable':
+      return {
+        access: 'unavailable',
+        reason: access.reason,
+      }
+    default: {
+      const unnamed: '%other' = access.__typename
+      return {
+        access: 'unknown',
+        typename: String(unnamed),
+      }
+    }
+  }
+}
+
+function mapVerificationEvidence(evidence: RelayVerificationEvidence): Record<string, unknown> {
+  return {
+    task_id: evidence.taskId,
+    verification_id: evidence.verificationId,
+    producer: evidence.producer ?? null,
+    authority_kind: mapAuthorityKind(evidence.authorityKind),
+    authority_actor: evidence.authorityActor,
+    evidence: mapEvidenceAccess(evidence.access),
+  }
 }
 
 type ReviewTone = 'ok' | 'err' | 'warn' | 'info' | 'idle'
@@ -442,8 +629,9 @@ export function TasksTab(props: TasksTabProps) {
     if (!canManageWorkspaceContent(authSession.peek()) || busyAction !== null) return
     setBusyAction(`evidence:${req.requestId}`)
     setFeedback(null)
-    const res = await apiGet<unknown>(
-      `/api/v1/verification/evidence?task_id=${encodeURIComponent(req.taskId)}&verification_id=${encodeURIComponent(req.requestId)}`,
+    const res = await fetchRelayQuery<TasksTabVerificationEvidenceQuery>(
+      tasksTabVerificationEvidenceQuery,
+      { taskId: req.taskId, verificationId: req.requestId },
     )
     if (!mountedRef.current || !isEpochCurrent(epoch)) return
     setBusyAction(null)
@@ -452,11 +640,16 @@ export function TasksTab(props: TasksTabProps) {
       setFeedback({ kind: 'err', message: `검증 증거 조회 실패: ${res.error.message}` })
       return
     }
+    const evidence = res.value?.verificationEvidence
+    if (!evidence) {
+      setFeedback({ kind: 'err', message: '검증 증거 조회 실패: 응답에 증거 정보가 없습니다.' })
+      return
+    }
     props.onInspect({
       title: '검증 제출 증거',
       subtitle: `${req.taskId} · ${req.requestId}`,
       kind: 'verification_evidence',
-      data: isRecord(res.value) && 'result' in res.value ? res.value.result : res.value,
+      data: mapVerificationEvidence(evidence),
     })
   }
 

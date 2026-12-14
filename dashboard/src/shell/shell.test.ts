@@ -83,11 +83,25 @@ import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
 
+const EMPTY_VERIFICATION_REQUESTS = {
+  truncated: false,
+  backlogError: null,
+  backlogRecovery: null,
+  awaitingUnresolvedTotal: 0,
+  unreadableTotal: 0,
+  requests: [],
+}
+
 const EMPTY_HITL: Readonly<Record<string, object>> = {
   '/api/v1/keepers/asks': { asks: [] },
   '/api/v1/dashboard/gate': { approval_queue: [] },
-  '/graphql': { data: { planning: { __typename: 'PlanningSnapshot', goals: [] }, ...keeperToolApprovalsData() } },
-  '/api/v1/verification/requests': { requests: [] },
+  '/graphql': {
+    data: {
+      planning: { __typename: 'PlanningSnapshot', goals: [] },
+      verificationRequests: EMPTY_VERIFICATION_REQUESTS,
+      ...keeperToolApprovalsData(),
+    },
+  },
 }
 
 const EMPTY_ACTIVE_SCHEDULES = {
@@ -286,7 +300,6 @@ describe('Proposal A+ Shell components', () => {
       '/api/v1/keepers/asks': 403,
       '/api/v1/dashboard/gate': 404,
       '/graphql': 403,
-      '/api/v1/verification/requests': 404,
     }
     vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
       const path = new URL(String(input), location.href).pathname
@@ -620,11 +633,30 @@ describe('Proposal A+ Shell components', () => {
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42, requested_at: 1800000000.5 }] })
-      if (url.startsWith('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [
-        { id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Release v0.83', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '2026-11-25T00:00:00Z' },
-        { id: 'R29hbDpnb2FsLTI=', goalId: 'goal-2', title: 'Active goal', phase: { kind: 'EXECUTING' }, updatedAt: '2026-11-25T00:00:00Z' },
-      ] } } })
-      if (url.includes('/api/v1/verification/requests')) return json({ requests: [{ request_id: 'vr-1', task_id: 't-1', task_title: 'Verify fix', submitted_by: 'dreamer' }] })
+      if (url.startsWith('/graphql')) {
+        return json({
+          data: {
+            planning: {
+              __typename: 'PlanningSnapshot',
+              goals: [
+                { id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Release v0.83', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '2026-11-25T00:00:00Z' },
+                { id: 'R29hbDpnb2FsLTI=', goalId: 'goal-2', title: 'Active goal', phase: { kind: 'EXECUTING' }, updatedAt: '2026-11-25T00:00:00Z' },
+              ],
+            },
+            verificationRequests: {
+              ...EMPTY_VERIFICATION_REQUESTS,
+              requests: [{
+                requestId: 'vr-1',
+                taskId: 't-1',
+                taskTitle: 'Verify fix',
+                createdAt: '2026-11-25T00:00:00Z',
+                submittedBy: 'dreamer',
+                review: { state: 'UNOBSERVED', detail: '', actor: '' },
+              }],
+            },
+          },
+        })
+      }
       return json({})
     }))
 
@@ -660,8 +692,14 @@ describe('Proposal A+ Shell components', () => {
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
-      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
+      if (url.includes('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: EMPTY_VERIFICATION_REQUESTS,
+          },
+        })
+      }
       return json({})
     })
     resetShellStateForTests()
@@ -679,7 +717,7 @@ describe('Proposal A+ Shell components', () => {
 
     const hangingFetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/verification/requests')) {
+      if (url.includes('ShellVerificationRequestsQuery')) {
         // Simulate a hung endpoint that never responds (even ignores AbortSignal)
         return new Promise<Response>(() => {})
       }
@@ -833,8 +871,14 @@ describe('Proposal A+ Shell components', () => {
       }
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
+      if (url.includes('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: EMPTY_VERIFICATION_REQUESTS,
+          },
+        })
+      }
       if (url.includes('/api/v1/dashboard/shell')) return json({ counts: { keepers: 2, tasks: 4, agents: 1 } })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
       return json({})
@@ -870,8 +914,14 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
       if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
-      if (url.includes('/graphql')) return json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
-      if (url.includes('/api/v1/verification/requests')) return json({ requests: [] })
+      if (url.includes('/graphql')) {
+        return json({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: EMPTY_VERIFICATION_REQUESTS,
+          },
+        })
+      }
       return json({})
     })
     vi.stubGlobal('fetch', failFetch)
@@ -894,10 +944,12 @@ describe('Proposal A+ Shell components', () => {
       new Response(JSON.stringify(d), { status: 200, headers: { 'content-type': 'application/json' } })
 
     let verifPayload: Record<string, unknown> = {
+      truncated: false,
       requests: [],
-      backlog_error: null,
-      unreadable_total: 2,
-      awaiting_unresolved_total: 0,
+      backlogError: null,
+      backlogRecovery: null,
+      unreadableTotal: 2,
+      awaitingUnresolvedTotal: 0,
     }
     const verifFetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
@@ -905,7 +957,9 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return json(EMPTY_ACTIVE_SCHEDULES)
       }
-      if (url.includes('/api/v1/verification/requests')) return json(verifPayload)
+      if (url.includes('ShellVerificationRequestsQuery')) {
+        return json({ data: { verificationRequests: verifPayload } })
+      }
       for (const [prefix, body] of Object.entries(EMPTY_HITL)) {
         if (url.includes(prefix)) return json(body)
       }
@@ -934,10 +988,19 @@ describe('Proposal A+ Shell components', () => {
 
     // 2. Readable awaiting item + awaiting_unresolved_total > 0 -> keep readable item while flagging partial failure
     verifPayload = {
-      requests: [{ request_id: 'vr-live', task_id: 't-7', task_title: 'Review patch', submitted_by: 'sangsu' }],
-      backlog_error: null,
-      unreadable_total: 0,
-      awaiting_unresolved_total: 1,
+      truncated: false,
+      requests: [{
+        requestId: 'vr-live',
+        taskId: 't-7',
+        taskTitle: 'Review patch',
+        createdAt: '2026-11-25T00:00:00Z',
+        submittedBy: 'sangsu',
+        review: { state: 'UNOBSERVED', detail: '', actor: '' },
+      }],
+      backlogError: null,
+      backlogRecovery: null,
+      unreadableTotal: 0,
+      awaitingUnresolvedTotal: 1,
     }
     await act(async () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
@@ -951,7 +1014,14 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('Review patch')
     expect(container.textContent).toContain('대기 기록 누락 1건')
 
-    verifPayload = { requests: [], backlog_error: 'backlog locked', unreadable_total: 4 }
+    verifPayload = {
+      truncated: false,
+      requests: [],
+      backlogError: 'backlog locked',
+      backlogRecovery: null,
+      unreadableTotal: 4,
+      awaitingUnresolvedTotal: 0,
+    }
     await act(async () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
     })
@@ -961,7 +1031,14 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).toContain('마지막으로 읽은 검증 대기열을 표시합니다')
     expect(container.textContent).toContain('Review patch')
 
-    verifPayload = { requests: [], backlog_recovery: 'last durable snapshot', unreadable_total: 0 }
+    verifPayload = {
+      truncated: false,
+      requests: [],
+      backlogError: null,
+      backlogRecovery: 'last durable snapshot',
+      unreadableTotal: 0,
+      awaitingUnresolvedTotal: 0,
+    }
     await act(async () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
     })
@@ -971,8 +1048,18 @@ describe('Proposal A+ Shell components', () => {
     expect(container.textContent).not.toContain('Review patch')
 
     verifPayload = {
-      requests: Array.from({ length: 11 }, (_, i) => ({ request_id: `vr-${i}`, task_id: `task-${i}` })),
-      total: 21,
+      requests: Array.from({ length: 11 }, (_, i) => ({
+        requestId: `vr-${i}`,
+        taskId: `task-${i}`,
+        taskTitle: `task-${i}`,
+        createdAt: '2026-11-25T00:00:00Z',
+        submittedBy: 'sangsu',
+        review: { state: 'UNOBSERVED', detail: '', actor: '' },
+      })),
+      backlogError: null,
+      backlogRecovery: null,
+      awaitingUnresolvedTotal: 0,
+      unreadableTotal: 0,
       truncated: true,
     }
     await act(async () => {
@@ -983,10 +1070,12 @@ describe('Proposal A+ Shell components', () => {
 
     // 3. Zero unreadable & zero unresolved -> clears back to ok
     verifPayload = {
+      truncated: false,
       requests: [],
-      backlog_error: null,
-      unreadable_total: 0,
-      awaiting_unresolved_total: 0,
+      backlogError: null,
+      backlogRecovery: null,
+      unreadableTotal: 0,
+      awaitingUnresolvedTotal: 0,
     }
     await act(async () => {
       await refreshPendingHitl(verifFetch as unknown as typeof fetch)
@@ -1909,10 +1998,10 @@ describe('Proposal A+ Shell components', () => {
               __typename: 'PlanningSnapshot',
               goals: [{ id: 'R29hbDpnb2FsLTE=', goalId: 'goal-1', title: 'Confirm goal', phase: { kind: 'AWAITING_CONFIRMATION' }, updatedAt: '' }],
             },
+            verificationRequests: EMPTY_VERIFICATION_REQUESTS,
           },
         })
       }
-      if (url.includes('/api/v1/verification/requests')) return okJson({ requests: [] })
       return okJson({ ok: true })
     })
 
@@ -2059,9 +2148,13 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
       if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
       if (url.includes('/graphql')) {
-        return okJson({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+        return okJson({
+          data: {
+            planning: { __typename: 'PlanningSnapshot', goals: [] },
+            verificationRequests: EMPTY_VERIFICATION_REQUESTS,
+          },
+        })
       }
-      if (url.includes('/api/v1/verification/requests')) return okJson({ requests: [] })
       return okJson({ ok: true })
     })
 

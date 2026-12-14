@@ -43,6 +43,8 @@ const SAMPLE_CONNECTORS = [
     configured_bindings: [{ channel_id: 'C045OPS99', keeper_name: 'luna' }],
     workspace_id: 'T0123ABC',
     configured_direct_messages: [],
+    enabled: true,
+    config_state: { state: 'enabled' },
     gateway_state: 'connected',
     bot_token_present: true,
     app_token_present: true,
@@ -104,6 +106,8 @@ const SAMPLE_CONNECTORS = [
         unmentioned: 'wake',
       },
     ],
+    enabled: true,
+    config_state: { state: 'enabled' },
     gateway_state: 'connected',
     bot_token_present: true,
     trigger_policy: 'mention_or_thread',
@@ -464,7 +468,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(slackTab.textContent).not.toContain('미설정')
   })
 
-  it('shows "설정에서 꺼짐" on Slack selector tile and accurate connected count when gateway.enabled is false', async () => {
+  it('shows "설정에서 꺼짐" on Slack selector tile and accurate connected count when the gateway config_state is disabled', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     resetRouterForTests('/settings/connectors')
 
@@ -475,6 +479,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         connected: false,
         error: 'Slack connector disabled by [slack] enabled=false',
         enabled: false,
+        config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
         bot_token_present: false,
         app_token_present: false,
@@ -534,6 +539,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         connected: false,
         error: 'Slack connector disabled by [slack] enabled=false',
         enabled: false,
+        config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
         bot_token_present: false,
         app_token_present: false,
@@ -546,6 +552,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
         connected: false,
         error: 'Discord connector disabled by [discord] enabled=false',
         enabled: false,
+        config_state: { state: 'disabled' },
         gateway_state: 'disconnected',
         bot_token_present: false,
       },
@@ -910,6 +917,8 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               error: '',
               binding_store_read_ok: true,
               configured_bindings: [],
+              enabled: true,
+              config_state: { state: 'enabled' },
               gateway_state: 'connected',
               bot_token_present: true,
               app_token_present: true,

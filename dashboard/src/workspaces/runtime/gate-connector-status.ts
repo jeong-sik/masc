@@ -555,17 +555,15 @@ export function GateConnectorStatus({
     | { readonly kind: 'unused' }
     | { readonly kind: 'judged_by_tokens' }
   const verdict: ConnectorVerdict =
-    configState?.state === 'disabled'
+    configState.state === 'disabled'
       ? { kind: 'off' }
-      : configState?.state === 'invalid'
+      : configState.state === 'invalid'
         ? { kind: 'misconfigured', reason: configState.reason }
         : slackApps === null
           ? { kind: 'judged_by_tokens' }
-          : configState === undefined && gateway.enabled === false
-            ? { kind: 'off' }
-            : sharedRow !== null && sharedRow.phase === 'not_configured' && sharedRow.error === null
-              ? { kind: 'unused' }
-              : { kind: 'judged_by_tokens' }
+          : sharedRow !== null && sharedRow.phase === 'not_configured' && sharedRow.error === null
+            ? { kind: 'unused' }
+            : { kind: 'judged_by_tokens' }
   const sharedUnused = verdict.kind === 'unused'
   const keeperApps = slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
   const openKeeperApps = keeperApps.filter((app) => app.phase === 'open')

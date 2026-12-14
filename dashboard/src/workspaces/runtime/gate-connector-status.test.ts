@@ -18,6 +18,8 @@ function jsonResponse(payload: unknown, status = 200): Response {
 
 function sampleSlackGateway(): GateConnectorGateway {
   return {
+    enabled: true,
+    config_state: { state: 'enabled' },
     gateway_state: 'disconnected',
     bot_token_present: false,
     app_token_present: false,
@@ -316,6 +318,8 @@ describe('GateConnectorStatus', () => {
 
   it('shows neutral shared-app status when keeper apps exist but none are open yet', () => {
     const gateway: GateConnectorGateway = {
+      enabled: true,
+      config_state: { state: 'enabled' },
       gateway_state: 'disconnected',
       bot_token_present: false,
       app_token_present: false,
@@ -363,6 +367,8 @@ describe('GateConnectorStatus', () => {
 
   it('shows an unused shared app as not set up, not as a missing token, when no keeper app exists', () => {
     const gateway: GateConnectorGateway = {
+      enabled: true,
+      config_state: { state: 'enabled' },
       gateway_state: 'disconnected',
       bot_token_present: false,
       app_token_present: false,

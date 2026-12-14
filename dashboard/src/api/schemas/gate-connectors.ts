@@ -104,12 +104,13 @@ const ConnectorConfigStateSchema = variant('state', [
 ])
 
 const GatewaySchema = object({
-  // Whether `[<connector>] enabled` is active in runtime config (Slack, Discord).
-  // Omitted by older servers.
-  enabled: optional(boolean()),
-  // Closed sum separating operator-disabled from invalid configuration / startup
-  // rejection, both of which report `enabled: false` or `phase: 'closed'`.
-  config_state: optional(ConnectorConfigStateSchema),
+  // The operator's `[<connector>] enabled` switch (Slack, Discord): false when
+  // it is off or unreadable.
+  enabled: boolean(),
+  // Closed sum separating operator-disabled from invalid configuration and
+  // startup rejection. A startup rejection is `invalid` while `enabled` stays
+  // true.
+  config_state: ConnectorConfigStateSchema,
   gateway_state: GatewayStateSchema,
   bot_token_present: boolean(),
   // Slack only: its Socket Mode connection also needs an app token.

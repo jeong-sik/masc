@@ -53,12 +53,7 @@ const DISCORD_CONNECTOR_ID = 'discord'
 const DISCORD_DISABLED_LEGACY_ERROR = '[discord] enabled=false'
 
 export function isDiscordDisabled(row: GateConnectorRow): boolean {
-  if (row.gateway?.config_state !== undefined) {
-    return row.gateway.config_state.state === 'disabled'
-  }
-  if (row.enabled === false || row.gateway?.enabled === false) return true
-  if (row.enabled === true || row.gateway?.enabled === true) return false
-  return row.status === 'offline' && row.error.includes(DISCORD_DISABLED_LEGACY_ERROR)
+  return row.gateway?.config_state.state === 'disabled'
 }
 
 export function discordConfigInvalidReason(row: GateConnectorRow): string | null {
@@ -370,7 +365,8 @@ export function DiscordConnectorSection({
 
   const discordDisabled = isDiscordDisabled(row)
   const configInvalidReason = discordConfigInvalidReason(row)
-  const configDisabledFlag = row.enabled === false || row.gateway?.enabled === false
+  // The switch itself: off or unreadable. A startup rejection leaves it on.
+  const configDisabledFlag = row.gateway?.enabled === false
 
   useEffect(() => {
     mountedRef.current = true

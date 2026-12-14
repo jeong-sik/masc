@@ -129,12 +129,7 @@ function slackAppPhaseView(app: SlackAppRow): PhaseView {
 const SLACK_DISABLED_LEGACY_ERROR = '[slack] enabled=false'
 
 export function isSlackDisabled(row: GateConnectorRow): boolean {
-  if (row.gateway?.config_state !== undefined) {
-    return row.gateway.config_state.state === 'disabled'
-  }
-  if (row.enabled === false || row.gateway?.enabled === false) return true
-  if (row.enabled === true || row.gateway?.enabled === true) return false
-  return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)
+  return row.gateway?.config_state.state === 'disabled'
 }
 
 export function slackConfigInvalidReason(row: GateConnectorRow): string | null {
@@ -317,7 +312,8 @@ export function SlackConnectorSection({
   const slackDisabled = isSlackDisabled(row)
   const configInvalidReason = slackConfigInvalidReason(row)
   const connectorUnavailable = slackDisabled || configInvalidReason !== null
-  const configDisabledFlag = row.enabled === false || row.gateway?.enabled === false
+  // The switch itself: off or unreadable. A startup rejection leaves it on.
+  const configDisabledFlag = row.gateway?.enabled === false
 
   // Dedicated app form & row action states
   const [appKeeper, setAppKeeper] = useState(normalizedPreselected)

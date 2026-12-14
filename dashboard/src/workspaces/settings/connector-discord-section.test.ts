@@ -251,6 +251,8 @@ function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnec
     ],
     directMessages: null,
     gateway: {
+      enabled: true,
+      config_state: { state: 'enabled' },
       gateway_state: 'connected',
       bot_token_present: true,
       trigger_policy: 'mention_or_thread',
@@ -324,6 +326,8 @@ describe('DiscordConnectorSection', () => {
   it('renders Step 1 status, directory warnings, checklist, Step 2 editor, and resolved bound targets', () => {
     const row = sampleDiscordRow({
       gateway: {
+        enabled: true,
+        config_state: { state: 'enabled' },
         gateway_state: 'connected',
         bot_token_present: true,
         trigger_policy: 'mention_only',
@@ -704,10 +708,10 @@ describe('DiscordConnectorSection', () => {
       status: 'offline',
       connected: false,
       error: 'Discord connector disabled by [discord] enabled=false',
-      gateway: { ...base.gateway!, enabled: false, gateway_state: 'disconnected' },
+      gateway: { ...base.gateway!, enabled: false, config_state: { state: 'disabled' }, gateway_state: 'disconnected' },
     }
     expect(isDiscordDisabled(disabledRow)).toBe(true)
-    expect(isDiscordDisabled({ ...base, enabled: true })).toBe(false)
+    expect(isDiscordDisabled(base)).toBe(false)
 
     const onMutated = vi.fn()
     const view = render(
@@ -759,7 +763,7 @@ describe('DiscordConnectorSection', () => {
     view.rerender(
       html`
         <${DiscordConnectorSection}
-          row=${sampleDiscordRow({ enabled: true })}
+          row=${sampleDiscordRow()}
           canAdmin=${true}
           keeperNames=${['alpha']}
           refreshNonce=${0}

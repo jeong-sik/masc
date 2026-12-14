@@ -122,3 +122,8 @@ Print Assumptions TransferAdmission.needs_binding.
 Print Assumptions TransferAdmission.confirmed_return.
 Print Assumptions TransferAdmission.forward_only.
 Print Assumptions TransferAdmission.first_delivery.
+Print Assumptions Restoration.install_iff.
+Print Assumptions Restoration.confirm_iff.
+Print Assumptions Restoration.confirm_has_evidence.
+Print Assumptions Restoration.intent_mismatch.
+Print Assumptions Restoration.compact_alone.

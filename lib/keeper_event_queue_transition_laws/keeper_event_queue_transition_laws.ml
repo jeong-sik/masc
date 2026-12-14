@@ -575,3 +575,21 @@ module TransferAdmission =
     | ReturnedVerdict.Sync_return ->
       if new_entry then Save_return else Confirm_return
  end
+
+module Restoration =
+ struct
+  type 'a decision =
+  | Install of 'a
+  | Confirm of 'a
+  | Incomplete
+
+  (** val decide : ('a1 -> bool) -> 'a1 option -> 'a1 list -> 'a1 decision **)
+
+  let decide matches intent bindings =
+    match intent with
+    | Some i -> if matches i then Install i else Incomplete
+    | None ->
+      (match find matches bindings with
+       | Some b -> Confirm b
+       | None -> Incomplete)
+ end

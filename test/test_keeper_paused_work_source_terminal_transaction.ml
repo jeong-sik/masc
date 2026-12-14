@@ -333,7 +333,7 @@ let test_source_ack_identity_survives_checkpoint_reload () =
       ; operator_operation_id = "operator-source-terminal-2"
       }
     in
-    let _, second_result = source_ack_transition_state second_request second_state in
+    let second, second_result = source_ack_transition_state second_request second_state in
     let second_receipt =
       match second_result with
       | State.Transition_applied receipt -> receipt
@@ -350,7 +350,23 @@ let test_source_ack_identity_survives_checkpoint_reload () =
     Alcotest.(check bool)
       "checkpoint reload cannot reuse the first source ACK identity"
       true
-      (not (String.equal first_receipt.transition_id second_receipt.transition_id)))
+      (not (String.equal first_receipt.transition_id second_receipt.transition_id));
+    let compact =
+      State.mark_transition_projected ~retain_previous:(fun _ -> true)
+        ~transition_id:second_receipt.transition_id second
+      |> require_ok "compact original terminal ACK"
+    in
+    let prior : State.accepted_source_terminal =
+      { source = request.source
+      ; source_incarnation = request.source_incarnation
+      ; source_receipt = request.source_receipt
+      ; operator_operation_id = request.operator_operation_id
+      }
+    in
+    let replay terminal = State.accepted_pending_source_terminal_ack_replay terminal compact in
+    Alcotest.(check bool) "same typed ACK replays" true (replay prior = Ok (Some first_receipt));
+    Alcotest.(check bool) "same terminal kind with another payload is refused" true
+      (Result.is_error (replay {prior with source_receipt = second_request.source_receipt})))
 ;;
 
 let test_exact_terminal_receipt_acks_pending () =

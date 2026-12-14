@@ -577,6 +577,58 @@ let test_wrong_transfer_time () =
   Alcotest.(check bool) "target untouched" true (State.pending_selections (load to_keeper) = [])
 ;;
 
+let test_compact_transfer_rechecks_all_fields () =
+  with_transfer_lane @@ fun config from_keeper to_keeper source_meta target_meta request ->
+  let base_path = config.Workspace.base_path and keeper_name = from_keeper in
+  let load keeper_name = Persistence.load_state_result ~base_path ~keeper_name
+      |> require_ok "read compact transfer fixture" in
+  stage_source_ack config ~from_keeper ~to_keeper ~source_trace:source_meta.runtime.trace_id
+    ~target_trace:target_meta.runtime.trace_id request;
+  let project () =
+    Persistence.project_transition_outbox_result ~base_path ~keeper_name
+      ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true)
+    |> require_ok "simulate earlier projection order" in
+  project ();
+  let next : Queue.stimulus =
+    { post_id = "unrelated"; payload = Bootstrap; urgency = Normal; arrived_at = 3. } in
+  ignore (Persistence.enqueue_stimulus_if_absent_result ~base_path ~keeper_name next
+          |> require_ok "second post");
+  let selection = List.hd (State.pending_selections (load keeper_name)) in
+  ignore (Persistence.terminalize_pending_turn_completed_result
+            ~base_path ~keeper_name ~applied_at:4. ~selection ()
+          |> require_ok "displace transfer");
+  project ();
+  let path = Filename.concat (Filename.concat (Common.keepers_runtime_dir_of_base ~base_path)
+                keeper_name) Persistence.snapshot_filename in
+  let original = In_channel.with_open_bin path In_channel.input_all in
+  let rec damage = function
+    | `Assoc fields when List.mem_assoc "transition_ref" fields ->
+      `Assoc (List.map (function "post_id", _ -> "post_id", `String "another-post"
+                               | field -> field) fields)
+    | `Assoc fields -> `Assoc (List.map (fun (k, v) -> k, damage v) fields)
+    | `List items -> `List (List.map damage items)
+    | value -> value in
+  let write bytes =
+    Fs_compat.save_file_atomic path bytes |> require_ok "replace compact fixture";
+    Persistence.For_testing.reset_snapshot_cache_for_testing () in
+  write (Yojson.Safe.to_string (damage (Yojson.Safe.from_string original)));
+  (match State.prior_disposition_by_operation_id request.operator_operation_id (load keeper_name) with
+   | Some (Projected_witness witness) ->
+      Alcotest.(check string) "only the compact post changed" "another-post" witness.post_id
+   | _ -> Alcotest.fail "expected a compact source");
+  let retry () = Transaction.transfer_pending config ~from_keeper ~to_keeper request
+    |> Result.map_error Transaction.error_to_string |> require_ok "retry compact transfer" in
+  (match (retry ()).projection with
+   | Committed_followup_failed (Committed_projection_failed { stage = Source_ack; _ }) -> ()
+   | _ -> Alcotest.fail "contradictory witness authorized transfer");
+  Alcotest.(check bool) "target not published" true (State.pending_selections (load to_keeper) = []);
+  write original;
+  (match (retry ()).projection with
+   | Applied _ -> ()
+   | _ -> Alcotest.fail "valid compact receipt did not restore delivery");
+  Alcotest.(check int) "one delivery" 1 (List.length (State.pending_selections (load to_keeper)))
+;;
+
 let test_metadata_owner source_side () =
   with_transfer_lane @@ fun config from_keeper to_keeper _ _ request ->
   let base_path = config.Workspace.base_path in
@@ -1130,6 +1182,8 @@ let () =
             test_transfer_commits_exact_pending_move
         ; Alcotest.test_case "source metadata has another name" `Quick (test_metadata_owner true)
         ; Alcotest.test_case "target metadata has another name" `Quick (test_metadata_owner false)
+        ; Alcotest.test_case "reconstruct the whole compact receipt"
+            `Quick test_compact_transfer_rechecks_all_fields
         ; Alcotest.test_case "source receipt time mismatch" `Quick test_wrong_transfer_time
         ; Alcotest.test_case "refuse a conflicting target before accepting the transfer"
             `Quick test_new_transfer_checks

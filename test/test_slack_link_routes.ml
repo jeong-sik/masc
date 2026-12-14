@@ -499,6 +499,83 @@ let refused_requests_write_nothing () =
     Alcotest.(check (list string)) "nothing was linked" [] (accounts t t.admin))
 ;;
 
+(* Where a page of the callback sends the browser: the href of its one
+   button. *)
+let button_href (answer : R.answer) =
+  let marker = {|class="button primary block" href="|} in
+  let body = answer.R.body in
+  let rec find i =
+    if i + String.length marker > String.length body
+    then Alcotest.failf "no button in %S" body
+    else if String.equal (String.sub body i (String.length marker)) marker
+    then i + String.length marker
+    else find (i + 1)
+  in
+  let start = find 0 in
+  String.sub body start (String.index_from body start '"' - start)
+;;
+
+let dashboard = "/dashboard#/account/slack"
+
+(* A link started from the dashboard goes back to its Slack tab, linked or
+   refused once its transaction opened; one started from the page goes back
+   to the page. The return is a closed choice: any other value is a 400 that
+   starts nothing, so no request names a place to go. *)
+let a_link_returns_to_the_screen_it_started_from () =
+  with_installation (fun t ->
+    let check label answer ~status ~href =
+      Alcotest.(check int) (label ^ ": " ^ answer.R.body) status (code answer);
+      Alcotest.(check string) (label ^ ": the way back") href (button_href answer)
+    in
+    let from_dashboard = {|{"return":"dashboard"}|} in
+    check
+      "linked from the dashboard"
+      (came_back t (started ~body:from_dashboard t t.admin))
+      ~status:200
+      ~href:dashboard;
+    check
+      "linked already, from the page"
+      (came_back t (started t t.admin))
+      ~status:409
+      ~href:S.page_path;
+    check
+      "linked already, from the dashboard with a team"
+      (came_back t (started ~body:(Printf.sprintf {|{"return":"dashboard","team":"%s"}|} team) t t.admin))
+      ~status:409
+      ~href:dashboard;
+    let ((_, declined_state, _) as declined) = started ~body:from_dashboard t t.member in
+    check
+      "declined at Slack, from the dashboard"
+      (came_back t declined ~query:[ "state", declined_state; "error", "access_denied" ])
+      ~status:401
+      ~href:dashboard;
+    let _, other_state, _ = started ~body:from_dashboard t t.member in
+    check
+      "a transaction that does not open names no screen"
+      (came_back t (started ~body:from_dashboard t t.member) ~query:[ "state", other_state; "code", "c" ])
+      ~status:401
+      ~href:S.page_path;
+    t.slack.slack_user <- "U0FIXTURE2";
+    check "linked from the page" (came_back t (started t t.member)) ~status:200 ~href:S.page_path;
+    List.iter
+      (fun body ->
+        let answer = S.start t.routes (request (Some t.member)) ~body in
+        Alcotest.(check int) (body ^ ": " ^ answer.R.body) 400 (code answer);
+        Alcotest.(check (option string))
+          (body ^ ": no transaction")
+          None
+          (cookie_set ~name:Q.transaction_cookie answer))
+      [ {|{"return":"page"}|}
+      ; {|{"return":"Dashboard"}|}
+      ; {|{"return":"/dashboard#/account/slack"}|}
+      ; {|{"return":"https://evil.example/"}|}
+      ; {|{"return":true}|}
+      ; {|{"return":"dashboard","return":"dashboard"}|}
+      ; {|{"return":"dashboard","scope":"x"}|}
+      ];
+    Alcotest.(check (list string)) "the member's link" [ team ^ "/U0FIXTURE2" ] (accounts t t.member))
+;;
+
 (* With no Slack client the page can still list and unlink, and nothing
    starts or completes. *)
 let a_server_without_a_slack_client_starts_nothing () =
@@ -539,6 +616,10 @@ let () =
             `Quick
             a_session_whose_revocation_is_pending_links_nothing
         ; Alcotest.test_case "a person unlinks only their own link" `Quick a_person_unlinks_only_their_own_link
+        ; Alcotest.test_case
+            "a link returns to the screen it started from"
+            `Quick
+            a_link_returns_to_the_screen_it_started_from
         ] )
     ; ( "refused"
       , [ Alcotest.test_case "refused requests write nothing" `Quick refused_requests_write_nothing

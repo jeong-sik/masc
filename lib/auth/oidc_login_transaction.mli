@@ -214,11 +214,19 @@ module Slack_link : sig
     ; nonce : string  (** Sent to Slack in the authorization request. *)
     }
 
+  (** The screen the link started from, where the browser goes back after
+      the callback. A closed choice and not a path: nothing of a request is
+      sealed as a place to go, and {!Slack_link_routes} names the path of
+      each. *)
+  type return_to =
+    | Page  (** The server page of Slack links. *)
+    | Dashboard  (** The Slack tab of the dashboard's Account workspace. *)
+
   type taken =
     { nonce : string  (** The nonce the ID token must carry. *)
     ; person : Authz_types.User_id.t  (** The person whose session started the link. *)
     ; session : Authz_types.Session_id.t  (** The session that started the link. *)
-    ; return_to : Local_path.t
+    ; return_to : return_to
     }
 
   val start
@@ -226,7 +234,7 @@ module Slack_link : sig
     -> now_ms:int
     -> person:Authz_types.User_id.t
     -> session:Authz_types.Session_id.t
-    -> return_to:Local_path.t
+    -> return_to:return_to
     -> (started, start_error) result
 
   (** Opens a sealed transaction of a Slack link, with the checks of the

@@ -30,7 +30,7 @@ val start
   -> person:Authz_types.User_id.t
   -> session:Authz_types.Session_id.t
   -> team:Authz_types.Slack_team_id.t option
-  -> return_to:Oidc_login_transaction.Local_path.t
+  -> return_to:Oidc_login_transaction.Slack_link.return_to
   -> (started, Oidc_login_transaction.start_error) result
 
 (** Why the browser that came back does not act for the person who started
@@ -56,11 +56,7 @@ type answer =
       (** An [error] parameter instead of a code: the person declined, or
           Slack refused the request. *)
 
-(** Where the browser goes once the account is linked. *)
-type completed = { return_to : Oidc_login_transaction.Local_path.t }
-
 type callback_error =
-  | Transaction_refused of Oidc_login_transaction.open_error
   | Refused_at_slack
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
@@ -68,6 +64,14 @@ type callback_error =
   | Link_refused of Authz_slack_link.error
 
 val callback_error_to_string : callback_error -> string
+
+(** A callback whose transaction opened: whether the account was linked, and
+    the screen the link started from, where the browser goes back either
+    way. A transaction that does not open names no screen. *)
+type opened =
+  { return_to : Oidc_login_transaction.Slack_link.return_to
+  ; linked : (unit, callback_error) result
+  }
 
 (** Opens the transaction with [state] first. For a code, it then checks on
     a trusted snapshot of the zone that the sealed session still acts for
@@ -103,4 +107,4 @@ val callback
   -> Oidc_login_transaction.Sealed.t
   -> state:string
   -> answer
-  -> (completed, callback_error) result
+  -> (opened, Oidc_login_transaction.open_error) result

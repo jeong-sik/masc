@@ -175,6 +175,8 @@ let session_field = "session"
 let google_label = "google"
 let github_label = "github"
 let slack_link_label = "slack_link"
+let page_label = "page"
+let dashboard_label = "dashboard"
 
 let optional_string = function
   | None -> `Null
@@ -204,12 +206,30 @@ let json_of
     ]
 ;;
 
+(* Where a Slack link returns ([Slack_link.return_to]). *)
+type slack_link_return =
+  | Page
+  | Dashboard
+
+let return_label = function
+  | Page -> page_label
+  | Dashboard -> dashboard_label
+;;
+
+let return_of_label label =
+  if String.equal label page_label
+  then Some Page
+  else if String.equal label dashboard_label
+  then Some Dashboard
+  else None
+;;
+
 (* What a Slack link carries back ([Slack_link.taken]). *)
 type slack_link_taken =
   { nonce : string
   ; person : Authz_types.User_id.t
   ; session : Authz_types.Session_id.t
-  ; return_to : Local_path.t
+  ; return_to : slack_link_return
   }
 
 let slack_link_json ~started_at_ms ~state (taken : slack_link_taken) : Yojson.Safe.t =
@@ -220,7 +240,7 @@ let slack_link_json ~started_at_ms ~state (taken : slack_link_taken) : Yojson.Sa
     ; nonce_field, `String taken.nonce
     ; person_field, `String (Authz_types.User_id.to_string taken.person)
     ; session_field, `String (Authz_types.Session_id.to_string taken.session)
-    ; return_to_field, `String (Local_path.to_string taken.return_to)
+    ; return_to_field, `String (return_label taken.return_to)
     ]
 ;;
 
@@ -313,7 +333,7 @@ let opened_of_json : Yojson.Safe.t -> opened option = function
          && String.equal return_to_name return_to_field ->
     let* person = Result.to_option (Authz_types.User_id.of_string person) in
     let* session = Result.to_option (Authz_types.Session_id.of_string session) in
-    let* return_to = Local_path.of_string return_to in
+    let* return_to = return_of_label return_to in
     Some (Opened_slack_link { started_at_ms; state; taken = { nonce; person; session; return_to } })
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> None
 ;;
@@ -427,11 +447,15 @@ module Slack_link = struct
     ; nonce : string
     }
 
+  type return_to = slack_link_return =
+    | Page
+    | Dashboard
+
   type taken = slack_link_taken =
     { nonce : string
     ; person : Authz_types.User_id.t
     ; session : Authz_types.Session_id.t
-    ; return_to : Local_path.t
+    ; return_to : return_to
     }
 
   let start t ~now_ms ~person ~session ~return_to =

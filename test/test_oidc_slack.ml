@@ -261,10 +261,9 @@ let session =
   | Error (_ : Authz_id.error) -> Alcotest.fail "fixture session refused"
 ;;
 
-let return_to =
-  match T.Local_path.of_string "/auth/slack/link?team=T0FIXTURE1" with
-  | Some path -> path
-  | None -> Alcotest.fail "fixture path refused"
+let return_label = function
+  | T.Slack_link.Page -> "page"
+  | T.Slack_link.Dashboard -> "dashboard"
 ;;
 
 let open_label = function
@@ -275,7 +274,7 @@ let open_label = function
   | Error T.State_differs -> "state differs"
 ;;
 
-let started key ~now_ms =
+let started ?(return_to = T.Slack_link.Page) key ~now_ms =
   match T.Slack_link.start key ~now_ms ~person ~session ~return_to with
   | Ok started -> started
   | Error T.Too_long -> Alcotest.fail "the sealed link is too long"
@@ -283,17 +282,17 @@ let started key ~now_ms =
 
 let a_link_opens_for_the_person_and_session_that_started_it () =
   let key = T.create () in
-  let started = started key ~now_ms:0 in
-  match T.Slack_link.open_ key ~now_ms:1 started.sealed ~state:started.state with
-  | Error error -> Alcotest.fail (T.open_error_to_string error)
-  | Ok taken ->
-    Alcotest.(check string) "nonce" started.nonce taken.nonce;
-    Alcotest.(check string) "person" "person-a" (Authz_types.User_id.to_string taken.person);
-    Alcotest.(check string) "session" "session-a" (Authz_types.Session_id.to_string taken.session);
-    Alcotest.(check string)
-      "return path"
-      (T.Local_path.to_string return_to)
-      (T.Local_path.to_string taken.return_to)
+  List.iter
+    (fun return_to ->
+      let started = started ~return_to key ~now_ms:0 in
+      match T.Slack_link.open_ key ~now_ms:1 started.sealed ~state:started.state with
+      | Error error -> Alcotest.fail (T.open_error_to_string error)
+      | Ok taken ->
+        Alcotest.(check string) "nonce" started.nonce taken.nonce;
+        Alcotest.(check string) "person" "person-a" (Authz_types.User_id.to_string taken.person);
+        Alcotest.(check string) "session" "session-a" (Authz_types.Session_id.to_string taken.session);
+        Alcotest.(check string) "return" (return_label return_to) (return_label taken.return_to))
+    [ T.Slack_link.Page; T.Slack_link.Dashboard ]
 ;;
 
 let a_link_and_a_login_do_not_open_each_other () =

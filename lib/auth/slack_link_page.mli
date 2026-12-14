@@ -25,11 +25,13 @@ type routes =
     server can. A [team] query parameter is sent with the start. *)
 val page : routes -> nonce:Csp_nonce.t -> Login_routes.answer
 
-(** The 200 page of a linked account. It moves the browser to [return_to]
-    with a same-site navigation, which carries the [SameSite=Strict] session
-    cookie that Slack's redirect did not. *)
-val linked : return_to:Oidc_login_transaction.Local_path.t -> Login_routes.answer
+(** The 200 page of a linked account. It moves the browser to [next], a
+    path of this host that {!Slack_link_routes} names, with a same-site
+    navigation, which carries the [SameSite=Strict] session cookie that
+    Slack's redirect did not. *)
+val linked : next:string -> Login_routes.answer
 
 (** A refused callback: the status and the sentence of the failure, and a
-    link back to [routes.page]. *)
-val refused : routes -> Slack_link_failure.t -> Login_routes.answer
+    link back to [back], a path of this host that {!Slack_link_routes}
+    names. *)
+val refused : back:string -> Slack_link_failure.t -> Login_routes.answer

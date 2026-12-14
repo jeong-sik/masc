@@ -33,7 +33,7 @@ let formless_policy ~nonce ~script =
     Account_page.formless_limits
 ;;
 
-let refused routes failure =
+let refused ~back failure =
   let nonce = Csp_nonce.draw () in
   html
     ~status:(Failure.status failure)
@@ -45,7 +45,7 @@ let refused routes failure =
        ; "<p>" ^ Failure.sentence failure ^ "</p>"
        ; Printf.sprintf
            "<p><a class=\"button primary block\" href=\"%s\">Slack 연결 화면으로</a></p>"
-           (R.escape routes.page)
+           (R.escape back)
        ; "<ul class=\"notes\">"
        ; "<li>계속 안 되면 이 서버를 운영하는 사람에게 알려 주세요.</li>"
        ; "</ul>"
@@ -54,7 +54,7 @@ let refused routes failure =
 
 (* The script reads the path from the link, so no request data is in the
    script, and a browser without scripts follows the link. *)
-let linked ~return_to =
+let linked ~next =
   let nonce = Csp_nonce.draw () in
   html
     ~status:R.Ok_200
@@ -66,7 +66,7 @@ let linked ~return_to =
        ; "<p>곧 이동해요. 이동하지 않으면 아래 단추를 눌러 주세요.</p>"
        ; Printf.sprintf
            "<p><a id=\"next\" class=\"button primary block\" href=\"%s\">계속하기</a></p>"
-           (R.escape (Oidc_login_transaction.Local_path.to_string return_to))
+           (R.escape next)
        ]
      ^ Printf.sprintf
          "\n<script %s>location.replace(document.getElementById(\"next\").getAttribute(\"href\"));</script>"

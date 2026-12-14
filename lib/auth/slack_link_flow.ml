@@ -83,10 +83,7 @@ type answer =
   | Code of string
   | Refused
 
-type completed = { return_to : Transaction.Local_path.t }
-
 type callback_error =
-  | Transaction_refused of Transaction.open_error
   | Refused_at_slack
   | Zone_uncertain of Authz_zone.uncertain
   | Not_bound of unbound
@@ -94,7 +91,6 @@ type callback_error =
   | Link_refused of Authz_slack_link.error
 
 let callback_error_to_string = function
-  | Transaction_refused error -> Transaction.open_error_to_string error
   | Refused_at_slack -> "Slack did not sign the person in"
   | Zone_uncertain uncertain -> Authz_zone.uncertain_detail uncertain
   | Not_bound unbound -> unbound_to_string unbound
@@ -112,13 +108,26 @@ let still_bound zone ~now_ms taken ~browser =
     (bound (trusted :> Authz_zone.snapshot).Authz_zone.state ~now_ms taken ~browser)
 ;;
 
-let callback ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
-  let instant = now () in
-  let now_ms = ms_of instant in
-  let* taken =
-    Transaction.Slack_link.open_ transactions ~now_ms sealed ~state
-    |> Result.map_error (fun error -> Transaction_refused error)
-  in
+type opened =
+  { return_to : Transaction.Slack_link.return_to
+  ; linked : (unit, callback_error) result
+  }
+
+(* What a callback does once its transaction opened. *)
+let link
+  ~get
+  ~post
+  cache
+  zone
+  client
+  ~now
+  ~draw
+  ~browser
+  ~instant
+  ~now_ms
+  (taken : Transaction.Slack_link.taken)
+  answer
+  =
   let* code =
     match answer with
     | Code code -> Ok code
@@ -137,5 +146,15 @@ let callback ~get ~post cache transactions zone client ~now ~draw ~browser seale
     Authz_slack_link.link zone ~person:taken.person ~draw identity
     |> Result.map_error (fun error -> Link_refused error)
   in
-  Ok { return_to = taken.return_to }
+  Ok ()
+;;
+
+let callback ~get ~post cache transactions zone client ~now ~draw ~browser sealed ~state answer =
+  let instant = now () in
+  let now_ms = ms_of instant in
+  Transaction.Slack_link.open_ transactions ~now_ms sealed ~state
+  |> Result.map (fun (taken : Transaction.Slack_link.taken) ->
+    { return_to = taken.return_to
+    ; linked = link ~get ~post cache zone client ~now ~draw ~browser ~instant ~now_ms taken answer
+    })
 ;;

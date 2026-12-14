@@ -67,10 +67,16 @@ val page : nonce:Csp_nonce.t -> Login_routes.answer
     ({!Login_routes.acting_reading}). *)
 val list : t -> Authz_browser_request.request -> Login_routes.answer
 
-(** [body] is [{}] or [{"team": "<Slack team id>"}]. The answer is a 200
-    [{"authorization_url": ...}] with the transaction cookie, which the page
-    then opens. A body that does not parse is a 400, a server without a Slack
-    client a 404. *)
+(** [body] is an object with an optional ["team": "<Slack team id>"] and an
+    optional ["return": "dashboard"]. The return names the screen the browser
+    goes back to after the callback: the Slack tab of the dashboard
+    ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
+    is absent. Each is a constant of this module, sealed as a closed choice
+    ({!Oidc_login_transaction.Slack_link.return_to}), so no request names a
+    place to go. The answer is a 200 [{"authorization_url": ...}] with the
+    transaction cookie, which the caller then opens. A body that does not
+    parse, another member, or another return is a 400, a server without a
+    Slack client a 404. *)
 val start : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
 (** The transaction cookie and the query are what it reads: [state] once,
@@ -78,11 +84,13 @@ val start : t -> Authz_browser_request.request -> body:string -> Login_routes.an
     browser that came back signed in as another person
     ({!Slack_link_flow.Browser_of_another}), or with several session cookies,
     which name no one person: each is a 403. A linked account gets a 200 page that moves
-    the browser to the return path of the transaction, so the next request
+    the browser to the screen the transaction returns to, so the next request
     is a same-site one that carries the session cookie. A refusal is a page
     with one sentence for its reason ({!Slack_link_failure}): a 409 for a
     Slack account that has a live link already, the person's own included.
-    Every answer clears the transaction cookie. *)
+    It links back to the screen of the transaction once the transaction
+    opened, and to {!page_path} before. Every answer clears the transaction
+    cookie. *)
 val callback
   :  t
   -> transaction_cookie:string option

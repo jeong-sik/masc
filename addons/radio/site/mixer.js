@@ -13,6 +13,8 @@
   let language = 0;
   let changed = null;
   let context = null;
+  let duck = null;
+  let interjection = null;
   let saved;
   try { saved = JSON.parse(window.localStorage?.getItem(key) || "{}"); } catch (_) {}
   for (const bus of buses) {
@@ -78,6 +80,7 @@
       else param.setValueAtTime(value, now);
     }
     paint(bus);
+    if (bus === "panel" && interjection?.source) duckHost(interjection);
     if (previous !== value) changed?.(bus, value, previous);
   }
 
@@ -102,16 +105,84 @@
   element("mix-reset")?.addEventListener("click", reset);
   configure();
 
+  function duckHost(cue) {
+    const now = context.currentTime;
+    const param = duck.gain;
+    param.cancelScheduledValues(now);
+    param.setValueAtTime(1, now);
+    if (!cue || cue.end <= now || !gain("panel")) return;
+    // The guest was mastered at 45%. Reserve that headroom only under
+    // their voice, independently of the listener's chosen host level.
+    const start = Math.max(now, cue.start);
+    param.setValueAtTime(1, Math.max(now, start - 0.025));
+    param.linearRampToValueAtTime(1 - 0.45 * gain("panel"), start);
+    param.setValueAtTime(1 - 0.45 * gain("panel"), cue.end);
+    param.linearRampToValueAtTime(1, cue.end + 0.06);
+  }
+
+  function stopCue() {
+    const cue = interjection;
+    if (!cue) return;
+    interjection = null;
+    cue.download.controller.abort();
+    if (cue.source) {
+      try { cue.source.stop(); } catch (_) {}
+      cue.source.disconnect();
+      duckHost(null);
+    }
+    showCue();
+  }
+
+  function showCue() {
+    const caption = element("mix-caption");
+    if (!caption) return;
+    const cue = interjection;
+    const active = cue?.source && context.currentTime >= cue.start && context.currentTime < cue.end;
+    if (active && caption.hidden) caption.textContent = cue.speaker + " · " + cue.text;
+    if (!active && !caption.hidden) caption.textContent = "";
+    if (caption.hidden === Boolean(active)) caption.hidden = !active;
+  }
+
+  async function scheduleCue(data, start, end, fetchAudio, decode) {
+    if (interjection?.url === data.audio_url) return;
+    stopCue();
+    // Joining in the middle of a short reaction sounds like a cut word.
+    if (!context || start < context.currentTime || end <= start) return;
+    const cue = interjection = {
+      url: data.audio_url, text: data.text, speaker: data.speaker,
+      start, download: fetchAudio(),
+    };
+    try {
+      const bytes = await cue.download.bytes;
+      if (interjection !== cue || !bytes) return;
+      const decoded = await decode(bytes);
+      if (interjection !== cue || context.state !== "running" || context.currentTime > start
+          || !(decoded.duration > 0) || start + decoded.duration > end) return;
+      const source = cue.source = context.createBufferSource();
+      source.buffer = decoded;
+      source.connect(nodes.get("panel"));
+      cue.end = start + decoded.duration;
+      duckHost(cue);
+      source.start(start);
+    } catch (_) {
+      if (interjection === cue) stopCue();
+    }
+  }
+
   window.RadioMixer = {
+    scheduleCue, stopCue, showCue,
     configure, gain, setLevel, toggleMute, reset, save,
     onChange(callback) { changed = callback; },
     attach(ctx, master) {
       if (context === ctx) return;
       context = ctx;
+      duck = ctx.createGain();
+      duck.gain.value = 1;
+      duck.connect(master);
       for (const bus of buses) {
         const node = ctx.createGain();
         node.gain.value = gain(bus);
-        node.connect(master);
+        node.connect(bus === "host" ? duck : master);
         nodes.set(bus, node);
       }
     },

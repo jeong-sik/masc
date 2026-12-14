@@ -41,6 +41,7 @@ from voice import DialogueModel
 PACKAGE_FILES = (
     "air.py",
     "audio_files.py",
+    "panel_mix.py",
     "editorial.py",
     "external_intake.py",
     "hub.py",

@@ -62,6 +62,7 @@ from models import (
     token,
 )
 from script_desk import Approval, ScriptDesk
+from panel_mix import Backchannel, PanelMix
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
@@ -283,6 +284,7 @@ class AirEngine:
         self.dialogue_chime = dialogue_chime
         self.prepare_panel = prepare_panel
         self.local = local_playback or LocalPlayback(enabled=False)
+        self.panel_mix = PanelMix(self, LocalPlayback(enabled=self.local.enabled))
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
         self.store.configure_returns(self.config.station, self.wired_outputs)
@@ -762,6 +764,8 @@ class AirEngine:
     async def _apply_local_action(self, action: tuple[str, dict | None] | None):
         if action is None:
             return
+        if self.panel_mix.monitored:
+            await self.panel_mix.retire(self.panel_mix.monitored)
         if self._shutting_down:
             await self.local.stop_async()
             return
@@ -787,6 +791,7 @@ class AirEngine:
         self._fallback_tasks.clear()
         await self.publisher_previews.close()
         await self.local.stop_async()
+        await self.panel_mix.shutdown()
 
     def _schedule_fallback_bg(self, channel: str, track: dict):
         if self._shutting_down or self.search is None or track.get("fallback_video"):
@@ -1200,6 +1205,8 @@ class AirEngine:
                 self._next_tick_done.set()
                 self._next_tick_done = None
         await self._apply_local_action(action)
+        if self.panel_mix.clips:
+            await self.panel_mix.tick(float(self.clock()) if now is None else float(now))
 
     def expire_queue(self, now: float):
         if self.store.has_expired_queue(now):
@@ -2316,6 +2323,15 @@ class AirEngine:
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
 
+    def _host_timing(self, ch: ChannelConfig, thread_id: str, guest: str | None, now: float) -> SpeechTiming:
+        if self.prepare_panel:
+            count = self.store.count_segments(SegmentStatus.QUEUED, ch.id)
+            previous = self.store.queued_segments(ch.id, limit=1, offset=count - 1) if count else []
+            last = previous[0] if previous else self.current_air(ch, now)
+            if last and last["is_panel"] and last["thread_id"] == thread_id:
+                return SpeechTiming.PICKUP if guest else SpeechTiming.CLOSING
+        return SpeechTiming.QUESTION if guest else SpeechTiming.NORMAL
+
     async def _speak_in_turn(
         self,
         *,
@@ -2424,7 +2440,7 @@ class AirEngine:
         if self.dialogue_voice and effective_thread_id is not None:
             audio_file, dur = await self.dialogue_voice.synthesize(
                 speaker, words, key=audio_key, language=st.language,
-                timing=SpeechTiming.QUESTION if clean_guest else SpeechTiming.NORMAL,
+                timing=self._host_timing(ch, effective_thread_id, clean_guest, ts),
             )
         else:
             audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
@@ -2698,6 +2714,7 @@ class AirEngine:
         text: str | None = None,
         reason: str | None = None,
         callout_guest: str | None = None,
+        backchannel: dict | None = None,
         now: float | None = None,
         mark_effect=None,
     ) -> dict:
@@ -2725,7 +2742,7 @@ class AirEngine:
         if not preparing and not self.question_live(ask, ts):
             raise ValueError("The question is not on air or its reply window has closed")
         if decision == ReplyDecision.DECLINE:
-            if consent is True or text is not None or callout_guest is not None:
+            if consent is True or text is not None or callout_guest is not None or backchannel is not None:
                 raise ValueError("Declining a panel ask must not include consent=true, spoken text, or callout_guest")
             clean_reason = plain(reason, 160) if reason else "passed"
             with self.store.transaction():
@@ -2764,6 +2781,11 @@ class AirEngine:
             raise ValueError("Accepted panel reply requires spoken text")
         words = spoken(text, 480)
         self._check_guest_duty(st, ch, ask, ts)
+        cue = None
+        if backchannel is not None:
+            if actor != ask["guest"] or not self.panel_mix.available(ask):
+                raise ValueError("Only a directly invited guest with dialogue audio enabled can add a backchannel")
+            cue = Backchannel.parse(backchannel, words)
         speaker = ask["guest"]
         speaker_name = st.participant_credit(speaker)
 
@@ -2796,9 +2818,11 @@ class AirEngine:
                 adjacent = bool(playing and playing["kind"] == SegmentKind.SPOT
                                 and playing["audio_file"] == self.dialogue_chime.filename(question["id"])
                                 and (playing["ends_at"] or 0) > ts)
+            timing = SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL
+            if preparing:
+                timing = SpeechTiming.PICKUP
             audio_file, dur = await self.dialogue_voice.synthesize(
-                speaker, words, key=audio_key, language=st.language,
-                timing=SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL,
+                speaker, words, key=audio_key, language=st.language, timing=timing,
             )
         else:
             audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
@@ -2892,6 +2916,7 @@ class AirEngine:
         if mark_effect is not None:
             mark_effect()
         self.notify_change(ch_id, "panel_reply")
+        rendering = cue is not None and self.panel_mix.offer(ask, seg, cue, post_ts)
         if self.store.mode() == PlaybackMode.LIVE and self.current_air(ch_post, post_ts) is None:
             await self.tick(now)
 
@@ -2902,6 +2927,8 @@ class AirEngine:
             "state": AskState.ANSWERED.value,
             "segment": keeper_segment(seg),
         }
+        if cue is not None:
+            out["backchannel"] = "rendering" if rendering else "skipped"
         if clean_callout is not None:
             out["callout_guest"] = clean_callout
             out["callout_credit"] = st_post.participant_credit(clean_callout)
@@ -2977,6 +3004,7 @@ class AirEngine:
                 }
             else:
                 raise ValueError(f"Panel ask is already {ask['state']}")
+        await self.panel_mix.retire(ask["ask_segment_id"])
         if stopped_local:
             await self._apply_local_action(("stop", None))
         self.notify_change(ask["channel"], "panel_withdraw")
@@ -3424,6 +3452,11 @@ class AirEngine:
                 "track": public_track(cur.get("track")),
                 "music_after": self.store.music_offset(cur) if cur["kind"] == SegmentKind.SPOT else None,
             }
+            if clip := self.panel_mix.active(cur, ts):
+                playing["backchannel"] = {
+                    "speaker": clip.credit, "text": clip.cue.text, "at_ms": clip.cue.at_ms,
+                    "duration": clip.seconds, "audio_url": f"/voice/{clip.filename}",
+                }
 
         if show is not None:
             show_payload = {

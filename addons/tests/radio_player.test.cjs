@@ -64,7 +64,12 @@ function receiver(overrides = {}, options = {}) {
       get currentTime() { return now; }
       createGain() {
         return {
-          gain: { setValueAtTime(v) { this.value = v; }, setTargetAtTime(v) { this.value = v; } },
+          gain: {
+            events: [], cancelScheduledValues() { this.events = []; },
+            setValueAtTime(v, t) { this.value = v; this.events.push([v, t]); },
+            setTargetAtTime(v) { this.value = v; },
+            linearRampToValueAtTime(v, t) { this.events.push([v, t]); },
+          },
           connect(node) { this.to = node; },
         };
       }
@@ -75,8 +80,8 @@ function receiver(overrides = {}, options = {}) {
         const rates = [];
         return {
           playbackRate: { setValueAtTime(rate, at) { rates.push([rate, at]); } },
-          start(at, offset) { starts.push({ offset, rates, source: this }); },
-          stop() {}, connect(node) { this.to = node; }, disconnect() {},
+          start(at, offset) { starts.push({ offset, rates, source: this }); this.at = at; },
+          stop() { this.stopped = true; }, connect(node) { this.to = node; }, disconnect() { this.disconnected = true; },
         };
       }
     },
@@ -125,7 +130,8 @@ test("a fader changes the live speaker without restarting or unmuting the master
     assert.equal(input, mixer.input(name));
     assert.equal(audio.to, mixer.input("music"));
     assert.equal(input.gain.value, 0.36);
-    assert.equal(input.to.gain.value, 0.85);
+    const master = name === "host" ? input.to.to : input.to;
+    assert.equal(master.gain.value, 0.85);
     radio.toggleMute();
     mixer.toggleMute(name);
     assert.equal(input.gain.value, 0);
@@ -133,11 +139,71 @@ test("a fader changes the live speaker without restarting or unmuting the master
     assert.equal(input.gain.value, 0);
     mixer.toggleMute(name);
     assert.equal(input.gain.value, 0.68);
-    assert.equal(input.to.gain.value, 0);
+    assert.equal(master.gain.value, 0);
     mixer.reset();
-    assert.equal(input.to.gain.value, 0);
+    assert.equal(master.gain.value, 0);
     assert.equal(input.gain.value, 1);
     assert.equal(starts.length, 1);
+  }
+});
+
+function conversation(overlap = true) {
+  const playing = voice(16, 0);
+  if (overlap) playing.backchannel = {
+    speaker: "Guest", text: "아하.", at_ms: 2800, duration: 0.6, audio_url: "/voice/guest_back01.mp3",
+  };
+  return { state: "live", channel: { id: "main" }, playing };
+}
+
+test("a timed guest shares the host's clock, ducks once and withdraws without stopping the host", async () => {
+  const caption = mount();
+  const r = receiver({}, { display: { "mix-caption": caption } });
+  r.radio.sync(conversation());
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  r.radio.sync(conversation());
+  assert.equal(r.decodes.length, 1);
+  r.decodes.shift()(speech(0.6));
+  await flush();
+  const [host, guest] = r.starts.map(entry => entry.source);
+  assert.equal(guest.at, 2.8);
+  assert.equal(guest.to, r.mixer.input("panel"));
+  const envelope = host.to.to.gain;
+  assert.ok(envelope.events.some(([gain, at]) => gain < 1 && at === 2.8));
+  r.mixer.toggleMute("panel");
+  assert.equal(envelope.events.some(([gain]) => gain < 1), false);
+  r.mixer.toggleMute("panel");
+  r.advance(3);
+  r.mixer.showCue();
+  assert.equal(caption.hidden, false);
+  r.radio.sync(conversation(false));
+  assert.equal(caption.hidden, true);
+  assert.equal(guest.stopped, true);
+  assert.equal(guest.disconnected, true);
+  assert.equal(host.stopped, undefined);
+  assert.equal(envelope.events.some(([gain]) => gain < 1), false);
+  assert.equal(r.starts.length, 2);
+});
+
+test("a late reaction, expired question, channel change or revoked clip never arrives after decode", async () => {
+  for (const change of [
+    r => r.advance(3), r => r.radio.sync(conversation(false)),
+    r => r.radio.sync({ state: "off" }), r => r.radio.stop(),
+    r => r.radio.sync({ state: "waiting", channel: { id: "cinema" } }),
+  ]) {
+    const r = receiver();
+    r.radio.sync(conversation(false));
+    await flush();
+    r.decodes.shift()(speech(16));
+    await flush();
+    r.radio.sync(conversation());
+    await flush();
+    const decode = r.decodes.shift();
+    change(r);
+    decode(speech(0.6));
+    await flush();
+    assert.equal(r.starts.length, 1);
   }
 });
 

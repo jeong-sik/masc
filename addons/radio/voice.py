@@ -57,11 +57,14 @@ class DialogueModel(StrEnum):
 
 
 class SpeechTiming(StrEnum):
-    """Synthetic silence only. Preserve the provider's entire recording."""
+    """Keep the provider's entire recording, with routing-specific padding and gain."""
 
     NORMAL = "adelay=1000:all=1,apad=pad_dur=0.9"
     QUESTION = "adelay=1000:all=1,apad=pad_dur=0.12"
     REPLY = "adelay=300:all=1,apad=pad_dur=0.9"
+    BACKCHANNEL = "volume=0.45"
+    PICKUP = "adelay=80:all=1,apad=pad_dur=0.16"
+    CLOSING = "adelay=80:all=1,apad=pad_dur=0.9"
 
 
 def _layer3_frame(audio: bytes, pos: int, *, fixed: bool) -> tuple[int, float]:

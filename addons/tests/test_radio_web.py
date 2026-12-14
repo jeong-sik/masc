@@ -30,7 +30,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
         sys.path.insert(0, str(p))
 
 from air import AirEngine, LocalPlayback
-from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, TrackSource
+from models import LiveConfig, PlaybackMode, ReplyDecision, RequestStatus, SegmentKind, TrackSource
 from search import TrackSearcher
 from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
@@ -1431,6 +1431,48 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await (await self.client.get(playing["audio_url"])).read(), original)
         self.store.set_mode(PlaybackMode.OFF)
         self.assertNotIn("buffer_key", await (await self.client.get("/on-air?ch=main")).text())
+
+    async def test_guest_interjection_is_only_downloadable_during_the_consented_host_question(self):
+        from test_radio_addon import FakeVoice as DialogueVoice
+        self.air.prepare_panel = True
+        self.air.wired_outputs.add("panel-guest-c")
+        self.air.dialogue_voice = DialogueVoice(self.store.audio_dir)
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        turn = await self.air.speak(actor="host-a", text="어느 소리부터 들려요?", consent=True, ask_guest="guest-c")
+        aid = turn["panel_ask"]["ask_id"]
+        render = self.air.dialogue_voice.synthesize
+
+        async def short(speaker, words, **options):
+            name, duration = await render(speaker, words, **options)
+            return name, 0.52 if words == "아하." else duration
+
+        with patch.object(self.air.dialogue_voice, "synthesize", side_effect=short):
+            result = await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                                consent=True, text="베이스요.", backchannel={"text": "아하.", "at_ms": 2500})
+            self.assertEqual(result["backchannel"], "rendering")
+            await asyncio.gather(*self.air.panel_mix.jobs)
+        cue = self.air.panel_mix.clips[turn["voice_segment"]["id"]]
+        url = f"/voice/{cue.filename}"
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        response = await (await self.client.get("/on-air?ch=main")).json()
+        question = response["playing"]
+        self.assertEqual(question["id"], turn["voice_segment"]["id"])
+        self.assertEqual(question["backchannel"], {
+            "speaker": "Guest Charlie", "text": "아하.", "at_ms": 2500, "duration": 0.52, "audio_url": url})
+        clip = await self.client.get(url)
+        self.assertEqual(clip.status, 200)
+        self.assertEqual(clip.headers.get("Cache-Control"), "no-store")
+        self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-3"})).status, 206)
+        self.now += 2.6
+        await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.assertFalse((self.store.audio_dir / cue.filename).exists())
+        fresh = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertNotIn("backchannel", fresh["playing"])
+        self.assertEqual((await self.client.get(question["audio_url"])).status, 200)
+        self.assertFalse(self.store.queued_segments("main"))
 
     @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
     async def test_expired_or_future_playing_row_cannot_release_voice_or_buffer_key(self):

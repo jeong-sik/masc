@@ -2227,6 +2227,105 @@ id = "cinema" """))
         self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "skipped")
         self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
 
+    async def test_host_can_pick_up_an_accepted_turn_without_the_music_lead(self):
+        self.air.dialogue_voice = self.voice
+        turn = await self._question_during_music()
+        await self.answer_panel(turn)
+        await self.air.speak(actor="host-a", text="그럼 베이스부터 들어볼까요?", consent=True,
+                             thread_id=turn["panel_ask"]["thread_id"])
+        self.assertEqual(self.voice.timings, [SpeechTiming.QUESTION, SpeechTiming.PICKUP, SpeechTiming.CLOSING])
+        self.assertEqual(self.store.current_segment("main")["kind"], "track")
+        self.assertEqual([(await self.finish_current())["speaker"] for _ in range(3)],
+                         ["host-a", "guest-c", "host-a"])
+
+    async def test_only_the_invited_keeper_can_consent_to_a_backchannel(self):
+        self.air.dialogue_voice = self.voice
+        turn = await self._question_during_music()
+        aid = turn["panel_ask"]["ask_id"]
+        early, = self.worker._inbox_payload("guest-c", "main", False)["questions"]
+        self.assertEqual(early["backchannel"]["question_ms"], 6000)
+        args = {"decision": "accept", "ask_id": aid, "text": "베이스죠.", "consent": True,
+                "backchannel": {"text": "아, 맞다.", "at_ms": 1200}}
+        for who, changes in [
+            ("host-b", {}), ("guest-c", {"consent": False}),
+            ("guest-c", {"backchannel": {"text": "응", "at_ms": True}}),
+            ("guest-c", {"backchannel": {"text": "[laughs]", "at_ms": 1200}}),
+            ("guest-c", {"backchannel": {"text": "응", "at_ms": 1200, "guest": "host-b"}}),
+            ("guest-c", {"backchannel": {"text": "응", "at_ms": -1}}),
+        ]:
+            result = await self._call_keeper(who, "radio_panel_reply", {**args, **changes})
+            self.assertTrue(result["isError"])
+        self.assertEqual(len(self.voice.calls), 1)
+        result = await self._call_keeper("guest-c", "radio_panel_reply", args)
+        self.assertFalse(result["isError"], result)
+        await asyncio.gather(*self.air.panel_mix.jobs)
+        self.assertEqual(self.voice.timings[-1], SpeechTiming.BACKCHANNEL)
+        # A six-second reaction cannot fit in what is left of the six-second question.
+        self.assertFalse(self.air.panel_mix.clips)
+        self.assertEqual(len(self.store.queued_segments("main")), 2)
+
+    async def test_local_backchannel_playback_uses_a_second_monitor_and_stops_on_withdrawal(self):
+        self.air.prepare_panel = True
+        self.air.dialogue_voice = self.voice
+        turn = await self.ask_before_music()
+        qid = turn["voice_segment"]["id"]
+        aid = turn["panel_ask"]["ask_id"]
+        render = self.voice.synthesize
+
+        async def short(speaker, words, **options):
+            name, duration = await render(speaker, words, **options)
+            return name, 0.5 if options["timing"] == SpeechTiming.BACKCHANNEL else duration
+
+        with patch.object(self.voice, "synthesize", side_effect=short):
+            await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                       consent=True, text="베이스.", backchannel={"text": "어.", "at_ms": 1700})
+            await asyncio.gather(*self.air.panel_mix.jobs)
+        monitor = self.air.panel_mix.monitor
+        monitor.enabled = True
+        self.air.local._bump_gen("main")
+        with patch.object(monitor, "play_segment_async") as play, patch.object(monitor, "stop_async") as stop:
+            await self.air.tick()
+            play.assert_not_awaited()
+            self.now += 1.7
+            await self.air.tick()
+            await self.air.tick()
+            play.assert_awaited_once()
+            self.assertEqual(play.await_args.args[0]["audio_file"], self.air.panel_mix.clips[qid].filename)
+            await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+            stop.assert_awaited_once()
+            self.assertEqual(self.store.current_segment("main")["id"], qid)
+
+    async def test_backchannel_cannot_delay_the_reply_or_survive_a_late_render(self):
+        self.air.prepare_panel = True
+        self.air.dialogue_voice = self.voice
+        turn = await self.ask_before_music()
+        render = self.voice.synthesize
+        started = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold(speaker, words, **options):
+            if options["timing"] == SpeechTiming.BACKCHANNEL:
+                started.set()
+                await release.wait()
+            name, duration = await render(speaker, words, **options)
+            return name, 0.4 if options["timing"] == SpeechTiming.BACKCHANNEL else duration
+
+        with patch.object(self.voice, "synthesize", side_effect=hold):
+            result = await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
+                                                decision=ReplyDecision.ACCEPT, consent=True, text="저음이요.",
+                                                backchannel={"text": "어.", "at_ms": 1800})
+            try:
+                self.assertEqual(result["backchannel"], "rendering")
+                await asyncio.wait_for(started.wait(), 2)
+                self.assertEqual((await self.finish_current())["id"], result["segment"]["id"])
+                files = set(self.store.audio_dir.iterdir())
+            finally:
+                release.set()
+                await asyncio.gather(*self.air.panel_mix.jobs)
+            self.assertFalse(self.air.panel_mix.clips)
+            self.assertEqual(set(self.store.audio_dir.iterdir()), files)
+            self.assertEqual((await self.finish_current())["id"], turn["track_segment"]["id"])
+
     async def test_question_deadline_and_guest_wake_start_at_airtime(self):
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         queued = await self.air.speak(actor="host-a", text="What did you hear?", consent=True, ask_guest="guest-c")

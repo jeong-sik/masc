@@ -495,6 +495,7 @@
   }
 
   function stopVoice() {
+    mixer?.stopCue();
     clearPendingAfterVoice();
     voiceClock = null;
     voiceSpeechEndsAt = null;
@@ -1731,6 +1732,22 @@
     return { controller, bytes };
   }
 
+  function syncCue(data) {
+    if (!mixer) return;
+    const seg = data?.playing;
+    const cue = seg?.backchannel;
+    if (!cue || !tuned || awaitingFirstSnapshot || !voiceSource || voiceClock?.bus !== "host"
+        || data.state !== "live" || seg.id !== activeSegId || data.channel?.id !== activeChannelId
+        || !VOICE_PATH_RE.test(cue.audio_url) || !Number.isSafeInteger(cue.at_ms) || cue.at_ms < 0) {
+      mixer.stopCue();
+      return;
+    }
+    const clock = playbackClock(seg);
+    const start = voiceClock.timeAt(cue.at_ms / 1000);
+    mixer.scheduleCue(cue, start, voiceClock.end,
+      () => downloadVoice(cue.audio_url, clock), bytes => decodeAudioCompat(audioCtx, bytes));
+  }
+
   async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false, bus = "music") {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
@@ -1857,6 +1874,7 @@
     src.connect(inputFor(bus));
     src.onended = () => {
       if (voiceSource === src) {
+        mixer?.stopCue();
         completedVoiceSeq = mySeq;
         voiceSource = null;
         refreshVisibleMeter();
@@ -1875,7 +1893,13 @@
     if (turn && end > startOffset) src.start(at, startOffset, end - startOffset);
     else src.start(at, startOffset);
     voiceSource = src;
-    voiceClock = hasCtxClock ? { at, wall: performance.now() } : null;
+    const timeAt = position => {
+      const relative = position - startOffset;
+      const fast = Math.min(Math.max(0, relative), catchupRate * catchupSec);
+      return at + fast / catchupRate + (relative - fast);
+    };
+    voiceClock = hasCtxClock ? { at, wall: performance.now(), bus, timeAt, end: timeAt(end) } : null;
+    syncCue(lastSyncOnAir);
     refreshVisibleMeter();
   }
 
@@ -2202,6 +2226,7 @@
   directAudio?.addEventListener?.("timeupdate", refreshVisibleMeter);
 
   function renderMeterFrame() {
+    mixer?.showCue();
     if (!drawMeter()) return;
     lastMeterFrame = performance.now();
     if (tuned || peakLevel > 0.001 || smoothedLevel > 0.001) {
@@ -2376,6 +2401,7 @@
     rememberListening,
     onVisible() {
       if (!tuned) return;
+      mixer?.stopCue();
       if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir ?? observation?.idle ?? null;
       awaitingFirstSnapshot = true;
       // An outro timer belongs to the poll that queued it. Only a fresh
@@ -2496,6 +2522,7 @@
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
+      syncCue(onAir);
       const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       // Finishing the previous voice ages the playback clock, but the listener
       // already witnessed this poll, even if it showed a brief standby.
@@ -2766,6 +2793,7 @@
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
+        syncCue(onAir);
         if (fresh && refreshInterval) refreshInterval(playbackClock(seg));
         refreshYouTubeClock(stageYtKey ? stage : seg, restoring);
         return;

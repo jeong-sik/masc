@@ -1411,7 +1411,13 @@ def build_app(
         return web.Response(body=data, content_type="application/octet-stream")
 
     def voice_active(name: str) -> bool:
-        return any(seg.get("audio_file") == name for seg in air.playing_now())
+        for seg in air.playing_now():
+            if seg.get("audio_file") == name:
+                return True
+            clip = air.panel_mix.active(seg, float(air.clock()))
+            if clip and clip.filename == name:
+                return True
+        return False
 
     async def handle_voice(request: web.Request) -> web.StreamResponse:
         name = request.match_info.get("name", "")

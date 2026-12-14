@@ -2026,6 +2026,14 @@ let test_slack_files_args_and_replay () =
            ; files
            }
        in
+       (* A replay executes an approved post, but this one carries no one-shot
+          grant, so the Gate decides it again. The workspace is still in the
+          default mode, where the replay defers instead of sending. Switch to
+          Always_allow to exercise replay execution, as the sibling replay
+          tests do. *)
+       (match Masc.Keeper_gate_mode.set config ~actor:"operator" Masc.Keeper_gate_mode.Always_allow with
+        | Ok (_ : Masc.Keeper_gate_mode.change) -> ()
+        | Error detail -> fail detail);
        let observed = ref None in
        let res =
          Masc.Keeper_tool_in_process_runtime.For_testing.replay_connector_post_with_senders

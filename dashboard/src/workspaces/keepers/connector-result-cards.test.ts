@@ -76,11 +76,40 @@ describe('Connected service results in tool details', () => {
     ['cloudflare_workers_list', { result: [], result_info: { page: 1, total_pages: 1 } }],
     ['atlassian_searchJiraIssuesUsingJql', { issues: [], isLast: true }],
     ['datadog_search_logs', { logs: [], status: 'done', nextLogId: null }],
-    ['github_search_issues', { items: [], total_count: 15, isLast: false }],
+    ['github_search_issues', { items: [], total_count: 0, isLast: false }],
   ] as const)('does not infer a next page from unrelated or malformed fields for %s', (tool, output) => {
     const view = inspect(tool, output)
     expect(view.getByText('검색 결과가 없습니다.')).toBeTruthy()
     expect(view.queryByText('다음 페이지가 있습니다.')).toBeNull()
+  })
+
+  it('keeps a known total distinct from pagination and the size of the current page', () => {
+    for (const items of [[], [{ title: 'Guide', number: 7 }]]) {
+      const view = inspect('github_search_issues', { items, total_count: 57, isLast: false })
+      expect(view.getByText(`현재 페이지 ${items.length}건 · 전체 57건`)).toBeTruthy()
+      expect(view.queryByText('검색 결과가 없습니다.')).toBeNull()
+      expect(view.queryByText('다음 페이지가 있습니다.')).toBeNull()
+      view.unmount()
+    }
+  })
+
+  it('distinguishes omitted threads from an exhausted Gmail page and keeps continuation independent', () => {
+    const omittedReasonCounts = [
+      { reason: 'DATA_PROTECTION_POLICY', omittedCount: 3 }, { reason: 'custom-reason', omittedCount: 1 },
+    ]
+    for (const nextPageToken of [undefined, 'cursor']) {
+      const view = inspect('gmail_search_threads', { threads: [], omittedContent: { omittedReasonCounts }, nextPageToken })
+      const cards = view.container.querySelector('.connector-results')!
+      expect(cards.textContent).toContain('최소 4건')
+      expect(cards.textContent).toContain('데이터 보호 정책')
+      expect(cards.textContent).not.toMatch(/custom-reason|검색 결과가 없습니다|cursor/)
+      expect(!!view.queryByText('다음 페이지가 있습니다.')).toBe(!!nextPageToken)
+      view.unmount()
+    }
+    const bad = inspect('gmail_search_threads', { threads: [],
+      omittedContent: { omittedReasonCounts: [{ reason: 'SPAM', omittedCount: -1 }] } })
+    expect(bad.getByText(/일부 대화를 제외했습니다/)).toBeTruthy()
+    expect(bad.queryByText(/최소/)).toBeNull()
   })
 
   it('shows the Datadog v1 message and the next page together without exposing the cursor', () => {

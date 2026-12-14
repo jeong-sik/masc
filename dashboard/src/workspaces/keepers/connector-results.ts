@@ -1,3 +1,4 @@
+import { pageInfo } from './connector-pagination'
 import { githubArgs, githubRepository } from './connector-github-identity'
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
@@ -229,54 +230,6 @@ function driveFile(row: Row): ConnectorItem | null {
   }
 }
 
-function hasLaterPage(current: unknown, pages: unknown) {
-  return typeof current === 'number' && Number.isSafeInteger(current) && current > 0
-    && typeof pages === 'number' && Number.isSafeInteger(pages) && current < pages
-}
-
-// Keep only the presence of a continuation, never the cursor itself.
-// Dropbox also returns a cursor on the last page, when has_more is false.
-function serviceHasMore(service: Template['service'], row: Row): boolean {
-  switch (service) {
-    case 'slack': {
-      const messages = asRecord(row.messages) ?? row
-      const pagination = asRecord(messages.pagination)
-      const paging = asRecord(messages.paging)
-      return !!asString(pagination?.next_cursor)
-        || hasLaterPage(pagination?.page, pagination?.page_count)
-        || hasLaterPage(paging?.page, paging?.pages)
-    }
-    case 'google': {
-      const next = asRecord(row.queries)?.nextPage
-      return Array.isArray(next) && next.some(entry => asRecord(entry) !== null)
-    }
-    case 'cloudflare': {
-      const info = asRecord(row.result_info)
-      return !!asString(info?.cursor) || hasLaterPage(info?.page, info?.total_pages)
-    }
-    case 'atlassian': return (Array.isArray(row.issues) && row.isLast === false)
-      || asRecord(asRecord(row.issues)?.pageInfo)?.hasNextPage === true
-    case 'spotify': return !!asString(asRecord(row.tracks)?.next ?? row.next)
-    case 'applemusic': return !!asString(asRecord(asRecord(row.results)?.songs)?.next ?? row.next)
-    case 'datadog':
-      return (Array.isArray(row.logs) && !!asString(row.nextLogId))
-        || !!asString(asRecord(asRecord(row.meta)?.page)?.after) || !!asString(asRecord(row.links)?.next)
-    default: return false
-  }
-}
-
-function pageInfo(service: Template['service'], row: Row | null) {
-  if (!row) return undefined
-  const more = row.has_more === true || row.hasMore === true
-    || serviceHasMore(service, row)
-    || [row.nextPageToken, row.next_page_token, row.NextToken, row.ContinuationToken, row['@odata.nextLink'],
-      asRecord(row.response_metadata)?.next_cursor, asRecord(row.next_page)?.offset,
-      asRecord(row._links)?.next].some(value => !!asString(value))
-  const incomplete = row.incompleteSearch === true || row.incomplete_results === true
-    || (row.truncated === true && ['googlecalendar', 'gmail', 'microsoft', 'resend'].includes(service))
-  return more || incomplete ? { more, incomplete } : undefined
-}
-
 export function connectorResult(name: string, content: string | Row, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
@@ -319,7 +272,7 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   // Rovo can return the continuation beside data. Prefer the nested page's
   // fields when present, without copying the wrapper into the card.
   const pageSource = outer && outer !== envelope ? { ...outer, ...envelope } : envelope
-  const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, pageSource))
+  const page = view.kind === 'list' && pageInfo(template.service, pageSource, view)
   const supplementary = view.kind !== 'images' && output.images
   return { service: template.service, operation: template.operation, ...view, ...(page && { page }),
     ...(supplementary && { supplementalImages: supplementary }) }

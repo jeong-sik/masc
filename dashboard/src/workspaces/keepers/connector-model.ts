@@ -175,7 +175,13 @@ export interface SheetResult {
 export interface ListResult {
   readonly kind: 'list'
   readonly items: readonly ConnectorItem[]
-  readonly page?: { readonly more: boolean; readonly incomplete: boolean; readonly unreadCount?: number }
+  readonly page?: {
+    readonly more: boolean
+    readonly incomplete: boolean
+    readonly total?: number
+    readonly unreadCount?: number
+    readonly excluded?: { readonly minimum?: number; readonly reasons?: readonly string[] }
+  }
 }
 export interface DocumentPage {
   readonly format?: 'markdown' | 'code'
@@ -262,8 +268,12 @@ export function single(decode: ItemDecoder): Template['decode'] {
   return (value, envelope) => list([value], decode, envelope)
 }
 
+export function isCount(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+}
+
 export function nonnegativeInt(value: unknown): string | undefined {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined
+  return isCount(value) ? String(value) : undefined
 }
 
 export function meta(fields: Partial<Record<Dimension, unknown>>): ConnectorItem['metadata'] {

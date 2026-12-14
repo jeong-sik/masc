@@ -1,7 +1,7 @@
 import { parsePatch } from 'diff'
 import { unifiedDiffStats } from '../../components/common/unified-diff'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { hasError, operations, serviceLink, type ChangeSet, type FileChange, type Registration, type Row } from './connector-model'
+import { hasError, isCount, operations, serviceLink, type ChangeSet, type FileChange, type Registration, type Row } from './connector-model'
 
 const statuses = new Map([
   ['added', '추가'], ['removed', '삭제'], ['renamed', '이름 변경'], ['copied', '복사'],
@@ -9,7 +9,7 @@ const statuses = new Map([
 ])
 
 function count(value: unknown) {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : undefined
+  return isCount(value) ? value : undefined
 }
 
 type RecordedFile = FileChange & { readonly partial?: boolean }

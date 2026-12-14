@@ -344,8 +344,17 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
       ${result.kind === 'list' && html`
-        ${result.items.length === 0 && html`<p>${result.page
-          ? '이 페이지에는 항목이 없습니다.' : '검색 결과가 없습니다.'}</p>`}
+        ${result.page?.total !== undefined
+          ? html`<p className="cr-page-count">현재 페이지 ${result.items.length.toLocaleString()}건 · 전체 ${result.page.total.toLocaleString()}건</p>`
+          : result.items.length === 0 && !result.page?.excluded && html`<p>${result.page
+            ? '이 페이지에는 항목이 없습니다.' : '검색 결과가 없습니다.'}</p>`}
+        ${result.page?.excluded && html`<p className="cr-excluded">
+          ${result.items.length === 0 && '표시할 대화가 없습니다. '}
+          ${result.page.excluded.minimum
+            ? `Gmail이 정책에 따라 대화 최소 ${result.page.excluded.minimum.toLocaleString()}건을 제외했습니다.`
+            : 'Gmail이 정책에 따라 일부 대화를 제외했습니다.'}
+          ${result.page.excluded.reasons?.length ? ' ' + result.page.excluded.reasons.join(' · ') : ''}
+        </p>`}
         ${result.page?.incomplete && html`<p>${result.page.unreadCount
           ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}

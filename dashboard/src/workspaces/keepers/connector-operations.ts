@@ -2,12 +2,12 @@ import { resultImage } from './connector-media'
 import { actionTemplates } from './connector-actions'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  assigneeIdentity, collection, date, hasError, list, meta, operations, serviceLink, single,
+  assigneeIdentity, collection, date, hasError, isCount, list, meta, operations, serviceLink, single,
   type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
 function count(raw: unknown): string | undefined {
-  if (typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0) return String(raw)
+  if (isCount(raw)) return String(raw)
   return typeof raw === 'string' && /^\d+$/.test(raw) ? raw : undefined
 }
 

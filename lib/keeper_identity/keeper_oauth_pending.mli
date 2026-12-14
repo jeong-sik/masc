@@ -44,13 +44,19 @@ val for_base_path : string -> t
 (** The existing process-local workspace registry, shared by server callbacks
     and identity-tool publishers. No filesystem or network operation occurs. *)
 
-type scope = private { base_path : string; keeper : string; provider_id : string }
+type scope = private {
+  base_path : string;
+  keeper : string;
+  provider_id : string;
+  account : Keeper_oauth_account.t;
+}
 type attachment
 type catalog_publication
 type catalog_observation
 type 'a publication = Published of 'a | Publication_superseded | Publication_failed of string
 
-val capture_attachment : t -> keeper:string -> provider_id:string -> attachment
+val capture_attachment :
+  t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t -> attachment
 (** Capture before reading credentials or beginning asynchronous work. This is
     a publication precondition, not permission to invoke a remote tool. *)
 val attachment_scope : attachment -> scope
@@ -88,7 +94,7 @@ val install_change_observer : (base_path:string -> keeper:string -> unit) -> uni
     wins. *)
 
 val retire_scope :
-  t -> keeper:string -> provider_id:string ->
+  t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t ->
   local_delete:(unit -> ('a, string) result) -> ('a, string) result
 (** Invalidate pending starts, awaiting/admitted callbacks and borrowed
     credential/catalog publishers before [local_delete], even if deletion
@@ -113,10 +119,11 @@ type admission
     Taken when the request arrives, before discovery or registration, so two
     starts for one Keeper and provider keep the order they were asked in even
     when the earlier one's network calls finish last. The order is per
-    Keeper and provider: a start for another scope neither outranks nor is
+    Keeper, provider and account: a start for another scope neither outranks nor is
     outranked by this one. *)
 
-val admit : t -> keeper:string -> provider_id:string -> admission
+val admit :
+  t -> keeper:string -> provider_id:string -> account:Keeper_oauth_account.t -> admission
 
 type stale_start =
   | Newer_start_admitted
@@ -160,7 +167,9 @@ type status = Awaiting_consent of float | Callback_admitted
   | Completed of completion | Failed
   | Credential_publication_incomplete of credential_publication
   | Expired | Superseded
-val status : t -> now:float -> attempt_id:string -> keeper:string -> provider_id:string -> status option
+val status :
+  t -> now:float -> attempt_id:string -> keeper:string -> provider_id:string ->
+  account:Keeper_oauth_account.t -> status option
 (** [None] means unavailable in this process/scope, never inferred expiry.
     Terminal metadata, including incomplete publication progress, is retired
     when the next attempt for the same scope is remembered. It is not a

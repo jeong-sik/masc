@@ -85,6 +85,10 @@ val start :
   config:Workspace.config ->
   keeper:string ->
   provider_id:string ->
+  account:Keeper_oauth_account.t ->
+      (** Which of the Keeper's accounts at this provider. Each account keeps its
+          own tokens, client record and catalog; {!Keeper_oauth_account.default}
+          is the one there was before a Keeper could hold several. *)
   now:float ->
   unit ->
   (Yojson.Safe.t, string) result
@@ -119,6 +123,8 @@ val write_finished_credential :
 type attached = {
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
+      (** The account the login was started for. *)
   provider_label : string;
   expires_at : float option;
       (** When the provider said this credential lapses. Absent when it
@@ -144,6 +150,7 @@ val refresh_tools :
   config:Workspace.config ->
   keeper:string ->
   provider_id:string ->
+  account:Keeper_oauth_account.t ->
   now:float ->
   (Yojson.Safe.t, string) result
 (** Ask an attached provider what tools it has, and write the answer down.
@@ -204,7 +211,9 @@ val finish :
     redirect, and the point of the exchange is that the credential goes to
     the Keeper rather than through a screen. *)
 
-val attempt_status_json : base_path:string -> now:float -> keeper:string -> provider_id:string -> attempt_id:string -> Yojson.Safe.t
+val attempt_status_json :
+  base_path:string -> now:float -> keeper:string -> provider_id:string ->
+  account:Keeper_oauth_account.t -> attempt_id:string -> Yojson.Safe.t
 (** Authenticated exact-scope read of non-secret login completion facts. An
     attempt still awaiting consent carries [expires_in], the seconds left at
     [now]. Its expiry is not announced: a reader that waits
@@ -219,10 +228,10 @@ type revocation =
           of ours to revoke (a GitHub CLI provider's credential belongs to
           [gh], which masc never wrote) *)
   | Revoke_not_sent of string
-      (** there is a token and an endpoint, but the client the token was
+      (** no revocation request was sent because either metadata discovery
+          failed before checking for an endpoint, or the client the token was
           issued to could not be named -- no record of the login's client, or
-          one that cannot be read or used -- so no request was sent; the
-          string says which *)
+          one that cannot be read or used; the string says why *)
   | Revoke_revoked  (** the endpoint answered a success *)
   | Revoke_failed of string  (** the endpoint answered a refusal, or nothing *)
 
@@ -235,6 +244,7 @@ val disconnect :
   config:Workspace.config ->
   keeper:string ->
   provider_id:string ->
+  account:Keeper_oauth_account.t ->
   now:float ->
   unit ->
   (Yojson.Safe.t, string) result
@@ -249,3 +259,11 @@ val disconnect :
     the same act, and a provider that cannot be reached does not undo the
     deletion. The returned object is also written as a receipt under
     [.masc/identity/disconnects/<keeper>/<provider>.json]. *)
+
+val account_named : string option -> (Keeper_oauth_account.t, string) result
+(** The account a request names: absent is {!Keeper_oauth_account.default},
+    present and malformed is an [Error] that says why. *)
+
+val account_in_body : Yojson.Safe.t -> (Keeper_oauth_account.t, string) result
+(** {!account_named} for a JSON request body's ["account"] member. A member
+    that is not a string is an [Error]. *)

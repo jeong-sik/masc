@@ -84,7 +84,7 @@ let test_an_attempt_change_announces_only_its_keeper () =
     Fun.protect ~finally:(fun () -> Sse.unsubscribe_external id) (fun () ->
       let table = Keeper_oauth_pending.create ~base_path () in
       (match
-         Keeper_oauth_pending.retire_scope table ~keeper:"alpha" ~provider_id:"atlassian"
+         Keeper_oauth_pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper:"alpha" ~provider_id:"atlassian"
            ~local_delete:(fun () -> Ok ())
        with
        | Ok () -> ()

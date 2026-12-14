@@ -212,17 +212,19 @@ let with_declared_provider ~suffix state req reqd body_str run =
    actually written. Nothing is written to the Keeper by this request. *)
 let handle_keeper_oauth_login_post ~clock state req reqd body_str =
   with_declared_provider ~suffix:keeper_suffix_oauth_login state req reqd body_str
-    (fun ~config ~name ~args:_ ~provider_id ->
+    (fun ~config ~name ~args ~provider_id ->
       let request_authority = Server_request_authority.current () in
       match
-        Server_keeper_oauth.start
-          ?request_authority
-          ~clock
-          ~config
-          ~keeper:name
-          ~provider_id
-          ~now:(Unix.gettimeofday ())
-          ()
+        Result.bind (Server_keeper_oauth.account_in_body args) (fun account ->
+          Server_keeper_oauth.start
+            ?request_authority
+            ~clock
+            ~config
+            ~keeper:name
+            ~provider_id
+            ~account
+            ~now:(Unix.gettimeofday ())
+            ())
       with
       | Error message -> respond_error reqd message
       | Ok payload ->
@@ -234,14 +236,16 @@ let handle_keeper_oauth_login_post ~clock state req reqd body_str =
    that went stale does not need a whole new consent. *)
 let handle_keeper_identity_refresh_post ~clock state req reqd body_str =
   with_declared_provider ~suffix:keeper_suffix_identity_refresh state req reqd
-    body_str (fun ~config ~name ~args:_ ~provider_id ->
+    body_str (fun ~config ~name ~args ~provider_id ->
       match
-        Server_keeper_oauth.refresh_tools
-          ~clock
-          ~config
-          ~keeper:name
-          ~provider_id
-          ~now:(Unix.gettimeofday ())
+        Result.bind (Server_keeper_oauth.account_in_body args) (fun account ->
+          Server_keeper_oauth.refresh_tools
+            ~clock
+            ~config
+            ~keeper:name
+            ~provider_id
+            ~account
+            ~now:(Unix.gettimeofday ()))
       with
       | Error message -> respond_error reqd message
       | Ok payload ->

@@ -126,6 +126,94 @@ let test_autoboot_warmup_is_order_independent () =
   check bool "stagger produces ≥3 distinct warmups across 10 names" true
     (distinct >= 3)
 
+let test_autoboot_stagger_window_scales_with_fleet_and_caps () =
+  check int "zero keepers need no stagger window" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:0 ~stagger_step_sec:15
+       ~max_window_sec:300);
+  check int "single keeper needs no stagger window" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:1 ~stagger_step_sec:15
+       ~max_window_sec:300);
+  check int "zero step disables stagger window" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:0
+       ~max_window_sec:1800);
+  check int "zero cap yields zero window" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:15
+       ~max_window_sec:0);
+  check int "two keepers use one step interval" 15
+    (Boot.autoboot_stagger_window_sec ~keeper_count:2 ~stagger_step_sec:15
+       ~max_window_sec:300);
+  check int "40 keepers with 15s step and 1800s cap spread across 585s" 585
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:15
+       ~max_window_sec:1800);
+  check int "40 keepers with 15s step and 300s cap clamp to 300s" 300
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:15
+       ~max_window_sec:300);
+  check int "cap smaller than one step clamps to cap" 10
+    (Boot.autoboot_stagger_window_sec ~keeper_count:3 ~stagger_step_sec:15
+       ~max_window_sec:10);
+  check int "non-multiple cap does not over-clamp when intervals = max/step" 15
+    (Boot.autoboot_stagger_window_sec ~keeper_count:2 ~stagger_step_sec:15
+       ~max_window_sec:29);
+  check int "non-multiple cap stays monotonic at intervals = max/step (3,4,10)" 8
+    (Boot.autoboot_stagger_window_sec ~keeper_count:3 ~stagger_step_sec:4
+       ~max_window_sec:10);
+  check int "non-multiple cap for 40 keepers with 599s cap yields 585s" 585
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:15
+       ~max_window_sec:599);
+  check int "min_int inputs clamp safely to zero" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:min_int ~stagger_step_sec:15
+       ~max_window_sec:300);
+  check int "min_int step clamps safely to zero" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:min_int
+       ~max_window_sec:300);
+  check int "min_int cap clamps safely to zero" 0
+    (Boot.autoboot_stagger_window_sec ~keeper_count:40 ~stagger_step_sec:15
+       ~max_window_sec:min_int);
+  check int "overflow-safe for extreme keeper_count" 1800
+    (Boot.autoboot_stagger_window_sec ~keeper_count:max_int ~stagger_step_sec:120
+       ~max_window_sec:1800);
+  check bool "stagger_window_sec = max_int does not wrap divisor negative" true
+    (Boot.autoboot_proactive_warmup_sec ~base_warmup:0
+       ~stagger_window_sec:max_int ~keeper_name:"verifier" >= 0)
+
+let test_autoboot_fleet_spread_stays_order_independent () =
+  let names = List.init 40 (fun i -> Printf.sprintf "keeper-%02d" i) in
+  let window =
+    Boot.autoboot_stagger_window_sec
+      ~keeper_count:(List.length names)
+      ~stagger_step_sec:15
+      ~max_window_sec:1800
+  in
+  let warmups_fwd =
+    List.map
+      (fun name ->
+        ( name,
+          Boot.autoboot_proactive_warmup_sec ~base_warmup:60
+            ~stagger_window_sec:window ~keeper_name:name ))
+      names
+  in
+  let warmups_rev =
+    List.map
+      (fun name ->
+        ( name,
+          Boot.autoboot_proactive_warmup_sec ~base_warmup:60
+            ~stagger_window_sec:window ~keeper_name:name ))
+      (List.rev names)
+  in
+  check bool "every warmup stays within [60, 645]" true
+    (List.for_all (fun (_, w) -> w >= 60 && w <= 645) warmups_fwd);
+  List.iter
+    (fun (name, w_fwd) ->
+      check int
+        (Printf.sprintf "%s keeps identical fleet warmup when reversed" name)
+        w_fwd (List.assoc name warmups_rev))
+    warmups_fwd;
+  let distinct =
+    warmups_fwd |> List.map snd |> List.sort_uniq compare |> List.length
+  in
+  check bool "40 keepers spread across >25 distinct seconds in 585s window" true
+    (distinct > 25)
+
 let () =
   run "env_config_keeper_bootstrap_intervals"
     [
@@ -144,5 +232,9 @@ let () =
             test_autoboot_warmup_is_order_independent;
           test_case "Int32 hash pinned cross-platform (#13155 §L)" `Quick
             test_warmup_hash_pinned_cross_platform;
+          test_case "stagger window scales with fleet size and caps at cadence"
+            `Quick test_autoboot_stagger_window_scales_with_fleet_and_caps;
+          test_case "40-keeper fleet warmup stays order-independent and well-spread"
+            `Quick test_autoboot_fleet_spread_stays_order_independent;
         ] );
     ]

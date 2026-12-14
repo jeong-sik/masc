@@ -2,7 +2,8 @@
  * Entity Tab 1: `Chat` (`/keepers/:name/chat`)
  *
  * - `Origin_bare` live AG-UI SSE transcript (`POST /api/v1/keepers/chat/stream`),
- *   paginated history (`/keepers/:k/chat/history/page`), cut-reply journal recovery
+ *   paginated history (`/keepers/:k/chat/history/page`), autonomous turns while
+ *   「메모리·내부」 is shown (`/keepers/:k/chat/history`), cut-reply journal recovery
  *   (`/keepers/:k/chat/events`), explicit delivery states
  *   (`Queued | Sending | Pending_processing | Confirming_delivery | Streaming | Delivered | Cut_recovered | Failed`).
  * - Hermes-style Composer Footer: Model/Lane pill, circular SVG Context Ring %,
@@ -109,6 +110,7 @@ import {
   type StreamKeeperChatCallbacks,
   type readKeeperRosterSources,
 } from './keepers-api'
+import { fetchKeeperAutonomousTurnsApi, withAutonomousTurns } from './chat-autonomous-turns'
 import { KeeperTurnElapsed, OpenWorkSince, useNowMs } from './turn-elapsed'
 import { isImeComposing } from '../../lib/keyboard'
 import {
@@ -796,6 +798,37 @@ function KeeperChatView(props: KeeperChatTabProps) {
       setExpandedThinkingKeys({})
     }
   }, [])
+
+  // Autonomous turns sit under 「메모리·내부」 and are read only while it is
+  // shown. A finished turn or an observer resync bumps the generation.
+  const showInternal = blockPrefs.internal === 'shown'
+  const [autonomousGen, setAutonomousGen] = useState(0)
+  const [autonomousRead, setAutonomousRead] = useState<{
+    readonly keeperName: string
+    readonly epoch: number
+    readonly entries: readonly ChatTranscriptEntry[]
+    readonly error: string | null
+  } | null>(null)
+  useEffect(() => {
+    if (!showInternal || !canTokenReadChat) return
+    const ctrl = new AbortController()
+    const keeperName = keeper.name
+    const epoch = currentSessionEpoch()
+    void fetchKeeperAutonomousTurnsApi(keeperName, ctrl.signal).then((result) => {
+      if (ctrl.signal.aborted || !isEpochCurrent(epoch)) return
+      setAutonomousRead((previous) => {
+        // A failed reread keeps the turns already shown and reports the failure.
+        const shown = previous?.keeperName === keeperName && previous.epoch === epoch ? previous.entries : []
+        return result.ok
+          ? { keeperName, epoch, entries: result.value, error: null }
+          : { keeperName, epoch, entries: shown, error: result.error.message }
+      })
+    })
+    return () => ctrl.abort()
+  }, [showInternal, canTokenReadChat, keeper.name, discordEpoch, autonomousGen])
+  const autonomous = showInternal && canTokenReadChat
+    && autonomousRead?.keeperName === keeper.name && autonomousRead.epoch === discordEpoch
+    ? autonomousRead : null
 
   const [btw, setBtw] = useState<BtwQueryState>({
     status: 'idle',
@@ -2059,6 +2092,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
       invalidateEarlierReads()
       invalidateTurn()
       refresh('history', 'queue', 'waiting', 'delivery')
+      setAutonomousGen((n) => n + 1)
     }
 
     refreshChatRef.current = refresh
@@ -2313,6 +2347,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
           invalidateTurn()
           break
         case 'turn_succeeded':
+          setAutonomousGen((n) => n + 1)
           break
         case 'chat_appended':
           refresh('history', 'delivery')
@@ -3023,9 +3058,17 @@ function KeeperChatView(props: KeeperChatTabProps) {
     : RING_CIRCUMFERENCE
   const ringTone = contextSeverityTone(ctxPct)
 
+  // The render window counts direct rows only. Autonomous turns join inside
+  // its span, so up to 200 retained turns never push the conversation off screen.
+  const transcript = useMemo(() => {
+    const direct = scopedMessages.slice(-renderWindow)
+    return autonomous
+      ? withAutonomousTurns(direct, autonomous.entries, hasMore || direct.length < scopedMessages.length)
+      : direct
+  }, [scopedMessages, autonomous, hasMore, renderWindow])
   const parsedEntries = useMemo(
-    () => scopedMessages.slice(-renderWindow).map((msg) => ({ msg, blocks: parseChatMessageBlocks(msg) })),
-    [scopedMessages, renderWindow],
+    () => transcript.map((msg) => ({ msg, blocks: parseChatMessageBlocks(msg) })),
+    [transcript],
   )
   const { hiddenInternalCount, visibleEntries, displayItems } = useMemo(() => {
     let hidden = 0
@@ -3845,6 +3888,7 @@ function KeeperChatView(props: KeeperChatTabProps) {
         </div>
 
         ${historyError && html`<div className="ap-error" role="alert">${historyError}</div>`}
+        ${autonomous?.error && html`<div className="ap-error" role="alert">자율 턴 기록을 읽지 못했습니다: ${autonomous.error}</div>`}
 
         <div className="kp-chat-stage">
           <div

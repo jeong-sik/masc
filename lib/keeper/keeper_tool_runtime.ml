@@ -119,6 +119,7 @@ let handle_filesystem ?prepared_edit ?prepared_write ctx descriptor args =
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
+  | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
   | Tool_memory_select
@@ -229,6 +230,7 @@ let handle_shell_ir ctx ~(dispatch : Keeper_shell_tool_command.dispatch) descrip
   | Tool_artifact_read
   | Tool_skill_validate
   | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
+  | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
   | Tool_memory_select
@@ -342,6 +344,14 @@ let handle_in_process ctx descriptor args =
   | Tool_skill_publish ->
     Some
       (Keeper_skill_publish.handle
+         ~capability_surface:(Some ctx.capability_surface)
+         ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
+         ~config:ctx.config
+         ~keeper_name:ctx.meta.name
+         ~args)
+  | Tool_skill_update ->
+    Some
+      (Keeper_skill_update.handle
          ~capability_surface:(Some ctx.capability_surface)
          ~descriptors:(Keeper_capability_surface.descriptors ctx.capability_surface)
          ~config:ctx.config

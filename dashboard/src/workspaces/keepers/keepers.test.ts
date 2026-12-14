@@ -2986,6 +2986,63 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     await recoveredObserver
   })
 
+  it('shows autonomous turns from the transcript route among direct rows only while 메모리·내부 is shown', async () => {
+    const keeper = makeRosterKeeper()
+    const json = (data: unknown) =>
+      new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    const transcriptReads: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.includes('/chat/history/page')) {
+        return json({
+          messages: [
+            { id: 'd-1', role: 'user', content: 'Direct question', ts: 10 },
+            { id: 'd-2', role: 'assistant', content: 'Direct answer', ts: 30 },
+          ],
+          has_more: false,
+          next_cursor: null,
+        })
+      }
+      if (url.endsWith('/chat/history')) {
+        transcriptReads.push(url)
+        // The transcript route repeats the chat-store tail before its autonomous rows.
+        // More retained turns than the render window must not push direct rows out.
+        return json([
+          { id: 'd-2', role: 'assistant', content: 'Direct answer', ts: 30 },
+          { id: 'autonomous:t-1', role: 'assistant', ts: 20, content: 'Approved the radio script',
+            autonomous_turn: { turn_id: 't-1' } },
+          ...Array.from({ length: 130 }, (_, i) => ({
+            id: `autonomous:later-${i}`, role: 'assistant', ts: 40 + i, content: `Later turn ${i}`,
+            autonomous_turn: { turn_id: `later-${i}` },
+          })),
+        ])
+      }
+      if (url.includes('/chat/operations')) return json(queuedOperations())
+      return json({ rows: [] })
+    }))
+
+    const view = render(html`<${KeeperChatTab} keeper=${keeper} onInspect=${vi.fn()} onMutated=${vi.fn()} />`)
+    await waitFor(() => expect(view.queryByText('Direct answer')).toBeTruthy())
+    expect(view.queryByTestId('chat-autonomous-card')).toBeNull()
+    expect(transcriptReads).toHaveLength(0)
+
+    fireEvent.click(view.getByTestId('chat-display-menu'))
+    fireEvent.click(view.getByTestId('chat-toggle-internal'))
+    await waitFor(() => expect(view.getAllByTestId('chat-autonomous-card')).toHaveLength(131))
+    expect(view.getAllByTestId('chat-autonomous-card')[0]!.textContent).toContain('Approved the radio script')
+    const rows = [...view.container.querySelectorAll('.kp-msg')].map((row) => row.textContent ?? '')
+    const at = (text: string) => rows.findIndex((row) => row.includes(text))
+    expect(at('Direct question')).toBeGreaterThanOrEqual(0)
+    expect(at('Direct question')).toBeLessThan(at('Approved the radio script'))
+    expect(at('Approved the radio script')).toBeLessThan(at('Direct answer'))
+    expect(view.getAllByText('Direct answer')).toHaveLength(1)
+    expect(at('Direct answer')).toBeLessThan(at('Later turn 0'))
+
+    // Hiding again drops the turns. The saved choice goes back to the default.
+    fireEvent.click(view.getByTestId('chat-toggle-internal'))
+    await waitFor(() => expect(view.queryByTestId('chat-autonomous-card')).toBeNull())
+  })
+
   it('dispatches Queue (Enter) vs Steer (⌘↵) with separate operation IDs', async () => {
     const streamBodies: Record<string, unknown>[] = []
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

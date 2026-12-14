@@ -34,6 +34,10 @@ type tokens = {
 type pending = private {
   provider_id : string;
   keeper : string;
+  account : Keeper_oauth_account.t;
+      (** Which of the Keeper's accounts at this provider the login is for.
+          Carried to the callback so the tokens land in that account's
+          places, whichever account the browser signs in as. *)
   verifier : string;
       (** The PKCE verifier. Held only until the code comes back; it is what
           proves the code is being redeemed by whoever asked for it. *)
@@ -60,6 +64,7 @@ val begin_authorization :
           recorded beside it wins. *)
   redirect_uri:string ->
   keeper:string ->
+  account:Keeper_oauth_account.t ->
   pending
 (** Start an exchange. Generates a PKCE verifier and a state value from the
     process crypto source and builds the URL the operator opens.

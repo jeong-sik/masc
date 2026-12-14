@@ -43,6 +43,7 @@ let producer_authorizes descriptor ~input =
   | Descriptor.Tool_artifact_draft
   | Descriptor.Tool_artifact_publish
   | Descriptor.Tool_skill_publish
+  | Descriptor.Tool_skill_update
   | Descriptor.Tool_workspace_memory_read
   | Descriptor.Tool_memory_search
   | Descriptor.Tool_memory_select

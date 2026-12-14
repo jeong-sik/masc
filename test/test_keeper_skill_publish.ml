@@ -623,6 +623,201 @@ let test_refusal_names_the_path_and_why () =
     (string_field "message" data)
 ;;
 
+(* ---- keeper_skill_update ------------------------------------------------ *)
+
+let default_update_hook = Atomic.get Workspace_hooks.keeper_skill_update_fn
+
+let update_args ?(package_id = "proposed") ?(name = "proposed") source_text revision =
+  `Assoc
+    [ "package_id", `String package_id
+    ; "name", `String name
+    ; "expected_content_revision", `String revision
+    ; "source_text", `String source_text
+    ; "evidence", `List [ `String "memory:fact-1" ]
+    ]
+;;
+
+let call_update config args =
+  let result =
+    Keeper_skill_update.handle
+      ~capability_surface:None
+      ~descriptors:(Keeper_tool_descriptor.all_descriptors ())
+      ~config
+      ~keeper_name
+      ~args
+  in
+  match result.Keeper_tool_execution.data with
+  | Some data -> result, data
+  | None -> fail "missing typed result"
+;;
+
+let revision_of source_text =
+  Skill_reference.content_revision_of_source_text source_text
+  |> Skill_reference.content_revision_to_string
+;;
+
+(* (a) A Keeper replaces the body of a Skill it published: the file on disk is
+   the new text, the catalog resolves the new revision and the row records the
+   edit as a published reference. *)
+let test_update_replaces_and_republishes () =
+  with_workspace @@ fun ~base_path ~workspace ~config ~refresh ->
+  Atomic.set Workspace_hooks.keeper_skill_publish_fn
+    (Server_keeper_skill_publish.publish ~refresh);
+  Atomic.set Workspace_hooks.keeper_skill_update_fn
+    (Server_keeper_skill_update.update ~refresh);
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.keeper_skill_update_fn default_update_hook)
+    (fun () ->
+       let original = instruction "proposed" in
+       let first = call config (args original) in
+       check string "seed published" "created_and_published" (string_field "status" (snd first));
+       let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+       let corrected = instruction ~description:"Inspect the lane status, then the receipt." "proposed" in
+       let result, data =
+         call_update config (update_args corrected (revision_of original))
+       in
+       check bool "update completed" true
+         (result.Keeper_tool_execution.disposition = Tool_result.Completed ());
+       check string "update status" "updated_and_published" (string_field "status" data);
+       check string "file holds the corrected text" corrected (read_file path);
+       let expected = reference_of "proposed" corrected in
+       check bool "result names the new revision" true
+         (Yojson.Safe.Util.member "reference" data = Skill_reference.to_yojson expected);
+       (match Service.current ~workspace with
+        | Some snapshot ->
+          check bool "catalog resolves the corrected revision" true
+            (Result.is_ok (Skill_catalog_snapshot.resolve_reference snapshot expected))
+        | None -> fail "no snapshot after update");
+       (match skill_audit_entries config with
+        | [ _publish; update ] ->
+          check bool "audit row names the corrected reference" true
+            (Yojson.Safe.Util.member "reference" update.details
+             = Skill_reference.to_yojson expected);
+          check string "audit agent" keeper_name update.Audit_log.agent_id
+        | entries ->
+          fail (Printf.sprintf "expected two skill_write rows, got %d" (List.length entries))))
+;;
+
+(* (b) The same bytes again: nothing is written and the answer says so. *)
+let test_update_unchanged_writes_nothing () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  Atomic.set Workspace_hooks.keeper_skill_publish_fn
+    (Server_keeper_skill_publish.publish ~refresh);
+  Atomic.set Workspace_hooks.keeper_skill_update_fn
+    (Server_keeper_skill_update.update ~refresh);
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.keeper_skill_update_fn default_update_hook)
+    (fun () ->
+       let original = instruction "proposed" in
+       ignore (call config (args original));
+       let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+       let before = (Unix.stat path).Unix.st_mtime in
+       Unix.sleepf 0.01;
+       let result, data =
+         call_update config (update_args original (revision_of original))
+       in
+       check bool "unchanged completed" true
+         (result.Keeper_tool_execution.disposition = Tool_result.Completed ());
+       check string "unchanged status" "unchanged" (string_field "status" data);
+       check string "bytes still the original" original (read_file path);
+       check bool "no write happened" true ((Unix.stat path).Unix.st_mtime = before))
+;;
+
+(* (c) A stale expected revision is refused before the write: the file keeps
+   the bytes another Keeper wrote. *)
+let test_update_stale_revision_refuses_before_write () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  Atomic.set Workspace_hooks.keeper_skill_publish_fn
+    (Server_keeper_skill_publish.publish ~refresh);
+  Atomic.set Workspace_hooks.keeper_skill_update_fn
+    (Server_keeper_skill_update.update ~refresh);
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.keeper_skill_update_fn default_update_hook)
+    (fun () ->
+       let original = instruction "proposed" in
+       ignore (call config (args original));
+       let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+       let other = instruction ~description:"Written by another Keeper." "proposed" in
+       ignore
+         (call_update config (update_args other (revision_of original)));
+       check string "the other Keeper's bytes are on disk" other (read_file path);
+       let stale_writer =
+         instruction ~description:"Built on the older copy." "proposed"
+       in
+       let outcome =
+         call_update config (update_args stale_writer (revision_of original))
+       in
+       failed_with
+         ~code:"stale_content_revision"
+         ~class_:Tool_result.Policy_rejection
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         outcome;
+       check string "stale edit did not overwrite" other (read_file path))
+;;
+
+(* (d) The operator's sources are read-write in runtime.toml, so the tool itself
+   has to refuse a Keeper that names one. *)
+let test_update_refuses_another_source () =
+  with_workspace @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  Atomic.set Workspace_hooks.keeper_skill_publish_fn
+    (Server_keeper_skill_publish.publish ~refresh);
+  let original = instruction "proposed" in
+  ignore (call config (args original));
+  let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+  let arguments =
+    match update_args (instruction ~description:"Elsewhere." "proposed") (revision_of original) with
+    | `Assoc fields -> `Assoc (("source_id", `String "project-masc") :: fields)
+    | other -> other
+  in
+  failed_with
+    ~code:"source_not_permitted"
+    ~class_:Tool_result.Policy_rejection
+    ~effect_disposition:Tool_result.Proven_pre_effect
+    (call_update config arguments);
+  check string "nothing written" original (read_file path)
+;;
+
+(* (e) A read-only source is refused and the file is left alone. *)
+let test_update_refuses_read_only_source () =
+  let read_only_config =
+    Printf.sprintf
+      "[skills]\n\
+       resource-read-max-bytes = %d\n\
+       [[skills.sources]]\n\
+       id = %S\n\
+       anchor = \"base-path\"\n\
+       path = \".agents/skills\"\n\
+       access = \"read-only\"\n"
+      resource_read_max_bytes
+      Server_keeper_skill_publish.project_agents_source_id
+  in
+  with_workspace ~config_text:read_only_config
+    ~before_publish:(fun ~base_path ->
+      Unix.mkdir (Filename.concat base_path ".agents/skills/proposed") 0o700;
+      Out_channel.with_open_bin
+        (Filename.concat base_path ".agents/skills/proposed/SKILL.md")
+        (fun channel -> Out_channel.output_string channel (instruction "proposed")))
+  @@ fun ~base_path ~workspace:_ ~config ~refresh ->
+  Atomic.set Workspace_hooks.keeper_skill_update_fn
+    (Server_keeper_skill_update.update ~refresh);
+  Fun.protect
+    ~finally:(fun () -> Atomic.set Workspace_hooks.keeper_skill_update_fn default_update_hook)
+    (fun () ->
+       let original = instruction "proposed" in
+       let path = Filename.concat base_path ".agents/skills/proposed/SKILL.md" in
+       check string "fixture seeded the file" original (read_file path);
+       let corrected = instruction ~description:"Corrected." "proposed" in
+       let outcome =
+         call_update config (update_args corrected (revision_of original))
+       in
+       failed_with
+         ~code:"source_read_only"
+         ~class_:Tool_result.Dependency_unavailable
+         ~effect_disposition:Tool_result.Proven_pre_effect
+         outcome;
+       check string "read-only source untouched" original (read_file path))
+;;
+
 let () =
   Mirage_crypto_rng_unix.use_default ();
   run
@@ -646,7 +841,18 @@ let () =
             test_publish_behind_an_earlier_source_names_the_winner
         ; test_case "refusal names the path and why" `Quick
             test_refusal_names_the_path_and_why
-        
-] )
+        ] )
+    ; ( "keeper_skill_update"
+      , [ test_case "replaces the body and republishes" `Quick
+            test_update_replaces_and_republishes
+        ; test_case "identical body writes nothing" `Quick
+            test_update_unchanged_writes_nothing
+        ; test_case "stale revision is refused before the write" `Quick
+            test_update_stale_revision_refuses_before_write
+        ; test_case "another source is refused" `Quick
+            test_update_refuses_another_source
+        ; test_case "read-only source is refused" `Quick
+            test_update_refuses_read_only_source
+        ] )
     ]
 ;;

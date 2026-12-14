@@ -14,7 +14,7 @@ import {
   fetchWebhookReceipt, providers,
   type WebhookReceiptEvidence, type WebhookVisibility,
 } from './external-activity'
-import { recentRange, rememberedScope, type TimelinePreferences } from './connector-timeline-preferences'
+import { recentRange, rememberedScope, type PatchVisibility, type RawToolVisibility, type TimelinePreferences } from './connector-timeline-preferences'
 import { receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
@@ -202,10 +202,27 @@ interface TimelineViewProps extends TimelineProps {
   readonly setCompact: (compact: boolean) => void
 }
 
-function TimelineView({ target, sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
+function TimelineView({ target, sources, rows: received, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter, onResetTarget, compact, setCompact,
   preferences, directWebhook }: TimelineViewProps) {
   const [entry] = useState(() => timelineEntry(target))
+  // A patch or tools link shows its own records whatever the saved choice.
+  const directPatch = target?.kind === 'patch'
+  const directTools = target?.kind === 'tools'
+  const hidePatches = preferences?.view.patches === 'hidden' && !directPatch
+  const hideRawTools = preferences?.view.rawTools === 'hidden' && !directTools
+  const { rows, hidden, hiddenRawTools } = useMemo(() => {
+    if (!hidePatches && !hideRawTools) return { rows: received, hidden: [], hiddenRawTools: [] }
+    const visible: TimelineRow[] = []
+    const hiddenPatchRows: TimelineRow[] = []
+    const hiddenRawRows: TimelineRow[] = []
+    for (const row of received) {
+      if (hidePatches && row.flow === 'patch') hiddenPatchRows.push(row)
+      else if (hideRawTools && row.flow === 'tool' && !row.operationKey) hiddenRawRows.push(row)
+      else visible.push(row)
+    }
+    return { rows: visible, hidden: hiddenPatchRows, hiddenRawTools: hiddenRawRows }
+  }, [received, hidePatches, hideRawTools])
   const [filters, setFilters] = useState<TimelineFilters>(() => {
     if (target) return entry.filters
     // Returning from a link remounts this view without reading storage again.
@@ -240,7 +257,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     const pane = node?.closest('.ct-pane')
     if (pane) pane.scrollTop = 0
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
-  }, [filters, panel, preferences?.view.webhooks])
+  }, [filters, panel, preferences?.view.webhooks, preferences?.view.patches, preferences?.view.rawTools])
   const patch = (values: TimelineFilters, { stayOnLink = false } = {}) => {
     const updated = {
       ...filters,
@@ -296,7 +313,8 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
       for (const c of source.connections) list.set(c.providerId, c.providerLabel)
     }
     const names = new Set(switches.keys())
-    for (const row of rows) {
+    // Labels also cover hidden patch rows, so a selected Patchbay chip keeps its name.
+    for (const row of received) {
       if (row.flow === 'tool') continue
       const keeper = rowKeeper(row)
       if (keeper !== null) names.add(keeper)
@@ -304,7 +322,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
       if (!list.has(providerId)) list.set(providerId, providerLabel)
     }
     return { services: list, switches, keeperNames: [...names] }
-  }, [sources, rows])
+  }, [sources, received])
   // A detached tool can also be a channel. Keep its filter when there is
   // still a visible receipt, and while either source is loading or failed.
   const previousSources = useRef(sources)
@@ -348,6 +366,22 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     return index
   }, [rows, entry])
   const { results, counts, tools, total, directions, hours, hiddenPatches } = useMemo(() => timelineOptions(rows, later), [rows, later])
+  // Run the same filters over the hidden rows. Whatever selects them (the patch
+  // flow, the Patchbay service, a patch scope or a patch-only outcome), a match
+  // means the saved choice, not the history, emptied the list.
+  const hiddenScopes = useMemo(() => scopeIndex(hidden), [hidden])
+  const hiddenRawScopes = useMemo(() => scopeIndex(hiddenRawTools), [hiddenRawTools])
+  // A patch row the Keeper filter set aside still counts: showing patches is
+  // the first step, and the Keeper notice offers the second.
+  const hiddenMatches = useMemo(() => {
+    if (!hidden.length) return 0
+    const matched = timelineOptions(hidden, later)
+    return matched.results.length + matched.hiddenPatches
+  }, [hidden, later])
+  const hiddenRawMatches = useMemo(() => {
+    if (!hiddenRawTools.length) return 0
+    return timelineOptions(hiddenRawTools, later).results.length
+  }, [hiddenRawTools, later])
   // Reveal a restored service horizontally without moving the page or focus.
   useLayoutEffect(() => {
     const nav = rail.current
@@ -412,7 +446,7 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   const hasDates = !!(filters.from || filters.to)
   const hasHour = filters.hour !== undefined
   const pickedScopes = (filters.scopes ?? []).map((key, index) => {
-    const scope = scopes.get(key)?.scope
+    const scope = (scopes.get(key) ?? hiddenScopes.get(key) ?? hiddenRawScopes.get(key))?.scope
     const { group, service } = scope ?? rememberedScope(key) ?? {}
     const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
     const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
@@ -439,6 +473,14 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     : null
   const showWebhooks = (webhooks: WebhookVisibility) => {
     preferences?.update({ webhooks })
+    returnToStart()
+  }
+  const showPatches = (patches: PatchVisibility) => {
+    preferences?.update({ patches })
+    returnToStart()
+  }
+  const showRawTools = (rawTools: RawToolVisibility) => {
+    preferences?.update({ rawTools })
     returnToStart()
   }
   const reversedDates = filters.from && filters.to && filters.from > filters.to
@@ -590,6 +632,36 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
               <option value="hidden">Webhook 숨김</option>
             </select>
           </label>`}
+        ${preferences && directPatch && preferences.view.patches !== 'all' && html`
+          <span role="status">이 링크를 보는 동안 Patchbay를 모두 표시합니다.</span>`}
+        ${preferences && !directPatch && html`
+          <label className="ct-webhook-mode" data-quiet=${preferences.view.patches !== 'all'}
+            title="표시할 기록만 고릅니다. 패치 케이블은 계속 신호를 전합니다.">
+            <${Cable} size=${14} aria-hidden="true" />
+            <select value=${preferences.view.patches} aria-label="Patchbay 표시"
+              onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                const patches = input(e)
+                if (patches === 'all' || patches === 'hidden') showPatches(patches)
+              }}>
+              <option value="all">Patchbay 모두</option>
+              <option value="hidden">Patchbay 숨김${hidden.length > 0 ? ` · ${hidden.length.toLocaleString()}건` : ''}</option>
+            </select>
+          </label>`}
+        ${preferences && directTools && preferences.view.rawTools !== 'all' && html`
+          <span role="status">이 링크를 보는 동안 원문 전용 호출을 모두 표시합니다.</span>`}
+        ${preferences && !directTools && html`
+          <label className="ct-webhook-mode" data-quiet=${preferences.view.rawTools !== 'all'}
+            title="표시할 기록만 고릅니다. 카드 템플릿이 없는 호출도 계속 기록됩니다.">
+            <${FileCode2} size=${14} aria-hidden="true" />
+            <select value=${preferences.view.rawTools} aria-label="원문 전용 호출 표시"
+              onChange=${(e: ChangeEvent<HTMLSelectElement>) => {
+                const rawTools = input(e)
+                if (rawTools === 'all' || rawTools === 'hidden') showRawTools(rawTools)
+              }}>
+              <option value="all">원문 전용 모두</option>
+              <option value="hidden">원문 전용 숨김${hiddenRawTools.length > 0 ? ` · ${hiddenRawTools.length.toLocaleString()}건` : ''}</option>
+            </select>
+          </label>`}
         ${notice}
         ${preferences?.saveFailed && html`<span role="status" className="ct-partial">이 기기에 보기 설정을 저장할 수 없습니다.</span>`}
       </div>
@@ -598,6 +670,12 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
           ${webhookConflict ? html`
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`
+            : hiddenMatches > 0 ? html`
+              Patchbay 숨김 설정으로 일치하는 패치 기록 ${hiddenMatches.toLocaleString()}건을 볼 수 없습니다.
+              <button type="button" className="ct-next" onClick=${() => showPatches('all')}>Patchbay 모두로 변경</button>`
+            : hiddenRawMatches > 0 ? html`
+              원문 전용 숨김 설정으로 일치하는 템플릿 없는 호출 ${hiddenRawMatches.toLocaleString()}건을 볼 수 없습니다.
+              <button type="button" className="ct-next" onClick=${() => showRawTools('all')}>원문 전용 모두로 변경</button>`
             : hiddenPatches > 0 && later === filters ? html`
               패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.
               <button type="button" className="ct-next" onClick=${() => patch({ keepers: [] }, { stayOnLink: true })}>Keeper 필터 해제</button>`

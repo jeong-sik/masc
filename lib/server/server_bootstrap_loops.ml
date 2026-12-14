@@ -29,11 +29,29 @@ let stable_keeper_name_hash name =
   Int32.to_int !acc
 ;;
 
+(* Scale the deterministic jitter window with the number of keepers being
+   booted so [keeper.proactive.stagger_step_sec] acts as the average spacing
+   between keepers rather than a fixed fleet-wide ceiling (e.g. 40 keepers
+   with step=15s spread across 585s instead of colliding inside 15s), while
+   staying bounded by one heartbeat cadence ([max_window_sec]) and keeping
+   each keeper's warmup independent of boot-list order. *)
+let autoboot_stagger_window_sec ~keeper_count ~stagger_step_sec ~max_window_sec =
+  let step = max 0 stagger_step_sec in
+  let max_window = max 0 max_window_sec in
+  if step = 0 || keeper_count <= 1 || max_window = 0
+  then 0
+  else (
+    let intervals = keeper_count - 1 in
+    if intervals > max_window / step then max_window else intervals * step)
+;;
+
 let autoboot_proactive_warmup_sec ~base_warmup ~stagger_window_sec ~keeper_name =
   let base_warmup = max 0 base_warmup in
   let stagger_window_sec = max 0 stagger_window_sec in
   if stagger_window_sec = 0
   then base_warmup
+  else if stagger_window_sec = max_int
+  then base_warmup + stable_keeper_name_hash keeper_name
   else base_warmup + (stable_keeper_name_hash keeper_name mod (stagger_window_sec + 1))
 ;;
 
@@ -656,6 +674,7 @@ let deliver_workspace_message
 ;;
 
 module Projection_for_testing = struct
+  let autoboot_stagger_window_sec = autoboot_stagger_window_sec
   let autoboot_proactive_warmup_sec = autoboot_proactive_warmup_sec
   let board_sse_event_params = board_sse_event_params
   let publish_board_sse_event = publish_board_sse_event
@@ -1741,6 +1760,7 @@ let start_keeper_loops_owned
   Progress.set_sse_callback Sse.broadcast;
   Atomic.set Workspace_hooks.runtime_agents_fn keeper_registry_runtime_agents;
   Server_keeper_skill_publish.install ();
+  Server_keeper_skill_update.install ();
   (* Bus creation carries no queue policy. Each subscriber owns its bounded,
      non-blocking queue contract. *)
   let event_bus = Agent_core.Event_bus.create () in
@@ -2192,7 +2212,23 @@ let start_keeper_loops_owned
           (List.length exclusions)
           rendered);
       let base_warmup = Keeper_config.keeper_bootstrap_proactive_warmup_sec () in
-      let stagger_window = Keeper_config.keeper_bootstrap_stagger_step_sec () in
+      let stagger_step = Keeper_config.keeper_bootstrap_stagger_step_sec () in
+      let keepalive_interval =
+        Runtime_params.get Runtime_settings.keeper_keepalive_interval_sec
+      in
+      let stagger_window =
+        autoboot_stagger_window_sec
+          ~keeper_count:(List.length names)
+          ~stagger_step_sec:stagger_step
+          ~max_window_sec:keepalive_interval
+      in
+      Log.Keeper.info
+        "autoboot: warmup schedule base=%ds step=%ds window=%ds (cap=%ds, keepers=%d)"
+        base_warmup
+        stagger_step
+        stagger_window
+        keepalive_interval
+        (List.length names);
       (* Attempt to boot a single keeper. Returns true if started. *)
       let try_boot_one ?(log_prefix = "autoboot") _idx name =
         try

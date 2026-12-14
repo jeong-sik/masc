@@ -246,7 +246,7 @@ let recorded_get ~expect_first ~expect_second =
 (* Discovery asks the MCP endpoint where its metadata is before computing a
    URL, and the default does that over the network. Every test here says
    what the server answered instead, so none of them reaches for it. *)
-let no_header ~url:_ = None
+let no_header ~url:_ = Keeper_oauth_discovery.Unanswered
 
 let protected_resource_url =
   "https://mcp.atlassian.com/.well-known/oauth-protected-resource/v2/mcp"
@@ -273,7 +273,7 @@ let discovered_atlassian () =
         (Keeper_oauth_discovery.error_to_string err)
 
 let begin_for ?(keeper="oauth-fixture") provider =
-  Keeper_oauth_flow.begin_authorization ~provider
+  Keeper_oauth_flow.begin_authorization ~account:Keeper_oauth_account.default ~provider
     ~discovered:(discovered_atlassian ()) ~client_id:"client-abc" ~scopes:[]
     ~redirect_uri ~keeper
 
@@ -334,7 +334,7 @@ let test_a_server_that_names_no_scopes_is_asked_for_none () =
     }
   in
   let pending =
-    Keeper_oauth_flow.begin_authorization ~provider ~discovered
+    Keeper_oauth_flow.begin_authorization ~account:Keeper_oauth_account.default ~provider ~discovered
       ~client_id:"client-abc" ~scopes:[] ~redirect_uri
       ~keeper:"oauth-fixture"
   in
@@ -354,7 +354,7 @@ let test_recorded_scopes_replace_the_published_ones () =
      beside the client is what goes on the authorize call. *)
   let provider = load_or_fail atlassian_toml in
   let pending =
-    Keeper_oauth_flow.begin_authorization ~provider
+    Keeper_oauth_flow.begin_authorization ~account:Keeper_oauth_account.default ~provider
       ~discovered:(discovered_atlassian ())
       ~client_id:"client-abc"
       ~scopes:[ "channels:read"; "chat:write" ]
@@ -383,7 +383,7 @@ let test_authorize_url_with_existing_query_uses_ampersand () =
     }
   in
   let pending =
-    Keeper_oauth_flow.begin_authorization ~provider ~discovered
+    Keeper_oauth_flow.begin_authorization ~account:Keeper_oauth_account.default ~provider ~discovered
       ~client_id:"client-abc" ~scopes:[] ~redirect_uri
       ~keeper:"oauth-fixture"
   in
@@ -709,11 +709,11 @@ let in_flight_for ?(keeper="oauth-fixture") provider : Keeper_oauth_pending.in_f
   }
 
 let admit_scope table provider =
-  Keeper_oauth_pending.admit table ~keeper:"oauth-fixture"
+  Keeper_oauth_pending.admit ~account:Keeper_oauth_account.default table ~keeper:"oauth-fixture"
     ~provider_id:provider.Keeper_oauth_provider.id
 
 let admit_held table (held : Keeper_oauth_pending.in_flight) =
-  Keeper_oauth_pending.admit table
+  Keeper_oauth_pending.admit ~account:Keeper_oauth_account.default table
     ~keeper:held.Keeper_oauth_pending.pending.Keeper_oauth_flow.keeper
     ~provider_id:held.Keeper_oauth_pending.pending.Keeper_oauth_flow.provider_id
 
@@ -756,7 +756,7 @@ let test_attempt_changes_reach_the_change_observer () =
        | Ok _ -> Alcotest.fail "an earlier admission replaced a later start");
       check Alcotest.int "a refused start reports nothing" 1 (reports ());
       ignore
-        (Keeper_oauth_pending.status table ~now:1. ~attempt_id ~keeper:"oauth-fixture"
+        (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:1. ~attempt_id ~keeper:"oauth-fixture"
            ~provider_id);
       ignore (Keeper_oauth_pending.waiting table ~now:1.);
       check Alcotest.int "reading reports nothing" 1 (reports ());
@@ -784,7 +784,7 @@ let test_attempt_changes_reach_the_change_observer () =
          = Keeper_oauth_pending.Recorded);
       check Alcotest.int "holding, admitting and finishing each report" 6 (reports ());
       ignore
-        (Keeper_oauth_pending.retire_scope table ~keeper:"oauth-fixture" ~provider_id
+        (Keeper_oauth_pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper:"oauth-fixture" ~provider_id
            ~local_delete:(fun () -> Ok ()));
       check Alcotest.int "retiring the scope reports it" 7 (reports ());
       check Alcotest.bool "every report names the workspace and the Keeper" true
@@ -861,7 +861,7 @@ let test_admitted_exchange_status_outlives_deadline () =
   let attempt_id = remember_held table ~now:0. ~ttl_sec:600. held in
   let state = held.pending.Keeper_oauth_flow.state in
   check Alcotest.bool "completion id is not callback authority" true (attempt_id <> state);
-  let status now = Keeper_oauth_pending.status table ~now ~attempt_id
+  let status now = Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now ~attempt_id
     ~keeper:"oauth-fixture" ~provider_id:provider.Keeper_oauth_provider.id in
   let post ~url:_ ~headers:_ ~body:_ =
     check Alcotest.bool "admission survives deadline during actual exchange" true
@@ -882,7 +882,7 @@ let test_admitted_exchange_status_outlives_deadline () =
   check Alcotest.bool "replay cannot replace terminal completion" true
     (status 604. = Some (Keeper_oauth_pending.Completed Keeper_oauth_pending.Credentials_published_discovery_failed));
   check Alcotest.bool "other Keeper cannot read handle" true
-    (Keeper_oauth_pending.status table ~now:604. ~attempt_id ~keeper:"other" ~provider_id:provider.id = None)
+    (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:604. ~attempt_id ~keeper:"other" ~provider_id:provider.id = None)
 
 let test_a_start_that_never_registers_still_refuses_an_earlier_one () =
   let provider = load_or_fail atlassian_toml in
@@ -912,7 +912,7 @@ let test_a_newer_start_supersedes_an_admitted_publication () =
   ignore (Keeper_oauth_pending.finish table ~state
     (Ok Keeper_oauth_pending.Credentials_published_discovery_failed));
   check Alcotest.bool "a superseded publication cannot complete over the newer attempt" true
-    (Keeper_oauth_pending.status table ~now:3. ~attempt_id:first_id
+    (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:3. ~attempt_id:first_id
        ~keeper:"oauth-fixture" ~provider_id:provider.Keeper_oauth_provider.id
      = Some Keeper_oauth_pending.Superseded)
 
@@ -923,7 +923,7 @@ let test_a_start_for_another_scope_does_not_refuse_an_earlier_one () =
   (* Another Keeper logging in to the same provider is unrelated to this
      Keeper's start, however its admission compares. *)
   ignore
-    (Keeper_oauth_pending.admit table ~keeper:"another-keeper"
+    (Keeper_oauth_pending.admit ~account:Keeper_oauth_account.default table ~keeper:"another-keeper"
        ~provider_id:provider.Keeper_oauth_provider.id);
   (match
      Keeper_oauth_pending.remember table earlier ~now:0. ~ttl_sec:600.
@@ -974,7 +974,7 @@ let test_incomplete_publication_preserves_progress () =
     check Alcotest.bool "failure returned" true
       (result=Keeper_oauth_pending.Publication_failed "fixture storage failure");
     check Alcotest.bool "later writes did not run" true (!writes=completed @ [interrupted]);
-    let status () = Keeper_oauth_pending.status table ~now:2. ~attempt_id
+    let status () = Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:2. ~attempt_id
       ~keeper:"oauth-fixture" ~provider_id:provider.Keeper_oauth_provider.id in
     let before = status () in
     check Alcotest.bool "completed writes and interrupted write remain distinct" true
@@ -1009,7 +1009,7 @@ let test_publication_exception_preserves_progress_and_unlocks () =
    with Exit -> interrupted := true);
   check Alcotest.bool "the original exception escaped" true !interrupted;
   check Alcotest.bool "the mutex was released and progress survived" true
-    (match Keeper_oauth_pending.status table ~now:2. ~attempt_id
+    (match Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:2. ~attempt_id
        ~keeper:"oauth-fixture" ~provider_id:provider.Keeper_oauth_provider.id with
      | Some (Credential_publication_incomplete progress) ->
          progress.completed_writes=[Refresh_token; Client]
@@ -1026,10 +1026,10 @@ let test_disconnect_retires_callback_and_slow_start_authority () =
     let state = held.pending.Keeper_oauth_flow.state in
     let earlier_start = admit_scope table provider in
     if admitted then ignore (Keeper_oauth_pending.take table ~now:1. ~state);
-    ignore (Keeper_oauth_pending.retire_scope table ~keeper:"oauth-fixture"
+    ignore (Keeper_oauth_pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper:"oauth-fixture"
       ~provider_id:provider.id ~local_delete:(fun () -> Ok ()));
     check Alcotest.bool "detach retires both awaiting and admitted callbacks" true
-      (Keeper_oauth_pending.status table ~now:2. ~attempt_id
+      (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:2. ~attempt_id
          ~keeper:"oauth-fixture" ~provider_id:provider.id = Some Superseded);
     check Alcotest.bool "the verifier cannot be redeemed after detach" true
       (Keeper_oauth_pending.take table ~now:2. ~state = None);
@@ -1064,13 +1064,13 @@ let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
           let earlier_start = admit_scope table provider in
           if admitted then ignore (Keeper_oauth_pending.take table ~now:1. ~state);
           let second_attachment =
-            Keeper_oauth_pending.capture_attachment table
+            Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default table
               ~keeper:"oauth-fixture" ~provider_id:"other-provider"
           in
           let other_held = in_flight_for ~keeper:"other-fixture" provider in
           let other_attempt_id = remember_held table ~now:0. ~ttl_sec:600. other_held in
           let other_attachment =
-            Keeper_oauth_pending.capture_attachment table
+            Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default table
               ~keeper:"other-fixture" ~provider_id
           in
           heard := [];
@@ -1083,7 +1083,7 @@ let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
             [ "isolated-retire-keeper-test", "oauth-fixture" ]
             !heard;
           check Alcotest.bool "retire_keeper supersedes awaiting and admitted callbacks" true
-            (Keeper_oauth_pending.status table ~now:2. ~attempt_id
+            (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:2. ~attempt_id
                ~keeper:"oauth-fixture" ~provider_id
              = Some Keeper_oauth_pending.Superseded);
           check Alcotest.bool "verifier cannot be redeemed after retire_keeper" true
@@ -1102,7 +1102,7 @@ let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
           check Alcotest.bool "other provider scope of the retired Keeper is also retired" false
             (Keeper_oauth_pending.attachment_current second_attachment);
           check Alcotest.bool "another Keeper's awaiting login stays intact" true
-            (Keeper_oauth_pending.status table ~now:2. ~attempt_id:other_attempt_id
+            (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:2. ~attempt_id:other_attempt_id
                ~keeper:"other-fixture" ~provider_id
              = Some (Keeper_oauth_pending.Awaiting_consent 600.));
           check Alcotest.bool "another Keeper's attachment stays current" true
@@ -1118,7 +1118,7 @@ let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
             []
             !heard;
           let before_failed_delete =
-            Keeper_oauth_pending.capture_attachment table
+            Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default table
               ~keeper:"oauth-fixture" ~provider_id
           in
           check (Alcotest.result Alcotest.unit str)
@@ -1134,7 +1134,7 @@ let test_retire_keeper_retires_all_scopes_entries_and_slow_starts () =
 
 let test_failed_new_catalog_request_still_retires_older_result () =
   let table = Keeper_oauth_pending.create ~base_path:"isolated-catalog-test" () in
-  let attachment = Keeper_oauth_pending.capture_attachment table
+  let attachment = Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default table
     ~keeper:"oauth-fixture" ~provider_id:"fixture" in
   let begin_catalog () = match Keeper_oauth_pending.begin_catalog attachment with
     | Some publication -> publication
@@ -1151,7 +1151,7 @@ let test_failed_new_catalog_request_still_retires_older_result () =
 
 let test_failed_renewal_or_detach_invalidates_borrowed_results () =
   let table = Keeper_oauth_pending.create ~base_path:"isolated-renewal-test" () in
-  let capture provider_id = Keeper_oauth_pending.capture_attachment table
+  let capture provider_id = Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default table
     ~keeper:"oauth-fixture" ~provider_id in
   let old = capture "fixture" and unrelated = capture "other-provider" in
   let publication = match Keeper_oauth_pending.begin_catalog old with
@@ -1169,7 +1169,7 @@ let test_failed_renewal_or_detach_invalidates_borrowed_results () =
   let before_detach = capture "fixture" in
   check (Alcotest.result Alcotest.unit str) "delete error remains an error"
     (Error "delete refused")
-    (Keeper_oauth_pending.retire_scope table ~keeper:"oauth-fixture" ~provider_id:"fixture"
+    (Keeper_oauth_pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper:"oauth-fixture" ~provider_id:"fixture"
        ~local_delete:(fun () -> Error "delete refused"));
   check Alcotest.bool "delete failure does not readmit earlier work" false
     (Keeper_oauth_pending.attachment_current before_detach);
@@ -1184,7 +1184,7 @@ let test_an_earlier_start_cannot_retire_a_later_one () =
   let earlier = admit_scope table provider in
   let later = admit_scope table provider in
   let first = in_flight_for provider and second = in_flight_for provider in
-  let status_of attempt_id = Keeper_oauth_pending.status table ~now:2. ~attempt_id
+  let status_of attempt_id = Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:2. ~attempt_id
     ~keeper:"oauth-fixture" ~provider_id:provider.Keeper_oauth_provider.id in
   (* The restart's discovery answered first, so its consent was handed out
      before the earlier start reached the table. *)
@@ -1272,7 +1272,7 @@ let named_only_get ~url =
       )
   else Ok (404, "not found")
 
-let says ~header = fun ~url:_ -> Some [ ("WWW-Authenticate", header) ]
+let says ~header = fun ~url:_ -> Keeper_oauth_discovery.Answered [ ("WWW-Authenticate", header) ]
 
 let test_the_server_says_where_its_metadata_is () =
   match
@@ -1433,7 +1433,8 @@ let test_a_later_header_may_carry_the_location () =
      Bearer challenge naming the location wins, whichever header it is in. *)
   let second = Printf.sprintf {|Bearer resource_metadata="%s"|} named_only_metadata in
   the_named_location_is_read ~header:second ~ask:(fun ~url:_ ->
-      Some [ ("WWW-Authenticate", {|Basic realm="ops"|}); ("www-authenticate", second) ])
+      Keeper_oauth_discovery.Answered
+        [ ("WWW-Authenticate", {|Basic realm="ops"|}); ("www-authenticate", second) ])
 
 let test_a_malformed_header_names_nothing () =
   (* An unterminated quote is not a header the grammar covers. The parser
@@ -1651,7 +1652,7 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
         )
     else Error ("unexpected url: " ^ url)
   in
-  let ask ~url:_ = None in
+  let ask ~url:_ = Keeper_oauth_discovery.Unanswered in
   match Keeper_oauth_discovery.discover ~get ~ask ~mcp_url:"https://mcp.klaviyo.com/mcp" () with
   | Ok d ->
     check str "resource" "https://mcp.klaviyo.com" d.Keeper_oauth_discovery.resource;
@@ -1659,6 +1660,80 @@ let test_discovery_falls_back_to_root_when_path_scoped_404 () =
   | Error err ->
     Alcotest.failf "discovery should have succeeded via root fallback: %s"
       (Keeper_oauth_discovery.error_to_string err)
+
+let test_origin_unreachable_short_circuits_before_same_origin_get () =
+  let get_calls = ref 0 in
+  let get ~url:_ =
+    incr get_calls;
+    Error "connect backoff: should not have retried the same origin"
+  in
+  let ask ~url:_ =
+    Keeper_oauth_discovery.Origin_unreachable "connect timeout"
+  in
+  match
+    Keeper_oauth_discovery.discover ~get ~ask ~mcp_url:atlassian_mcp_url ()
+  with
+  | Error (Keeper_oauth_discovery.Transport { url; detail }) ->
+    check Alcotest.int "get was not called after origin connect failure" 0 !get_calls;
+    check str "reports the mcp url that failed" atlassian_mcp_url url;
+    check str "preserves the underlying connect detail" "connect timeout" detail
+  | Error other ->
+    Alcotest.failf "wrong error: %s"
+      (Keeper_oauth_discovery.error_to_string other)
+  | Ok _ -> Alcotest.fail "unreachable origin unexpectedly succeeded"
+
+let test_ask_outcome_of_failure_separates_origin_from_exchange () =
+  let origin : Masc_http_client.Pool.origin =
+    { scheme = "https"; host = "mcp.atlassian.com"; port = 443 }
+  in
+  let expect_unreachable label failure =
+    match Keeper_oauth_discovery.ask_outcome_of_failure failure with
+    | Keeper_oauth_discovery.Origin_unreachable detail ->
+      check Alcotest.bool (label ^ ": non-empty detail") true (String.length detail > 0)
+    | Keeper_oauth_discovery.Unanswered ->
+      Alcotest.fail (label ^ ": expected Origin_unreachable, got Unanswered")
+    | Keeper_oauth_discovery.Answered _ ->
+      Alcotest.fail (label ^ ": expected Origin_unreachable, got Answered")
+  in
+  let expect_unanswered label failure =
+    match Keeper_oauth_discovery.ask_outcome_of_failure failure with
+    | Keeper_oauth_discovery.Unanswered -> ()
+    | Keeper_oauth_discovery.Origin_unreachable detail ->
+      Alcotest.failf "%s: expected Unanswered, got Origin_unreachable (%s)" label detail
+    | Keeper_oauth_discovery.Answered _ ->
+      Alcotest.fail (label ^ ": expected Unanswered, got Answered")
+  in
+  expect_unreachable "pool unavailable" Masc_http_client.Pool_unavailable;
+  expect_unreachable "connect timeout"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Connect_failed
+          { origin
+          ; failure = Masc_http_client.Pool.Establishment_timeout
+          ; retry = Masc_http_client.Pool.Retry_in 5.0
+          }));
+  expect_unreachable "connect backoff"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Connect_held_back
+          { origin
+          ; failure = Masc_http_client.Pool.Establishment_timeout
+          ; retry_in_seconds = 4.2
+          }));
+  expect_unreachable "invalid request"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Invalid_request
+          (Masc_http_client.Pool.Negative_body_limit (-1))));
+  expect_unanswered "request timeout"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Timed_out { after_seconds = 10.0 }));
+  expect_unanswered "idle timeout"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Idle_timed_out { after_seconds = 10.0 }));
+  expect_unanswered "body limit exceeded"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Body_limit_exceeded { status = 200; limit = 1024 }));
+  expect_unanswered "exchange failed"
+    (Masc_http_client.Request_failed
+       (Masc_http_client.Pool.Exchange_failed "connection reset"))
 
 (* ── registering this installation as a client ───────────────────────── *)
 
@@ -1757,9 +1832,9 @@ let never_register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
 let operator_app ?secret ?(scopes = []) client_id =
   { Keeper_oauth_client_store.App.client_id; client_secret = secret; scopes }
 
-let start_login ?(app = None) ?(now = 0.0) ?(redirect_uri = redirect_uri) ~discover
-    ~register provider table =
-  Keeper_oauth_session.start ~discover ~register ~provider ~app
+let start_login ?(app = None) ?(now = 0.0) ?(redirect_uri = redirect_uri)
+    ?(account = Keeper_oauth_account.default) ~discover ~register provider table =
+  Keeper_oauth_session.start ~account ~discover ~register ~provider ~app
     ~client_name:"masc" ~redirect_uri ~keeper:"oauth-fixture" ~pending:table
     ~now ~ttl_sec:600.0 ()
 
@@ -1798,7 +1873,7 @@ let test_a_restart_during_discovery_keeps_the_restarts_consent () =
         (Keeper_oauth_session.start_error_to_string err)
   | Some (Ok started) ->
       check Alcotest.bool "the restart's consent is the one waiting" true
-        (Keeper_oauth_pending.status table ~now:1.
+        (Keeper_oauth_pending.status ~account:Keeper_oauth_account.default table ~now:1.
            ~attempt_id:started.Keeper_oauth_session.attempt_id
            ~keeper:"oauth-fixture" ~provider_id:provider.Keeper_oauth_provider.id
          = Some (Keeper_oauth_pending.Awaiting_consent 600.));
@@ -2007,6 +2082,52 @@ let test_a_secret_from_registration_is_kept () =
   | Error err ->
       Alcotest.failf "start failed: %s"
         (Keeper_oauth_session.start_error_to_string err)
+
+(* Two accounts of one service log in at the same time. Neither start
+   pushes the other's consent out -- a newer start supersedes only its own
+   account's -- and each callback hands back the account its start named,
+   which is where the credentials are then written. *)
+let test_two_accounts_wait_side_by_side_and_finish_as_themselves () =
+  let provider = load_or_fail atlassian_toml in
+  let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
+  let work =
+    match Keeper_oauth_account.of_string "work" with
+    | Ok account -> account
+    | Error problem -> Alcotest.failf "work is not an account name: %s" problem
+  in
+  let start account =
+    match
+      start_login ~account ~app:(Some (operator_app "client-abc"))
+        ~discover:(stub_discover ()) ~register:never_register provider table
+    with
+    | Ok started -> started
+    | Error err ->
+      Alcotest.failf "start failed: %s" (Keeper_oauth_session.start_error_to_string err)
+  in
+  let first = start Keeper_oauth_account.default in
+  let second = start work in
+  let waiting account (started : Keeper_oauth_session.started) =
+    Keeper_oauth_pending.status table ~now:1. ~account
+      ~attempt_id:started.Keeper_oauth_session.attempt_id ~keeper:"oauth-fixture"
+      ~provider_id:provider.Keeper_oauth_provider.id
+    = Some (Keeper_oauth_pending.Awaiting_consent 600.)
+  in
+  check Alcotest.bool "the default account's consent still waits" true
+    (waiting Keeper_oauth_account.default first);
+  check Alcotest.bool "beside the work account's" true (waiting work second);
+  let finished_account (started : Keeper_oauth_session.started) =
+    let post, _ = recording_post ok_answer in
+    match
+      Keeper_oauth_session.finish ~post ~pending:table
+        ~state:started.Keeper_oauth_session.state ~code:"the-code" ~now:1.0 ()
+    with
+    | Ok finished -> Keeper_oauth_account.to_string finished.Keeper_oauth_session.account
+    | Error err ->
+      Alcotest.failf "finish failed: %s" (Keeper_oauth_session.finish_error_to_string err)
+  in
+  check str "the work callback finishes as work" "work" (finished_account second);
+  check str "the default callback finishes as default" "default" (finished_account first)
+;;
 
 let test_the_callback_finishes_the_login_it_started () =
   let provider = load_or_fail atlassian_toml in
@@ -2451,6 +2572,10 @@ let () =
             test_a_malformed_header_names_nothing;
           Alcotest.test_case "falls back to root when path-scoped endpoint is 404"
             `Quick test_discovery_falls_back_to_root_when_path_scoped_404;
+          Alcotest.test_case "origin connect failure short-circuits before same-origin get"
+            `Quick test_origin_unreachable_short_circuits_before_same_origin_get;
+          Alcotest.test_case "ask failure classifier separates origin and exchange errors"
+            `Quick test_ask_outcome_of_failure_separates_origin_from_exchange;
         ] );
       ( "www-authenticate grammar",
         [ Alcotest.test_case "the RFC 9728 example is one Bearer challenge" `Quick
@@ -2497,6 +2622,8 @@ let () =
             test_no_secret_means_no_parameter;
           Alcotest.test_case "the callback finishes the login it started" `Quick
             test_the_callback_finishes_the_login_it_started;
+          Alcotest.test_case "two accounts wait side by side and finish as themselves" `Quick
+            test_two_accounts_wait_side_by_side_and_finish_as_themselves;
           Alcotest.test_case "a token that never expires needs no warning" `Quick
             test_a_token_that_never_expires_needs_no_warning;
           Alcotest.test_case "an expiry with no way to renew is warned about"

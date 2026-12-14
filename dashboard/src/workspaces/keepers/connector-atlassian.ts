@@ -403,6 +403,17 @@ function issueComments(value: unknown, envelope: Row | null, input?: unknown) {
   return { ...result, items: roots.flat(), emptyLabel: '댓글이 없습니다.' }
 }
 
+function jiraStatusCategory(status: Row | null): string | undefined {
+  const category = asRecord(status?.statusCategory)
+  const key = asString(category?.key)?.toLowerCase()
+  if (key === 'done' || key === 'indeterminate' || key === 'new') return key
+  const name = asString(category?.name)?.toLowerCase()
+  if (name === 'done') return 'done'
+  if (name === 'in progress') return 'indeterminate'
+  if (name === 'to do') return 'new'
+  return key
+}
+
 function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {
   const fields = asRecord(row.fields) ?? row
   if (hasError(fields)) return null
@@ -420,7 +431,7 @@ function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem 
   return {
     kind: 'issue', title: key + ' · ' + summary, href, people, files: media, body, comments,
     tags: labels(fields.labels),
-    statusCategory: asString(asRecord(status?.statusCategory)?.key),
+    statusCategory: jiraStatusCategory(status),
     parentTitle: asString(asRecord(asRecord(fields.parent)?.fields)?.summary),
     metadata: meta({
       project: asRecord(fields.project)?.name, status: status?.name ?? fields.status,

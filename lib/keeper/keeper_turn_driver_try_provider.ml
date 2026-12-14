@@ -1233,29 +1233,35 @@ type held_front_answer =
   | Front_stays
   | Front_given_back
 
-(* R3 and R4: the summary prepared for that request commits exactly when the
-   front stays, and is dropped when the front goes back, so the store's epoch
-   stays where it was for a refusal that was not about size (#57364). A
-   failed commit is logged and the next request carries [committed] again
-   (D3). *)
-let settle_refusal_anchor ~keeper_name ~committed ~pending answer =
+(* R3 and R4: only a retained front may commit the prepared summary. A
+   rollback (#57364) or a changed checkpoint prefix leaves the epoch in
+   place. After a failed commit the next request carries [committed] (D3). *)
+let settle_refusal_anchor ~history_front ~keeper_name ~committed ~pending answer =
   match !pending with
   | None -> ()
   | Some prepared ->
     pending := None;
     (match answer with
      | Front_stays ->
-       (match Keeper_compaction.commit_prepared_anchor prepared with
-        | Ok (Some (anchor : Keeper_compaction.compaction_anchor)) ->
-          committed := Some anchor;
-          Log.Keeper.info ~keeper_name
-            "anchored compaction committed epoch=%d covers=%s"
-            anchor.epoch_id
-            (Keeper_compaction_atom.coverage_to_string anchor.coverage)
-        | Ok None -> ()
-        | Error err ->
-          Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
-            (Keeper_compaction.store_error_to_string err))
+       (* The resend may have waited while another writer replaced the
+          checkpoint. Recheck the prefix used to prepare the anchor.
+          A whole history reads nothing and an append keeps the prefix. *)
+       (match Keeper_turn_history.whole history_front [] with
+        | Error error ->
+          Log.Keeper.warn ~keeper_name "anchored compaction skipped at settlement: %s"
+            (Keeper_checkpoint_store.before_base_error_to_string error)
+        | Ok _ ->
+          match Keeper_compaction.commit_prepared_anchor prepared with
+          | Ok (Some (anchor : Keeper_compaction.compaction_anchor)) ->
+            committed := Some anchor;
+            Log.Keeper.info ~keeper_name
+              "anchored compaction committed epoch=%d covers=%s"
+              anchor.epoch_id
+              (Keeper_compaction_atom.coverage_to_string anchor.coverage)
+          | Ok None -> ()
+          | Error err ->
+            Log.Keeper.warn ~keeper_name "anchored compaction commit failed: %s"
+              (Keeper_compaction.store_error_to_string err))
      | Front_given_back ->
        Log.Keeper.info ~keeper_name
          "anchored compaction prepared epoch=%d dropped: the request sent instead \
@@ -3818,11 +3824,11 @@ let run_try_provider_attempt ?continuation_checkpoint ~(state : attempt_state) (
       | Agent_core.Hooks.AfterTurn { turn; _ } ->
         observed_provider_turn_ordinal := Some turn;
         (* The provider accepted a request: one a refusal step sent instead
-           keeps the front it moved, and the summary it carried commits
+           keeps the front it moved. Settle the summary against its base
            (RFC a-refused-request-commits-no-summary-until-its-resend-is-accepted,
            R3 and R5). *)
         state.in_run_answer := None;
-        settle_refusal_anchor ~keeper_name:ctx.keeper_name
+        settle_refusal_anchor ~history_front:ctx.history_front ~keeper_name:ctx.keeper_name
           ~committed:state.compaction_anchor ~pending:state.pending_anchor Front_stays;
         Agent_core.Hooks.Continue
       (* A restored turn is a replay: it emits no new AfterTurn witness. *)
@@ -4881,8 +4887,8 @@ let settle_in_run_answer (ctx : try_provider_ctx) ~(state : attempt_state) resul
      | Front_given_back, In_run_front_held { before } -> ctx.restore_carried_front before
      | Front_given_back, In_run_rounds_dropped
      | Front_stays, (In_run_front_held _ | In_run_rounds_dropped) -> ());
-    settle_refusal_anchor ~keeper_name:ctx.keeper_name ~committed:state.compaction_anchor
-      ~pending:state.pending_anchor answer
+    settle_refusal_anchor ~history_front:ctx.history_front ~keeper_name:ctx.keeper_name
+      ~committed:state.compaction_anchor ~pending:state.pending_anchor answer
 ;;
 
 (* The lane's answer to a size refusal of a range that opened before this
@@ -5057,8 +5063,8 @@ let run_try_provider_with_history_recovery
     ~attempt:attempt_once () in
   let rungs = history_rungs ctx ~state ~continuity in
   let settle_anchor =
-    settle_refusal_anchor ~keeper_name:ctx.keeper_name ~committed:state.compaction_anchor
-      ~pending:state.pending_anchor
+    settle_refusal_anchor ~history_front:ctx.history_front ~keeper_name:ctx.keeper_name
+      ~committed:state.compaction_anchor ~pending:state.pending_anchor
   in
   (* The lane's own answer to a size refusal, which depends on where the
      range started; what is left after it is the current turn's demotion. *)

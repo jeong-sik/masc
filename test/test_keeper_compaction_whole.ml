@@ -287,6 +287,15 @@ let test_an_unreadable_head_is_refused () =
     | Error error -> failf "another refusal: %s" (Store.before_base_error_to_string error)
     | Ok _ -> fail "a tail was joined to messages no head holds")
 
+let save_other ~session_dir messages =
+  match
+    Store.save_agent_core_classified ~session_dir ~history_retained:(history_retained ())
+      ~boundary:Objects.Turn_closes
+      (checkpoint ~turn_count:(List.length keeper_turns + 1) messages)
+  with
+  | Ok (Store.Saved _) -> ()
+  | other -> failf "the other writer's save was %s" (outcome_to_string other)
+
 let test_a_moved_base_is_refused () =
   with_session (fun ~root:_ session_dir ->
     save_turns ~session_dir;
@@ -294,20 +303,11 @@ let test_a_moved_base_is_refused () =
     let front = History.front ~session_dir tail in
     let part = (History.checkpoint tail).Agent_core.Checkpoint.messages in
     (* Another writer adds a turn after the base: the messages before it stay. *)
-    let save_other messages =
-      match
-        Store.save_agent_core_classified ~session_dir ~history_retained:(history_retained ())
-          ~boundary:Objects.Turn_closes
-          (checkpoint ~turn_count:(List.length keeper_turns + 1) messages)
-      with
-      | Ok (Store.Saved _) -> ()
-      | other -> failf "the other writer's save was %s" (outcome_to_string other)
-    in
-    save_other (history @ turn 6);
+    save_other ~session_dir (history @ turn 6);
     check (list string) "a later turn leaves the base where it was" (bodies history)
       (bodies (whole_of front part));
     (* Another writer rewrites the first turn. *)
-    save_other (turn 9 @ drop (List.nth turn_starts 1) history);
+    save_other ~session_dir (turn 9 @ drop (List.nth turn_starts 1) history);
     match History.whole front part with
     | Error Store.Base_moved -> ()
     | Error error -> failf "the read failed instead: %s" (Store.before_base_error_to_string error)
@@ -355,6 +355,46 @@ let test_a_tail_prepares_the_whole_historys_epoch () =
       (prepare ~messages:stored ~eviction:{ A.prefix = atoms_before + 3; later = [] })
       (prepare ~messages:whole ~eviction))
 
+let test_refusal_rechecks_tail_base () =
+  let module Driver = Keeper_turn_driver_try_provider in
+  let settle ~changed =
+    with_session (fun ~root session_dir ->
+      save_turns ~session_dir;
+      let keepers_dir = Filename.concat root "keepers" in
+      Unix.mkdir keepers_dir 0o700;
+      let tail = load_tail ~session_dir ~from:(List.nth turn_starts 3) in
+      let history_front = History.front ~session_dir tail in
+      let part = (History.checkpoint tail).Agent_core.Checkpoint.messages in
+      let messages, eviction =
+        match History.whole_for_eviction history_front part { A.prefix = 1; later = [] } with
+        | Ok planned -> planned
+        | Error error -> fail error
+      in
+      let pending =
+        match C.prepare_evicted_anchor ~keepers_dir ~keeper_id:keeper
+                ~trigger:(C.Explicit_hard_limit { capacity_bytes = 64_000; observed_bytes = 70_000 })
+                ~frame:A.Message_history ~messages ~eviction () with
+        | Ok (Some prepared) -> ref (Some prepared)
+        | Ok None -> fail "no refusal anchor prepared"
+        | Error error -> fail (C.store_error_to_string error)
+      in
+      (* Another writer saves before the provider answers the resend. *)
+      let next =
+        if changed then turn 9 @ drop (List.nth turn_starts 1) history else history @ turn 6
+      in
+      save_other ~session_dir next;
+      let committed = ref None in
+      Driver.For_testing.settle_refusal_anchor ~history_front ~keeper_name:keeper
+        ~committed ~pending Driver.Front_stays;
+      check bool "pending cleared" true (Option.is_none !pending);
+      check bool "commit only with unchanged base" (not changed) (Option.is_some !committed);
+      match C.latest_anchor ~keepers_dir ~keeper_id:keeper with
+      | Ok stored -> check bool "durable anchor agrees" (not changed) (Option.is_some stored)
+      | Error error -> fail (C.store_error_to_string error))
+  in
+  settle ~changed:false;
+  settle ~changed:true
+
 let () =
   run "keeper_compaction_whole"
     [ ( "eviction"
@@ -368,6 +408,7 @@ let () =
     ; ( "whole"
       , [ test_case "a tail and what came before is the stored history" `Quick
             test_a_tail_and_what_came_before_is_the_stored_history
+        ; test_case "recheck a tail before settling a refusal" `Quick test_refusal_rechecks_tail_base
         ; test_case "a moved base is refused" `Quick test_a_moved_base_is_refused
         ; test_case "an unreadable head is refused" `Quick test_an_unreadable_head_is_refused
         ; test_case "a tail prepares the whole history's epoch" `Quick

@@ -1143,9 +1143,11 @@ module For_testing : sig
 
   (** What the answer to the request sent instead does with it: on
       {!Front_stays} the summary in [pending] commits and becomes
-      [committed]; on {!Front_given_back} it is dropped and the store keeps
-      its epoch. [pending] is empty afterwards either way. *)
+      [committed] if a tail's base is still readable and unchanged. On
+      {!Front_given_back} it is dropped and the store keeps its epoch.
+      [pending] is empty afterwards either way. *)
   val settle_refusal_anchor :
+    history_front:Keeper_turn_history.front ->
     keeper_name:string ->
     committed:Keeper_compaction.compaction_anchor option ref ->
     pending:Keeper_compaction.prepared_anchor option ref ->

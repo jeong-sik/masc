@@ -251,7 +251,8 @@ let anchored_turn ~base_path ~keeper_name ~pending ~committed ~carried ~refusal 
         ~eviction:{ Masc.Keeper_compaction_atom.prefix = front.first_atom; later = [] }
         history;
       carried := Option.map Masc.Keeper_compaction.prepared_anchor !pending)
-    ~settle_anchor:(Try_provider.For_testing.settle_refusal_anchor ~keeper_name ~committed ~pending)
+    ~settle_anchor:(Try_provider.For_testing.settle_refusal_anchor
+      ~history_front:Masc.Keeper_turn_history.starts_whole ~keeper_name ~committed ~pending)
     ~point:2 ~accepted:None ~limit ~boundary:8 history
 ;;
 

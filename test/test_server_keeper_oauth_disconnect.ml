@@ -284,6 +284,12 @@ let catalog_of base_path provider ~account =
   | Error message -> Alcotest.failf "reading the catalog failed: %s" message
 ;;
 
+let workspace_config_of_fixture () =
+  match Server_auth.current_server_state () with
+  | Some state -> Masc.Mcp_server.workspace_config state
+  | None -> Alcotest.fail "the fixture server state is not installed"
+;;
+
 let work_account () =
   match Keeper_oauth_account.of_string "work" with
   | Ok account -> account
@@ -366,6 +372,54 @@ let test_a_malformed_account_is_refused () =
   check bool "the default account's refresh token is untouched" true
     (refresh_token_of base_path provider ~account:Keeper_oauth_account.default
      = Some "a-refresh-token")
+;;
+
+(* gh holds one login per host. Every door that would capture a GitHub
+   login under another account refuses with the provider's own reason --
+   compared exactly, because the gh lookup behind the door also fails in a
+   test and would otherwise pass for the refusal. *)
+let test_a_gh_service_refuses_another_account_at_every_door () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  let config = workspace_config_of_fixture () in
+  let github = provider_or_fail "github" in
+  let work = work_account () in
+  let expected =
+    match Keeper_oauth_provider.accepts_account github work with
+    | Error reason -> reason
+    | Ok () -> Alcotest.fail "github accepted a second account"
+  in
+  let refused door = function
+    | Ok _ -> Alcotest.failf "%s accepted a second GitHub account" door
+    | Error reason -> check string (door ^ " refuses with the provider's reason") expected reason
+  in
+  refused "start"
+    (Server_keeper_oauth.start ~clock ~config ~keeper ~provider_id:"github" ~account:work
+       ~now:0. ());
+  refused "refresh_tools"
+    (Server_keeper_oauth.refresh_tools ~clock ~config ~keeper ~provider_id:"github"
+       ~account:work ~now:0.);
+  refused "disconnect"
+    (Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id:"github"
+       ~account:work ~now:0. ())
+;;
+
+(* The status read names its account in the query. A malformed one is a bad
+   request; a well-formed one with no such attempt is an ordinary answer. *)
+let test_attempt_status_refuses_a_malformed_account () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock:_ ~router ~headers ->
+  let status account =
+    fst
+      (dispatch_json ~meth:"GET" ~router ~headers
+         ~path:
+           (Printf.sprintf
+              "/api/v1/keepers/oauth/attempt-status?keeper=%s&provider=slack&attempt_id=none&account=%s"
+              keeper account)
+         ~body:"" ())
+  in
+  check int "an uppercase account is a bad request" 400 (status "Work");
+  check int "a well-formed one is answered" 200 (status "work")
 ;;
 
 module Store = Keeper_oauth_client_store
@@ -878,5 +932,9 @@ let () =
             test_disconnecting_one_account_leaves_the_other;
           Alcotest.test_case "a malformed account is refused" `Quick
             test_a_malformed_account_is_refused;
+          Alcotest.test_case "a gh service refuses another account at every door" `Quick
+            test_a_gh_service_refuses_another_account_at_every_door;
+          Alcotest.test_case "attempt status refuses a malformed account" `Quick
+            test_attempt_status_refuses_a_malformed_account;
         ] );
     ]

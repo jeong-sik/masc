@@ -368,6 +368,7 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
 
 let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now =
   let* provider = provider_of_id provider_id in
+  let* () = Provider.accepts_account provider account in
   let attachment =
     Keeper_oauth_pending.capture_attachment (pending_for_base_path config.base_path)
       ~keeper ~provider_id:provider.id ~account
@@ -499,6 +500,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
 type attached = {
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
   provider_label : string;
   expires_at : float option;
   warning : string option;
@@ -614,6 +616,7 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
   Ok
     { keeper = keeper_name
     ; provider_id = provider.Provider.id
+    ; account = finished.Session.account
     ; provider_label = provider.Provider.label
     ; expires_at
     ; warning = Session.expiry_warning finished.Session.expiry
@@ -749,6 +752,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
     ~account ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
+  let* () = Provider.accepts_account provider account in
   let keeper_name = keeper in
   let* detached =
     Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account

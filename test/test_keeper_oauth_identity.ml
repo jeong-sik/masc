@@ -1757,9 +1757,9 @@ let never_register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
 let operator_app ?secret ?(scopes = []) client_id =
   { Keeper_oauth_client_store.App.client_id; client_secret = secret; scopes }
 
-let start_login ?(app = None) ?(now = 0.0) ?(redirect_uri = redirect_uri) ~discover
-    ~register provider table =
-  Keeper_oauth_session.start ~account:Keeper_oauth_account.default ~discover ~register ~provider ~app
+let start_login ?(app = None) ?(now = 0.0) ?(redirect_uri = redirect_uri)
+    ?(account = Keeper_oauth_account.default) ~discover ~register provider table =
+  Keeper_oauth_session.start ~account ~discover ~register ~provider ~app
     ~client_name:"masc" ~redirect_uri ~keeper:"oauth-fixture" ~pending:table
     ~now ~ttl_sec:600.0 ()
 
@@ -2007,6 +2007,52 @@ let test_a_secret_from_registration_is_kept () =
   | Error err ->
       Alcotest.failf "start failed: %s"
         (Keeper_oauth_session.start_error_to_string err)
+
+(* Two accounts of one service log in at the same time. Neither start
+   pushes the other's consent out -- a newer start supersedes only its own
+   account's -- and each callback hands back the account its start named,
+   which is where the credentials are then written. *)
+let test_two_accounts_wait_side_by_side_and_finish_as_themselves () =
+  let provider = load_or_fail atlassian_toml in
+  let table = Keeper_oauth_pending.create ~base_path:"isolated-oauth-test" () in
+  let work =
+    match Keeper_oauth_account.of_string "work" with
+    | Ok account -> account
+    | Error problem -> Alcotest.failf "work is not an account name: %s" problem
+  in
+  let start account =
+    match
+      start_login ~account ~app:(Some (operator_app "client-abc"))
+        ~discover:(stub_discover ()) ~register:never_register provider table
+    with
+    | Ok started -> started
+    | Error err ->
+      Alcotest.failf "start failed: %s" (Keeper_oauth_session.start_error_to_string err)
+  in
+  let first = start Keeper_oauth_account.default in
+  let second = start work in
+  let waiting account (started : Keeper_oauth_session.started) =
+    Keeper_oauth_pending.status table ~now:1. ~account
+      ~attempt_id:started.Keeper_oauth_session.attempt_id ~keeper:"oauth-fixture"
+      ~provider_id:provider.Keeper_oauth_provider.id
+    = Some (Keeper_oauth_pending.Awaiting_consent 600.)
+  in
+  check Alcotest.bool "the default account's consent still waits" true
+    (waiting Keeper_oauth_account.default first);
+  check Alcotest.bool "beside the work account's" true (waiting work second);
+  let finished_account (started : Keeper_oauth_session.started) =
+    let post, _ = recording_post ok_answer in
+    match
+      Keeper_oauth_session.finish ~post ~pending:table
+        ~state:started.Keeper_oauth_session.state ~code:"the-code" ~now:1.0 ()
+    with
+    | Ok finished -> Keeper_oauth_account.to_string finished.Keeper_oauth_session.account
+    | Error err ->
+      Alcotest.failf "finish failed: %s" (Keeper_oauth_session.finish_error_to_string err)
+  in
+  check str "the work callback finishes as work" "work" (finished_account second);
+  check str "the default callback finishes as default" "default" (finished_account first)
+;;
 
 let test_the_callback_finishes_the_login_it_started () =
   let provider = load_or_fail atlassian_toml in
@@ -2497,6 +2543,8 @@ let () =
             test_no_secret_means_no_parameter;
           Alcotest.test_case "the callback finishes the login it started" `Quick
             test_the_callback_finishes_the_login_it_started;
+          Alcotest.test_case "two accounts wait side by side and finish as themselves" `Quick
+            test_two_accounts_wait_side_by_side_and_finish_as_themselves;
           Alcotest.test_case "a token that never expires needs no warning" `Quick
             test_a_token_that_never_expires_needs_no_warning;
           Alcotest.test_case "an expiry with no way to renew is warned about"

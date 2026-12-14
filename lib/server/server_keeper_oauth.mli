@@ -123,6 +123,8 @@ val write_finished_credential :
 type attached = {
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
+      (** The account the login was started for. *)
   provider_label : string;
   expires_at : float option;
       (** When the provider said this credential lapses. Absent when it

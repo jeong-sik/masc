@@ -140,14 +140,29 @@ let handle_callback ~clock request reqd =
               ; auto_close
               }
             ~heading:
-              (Printf.sprintf "%s is attached to %s" attached.Server_keeper_oauth.keeper
-                 attached.Server_keeper_oauth.provider_label)
+              (let account = attached.Server_keeper_oauth.account in
+               if Keeper_oauth_account.is_default account
+               then
+                 Printf.sprintf "%s is attached to %s" attached.Server_keeper_oauth.keeper
+                   attached.Server_keeper_oauth.provider_label
+               else
+                 Printf.sprintf "%s is attached to %s as %s"
+                   attached.Server_keeper_oauth.keeper
+                   attached.Server_keeper_oauth.provider_label
+                   (Keeper_oauth_account.to_string account))
             ~detail:
               (let outcome =
                  match attached.Server_keeper_oauth.tool_discovery with
-                 | Ok count ->
+                 | Ok count when Keeper_oauth_account.is_default attached.Server_keeper_oauth.account ->
                    Printf.sprintf
                      "%d tools are now on that Keeper's surface. You can close this tab."
+                     count
+                 (* Stored and listed, but a turn is handed the default
+                    account's tools only: no call can name an account yet. *)
+                 | Ok count ->
+                   Printf.sprintf
+                     "%d tools were found for this account. A turn still uses the \
+                      default account's tools. You can close this tab."
                      count
                  (* Attached, but the tool list did not come back. Saying so
                     beats a page that reads like success and a Keeper with no

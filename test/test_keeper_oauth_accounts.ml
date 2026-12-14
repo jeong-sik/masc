@@ -93,34 +93,51 @@ let test_places_follow_the_account () =
     (provider.Provider.refresh_token_file ^ ".home-2") other.Provider.refresh_file
 ;;
 
-(* Over every declaration masc ships: no two (provider, account) pairs share
-   an env name or a file, and no token env is another pair's expiry env. A
-   declaration that named its env [X__WORK] would collide with [X]'s [work]
-   account; this is where that shows. *)
+(* Over every declaration masc ships -- declarations come only from the
+   binary -- no two (provider, account) pairs can share an env name or a
+   file, for any account name. Another account's name is the declared one,
+   then [__] (env) or [.] (file), then the account; so two pairs meet only
+   if one declared name is another's plus that separator plus more, or two
+   declared names are equal. Neither may happen. *)
 let test_no_two_accounts_share_a_place () =
-  let accounts = List.map account_or_fail [ "default"; "work"; "a-b"; "ab" ] in
-  let places =
+  let declared =
     Keeper_oauth_declarations.all ()
-    |> List.concat_map (function
-         | Keeper_oauth_declarations.Unreadable _ -> []
-         | Keeper_oauth_declarations.Declared provider ->
-           List.map (fun account -> Provider.places provider ~account) accounts)
+    |> List.filter_map (function
+         | Keeper_oauth_declarations.Unreadable _ -> None
+         | Keeper_oauth_declarations.Declared provider -> Some provider)
   in
   let envs =
-    List.concat_map (fun p -> [ p.Provider.token_env; p.Provider.expiry_env ]) places
+    List.concat_map
+      (fun provider -> [ provider.Provider.access_token_env; provider.Provider.expires_at_env ])
+      declared
   in
-  let files = List.map (fun p -> p.Provider.refresh_file) places in
+  let files = List.map (fun provider -> provider.Provider.refresh_token_file) declared in
+  let meets ~separator names =
+    List.concat_map
+      (fun name ->
+        List.filter_map
+          (fun other ->
+            if String.starts_with ~prefix:(name ^ separator) other
+            then Some (other ^ " extends " ^ name)
+            else None)
+          names)
+      names
+  in
   let duplicates names =
-    let sorted = List.sort String.compare names in
     let rec walk = function
       | first :: (second :: _ as rest) ->
         if String.equal first second then first :: walk rest else walk rest
       | [ _ ] | [] -> []
     in
-    walk sorted
+    walk (List.sort String.compare names)
   in
-  check (list string) "every env name is one pair's" [] (duplicates envs);
-  check (list string) "every refresh file is one pair's" [] (duplicates files)
+  check bool "the shipped declarations are read" true (List.length declared > 1);
+  check (list string) "no two declared env names are equal" [] (duplicates envs);
+  check (list string) "no two declared files are equal" [] (duplicates files);
+  check (list string) "no declared env name extends another with __" []
+    (meets ~separator:"__" envs);
+  check (list string) "no declared file extends another with ." []
+    (meets ~separator:"." files)
 ;;
 
 (* gh holds one login per host, so a second GitHub account would have
@@ -320,14 +337,19 @@ let test_listing_names_every_account () =
     (List.mem only_work
        (Identity_tools.keepers_with ~base_path ~provider_id:provider.Provider.id
           ~excluding:keeper));
-  (* A directory masc did not write under a name an account cannot have. *)
-  Unix.mkdir
-    (Filename.concat
-       (Filename.dirname
-          (Identity_tools.catalog_path ~base_path ~keeper_name:keeper
-             ~provider_id:provider.Provider.id ~account:Account.default))
-       "Not_An_Account")
-    0o700;
+  (* A directory masc did not write, under a name an account cannot have,
+     holding a file that would be a catalog if the name were an account. *)
+  let stray =
+    Filename.concat
+      (Filename.dirname
+         (Identity_tools.catalog_path ~base_path ~keeper_name:keeper
+            ~provider_id:provider.Provider.id ~account:Account.default))
+      "Not_An_Account"
+  in
+  Unix.mkdir stray 0o700;
+  Out_channel.with_open_bin
+    (Filename.concat stray (provider.Provider.id ^ ".json"))
+    (fun channel -> Out_channel.output_string channel "{}");
   check (list string) "a directory that is not an account name is not listed"
     [ "default"; "work" ] (accounts keeper)
 ;;

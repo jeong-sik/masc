@@ -3438,12 +3438,13 @@ class RadioStore:
                 (sig_id,),
             ).fetchone():
                 return False
-            # Preserve the original wire, signed event and attempt count. A
-            # late failure of an in-flight send uses the new live backoff.
+            # A long song may use up the entire preparation retry budget.
+            # Start one live budget without replacing the wire, event or
+            # cumulative attempt count, even for a send already in flight.
             cur = self.db.execute(
                 """UPDATE signals SET next_attempt_at=?, terminal_error=NULL, live_retry_base=attempts
                    WHERE id=? AND delivered_at IS NULL AND live_retry_base IS NULL
-                     AND (terminal_error IS NULL OR terminal_error='superseded')""",
+                     AND (terminal_error IS NULL OR terminal_error IN ('superseded', 'max_attempts'))""",
                 (now, sig_id),
             )
         if cur.rowcount:
@@ -3577,18 +3578,18 @@ class RadioStore:
             if row is None:
                 return
             attempts = row["attempts"] + 1
+            failures = attempts - (row["live_retry_base"] or 0)
             if terminal is not None:
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, terminal_error = ? WHERE id = ?",
                     (attempts, terminal[:120], signal_id),
                 )
-            elif attempts >= MAX_SIGNAL_ATTEMPTS:
+            elif failures >= MAX_SIGNAL_ATTEMPTS:
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, terminal_error = 'max_attempts' WHERE id = ?",
                     (attempts, signal_id),
                 )
             else:
-                failures = attempts - (row["live_retry_base"] or 0)
                 backoff = min(300.0, float(2 ** min(failures, 8)))
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, next_attempt_at = ? WHERE id = ?",

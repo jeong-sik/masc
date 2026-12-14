@@ -43,7 +43,7 @@ import radio_mcp
 from search import TrackSearcher
 from stdio_fixture import run_stdio
 from station_breaks import Rotation, StationBreaks, StationClip, load_breaks
-from store import RadioStore
+from store import MAX_SIGNAL_ATTEMPTS, RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer
 from worker import OPERATOR_ONLY_TOOLS, READ_TOOLS, RadioWorker
 
@@ -1996,11 +1996,21 @@ id = "cinema" """))
             return sid, False
 
         with patch("worker.deliver", receive):
-            for elapsed in range(song_seconds + self.config.station.panel_ask_timeout_seconds):
-                self.now = start + elapsed
-                if elapsed == song_seconds:
+            airtime = start + song_seconds
+            deadline = airtime + self.config.station.panel_ask_timeout_seconds
+            while self.now < deadline:
+                if self.now == airtime:
                     self.assertEqual((await self.finish_current())["id"], turn["voice_segment"]["id"])
                 await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+                # Jump to the next attempt or playout, including when the
+                # pre-air failures have already exhausted the outbox.
+                pending = self.store.db.execute(
+                    """SELECT next_attempt_at FROM signals WHERE kind=?
+                       AND delivered_at IS NULL AND terminal_error IS NULL""", (SignalKind.PANEL_ASK,),
+                ).fetchone()
+                due = pending[0] if pending else deadline
+                self.assertGreater(due, self.now)
+                self.now = min(due, airtime) if self.now < airtime else due
         self.assertEqual(len(received), 1)
         self.assertEqual(len({(binding, sid) for _, binding, sid, _ in attempts}), 1)
         self.assertEqual(attempts[0][3], {"context": {"channel": "main"}})
@@ -2013,6 +2023,31 @@ id = "cinema" """))
 
     async def test_prepared_wake_retries_inside_the_live_window_when_recovery_is_late(self):
         self.assertGreaterEqual(await self._prepared_wake_outage(260, 270), 270)
+
+    async def test_prepared_wake_can_retry_when_first_live_failure_reaches_the_old_limit(self):
+        # The nineteenth failure is at +3070s. The next send is at playout.
+        self.assertGreaterEqual(await self._prepared_wake_outage(3200, 3210), 3210)
+
+    async def test_prepared_wake_recovers_at_playout_after_transient_attempts_exhausted(self):
+        # The twentieth failure is at +3326s, still during the song.
+        self.assertEqual(await self._prepared_wake_outage(3600, 3450), 3600)
+
+    async def test_prepared_wake_cannot_rearm_twice_after_exhausting_live_retries(self):
+        turn = await self._question_during_music()
+        first, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        self.store.fail_signal(first["id"], self.now)
+        await self.finish_current()
+        # Drive the failure counter directly so the invitation stays live.
+        for _ in range(MAX_SIGNAL_ATTEMPTS - 1):
+            self.store.fail_signal(first["id"], self.now)
+        self.assertTrue(self.store.signal_pending(first["id"]))
+        self.store.fail_signal(first["id"], self.now)
+        self.assertFalse(self.store.signal_pending(first["id"]))
+        ask = self.store.get_panel_ask(turn["panel_ask"]["ask_id"])
+        self.air._invite_panel(ask, self.now)
+        rows = self.store.db.execute("SELECT id, terminal_error FROM signals WHERE kind=?", (SignalKind.PANEL_ASK,))
+        self.assertEqual([tuple(row) for row in rows], [(first["id"], "max_attempts")])
 
     async def test_prepared_wake_does_not_repeat_an_acknowledged_invitation_after_rewiring(self):
         from worker import pump_signals_once
@@ -2096,7 +2131,8 @@ id = "cinema" """))
                    if s["kind"] == SignalKind.PANEL_ASK]
         self.store.fail_signal(before["id"], self.now, terminal="rejected_or_unconfigured")
         await self.finish_current()
-        self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
+        rows = self.store.db.execute("SELECT id, terminal_error FROM signals WHERE kind=?", (SignalKind.PANEL_ASK,))
+        self.assertEqual([tuple(row) for row in rows], [(before["id"], "rejected_or_unconfigured")])
 
     async def test_prepared_wake_late_failure_uses_the_live_retry_delay(self):
         from worker import deliver_signal

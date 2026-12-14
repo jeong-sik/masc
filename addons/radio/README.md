@@ -957,9 +957,9 @@ airtime delivery. Patchbay sends a channel wake without the script. Only the inv
 Keeper can see the early question in `radio_inbox` with `phase="preparing"`.
 They can decline or answer with `consent=true`. Once the question starts,
 the phase becomes `live` and the ordinary response deadline begins.
-If a private invitation is still waiting to retry, it becomes due again
-at that moment. Patchbay uses the same delivery ID. A confirmed delivery
-does not send a second wake.
+An invitation that failed in transit becomes due again at that moment.
+Preparation failures do not use up the live retry limit. Patchbay keeps
+the same delivery ID. Confirmed deliveries and permanent rejections stay closed.
 A prepared answer can be retracted, and it cannot play after a failed,
 cancelled or skipped question. If a question is skipped or a guest retracts
 an unplayed answer, the station drops queued follow-ups that depended on

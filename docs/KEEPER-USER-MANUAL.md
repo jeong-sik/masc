@@ -538,27 +538,6 @@ The dashboard API accepts `GET /api/v1/dashboard/workspace?posted_only=true&limi
 It shows those posts in chronological order and builds the mentions inbox from
 the same selection. Omit the filter to include workspace activity.
 
-### Compare delegation candidates
-
-Use `masc_keeper_list` to find names. Once you know the candidates, compare
-one to sixteen distinct names in one call to `masc_keeper_delegate_targets`.
-
-```json
-{"names":["reviewer","writer"],"include_roster":true}
-```
-
-`targets` reports the live turn and queue in request order. With
-`include_roster`, registered operator Keepers also have a `roster` with
-status, phase, health, pause state and `runtime_path_rest`. A resting path
-reports its release time in `release_at`. The tool reads the queue and
-status separately. This read reserves no work.
-
-A personal Keeper or a missing registration, profile or runtime route
-yields `roster: null`. If the queue read itself fails, the row carries only
-`name` and `unavailable`. Omit the option for just the live turn and queue.
-Pass `name` to `masc_keeper_list` for details such as recent turns or a
-failure diagnosis. Send the work to the chosen Keeper with `masc_keeper_delegate`.
-
 ### `board_interests` is targetless discovery, not an address
 
 ```toml
@@ -1174,13 +1153,30 @@ can be traced back to the moment somebody granted it.
 Gate is an authorization workflow. It is not a sandbox and not a credential
 boundary.
 
-## Follow an input through a turn
+## Compare delegation candidates
 
-A Keeper can discover delegation targets with the read-only `masc_keeper_list`
-tool. `detailed=true` includes Keeper summaries; `total`, `limit` and `truncated`
-describe the returned roster's coverage. A listed Keeper is not proof that it
-has accepted work. Submit through `masc_keeper_delegate` and follow the original
-target and operation ID for the result.
+Use `masc_keeper_list` to find names. Check `total`, `limit` and `truncated` to
+see how much of the list you received. Use `detailed=true` for full rows. Compare
+one to sixteen distinct names in one call to `masc_keeper_delegate_targets`.
+
+```json
+{"names":["reviewer","writer"],"include_roster":true}
+```
+
+`targets` reports the live turn and queue in request order. With
+`include_roster`, registered operator Keepers also have a `roster` with
+status, phase, health, pause state and `runtime_path_rest`. A resting path
+reports its release time in `release_at`. The tool reads the queue and
+status separately. This read reserves no work.
+
+A personal Keeper or a missing registration, profile or runtime route
+yields `roster: null`. If the queue read itself fails, the row carries only
+`name` and `unavailable`. Omit the option for just the live turn and queue.
+Pass `name` to `masc_keeper_list` for details such as recent turns or a
+failure diagnosis. Submit the work with `masc_keeper_delegate`.
+Track the original target and operation ID to confirm the result.
+
+## Follow an input through a turn
 
 For a direct request, MASC also tells the receiving model who sent the original
 operation. A registered Keeper stays distinct from an unattributed

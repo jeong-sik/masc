@@ -55,7 +55,8 @@ val truncate_json_document : ?max_len:int -> string -> string
     serialized text, so the result always parses. The result is always the
     redacted document serialized again in compact form, never the input
     text: comments, which the parser accepts and drops, and indentation do
-    not survive. A document that does not fit [max_len] is shrunk at member/element boundaries — each cut object ends with a
+    not survive. A document that does not fit [max_len] is shrunk at member/element boundaries — a member shrunk to fit
+    leaves the members after it the bytes they need to stay whole, up to half of what is left — each cut object ends with a
     [_truncated] member, each cut array ends with a [{_truncated: true}]
     element, and a cut string is shortened with no marker, so a reader cannot
     tell a cut string from the value itself — and the serialized result is

@@ -211,8 +211,21 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
         else raw_fields
       in
       let marker_reserve_if_cut = 1 + marker_member_len in
-      let rec keep acc used = function
-        | [] -> (List.rev acc, used, had_truncated)
+      (* Bytes the given members need when they stay whole: each one's comma,
+         key, colon and value. *)
+      let whole_len_of_members members =
+        List.fold_left
+          (fun sum (key, value) ->
+            let key_len = serialized_len (`String key) in
+            let member_len = serialized_len value in
+            sum + 1 + key_len + 1 + member_len)
+          0 members
+      in
+      (* [cut] is set once a member has been shrunk: the document then differs
+         from the input and takes the marker, and the members after it still
+         get their turn. *)
+      let rec keep acc used cut = function
+        | [] -> (List.rev acc, used, cut || had_truncated)
         | (key, value) :: rest ->
           let comma_before_key = match acc with [] -> 0 | _ :: _ -> 1 in
           let has_rest = match rest with [] -> false | _ :: _ -> true in
@@ -220,12 +233,14 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
             comma_before_key + serialized_len (`String key) + 1
           in
           let val_len = serialized_len value in
+          let marker_reserved = has_rest || had_truncated || cut in
           let rem_if_whole =
             budget - used - entry_overhead
-            - (if has_rest || had_truncated then marker_reserve_if_cut else 0)
+            - (if marker_reserved then marker_reserve_if_cut else 0)
           in
           if val_len <= rem_if_whole then
-            keep ((key, value) :: acc) (used + entry_overhead + val_len) rest
+            keep ((key, value) :: acc)
+              (used + entry_overhead + val_len) cut rest
           else
             let child_can_self_mark =
               match value with
@@ -234,7 +249,7 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
                 false
             in
             let need_parent_marker =
-              had_truncated || has_rest || not child_can_self_mark
+              had_truncated || cut || has_rest || not child_can_self_mark
             in
             let rem_for_shrunk =
               budget - used - entry_overhead
@@ -242,16 +257,27 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
             in
             if rem_for_shrunk < min_budget then (List.rev acc, used, true)
             else
+              (* The members after a shrunk one keep the bytes they need to
+                 stay whole, up to half of what is left, so a long [output]
+                 no longer pushes the small [exit_code] and [ok] after it
+                 out of the document. *)
+              let room_for_rest =
+                if has_rest then
+                  min (rem_for_shrunk / 2) (whole_len_of_members rest)
+                else 0
+              in
+              let shrink_budget =
+                max min_budget (rem_for_shrunk - room_for_rest)
+              in
               let val', val'_len, child_unmarked =
-                shrink_node rem_for_shrunk value
+                shrink_node shrink_budget value
               in
               if val'_len <= rem_for_shrunk then
-                ( List.rev ((key, val') :: acc)
-                , used + entry_overhead + val'_len
-                , need_parent_marker || child_unmarked )
+                keep ((key, val') :: acc)
+                  (used + entry_overhead + val'_len) true rest
               else (List.rev acc, used, true)
       in
-      let kept, used, need_marker = keep [] 2 fields in
+      let kept, used, need_marker = keep [] 2 false fields in
       if need_marker then
         let comma = match kept with [] -> 0 | _ :: _ -> 1 in
         let out = `Assoc (kept @ [ truncated_marker ]) in

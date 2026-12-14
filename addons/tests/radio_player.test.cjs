@@ -707,35 +707,73 @@ test("a brief standby held behind speech still witnesses the next opening", asyn
 });
 
 test("a tap during a station original's silent lead protects its first words while the file loads", async t => {
-  for (const card of ["previous", "new", "late", "music", "expired"]) {
+  for (const [card, arrival, delay, recover, wait = 0] of [
+    ["first fresh card", 1.4, 0.9, true, 0.8],
+    ["other channel", 1.4, 0.9, false, 0.8],
+    ["tap after the first word", 2.2, 0.9, false, 0.8],
+    ["new", 0.98, 0.9, true],
+    ["late", 1.4, 0.9, false],
+    ["music", 12, 0.9, false],
+    ["expired", 0.98, 34, false],
+    ["download crossed the music cue", 0.63, 9.5, true],
+    ["too little airtime for the credit", 0.63, 25, false],
+    ["joined after speech began", 1.4, 9.5, false],
+  ]) {
     const r = receiver();
     t.after(() => r.radio.stop());
-    const elapsed = card === "music" ? 12 : card === "late" ? 1.4 : 0.98;
-    if (card === "previous") {
-      // The cached card still belonged to the previous spot. The first
-      // response naming the new one arrived after the voice started.
-      r.radio.sync(station(9, { ...voice(8, 7), id: "previous", kind: "spot" }), 1.6);
-      r.advance(0.8);
-    }
-    const arrival = card === "previous" ? 1.4 : elapsed;
+    // A missing or expired card makes Tune In wait for the first fresh poll.
+    r.advance(wait);
+    const channel = card === "other channel" ? "other" : "main";
+    if (card === "other channel") r.radio.stop();
     const clip = { ...voice(33, arrival), kind: "spot", music_after: 9, remaining: 33 - arrival };
-    r.radio.sync(station(10 + arrival, clip));
+    r.radio.sync(station(10 + arrival, clip, null, channel));
     await flush();
-    r.advance(card === "expired" ? 34 : 0.9);
-    r.decodes.at(-1)(speech(33));
+    r.advance(delay);
+    const decoded = speech(33);
+    const firstSample = 1130;
+    decoded.getChannelData().fill(0, 0, firstSample);
+    r.decodes.at(-1)(decoded);
     await flush();
     if (card === "expired") {
       assert.deepEqual(r.starts, []);
       continue;
     }
-    if (card === "previous" || card === "new") assert.ok(r.starts[0].offset <= 1, card);
-    else assert.equal(r.starts[0].offset, arrival + 0.9, card);
+    if (recover) assert.ok(r.starts[0].offset <= firstSample / decoded.sampleRate, card);
+    else assert.ok(Math.abs(r.starts[0].offset - (arrival + delay)) < 1 / decoded.sampleRate, card);
     assert.deepEqual(r.starts[0].rates, []);
-    r.advance(33 - arrival - 0.9);
-    const result = r.radio.sync(station(43, song(0)));
+    r.advance(33 - arrival - delay);
+    const result = r.radio.sync(station(43, song(0), null, channel));
     await flush();
     assert.notEqual(result, "deferred");
     assert.deepEqual(r.audio.plays, [0]);
+  }
+});
+
+test("a witnessed station credit can finish, but its music never delays the next song", async t => {
+  for (const [elapsed, hold] of [[5, true], [30.7, false]]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.radio.sync(station(9, null));
+    r.radio.sync(station(11.4, { ...voice(33, 1.4), kind: "spot", music_after: 9, remaining: 31.6 }));
+    await flush();
+    r.advance(0.9);
+    r.decodes.shift()(speech(33));
+    await flush();
+    assert.equal(r.starts[0].offset, 0);
+    r.advance(elapsed);
+    const next = station(12.3 + elapsed, { ...song(0), remaining: 120 }, "intro");
+    const result = r.radio.sync(next);
+    if (hold) {
+      assert.equal(result, "deferred");
+      assert.deepEqual(r.audio.plays, []);
+      r.advance(4.1);
+      r.fire(4100);
+    } else {
+      assert.notEqual(result, "deferred");
+    }
+    await flush();
+    assert.equal(r.audio.plays.length, 1);
+    assert.ok(Math.abs(r.audio.plays[0] - (hold ? 4.1 : 0)) < 1e-6);
   }
 });
 
@@ -4395,7 +4433,7 @@ test("a short station signal never interrupts an already playing fallback on a f
 });
 
 test("a listener who paused the playing fallback does not hear the short station signal", async t => {
-  for (const restore of [false, true]) {
+  for (const refresh of ["poll", "return", "recovery"]) {
     const r = videoReceiver();
     t.after(() => r.radio.stop());
     r.listening.select("station");
@@ -4406,12 +4444,12 @@ test("a listener who paused the playing fallback does not hear the short station
     await flush();
     r.playing(110);
     r.pause();
-    if (restore) r.radio.onVisible();
+    if (refresh === "return") r.radio.onVisible();
     r.advance(5);
-    r.radio.sync(announcedSong(5, { track }));
+    r.radio.sync(announcedSong(5, { track }), 0, { force: refresh === "recovery" });
     await flush();
     assert.equal(r.signals.length, 0);
-    assert.deepEqual(r.loads, [110]);
+    assert.deepEqual(r.loads, [110], refresh);
     assert.deepEqual(r.stops, []);
     r.listening.select("station");
     await flush();

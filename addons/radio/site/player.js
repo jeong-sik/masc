@@ -26,6 +26,7 @@
   const PROVIDER_READY_MS = 8000;
 
   let tuned = false;
+  let awaitingTuneAt = null;
   let muted = false;
   let volume = 0.85;
   const mixer = window.RadioMixer;
@@ -360,6 +361,9 @@
       return true;
     }
     if (last !== turn.id) return false;
+    // A delayed announcement may still have music left after its slot.
+    // Protect the words only. Keep a successor already buffered for handoff.
+    if (!previous && turn.musicAt != null && audioCtx.currentTime >= turn.musicAt) return false;
     const seg = data.playing;
     const reuse = previous?.download && previous.data.playing.id === seg?.id
       && previous.data.playing.audio_url === seg.audio_url;
@@ -734,6 +738,7 @@
     activeFallbackMeta = null;
     hadLiveSegment = false;
     observation = null;
+    awaitingTuneAt = null;
     activeRoute = null;
     listening?.reset();
     activeStageYtId = null;
@@ -1850,7 +1855,7 @@
     const maxCatchup = isTransition ? 6.0 : 5.5;
     if (turn && !restoring) {
       startOffset = Math.min(liveOffset, onset ?? 0);
-    } else if (!restoring && musicIntro && liveOffset < musicIntro.after) {
+    } else if (!restoring && musicIntro && musicIntro.joined < musicIntro.after) {
       // A tap in the silent lead can precede the first poll naming the
       // original. Protect the spoken credit, never speed up the music.
       const { onset: opening, firstSample } = speechBounds(decoded, true);
@@ -1908,7 +1913,8 @@
     }
     const end = turn ? speechEnd : decoded.duration;
     if (turn) {
-      turn.endsAt = at + end - startOffset;
+      if (musicIntro) turn.musicAt = at + Math.min(end, musicIntro.after) - startOffset;
+      turn.endsAt = turn.musicAt ?? at + end - startOffset;
       if (turn.next) armHandoff(turn);
     }
     src.connect(inputFor(bus));
@@ -2548,6 +2554,8 @@
       tuned = !tuned;
       rememberListening();
       if (tuned) {
+        // An absent or expired card delays the first sync until a fresh poll.
+        awaitingTuneAt = performance.now();
         spApiUnavailable = false;
         failedAppleSegId = null;
         ensureAudioContext();
@@ -2677,6 +2685,8 @@
         ? onAir.channel.id
         : activeChannelId;
       if (!tuned) return;
+      const tuneWait = awaitingTuneAt === null ? 0 : (receivedAt - awaitingTuneAt) / 1000;
+      awaitingTuneAt = null;
       const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)
         ? { channel: onAir.channel.id, now: onAir.now + observedDrift, id: onAir.playing?.id }
         : null;
@@ -2741,13 +2751,14 @@
       const position = pausedInterval || intervalPosition();
       pausedInterval = null;
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
+      const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
         failedFallbackVideos,
         playingRoute: sameSong && playing && !force ? activeRoute : null,
-        pausedRoute: sameSong && ytBufferPause?.seq === seq ? activeRoute : null,
+        pausedRoute: paused ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
@@ -2909,7 +2920,7 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      if ((!force || continuing) && (!directAnnounced || directAnnounced.channel === activeChannelId)
+      if ((!force || continuing || paused) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;
@@ -2953,7 +2964,7 @@
         const musicIntro = seg.music_after == null ? null : {
           after: seg.music_after,
           joined: previous && stamp && previous.channel === stamp.channel && previous.id !== seg.id
-            && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position(),
+            && Number.isFinite(seg.started_at) ? previous.now - seg.started_at : clock.position() - tuneWait,
         };
         playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, musicIntro, bus).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();

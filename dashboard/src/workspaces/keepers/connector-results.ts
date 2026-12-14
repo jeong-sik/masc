@@ -9,7 +9,7 @@ import {
 import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { recordedChanges } from './connector-changes'
-import { repositoryTemplates } from './connector-repository'
+import { githubItemLink, markdownBody, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
@@ -99,7 +99,7 @@ function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
     }
     return list([wrapper[field]], row => {
       const kind = asRecord(row.pull_request) ? 'pull_request' : field
-      return githubItem({ ...row, diff: row.diff ?? wrapper.diff, files: row.files ?? wrapper.files }, kind, githubFetchLink(row, wrapper, args, field))
+      return githubItem(row, kind, wrapper, githubFetchLink(row, wrapper, args, field))
     })
   }
 }
@@ -107,7 +107,7 @@ function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
 // In fetch results the nested URL can be an API endpoint. It corroborates
 // the identity but only an observed browser URL can become the destination.
 function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue' | 'pull_request') {
-  const number = row.number ?? row.issue_number
+  const number = row.number ?? row.issue_number ?? row.pr_number ?? wrapper.number ?? wrapper.issue_number ?? wrapper.pr_number
   const requested = field === 'issue' ? args?.issue_number : args?.pr_number
   if ([requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
     value != null && value !== number && value !== String(number))) return null
@@ -142,10 +142,10 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
   return new Set(repos.flatMap(value => asString(value)?.toLowerCase() ?? [])).size === 1 ? href : null
 }
 
-function githubItem(row: Row, kind: 'issue' | 'pull_request',
-  href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')): ConnectorItem | null {
-  const title = asString(row.title)
-  const number = row.number ?? row.issue_number
+function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, verifiedHref?: string | null): ConnectorItem | null {
+  const displayTitle = asString(row.display_title) ?? asString(wrapper?.display_title)
+  const title = asString(row.title) ?? asString(wrapper?.title) ?? displayTitle
+  const number = row.number ?? row.issue_number ?? row.pr_number ?? wrapper?.number ?? wrapper?.issue_number ?? wrapper?.pr_number
   if (!title || !Number.isSafeInteger(number) || Number(number) <= 0) return null
   const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
   const added = nonnegativeInt(row.additions)
@@ -155,11 +155,12 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request',
   const author = githubPerson('author', row.user) ?? githubPerson('author', row.author)
   const reviewers = kind === 'pull_request' ? githubPeople('reviewer', row.requested_reviewers) : []
   const assignees = githubPeople('assignee', row.assignees ?? [row.assignee])
-  const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   const pull = kind === 'pull_request'
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
   const status = pull && merged ? 'merged'
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
+  const href = wrapper ? verifiedHref ?? null : githubItemLink(row, pull ? 'pull' : 'issues', Number(number))
+  const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   return {
     kind, title: '#' + number + ' · ' + title,
     href, tags,
@@ -172,9 +173,13 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request',
       head: ref(row.head), base: ref(row.base),
       added: added && '+' + added, deleted: deleted && '−' + deleted,
     }),
-    bodyFormat: 'markdown', bodyText: asString(row.body),
+    bodyFormat: 'markdown', bodyText: markdownBody(row.body),
     changes: pull ? recordedChanges({
-      diff: row.diff, files: row.files, truncated: row.truncated, too_large: row.too_large,
+      diff: row.diff ?? wrapper?.diff, files: row.files ?? wrapper?.files,
+      display_title: displayTitle, display_url: href,
+      truncated: row.truncated === true || wrapper?.truncated === true,
+      too_large: row.too_large === true || wrapper?.too_large === true,
+      has_more: row.has_more === true || wrapper?.has_more === true,
     }) ?? undefined : undefined,
   }
 }

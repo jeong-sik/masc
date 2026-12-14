@@ -89,3 +89,121 @@ describe('Reading connector documents', () => {
     }
   })
 })
+
+describe('GitHub discussion and change provenance', () => {
+  afterEach(cleanup)
+
+  const pullUrl = 'https://github.com/team/studio/pull/7'
+  const pull = { number: 7, title: 'Test', base: { repo: { full_name: 'team/studio' } } }
+  const diff = '@@ -1 +1 @@\n-a\n+b'
+
+  it('keeps PR descriptions in the table after filtering by chart status', () => {
+    const view = read('github_list_pull_requests', [
+      { ...pull, state: 'open', body: 'Open **now**' },
+      { number: 8, title: 'Before', state: 'closed', body: 'Old' },
+    ])
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: '“open” 1건 표로 보기' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByRole('cell', { name: 'Open **now**' })).toBeTruthy()
+    expect(table.queryByText('Old')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
+    expect(table.getByText('Old')).toBeTruthy()
+  })
+
+  it('keeps ordinary comments alongside bodyless reviews with submission times and nested review states', () => {
+    const view = read('github_fetch_pr_comments', { display_url: pullUrl, comments: [
+      { body: 'See **guide**' },
+      { user: { login: 'sol' }, state: 'APPROVED', submitted_at: '2026-03-01T04:30:00Z', body: '' },
+      { review: { state: 'CHANGES_REQUESTED' }, body: 'Adjust timing' },
+    ] })
+    expect(view.getByText('guide').tagName).toBe('STRONG')
+    expect(view.getByText('APPROVED')).toBeTruthy()
+    expect(view.getByText('CHANGES_REQUESTED')).toBeTruthy()
+    expect(view.getByText('2026-03-01 04:30 UTC')).toBeTruthy()
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const table = within(view.getByRole('table'))
+    expect(table.getByText('See **guide**')).toBeTruthy()
+    expect(table.getByText('Adjust timing')).toBeTruthy()
+    expect(table.getByText('APPROVED')).toBeTruthy()
+    expect(table.getByText('2026-03-01T04:30:00.000Z')).toBeTruthy()
+  })
+
+  it('exposes the comment body column without reviews or metadata', () => {
+    const view = read('github_fetch_issue_comments', { comments: [{ body: 'One' }, { body: 'Two' }] })
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    expect(view.getByRole('cell', { name: 'One' })).toBeTruthy()
+    expect(view.getByRole('cell', { name: 'Two' })).toBeTruthy()
+  })
+
+  it('preserves the leading spaces that make Markdown code in issues, pulls and comments', () => {
+    const body = '    **literal**\n'
+    for (const [tool, data] of [
+      ['github_issue_read', { ...pull, body }], ['github_get_pr_info', { ...pull, body }],
+      ['github_fetch_pr_comments', { comments: [{ body }] }],
+    ] as const) {
+      const view = read(tool, data)
+      expect(view.container.querySelector('.cp-prose .rich-code-line')?.textContent).toContain('**literal**')
+      view.unmount()
+    }
+  })
+
+  it.each(['truncated', 'too_large', 'has_more'])('keeps wrapper %s and the recorded change source', flag => {
+    const view = read('github_fetch_pr', {
+      pull_request: { ...pull, [flag]: false }, [flag]: true, diff,
+      display_title: 'Studio changes', display_url: pullUrl,
+    })
+    const changes = within(view.getByRole('group', { name: '코드 변경' }))
+    expect(changes.getByText('일부 변경만 받았습니다.')).toBeTruthy()
+    expect(changes.getByRole('link', { name: 'Studio changes' }).getAttribute('href')).toBe(pullUrl)
+    expect(view.getByRole('link', { name: '#7 · Test' }).getAttribute('href')).toBe(pullUrl)
+  })
+
+  it('keeps a direct or nested PR continuation even when the wrapper has no more results', () => {
+    const direct = { ...pull, has_more: true, diff, display_title: 'Studio changes', display_url: pullUrl }
+    for (const [tool, data] of [
+      ['github_get_pr_info', direct], ['github_fetch_pr', { pull_request: direct, has_more: false }],
+    ] as const) {
+      const view = read(tool, data)
+      const changes = within(view.getByRole('group', { name: '코드 변경' }))
+      expect(changes.getByText('일부 변경만 받았습니다.')).toBeTruthy()
+      expect(changes.getByRole('link', { name: 'Studio changes' }).getAttribute('href')).toBe(pullUrl)
+      view.unmount()
+    }
+  })
+
+  it('uses explicit wrapper title, number and browser URL when missing inside the pull', () => {
+    const view = read('github_fetch_pr', {
+      pull_request: { body: '## Details' }, title: 'Test', pr_number: 7, display_url: '', url: pullUrl,
+    })
+    expect(view.getByRole('heading', { name: 'Details' })).toBeTruthy()
+    expect(view.getByRole('link', { name: '#7 · Test' }).getAttribute('href')).toBe(pullUrl)
+  })
+
+  it.each(['/team/studio/pull/8', '/other/studio/pull/7', '/team/studio/issues/7'])(
+    'does not attach a wrapper link for a different pull at %s', path => {
+      const view = read('github_fetch_pr', { pull_request: pull, display_url: 'https://github.com' + path, diff })
+      expect(view.queryByRole('link')).toBeNull()
+      expect(view.getByText('#7 · Test')).toBeTruthy()
+    })
+
+  it('keeps only links to comments within the recorded discussion', () => {
+    const target = pullUrl + '#pullrequestreview-123'
+    const view = read('github_fetch_pr_comments', { display_url: pullUrl, comments: [
+      { body: 'Review', url: target }, { body: 'Other pull', url: pullUrl + '0#issuecomment-1' },
+      { body: 'Other repo', html_url: target.replace('/studio/', '/other/') },
+      { body: 'Other issue', url: target.replace('/pull/', '/issues/') },
+      { body: 'Other page', url },
+    ] })
+    expect(view.getAllByRole('link').map(link => link.getAttribute('href'))).toEqual([target])
+  })
+
+  it('uses a file link only for its own blob and filename', () => {
+    for (const display_url of [url.replace('guide.md', 'other.md'), url.replace('/blob/', '/tree/')]) {
+      const view = read('github_fetch_file', { ...file, display_url, content: '## Retained' })
+      expect(view.getByRole('heading', { name: 'Retained' })).toBeTruthy()
+      expect(view.queryByRole('link')).toBeNull()
+      view.unmount()
+    }
+  })
+})

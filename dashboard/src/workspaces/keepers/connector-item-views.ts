@@ -30,6 +30,10 @@ function counts(items: readonly ConnectorItem[], field: Dimension) {
   return [...totals].sort((a, b) => b[1] - a[1])
 }
 
+function tableText(item: ConnectorItem) {
+  return item.excerpt ?? item.bodyText
+}
+
 function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]): DataTableColumn<ConnectorItem>[] {
   return [
     {
@@ -42,8 +46,8 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
           : html`<bdi>${item.title}</bdi>`}
       </span>`,
     },
-    ...(items.some(item => item.excerpt) ? [{
-      id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: (item: ConnectorItem) => item.excerpt,
+    ...(items.some(tableText) ? [{
+      id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: tableText,
     }] : []),
     ...(items.some(item => item.files?.length) ? [{
       id: 'fileNames', header: '파일 이름', width: '14rem', sortable: true,

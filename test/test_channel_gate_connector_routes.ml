@@ -484,7 +484,11 @@ let test_connector_bind_unbind_requires_admin_session () =
 
 (* The connector routes commit runtime.toml through the strict check, which
    refuses a file none of whose provider/model pairs the AGENT_CORE capability
-   catalog knows. The fixture therefore names a catalogued pair. *)
+   catalog knows. The fixture therefore names a catalogued pair. The provider
+   table has to be [deepseek] for that: with the same api-name under another
+   provider key the check still refuses the file and the hot-enable routes
+   answer 400. Only the pair is real. The display name stays a test value and
+   the endpoint is a closed local port, so no request leaves the test. *)
 let runtime_toml = {|
 [runtime]
 default = "deepseek.test_model"

@@ -130,7 +130,11 @@ def fetch_url(url: str) -> bytes | Refused:
         # is an HTTPException, and a negative chunk size is a ValueError.
         # Either way the next source is tried: the pin checks whatever a
         # source hands back.
-        return Refused((f"{url}: {error}",))
+        # The class is named first: str() is a received line for URLError and
+        # BadStatusLine and nothing for a ValueError with no message, so
+        # without it the three families read the same.
+        name = type(error).__name__
+        return Refused((f"{url}: {name}: {error}" if str(error) else f"{url}: {name}",))
 
 
 def runtime_stage_ocaml() -> StageOcaml:

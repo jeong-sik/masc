@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import importlib.util
 import io
 import json
@@ -11,6 +12,7 @@ import tarfile
 import tempfile
 import threading
 import unittest
+import urllib.request
 from collections.abc import Mapping, Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -233,16 +235,49 @@ class ExecShimNotices(unittest.TestCase):
         self.assertRefused(shim_notices.musl_notice(installed(INSTALLED_MUSL), unreachable, PINS),
                            RELEASE_URL, DISTFILES_URL, DEBIAN_URL)
 
-    def test_a_broken_reply_is_refused_naming_what_came_back(self) -> None:
+    def test_the_local_stand_in_serves_the_whole_tarball(self) -> None:
         base = self.local_sources()
-        self.assertRefused(shim_notices.fetch_url(f"{base}/cut/musl-1.2.5.tar.gz"), "/cut/", "IncompleteRead")
-        # BadStatusLine shows the line it was given, not its own name.
-        self.assertRefused(shim_notices.fetch_url(f"{base}/garbage/musl-1.2.5.tar.gz"), "/garbage/", "not http at all")
-        # A negative chunk size is a ValueError, which is neither an OSError nor an HTTPException.
-        self.assertRefused(shim_notices.fetch_url(f"{base}/negative-chunk/musl-1.2.5.tar.gz"), "/negative-chunk/", "non-negative")
-        # So is a URL that has no scheme.
-        self.assertRefused(shim_notices.fetch_url("musl-1.2.5.tar.gz"), "unknown url type")
         self.assertEqual(MUSL_RELEASE, shim_notices.fetch_url(f"{base}/good/musl-1.2.5.tar.gz"))
+
+    def test_a_reply_cut_off_mid_body_is_refused_naming_what_came_back(self) -> None:
+        base = self.local_sources()
+        url = f"{base}/cut/musl-1.2.5.tar.gz"
+        self.assertRefused(shim_notices.fetch_url(url), f"{url}: IncompleteRead")
+
+    def test_a_reply_that_is_not_http_is_refused_naming_what_came_back(self) -> None:
+        # BadStatusLine's own text is the line it was given, not its name, so
+        # only the class named in front tells this failure from another.
+        base = self.local_sources()
+        url = f"{base}/garbage/musl-1.2.5.tar.gz"
+        self.assertRefused(shim_notices.fetch_url(url), f"{url}: BadStatusLine", "not http at all")
+
+    def test_a_negative_chunk_size_is_refused_naming_what_came_back(self) -> None:
+        # Which class carries a negative chunk size is http.client's call (a
+        # ValueError on 3.12), so the name is read off what urlopen raises here.
+        base = self.local_sources()
+        url = f"{base}/negative-chunk/musl-1.2.5.tar.gz"
+        with self.assertRaises(Exception) as raised:
+            urllib.request.urlopen(url, timeout=5).read()
+        self.assertIsInstance(raised.exception, (ValueError, http.client.HTTPException))
+        self.assertRefused(shim_notices.fetch_url(url), f"{url}: {type(raised.exception).__name__}")
+
+    def test_a_url_without_a_scheme_is_refused_naming_what_came_back(self) -> None:
+        self.assertRefused(shim_notices.fetch_url("musl-1.2.5.tar.gz"), "musl-1.2.5.tar.gz: ValueError", "unknown url type")
+
+    def test_a_refused_fetch_names_the_exception_class(self) -> None:
+        # OSError, HTTPException and ValueError leave through one except clause.
+        # The reason names the class in front of str(), which for URLError and
+        # BadStatusLine is a received line and for a ValueError with no message
+        # is nothing at all: without the name the three read the same.
+        url = RELEASE_URL
+        for raised, expected in (
+            (OSError("no route to host"), f"{url}: OSError: no route to host"),
+            (http.client.HTTPException("no status line"), f"{url}: HTTPException: no status line"),
+            (ValueError(), f"{url}: ValueError"),
+        ):
+            with self.subTest(raised=type(raised).__name__):
+                with mock.patch.object(urllib.request, "urlopen", side_effect=raised):
+                    self.assertRefused(shim_notices.fetch_url(url), expected)
 
     def test_a_reply_cut_off_mid_body_moves_on_to_the_next_source(self) -> None:
         base = self.local_sources()

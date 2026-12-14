@@ -2447,11 +2447,23 @@ async def serve(args):
         return
     if not path and getattr(args, "station_service", False):
         raise ValueError("--station-service requires --station-socket")
-    with contextlib.ExitStack() as resources:
-        root = directory(args.state_dir)
-        resources.enter_context(station_service.exclusive(root / "radio-clock.lock"))
-        sock = resources.enter_context(station_service.bind_socket(path)) if path else None
-        await run_station(args, sock)
+    loop = asyncio.get_running_loop()
+    current_task = asyncio.current_task()
+    registered = False
+    if current_task is not None:
+        with contextlib.suppress(NotImplementedError):
+            loop.add_signal_handler(signal.SIGTERM, current_task.cancel)
+            registered = True
+    try:
+        with contextlib.ExitStack() as resources:
+            root = directory(args.state_dir)
+            resources.enter_context(station_service.exclusive(root / "radio-clock.lock"))
+            sock = resources.enter_context(station_service.bind_socket(path)) if path else None
+            await run_station(args, sock)
+    finally:
+        if registered:
+            with contextlib.suppress(NotImplementedError):
+                loop.remove_signal_handler(signal.SIGTERM)
 
 
 async def run_station(args, sock):
@@ -2546,12 +2558,6 @@ async def run_station(args, sock):
         revision = await reload_station_breaks(air, args.data_dir, None)
         air.reconcile_on_boot()
         worker = RadioWorker(store, config, search, air, hub=hub)
-
-        loop = asyncio.get_running_loop()
-        current_task = asyncio.current_task()
-        if current_task is not None:
-            with contextlib.suppress(NotImplementedError):
-                loop.add_signal_handler(signal.SIGTERM, current_task.cancel)
 
         if args.web_port:
             try:

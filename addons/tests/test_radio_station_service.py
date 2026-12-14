@@ -1,10 +1,12 @@
 """Run the radio service and its disposable stdio controllers as separate processes."""
 
 import asyncio
+import hashlib
 import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import socket
 import sys
 import tempfile
@@ -17,10 +19,12 @@ sys.path[:0] = [str(RADIO), str(RADIO.parent)]
 from air import AirEngine
 from models import LiveConfig, TrackSource
 from search import TrackSearcher
-from station_service import bind_socket, identity, relay, serve_station
+import station_service
+from station_service import bind_socket, bridge, identity, relay, run_published, serve_station
 from store import RadioStore
 from voice import VoiceSynthesizer
-from worker import RadioWorker, build_parser
+import worker as radio_worker
+from worker import RadioWorker, build_parser, serve
 
 
 @unittest.skipUnless(os.name == "posix", "Radio station service needs Unix sockets")
@@ -317,3 +321,186 @@ default_host = "host-a"
         with self.assertRaises(ValueError):
             with bind_socket(self.link):
                 self.fail("followed a symbolic link")
+
+    async def test_bind_socket_listens_immediately_and_sigterm_during_startup_cleans_socket(self):
+        db = RadioStore(self.state)
+        self.addCleanup(db.close)
+        config = LiveConfig(self.root)
+        voice = VoiceSynthesizer(db.audio_dir)
+        air = AirEngine(db, config, voice)
+        self.addAsyncCleanup(air.shutdown)
+        worker = RadioWorker(db, config, TrackSearcher(db, allow_youtube=False), air)
+        hello = identity(self.service_args())
+
+        # Connecting while only bind_socket() has run must queue instead of failing with ECONNREFUSED.
+        with bind_socket(self.link) as sock:
+            rx, tx = await asyncio.open_unix_connection(self.link)
+            self.addCleanup(tx.close)
+            tx.write(hello)
+            await tx.drain()
+            server = asyncio.create_task(serve_station(sock, self.service_args(), worker, "test"))
+            try:
+                self.assertEqual(await asyncio.wait_for(rx.readline(), 5), hello)
+            finally:
+                server.cancel()
+                await asyncio.gather(server, return_exceptions=True)
+
+        # SIGTERM arriving during startup I/O must cancel serve() cleanly and unlink the socket.
+        entered = asyncio.Event()
+        blocked = asyncio.Event()
+
+        async def slow_breaks(*_args, **_kwargs):
+            entered.set()
+            await blocked.wait()
+            return None
+
+        svc_args = build_parser().parse_args([
+            *self.args, "--station-socket", str(self.link), "--station-service",
+        ])
+        with patch.object(radio_worker, "reload_station_breaks", side_effect=slow_breaks):
+            task = asyncio.create_task(serve(svc_args))
+            try:
+                await asyncio.wait_for(entered.wait(), 5)
+                self.assertTrue(self.link.exists())
+                os.kill(os.getpid(), signal.SIGTERM)
+                with self.assertRaises(asyncio.CancelledError):
+                    await asyncio.wait_for(task, 5)
+            finally:
+                blocked.set()
+                if not task.done():
+                    task.cancel()
+                    await asyncio.gather(task, return_exceptions=True)
+        self.assertFalse(self.link.exists())
+
+    async def test_handshake_timeouts_and_client_cap(self):
+        db = RadioStore(self.state)
+        self.addCleanup(db.close)
+        config = LiveConfig(self.root)
+        voice = VoiceSynthesizer(db.audio_dir)
+        air = AirEngine(db, config, voice)
+        self.addAsyncCleanup(air.shutdown)
+        worker = RadioWorker(db, config, TrackSearcher(db, allow_youtube=False), air)
+
+        # bridge() must time out when the peer accepts but never answers the handshake.
+        with bind_socket(self.link):
+            with patch.object(station_service, "HANDSHAKE_TIMEOUT", 0.05):
+                with self.assertRaises(TimeoutError):
+                    await asyncio.wait_for(bridge(self.service_args()), 2)
+
+        # serve_station() must enforce MAX_CLIENTS and time out silent handshakes.
+        with bind_socket(self.link) as sock, \
+                patch.object(station_service, "HANDSHAKE_TIMEOUT", 0.15), \
+                patch.object(station_service, "MAX_CLIENTS", 2):
+            server = asyncio.create_task(serve_station(sock, self.service_args(), worker, "test"))
+            try:
+                idle1_rx, idle1_tx = await asyncio.open_unix_connection(self.link)
+                idle2_rx, idle2_tx = await asyncio.open_unix_connection(self.link)
+                self.addCleanup(idle1_tx.close)
+                self.addCleanup(idle2_tx.close)
+                await asyncio.sleep(0.03)
+
+                # Third simultaneous client exceeds MAX_CLIENTS=2 and is immediately closed.
+                extra_rx, extra_tx = await asyncio.open_unix_connection(self.link)
+                self.addCleanup(extra_tx.close)
+                try:
+                    data = await asyncio.wait_for(extra_rx.read(16), 2)
+                    self.assertEqual(data, b"")
+                except ConnectionResetError:
+                    pass
+
+                # Idle handshakes are closed automatically after HANDSHAKE_TIMEOUT.
+                self.assertEqual(await asyncio.wait_for(idle1_rx.read(16), 2), b"")
+                self.assertEqual(await asyncio.wait_for(idle2_rx.read(16), 2), b"")
+
+                # Afterward, a valid controller connects cleanly.
+                rx, tx = await self.connect()
+                self.assertIsNotNone(rx)
+                self.assertIsNotNone(tx)
+            finally:
+                server.cancel()
+                await asyncio.gather(server, return_exceptions=True)
+
+    def test_run_published_validates_manifest_and_owner_before_execv(self):
+        from models import workspace_root
+
+        base = self.root / "ws"
+        base.mkdir(mode=0o700)
+        (base / ".masc").mkdir(mode=0o700)
+        pkg = self.root / "pkg"
+        pkg.mkdir(mode=0o700)
+
+        manifest_id = "radio"
+        instance = json.dumps(["configuration", manifest_id], separators=(",", ":"))
+        owner = json.dumps([instance, manifest_id], separators=(",", ":")).encode()
+        digest = hashlib.sha256(b"native:" + owner).hexdigest()
+        native_dir = workspace_root(base) / "lane-addons" / "native-state" / digest
+        state_dir = native_dir / "state"
+        state_dir.mkdir(parents=True, mode=0o700)
+        owner_file = native_dir / "owner"
+        owner_file.write_bytes(owner)
+        owner_file.chmod(0o600)
+
+        def write_manifest(command):
+            lines = [
+                f'id = "{manifest_id}"',
+                "command = " + json.dumps(command),
+                "[resources]",
+                "max_reply_bytes = 524288",
+            ]
+            manifest = pkg / "lane.toml"
+            manifest.write_text("\n".join(lines) + "\n", encoding="utf-8")
+            manifest.chmod(0o600)
+
+        cmd = [
+            sys.executable, "-B", "worker.py",
+            "--base-path", str(base),
+            "--state-dir", "{state_dir}",
+            "--max-reply-bytes", "{max_reply_bytes}",
+            "--station-socket", str(self.link),
+        ]
+        write_manifest(cmd)
+        fake_file = str(pkg / "station_service.py")
+
+        with patch.object(station_service, "__file__", fake_file), \
+                patch("station_service.os.chdir") as mock_chdir, \
+                patch("station_service.os.execv") as mock_execv:
+            run_published(["--state-dir", str(state_dir)])
+        mock_chdir.assert_called_once_with(pkg.resolve())
+        expected_argv = [
+            sys.executable, "-B", "worker.py",
+            "--base-path", str(base),
+            "--state-dir", str(state_dir.resolve()),
+            "--max-reply-bytes", "524288",
+            "--station-socket", str(self.link),
+            "--station-service",
+        ]
+        mock_execv.assert_called_once_with(sys.executable, expected_argv)
+
+        # Wrong owner is rejected.
+        owner_file.write_bytes(b"different-owner")
+        with patch.object(station_service, "__file__", fake_file), \
+                patch("station_service.os.execv") as mock_execv, \
+                self.assertRaises(SystemExit) as cm:
+            run_published(["--state-dir", str(state_dir)])
+        self.assertEqual(cm.exception.code, 2)
+        mock_execv.assert_not_called()
+        owner_file.write_bytes(owner)
+
+        # State directory outside workspace native-state is rejected.
+        elsewhere = self.root / "elsewhere" / "state"
+        elsewhere.mkdir(parents=True, mode=0o700)
+        with patch.object(station_service, "__file__", fake_file), \
+                patch("station_service.os.execv") as mock_execv, \
+                self.assertRaises(SystemExit) as cm:
+            run_published(["--state-dir", str(elsewhere)])
+        self.assertEqual(cm.exception.code, 2)
+        mock_execv.assert_not_called()
+
+        # Manifest without --station-socket is rejected.
+        write_manifest([sys.executable, "-B", "worker.py", "--base-path", str(base), "--state-dir", "{state_dir}"])
+        with patch.object(station_service, "__file__", fake_file), \
+                patch("station_service.os.execv") as mock_execv, \
+                self.assertRaises(SystemExit) as cm:
+            run_published(["--state-dir", str(state_dir)])
+        self.assertEqual(cm.exception.code, 2)
+        mock_execv.assert_not_called()

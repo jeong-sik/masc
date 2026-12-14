@@ -16,6 +16,10 @@ import sys
 from models import directory
 from radio_mcp import frame_limit, output_pipe, serve_frames, write_frame
 
+PROBE_TIMEOUT = 1.0
+HANDSHAKE_TIMEOUT = 5.0
+MAX_CLIENTS = 8
+
 
 @contextlib.contextmanager
 def exclusive(path: Path):
@@ -59,15 +63,19 @@ def bind_socket(path: Path):
             pass
         else:
             with socket.socket(socket.AF_UNIX) as probe:
+                probe.settimeout(PROBE_TIMEOUT)
                 try:
                     probe.connect(str(path))
                 except ConnectionRefusedError:
                     if os.path.samestat(old, socket_info(path)):
                         path.unlink()
+                except (TimeoutError, BlockingIOError) as exc:
+                    raise RuntimeError("Another station is listening on this endpoint") from exc
                 else:
                     raise RuntimeError("Another station is listening on this endpoint")
         sock.bind(str(path))
         os.chmod(path, 0o600)
+        sock.listen(16)
         bound = socket_info(path)
         try:
             yield sock
@@ -139,15 +147,15 @@ async def serve_station(sock, args, worker, version):
             await writer.drain()
 
         try:
-            if await reader.readexactly(len(expected)) != expected:
+            if await asyncio.wait_for(reader.readexactly(len(expected)), timeout=HANDSHAKE_TIMEOUT) != expected:
                 return
             if active is not None and not active.peer_eof and active.exception() is None:
                 return
             active = reader
             worker.air.controller_attached()
-            await send(expected)
+            await asyncio.wait_for(send(expected), timeout=HANDSHAKE_TIMEOUT)
             await serve_frames(reader, send, Controller(reader), args.max_reply_bytes, args.installation, version)
-        except (asyncio.IncompleteReadError, ConnectionError):
+        except (asyncio.IncompleteReadError, ConnectionError, TimeoutError):
             pass
         finally:
             if active is reader:
@@ -157,7 +165,7 @@ async def serve_station(sock, args, worker, version):
                 await writer.wait_closed()
 
     def accept(reader, writer):
-        if stopping:
+        if stopping or len(clients) >= MAX_CLIENTS:
             writer.transport.abort()
             return
         task = asyncio.create_task(session(reader, writer))
@@ -189,8 +197,8 @@ async def bridge(args):
     try:
         expected = identity(args)
         tx.write(expected)
-        await tx.drain()
-        if await rx.readexactly(len(expected)) != expected:
+        await asyncio.wait_for(tx.drain(), timeout=HANDSHAKE_TIMEOUT)
+        if await asyncio.wait_for(rx.readexactly(len(expected)), timeout=HANDSHAKE_TIMEOUT) != expected:
             raise RuntimeError("This station does not match the installed radio controller")
         await relay(rx, tx)
     except BaseException:
@@ -245,7 +253,7 @@ async def relay(rx, tx):
             os.set_blocking(fd, True)
 
 
-def run_published():
+def run_published(argv=None):
     """Run the precise worker command installed for this station without stdio."""
     import argparse
     import tomllib
@@ -254,12 +262,13 @@ def run_published():
 
     parser = argparse.ArgumentParser(description="Run this installed radio station independently of MASC")
     parser.add_argument("--state-dir", type=Path, required=True, help="Existing persistent state allocated by MASC")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     package = Path(__file__).resolve().parent
     manifest = tomllib.loads(read_private_file(package / "lane.toml", secret=True).decode())
     command = manifest["command"]
     if (command[1:3] != ["-B", "worker.py"] or not Path(command[0]).is_absolute()
-            or "--station-socket" not in command or "--station-service" in command):
+            or "--station-socket" not in command or "--base-path" not in command
+            or "--station-service" in command):
         parser.error("Publish the radio package with --station-socket first")
     state = args.state_dir.resolve(strict=True)
     base = Path(command[command.index("--base-path") + 1])

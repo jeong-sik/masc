@@ -172,8 +172,8 @@ test("a visual-only stage retires a pending voice decode but keeps the video", a
 });
 
 test("restoring sound retries only the blocked stage video at the current live position", async () => {
-  for (const action of ["mute", "volume", "hear"]) {
-    const { radio, video, elements, advance } = receiver();
+  for (const action of ["mute", "volume", "music", "hear"]) {
+    const { radio, video, mixer, elements, advance } = receiver();
     const state = { state: "live", playing: null, stage: stage(5) };
     video.paused = true;
     video.play = async () => { throw Object.assign(new Error(), { name: "NotAllowedError" }); };
@@ -182,12 +182,15 @@ test("restoring sound retries only the blocked stage video at the current live p
     assert.equal(elements.hear.hidden, false);
     if (action === "mute") radio.toggleMute();
     if (action === "volume") radio.setVolume(0);
+    if (action === "music") mixer.toggleMute("music");
+    assert.equal(elements.hear.hidden, action !== "hear");
     advance(3);
     radio.sync(state, 3);
     assert.equal(elements.hear.hidden, action !== "hear");
     video.play = media().play;
     if (action === "mute") radio.toggleMute();
     if (action === "volume") radio.setVolume(55);
+    if (action === "music") mixer.toggleMute("music");
     if (action === "hear") radio.unmuteNow();
     await flush();
     radio.sync(state, 3);
@@ -195,6 +198,30 @@ test("restoring sound retries only the blocked stage video at the current live p
     assert.equal(elements.hear.hidden, true);
     radio.stop();
   }
+});
+
+test("a video blocked while Music is silent waits for both faders before retrying", async () => {
+  const { radio, mixer, video, elements, advance } = receiver();
+  const live = { state: "live", playing: null, stage: stage(5) };
+  video.play = async () => { throw new Error("blocked"); };
+  radio.sync(live);
+  mixer.setLevel("music", 0);
+  await flush();
+  assert.equal(elements.hear.hidden, true);
+  radio.sync(live);
+  assert.equal(elements.hear.hidden, true);
+  video.play = media().play;
+  radio.toggleMute();
+  radio.toggleMute();
+  assert.deepEqual(video.plays, []);
+  advance(4);
+  mixer.setLevel("music", 50);
+  mixer.setLevel("music", 80);
+  await flush();
+  assert.deepEqual(video.plays, [9]);
+  assert.equal(video.muted, false);
+  assert.equal(elements.hear.hidden, true);
+  radio.stop();
 });
 
 test("a late stage pause can request Hear and retry once at the current live time", async () => {
@@ -245,7 +272,7 @@ test("a late rejection from an earlier load of the same video cannot request a t
 });
 
 test("a blocked video yields to speech and its prompt follows the current stage", async () => {
-  const { radio, video, elements, decodes, starts } = receiver();
+  const { radio, video, mixer, elements, decodes, starts } = receiver();
   const cue = { state: "live", playing: null, stage: stage(5) };
   video.play = async () => { throw new Error("blocked"); };
   radio.sync(cue);
@@ -259,6 +286,8 @@ test("a blocked video yields to speech and its prompt follows the current stage"
   video.play = media().play;
   radio.toggleMute();
   radio.toggleMute();
+  mixer.toggleMute("music");
+  mixer.toggleMute("music");
   assert.deepEqual(video.plays, []);
   assert.equal(starts.length, 1);
   radio.sync(cue, 16);
@@ -1092,7 +1121,8 @@ function videoReceiver(options = {}) {
     pause() { signal(2); },
     blocked() { events.onAutoplayBlocked(); },
     position(seconds) { at = seconds; },
-    failed() { events.onError({ data: 5 }); },
+    failed(data = 5) { events.onError({ data }); },
+    get events() { return events; },
   };
 }
 
@@ -1108,6 +1138,66 @@ test("the music mute on YouTube is not reported as an autoplay error", async () 
   assert.equal(r.elements.hear.hidden, true);
   assert.equal(r.radio.youtubePlayback(), "playing");
   assert.equal(r.loads.length, 1);
+  r.radio.stop();
+});
+
+test("a Music mute keeps the matched YouTube route through autoplay and startup timeouts", async () => {
+  for (const signal of ["blocked", "timeout"]) {
+    const timers = new Set();
+    const r = videoReceiver({ timers: {
+      setTimeout(fn) { timers.add(fn); return fn; },
+      clearTimeout(fn) { timers.delete(fn); },
+    } });
+    const matched = id => withOriginal(track(id, { apple_song: "111", fallback_video: "A".repeat(11) }));
+    r.mixer.toggleMute("music");
+    r.radio.sync(matched("first"));
+    await flush();
+    const first = r.events;
+    if (signal === "blocked") first.onAutoplayBlocked();
+    else for (const fire of [...timers]) fire();
+    assert.deepEqual(r.audio.plays, []);
+    assert.equal(r.elements.hear.hidden, true);
+    r.radio.toggleMute();
+    r.radio.toggleMute();
+    await flush();
+    assert.deepEqual(r.loads, [2]);
+    r.advance(4);
+    r.mixer.toggleMute("music");
+    await flush();
+    assert.deepEqual(r.loads, [2, 6]);
+    first.onAutoplayBlocked();
+    first.onError({ data: 150 });
+    assert.deepEqual(r.audio.plays, []);
+    r.playing(6);
+    assert.equal(r.radio.youtubePlayback(), "playing");
+    r.radio.sync(matched("next"));
+    await flush();
+    assert.deepEqual(r.loads, [2, 6, 2]);
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.stop();
+  }
+});
+
+test("Music mute defers an unbacked YouTube retry but still honors an embedding error", async () => {
+  const r = videoReceiver();
+  const song = track("first", { video: "A".repeat(11) });
+  r.mixer.setLevel("music", 0);
+  r.radio.sync(song);
+  await flush();
+  r.failed();
+  r.radio.sync(song, 3);
+  await flush();
+  assert.deepEqual(r.loads, [2]);
+  assert.equal(r.elements.hear.hidden, true);
+  r.mixer.reset();
+  await flush();
+  assert.deepEqual(r.loads, [2, 5]);
+  r.mixer.toggleMute("music");
+  r.radio.sync(withOriginal(track("next", { apple_song: "111", fallback_video: "B".repeat(11) })));
+  await flush();
+  r.failed(150);
+  assert.deepEqual(r.audio.plays, [2]);
+  assert.equal(r.audio.src, original.audio_url);
   r.radio.stop();
 });
 
@@ -1315,15 +1405,19 @@ test("late buffering timeouts respect the listener, playback progress and statio
 });
 
 test("a stalled video waits for audible output and a fresh return before switching", async () => {
-  for (const action of ["mute", "volume", "return", "return-cut"]) {
+  for (const action of ["mute", "volume", "music-mute", "music-zero", "return", "return-cut"]) {
     const r = await bufferingVideo({ seek: action.startsWith("return") });
     if (action === "mute") r.radio.toggleMute();
     else if (action === "volume") r.radio.setVolume(0);
+    else if (action === "music-mute") r.mixer.toggleMute("music");
+    else if (action === "music-zero") r.mixer.setLevel("music", 0);
     else r.radio.onVisible();
     await r.expire();
-    assert.deepEqual(r.audio.plays, []);
+    assert.deepEqual(r.audio.plays, [], action);
     if (action === "mute") r.radio.toggleMute();
     else if (action === "volume") r.radio.setVolume(75);
+    else if (action === "music-mute") r.mixer.toggleMute("music");
+    else if (action === "music-zero") r.mixer.setLevel("music", 45);
     else r.radio.sync(announcedSong(action === "return-cut" ? 4 : 52, { track: r.clip.playing.track }));
     await flush();
     assert.deepEqual(r.audio.plays, action === "return-cut" ? [] : [0], action);
@@ -4343,6 +4437,8 @@ test("silent YouTube errors fall through once while muted autoplay signals do no
       assert.equal(elements.hear.hidden, true);
       assert.deepEqual(audio.plays, []);
       radio.setVolume(60);
+      await flush();
+      handlers[1].onReady();
       await flush();
       assert.deepEqual(audio.plays, []);
       assert.deepEqual(loads, [2, 2]);

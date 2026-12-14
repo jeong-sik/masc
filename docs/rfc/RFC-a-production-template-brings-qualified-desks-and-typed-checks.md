@@ -186,7 +186,7 @@ argv = ["sh", "-c", "tar -xf harness.tar && sh harness/check.sh deliverable.tar"
 steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼 수 있는 실패 단계
 ```
 
-**검사 정의.** 한 그룹은 이름 붙은 검사 정의를 여럿 둘 수 있다(`[check.<이름>]`). 이름은 그룹 id 와 같은 문법이다. 네 칸(`image`, `harness_sha256`, `argv`, `steps`)이 한 검사 정의다. masc 는 네 칸으로 정의 다이제스트를 만들어 기록마다 남긴다. `harness_sha256` 이 없으면 검사 도구는 `Harness_unset` 으로 거절한다. 빈 문자열로 자리를 채우지 않는다.
+**검사 정의.** 한 그룹은 이름 붙은 검사 정의를 여럿 둘 수 있다(`[check.<이름>]`). 이름은 그룹 id 와 같은 문법이다. 네 칸(`image`, `harness_sha256`, `argv`, `steps`)이 한 검사 정의다. 정의의 `steps` 가 비었거나 이름이 겹치면 그룹 파서가 그 파일을 거절한다. 저장도, 읽기도 같다. masc 는 네 칸으로 정의 다이제스트를 만들어 기록마다 남긴다. `harness_sha256` 이 없으면 검사 도구는 `Harness_unset` 으로 거절한다. 빈 문자열로 자리를 채우지 않는다.
 
 **저장.** `saveKeeperGroup` 의 `checks` 인자는 이름 붙은 정의 목록이다. 빼면 파일의 정의를 그대로 두고, 빈 목록을 보내야 지운다. 그래서 지시문만 고치는 저장이 검사 정의를 지우지 않는다.
 
@@ -223,7 +223,7 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
 
 - 닫힌 합으로 읽는다. 아래 경우는 판정이 아니다.
   - 모르는 `result`
-  - 빈 `steps`, 같은 이름이 두 번 나온 `steps`, 정의의 `steps` 목록에 없는 이름
+  - 판정 JSON 의 `steps` 가 비었거나, 같은 이름이 두 번 나오거나, 정의의 `steps` 목록에 없는 이름을 담은 것. 정의 쪽 오류는 여기까지 오지 않는다. 위 「검사 정의」에서 그룹 파서가 거절한다.
   - `reason` 이 없는 `stopped`
   - 마지막 줄이 JSON 이 아닌 것
 - 판정이 아니면 그 출력은 「판정 아님」 기록으로 남고 `out.check_invalid` 가 울린다. 판정을 편한 기본값으로 바꾸지 않는다(`strict_parse_no_default`).
@@ -308,7 +308,10 @@ steps = ["schema", "render", "text-overlap", "provenance"]   # 이 검사가 낼
   - 그래서 커밋된 결함 반려에만 줄이 있고, 커밋된 결함 반려에는 모두 줄이 있다. 같은 검증 id 는 한 번만 들어간다.
   - 줄을 따로 쓰면 둘 중 하나가 생긴다. 커밋되지 않은 반려가 기준이 되어 거짓 `Not_shrinking` 이 나거나, 커밋된 반려가 빠져 상한이 처음으로 돌아간다.
   - backlog 를 읽지 못하면 판정 커밋도 지금처럼 되지 않는다. 그래서 이력을 읽지 못한 채 진척을 적는 경우가 없다.
-- release 는 Task 의 상태만 바꾸니(`lib/workspace/workspace_task.ml` release) 이 칸은 남는다. 지우는 것은 Task 를 지울 때뿐이다.
+- 이 칸은 Task 레코드(`Masc_domain.task`) 안에 둔다. backlog 의 반려 관계 두 목록(`pending_completion_rejections`, `delivered_completion_rejections`)과는 다른 자리다.
+  - release 하는 두 경로(`recover_owned_task_to_todo_r`, `release_unroutable_rejected_task_r`)는 반려 관계를 `retire_rejections` 로 걸러 낸다(`lib/workspace/workspace_task.ml`). Task 레코드는 `{ task with task_status = Todo }` 로 복사한다. 바꾸는 것은 상태와, 인계가 있으면 `handoff_context` 뿐이다. 그래서 이 칸은 남는다.
+  - 반려 관계에 이 목록을 두면 release 한 번에 사슬이 지워진다. 그 자리에 두지 않는다.
+  - 지우는 것은 Task 를 지울 때뿐이다.
 - 진척 갈래는 판정 사건(`Verification_verdict`)에도 싣는다. 대시보드는 Task 의 이 칸을 읽어 보인다.
 
 **사슬과 진척.** 사슬은 Task 하나이고, 승인으로 끝난다. release 로는 끝나지 않는다. 다음에 맡는 Keeper 가 같은 결함을 고친다.

@@ -350,6 +350,25 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(old.air_view("main", self.now)["playing"])
         self.assertTrue(old.observe_air(live, 5))
         self.assertFalse(old.observe_air(live, 2))
+        demand = {**info, "channels": [{**info["channels"][0], "schedule_mode": "on_demand"},
+                                       info["channels"][1]]}
+        old.observe_station(demand, 6)
+        old.observe_station(info, 7)
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+        self.assertTrue(old.observe_air(live, 8))
+        self.assertTrue(old.observe_station({**demand, "selected_channel": "main", "schedule": []}, 9))
+        self.assertTrue(old.observe_station({**info, "selected_channel": "main", "schedule": []}, 10))
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+
+    async def test_old_station_document_cannot_override_a_reconfirmed_schedule(self):
+        info = await (await self.get("/station")).json()
+        old = Continuity()
+        old.observe_station(info, 1)
+        old.observe_station(info, 4)
+        self.assertFalse(old.observe_station({**info, "schedule": []}, 3))
+        self.assertFalse(old.observe_station({**info, "station": {**info["station"], "mode": "off"}}, 2))
+        self.assertTrue(old.live)
+        self.assertIsNotNone(old.window("main", self.now))
 
     async def test_early_signoff_replaces_cached_window_but_preserves_next_show(self):
         info = await (await self.get("/station")).json()

@@ -116,14 +116,18 @@ class Continuity:
         self.tracks.pop(cid, None)
         self.last_content.pop(cid, None)
 
-    def _mode(self, mode, seq):
-        if mode != "live" and seq > self.revoked_at:
+    def _revoke(self, seq):
+        if seq > self.revoked_at:
             # An earlier stop still invalidates pre-stop music on OTHER channels,
             # even when a subsequent live observation was delivered first.
             self.revoked_at = seq
             for cid in set(self.playing) | set(self.tracks) | set(self.last_content):
                 if self.air_at.get(cid, -1) <= seq:
                     self._forget(cid)
+
+    def _mode(self, mode, seq):
+        if mode != "live":
+            self._revoke(seq)
         if seq >= self.mode_at:
             self.mode_at = seq
             self.station["mode"] = mode
@@ -140,6 +144,10 @@ class Continuity:
     def _station_mode(self, mode, seq):
         # A change in /station carries no producer clock. A timestamp from
         # before this change cannot date events in the new broadcast.
+        if seq < self.roster_at:
+            if mode != "live":
+                self._revoke(seq)
+            return
         if mode == "live" and self.live:
             # A poll confirming the same mode is not a new start.
             return
@@ -177,15 +185,21 @@ class Continuity:
             for key in set(self.channels) - set(channels):
                 self._retire(key, seq)
             for key, channel in channels.items():
-                if key in self.channels and self.schedule_at.get(key, -1) > seq:
-                    channel = {**channel, "schedule_mode": self.channels[key]["schedule_mode"]}
-                    channels[key] = channel
+                if key not in self.channels:
+                    continue
+                previous = self.channels[key]["schedule_mode"]
+                if self.schedule_at.get(key, -1) > seq:
+                    channels[key] = {**channel, "schedule_mode": previous}
+                elif previous != channel["schedule_mode"]:
+                    # A continuous and an on-demand channel both have an
+                    # empty schedule, but can't inherit each other's music.
+                    self._retire(key, seq)
             self.channels = channels
         # Each response carries all channel names, but only ONE schedule.
         if cid not in self.channels:
             return False
         windows = data["schedule"]
-        if seq <= self.schedule_at.get(cid, -1):
+        if seq < self.schedule_at.get(cid, -1):
             return (station == self.station and channels == self.channels
                     and windows == self.schedule.get(cid))
         self.schedule_at[cid] = seq

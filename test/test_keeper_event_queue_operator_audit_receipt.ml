@@ -59,7 +59,7 @@ let ok = function Ok x -> x | Error detail -> fail detail
 
 (* Exercise the post-auth HTTP handler and request codec with an operation
    whose source commit already made it to disk before the response was lost. *)
-let post state keeper_name body =
+let post ?(committed = true) state keeper_name body =
   let path = "/api/v1/keepers/" ^ keeper_name ^ "/events/operator" in
   let request = Printf.sprintf
       "POST %s HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s"
@@ -86,13 +86,32 @@ let post state keeper_name body =
     | `Close _ | `Yield -> Buffer.contents output
   in
   let raw = drain () in
-  if not (String.starts_with ~prefix:"HTTP/1.1 200 " raw) then fail raw;
+  let prefix = if committed then "HTTP/1.1 200 " else "HTTP/1.1 409 " in
+  if not (String.starts_with ~prefix raw) then fail raw;
   let start = Re.Group.stop (Re.exec (Re.compile (Re.str "\r\n\r\n")) raw) 0 in
   let receipt = Yojson.Safe.from_string (String.sub raw start (String.length raw - start)) in
-  check bool "committed operation" true (member "ok" receipt |> Yojson.Safe.Util.to_bool);
-  member "result" receipt
+  check bool "committed operation" committed (member "ok" receipt |> Yojson.Safe.Util.to_bool);
+  member (if committed then "result" else "error") receipt
 
-let test_replay failure () =
+module Intent = Masc.Keeper_paused_work_disposition_receipt
+
+let save_intent config ~at (transfer : P.accepted_transfer) =
+  let receipt : Intent.t =
+    { keeper_name = transfer.from_keeper
+    ; expected_trace_id = ok (Keeper_id.Trace_id.of_string "source-trace")
+    ; operator_operation_id = transfer.operator_operation_id
+    ; requested_at = at
+    ; operation = Transfer_owner
+        { from_keeper = transfer.from_keeper; to_keeper = transfer.to_keeper
+        ; target_trace_id = transfer.target_trace_id; source = transfer.source
+        ; source_incarnation = transfer.source_incarnation
+        ; continuation_binding = Intent.continuation_binding_of_source transfer.source } } in
+  match ok (Intent.with_keeper_lock config ~keeper_name:transfer.from_keeper
+              (fun lock -> Intent.save_if_absent lock config receipt)) |> ok with
+  | Created -> ()
+  | Existing _ -> fail "intent already present"
+
+let with_transfer run =
   let base_path = Filename.temp_dir "transfer-projection-" "" in
   Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
   Eio_main.run @@ fun env ->
@@ -103,8 +122,6 @@ let test_replay failure () =
   let config = Masc.Mcp_server.workspace_config state in
   let from_keeper = "transfer-from" and to_keeper = "transfer-to" in
   let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
-  let outbox () = S.transition_outbox (load from_keeper) in
-  let target () = S.pending_selections (load to_keeper) in
   let set_target trace =
     let meta = ok (Masc_test_deps.meta_of_json_fixture
                       (`Assoc ["name", `String to_keeper; "trace_id", `String trace])) in
@@ -121,10 +138,6 @@ let test_replay failure () =
   let transfer : P.accepted_transfer =
     { from_keeper; to_keeper; operator_operation_id = "move-to-target"
     ; source; source_incarnation = selected.admitted_revision; target_trace_id = trace } in
-  let receipt = match ok (P.transfer_pending_accepted_result
-                           ~base_path ~keeper_name:from_keeper ~applied_at:2. ~transfer ()) with
-    | Transition_applied receipt -> receipt
-    | _ -> fail "expected a new transfer" in
   let request = Yojson.Safe.to_string (`Assoc
     [ "schema", `String "keeper_event_queue.operator.request.v2"
     ; "action", `String "transfer"
@@ -132,6 +145,54 @@ let test_replay failure () =
     ; "source_incarnation", `String (Int64.to_string transfer.source_incarnation)
     ; "operator_operation_id", `String transfer.operator_operation_id
     ; "target_keeper", `String to_keeper ]) in
+  run ~base_path ~state ~sw ~config ~set_target ~request transfer
+
+let fresh action () =
+  with_transfer @@ fun ~base_path ~state ~sw ~config ~set_target:_ ~request
+       (transfer : P.accepted_transfer) ->
+  let from_keeper, to_keeper = transfer.from_keeper, transfer.to_keeper in
+  let source_meta = ok (Masc_test_deps.meta_of_json_fixture
+      (`Assoc ["name", `String from_keeper; "trace_id", `String "source-trace"])) in
+  ok (Masc.Keeper_meta_store.replace_snapshot config source_meta);
+  (match Masc.Keeper_owner_registry.install_from_store ~sw ~operation_runner:None config with
+   | Ok _ -> ()
+   | Error err -> fail (Masc.Keeper_owner_registry.install_error_to_string err));
+  ignore (Masc.Keeper_registry.For_testing.register ~base_path from_keeper source_meta);
+  Fun.protect ~finally:Masc.Keeper_registry.For_testing.clear @@ fun () ->
+  let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+  let source = load from_keeper in
+  match action with
+  | `Ready ->
+    let result = post state from_keeper request in
+    check string "HTTP applied" "applied" (member "status" result |> Yojson.Safe.Util.to_string);
+    check bool "moved and projected" true
+      (S.pending_selections (load from_keeper) = [] && S.transition_outbox (load from_keeper) = []
+       && S.accepted_transfer_projections (load to_keeper) = [transfer])
+  | (`Conflicting_id | `Paused) as conflict ->
+    (match conflict with
+     | `Paused -> save_intent config ~at:2. transfer
+     | `Conflicting_id ->
+       let other = {transfer with source = {transfer.source with post_id = "different"}} in
+       let history = Masc.Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name:to_keeper in
+       ignore (ok (P.project_accepted_transfer_guarded_result ~history ~base_path
+         ~keeper_name:to_keeper ~transfer:other ~after_commit:ignore
+         ~authorize_first_projection:(fun () -> Ok ()))));
+    let target = load to_keeper in
+    ignore (post ~committed:false state from_keeper request);
+    check bool "refused before source mutation" true
+      (source = load from_keeper && target = load to_keeper)
+
+let test_replay failure () =
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target ~request
+       (transfer : P.accepted_transfer) ->
+  let from_keeper, to_keeper, source = transfer.from_keeper, transfer.to_keeper, transfer.source in
+  let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+  let outbox () = S.transition_outbox (load from_keeper) in
+  let target () = S.pending_selections (load to_keeper) in
+  let receipt = match ok (P.transfer_pending_accepted_result
+                           ~base_path ~keeper_name:from_keeper ~applied_at:2. ~transfer ()) with
+    | Transition_applied receipt -> receipt
+    | _ -> fail "expected a new transfer" in
   let replay status =
     let result = post state from_keeper request in
     check string "same transition" receipt.transition_id
@@ -185,7 +246,10 @@ let () =
       ; test_case "cancellation propagates" `Quick test_cancellation
       ]
     ; "transfer",
-      [ test_case "target changed before acceptance" `Quick (test_replay `Target)
+      [ test_case "new move commits both owners" `Quick (fresh `Ready)
+      ; test_case "conflicting target id keeps the source" `Quick (fresh `Conflicting_id)
+      ; test_case "HTTP cannot take over an unacknowledged paused intent" `Quick (fresh `Paused)
+      ; test_case "target changed before acceptance" `Quick (test_replay `Target)
       ; test_case "source ledger unavailable after acceptance" `Quick (test_replay `Ledger)
       ]
     ]

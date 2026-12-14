@@ -594,32 +594,64 @@ let enqueue_stimulus_once_durable_result ?not_before ~base_path name stimulus =
   | Error error -> stimulus_intake_refused error
 ;;
 
+let validate_transfer_target ~base_path name ~(transfer : accepted_transfer) () =
+  if not (String.equal name transfer.to_keeper)
+  then Error (Transfer_target_name_mismatch { expected = transfer.to_keeper; actual = name })
+  else
+    (* On a cold replay large metadata can otherwise submit CPU work to
+       the shared worker that is waiting for the same intake fence. *)
+    let read () = Keeper_meta_store.read_meta (Workspace.default_config base_path) name in
+    match Eio_guard.run_in_systhread ~label:"transfer-target-meta" read with
+    | Error detail -> Error (Transfer_target_metadata_read_failed detail)
+    | Ok None -> Error Transfer_target_metadata_absent
+    | Ok (Some meta) when not (String.equal meta.name name) ->
+      Error (Transfer_target_name_mismatch {expected = name; actual = meta.name})
+    | Ok (Some meta)
+      when not (Keeper_id.Trace_id.equal meta.runtime.trace_id transfer.target_trace_id) ->
+      Error Transfer_target_trace_changed
+    | Ok (Some _) -> Ok ()
+;;
+
+let check_fresh_transfer_result ~intake_token ~base_path ~(transfer : accepted_transfer) =
+  let open Result.Syntax in
+  let keeper_name = transfer.to_keeper in
+  if not (Keeper_shutdown_intake_fence.intake_token_matches intake_token ~base_path ~keeper_name)
+  then Error "new transfer requires the target intake fence"
+  else
+    let* () = validate_transfer_target ~base_path keeper_name ~transfer ()
+      |> Result.map_error transfer_target_error_to_string in
+    Keeper_event_queue_persistence.check_fresh_transfer_result
+      ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name)
+      ~base_path ~keeper_name ~transfer
+;;
+
+let confirm_bound_transfer_result ~intake_token ~base_path ~(transfer : accepted_transfer) =
+  let open Result.Syntax in
+  let keeper_name = transfer.to_keeper in
+  if not (Keeper_shutdown_intake_fence.intake_token_matches intake_token ~base_path ~keeper_name)
+  then Error "transfer confirmation requires the target intake fence"
+  else
+    let* result =
+      Keeper_event_queue_persistence.project_accepted_transfer_guarded_result
+        ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name)
+        ~authorize_first_projection:(fun () -> Error "target binding is no longer present")
+        ~base_path ~keeper_name ~transfer ~after_commit:(publish_pending ~base_path keeper_name) in
+    match result with
+    | First_projection_rejected detail -> Error detail
+    | Transfer_projection_result Transfer_already_projected -> Ok ()
+    | Transfer_projection_result Transfer_projected -> Error "confirmation attempted a first projection"
+;;
+
 let project_accepted_transfer_durable_result
       ?intake_token
       ~base_path
       name
       ~transfer
   =
-  let validate_target_identity () =
-    let config = Workspace.default_config base_path in
-    if not (String.equal name transfer.to_keeper)
-    then
-      Error
-        (Transfer_target_name_mismatch
-           { expected = transfer.to_keeper; actual = name })
-    else
-      match Keeper_meta_store.read_meta config name with
-    | Error detail -> Error (Transfer_target_metadata_read_failed detail)
-    | Ok None -> Error Transfer_target_metadata_absent
-    | Ok (Some meta)
-      when not (Keeper_id.Trace_id.equal meta.runtime.trace_id transfer.target_trace_id) ->
-      Error Transfer_target_trace_changed
-    | Ok (Some _) -> Ok ()
-  in
   let project () =
     Keeper_event_queue_persistence.project_accepted_transfer_guarded_result
       ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name:name)
-      ~authorize_first_projection:validate_target_identity
+      ~authorize_first_projection:(validate_transfer_target ~base_path name ~transfer)
       ~base_path
       ~keeper_name:name
       ~after_commit:(publish_pending ~base_path name)

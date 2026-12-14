@@ -517,9 +517,125 @@ let test_later_identical_source_transfers_as_new_incarnation () =
     (List.length (State.accepted_transfer_projections target))
 ;;
 
+let transfer_receipt ~from_keeper ~to_keeper ~source_trace ~target_trace
+      (request : Transaction.request) : Receipt.t =
+  { keeper_name = from_keeper
+  ; expected_trace_id = source_trace
+  ; operator_operation_id = request.operator_operation_id
+  ; requested_at = 2.
+  ; operation = Receipt.Transfer_owner
+      { from_keeper; to_keeper; target_trace_id = target_trace
+      ; source = request.source; source_incarnation = request.source_incarnation
+      ; continuation_binding = request.continuation_binding }
+  }
+;;
+
+let stage_source_ack ?(applied_at = 2.) config ~from_keeper ~to_keeper ~source_trace ~target_trace
+      (request : Transaction.request) =
+  let receipt = transfer_receipt ~from_keeper ~to_keeper
+      ~source_trace ~target_trace request in
+  (match
+     Receipt.with_keeper_lock config ~keeper_name:from_keeper (fun lock ->
+       Receipt.save_if_absent lock config receipt)
+   with
+   | Ok (Ok Receipt.Created) -> ()
+   | Ok (Ok (Receipt.Existing _)) -> Alcotest.fail "prepared receipt already existed"
+   | Ok (Error detail) | Error detail -> Alcotest.fail detail);
+  let causal : Keeper_registry_event_queue.accepted_transfer =
+    { source = request.source
+    ; source_incarnation = request.source_incarnation
+    ; operator_operation_id = request.operator_operation_id
+    ; from_keeper
+    ; to_keeper
+    ; target_trace_id = target_trace
+    }
+  in
+  (* The source ACK is only a fixture precondition here. *)
+  ignore
+    (Keeper_registry_event_queue.transfer_pending_accepted_result
+       ~base_path:config.Workspace.base_path
+       from_keeper
+       ~applied_at
+       ~transfer:causal
+     |> Result.map_error Keeper_registry_event_queue.transfer_pending_error_to_string
+     |> require_ok "simulate committed source ACK")
+;;
+
+let test_wrong_transfer_time () =
+  with_transfer_lane @@ fun config from_keeper to_keeper source_meta target_meta request ->
+  let base_path = config.Workspace.base_path in
+  stage_source_ack ~applied_at:3. config ~from_keeper ~to_keeper
+    ~source_trace:source_meta.runtime.trace_id ~target_trace:target_meta.runtime.trace_id request;
+  let run = Transaction.transfer_pending config ~from_keeper ~to_keeper request
+    |> Result.map_error Transaction.error_to_string |> require_ok "load stored intent" in
+  (match run.projection with
+   | Committed_followup_failed (Receipt_conflict _) -> ()
+   | _ -> Alcotest.fail "a mismatched ACK time authorized transfer");
+  let load keeper_name = Persistence.load_state_result ~base_path ~keeper_name
+      |> require_ok "inspect transfer" in
+  Alcotest.(check int) "outbox retained" 1 (List.length (State.transition_outbox (load from_keeper)));
+  Alcotest.(check bool) "target untouched" true (State.pending_selections (load to_keeper) = [])
+;;
+
+let test_metadata_owner source_side () =
+  with_transfer_lane @@ fun config from_keeper to_keeper _ _ request ->
+  let base_path = config.Workspace.base_path in
+  let name = if source_side then from_keeper else to_keeper in
+  let path = Keeper_types_profile.keeper_meta_path config name in
+  let before = In_channel.with_open_bin path In_channel.input_all in
+  let fields = Yojson.Safe.Util.to_assoc (Yojson.Safe.from_string before) in
+  let other = `Assoc (List.map (function
+    | "name", _ -> "name", `String "different-keeper"
+    | field -> field) fields) in
+  Fs_compat.save_file_atomic path (Yojson.Safe.to_string other)
+  |> require_ok "change metadata owner without rotating trace";
+  (match Transaction.transfer_pending config ~from_keeper ~to_keeper request with
+   | Error {cause = Transaction.Durable_meta_read_failed {keeper_name; _}; _} ->
+     Alcotest.(check string) "owner checked" name keeper_name
+   | _ -> Alcotest.fail "wrong metadata owner was accepted");
+  Alcotest.(check bool) "no paused disposition" true
+    (Receipt.load config ~keeper_name:from_keeper ~operator_operation_id:request.operator_operation_id
+     = Ok None);
+  let state = Persistence.load_state_result ~base_path ~keeper_name:from_keeper
+    |> require_ok "inspect source" in
+  Alcotest.(check int) "source retained" 1 (List.length (State.pending_selections state))
+;;
+
+let test_new_transfer_checks () =
+  with_transfer_lane @@ fun config from_keeper to_keeper _ target_meta request ->
+  let base_path = config.Workspace.base_path in
+  let check_transfer target =
+    Transaction.transfer_pending config ~from_keeper ~to_keeper:target request in
+  let load keeper_name = Persistence.load_state_result ~base_path ~keeper_name
+    |> require_ok "observe queue before transfer" in
+  let source_before = load from_keeper in
+  (match check_transfer (" " ^ to_keeper ^ " ") with
+   | Error { cause = Transaction.Invalid_request _; _ } -> ()
+   | _ -> Alcotest.fail "an invalid target reached intake");
+  let existing : Persistence.accepted_transfer =
+    { from_keeper; to_keeper; source_incarnation = request.source_incarnation
+    ; source = {post_id = "first"; urgency = Low; arrived_at = 1.; payload = Bootstrap}
+    ; operator_operation_id = request.operator_operation_id
+    ; target_trace_id = target_meta.runtime.trace_id } in
+  ignore (Persistence.project_accepted_transfer_guarded_result
+      ~history:(Keeper_reaction_ledger.transfer_history ~base_path ~keeper_name:to_keeper)
+      ~base_path ~keeper_name:to_keeper ~transfer:existing ~after_commit:ignore
+      ~authorize_first_projection:(fun () -> Ok ())
+    |> require_ok "install a conflicting target operation");
+  let target_before = load to_keeper in
+  (match check_transfer to_keeper with
+   | Error { cause = Transaction.Target_queue_validation_failed _; _ } -> ()
+   | Error error -> Alcotest.fail (Transaction.error_to_string error)
+   | Ok _ -> Alcotest.fail "source was committed before checking the destination");
+  Alcotest.(check bool) "both queues unchanged" true
+    (source_before = load from_keeper && target_before = load to_keeper);
+  Alcotest.(check bool) "no intent to replay" true (Receipt.load config ~keeper_name:from_keeper
+      ~operator_operation_id:request.operator_operation_id = Ok None)
+;;
+
 let test_projection_interruption failure () =
   with_transfer_lane
-  @@ fun config from_keeper to_keeper _source_meta _target_meta request ->
+  @@ fun config from_keeper to_keeper source_meta target_meta request ->
   let base_path = config.Workspace.base_path in
   let load keeper_name =
     Persistence.load_state_result ~base_path ~keeper_name |> require_ok "load queue"
@@ -539,6 +655,8 @@ let test_projection_interruption failure () =
   let expected_stage =
     match failure with
     | `Target ->
+      stage_source_ack config ~from_keeper ~to_keeper
+        ~source_trace:source_meta.runtime.trace_id ~target_trace:target_meta.runtime.trace_id request;
       Fs_compat.mkdir_p target_directory;
       Unix.mkdir snapshot 0o700;
       Transaction.Target_enqueue
@@ -592,50 +710,54 @@ let test_projection_interruption failure () =
   | `Ledger -> Alcotest.(check bool) "no duplicate after consumption" true (pending () = [])
 ;;
 
+let test_unconfirmed_intent () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_transfer_lane
+  @@ fun config from_keeper to_keeper source_meta target_meta request ->
+  let base_path = config.Workspace.base_path in
+  let receipt = transfer_receipt ~from_keeper ~to_keeper
+      ~source_trace:source_meta.runtime.trace_id ~target_trace:target_meta.runtime.trace_id request in
+  let path = receipt_path config ~keeper_name:from_keeper
+      ~operator_operation_id:request.operator_operation_id in
+  let directory = Filename.dirname path in
+  let before_stage stage =
+    if stage = Keeper_fs.Parent_directory_fsync_after_rename then
+      raise (Unix.Unix_error (Unix.EIO, "fsync", directory)) in
+  (match Keeper_fs.For_testing.save_json_durable_atomic ~before_stage
+           ~ownership_root:(Workspace.masc_dir config) ~pretty:false path (Receipt.to_yojson receipt) with
+   | Error {renamed = true; _} -> ()
+   | Error error -> Alcotest.fail (Keeper_fs.durable_write_error_to_string error)
+   | Ok () -> Alcotest.fail "expected a failed directory sync after rename");
+  let transfer () = Transaction.transfer_pending config ~from_keeper ~to_keeper request in
+  let state name = Persistence.load_state_result ~base_path ~keeper_name:name
+      |> require_ok "observe paused transfer" in
+  let source, target = state from_keeper, state to_keeper in
+  let mode = (Unix.stat directory).st_perm in
+  Unix.chmod directory 0o300;
+  Fun.protect ~finally:(fun () -> Unix.chmod directory mode) (fun () ->
+    (match Unix.openfile directory [Unix.O_RDONLY] 0 with
+     | fd -> Unix.close fd; Alcotest.skip ()
+     | exception Unix.Unix_error (Unix.EACCES, _, _) -> ());
+    Alcotest.(check bool) "receipt is visible" true
+      (Receipt.load config ~keeper_name:from_keeper
+         ~operator_operation_id:request.operator_operation_id = Ok (Some receipt));
+    (match transfer () with
+     | Error { cause = Transaction.Receipt_read_failed _; _ } -> ()
+     | Error error -> Alcotest.fail (Transaction.error_to_string error)
+     | Ok _ -> Alcotest.fail "unconfirmed receipt advanced the queues");
+    Alcotest.(check bool) "no source or target mutation" true
+      (source = state from_keeper && target = state to_keeper));
+  let recovered = transfer () |> Result.map_error Transaction.error_to_string
+      |> require_ok "retry receipt confirmation" in
+  Alcotest.(check bool) "kept original intent" true (Receipt.equal recovered.receipt receipt);
+  check_applied ~expected_target:Transaction.Enqueued recovered.projection;
+  assert_converged config ~from_keeper ~to_keeper request.source
+;;
+
 let test_replay_after_source_ack_projects_target () =
   with_transfer_lane (fun config from_keeper to_keeper source_meta target_meta request ->
-    let transfer : Receipt.transfer_owner =
-      { from_keeper
-      ; to_keeper
-      ; target_trace_id = target_meta.runtime.trace_id
-      ; source = request.source
-      ; source_incarnation = request.source_incarnation
-      ; continuation_binding = request.continuation_binding
-      }
-    in
-    let receipt : Receipt.t =
-      { keeper_name = from_keeper
-      ; expected_trace_id = source_meta.runtime.trace_id
-      ; operator_operation_id = request.operator_operation_id
-      ; requested_at = 2.0
-      ; operation = Receipt.Transfer_owner transfer
-      }
-    in
-    (match
-       Receipt.with_keeper_lock config ~keeper_name:from_keeper (fun lock ->
-         Receipt.save_if_absent lock config receipt)
-     with
-     | Ok (Ok Receipt.Created) -> ()
-     | Ok (Ok (Receipt.Existing _)) -> Alcotest.fail "prepared receipt already existed"
-     | Ok (Error detail) | Error detail -> Alcotest.fail detail);
-    let causal : Keeper_registry_event_queue.accepted_transfer =
-      { source = request.source
-      ; source_incarnation = request.source_incarnation
-      ; operator_operation_id = request.operator_operation_id
-      ; from_keeper
-      ; to_keeper
-      ; target_trace_id = target_meta.runtime.trace_id
-      }
-    in
-    (* The source ACK is only a fixture precondition here. *)
-    ignore
-      (Keeper_registry_event_queue.transfer_pending_accepted_result
-         ~base_path:config.Workspace.base_path
-         from_keeper
-         ~applied_at:receipt.requested_at
-         ~transfer:causal
-       |> Result.map_error Keeper_registry_event_queue.transfer_pending_error_to_string
-       |> require_ok "simulate committed source ACK");
+    stage_source_ack config ~from_keeper ~to_keeper
+      ~source_trace:source_meta.runtime.trace_id ~target_trace:target_meta.runtime.trace_id request;
     let replay =
       Transaction.transfer_pending config ~from_keeper ~to_keeper request
       |> Result.map_error Transaction.error_to_string
@@ -939,12 +1061,66 @@ let test_transfer_projects_outbox_sorts_urgency_and_wakes_target () =
       (Atomic.get target_entry.fiber_wakeup))
 ;;
 
+module Fresh = Masc_test_deps.Fresh_process
+
+let single_worker already_committed =
+  with_transfer_lane
+  @@ fun config from_keeper to_keeper source_meta target_meta request ->
+  let env, sw = current_test_context () in
+  let mgr = Eio.Stdenv.domain_mgr env in
+  let pool = Domain_pool.create ~sw ~domain_count:1 mgr in
+  Keeper_event_queue_snapshot_codec.install ~sw mgr;
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests @@ fun () ->
+  Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool) @@ fun () ->
+  let occupied, started = Eio.Promise.create () in
+  let done_, finish = Eio.Promise.create () in
+  let request = {request with operator_operation_id =
+      String.make (Safe_ops.json_parse_offload_min_bytes + 1) 'm'} in
+  if already_committed then (
+    stage_source_ack config ~from_keeper ~to_keeper
+      ~source_trace:source_meta.runtime.trace_id ~target_trace:target_meta.runtime.trace_id request;
+    (* A previous source ACK skips the initial target read. Force a cold
+       large target parse during the guarded destination check. *)
+    let path = Keeper_types_profile.keeper_meta_path config to_keeper in
+    let content = In_channel.with_open_bin path In_channel.input_all in
+    Fs_compat.save_file_atomic path (content ^ String.make Safe_ops.json_parse_offload_min_bytes ' ')
+    |> require_ok "force a cold target read");
+  let transfer expected =
+    let result = Transaction.transfer_pending config ~from_keeper ~to_keeper request
+        |> Result.map_error Transaction.error_to_string |> require_ok "transfer with a busy worker" in
+    check_applied ~expected_target:expected result.projection
+  in
+  Eio.Fiber.both
+    (fun () ->
+      Eio.Promise.await occupied;
+      Fun.protect ~finally:(fun () -> Eio.Promise.resolve finish ()) (fun () ->
+        transfer Transaction.Enqueued;
+        transfer Transaction.Already_present;
+        let observe _ =
+          Receipt.confirm_if_present config ~keeper_name:from_keeper
+            ~operator_operation_id:request.operator_operation_id in
+        let attempted = Receipt.with_keeper_lock config ~keeper_name:from_keeper observe
+          |> require_ok "occupy disposition writer" in
+        Alcotest.(check bool) "busy receipt defers recovery" true (Result.is_error attempted)))
+    (fun () -> Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () ->
+       Eio.Promise.resolve started ();
+       Eio.Promise.await done_))
+;;
+
+let child =
+  { Fresh.all = [false; true]
+  ; name = (function false -> "paused-transfer-worker" | true -> "paused-transfer-cold-target")
+  ; run = single_worker }
+
+
 let () =
   Eio_main.run @@ fun env ->
   if not (Fs_compat.has_fs ()) then Fs_compat.set_fs (Eio.Stdenv.fs env);
   Eio_context.set_env env;
   Eio.Switch.run @@ fun sw ->
   test_switch := Some sw;
+  Fresh.run_requested_case child;
   Alcotest.run
     "keeper paused-work transfer transaction"
     [ ( "Transfer_owner"
@@ -952,6 +1128,19 @@ let () =
             "commit exact pending move"
             `Quick
             test_transfer_commits_exact_pending_move
+        ; Alcotest.test_case "source metadata has another name" `Quick (test_metadata_owner true)
+        ; Alcotest.test_case "target metadata has another name" `Quick (test_metadata_owner false)
+        ; Alcotest.test_case "source receipt time mismatch" `Quick test_wrong_transfer_time
+        ; Alcotest.test_case "refuse a conflicting target before accepting the transfer"
+            `Quick test_new_transfer_checks
+        ; Alcotest.test_case "reconfirm the intent after a failed directory sync"
+            `Quick test_unconfirmed_intent
+        ; Alcotest.test_case "single shared worker occupied during receipt save and replay"
+            `Quick (fun () -> Fresh.check child false ~within_s:30.
+              ~contract:"a paused transfer cannot wait for a worker awaiting the same intake")
+        ; Alcotest.test_case "single shared worker occupied during a cold target replay"
+            `Quick (fun () -> Fresh.check child true ~within_s:30.
+              ~contract:"an existing source ACK needs no shared worker for its first target write")
         ; Alcotest.test_case
             "preserve source outbox on unavailable target"
             `Quick

@@ -28,6 +28,7 @@ type failure =
   | Target_owner_not_active
   | Target_owner_identity_changed
   | Source_queue_validation_failed of string
+  | Target_queue_validation_failed of string
   | Source_transfer_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
   | Target_transfer_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
   | Committed_projection_failed of
@@ -94,6 +95,8 @@ let failure_to_string = function
   | Target_owner_not_active -> "Transfer_owner target Keeper must be active"
   | Target_owner_identity_changed ->
     "Transfer_owner target trace identity changed"
+  | Target_queue_validation_failed detail ->
+    "Transfer_owner target queue validation failed: " ^ detail
   | Source_queue_validation_failed detail ->
     "Transfer_owner source queue validation failed: " ^ detail
   | Source_transfer_shutdown_reserved operation_id ->
@@ -122,11 +125,9 @@ let error_to_string error =
 ;;
 
 let validate_request ~from_keeper ~to_keeper request =
-  if String.equal (String.trim from_keeper) ""
-  then Error "source Keeper must not be empty"
-  else if String.equal (String.trim to_keeper) ""
-  then Error "target Keeper must not be empty"
-  else if String.equal from_keeper to_keeper
+  let* _ = Keeper_id.Keeper_name.of_string from_keeper in
+  let* _ = Keeper_id.Keeper_name.of_string to_keeper in
+  if String.equal from_keeper to_keeper
   then Error "source and target Keepers must differ"
   else if Int64.compare request.source_incarnation 0L < 0
   then Error "source incarnation must not be negative"
@@ -143,9 +144,13 @@ let validate_request ~from_keeper ~to_keeper request =
 ;;
 
 let read_meta config keeper_name =
-  match Keeper_meta_store.read_meta config keeper_name with
+  match Eio_guard.run_in_systhread ~label:"paused-transfer-meta" (fun () ->
+    Keeper_meta_store.read_meta config keeper_name) with
   | Error detail -> Error (Durable_meta_read_failed { keeper_name; detail })
   | Ok None -> Error (Durable_meta_missing keeper_name)
+  | Ok (Some meta) when not (String.equal meta.name keeper_name) ->
+    Error (Durable_meta_read_failed
+      {keeper_name; detail = "metadata belongs to a different Keeper"})
   | Ok (Some meta) -> Ok meta
 ;;
 
@@ -175,6 +180,11 @@ let validate_source_queue config ~from_keeper request =
       ~base_path:config.Workspace.base_path
       ~keeper_name:from_keeper
     |> Result.map_error (fun detail -> Source_queue_validation_failed detail)
+  in
+  let* () =
+    match Keeper_event_queue_state.prior_disposition_by_operation_id request.operator_operation_id state with
+    | None -> Ok ()
+    | Some _ -> Error (Source_queue_validation_failed "source operation id already committed")
   in
   (* Identity and admission revision, not full structural equality: a
      live entry can carry checkpoint retentions the receipt cannot know,
@@ -291,8 +301,12 @@ let ack_source ?intake_token config
     |> Result.map_error (fun detail ->
       Committed_projection_failed { stage = Source_ack; detail })
   in
+  let check_time (committed : Keeper_event_queue_state.transition_receipt) =
+    if Float.equal receipt.requested_at committed.applied_at then Ok committed
+    else Error (Receipt_conflict receipt)
+  in
   match prior with
-  | Some prior_receipt -> Ok prior_receipt
+  | Some prior_receipt -> check_time prior_receipt
   | None ->
     let* current = read_meta config transfer.from_keeper in
     let* () =
@@ -318,7 +332,7 @@ let ack_source ?intake_token config
     (match outcome with
      | Keeper_registry_event_queue.Transition_applied committed_receipt
      | Keeper_registry_event_queue.Transition_already_applied committed_receipt ->
-       Ok committed_receipt
+       check_time committed_receipt
      | Keeper_registry_event_queue.Transition_committed_followup_failed
          { stage; detail; _ } ->
        let stage =
@@ -400,13 +414,24 @@ let receipt_matches_accepted_transfer
   && Int64.equal receipt_transfer.source_incarnation accepted.source_incarnation
 ;;
 
+let confirmed_transfer_result config ~from_keeper ~operator_operation_id =
+  let* receipt = Keeper_paused_work_disposition_receipt.confirm_if_present
+      config ~keeper_name:from_keeper ~operator_operation_id in
+  match receipt with
+  | None -> Ok None
+  | Some receipt ->
+    let* transfer = transfer_of_receipt receipt |> Result.map_error failure_to_string in
+    Ok (Some (accepted_transfer receipt transfer, receipt.requested_at))
+;;
+
 let project_committed_target_if_receipted
       ?intake_token
       config
+      ~applied_at
       ~(transfer : Keeper_registry_event_queue.accepted_transfer)
   =
   let* receipt =
-    Keeper_paused_work_disposition_receipt.load
+    Keeper_paused_work_disposition_receipt.confirm_if_present
       config
       ~keeper_name:transfer.from_keeper
       ~operator_operation_id:transfer.operator_operation_id
@@ -416,7 +441,8 @@ let project_committed_target_if_receipted
   | None -> Ok None
   | Some receipt ->
     let* receipt_transfer = transfer_of_receipt receipt in
-    if receipt_matches_accepted_transfer receipt receipt_transfer transfer
+    if Float.equal receipt.requested_at applied_at
+       && receipt_matches_accepted_transfer receipt receipt_transfer transfer
     then
       target_enqueue ?intake_token config receipt receipt_transfer
       |> Result.map Option.some
@@ -457,10 +483,8 @@ let run_owned
       request
   =
   let* existing =
-    Keeper_paused_work_disposition_receipt.load
-      config
-      ~keeper_name:from_keeper
-      ~operator_operation_id:request.operator_operation_id
+    Keeper_paused_work_disposition_receipt.load_confirmed
+      receipt_lock config ~operator_operation_id:request.operator_operation_id
     |> Result.map_error (fun detail -> Receipt_read_failed detail)
   in
   let* receipt, commit_status =
@@ -471,6 +495,13 @@ let run_owned
     | Some receipt -> Error (Receipt_conflict receipt)
     | None ->
       let* receipt = create_receipt config ~from_keeper ~to_keeper request in
+      let* transfer = transfer_of_receipt receipt in
+      let* () =
+        Keeper_registry_event_queue.check_fresh_transfer_result
+          ~intake_token:target_intake_token ~base_path:config.Workspace.base_path
+          ~transfer:(accepted_transfer receipt transfer)
+        |> Result.map_error (fun detail -> Target_queue_validation_failed detail)
+      in
       (match
          Keeper_paused_work_disposition_receipt.save_if_absent
            receipt_lock

@@ -74,6 +74,19 @@ val with_keeper_lock :
   ('a, string) result
 (** Serialize every disposition operation for one Keeper across processes. *)
 
+val load_confirmed :
+  keeper_lock -> Workspace.config -> operator_operation_id:string ->
+  (t option, string) result
+(** Re-read under this Keeper's lock and confirm the file and parent
+    directory before a stored intent can authorize a new effect. *)
+
+val confirm_if_present :
+  Workspace.config -> keeper_name:string -> operator_operation_id:string ->
+  (t option, string) result
+(** Confirm an observed receipt under the writer lock. For use by recovery
+    outside that lock. An absent receipt does not create a directory. A busy
+    writer defers confirmation without pinning a recovery worker. *)
+
 val save_if_absent :
   keeper_lock -> Workspace.config -> t -> (save_result, string) result
 (** Persist [t] with a strict durable atomic write. An existing operation ID is

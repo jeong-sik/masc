@@ -231,6 +231,7 @@ let project_transfer_target_result
        Keeper_paused_work_transfer_transaction.project_committed_target_if_receipted
          ~intake_token:target_intake_token
          (Workspace.default_config base_path)
+         ~applied_at:entry.receipt.applied_at
          ~transfer
      with
      | Ok None ->

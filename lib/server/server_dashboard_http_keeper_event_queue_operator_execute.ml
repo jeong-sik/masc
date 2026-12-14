@@ -342,6 +342,24 @@ let target_projection_failure source source_result detail =
 let execute_transfer ~config ~base_path ~keeper_name prepared =
   let transfer = prepared.transfer in
   let execute_fenced ~source_intake_token ~target_intake_token =
+    let* current = Keeper_event_queue_persistence.validate_existing_state_read_only_result
+        ~base_path ~keeper_name in
+    let* prior = Keeper_event_queue_state.accepted_pending_transfer_replay transfer current in
+    let paused = Keeper_paused_work_transfer_transaction.confirmed_transfer_result
+        config ~from_keeper:keeper_name ~operator_operation_id:transfer.operator_operation_id in
+    let* () =
+      match prior with
+      | Some _ -> Ok ()
+      | None ->
+        (* A paused-work intent may have been saved just before the
+           source ACK was interrupted. Its own transaction must resume it. *)
+        let* intent = paused in
+        match intent with
+        | Some _ -> Error "resume this operation through the paused-work transfer"
+        | None ->
+          Keeper_registry_event_queue.check_fresh_transfer_result
+            ~intake_token:target_intake_token ~base_path ~transfer
+    in
     let* source_result =
       Keeper_registry_event_queue.transfer_pending_accepted_result
         ~intake_token:source_intake_token
@@ -359,6 +377,13 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
       (* Until the destination confirms this exact operation, the source
          outbox is the maintenance worker's only way to retry delivery. *)
       let place () =
+        let* intent = paused in
+        let* () = match intent with
+          | None -> Ok ()
+          | Some (accepted, applied_at)
+            when accepted = transfer && Float.equal applied_at (transition_receipt source_result).applied_at ->
+            Ok ()
+          | Some _ -> Error "paused-work receipt conflicts with the source transfer" in
         match
           Keeper_registry_event_queue.project_accepted_transfer_durable_result
             ~intake_token:target_intake_token

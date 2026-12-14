@@ -259,10 +259,8 @@ let create_receipt config ~keeper_name request =
 
 let run_owned receipt_lock token config ~keeper_name request =
   let* existing =
-    Keeper_paused_work_disposition_receipt.load
-      config
-      ~keeper_name
-      ~operator_operation_id:request.operator_operation_id
+    Keeper_paused_work_disposition_receipt.load_confirmed
+      receipt_lock config ~operator_operation_id:request.operator_operation_id
     |> Result.map_error (fun detail -> Receipt_read_failed detail)
   in
   let* receipt, commit_status =

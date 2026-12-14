@@ -22,7 +22,7 @@ type operation =
   | Transfer_owner of transfer_owner
   | Ack_source_terminal of source_terminal_operation
 
-type keeper_lock = { keeper_name : string }
+type keeper_lock = { keeper_name : string; directory : string }
 
 type t =
   { keeper_name : string
@@ -393,10 +393,16 @@ let load config ~keeper_name ~operator_operation_id =
   then Error "paused-work disposition operation ID must not be empty"
   else
     let path = receipt_path config ~keeper_name ~operator_operation_id in
-    if not (Fs_compat.file_exists path)
-    then Ok None
-    else
-      let* json = Safe_ops.read_json_file_safe path in
+    let* stored =
+      Fs_compat.load_owned_regular_file ~ownership_root:(Workspace.masc_dir config) path
+      |> Result.map_error Fs_compat.owned_regular_file_read_error_to_string in
+    match stored with
+    | None -> Ok None
+    | Some bytes ->
+      (* Intake can already be held while a recovery worker waits for
+         it. A large receipt cannot require that same shared worker. *)
+      let* json = Eio_guard.run_in_systhread ~label:"paused-receipt-read" (fun () ->
+          Safe_ops.parse_json_safe ~context:path bytes) in
       let* receipt = of_yojson json in
       if
         String.equal receipt.keeper_name keeper_name
@@ -423,10 +429,51 @@ let with_keeper_lock config ~keeper_name f =
     (match
        File_lock_eio.with_durable_lock
          ~lock_path:(Filename.concat dir "keeper-disposition.lock")
-         (fun () -> f ({ keeper_name } : keeper_lock))
+         (fun () -> f ({ keeper_name; directory = dir } : keeper_lock))
      with
      | Error error -> Error (File_lock_eio.durable_lock_error_to_string error)
      | Ok result -> Ok result)
+;;
+
+let load_confirmed (lock : keeper_lock) config ~operator_operation_id =
+  let keeper_name = lock.keeper_name in
+  if not (String.equal lock.directory (keeper_dir config keeper_name))
+  then Error "paused-work disposition lock belongs to a different workspace"
+  else
+    let* stored = load config ~keeper_name ~operator_operation_id in
+    match stored with
+    | None -> Ok None
+    | Some _ ->
+      (* A failed directory sync after rename leaves readable bytes.
+         Neither queue checkpoint syncs this separate receipt directory. *)
+      let path = receipt_path config ~keeper_name ~operator_operation_id in
+      let* () = Fs_compat.sync_file_and_parent_strict path in
+      Ok stored
+;;
+
+let confirm_if_present config ~keeper_name ~operator_operation_id =
+  (* A generic queue transfer has no paused-work receipt. Do not create
+     its directory on a read. Once observed, re-read under its writer lock. *)
+  let* observed = load config ~keeper_name ~operator_operation_id in
+  match observed with
+  | None -> Ok None
+  | Some prior ->
+    (* A recovery worker must not wait behind a disposition that itself
+       needs the shared executor. Leave the outbox for the next pass. *)
+    let directory = keeper_dir config keeper_name in
+    let lock_path = Filename.concat directory "keeper-disposition.lock" in
+    let verify () =
+      let* current = load_confirmed {keeper_name; directory} config ~operator_operation_id in
+      match current with
+      | Some receipt when equal receipt prior -> Ok current
+      | Some _ | None -> Error "paused-work receipt changed before confirmation"
+    in
+    match File_lock_eio.try_with_durable_lock_observed ~lock_path verify with
+    | Lock_held_elsewhere -> Error "paused-work receipt writer is active"
+    | Lock_attempted (Lock_not_acquired error)
+    | Lock_attempted (Body_completed {release_error = Some error; _}) ->
+      Error (File_lock_eio.durable_lock_error_to_string error)
+    | Lock_attempted (Body_completed {value; release_error = None}) -> value
 ;;
 
 let save_if_absent (lock : keeper_lock) config receipt =
@@ -444,21 +491,17 @@ let save_if_absent (lock : keeper_lock) config receipt =
       ~operator_operation_id:receipt.operator_operation_id
   in
   let* existing =
-    load
-      config
-      ~keeper_name:receipt.keeper_name
-      ~operator_operation_id:receipt.operator_operation_id
+    load_confirmed lock config ~operator_operation_id:receipt.operator_operation_id
   in
   match existing with
   | Some existing -> Ok (Existing existing)
   | None ->
-    (match
-       Keeper_fs.save_json_durable_atomic
-         ~ownership_root:root
-         ~pretty:false
-         path
-         (to_yojson receipt)
-     with
+    let* bytes =
+      Eio_guard.run_in_systhread ~label:"paused-receipt-write" (fun () ->
+        try Ok (Yojson.Safe.to_string (to_yojson receipt)) with
+        | Eio.Cancel.Cancelled _ as exn -> raise exn
+        | exn -> Error (Printexc.to_string exn)) in
+    (match Keeper_fs.save_bytes_durable_atomic ~ownership_root:root path bytes with
      | Error error -> Error (Keeper_fs.durable_write_error_to_string error)
      | Ok () ->
        let* persisted =

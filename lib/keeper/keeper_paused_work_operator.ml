@@ -244,6 +244,7 @@ let admission_busy = function
           | Transfer.Target_owner_not_active
           | Transfer.Target_owner_identity_changed
           | Transfer.Source_queue_validation_failed _
+          | Transfer.Target_queue_validation_failed _
           | Transfer.Source_transfer_shutdown_reserved _
           | Transfer.Target_transfer_shutdown_reserved _
           | Transfer.Committed_projection_failed _ )
@@ -322,7 +323,8 @@ let error_class = function
                   | Transfer.Source_owner_identity_changed
           | Transfer.Target_owner_not_active
                   | Transfer.Target_owner_identity_changed
-          | Transfer.Source_queue_validation_failed _ )
+          | Transfer.Source_queue_validation_failed _
+          | Transfer.Target_queue_validation_failed _ )
       ; _
       }
   | Source_terminal_rejected

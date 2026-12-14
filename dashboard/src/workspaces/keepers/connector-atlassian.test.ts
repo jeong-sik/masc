@@ -91,6 +91,26 @@ describe('Atlassian work items', () => {
     expect(card.getByRole('img').getAttribute('src')).toBe(site + '/secure/thumbnail/1/main.jpg')
   })
 
+  it('shows selected profile and attachment images as ordinary images and handles load errors', () => {
+    const card = show(issue, { key, webUrl: issueUrl, fields: { ...fields,
+      assignee: { displayName: 'Hana', avatarUrls: { '48x48': '/people/hana.png' } },
+      attachment: [{ filename: 'map.png', thumbnail: '/files/map.png', content: '/download/map.png' }],
+    } })
+    expect(document.querySelector('img')).toBeNull()
+    fireEvent.click(card.getByRole('button', { name: 'Hana 프로필 사진 불러오기' }))
+    fireEvent.click(card.getByRole('button', { name: 'map.png 이미지 불러오기' }))
+    const images = document.querySelectorAll('img')
+    expect(images).toHaveLength(2)
+    for (const image of images) {
+      expect(image.hasAttribute('crossorigin')).toBe(false)
+      expect(image.getAttribute('referrerpolicy')).toBe('no-referrer')
+      fireEvent.error(image)
+    }
+    expect(document.querySelector('img')).toBeNull()
+    expect(card.getByText('이미지를 표시할 수 없습니다.')).toBeTruthy()
+    expect(card.getByRole('link', { name: 'map.png' }).getAttribute('href')).toBe(site + '/download/map.png')
+  })
+
   it('preserves ADF text, named mentions and verified links without operating on media ids', () => {
     const card = show(issue, { key, fields: { ...fields, description: { type: 'doc', content: [
       { type: 'heading', content: [{ type: 'text', text: 'Checklist' }] },

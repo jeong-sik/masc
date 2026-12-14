@@ -4,9 +4,9 @@ import { publicToolOutput } from './connector-mcp'
 import { atlassianTemplates } from './connector-atlassian'
 import {
   collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
-  type ConnectorItem, type ConnectorResult, type Row, type SheetResult, type Template,
+  type ConnectorItem, type ConnectorPerson, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
-import { mediaTemplates, resultImage } from './connector-media'
+import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
@@ -22,9 +22,11 @@ const templates = new Map<string, Template>([
   ...operations('github', ['search_issues'], '이슈 검색', githubSearch(githubIssue)),
   ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
   ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
+  ...operations('github', ['fetch_issue'], '이슈 조회', githubFetch('issue')),
   ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
   ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', single(githubPull)),
+  ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
@@ -56,7 +58,87 @@ function githubSearch(decode: typeof githubIssue): Template['decode'] {
   }
 }
 
-function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | null {
+function githubPerson(field: ConnectorPerson['field'], raw: unknown): ConnectorPerson | undefined {
+  const account = asRecord(raw)
+  const login = asString(account?.login)
+  if (!account || hasError(account) || !login || login === '[REDACTED]') return
+  const avatar = portraitSource([account.avatar_url, account.avatarUrl],
+    value => resultImage(value, 'avatars.githubusercontent.com'))
+  const href = serviceLink(account.html_url ?? account.url, 'github.com') ?? undefined
+  const display = asString(account.name)
+  const name = display && display !== '[REDACTED]' ? display : login
+  return { field, name, avatar, href, handle: name === login ? undefined : login }
+}
+
+function githubPeople(field: 'reviewer' | 'assignee', entries: unknown) {
+  if (!Array.isArray(entries)) return []
+  return entries.flatMap(entry => githubPerson(field, entry) ?? [])
+}
+
+// Cards and table cells use bylines. Chart groups use the recorded logins,
+// including when a person changed their display name between results.
+function githubLogin(person: ConnectorPerson) {
+  return person.handle ?? person.name
+}
+
+function githubLogins(people: ConnectorPerson[]) {
+  return [...new Set(people.map(githubLogin))].sort().join(', ')
+}
+
+function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
+  return (_, wrapper, input) => {
+    if (!wrapper) return null
+    let args = asRecord(input)
+    if (typeof input === 'string') {
+      try { args = asRecord(JSON.parse(input)) } catch { /* No recorded coordinates. */ }
+    }
+    return list([wrapper[field]], row => {
+      const kind = asRecord(row.pull_request) ? 'pull_request' : field
+      return githubItem(row, kind, githubFetchLink(row, wrapper, args, field))
+    })
+  }
+}
+
+// In fetch results the nested URL can be an API endpoint. It corroborates
+// the identity but only an observed browser URL can become the destination.
+function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue' | 'pull_request') {
+  const number = row.number ?? row.issue_number
+  const requested = field === 'issue' ? args?.issue_number : args?.pr_number
+  if ([requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
+    value != null && value !== number && value !== String(number))) return null
+  const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
+  const repos = [args?.repo_full_name, args?.repository_full_name, row.repo_full_name, row.repository_full_name,
+    base?.full_name, wrapper.repo_full_name, wrapper.repository_full_name]
+  const owner = asString(args?.owner)
+  const repo = asString(args?.repo)
+  if (owner && repo) repos.push(owner + '/' + repo)
+  if (args?.repository_id != null && base?.id != null && args.repository_id !== base.id) return null
+  for (const raw of [args?.repository_url, row.repository_url]) {
+    if (raw == null) continue
+    const url = serviceLink(raw, 'github.com', 'api.github.com')
+    const slug = url?.match(/^https:\/\/(?:github\.com|api\.github\.com\/repos)\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/)?.[1]
+    if (!slug) return null
+    repos.push(slug)
+  }
+  let href: string | null = null
+  for (const raw of [row.html_url, row.display_url, wrapper.display_url, row.url, wrapper.url]) {
+    const url = serviceLink(raw, 'github.com', 'api.github.com')
+    if (!url) continue
+    const { hostname, pathname } = new URL(url)
+    const browser = hostname === 'github.com'
+    const match = browser ? pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)\/?$/)
+      : pathname.match(/^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/(\d+)\/?$/)
+    if (!match) continue
+    if (match[3] !== String(number)) return null
+    repos.push(match[1])
+    const compatible = match[2] === 'issues' ? field === 'issue' : field === 'pull_request' || !!asRecord(row.pull_request)
+    if (browser && compatible) href ??= url
+  }
+  return new Set(repos.flatMap(value => asString(value)?.toLowerCase() ?? [])).size === 1 ? href : null
+}
+
+function githubItem(row: Row, kind: 'issue' | 'pull_request',
+  href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')): ConnectorItem | null {
   const title = asString(row.title)
   const number = row.number ?? row.issue_number
   if (!title || !Number.isSafeInteger(number) || Number(number) <= 0) return null
@@ -65,11 +147,9 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   const deleted = nonnegativeInt(row.deletions)
   const tags = Array.isArray(row.labels)
     ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter((label): label is string => !!label) : []
-  const account = [asRecord(row.user), asRecord(row.author)].find(candidate => asString(candidate?.login))
-  const author = asString(account?.login)
-  const avatar = resultImage(account?.avatar_url ?? account?.avatarUrl, 'avatars.githubusercontent.com')
-  const profile = serviceLink(account?.html_url ?? account?.url, 'github.com') ?? undefined
-  const href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')
+  const author = githubPerson('author', row.user) ?? githubPerson('author', row.author)
+  const reviewers = kind === 'pull_request' ? githubPeople('reviewer', row.requested_reviewers) : []
+  const assignees = githubPeople('assignee', row.assignees ?? [row.assignee])
   const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   const pull = kind === 'pull_request'
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
@@ -78,9 +158,10 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request'): ConnectorItem | n
   return {
     kind, title: '#' + number + ' · ' + title,
     href, tags,
-    people: author ? [{ field: 'author', name: author, avatar, href: profile }] : [],
+    people: [...(author ? [author] : []), ...reviewers, ...assignees],
     metadata: meta({
-      status, author, project: repository,
+      status, author: author && githubLogin(author), project: repository,
+      reviewer: githubLogins(reviewers), assignee: githubLogins(assignees),
       updated: date(row.updated_at ?? row.updatedAt), labels: tags.join(', '),
       comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
       head: ref(row.head), base: ref(row.base),
@@ -103,23 +184,33 @@ function driveFile(row: Row): ConnectorItem | null {
   const title = asString(row.title) ?? asString(row.name)
   if (!title || !asString(row.id)) return null
   const owners = Array.isArray(row.owners) ? asRecord(row.owners[0]) : null
-  const folder = row.mimeType === 'application/vnd.google-apps.folder'
+  const mime = asString(row.mimeType) ?? asString(row.mime_type)
+  const folder = mime === 'application/vnd.google-apps.folder' || row.file_or_folder === 'folder'
   const owner = asString(row.ownerName) ?? asString(owners?.displayName) ?? asString(row.owner)
-  const avatar = owner && owner === asString(owners?.displayName)
-    ? resultImage(owners?.photoLink, '.googleusercontent.com') : undefined
+  const editor = asRecord(row.lastModifyingUser)
+  const lastEditor = asString(row.lastModifyingUserName) ?? asString(editor?.displayName)
+  const people: ConnectorPerson[] = []
+  const addPerson = (field: 'editor' | 'owner', name: string | undefined, user: Row | null) => {
+    if (!name || name === '[REDACTED]') return
+    const avatar = name === asString(user?.displayName) && !hasError(user)
+      ? resultImage(user?.photoLink, '.googleusercontent.com') : undefined
+    people.push({ field, name, avatar })
+  }
+  addPerson('owner', owner, owners)
+  addPerson('editor', lastEditor, editor)
   const thumbnail = !folder ? resultImage(row.thumbnailLink, '.googleusercontent.com', 'drive.google.com') : undefined
   const bytes = row.fileSize ?? row.size
   const size = typeof bytes === 'string' && /^\d+$/.test(bytes) ? bytes : nonnegativeInt(bytes)
   return {
     kind: folder ? 'folder' : 'file', title,
-    href: serviceLink(row.viewUrl ?? row.webViewLink, 'drive.google.com', 'docs.google.com'),
-    people: owner ? [{ field: 'owner', name: owner, avatar }] : [],
+    href: serviceLink(row.viewUrl ?? row.webViewLink ?? row.display_url ?? row.url, 'drive.google.com', 'docs.google.com'),
+    people,
     files: thumbnail ? [{ name: title, thumbnail }] : [],
     metadata: meta({
       owner,
-      updated: date(row.modifiedTime), type: folder ? '폴더' : row.mimeType,
+      updated: date(row.modifiedTime ?? row.modified_time), type: folder ? '폴더' : mime,
       size: size && size + ' B', access: row.readOnly === true ? '읽기 전용' : undefined,
-      editor: row.lastModifyingUserName ?? asRecord(row.lastModifyingUser)?.displayName,
+      editor: lastEditor,
     }),
     excerpt: asString(row.contentSnippet) ?? asString(row.description),
     textLabel: asString(row.description) && asString(row.contentSnippet) ? '파일 설명과 검색 발췌'
@@ -202,7 +293,10 @@ export function connectorResult(name: string, content: string, input?: unknown):
   }
   const view = template.decode(masked, asRecord(masked), input, output.images)
   if (!view) return null
-  const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, envelope))
+  // Rovo can return the continuation beside data. Prefer the nested page's
+  // fields when present, without copying the wrapper into the card.
+  const pageSource = outer && outer !== envelope ? { ...outer, ...envelope } : envelope
+  const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, pageSource))
   const supplementary = view.kind !== 'images' && output.images
   return { service: template.service, operation: template.operation, ...view, ...(page && { page }),
     ...(supplementary && { supplementalImages: supplementary }) }

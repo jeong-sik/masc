@@ -49,7 +49,10 @@ describe('Recorded MCP tool results', () => {
     expect(card.getByRole('link', { name: 'ART-15 · Poster' }).getAttribute('href')).toBe(site + '/browse/ART-15')
     expect(card.getByText('Highest')).toBeTruthy()
     expect(card.getByText('Jo')).toBeTruthy()
-    expect(view.getByRole('group', { name: '이미지 2장' })).toBeTruthy()
+    const gallery = card.getByRole('group', { name: '이미지 2장' })
+    fireEvent.click(view.getByRole('button', { name: 'Atlassian Jira 이슈 넓게 보기' }))
+    expect(within(view.getByRole('dialog')).getByRole('group', { name: '이미지 2장' })).toBe(gallery)
+    fireEvent.click(view.getByRole('button', { name: '닫기' }))
     expect(view.queryByRole('button', { name: /Hidden/ })).toBeNull()
     expect(view.queryByRole('link', { name: 'not a Jira link' })).toBeNull()
     expect(fetch).not.toHaveBeenCalled()
@@ -168,5 +171,19 @@ describe('Recorded MCP tool results', () => {
     ]) expect(lookup(output)).toBeNull()
     expect(connectorResult('unregistered_getJiraIssue', JSON.stringify(valid))).toBeNull()
     expect(lookup({ ...valid, content: [{ ...photo, mimeType: 'image/svg+xml' }] })?.supplementalImages).toBeUndefined()
+  })
+
+  it('retains pagination on a wrapped Atlassian search with an empty page', () => {
+    const search = (structuredContent: unknown) =>
+      connectorResult('atlassian_searchJiraIssuesUsingJql', JSON.stringify({
+        resultType: 'complete', content: [], structuredContent,
+      }))
+    expect(search({ data: { issues: [] }, nextPageToken: 'next' })).toMatchObject({
+      kind: 'list', items: [], page: { more: true },
+    })
+    expect(search({ data: { issues: [] }, isLast: false })).toMatchObject({
+      kind: 'list', items: [], page: { more: true },
+    })
+    expect(search({ data: { issues: [], isLast: true }, isLast: false })).not.toHaveProperty('page')
   })
 })

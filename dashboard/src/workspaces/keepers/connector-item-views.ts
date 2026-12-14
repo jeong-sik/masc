@@ -2,7 +2,9 @@ import { useMemo, useState, type ChangeEvent, type ReactNode } from 'react'
 import { ChartBar, LayoutList, Table2 } from 'lucide-react'
 import { DataTable, type DataTableColumn } from '../../components/primitives/data-table'
 import { SegmentedControl } from '../../components/primitives/segmented-control'
+import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
+import { bylines, ConnectorPortrait, CurrentPhotos, useResultPhotos } from './connector-people'
 import { columnNames, type ConnectorItem, type Dimension } from './connector-model'
 
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
@@ -32,9 +34,13 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
   return [
     {
       id: 'title', header: '제목', width: '16rem', sortable: true, accessor: item => item.title,
-      cell: item => item.href
-        ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer"><bdi>${item.title}</bdi></a>`
-        : html`<bdi>${item.title}</bdi>`,
+      cell: item => html`<span className="cr-table-title">
+        ${item.kind === 'message' && html`<${ConnectorPortrait} key=${item.people?.[0]?.avatar ?? item.title}
+          name=${item.title} avatar=${item.people?.[0]?.avatar} />`}
+        ${item.href
+          ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer"><bdi>${item.title}</bdi></a>`
+          : html`<bdi>${item.title}</bdi>`}
+      </span>`,
     },
     ...(items.some(item => item.excerpt) ? [{
       id: 'excerpt', header: '내용', width: '20rem', sortable: true, accessor: (item: ConnectorItem) => item.excerpt,
@@ -53,6 +59,8 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
     ...fields.map(field => ({
       id: field, header: columnNames[field], width: '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
+      cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
+        ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,
     })),
   ]
 }
@@ -85,17 +93,20 @@ export function ConnectorItemViews({ items, children }: {
   const [view, setView] = useState<View>({ kind: 'cards' })
   const [picked, setPicked] = useState<Dimension | null>(null)
   const field = picked && fields.includes(picked) ? picked : fields[0]
-  if (items.length < 2) return children
-  const mode = view.kind === 'chart' && !field ? 'cards' : view.kind
-  return html`
-    <div className="connector-controls">
-      <span className="tnum">받은 결과 ${items.length}건</span>
-      <${SegmentedControl} ariaLabel="결과 보기" value=${mode}
+  const photos = useResultPhotos(items)
+  const multiple = items.length > 1
+  const mode = !multiple || (view.kind === 'chart' && !field) ? 'cards' : view.kind
+  const controls = multiple || !!photos.button
+  return html`<${CurrentPhotos.Provider} value=${photos.value}>
+    ${controls && html`<div className="connector-controls">
+      ${multiple && html`<span className="tnum">받은 결과 ${items.length}건</span>`}
+      ${photos.button}
+      ${multiple && html`<${SegmentedControl} ariaLabel="결과 보기" value=${mode}
         options=${field ? [cardsChoice, tableChoice, chartChoice] : [cardsChoice, tableChoice]}
-        onChange=${(kind: View['kind']) => setView({ kind })} />
-    </div>
+        onChange=${(kind: View['kind']) => setView({ kind })} />`}
+    </div>`}
     ${mode === 'cards' && children}
-    ${view.kind === 'table' && html`
+    ${multiple && view.kind === 'table' && html`
       <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${() => setView({ kind: 'table' })} />
     `}
     ${mode === 'chart' && field && html`
@@ -124,5 +135,5 @@ export function ConnectorItemViews({ items, children }: {
         </div>
       </div>
     `}
-  `
+  <//>`
 }

@@ -211,13 +211,15 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   const hours = Array<number>(24).fill(0)
   const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0 }
   let total = 0
+  let hiddenPatches = 0
   for (const row of rows) {
     const provider = row.connection.providerId
     const keeper = rowKeeper(row)
     const operationId = operationKey(row)
     const matchesFlow = !filters.flow || row.flow === filters.flow
     if (operationId !== null && singleService === provider && matchesFlow) tools.set(operationId, row.operation)
-    if (keepers.size && (keeper === null || !keepers.has(keeper))) continue
+    const excludedByKeeper = keepers.size > 0 && (keeper === null || !keepers.has(keeper))
+    if (excludedByKeeper && row.flow !== 'patch') continue
     if (selectedScopes.size && !row.scopes.some(scope => selectedScopes.has(scope.key))) continue
     if (filters.outcome && filters.outcome !== row.outcome) continue
     if (filters.from && row.day < filters.from) continue
@@ -226,8 +228,15 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const matchesService = !services.size || services.has(provider)
     const hour = row.instant?.getHours()
     const matchesTool = !filters.tool || filters.tool === operationId
+    const matchesHour = filters.hour === undefined || hour === filters.hour
+    if (excludedByKeeper) {
+      // A Keeper at a cable endpoint does not own the patch. Offer to clear
+      // this filter only when doing so would actually reveal a matching row.
+      if (matchesService && matchesFlow && matchesTool && matchesHour) hiddenPatches++
+      continue
+    }
     if (hour !== undefined && matchesService && matchesFlow && matchesTool) hours[hour] = hours[hour]! + 1
-    if (filters.hour !== undefined && hour !== filters.hour) continue
+    if (!matchesHour) continue
     if (matchesService) directions[row.flow]++
     if (!matchesFlow) continue
     counts.set(provider, (counts.get(provider) ?? 0) + 1)
@@ -250,5 +259,5 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   // Place the services behind the most recent activity within thumb reach,
   // regardless of which Keeper's history completed first.
   const recent = new Map([...counts].sort(([a], [b]) => newestFirst(latest.get(a)!, latest.get(b)!)))
-  return { counts: recent, tools, total, results, directions, hours }
+  return { counts: recent, tools, total, results, directions, hours, hiddenPatches }
 }

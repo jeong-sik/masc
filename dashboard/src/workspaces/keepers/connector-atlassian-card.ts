@@ -23,6 +23,28 @@ function symbol(item: ConnectorItem) {
   }
 }
 
+const commentTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
+
+function JiraThread({ item }: { readonly item: ConnectorItem }) {
+  const comments = item.comments
+  if (!comments?.length) return null
+  const total = item.metadata.comments
+  return html`<section className="ca-thread" aria-label="이슈 댓글">
+    <h4><${MessageSquare} size=${15} aria-hidden="true" />댓글 ${comments.length}개
+      ${total && Number(total) > comments.length && html`<small>전체 ${total}개 중</small>`}
+    </h4>
+    ${comments.map((comment, i) => html`<div key=${i} className="ca-comment">
+      <div className="ca-comment-by">
+        ${comment.author && html`<${ConnectorByline} person=${comment.author} label=${false} />`}
+        ${comment.created && html`<time dateTime=${comment.created} title=${comment.created}>
+          ${commentTime.format(new Date(comment.created))}
+        </time>`}
+      </div>
+      <${AtlassianBody} body=${comment.body} href=${item.href} />
+    </div>`)}
+  </section>`
+}
+
 function Details({ item, fields }: { readonly item: ConnectorItem; readonly fields: readonly Dimension[] }) {
   const fallback = item.excerpt && html`
     ${item.textLabel && html`<small>${item.textLabel}</small>`}
@@ -34,6 +56,7 @@ function Details({ item, fields }: { readonly item: ConnectorItem; readonly fiel
       ${fields.map(key => html`
         <div key=${key}><dt>${columnNames[key]}</dt><dd><bdi>${item.metadata[key]}</bdi></dd></div>`)}
     </dl>
+    <${JiraThread} item=${item} />
   </div>`
 }
 
@@ -46,8 +69,9 @@ export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
   const path = [project, item.parentTitle].filter(value => value && value !== context)
   const site = item.href && new URL(item.href).hostname
   const fields = (Object.keys(item.metadata) as Dimension[]).filter(key =>
-    !['project', 'space', 'type', 'status'].includes(key) && !item.people?.some(person => person.field === key))
-  const hasDetails = item.body || item.excerpt || fields.length > 0
+    !['project', 'space', 'type', 'status'].includes(key) && !item.people?.some(person => person.field === key)
+    && !(key === 'comments' && item.comments?.length))
+  const hasDetails = item.body || item.excerpt || fields.length > 0 || !!item.comments?.length
   const count = item.files?.length ?? 0
   return html`
     <li className="ca-row" data-kind=${item.kind} data-open=${open}>

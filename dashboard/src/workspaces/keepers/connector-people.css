@@ -91,3 +91,26 @@ button.cr-avatar, .cr-thumb, .cr-reveal { cursor: pointer; }
 @container connector-list (max-width: 31rem) {
   .connector-row :is(.cr-reactions, .cr-files, .cr-more-files) { grid-column: 1 / -1; }
 }
+
+.cr-table-title, .cr-photo-actions, .cr-photo-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.cr-table-title :is(a,bdi) { overflow-wrap: anywhere; min-width: 0; }
+.cr-photo-toggle {
+  padding: 5px 9px;
+  min-height: 32px;
+  color: var(--info-fg);
+  background: var(--bg-1);
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+}
+.cr-photo-actions { flex-wrap: wrap; }
+.cr-photo-toggle:hover {
+  background: color-mix(in srgb, var(--info-fg) 9%, var(--bg-1));
+  border-color: currentColor;
+}
+.connector-grid .cr-person + .cr-person { margin-inline-start: 6px; }

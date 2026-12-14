@@ -162,6 +162,38 @@ describe('Keeper workspace connector timeline', () => {
     expect(calls).toEqual(before)
   })
 
+  it('keeps matching Keeper tools available when a device also matches the query', async () => {
+    const catalog = vi.fn((_url: URL) => Response.json({
+      providers: [
+        { provider: 'googledocs', provider_label: 'Google Docs', attached: false },
+        { provider: 'shortcut', provider_label: 'Shortcut', attached: false },
+      ],
+    }))
+    network({ catalog })
+    resetRouterForTests('/keepers?view=connectors&setup=add')
+    const view = render(html`<${route} />`)
+    const search = await view.findByRole('searchbox', { name: '연결 검색' }, { timeout: 5000 })
+    fireEvent.change(search, { target: { value: 'doc' } })
+    // Docker and Thunderbolt Dock are device examples. Docs is a Keeper tool.
+    const dialog = view.getByRole('dialog')
+    expect(dialog.querySelector('a[href*="choice=sig-process_watch"]')).not.toBeNull()
+    expect(catalog).not.toHaveBeenCalled()
+    fireEvent.change(view.getByRole('combobox', { name: '외부 도구를 사용할 Keeper' }), { target: { value: 'studio' } })
+    const target = '#/keepers/studio/config?section=oauth&provider=googledocs'
+    expect((await view.findByRole('link', { name: 'Google Docs 설정' })).getAttribute('href')).toBe(target)
+    fireEvent.change(search, { target: { value: 'Shortcut' } })
+    expect(view.getByRole('link', { name: 'Shortcut 설정' }).getAttribute('href'))
+      .toBe('#/keepers/studio/config?section=oauth&provider=shortcut')
+    for (const term of ['docs', 'doc']) {
+      fireEvent.change(search, { target: { value: term } })
+      expect(view.getByRole('link', { name: 'Google Docs 설정' }).getAttribute('href')).toBe(target)
+    }
+    expect(catalog.mock.calls.map(([url]) => url.searchParams.get('keeper'))).toEqual(['studio'])
+    fireEvent.click(view.getByRole('button', { name: '기기·시스템' }))
+    expect(view.queryByRole('link', { name: 'Google Docs 설정' })).toBeNull()
+    expect(dialog.querySelector('a[href*="choice=sig-process_watch"]')).not.toBeNull()
+  })
+
   it('looks up first connections only for the selected Keeper and retires results on switch', async () => {
     vi.mocked(readKeeperIdentityConnections).mockReturnValue(observedValue({ byKeeper: new Map() }))
     const catalog = vi.fn((url: URL) => Response.json({ providers: url.searchParams.get('keeper') === 'art'
@@ -340,6 +372,63 @@ describe('Keeper workspace connector timeline', () => {
     click('결과 닫기')
     expect(view.queryByText('#1 · studio revision')).toBeNull()
     expect(activity).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['patch', undefined])('can remove just the Keeper restriction from a saved patch view (%s)', async flow => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const scopes = [activityScope('patch', 'audio').key]
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { keepers: ['studio', 'art'], flow, scopes },
+    }))
+    const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
+      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+      patches: ['audio', 'site'].map(id => ({
+        id, name: id, cables: [{ id: 'send', lastFiredAt: 375,
+          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
+      })),
+    } } }))
+    network({ patchbay })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const clear = () => view.queryByRole('button', { name: 'Keeper 필터 해제' })
+    await waitFor(() => expect(clear()).not.toBeNull())
+    expect(view.queryByRole('article')).toBeNull()
+    const search = view.getByRole('searchbox', { name: /Keeper, 서비스/ })
+    fireEvent.change(search, { target: { value: 'site' } })
+    await waitFor(() => expect(clear()).toBeNull())
+    fireEvent.change(search, { target: { value: 'audio' } })
+    fireEvent.click(await view.findByRole('button', { name: 'Keeper 필터 해제' }))
+    await view.findByRole('link', { name: 'audio 패치 열기' })
+    expect(view.getAllByRole('article')).toHaveLength(1)
+    const saved = JSON.parse(window.localStorage.getItem(key)!).filters
+    expect(saved.keepers).toEqual([])
+    expect(saved.scopes).toEqual(scopes)
+    expect(saved.flow).toBe(flow)
+    expect(patchbay).toHaveBeenCalledTimes(1)
+  })
+
+  it('reveals hidden patches on a Keeper link without returning to or replacing the saved view', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const saved = { compact: false, webhooks: 'all', filters: { services: ['slack'], flow: 'in' } }
+    window.localStorage.setItem(key, JSON.stringify(saved))
+    network({
+      roster: [{ name: 'unattached', ownership: operator }],
+      activity: () => activityPage([incoming]),
+      patchbay: () => Response.json({ data: { patchbay: {
+        state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+        patches: [{ id: 'audio', name: '방송', cables: [{ id: 'send', lastFiredAt: 375,
+          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }] }],
+      } } }),
+    })
+    resetRouterForTests(connectorTimelinePath({ kind: 'tools', keeper: 'studio' }))
+    const view = render(html`<${route} />`)
+    fireEvent.click(await view.findByRole('button', { name: '전체 활동' }))
+    fireEvent.click(await view.findByRole('button', { name: 'Keeper 필터 해제' }))
+    await view.findByRole('link', { name: 'audio 패치 열기' })
+    expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
+    fireEvent.click(view.getByRole('button', { name: '내 보기로' }))
+    await view.findByText('#product-reviews')
+    expect(view.queryByRole('link', { name: 'audio 패치 열기' })).toBeNull()
   })
 
   it('interleaves the latest signal per patch and the original pending route without reusing local cable IDs', async () => {
@@ -804,6 +893,40 @@ describe('Keeper workspace connector timeline', () => {
       await view.findByText('#product-reviews')
       expect(view.queryByText('HTTP 202')).toBeNull()
     } finally { vi.useRealTimers() }
+  })
+
+  it('retires only detached project scopes on disk even without a service picker selection', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const project = activityScope('project', 'acme/web', 'github').key
+    const keep = [activityScope('tenant', 'T1', 'slack').key, webhookScope('github', 'deploy').key]
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { scopes: [project, ...keep] },
+    }))
+    network({ activity: () => activityPage([{ ...incoming, tenant_id: 'T1' }]) })
+    connectStudio(true)
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('#product-reviews')
+    expect(JSON.parse(window.localStorage.getItem(key)!).filters.scopes).toEqual([project, ...keep])
+    connectStudio(false)
+    view.rerender(html`<${route} />`)
+    await waitFor(() => expect(JSON.parse(window.localStorage.getItem(key)!).filters.scopes).toEqual(keep))
+    view.unmount()
+    const again = render(html`<${route} />`)
+    await again.findByText('#product-reviews')
+    expect(again.queryByRole('button', { name: /프로젝트 · 목록 밖/ })).toBeNull()
+  })
+
+  it('does not suggest receipt paging for an Atlassian site scope', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    window.localStorage.setItem(key, JSON.stringify({
+      compact: false, webhooks: 'all', filters: { scopes: [activityScope('tenant', 'studio', 'atlassian').key] },
+    }))
+    network({ roster: [{ name: 'unattached', ownership: operator }], activity: () => activityPage([incoming], incoming.id) })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByText('수발신 1건')
+    expect(view.container.querySelector('.ct-empty')?.textContent).not.toContain('이전 수발신')
   })
 
   it('does not restore an already retired tool-only filter on return from a link', async () => {

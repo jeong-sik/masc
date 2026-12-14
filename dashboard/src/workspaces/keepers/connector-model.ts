@@ -24,7 +24,7 @@ export type ResultKind = 'page' | 'issue' | 'pull_request' | 'file' | 'reference
 
 export const columnNames = {
   status: '상태', project: '프로젝트', space: '공간', type: '유형', assignee: '담당자',
-  author: '작성자', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
+  author: '작성자', reviewer: '리뷰 요청', owner: '소유자', updated: '날짜', due: '기한', channel: '채널',
   service: '서비스', environment: '환경', region: '리전', instance: '사양', rate: '시간당 비용',
   firstSeen: '처음 감지', lastSeen: '마지막 감지', commit: '커밋', runNumber: '실행 번호',
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
@@ -63,9 +63,10 @@ type ItemPreview =
   | { readonly kind: 'code'; readonly source: string }
 
 export interface ConnectorPerson {
-  readonly field: 'assignee' | 'reporter' | 'author' | 'editor' | 'owner' | 'sender'
+  readonly field: 'assignee' | 'reporter' | 'author' | 'editor' | 'owner' | 'sender' | 'reviewer'
   readonly name: string
   readonly avatar?: string
+  readonly handle?: string
   readonly href?: string
 }
 
@@ -79,6 +80,12 @@ export type ConnectorBody =
   | { readonly format: 'markdown' | 'html'; readonly text: string }
   | { readonly format: 'adf'; readonly content: readonly unknown[] }
 
+export interface ConnectorComment {
+  readonly author?: ConnectorPerson
+  readonly body: ConnectorBody
+  readonly created?: string
+}
+
 export interface ConnectorItem {
   readonly kind: ResultKind
   readonly title: string
@@ -91,6 +98,7 @@ export interface ConnectorItem {
   readonly preview?: ItemPreview
   readonly people?: readonly ConnectorPerson[]
   readonly files?: readonly ConnectorFile[]
+  readonly comments?: readonly ConnectorComment[]
   readonly body?: ConnectorBody
   readonly tags?: readonly string[]
   readonly reactions?: readonly { readonly name: string; readonly count: number }[]

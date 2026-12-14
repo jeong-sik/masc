@@ -93,9 +93,12 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
   const matches = (text: string) => tokens.every(tok => text.toLowerCase().includes(tok))
   const choices = filterWizardTriggers(query, 'all').filter(c => show(c.source))
   const chats = messengers.filter(id => show('chat') && matches(`메신저 대화 채팅방 채널 ${providers[id]} ${providerAliases[id]}`))
-  // A match need not exist in activity history to be a first connection.
-  const tools = show('tools') && (group === 'tools' || !choices.length || !!chats.length
-    || !tokens.length || choices.some(c => c.source === 'webhook'))
+  // Device matches cannot rule out a service in the selected Keeper's catalog.
+  const tools = show('tools')
+  const webhooks = choices.filter(c => c.source === 'webhook')
+  const signals = choices.filter(c => c.source === 'signal')
+  const signalsFirst = signals.length > 0 && !webhooks.length && !chats.length
+  const signalGroup = html`<${TriggerGroup} type="signal" choices=${signals} />`
   const results = useRef<HTMLDivElement>(null)
   useEffect(() => { if (results.current) results.current.scrollTop = 0 }, [query, group])
   const activeKeeper = operators.includes(keeper) ? keeper : operators.length === 1 ? operators[0] : undefined
@@ -152,6 +155,7 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
             </div>
           </section>
         `}
+        ${signalsFirst && signalGroup}
         ${tools && html`
           <section className="cs-section">
             <h3><${Wrench} size=${16} aria-hidden="true" />외부 도구</h3>
@@ -175,8 +179,8 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
             `}
           </section>
         `}
-        <${TriggerGroup} type="webhook" choices=${choices.filter(c => c.source === 'webhook')} />
-        <${TriggerGroup} type="signal" choices=${choices.filter(c => c.source === 'signal')} />
+        <${TriggerGroup} type="webhook" choices=${webhooks} />
+        ${!signalsFirst && signalGroup}
       </div>
     <//>
   `, document.body)

@@ -14,7 +14,7 @@ import {
   fetchWebhookReceipt, providers,
   type WebhookReceiptEvidence, type WebhookVisibility,
 } from './external-activity'
-import { recentRange, rememberedGroup, type TimelinePreferences } from './connector-timeline-preferences'
+import { recentRange, rememberedScope, type TimelinePreferences } from './connector-timeline-preferences'
 import { receiptStatus, rowKeeper, timelineOptions, type TimelineOutcome, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { activityScope, scopeGroups, webhookScope, type ActivityScope } from './connector-timeline-scope'
 import { displayZone, HourPicker, HourSummary, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
@@ -241,16 +241,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     if (pane) pane.scrollTop = 0
     else if (node && node.getBoundingClientRect().top < 0) node.scrollIntoView?.({ block: 'start' })
   }, [filters, panel, preferences?.view.webhooks])
-  const patch = (values: TimelineFilters) => {
+  const patch = (values: TimelineFilters, { stayOnLink = false } = {}) => {
     const updated = {
       ...filters,
       ...(values.services || 'flow' in values ? { tool: undefined } : {}),
       ...('from' in values || 'to' in values ? { recentDays: undefined } : {}),
       ...values,
     }
-    // Clearing the last temporary condition returns to the saved view.
+    // Removing the last chip returns to the saved view. Revealing hidden
+    // patches must stay on the link even if the Keeper was its only filter.
     // Only the explicit reset button clears the saved filters.
-    if (target && onResetTarget && !hasFilters(updated)) {
+    if (target && !stayOnLink && onResetTarget && !hasFilters(updated)) {
       onResetTarget()
       return
     }
@@ -319,11 +320,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     previousSources.current = sources
     const keepers = filters.keepers?.filter(name => name === linkedKeeper.current
       || keeperNames.includes(name) || !previous.some(s => s.name === name))
-    const selected = filters.services?.filter(id => id === linkedService.current || services.has(id)
-      || !previous.some(s => s.connections.some(c => c.providerId === id)))
+    const retained = (id: string) => id === linkedService.current || services.has(id)
+      || !previous.some(s => s.connections.some(c => c.providerId === id))
+    const selected = filters.services?.filter(retained)
+    const retainedScopes = filters.scopes?.filter(key => {
+      const service = rememberedScope(key)?.service
+      // A receipt for a detached channel may still be on a later page.
+      return !service || Object.hasOwn(providers, service) || retained(service)
+    })
     const lostService = selected?.length !== filters.services?.length
-    if (lostService || keepers?.length !== filters.keepers?.length) {
-      const updated = { ...filters, keepers, services: selected, tool: lostService ? undefined : filters.tool }
+    if (lostService || keepers?.length !== filters.keepers?.length || retainedScopes?.length !== filters.scopes?.length) {
+      const updated = { ...filters, keepers, services: selected, scopes: retainedScopes, tool: lostService ? undefined : filters.tool }
       setFilters(updated)
       // Do not resurrect a confirmed detach on the next visit or link exit.
       if (!target) preferences?.update({ filters: updated })
@@ -340,17 +347,25 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
     if (entry.scope && !index.has(entry.scope.key)) index.set(entry.scope.key, { scope: entry.scope, count: 0 })
     return index
   }, [rows, entry])
-  const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
+  const { results, counts, tools, total, directions, hours, hiddenPatches } = useMemo(() => timelineOptions(rows, later), [rows, later])
   // Reveal a restored service horizontally without moving the page or focus.
   useLayoutEffect(() => {
     const nav = rail.current
-    if (!nav || nav.scrollWidth <= nav.clientWidth || (filters.services?.length ?? 0) > 1) return
+    if (!nav || (filters.services?.length ?? 0) > 1) return
     const current = nav.querySelector('button[aria-pressed="true"]')
     if (!current) return
-    const bounds = nav.getBoundingClientRect()
-    const button = current.getBoundingClientRect()
-    if (button.left < bounds.left) nav.scrollLeft += button.left - bounds.left
-    else if (button.right > bounds.right) nav.scrollLeft += button.right - bounds.right
+    const reveal = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return
+      const bounds = nav.getBoundingClientRect()
+      const button = current.getBoundingClientRect()
+      if (button.left < bounds.left) nav.scrollLeft += Math.floor(button.left - bounds.left)
+      else if (button.right > bounds.right) nav.scrollLeft += Math.ceil(button.right - bounds.right)
+    }
+    reveal()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(reveal)
+    observer.observe(nav)
+    return () => observer.disconnect()
   }, [filters.services, counts])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
   const lastChoice = useRef<{ later: TimelineFilters; compact: boolean; openTools: ReadonlySet<string> } | null>(null)
@@ -398,16 +413,17 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
   const hasHour = filters.hour !== undefined
   const pickedScopes = (filters.scopes ?? []).map((key, index) => {
     const scope = scopes.get(key)?.scope
-    const group = scope?.group ?? rememberedGroup(key)
+    const { group, service } = scope ?? rememberedScope(key) ?? {}
+    const channel = group === 'tenant' && (service === 'slack' || service === 'discord')
     const label = scope ? scopeName(scope, services) : `${group ? scopeGroups[group] : '범위'} · 목록 밖 ${index + 1}`
-    return { key, label, group, webhook: group === 'installation' || group === 'binding' }
+    return { key, label, channel, webhook: group === 'installation' || group === 'binding' }
   })
   const canMatchReceipts = filters.flow !== 'tool' && filters.flow !== 'patch'
     && (!filters.tool || filters.tool.startsWith('receipt:'))
     && (!filters.outcome || ['succeeded', 'failed', 'unsettled'].includes(filters.outcome))
   const canPageReceipts = moreReceipts && canMatchReceipts
     && (!filters.services?.length || filters.services.some(id => Object.hasOwn(providers, id)))
-    && (!pickedScopes.length || pickedScopes.some(s => s.group === 'tenant' || s.webhook))
+    && (!pickedScopes.length || pickedScopes.some(s => s.channel || s.webhook))
   const onlyWebhooks = canMatchReceipts && !directWebhook
     && (!filters.tool || filters.tool.startsWith('receipt:webhook_'))
     && (!filters.services?.length || filters.services.includes('webhook'))
@@ -582,6 +598,9 @@ function TimelineView({ target, sources, rows, renderResult, notice, busy, incom
           ${webhookConflict ? html`
             ${webhookConflict}
             <button type="button" className="ct-next" onClick=${() => showWebhooks('all')}>Webhook 모두로 변경</button>`
+            : hiddenPatches > 0 && later === filters ? html`
+              패치 활동은 Keeper별로 나뉘지 않습니다. 필터를 해제하면 ${hiddenPatches.toLocaleString()}건을 볼 수 있습니다.
+              <button type="button" className="ct-next" onClick=${() => patch({ keepers: [] }, { stayOnLink: true })}>Keeper 필터 해제</button>`
             : busy ? '외부 활동을 확인하고 있습니다…'
             : incomplete ? '조회가 불완전합니다. 위의 목록과 기록 상태를 확인하세요.'
               : canPageReceipts ? '불러온 기록에 일치하는 활동이 없습니다. 이전 수발신 더 보기로 범위를 넓혀 보세요.'

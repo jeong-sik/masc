@@ -1,8 +1,8 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { resultImage } from './connector-media'
+import { portraitSource, resultImage } from './connector-media'
 import {
   collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
-  type ConnectorItem, type Registration, type Row, type Template,
+  type ConnectorItem, type ConnectorPerson, type Registration, type Row, type Template,
 } from './connector-model'
 
 function sentAt(value: unknown): string | undefined {
@@ -14,11 +14,30 @@ function sentAt(value: unknown): string | undefined {
   return time.toISOString().replace('.000Z', fraction ? `.${fraction}Z` : 'Z')
 }
 
+function slackSender(row: Row): ConnectorPerson | undefined {
+  const user = asRecord(row.user)
+  const userId = asString(user?.id) ?? asString(row.user)
+  const compatible = (a: unknown, b: unknown) => a == null || b == null || a === b
+  const candidate = asRecord(row.user_profile) ?? asRecord(user?.profile)
+  const profile = !hasError(user) && !hasError(candidate) && compatible(userId, candidate?.id)
+    && compatible(userId, candidate?.user_id) ? candidate : null
+  const botProfile = asRecord(row.bot_profile)
+  const bot = !candidate && !hasError(botProfile) && compatible(userId, botProfile?.user_id)
+    && compatible(row.bot_id, botProfile?.id) ? botProfile : null
+  const name = asString(profile?.display_name) ?? asString(profile?.real_name)
+    ?? asString(bot?.name) ?? asString(user?.name) ?? asString(row.username) ?? asString(row.user)
+  if (!name || name === '[REDACTED]') return
+  const photos = profile ?? asRecord(bot?.icons)
+  const avatar = photos && !hasError(photos) ? portraitSource([
+    photos?.image_72, photos?.image_48, photos?.image_64, photos?.image_36, photos?.image_32,
+    photos?.image_24, photos?.image_192, photos?.image_512, photos?.image_original,
+  ], value => resultImage(value, 'avatars.slack-edge.com', 'a.slack-edge.com')) : undefined
+  return { field: 'sender', name, avatar }
+}
+
 function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   const text = asString(row.text)
-  const profile = asRecord(row.user_profile)
-  const author = asString(profile?.display_name) ?? asString(profile?.real_name) ?? asString(row.username) ?? asString(row.user)
-  const avatar = resultImage(profile?.image_72 ?? profile?.image_48, 'avatars.slack-edge.com')
+  const sender = slackSender(row)
   const files = Array.isArray(row.files) ? row.files.flatMap(raw => {
     const file = asRecord(raw)
     const name = asString(file?.title) ?? asString(file?.name)
@@ -35,11 +54,11 @@ function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   }) : []
   const room = row.channel ?? envelope?.channel
   const channel = asString(asRecord(room)?.name) ?? asString(room)
-  if ((!text && !files.length) || !(author || channel || asString(row.ts))) return null
+  if ((!text && !files.length) || !(sender || channel || asString(row.ts))) return null
   const timestamp = sentAt(row.ts)
   return {
-    kind: 'message', title: author ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
-    people: author ? [{ field: 'sender', name: author, avatar }] : [], files, reactions,
+    kind: 'message', title: sender?.name ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
+    people: sender ? [sender] : [], files, reactions,
     metadata: meta({
       channel: channel && '#' + channel.replace(/^#/, ''), updated: timestamp ? undefined : date(row.timestamp),
       replies: nonnegativeInt(row.reply_count), attachments: files.length ? String(files.length) : undefined,
@@ -91,11 +110,19 @@ const slackMessages: Template['decode'] = (value, envelope) => {
 function task(row: Row): ConnectorItem | null {
   const title = asString(row.name)
   if (!title || !asString(row.gid)) return null
+  const account = asRecord(row.assignee)
+  const name = asString(account?.name)
+  const assignee = !hasError(account) && name !== '[REDACTED]' ? name : undefined
+  const photo = asRecord(account?.photo)
+  const avatar = assignee && photo && !hasError(photo) ? portraitSource([
+    photo?.image_60x60, photo?.image_36x36, photo?.image_128x128, photo?.image_27x27, photo?.image_21x21,
+  ], value => resultImage(value, 'app.asana.com', '.asanausercontent.com')) : undefined
   return {
     kind: 'task', title, href: serviceLink(row.permalink_url, 'app.asana.com'),
+    people: assignee ? [{ field: 'assignee', name: assignee, avatar }] : [],
     metadata: meta({
       status: typeof row.completed === 'boolean' ? row.completed ? '완료' : '미완료' : undefined,
-      assignee: asRecord(row.assignee)?.name, due: date(row.due_on ?? row.due_at), updated: date(row.modified_at),
+      assignee, due: date(row.due_on ?? row.due_at), updated: date(row.modified_at),
     }),
     excerpt: asString(row.notes),
   }
@@ -109,10 +136,23 @@ function notionPage(row: Row): ConnectorItem | null {
     ? asString(parts.map(part => asString(asRecord(part)?.plain_text, '')).join('')) : undefined)
   const href = serviceLink(row.url, 'notion.so', '.notion.so', '.notion.site')
   if (!title || !(asString(row.id) || href)) return null
+  const people: ConnectorPerson[] = []
+  const addPerson = (field: 'author' | 'editor', raw: unknown) => {
+    const person = asRecord(raw)
+    const name = asString(person?.name)
+    if (!name || name === '[REDACTED]' || hasError(person)) return
+    const avatar = resultImage(person?.avatar_url, 'notion.so', '.notion.so', '.notion-static.com', '.notionusercontent.com')
+    people.push({ field, name, avatar })
+  }
+  addPerson('author', row.created_by)
+  addPerson('editor', row.last_edited_by)
   return {
-    kind: 'page', title, href,
+    kind: 'page', title, href, people,
     titleEmoji: asRecord(row.icon)?.type === 'emoji' ? asString(asRecord(row.icon)?.emoji) : undefined,
-    metadata: meta({ type: row.object ?? row.type, updated: date(row.last_edited_time ?? row.timestamp) }),
+    metadata: meta({
+      type: row.object ?? row.type, updated: date(row.last_edited_time ?? row.timestamp),
+      author: people.find(p => p.field === 'author')?.name, editor: people.find(p => p.field === 'editor')?.name,
+    }),
     excerpt: asString(row.highlight) ?? asString(row.text), bodyText: asString(row.text),
     textLabel: asString(row.text) ? '문서 내용' : '검색 발췌',
   }

@@ -106,6 +106,20 @@ describe('Atlassian links follow the recorded site and document', () => {
     expectUnlinked(item)
   })
 
+  it('uses the recorded Jira site for a gateway issue, its people and its attachments', () => {
+    const { user, files } = links(site)
+    const self = 'https://api.atlassian.com/ex/jira/cloud-1/rest/api/3/issue/42'
+    const row = { ...issue, id: '42', self, fields: { ...issue.fields, assignee: user, attachment: files } }
+    const item = first('getJiraIssue', row, { cloudId, issueIdOrKey: issue.key })
+    expect(item.href).toBe(site + '/browse/ART-4')
+    expect(item.people?.[0]?.avatar).toBe(site + '/artist.png')
+    expect(item.files?.[0]?.thumbnail).toBe(site + '/files/thumb')
+    expect(first('searchJiraIssuesUsingJql', { issues: [row] }, { cloudId }).href).toBe(item.href)
+    expectUnlinked(first('getJiraIssue', row, { cloudId: 'cloud-1' }))
+    expectUnlinked(first('getJiraIssue', { ...row, self: self.replace('/42', '/43') }, { cloudId }))
+    expectUnlinked(first('getJiraIssue', { ...row, self: self.replace('/42', '/ART-5') }, { cloudId }))
+  })
+
   it('agrees with numeric REST issue IDs without treating them as Jira keys', () => {
     const row = { ...issue, self: site + '/rest/api/3/issue/42' }
     expect(first('getJiraIssue', row, { issueIdOrKey: '41' }).href).toBeNull()

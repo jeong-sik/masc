@@ -199,6 +199,7 @@
 - Avoid follow-up cycles and shortened idle periods triggered only by invalid event times or malformed Task verdicts (#59431).
 - Radio uses only station-declared sources for the same recording. A shorter broadcast slot cannot authorize a shorter edit, and old video guesses no longer change the song (#59428).
 - A Google login shows Google's account chooser, so a second Google account can be picked (#59403).
+- Radio installations now include the optional public receiver. Operators can run it from the station package so new listeners get the same player and mixer during a restart (#59436).
 
 ### Performance
 

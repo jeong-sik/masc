@@ -166,7 +166,15 @@ class Continuity:
                     self._retire(cid, seq)
                     del self.channels[cid]
 
-    def observe_station(self, data, seq):
+    @staticmethod
+    def _matches_item(channel, item):
+        # Older origins identify a song by its visible metadata only.
+        return (channel.get("state") == "live"
+                and channel.get("playing_id", item.get("id")) == item.get("id")
+                and channel.get("playing_kind", item.get("kind")) == item.get("kind")
+                and channel.get("playing_title", item.get("title")) == item.get("title"))
+
+    def observe_station(self, data, seq, *, requested_at=None):
         # Never retain a queued script, a credential or a request as backup content.
         station = data["station"]
         channels = {ch["id"]: ch for ch in data["channels"]}
@@ -198,6 +206,20 @@ class Continuity:
                     # A continuous and an on-demand channel both have an
                     # empty schedule, but can't inherit each other's music.
                     self._retire(key, seq)
+                elif seq > max(self.schedule_at.get(key, -1), self.air_at.get(key, -1)):
+                    # A signoff is visible even while tuned elsewhere. Keep
+                    # later programmes, whose windows are absent from this poll.
+                    at = requested_at if requested_at is not None else self.sampled_at.get(key)
+                    ended = (key != cid and at is not None and channel.get("on_schedule") is False
+                             and self.window(key, at) is not None)
+                    if ended:
+                        self.schedule[key] = [s for s in self.schedule.get(key, ()) if s["start"] > at]
+                        self.schedule_at[key] = seq
+                    song = self.tracks.get(key)
+                    if ended or (song and not self._matches_item(channel, song)):
+                        self._forget(key)
+                        self.sampled_at.pop(key, None)
+                        self.air_at[key] = seq
             self.channels = channels
         # Each response carries all channel names, but only ONE schedule.
         if cid not in self.channels:
@@ -253,6 +275,9 @@ class Continuity:
             seq = max(seq, self.mode_at)
         # Two listeners can finish identical requests in either order.
         item = data.get("playing") or {}
+        if (seq < self.roster_at and item.get("kind") == "track" and cid in self.channels
+                and not self._matches_item(self.channels[cid], item)):
+            return False
         digest = _air_content(data)
         last = self.air_at.get(cid, -1)
         previous = self.sampled_at.get(cid)
@@ -328,7 +353,8 @@ class Continuity:
             state = ("live" if window else "off_schedule") if self.live else "off"
             channels.append({
                 **ch, "state": state, "on_schedule": bool(window), "show_title": self.label if window else None,
-                "show_hours": None, "next_show": None, "credit": None, "playing_kind": None, "playing_title": None,
+                "show_hours": None, "next_show": None, "credit": None,
+                "playing_id": None, "playing_kind": None, "playing_title": None,
             })
         return {
             "station": self.station, "selected_channel": cid, "channels": channels,

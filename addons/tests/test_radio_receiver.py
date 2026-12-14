@@ -545,3 +545,83 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         master.write_bytes(old)
         self.inventory.write_text("{}")
         self.assertEqual((await self.get(audio)).status, 404)
+
+@unittest.skipIf(web is None, "aiohttp required")
+class ContinuityClockTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = Continuity()
+        self.main = {"id": "main", "schedule_mode": "scheduled", "state": "live",
+                     "playing_kind": "track", "playing_title": "A"}
+        self.cinema = {"id": "cinema", "schedule_mode": "scheduled", "state": "waiting"}
+        self.info = {"station": {"name": "Test", "mode": "live", "timezone": "UTC"},
+                     "channels": [self.main, self.cinema], "selected_channel": "main",
+                     "schedule": [{"start": 0, "end": 300}]}
+        self.air = {"mode": "live", "state": "live", "channel": {"id": "main"},
+                    "playing": {"kind": "track", "id": "a", "title": "A", "started_at": 10,
+                                "ends_at": 195, "track": {"source": "youtube"}}}
+        self.clock.observe_station(self.info, 1)
+
+    def test_station_cancels_an_old_song_even_when_another_channel_is_selected(self):
+        for update in ({"state": "waiting"}, {"playing_kind": "voice"}, {"playing_title": "B"},
+                       {"playing_id": "another-recording-of-A"}):
+            with self.subTest(update=update):
+                clock = Continuity()
+                clock.observe_station(self.info, 1)
+                clock.observe_air({**self.air, "now": 11}, 2)
+                clock.observe_station({**self.info, "selected_channel": "cinema",
+                                       "channels": [{**self.main, **update}, self.cinema]}, 4)
+                self.assertFalse(clock.observe_air({**self.air, "now": 12}, 3))
+                self.assertIsNone(clock.air_view("main", 13)["playing"])
+
+    def test_offline_schedule_does_not_advertise_the_last_segment(self):
+        self.clock.observe_station({**self.info, "channels": [{**self.main, "playing_id": "a"}]}, 2)
+        self.clock.observe_air(self.air, 3)
+        self.assertIsNone(self.clock.station_view("main", 13)["channels"][0]["playing_id"])
+        self.assertEqual(self.clock.air_view("main", 13)["playing"]["id"], "a")
+
+    def test_late_station_and_unchanged_song_do_not_interrupt_the_live_provider(self):
+        self.clock.observe_air(self.air, 3)
+        self.clock.observe_station({**self.info, "channels": [{**self.main, "state": "waiting"}]}, 2)
+        self.clock.observe_station(self.info, 4)
+        self.assertEqual(self.clock.air_view("main", 13)["playing"]["remaining"], 182)
+
+    def test_first_song_response_cannot_restore_a_previous_track_after_a_new_station(self):
+        self.clock.observe_station({**self.info, "channels": [{**self.main, "playing_title": "B"}]}, 3)
+        self.assertFalse(self.clock.observe_air(self.air, 2))
+        self.assertIsNone(self.clock.air_view("main", 13)["playing"])
+
+    def test_identical_provider_answers_may_arrive_out_of_order(self):
+        self.assertTrue(self.clock.observe_air(self.air, 3))
+        self.assertTrue(self.clock.observe_station(self.info, 4))
+        self.assertTrue(self.clock.observe_air(self.air, 2))
+        self.assertEqual(self.clock.air_view("main", 13)["playing"]["id"], "a")
+
+    def test_newer_voice_sample_still_retires_a_track_after_a_station_poll(self):
+        self.clock.observe_air({**self.air, "now": 11}, 3)
+        self.clock.observe_station(self.info, 4)
+        voice = {**self.air, "now": 13, "playing": {"id": "b", "kind": "voice"}}
+        self.assertTrue(self.clock.observe_air(voice, 2))
+        self.assertIsNone(self.clock.air_view("main", 13)["playing"])
+
+    def test_station_reports_another_channels_signoff_without_losing_tomorrow(self):
+        main = {**self.main, "on_schedule": False, "state": "off_schedule"}
+        self.clock.observe_station({**self.info, "schedule": [*self.info["schedule"], {"start": 400, "end": 500}]}, 2)
+        self.clock.observe_air(self.air, 3)
+        elsewhere = {**self.info, "selected_channel": "cinema", "channels": [main, self.cinema]}
+        self.clock.observe_station(elsewhere, 5, requested_at=13)
+        self.assertFalse(self.clock.observe_air(self.air, 4))
+        self.assertEqual(self.clock.air_view("main", 13)["state"], "off_schedule")
+        self.assertIsNotNone(self.clock.window("main", 400))
+
+    def test_untimed_signoff_retires_the_last_observed_programme_only(self):
+        self.clock.observe_air({**self.air, "now": 11}, 2)
+        main = {**self.main, "on_schedule": False, "state": "off_schedule"}
+        self.clock.observe_station({**self.info, "selected_channel": "cinema", "channels": [main, self.cinema]}, 3)
+        self.assertIsNone(self.clock.window("main", 12))
+
+    def test_station_polled_before_live_answer_does_not_end_the_new_show(self):
+        main = {**self.main, "on_schedule": False, "state": "off_schedule"}
+        self.clock.observe_air(self.air, 3)
+        self.clock.observe_station({**self.info, "selected_channel": "cinema", "channels": [main, self.cinema]},
+                                   2, requested_at=13)
+        self.assertEqual(self.clock.air_view("main", 13)["playing"]["id"], "a")

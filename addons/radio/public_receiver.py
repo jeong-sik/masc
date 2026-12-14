@@ -92,6 +92,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
         # channels disappear, and a station in rehearsal must stay off air.
         async def station(ch=None):
             seq = next(observations)
+            requested_at = clock()
             async with session.get(
                 upstream + "/station", params={"ch": ch} if ch else None,
                 headers={"Host": authority}, allow_redirects=False, timeout=ClientTimeout(total=2),
@@ -103,7 +104,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
                         fallback.withdraw(seq)
                     return None
                 state = await res.json()
-                fallback.observe_station(state, seq)
+                fallback.observe_station(state, seq, requested_at=requested_at)
                 return state["selected_channel"]
 
         try:
@@ -221,6 +222,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
         body = await req.read() if req.can_read_body else None
         snapshot = req.path in {"/station", "/on-air"} and req.method == "GET"
         seq = next(observations)
+        requested_at = clock() if snapshot and req.path == "/station" else None
         timeout = ClientTimeout(total=2 if snapshot else None, sock_connect=1, sock_read=45)
         response = None
         try:
@@ -236,7 +238,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
                     data_bytes = await res.read()
                     state = json.loads(data_bytes)
                     if req.path == "/station":
-                        accepted = fallback.observe_station(state, seq)
+                        accepted = fallback.observe_station(state, seq, requested_at=requested_at)
                     else:
                         accepted = fallback.observe_air(state, seq)
                     if not accepted:

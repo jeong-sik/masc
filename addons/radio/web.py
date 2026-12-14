@@ -545,6 +545,7 @@ def build_app(
                     else (st.participant_credit(eff_host) if (show or (on_schedule and eff_host)) else None)
                 ),
                 "state": ch_state,
+                "playing_id": cur["id"] if (is_live and cur) else None,
                 "playing_kind": cur["kind"] if (is_live and cur) else (stage["mode"] if stage else None),
                 "playing_title": cur["title"] if (is_live and cur) else (stage["title"] if stage else None),
             })

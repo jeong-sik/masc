@@ -952,7 +952,9 @@
           spotify_soloist: Boolean(data.capabilities.spotify_soloist),
           local_channel: typeof data.capabilities.local_channel === "string" ? data.capabilities.local_channel : null,
         };
-        if (window.RadioPlayer && typeof window.RadioPlayer.setCapabilities === "function") {
+        // A station break cannot advertise new connections. An already
+        // connected provider can still finish the current song.
+        if (!data.continuity && window.RadioPlayer && typeof window.RadioPlayer.setCapabilities === "function") {
           window.RadioPlayer.setCapabilities(stationCapabilities);
         }
         const appleBtn = $("apple-connect-btn");

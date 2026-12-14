@@ -86,8 +86,25 @@ export interface ConnectorComment {
   readonly created?: string
 }
 
+export interface FileChange {
+  readonly filename?: string
+  readonly previous?: string
+  readonly status?: string
+  readonly patch?: string
+  readonly added?: number
+  readonly deleted?: number
+}
+export interface ChangeSet {
+  readonly kind: 'changes'
+  readonly files: readonly FileChange[]
+  readonly title?: string
+  readonly href?: string
+  readonly incomplete?: boolean
+}
+
 export interface ConnectorItem {
   readonly kind: ResultKind
+  readonly changes?: ChangeSet
   readonly title: string
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
@@ -159,7 +176,7 @@ export interface AttachmentResult {
   readonly title?: string
   readonly attachments: readonly AttachmentRef[]
 }
-export type Presentation = SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
+export type Presentation = ChangeSet | SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
 
 export interface Template {
   readonly service: Service

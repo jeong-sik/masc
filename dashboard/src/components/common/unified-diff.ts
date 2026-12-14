@@ -20,49 +20,97 @@ export interface UnifiedDiffRow {
   readonly text: string
 }
 
-const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,\d+)?\s+\+(\d+)(?:,\d+)?\s+@@/
+const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
 
-/**
- * Parses unified diff text into rows with old/new line-number gutters derived
- * from `@@ -a,b +c,d @@` hunk headers.
- */
-export function parseUnifiedDiffRows(diffText: string): readonly UnifiedDiffRow[] {
+// File markers and changed code can both begin with +++ or ---. Only
+// lines inside the hunk's two declared ranges consume line numbers.
+function scanUnifiedDiff(diffText: string, rows?: UnifiedDiffRow[]) {
   const lines = diffText.replace(/\r\n/g, '\n').split('\n')
-  const rows: UnifiedDiffRow[] = []
-  let oldNum: number | null = null
-  let newNum: number | null = null
-
+  if (lines.at(-1) === '') lines.pop()
+  let valid = true
+  let added = 0
+  let deleted = 0
+  let range: { old: number; next: number; removed: number; added: number } | undefined
   for (const line of lines) {
-    const kind = classifyUnifiedDiffLine(line)
-    if (kind === 'hunk') {
+    if (line.startsWith('@@')) {
+      if (range?.removed || range?.added) valid = false
       const m = HUNK_HEADER_RE.exec(line)
-      if (m) {
-        oldNum = Number.parseInt(m[1]!, 10)
-        newNum = Number.parseInt(m[2]!, 10)
+      range = m && m.slice(1).every(n => n === undefined || Number.isSafeInteger(Number(n))) ? {
+        old: Number(m[1]), next: Number(m[3]), removed: Number(m[2] ?? 1), added: Number(m[4] ?? 1),
+      } : undefined
+      if (!range) valid = false
+      rows?.push({ kind: 'hunk', oldLine: null, newLine: null, text: line })
+      continue
+    }
+    if (line.startsWith('\\ ')) {
+      rows?.push({ kind: 'ctx', oldLine: null, newLine: null, text: line })
+      continue
+    }
+    if (range && (range.added || range.removed)) {
+      const add = line.startsWith('+')
+      const del = line.startsWith('-')
+      // Git diff.suppressBlankEmpty omits the prefix on blank context.
+      const context = line === '' || line.startsWith(' ')
+      if ((add || del || context) && (add || range.removed > 0) && (del || range.added > 0)) {
+        if (add) added++
+        if (del) deleted++
+        rows?.push({ kind: add ? 'add' : del ? 'del' : 'ctx', text: line,
+          oldLine: add ? null : range.old, newLine: del ? null : range.next })
+        if (!add) {
+          range.old++
+          range.removed--
+        }
+        if (!del) {
+          range.next++
+          range.added--
+        }
+        continue
       }
-      rows.push({ kind, oldLine: null, newLine: null, text: line })
-      continue
+      valid = false
     }
-    if (line.startsWith('+++') || line.startsWith('---')) {
-      rows.push({ kind: 'ctx', oldLine: null, newLine: null, text: line })
-      continue
-    }
-    if (kind === 'add') {
-      rows.push({ kind, oldLine: null, newLine: newNum, text: line })
-      if (newNum !== null) newNum += 1
-      continue
-    }
-    if (kind === 'del') {
-      rows.push({ kind, oldLine: oldNum, newLine: null, text: line })
-      if (oldNum !== null) oldNum += 1
-      continue
-    }
-    rows.push({ kind: 'ctx', oldLine: oldNum, newLine: newNum, text: line })
-    if (oldNum !== null) oldNum += 1
-    if (newNum !== null) newNum += 1
+    range = undefined
+    const kind = classifyUnifiedDiffLine(line)
+    if (kind === 'add' || kind === 'del') valid = false
+    rows?.push({ kind, oldLine: null, newLine: null, text: line })
   }
+  return valid && !range?.removed && !range?.added ? { added, deleted } : null
+}
 
+export function parseUnifiedDiffRows(diffText: string): readonly UnifiedDiffRow[] {
+  const rows: UnifiedDiffRow[] = []
+  scanUnifiedDiff(diffText, rows)
   return rows
+}
+
+// Require complete declared ranges for connector cards. Other diff previews
+// can still show an excerpt, without allocating every row for each file here.
+export function unifiedDiffStats(diffText: string) {
+  return scanUnifiedDiff(diffText)
+}
+
+// Pair each adjacent run of removals and insertions in source order.
+// A hunk or metadata note always starts a fresh row across both columns.
+function splitRows(rows: readonly UnifiedDiffRow[]) {
+  const pairs: Array<{ before?: number; after?: number; both?: number }> = []
+  for (let i = 0; i < rows.length;) {
+    const row = rows[i]!
+    if (row.kind === 'del' || row.kind === 'add') {
+      const start = i
+      while (rows[i]?.kind === 'del') i++
+      const middle = i
+      while (rows[i]?.kind === 'add') i++
+      for (let line = 0; line < Math.max(middle - start, i - middle); line++) {
+        pairs.push({
+          before: start + line < middle ? start + line : undefined,
+          after: middle + line < i ? middle + line : undefined,
+        })
+      }
+    } else {
+      pairs.push(row.oldLine === null && row.newLine === null ? { both: i } : { before: i, after: i })
+      i++
+    }
+  }
+  return pairs
 }
 
 export function UnifiedDiffView(props: {
@@ -74,7 +122,9 @@ export function UnifiedDiffView(props: {
   readonly inline?: boolean
   readonly language?: string
   readonly showToolbar?: boolean
+  readonly allowSplit?: boolean
 }) {
+  const [split, setSplit] = useState(false)
   const [wrapped, setWrapped] = useState(false)
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -114,6 +164,14 @@ export function UnifiedDiffView(props: {
   }
 
   const showToolbar = props.showToolbar ?? true
+  const side = (index: number | undefined, which: 'oldLine' | 'newLine') => {
+    if (index === undefined) return html`<span className="udiff-blank" />`
+    const row = rows[index]!
+    return html`<span className="udiff-row" data-kind=${row.kind}>
+      <span className="udiff-gutter" aria-hidden="true">${row[which]}</span>
+      <span className="udiff-code">${codeLineContent(tokens, index, row.text)}</span>
+    </span>`
+  }
   const addCount = allRows.filter((r) => r.kind === 'add').length
   const delCount = allRows.filter((r) => r.kind === 'del').length
 
@@ -127,6 +185,8 @@ export function UnifiedDiffView(props: {
             <span className="udiff-stat-del">−${delCount}</span>
           </div>
           <div className="udiff-actions">
+          ${props.allowSplit && html`<button type="button" className="rich-code-btn"
+            aria-pressed=${split} onClick=${() => setSplit(!split)}>나란히 보기</button>`}
             <button
               type="button"
               className=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
@@ -160,7 +220,12 @@ export function UnifiedDiffView(props: {
         className="udiff-pre mono"
         data-testid=${props.testId}
       >
-        ${rows.map((row, idx) => {
+        ${props.allowSplit && split ? html`<span className="udiff-pairing">
+          <span className="udiff-pair udiff-pair-label"><span>변경 전</span><span>변경 후</span></span>
+          ${splitRows(rows).map(({ before, after, both }, i) => both !== undefined
+            ? html`<span key=${i} className="udiff-shared" data-kind=${rows[both]!.kind}>${rows[both]!.text}</span>`
+            : html`<span key=${i} className="udiff-pair">${side(before, 'oldLine')}${side(after, 'newLine')}</span>`)}
+        </span>` : rows.map((row, idx) => {
           return html`
             <span key=${idx} className="udiff-row" data-kind=${row.kind}>
               <span className="udiff-gutter udiff-gutter--old" aria-hidden="true">${row.oldLine ?? ''}</span>

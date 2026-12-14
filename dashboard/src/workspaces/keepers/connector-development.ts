@@ -1,4 +1,5 @@
 import { asRecord, asString } from '../../lib/json-coerce'
+import { changeTemplates } from './connector-changes'
 import { parseUrl } from '../../lib/parse-url'
 import { collection, hasError, list, meta, operations, type ConnectorItem, type Registration, type Row, type Template } from './connector-model'
 
@@ -105,6 +106,7 @@ const report: Template['decode'] = (value, envelope) => {
 }
 
 export const developmentTemplates: Registration[] = [
+  ...changeTemplates,
   ...operations('adb', ['devices', 'list_devices'], '기기', collection('devices', device)),
   ...operations('vscode', ['get_diagnostics', 'diagnostics', 'get_errors'], '진단', collection('diagnostics', diagnostic)),
   ...operations('ide', ['get_diagnostics', 'diagnostics', 'getDiagnostics'], '진단', collection('diagnostics', diagnostic)),

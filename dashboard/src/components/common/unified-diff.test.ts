@@ -29,6 +29,28 @@ describe('UnifiedDiffView', () => {
     expect(rows[6]).toMatchObject({ kind: 'add', oldLine: null, newLine: 12 })
   })
 
+  it('keeps file markers, changed prefixes, and missing-newline notes out of neighboring line numbers', () => {
+    const rows = parseUnifiedDiffRows([
+      '@@ -3,2 +4,2 @@ Title', '---counter', '\\ No newline at end of file', '+++counter', ' end',
+      'diff --git a/b b/b', '--- a/b', '+++ b/b', '@@ -0,0 +1 @@', '+created', '',
+    ].join('\r\n'))
+    expect(rows.map(({ oldLine, newLine }) => [oldLine, newLine])).toEqual([
+      [null, null], [3, null], [null, null], [null, 4], [4, 5],
+      [null, null], [null, null], [null, null], [null, null], [null, 1],
+    ])
+    expect(rows[1]?.kind).toBe('del')
+    expect(rows[3]?.kind).toBe('add')
+  })
+
+  it('counts an empty context line before code that resembles file markers', () => {
+    const rows = parseUnifiedDiffRows([
+      '@@ -7,2 +11,2 @@', '', '---old', '+++new', '--- a/next', '+++ b/next', '',
+    ].join('\n'))
+    expect(rows.slice(1).map(({ kind, oldLine, newLine }) => [kind, oldLine, newLine])).toEqual([
+      ['ctx', 7, 11], ['del', 8, null], ['add', null, 12], ['ctx', null, null], ['ctx', null, null],
+    ])
+  })
+
   it('renders semantic classes without inline styles, toggles wrap, copies diff, and highlights syntax', async () => {
     const writeText = vi.fn(async () => undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

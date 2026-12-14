@@ -905,6 +905,21 @@
   overflow-wrap: anywhere;
 }
 
+.udiff-pairing {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(50%, max-content));
+  min-width: 100%;
+  width: max-content;
+}
+.udiff-shell.is-wrapped .udiff-pairing { width: 100%; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.udiff-pair { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; }
+.udiff-pair .udiff-row { grid-template-columns: 2.75rem minmax(0, 1fr); }
+.udiff-pair > :last-child { border-inline-start: 1px solid var(--line-1); }
+.udiff-blank, .udiff-pair-label { background: var(--bg-2); }
+.udiff-pair-label span, .udiff-shared { padding: var(--sp-1) var(--sp-2); }
+.udiff-shared { grid-column: 1 / -1; white-space: pre-wrap; overflow-wrap: anywhere; }
+.udiff-shared[data-kind="hunk"] { color: var(--info-fg); background: var(--info-soft); }
+
 .udiff-truncated {
   display: block;
   padding: var(--sp-1) var(--sp-3);

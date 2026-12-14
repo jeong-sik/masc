@@ -1279,16 +1279,6 @@ let run_keepalive_unified_turn
   (match Keeper_direct_gate_continuation.reconcile ~config:ctx.config ~meta:meta_after_triage with
    | Ok () -> ()
    | Error detail -> Log.Keeper.warn "Gate continuation reconciliation: %s" detail);
-  (* Why the cycle runs, from the periodic boundary and the suffix kept for
-     [meta]'s runtime assignment as they stand now. *)
-  let wake_now (meta : keeper_meta) =
-    let deferred_runtime_lane =
-      deferred_runtime_lane ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
-    in
-    deferred_runtime_lane, cycle_wake ~periodic_due:(periodic_due ()) ~deferred_runtime_lane
-  in
-  (* The outcome's wake. A turn that starts reads it again. *)
-  let outcome_wake = ref (snd (wake_now meta_after_triage)) in
   if not proactive_warmup_elapsed
   then (
     { meta = meta_after_triage
@@ -1297,10 +1287,22 @@ let run_keepalive_unified_turn
     ; after_failure = None
     ; due_schedule = No_due_schedule_served
     ; decided_channel = None
-    ; wake = !outcome_wake
+    ; wake = Keeper_world_observation.Attention_wake
     ; rollover = No_rollover
     })
   else
+    (* Why the cycle runs, from the periodic boundary and the suffix kept for
+       [meta]'s runtime assignment as they stand now. Evaluated only after
+       warmup has elapsed so a boundary crossed between the warmup check and
+       this point cannot consume [Initial_due] without running a turn. *)
+    let wake_now (meta : keeper_meta) =
+      let deferred_runtime_lane =
+        deferred_runtime_lane ~assignment_id:(Keeper_meta_contract.runtime_id_of_meta meta)
+      in
+      deferred_runtime_lane, cycle_wake ~periodic_due:(periodic_due ()) ~deferred_runtime_lane
+    in
+    (* The outcome's wake. A turn that starts reads it again. *)
+    let outcome_wake = ref (snd (wake_now meta_after_triage)) in
     (* Only a reactive turn that actually opens can pull the next self-wake
        forward. Admission and HITL revalidation can still end the cycle. *)
     let decided_channel = ref None in
@@ -1889,7 +1891,6 @@ let run_heartbeat_loop
       ~(cadence_sleeping : bool Atomic.t)
   : unit
   =
-  let keepalive_started_ts = Time_compat.now () in
   let last_snapshot_ts = ref 0.0 in
   (* The presence failure count. The chores clock raises and clears it, and
      a work-health refresh here clears it (see
@@ -1937,11 +1938,14 @@ let run_heartbeat_loop
      read and written by [settle_stall_retry] once per cycle. Single-fiber
      owned, like the other loop-local refs above. *)
   let stalled_turns = ref 0 in
+  let warmup_started = cadence_now () in
+  let warmup_sec_f = float_of_int (max 0 proactive_warmup_sec) in
+  let warmup_due_at = warmup_started +. warmup_sec_f in
   let adaptive_idle =
     ref
       (Keeper_keepalive_signal.adaptive_idle_init
-         ~now:(cadence_now ())
-         ~warmup_sec:(float_of_int (max 0 proactive_warmup_sec)))
+         ~now:warmup_started
+         ~warmup_sec:warmup_sec_f)
   in
   let rec loop () =
     if Atomic.get stop
@@ -1961,13 +1965,15 @@ let run_heartbeat_loop
          Presence and the snapshot run on the chores clock, so a cycle that
          waits for its turn does not hold them back. Gate reconciliation runs
          at the head of the admitted cycle (see run_keepalive_unified_turn). *)
-        let now_ts = Time_compat.now () in
-        let t_board_start = now_ts in
+        let t_board_start = Time_compat.now () in
         (* Compute warmup state BEFORE board collection so cursor
-                 is not advanced while keeper cannot act on events. *)
+                 is not advanced while keeper cannot act on events. Use the
+                 same monotonic [cadence_clock] as [adaptive_idle_init] so
+                 wall-clock steps cannot desynchronize warmup from
+                 [Initial_due]. *)
         let proactive_warmup_elapsed =
           proactive_warmup_sec <= 0
-          || now_ts -. keepalive_started_ts >= float_of_int proactive_warmup_sec
+          || cadence_now () >= warmup_due_at
         in
         (* Lifecycle state is evaluated before durable stimulus intake. Resource
            pressure remains observable but cannot pre-empt every Keeper lane;

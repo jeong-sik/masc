@@ -182,7 +182,7 @@ let keeper_bootstrap_stagger_step_sec_rp =
     ~default:(fun () -> int_of_env_default "MASC_KEEPER_BOOTSTRAP_STAGGER_STEP_SEC"
                           ~default:15 ~min_v:0 ~max_v:120)
     ~min_v:0 ~max_v:120
-    ~description:"Bootstrap warmup deterministic jitter window (seconds)" ()
+    ~description:"Per-keeper bootstrap warmup stagger step (seconds); fleet jitter window scales as (keeper_count - 1) * step, capped by keepalive interval (0 = disable)" ()
 let keeper_bootstrap_stagger_step_sec () : int =
   Runtime_params.get keeper_bootstrap_stagger_step_sec_rp
 

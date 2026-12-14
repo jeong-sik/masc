@@ -1330,11 +1330,7 @@ let test_direct_stop_ignores_a_dead_librarian_executor () =
      boundary during a warmup cycle).
    It does not tell "cycle, then sleep" from "sleep [periodic_remaining], then
    cycle": with [Initial_due warmup] both serve the wake at the warmup
-   boundary, so the two orders are the same at this boundary.
-
-   The warmup check compares the wall clock ([Time_compat.now]) with the
-   monotonic cadence clock; a wall clock step backwards during the test could
-   defer the first reading cycle by an interval. *)
+   boundary, so the two orders are the same at this boundary. *)
 let fresh_lane_warmup_sec = 6
 (* A third of the warmup: the early check fails as too late only after a
    scheduler stall of the remaining two thirds (4 s). *)

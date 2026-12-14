@@ -216,3 +216,19 @@
 .storage-field select {
   width: 100%;
 }
+
+.storage-oauth-keeper {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.storage-oauth-keeper select {
+  min-width: 10rem;
+}
+
+.storage-oauth-banner a {
+  text-decoration: none;
+}

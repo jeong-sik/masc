@@ -187,6 +187,24 @@ let an_unlink_frees_the_slack_account () =
     (account_name t ~team_id:team ~slack_user_id:slack_alice)
 ;;
 
+(* A deleted principal writes no unlink, so its deletion ends its links:
+   the Slack account is free for the person who joins in its place, and the
+   id stays used. *)
+let a_deleted_owner_frees_the_slack_account () =
+  let t =
+    apply_ok (apply_ok S.empty (linked ())) (linked ~link_id:second ~team_id:other_team ())
+  in
+  let t = S.forget_owner t alice_id in
+  Alcotest.(check string) "the Slack account" "none" (account_name t ~team_id:team ~slack_user_id:slack_alice);
+  Alcotest.(check string) "the links of the person" "" (links_name t alice_id);
+  Alcotest.(check bool) "the id stays used" true (S.mem t first);
+  let t = apply_ok ~author:bob t (linked ~link_id:third ~user_id:bob_id ()) in
+  Alcotest.(check string)
+    "linked by the person who joins in its place"
+    "link-3 of bob"
+    (account_name t ~team_id:team ~slack_user_id:slack_alice)
+;;
+
 let an_unlink_is_refused () =
   let t = apply_ok S.empty (linked ()) in
   check_refused "by another person" ~author:bob t (unlinked ()) "not the owner of link-1";
@@ -207,6 +225,7 @@ let () =
         ] )
     ; ( "unlink"
       , [ Alcotest.test_case "frees the account" `Quick an_unlink_frees_the_slack_account
+        ; Alcotest.test_case "a deleted owner frees the account" `Quick a_deleted_owner_frees_the_slack_account
         ; Alcotest.test_case "refused" `Quick an_unlink_is_refused
         ] )
     ]

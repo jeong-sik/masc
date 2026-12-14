@@ -58,6 +58,16 @@ let links_of t user_id =
   List.of_seq (Seq.filter (fun (_, link) -> User_id.equal link.owner user_id) (live_links t))
 ;;
 
+let forget_owner t user_id =
+  Link_map.map
+    (fun entry ->
+      match entry with
+      | { link; status = Live } when User_id.equal link.owner user_id ->
+        { entry with status = Unlinked }
+      | { link = _; status = Live | Unlinked } -> entry)
+    t
+;;
+
 type refusal =
   | Link_id_used of Slack_link_id.t
   | Account_already_linked of Slack_link_id.t

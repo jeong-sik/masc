@@ -45,6 +45,12 @@ val link_of_account
   -> slack_user_id:Authz_types.Slack_user_id.t
   -> (Authz_types.Slack_link_id.t * Authz_types.User_id.t) option
 
+(** Ends every live link of a person, when the principal is deleted. No
+    unlink record is written: a deleted principal writes nothing, and the same
+    id never joins again, so its Slack accounts are free to be linked by the
+    person who joins in its place. The ids stay used. *)
+val forget_owner : t -> Authz_types.User_id.t -> t
+
 (** The live links of this person, in the order of their ids. *)
 val links_of
   :  t

@@ -636,14 +636,17 @@ let principal_event state (record : R.t) =
      | Ok principals ->
        let user_id = Authz_principal_event.user_id event in
        (* A deleted principal holds no permission set any more (RFC
-          a-person-is-narrowed-inside-their-role 2.4): no detachment is
-          written, and the same id never joins again. *)
-       let permission_sets =
+          a-person-is-narrowed-inside-their-role 2.4), and its Slack accounts
+          act as nobody, free for the person who joins in its place: no
+          detachment or unlink is written, and the same id never joins
+          again. *)
+       let permission_sets, slack_links =
          match event with
          | Authz_principal_event.Deleted _ ->
-           Authz_permission_set_state.forget_holder state.permission_sets user_id
+           ( Authz_permission_set_state.forget_holder state.permission_sets user_id
+           , Authz_slack_link_state.forget_owner state.slack_links user_id )
          | Authz_principal_event.Disabled _ | Authz_principal_event.Enabled _ ->
-           state.permission_sets
+           state.permission_sets, state.slack_links
        in
        let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
        let change authz_event = Some (Authz_external_store.Change.Authz { event = authz_event; subject }) in
@@ -653,7 +656,7 @@ let principal_event state (record : R.t) =
          | Authz_principal_event.Deleted _ -> change Authz_external_store.Change.Delete
          | Authz_principal_event.Enabled _ -> None
        in
-       Ok { state = { state with principals; permission_sets }; high_water })
+       Ok { state = { state with principals; permission_sets; slack_links }; high_water })
 ;;
 
 (* Who let in what a subject is about: the local operator, which is not an

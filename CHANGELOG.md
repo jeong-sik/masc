@@ -13,6 +13,7 @@
   continue it (#59512).
 - The Lanes rack shows, beside each member of a group that names required services, 「자격 모자람 · <id>…」 when the Keeper is not attached to one or has it switched off, and 「자격 읽지 못함」 when its attachments could not be read; the add-member picker lists Keepers that hold every service first and appends the same note to the others. Nothing is refused, and a rack whose groups name no service does not read attachments (RFC #59499 D2, #59520). (#59520)
 - `masc restart --accept-store-quarantine` accepts a store refusal made only of files the new build cannot decode. It asks the running server to stop, lists those files and starts the replacement with the same flag, whose boot moves them aside. The refusal of a plain `masc restart` now names this command. A store that cannot be read at all refuses with the flag too and leaves the server running. When the replacement exits before it is ready, restart says which process holds the workspace and how to run it again (#59522).
+- Extend the GraphQL schema for metrics and cost reads: add token, cache, and latency fields to `KeeperCostRow`, `bucketMinutes`/`attributedReadings`/`readingCount` to `RuntimeMetricsReady` and `RuntimeMetricsRuntime`, and `utcOffsetMin`/`toolName` arguments plus failure-class counts, window totals, and `topByTime` fields to `Query.toolSeries` (#59532).
 
 ### Changed
 
@@ -51,6 +52,8 @@
 - Reused cached `Dated_jsonl.recent_view` timestamps, added fast-top cutoff pruning for execution receipts and mtime-ordered early cutoff for trajectory files, and pre-encoded `/api/v1/dashboard/telemetry` cache entries (#59521).
 - Added compact `/api/v1/dashboard/execution?light=true&view=tasks_summary` for shell notification task diffs (>90% smaller payload), cached settled full-store verification sorting by snapshot identity, and offloaded `/api/v1/verification/requests` JSON serialization to the CPU pool (#59521).
 - Cache validated GraphQL documents and workspace-memory snapshots, offload GraphQL goal/planning/task reads and HTTP response serialization/compression to the read and CPU domain pools, expand the read domain pool from 2 to 4 on 12+ core hosts, and deduplicate `GoalsTabGoalsQuery` with `@inline` Relay fragments so it fits within the `GET /graphql` ETag/304 URL budget (#59529).
+- Add bounded strict full-stat (`File_version_cache.Strict`) backing-file caches for TUI preferences, wiki pages/log/lint/index, goal/verification/measurement/link stores, keeper metadata, channel gate bindings/audit, and prompt presets so warm GraphQL and dashboard reads skip redundant disk reads and parses while invalidating immediately on writes, renames, deletes, or permission changes (#59530).
+- Cap pooled outbound Piaf HTTP clients to HTTP/1.1, avoid O(N*K) main-domain checkpoint list appends and unshed run-registry JSONL disk rescans, remove per-byte string-scan allocations in secret redaction and tool patching, drop duplicate decoded-message retention and copy churn in checkpoint objects/JSON/SHA-256 paths, and cache SHA-256-verified lane-addon canonical and routing metadata to reduce live server heap retention and event-loop stalls (#59531).
 
 ## [0.83.65] - 2026-12-14
 

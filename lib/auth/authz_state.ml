@@ -33,6 +33,7 @@ type t =
   ; purges : Authz_purge_state.t
   ; permission_sets : Authz_permission_set_state.t
   ; slack_links : Authz_slack_link_state.t
+  ; slack_guests : Authz_slack_guest_state.t
   ; revocation_pending : held list
   ; latest_at_ms : int option
   }
@@ -53,6 +54,7 @@ let empty =
   ; purges = Authz_purge_state.empty
   ; permission_sets = Authz_permission_set_state.empty
   ; slack_links = Authz_slack_link_state.empty
+  ; slack_guests = Authz_slack_guest_state.empty
   ; revocation_pending = []
   ; latest_at_ms = None
   }
@@ -128,6 +130,10 @@ let key_to_replace state ~user_id provider_account_id =
 ;;
 
 let slack_links_of state user_id = Authz_slack_link_state.links_of state.slack_links user_id
+
+let slack_guests_of state engine_name =
+  Authz_slack_guest_state.grants_of_keeper state.slack_guests engine_name
+;;
 
 let hold_revocations state helds =
   let revocation_pending =
@@ -311,6 +317,8 @@ type refusal =
   | Permission_set of Authz_permission_set_state.refusal
   | Slack_link_unreadable of Authz_slack_link_event.error
   | Slack_link of Authz_slack_link_state.refusal
+  | Slack_guest_unreadable of Authz_slack_guest_event.error
+  | Slack_guest of Authz_slack_guest_state.refusal
 
 let refusal_to_string = function
   | Before_bootstrap kind ->
@@ -420,6 +428,9 @@ let refusal_to_string = function
   | Slack_link_unreadable error ->
     "the Slack link record cannot be read: " ^ Authz_slack_link_event.error_to_string error
   | Slack_link refusal -> Authz_slack_link_state.refusal_to_string refusal
+  | Slack_guest_unreadable error ->
+    "the Slack guest record cannot be read: " ^ Authz_slack_guest_event.error_to_string error
+  | Slack_guest refusal -> Authz_slack_guest_state.refusal_to_string refusal
 ;;
 
 type applied =
@@ -623,17 +634,22 @@ let principal_event state (record : R.t) =
      | Ok principals ->
        let user_id = Authz_principal_event.user_id event in
        (* A deleted principal holds no permission set any more (RFC
-          a-person-is-narrowed-inside-their-role 2.4), and its Slack accounts
-          act as nobody, free for the person who joins in its place: no
-          detachment or unlink is written, and the same id never joins
-          again. *)
-       let permission_sets, slack_links =
+          a-person-is-narrowed-inside-their-role 2.4), its Slack accounts
+          act as nobody, free for the person who joins in its place, and
+          its Keepers have no Slack guest any more: no detachment, unlink
+          or revocation is written, and the same id never joins again. *)
+       let permission_sets, slack_links, slack_guests =
          match event with
          | Authz_principal_event.Deleted _ ->
            ( Authz_permission_set_state.forget_holder state.permission_sets user_id
-           , Authz_slack_link_state.forget_owner state.slack_links user_id )
+           , Authz_slack_link_state.forget_owner state.slack_links user_id
+           , List.fold_left
+               (fun guests ((_ : Authz_types.Keeper_id.t), (keeper : Authz_keeper_state.keeper)) ->
+                 Authz_slack_guest_state.forget_keeper guests keeper.Authz_keeper_state.engine_name)
+               state.slack_guests
+               (Authz_keeper_state.owned_by state.keepers user_id) )
          | Authz_principal_event.Disabled _ | Authz_principal_event.Enabled _ ->
-           state.permission_sets, state.slack_links
+           state.permission_sets, state.slack_links, state.slack_guests
        in
        let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
        let change authz_event = Some (Authz_external_store.Change.Authz { event = authz_event; subject }) in
@@ -643,7 +659,7 @@ let principal_event state (record : R.t) =
          | Authz_principal_event.Deleted _ -> change Authz_external_store.Change.Delete
          | Authz_principal_event.Enabled _ -> None
        in
-       Ok { state = { state with principals; permission_sets; slack_links }; high_water })
+       Ok { state = { state with principals; permission_sets; slack_links; slack_guests }; high_water })
 ;;
 
 (* Who let in what a subject is about: the local operator, which is not an
@@ -685,7 +701,10 @@ let owner_of_issuer = function
    a Slack link whose unlink was given up (user decision 2026-12-14): the
    Slack account acts as nobody while it is blocked, and its owner closes the
    block by unlinking again. Lifting it would only bring back a link that its
-   owner meant to end. *)
+   owner meant to end. Nor the block of a Slack guest grant whose revocation
+   was given up (the same decision), for the same reason: the owner of its
+   Keeper, or an Admin for an Operator Keeper, closes it by revoking
+   again. *)
 let owner_behind state = function
   | Authz_records.Subject.Invite invite_id ->
     Option.map
@@ -715,7 +734,8 @@ let owner_behind state = function
   | Authz_records.Subject.Credential _
   | Authz_records.Subject.Runtime _
   | Authz_records.Subject.Keeper_conversation _
-  | Authz_records.Subject.Slack_link _ -> None
+  | Authz_records.Subject.Slack_link _
+  | Authz_records.Subject.Slack_guest_grant _ -> None
   | Authz_records.Subject.Policy _ -> None
 ;;
 
@@ -740,6 +760,7 @@ let granted_by state subject canceller =
   | Authz_records.Subject.Runtime _
   | Authz_records.Subject.Keeper_conversation _
   | Authz_records.Subject.Slack_link _
+  | Authz_records.Subject.Slack_guest_grant _
   | Authz_records.Subject.Policy _ -> false
 ;;
 
@@ -841,6 +862,50 @@ let slack_link state (record : R.t) =
            Some (C.Authz { event = C.Revoke; subject = Authz_records.Subject.Slack_link link_id })
        in
        Ok { state = { state with slack_links }; high_water })
+;;
+
+(* A Keeper as a Slack guest grant reads it: a Person Keeper and its owner,
+   or a registered Operator Keeper. *)
+let guest_keeper state engine_name =
+  match
+    Authz_keeper_state.engine_owner state.keepers (Authz_types.Engine_name.to_string engine_name)
+  with
+  | Some Authz_keeper_state.Operator -> Some Authz_slack_guest_state.Operator_keeper
+  | Some (Authz_keeper_state.Person (owner, (_ : Authz_types.Keeper_id.t))) ->
+    Some (Authz_slack_guest_state.Person_keeper owner)
+  | None -> None
+;;
+
+(* A revocation ends what the grant lets in: the Slack person or channel no
+   longer talks to the Keeper. So it is a [Revoke] intent on the grant
+   (design 8.2), as an unlink is on its link: a log restored from before the
+   revocation disagrees with the store, and the grant does not come back. A
+   grant takes no intent: cut back to before it, the grant is gone, and the
+   guest talks to the Keeper no more until it is granted again. *)
+let slack_guest state (record : R.t) =
+  match Authz_slack_guest_event.of_body record.R.body with
+  | Error error -> Error (Slack_guest_unreadable error)
+  | Ok event ->
+    (match
+       Authz_slack_guest_state.apply
+         state.slack_guests
+         ~author:record.R.author
+         ~is_active:(Authz_principal_state.is_active state.principals)
+         ~is_admin:(Authz_principal_state.is_admin state.principals)
+         ~keeper_of:(guest_keeper state)
+         event
+     with
+     | Error refusal -> Error (Slack_guest refusal)
+     | Ok slack_guests ->
+       let high_water =
+         match event with
+         | Authz_slack_guest_event.Granted _ -> None
+         | Authz_slack_guest_event.Revoked { grant_id } ->
+           Some
+             (C.Authz
+                { event = C.Revoke; subject = Authz_records.Subject.Slack_guest_grant grant_id })
+       in
+       Ok { state = { state with slack_guests }; high_water })
 ;;
 
 (* The revocation of a PAT or a Service credential raises auth_binding_epoch
@@ -1117,7 +1182,8 @@ let permission_revocation state (record : R.t) =
            | Authz_records.Subject.Registration _
            | Authz_records.Subject.Policy _
            | Authz_records.Subject.Keeper_conversation _
-           | Authz_records.Subject.Slack_link _ ) as other ->
+           | Authz_records.Subject.Slack_link _
+           | Authz_records.Subject.Slack_guest_grant _ ) as other ->
            Error (Permission_revocation (Unsupported_revocation_subject other)))
      | Authz_records.Author.Authenticated (Authz_types.Principal.Service _ as principal) ->
        Error (Permission_revocation (Revocation_not_a_human principal))
@@ -1296,6 +1362,8 @@ let read state (record : R.t) =
     Error (Accounts_off kind)
   | K.Slack_link, Authz_mode_state.Multi_account _ -> slack_link state record
   | K.Slack_link, Authz_mode_state.Off _ -> Error (Accounts_off K.Slack_link)
+  | K.Slack_guest, Authz_mode_state.Multi_account _ -> slack_guest state record
+  | K.Slack_guest, Authz_mode_state.Off _ -> Error (Accounts_off K.Slack_guest)
   | ( ( K.Runtime_grant
       | K.Delegate_policy
       | K.Principal
@@ -1320,7 +1388,8 @@ let read state (record : R.t) =
       | K.Purge
       | K.Permission_set
       | K.Permission_set_attachment
-      | K.Slack_link ) as kind )
+      | K.Slack_link
+      | K.Slack_guest ) as kind )
     , Authz_mode_state.Not_bootstrapped -> Error (Before_bootstrap kind)
   | ( ( K.Delegate_policy
       | K.Trigger_evidence
@@ -1428,5 +1497,6 @@ let closed_by (record : R.t) =
   | K.Purge
   | K.Permission_set
   | K.Permission_set_attachment
-  | K.Slack_link -> record.R.closes
+  | K.Slack_link
+  | K.Slack_guest -> record.R.closes
 ;;

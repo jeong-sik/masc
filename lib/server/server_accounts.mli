@@ -215,7 +215,8 @@ val register_operator_keepers
     login routes of [login] ({!Server_login_http.add_routes}), the routes of
     a person ({!Server_login_http.add_person_routes}), the page at [/] among
     them, the Slack links of a person with the client [slack]
-    ({!Server_login_http.add_slack_link_routes}), and the dashboard
+    ({!Server_login_http.add_slack_link_routes}), the Slack guests of a
+    Keeper ({!Server_login_http.add_slack_guest_routes}), and the dashboard
     ({!Server_account_console.add_routes}). The account server registers
     them, and so does [masc auth preview]. *)
 val add_routes_of_people

@@ -53,6 +53,7 @@ let writers_of =
     ; Permission_set, [ "authenticated human" ]
     ; Permission_set_attachment, [ "authenticated human" ]
     ; Slack_link, authenticated
+    ; Slack_guest, authenticated
     ]
 ;;
 
@@ -96,6 +97,7 @@ let ordinal = function
   | R.Kind.Permission_set -> 23
   | R.Kind.Permission_set_attachment -> 24
   | R.Kind.Slack_link -> 25
+  | R.Kind.Slack_guest -> 26
 ;;
 
 let kinds_are_all_listed () =
@@ -432,6 +434,7 @@ let kind_labels_are_the_names_on_disk () =
     ; "permission_set"
     ; "permission_set_attachment"
     ; "slack_link"
+    ; "slack_guest"
     ]
     (List.map R.Kind.to_string R.Kind.all)
 ;;

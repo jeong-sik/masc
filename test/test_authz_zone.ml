@@ -377,6 +377,8 @@ let refusal_name : Authz_state.refusal -> string = function
   | Authz_state.Permission_set _ -> "Permission_set"
   | Authz_state.Slack_link_unreadable _ -> "Slack_link_unreadable"
   | Authz_state.Slack_link _ -> "Slack_link"
+  | Authz_state.Slack_guest_unreadable _ -> "Slack_guest_unreadable"
+  | Authz_state.Slack_guest _ -> "Slack_guest"
 ;;
 
 let error_name : Z.error -> string = function

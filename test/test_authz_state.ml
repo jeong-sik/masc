@@ -79,6 +79,7 @@ let other_kinds =
       && kind <> K.Permission_set
       && kind <> K.Permission_set_attachment
       && kind <> K.Slack_link
+      && kind <> K.Slack_guest
       && kind <> K.Internal_service_credential)
     K.all
 

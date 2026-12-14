@@ -192,6 +192,7 @@ let of_record (record : R.t) =
   | K.Operator_keeper -> hidden
   | K.Purge -> hidden
   | K.Slack_link -> hidden
+  | K.Slack_guest -> hidden
 ;;
 
 (* Newest first, so adding is a cons and a page is a prefix. [evicted] counts

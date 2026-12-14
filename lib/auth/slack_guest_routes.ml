@@ -1,0 +1,290 @@
+(* See the interface. *)
+
+open Authz_types
+module R = Login_routes
+module Bs = Authz_browser_session
+module S = Authz_state
+module E = Authz_slack_guest_event
+module Gs = Authz_slack_guest_state
+
+let ( let* ) = Result.bind
+
+type t =
+  { login : Login_routes.t
+  ; may_change : Authz_state.t -> Authz_browser_session.signed_in -> Engine_name.t -> bool
+  }
+
+let path = "/api/v1/auth/keepers/slack-guests"
+let keeper_member = "keeper"
+let kind_member = "kind"
+let team_member = "team_id"
+let slack_user_member = "slack_user_id"
+let channel_member = "channel_id"
+let grant_id_member = "grant_id"
+let person_kind = "person"
+let channel_kind = "channel"
+
+(* ---- answers ---- *)
+
+let no_store = "cache-control", "no-store"
+let refused status text = R.json status [ "error", `String text ]
+
+let not_allowed engine_name =
+  "this person may not change the Keeper " ^ Engine_name.to_string engine_name
+;;
+
+let no_such_grant engine_name grant_id =
+  Printf.sprintf
+    "the Keeper %s has no Slack guest grant %s"
+    (Engine_name.to_string engine_name)
+    (Slack_guest_grant_id.to_string grant_id)
+;;
+
+let guest_answer ~text = function
+  | Gs.Unknown_keeper (_ : Engine_name.t) | Gs.Not_granted (_ : Slack_guest_grant_id.t) ->
+    R.Not_found_404, text
+  | Gs.Not_keeper_owner _ | Gs.Not_admin _ | Gs.User_not_active (_ : User_id.t) ->
+    R.Forbidden_403, text
+  | Gs.Already_granted (_ : Slack_guest_grant_id.t) -> R.Conflict_409, text
+  | Gs.Grant_id_used (_ : Slack_guest_grant_id.t)
+  | Gs.Not_a_human (_ : Principal.t)
+  | Gs.Not_a_guest_author (_ : Authz_records.Author.t) -> R.Internal_error_500, text
+;;
+
+let state_answer ~text = function
+  | S.Slack_guest refusal -> guest_answer ~text refusal
+  | S.Author_inactive (_ : User_id.t) | S.Revocation_pending (_ : Authz_records.Subject.t) ->
+    R.Forbidden_403, text
+  | S.Before_bootstrap (_ : Authz_record.Kind.t) | S.Accounts_off (_ : Authz_record.Kind.t) ->
+    R.Service_unavailable_503, text
+  | S.Slack_guest_unreadable _
+  | S.Mode_event_unreadable _
+  | S.Mode _
+  | S.Invite_unreadable _
+  | S.Invite _
+  | S.Admission_unreadable _
+  | S.Admission _
+  | S.Admin_assignment_unreadable _
+  | S.Admin_assignment _
+  | S.Admin_grant _
+  | S.Principal_unreadable _
+  | S.Principal_event _
+  | S.Kind_not_read _
+  | S.Admission_behind_log _
+  | S.Closes_without_reduction
+  | S.Closes_not_held _
+  | S.Cancel_unreadable _
+  | S.Canceller_is_not_an_admin _
+  | S.Cancel_not_held _
+  | S.Cancel_subject_differs _
+  | S.Canceller_owns_the_subject _
+  | S.Cancel_owner_unknown _
+  | S.Registration_unreadable _
+  | S.Registration _
+  | S.Session_unreadable _
+  | S.Session _
+  | S.Pat_unreadable _
+  | S.Pat _
+  | S.Service_credential_unreadable _
+  | S.Service_credential _
+  | S.Player_credential_unreadable _
+  | S.Player_credential _
+  | S.Provider_account_unreadable _
+  | S.Provider_account _
+  | S.Runtime_unreadable _
+  | S.Runtime _
+  | S.Runtime_grant_unreadable _
+  | S.Runtime_grant _
+  | S.Permission_revocation_unreadable _
+  | S.Permission_revocation _
+  | S.Keeper_unreadable _
+  | S.Keeper _
+  | S.Purge_unreadable _
+  | S.Purge _
+  | S.Permission_set_unreadable _
+  | S.Permission_set_attachment_unreadable _
+  | S.Permission_set _
+  | S.Slack_link_unreadable _
+  | S.Slack_link _ -> R.Internal_error_500, text
+;;
+
+let error_answer error =
+  let text = Authz_slack_guest.error_to_string error in
+  match error with
+  | Authz_slack_guest.Commit_failed (Authz_zone.Refused refusal) -> state_answer ~text refusal
+  | Authz_slack_guest.Id_not_drawn (_ : Authz_id.error)
+  | Authz_slack_guest.Body_not_built (_ : Authz_body.error)
+  | Authz_slack_guest.Commit_failed (Authz_zone.Record_not_built _ | Authz_zone.Log_holds_records _)
+    -> R.Internal_error_500, text
+  | Authz_slack_guest.Commit_failed
+      ( Authz_zone.Store_stopped _
+      | Authz_zone.Log_stopped _
+      | Authz_zone.Uncertain _
+      | Authz_zone.Store_holds_no_answer
+      | Authz_zone.Store_entry_refused _
+      | Authz_zone.Abort_not_confirmed _
+      | Authz_zone.Settlement_not_written _
+      | Authz_zone.Intent_not_written _
+      | Authz_zone.Record_not_appended _
+      | Authz_zone.Answer_not_written _ ) -> R.Service_unavailable_503, text
+;;
+
+let failed error =
+  let status, text = error_answer error in
+  refused status text
+;;
+
+(* ---- reading a request ---- *)
+
+let engine_name_of text =
+  Result.map_error
+    (fun error -> "the Keeper is refused: " ^ Authz_id.error_to_string error)
+    (Engine_name.of_string text)
+;;
+
+let keeper_of_query = function
+  | [ (name, keeper) ] when String.equal name keeper_member -> engine_name_of keeper
+  | _ -> Error "the query is not ?keeper=<engine name>"
+;;
+
+let grant_shape =
+  {|the body is not {"keeper": "...", "kind": "person", "team_id": "...", "slack_user_id": "..."} or {"keeper": "...", "kind": "channel", "team_id": "...", "channel_id": "..."} with these members in this order|}
+;;
+
+(* The kind and the name of the last member agree: a person is named by a
+   Slack user id, and a channel by a channel id. *)
+let subject_of ~kind ~team_id (last, text) =
+  if String.equal kind person_kind && String.equal last slack_user_member
+  then
+    Result.map
+      (fun slack_user_id -> E.Person { team_id; slack_user_id })
+      (Result.map_error
+         (fun error -> "the Slack user id is refused: " ^ Authz_id.error_to_string error)
+         (Slack_user_id.of_string text))
+  else if String.equal kind channel_kind && String.equal last channel_member
+  then
+    Result.map
+      (fun channel_id -> E.Channel { team_id; channel_id })
+      (Result.map_error
+         (fun error -> "the Slack channel id is refused: " ^ Authz_id.error_to_string error)
+         (Slack_channel_id.of_string text))
+  else Error grant_shape
+;;
+
+let grant_request body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | `Assoc
+      [ (keeper_name, `String keeper)
+      ; (kind_name, `String kind)
+      ; (team_name, `String team)
+      ; (last, `String subject)
+      ]
+    when String.equal keeper_name keeper_member
+         && String.equal kind_name kind_member
+         && String.equal team_name team_member ->
+    let* engine_name = engine_name_of keeper in
+    let* team_id =
+      Result.map_error
+        (fun error -> "the Slack team id is refused: " ^ Authz_id.error_to_string error)
+        (Slack_team_id.of_string team)
+    in
+    let* subject = subject_of ~kind ~team_id (last, subject) in
+    Ok (engine_name, subject)
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error grant_shape
+;;
+
+let revoke_request body =
+  match Yojson.Safe.from_string body with
+  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
+  | `Assoc [ (keeper_name, `String keeper); (grant_name, `String grant_id) ]
+    when String.equal keeper_name keeper_member && String.equal grant_name grant_id_member ->
+    let* engine_name = engine_name_of keeper in
+    let* grant_id =
+      Result.map_error
+        (fun error -> "the grant id is refused: " ^ Authz_id.error_to_string error)
+        (Slack_guest_grant_id.of_string grant_id)
+    in
+    Ok (engine_name, grant_id)
+  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
+    Error {|the body is not {"keeper": "...", "grant_id": "..."}|}
+;;
+
+(* The session first, then what the request names, then whether its person
+   may change that Keeper, all in the one trusted snapshot that judged the
+   session. *)
+let acting_on t request ~parse =
+  let* signed_in, state = R.acting_reading t.login request in
+  let* engine_name, named = Result.map_error (refused R.Bad_request_400) (parse ()) in
+  if t.may_change state signed_in engine_name
+  then Ok (signed_in, state, engine_name, named)
+  else Error (refused R.Forbidden_403 (not_allowed engine_name))
+;;
+
+(* ---- the list ---- *)
+
+let listed (grant_id, { Gs.engine_name = _; subject }) =
+  let id = grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) in
+  match subject with
+  | E.Person { team_id; slack_user_id } ->
+    `Assoc
+      [ id
+      ; kind_member, `String person_kind
+      ; team_member, `String (Slack_team_id.to_string team_id)
+      ; slack_user_member, `String (Slack_user_id.to_string slack_user_id)
+      ]
+  | E.Channel { team_id; channel_id } ->
+    `Assoc
+      [ id
+      ; kind_member, `String channel_kind
+      ; team_member, `String (Slack_team_id.to_string team_id)
+      ; channel_member, `String (Slack_channel_id.to_string channel_id)
+      ]
+;;
+
+let list t request ~query =
+  match
+    acting_on t request ~parse:(fun () ->
+      Result.map (fun engine_name -> engine_name, ()) (keeper_of_query query))
+  with
+  | Error answer -> answer
+  | Ok ((_ : Bs.signed_in), state, engine_name, ()) ->
+    R.json R.Ok_200 [ "grants", `List (List.map listed (S.slack_guests_of state engine_name)) ]
+;;
+
+(* ---- the grant ---- *)
+
+let grant t request ~body =
+  match acting_on t request ~parse:(fun () -> grant_request body) with
+  | Error answer -> answer
+  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, (_ : S.t), engine_name, subject) ->
+    (match
+       Authz_slack_guest.grant
+         t.login.R.zone
+         ~author:user_id
+         ~engine_name
+         ~subject
+         ~draw:t.login.R.draw
+     with
+     | Ok grant_id ->
+       R.json R.Ok_200 [ grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) ]
+     | Error error -> failed error)
+;;
+
+(* ---- the revocation ---- *)
+
+(* A grant of another Keeper is answered as one that is not there, so a
+   person who may change one Keeper learns nothing of the grants of
+   another. *)
+let revoke t request ~body =
+  match acting_on t request ~parse:(fun () -> revoke_request body) with
+  | Error answer -> answer
+  | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, state, engine_name, grant_id) ->
+    (match Gs.find state.S.slack_guests grant_id with
+     | Some { Gs.engine_name = granted_to; subject = _ } when Engine_name.equal granted_to engine_name ->
+       (match Authz_slack_guest.revoke t.login.R.zone ~author:user_id grant_id with
+        | Ok () -> { R.status = R.No_content_204; headers = [ no_store ]; body = "" }
+        | Error error -> failed error)
+     | Some (_ : Gs.grant) | None -> refused R.Not_found_404 (no_such_grant engine_name grant_id))
+;;

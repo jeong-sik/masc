@@ -70,6 +70,9 @@ type t = private
         (** RFC a-person-is-narrowed-inside-their-role, L2. *)
   ; slack_links : Authz_slack_link_state.t
         (** Slack accounts linked to people (user decision 2026-12-14). *)
+  ; slack_guests : Authz_slack_guest_state.t
+        (** Slack people and channels that may talk to a Keeper without a
+            masc account (user decision 2026-12-14). *)
   ; revocation_pending : held list
         (** The reductions whose intent the external store gave up (design
             8.3). No record adds one: the writer zone does, from the store
@@ -158,6 +161,14 @@ val slack_links_of
   :  t
   -> Authz_types.User_id.t
   -> (Authz_types.Slack_link_id.t * Authz_slack_link_state.link) list
+
+(** The live Slack guest grants of the Keeper of this engine name, in the
+    order of their ids, whether or not a reduction holds them: what the page
+    of the Keeper's guests shows. No gate reads it. *)
+val slack_guests_of
+  :  t
+  -> Authz_types.Engine_name.t
+  -> (Authz_types.Slack_guest_grant_id.t * Authz_slack_guest_state.grant) list
 
 (** Why a [Runtime_grant] record is refused. *)
 type runtime_grant_refusal =
@@ -279,7 +290,9 @@ type refusal =
           C3). Nor is the block of a Keeper conversation whose purge was given
           up: its owner closes it by asking for the purge again (plan
           S1b-3c). Nor the block of a Slack link whose unlink was given up:
-          its owner closes it by unlinking again. *)
+          its owner closes it by unlinking again. Nor the block of a Slack
+          guest grant whose revocation was given up: whoever may change its
+          Keeper closes it by revoking again. *)
   | Registration_unreadable of Authz_registration_event.error
   | Registration of Authz_registration_state.refusal
   | Session_unreadable of Authz_session_event.error
@@ -307,6 +320,8 @@ type refusal =
   | Permission_set of Authz_permission_set_state.refusal
   | Slack_link_unreadable of Authz_slack_link_event.error
   | Slack_link of Authz_slack_link_state.refusal
+  | Slack_guest_unreadable of Authz_slack_guest_event.error
+  | Slack_guest of Authz_slack_guest_state.refusal
 
 val refusal_to_string : refusal -> string
 
@@ -344,7 +359,10 @@ val refusal_to_string : refusal -> string
     a log restored from before it has no such link, and the Slack account
     acts as nobody. Its unlink is a [Revoke] on the link, as a sign-out is on
     its session, so a log restored from before it does not bring the link
-    back. *)
+    back. A Slack guest grant has none either, and its revocation is a
+    [Revoke] on the grant, for the same reasons. The deletion of a person
+    also ends the Slack guest grants of the Keepers they own, with no record
+    of each. *)
 type applied =
   { state : t
   ; high_water : Authz_external_store.Change.t option

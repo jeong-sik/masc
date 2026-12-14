@@ -127,6 +127,7 @@ end
 module Conversation_id = Authz_id.Make ()
 module Integration_id = Authz_id.Make ()
 module Slack_link_id = Authz_id.Make ()
+module Slack_guest_grant_id = Authz_id.Make ()
 
 (* An id of Slack's own. Each application makes its own abstract type, so a
    team id is not taken for a user id. The checks keep the order of
@@ -160,6 +161,7 @@ end
 
 module Slack_team_id = Slack_id ()
 module Slack_user_id = Slack_id ()
+module Slack_channel_id = Slack_id ()
 
 module Key_generation = struct
   type t = int

@@ -468,6 +468,56 @@ let add_slack_link_routes t router =
   |> Server_route.post access Slack_link_routes.unlink_path (unlink_slack_link t)
 ;;
 
+(* ---- the Slack guests of a Keeper (user decision 2026-12-14) ---- *)
+
+(* The caller a browser session is, as the gate authenticates its cookie: the
+   person of the session with the role and the narrowing read in the same
+   state, and no PAT. *)
+let session_caller state { Authz_browser_session.user_id; session_id; expires_at_ms = _ } =
+  let principal = Authz_types.Principal.Human user_id in
+  Keeper_access.Caller
+    { Auth_gate.principal
+    ; binding = Auth_gate.Session session_id
+    ; pat_binding = Authz_types.Pat_binding.Not_pat
+    ; role = Auth_gate.role_of state principal
+    ; narrowing = Auth.narrowing_of_principal state principal
+    }
+;;
+
+let slack_guest_routes login =
+  { Slack_guest_routes.login
+  ; may_change =
+      (fun state signed_in engine_name ->
+        Keeper_access.check
+          ~state
+          ~caller:(session_caller state signed_in)
+          ~scope:Keeper_access_scope.Private_mutate
+          ~keeper:(Authz_types.Engine_name.to_string engine_name))
+  }
+;;
+
+let list_slack_guests t request reqd =
+  with_browser request reqd (fun browser ->
+    respond reqd (Slack_guest_routes.list t browser ~query:(query_of request)))
+;;
+
+let grant_slack_guest t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_guest_routes.grant t browser ~body)))
+;;
+
+let revoke_slack_guest t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_guest_routes.revoke t browser ~body)))
+;;
+
+let add_slack_guest_routes t router =
+  router
+  |> Server_route.get access Slack_guest_routes.path (list_slack_guests t)
+  |> Server_route.post access Slack_guest_routes.path (grant_slack_guest t)
+  |> Server_route.add access ~path:Slack_guest_routes.path ~methods:[ `DELETE ] (revoke_slack_guest t)
+;;
+
 (* ---- the pages and the routes of a person (plan, preview scope P3, S1a-3b) ---- *)
 
 let whoami_path = "/api/v1/auth/whoami"

@@ -87,6 +87,12 @@ module Integration_id : Authz_id.S
     it ends. An id names one link for good. *)
 module Slack_link_id : Authz_id.S
 
+(** The id of a grant by which the owner of a Keeper lets a Slack person or a
+    Slack channel talk to the Keeper through its Slack app without a masc
+    account (user decision 2026-12-14). The log names the grant by it, and a
+    revocation names the grant it ends. An id names one grant for good. *)
+module Slack_guest_grant_id : Authz_id.S
+
 (** The id Slack gives a workspace: [T...], or [E...] for an Enterprise Grid
     organization. [of_string] accepts 1 to 64 bytes of ASCII capital letters
     and digits, and refuses anything else with the error of {!Authz_id}:
@@ -96,6 +102,11 @@ module Slack_team_id : Authz_id.S
 (** The id Slack gives a user: [U...] or [W...]. The same alphabet and length
     as {!Slack_team_id}. *)
 module Slack_user_id : Authz_id.S
+
+(** The id Slack gives a conversation: [C...] for a public channel, [G...]
+    for a private one, [D...] for a direct message. The same alphabet and
+    length as {!Slack_team_id}. *)
+module Slack_channel_id : Authz_id.S
 
 (** The generation of the key of a key account (the same RFC, 3.2 and 3.7).
     The key a person registers is the first. The path of a key file names its

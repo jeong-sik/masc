@@ -113,6 +113,7 @@ let subject_json (subject : Subj.t) =
       ; "id", `String (T.Conversation_id.to_string conversation_id)
       ]
   | Subj.Slack_link id -> one "slack_link" (T.Slack_link_id.to_string id)
+  | Subj.Slack_guest_grant id -> one "slack_guest_grant" (T.Slack_guest_grant_id.to_string id)
 ;;
 
 let through_json (through : Authz_admission_event.through) =

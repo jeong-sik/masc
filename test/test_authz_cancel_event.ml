@@ -42,6 +42,7 @@ let subjects =
       ; conversation_id = get (Conversation_id.of_string "conversation-1")
       }
   ; Subject.Slack_link (get (Slack_link_id.of_string "link-1"))
+  ; Subject.Slack_guest_grant (get (Slack_guest_grant_id.of_string "guest-1"))
   ]
 ;;
 

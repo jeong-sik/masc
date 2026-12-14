@@ -352,6 +352,98 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertNotIn("station_music", await self.on_air())
             self.assertEqual((await self.client.get(first)).status, 404)
 
+    async def test_two_receivers_share_cold_validation_and_can_still_tune_in(self):
+        from aiohttp import ClientSession
+        import listening
+        import threading
+
+        await self.air.tick()
+        public = unused_port()
+        local = unused_port()
+        while local == public:
+            local = unused_port()
+        urls = [f"http://127.0.0.1:{port}" for port in (public, local)]
+        search = TrackSearcher(self.store, music_dir=self.music, allow_youtube=False)
+        close = await radio_web.start_web_servers(
+            self.store, self.live, search, self.air, origin=urls[0], port=public, local_port=local,
+        )
+        self.addAsyncCleanup(close)
+        ready = asyncio.Event()
+        notices = []
+
+        def cue(channel, reason, category, data):
+            if reason == "interval_ready":
+                notices.append(channel)
+                ready.set()
+
+        self.air.add_change_listener(cue)
+        self.addCleanup(self.air.remove_change_listener, cue)
+        release = threading.Event()
+        resolver = listening.station_interval
+
+        def cold(*args):
+            if not release.wait(timeout=5):
+                raise TimeoutError("a cold optional master blocked the scheduled track")
+            return resolver(*args)
+
+        async with ClientSession() as client:
+            async def read(url):
+                async with client.get(url + "/on-air?ch=main") as resp:
+                    self.assertEqual(resp.status, 200)
+                    return (await resp.json())["playing"]
+
+            try:
+                with patch.object(listening, "station_interval", side_effect=cold) as scan:
+                    current = await asyncio.gather(*(read(url) for url in urls * 2))
+                    self.assertEqual(scan.call_count, 1)
+                    for row in current:
+                        self.assertEqual(row["track"]["id"], SONG)
+                        self.assertNotIn("station_music", row)
+                    async with client.get(urls[0] + "/track/" + LOCAL, headers={"Range": "bytes=0-4"}) as part:
+                        self.assertEqual(part.status, 206)
+                        self.assertEqual(await part.read(), b"local")
+                    release.set()
+                    await asyncio.wait_for(ready.wait(), 5)
+            finally:
+                release.set()
+            for url in urls:
+                self.assertEqual((await read(url))["station_music"]["audio_url"], self.url)
+            self.assertEqual(notices, ["main"])
+            self.catalog.write_text("[]")
+            for url in urls:
+                self.assertNotIn("station_music", await read(url))
+
+    async def test_one_cancelled_listener_cannot_cancel_another_listeners_verification(self):
+        import listening
+        import threading
+
+        checks = listening.IntervalChecks()
+        self.addAsyncCleanup(checks.close)
+        slot = MusicSlot("main", "slot", self.now, self.now + 190, self.live.station.tz(), 1)
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+
+        def cold(*args):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise TimeoutError("verification did not resume")
+            return station_interval(*args)
+
+        with patch.object(listening, "station_interval", side_effect=cold) as scan:
+            first = asyncio.create_task(checks.select(self.root, slot))
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                first.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+                second = asyncio.create_task(checks.select(self.root, slot))
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+            self.assertEqual((await second).digest, self.digest)
+            self.assertEqual(scan.call_count, 1)
+
     async def test_rotation_commits_only_when_this_channel_starts_music_and_survives_reopen(self):
         self.assertIsNone(self.store.interval_rotation("main"))
         with self.assertRaises(RuntimeError):

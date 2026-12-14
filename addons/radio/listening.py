@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import tzinfo
@@ -13,7 +14,7 @@ import os
 from pathlib import Path
 import stat
 
-from models import MAX_CONFIG_BYTES, identity, plain, read_private_file, token
+from models import AIR_TICK_SECONDS, MAX_CONFIG_BYTES, identity, plain, read_private_file, token
 from station_breaks import Rotation
 
 # The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
@@ -184,6 +185,55 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     # The rest of the pool can take time to verify. Recheck the chosen
     # file and catalog with the streaming reader before publishing its URL.
     return selected if selected.read_slice(0, 0) is not None else None
+
+
+class IntervalChecks:
+    """Share only in-flight reads between the public and local receivers."""
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._pending = {}
+        self._refresh = {}
+        self._announced = {}
+
+    async def _scan(self, folder: Path, slot: MusicSlot):
+        # Both channels may need the same cold master. Leave the voice and
+        # Range read budget free even when verifying a large catalog.
+        async with self._lock:
+            return await asyncio.to_thread(station_interval, folder, slot)
+
+    def _finished(self, key, task):
+        if self._pending.get(key) is task:
+            del self._pending[key]
+        notify = self._refresh.pop(task, None)
+        if task.cancelled() or task.exception() is not None or notify is None:
+            return
+        _, slot = key
+        if task.result() and self._announced.get(slot.channel) != slot:
+            self._announced[slot.channel] = slot
+            notify()
+
+    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None) -> Interval | None:
+        key = folder, slot
+        task = self._pending.get(key)
+        if task is None or task.done():
+            task = self._pending[key] = asyncio.create_task(self._scan(folder, slot))
+            task.add_done_callback(lambda done: self._finished(key, done))
+        if refresh is not None:
+            # An optional alternative gets one clock tick in the on-air
+            # response. When it is ready, send a single cue for a fresh read.
+            await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
+            if not task.done():
+                self._refresh.setdefault(task, refresh)
+                return None
+        return await asyncio.shield(task)
+
+    async def close(self):
+        self._refresh.clear()
+        pending = list(self._pending.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
 
 
 @dataclass

@@ -288,6 +288,10 @@ whenever the plan changes. The normal station breaks use the shorter excerpts.
   cancelled queue entries leave it alone. The count records track starts.
   Actual listening remains private. A missing or revoked file can shorten the rotation.
   Standalone stage cues retain their own per-cue selection.
+- Public and local receivers share an in-progress catalog check. If it
+  takes longer than one clock tick, the receiver shows the scheduled song
+  first. A cue refreshes the current song once the alternative is ready.
+  A new check reads the current approval list and file metadata.
 - The receiver reads `announced_interval` and starts at zero if there is time
   for the spoken notice. Only the music after `music_after` can repeat.
   Receivers that only understand `station_music` keep the scheduled song.

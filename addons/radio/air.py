@@ -34,6 +34,7 @@ from models import (
     TIMED_REST_SECONDS,
     VOICE_LOOKAHEAD_SECONDS,
     AskState,
+    BreakState,
     ChannelConfig,
     ControlCommand,
     Delivery,
@@ -1541,28 +1542,27 @@ class AirEngine:
                      and self.scripts.can_queue(first["id"], now, start_at=earliest))
         if ready and (news := self.store.segment_news(first["id"])):
             ready = self._news_fits(news, earliest, first["duration"], end if ch.shows else None)
-        until = None
+        next_cue_at = None
         if not active:
-            state = "off_duty"
+            state = BreakState.OFF_DUTY
         elif self._has_live_question(ch.id, now):
-            state = "awaiting_panel"
+            state = BreakState.AWAITING_PANEL
         elif self.store.count_pending_requests(ch.id):
-            state = "listener_request"
+            state = BreakState.LISTENER_REQUEST
         elif ch.shows and (end - now <= HANDOVER_SECONDS or earliest >= end):
-            state = "handover"
+            state = BreakState.HANDOVER
         elif not cur or cur["kind"] != SegmentKind.TRACK:
-            state = "at_mic"
+            state = BreakState.AT_MIC
         elif not ready:
-            state = "needs_script"
+            state = BreakState.UNCOVERED
         else:
-            state = "ready"
-            until = min(cur["ends_at"], end - 240) if ch.shows else cur["ends_at"]
+            state = BreakState.READY
+            next_cue_at = min(cur["ends_at"], end - HANDOVER_SECONDS) if ch.shows else cur["ends_at"]
         return {
             "state": state,
             "script_ready": ready,
             "voice_segment_id": first["id"] if ready else None,
-            "other_work_until": until,
-            "other_work_allowed": until is not None and until > now,
+            "next_cue_at": next_cue_at,
         }
 
     def _news_presenter_allowed(self, item: dict, seg: dict, ch: ChannelConfig, now: float) -> bool:
@@ -1692,7 +1692,7 @@ class AirEngine:
         shift_remaining_min = max(1, (shift_remaining_sec + 59) // 60) if shift_remaining_sec > 0 else 0
 
         if active_host:
-            # Materialize or promote the 2-hour DJ shift commitment to ON_AIR
+            # Materialize the current scheduled assignment.
             if shift_row is None or shift_row["status"] in (
                 ShiftStatus.INVITED, ShiftStatus.DECLINED, ShiftStatus.RELEASED
             ):
@@ -1767,7 +1767,7 @@ class AirEngine:
                     local_action = ("play", cur)
 
         if active_host and shift_row and ch.shows:
-            # Wake the committed DJ once when their 2-hour shift begins (with previous show baton handover)
+            # The opening cue carries the preceding programme's handover.
             skey = self._shift_cue("start", shift_row)
             if self._last_shift_start_key.get(ch.id) != skey:
                 self._last_shift_start_key[ch.id] = skey
@@ -1784,7 +1784,6 @@ class AirEngine:
                         "show_title": show.title if show else ch.name,
                         "duration_minutes": max(1, int((slot_end - slot_start) // 60)),
                         "remaining_minutes": shift_remaining_min,
-                        "duty": "stay_at_booth_for_full_shift",
                         "previous_show_handover": handover,
                         "tools": ["radio_status", "radio_search", "radio_speak", "radio_shifts"],
                     },
@@ -1793,7 +1792,7 @@ class AirEngine:
                     now=now,
                 )
 
-            # Wake the committed DJ during the final 4 minutes of their 2-hour shift for a clean handover
+            # The closing cue belongs to this occurrence.
             if 0 < slot_end - now <= HANDOVER_SECONDS:
                 ckey = self._shift_cue("close", shift_row)
                 if self._last_shift_closing_key.get(ch.id) != ckey:
@@ -1809,7 +1808,6 @@ class AirEngine:
                             "shift_id": shift_row["id"],
                             "show_title": show.title if show else ch.name,
                             "remaining_seconds": shift_remaining_sec,
-                            "duty": "wrap_up_and_handover",
                             "tools": ["radio_status", "radio_speak", "radio_shifts"],
                         },
                         dedup_key=ckey,
@@ -1822,7 +1820,7 @@ class AirEngine:
         if ch.shows and shift_row:
             break_context.update(
                 slot_start=slot_start, slot_end=slot_end, shift_id=shift_row["id"],
-                shift_remaining_minutes=shift_remaining_min, duty_mode="committed_shift",
+                shift_remaining_minutes=shift_remaining_min,
             )
 
         def belongs_to_presenter(ask: dict) -> bool:

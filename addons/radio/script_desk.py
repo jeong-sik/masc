@@ -109,15 +109,25 @@ class ScriptDesk:
             raise ValueError("Review the first outstanding script of the current programme")
         return row
 
-    def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
-        """Ignore bulletins for host calls. A requested rewrite still blocks later drafts."""
+    def _host_copies(self, channel: str, *, programme: str | None = None, host: str | None = None):
+        """Read outstanding host drafts in order, including requested rewrites."""
         return self.db.execute(
             """SELECT s.*, v.copy_json, v.submitted_at FROM radio_scripts s
                JOIN radio_script_versions v USING(script_id, revision)
                WHERE s.channel=? AND s.state IN (?, ?) AND json_type(v.copy_json, '$.newsroom') IS NULL
                  AND (? IS NULL OR s.programme=?) AND (? IS NULL OR s.author=?)
-               ORDER BY s.rowid LIMIT 1""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
-        ).fetchone()
+               ORDER BY s.rowid""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
+        )
+
+    def _first_host_copy(self, channel: str, *, programme: str | None = None, host: str | None = None) -> Row | None:
+        return self._host_copies(channel, programme=programme, host=host).fetchone()
+
+    def pending_host_script(self, channel: str, host: str, now: float) -> dict | None:
+        """Only the presenter's own current draft, separate from playable audio."""
+        for row in self._host_copies(channel, host=host):
+            if not self._stale_reason(row, json.loads(row["copy_json"]), now):
+                return self._summary(dict(row))
+        return None
 
     def host_call_key(self, channel: str, host: str, key: str) -> str:
         """A submission can end a host call before the editor receives it."""

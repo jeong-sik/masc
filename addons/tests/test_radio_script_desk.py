@@ -97,6 +97,43 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         return [row["kind"] for row in self.store.due_signals(self.now, limit=50)
                 if row["kind"] in kinds and json.loads(row["payload_json"]).get("channel") == "main"]
 
+    async def test_presenter_sees_the_pending_revision_separately_from_playable_audio(self):
+        await self.air.tick()
+        ref = await self.draft()
+
+        async def pending():
+            status = await self.call("host-a", "radio_status", channel="main")
+            return status["my_active_shift"]["pending_script"]
+
+        copy = await pending()
+        self.assertEqual((copy["script_id"], copy["revision"], copy["state"], copy["track_id"]),
+                         (ref["script_id"], 1, "in_review", self.track["id"]))
+        self.assertTrue(copy["next_for_review"])
+        other = await self.call("host-b", "radio_status", channel="main")
+        self.assertIsNone(other["my_active_shift"]["pending_script"])
+        self.assertNotIn(ref["script_id"], json.dumps(other))
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        self.assertEqual((await pending())["state"], "changes_requested")
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        self.assertEqual((await pending())["revision"], 2)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        self.assertIsNone(await pending())
+
+    async def test_status_can_see_valid_copy_behind_a_stale_pick_without_promoting_it(self):
+        await self.air.tick()
+        stale = await self.draft()
+        following = await self.draft(track_id=None, text=REVISION)
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="다른 가수", title="다른 곡", seconds=181)
+        status = await self.call("host-a", "radio_status", channel="main")
+        pending = status["my_active_shift"]["pending_script"]
+        self.assertEqual(pending["script_id"], following["script_id"])
+        self.assertFalse(pending["next_for_review"])
+        self.assertIsNotNone(self.event(stale))
+        self.assertIsNone(self.event(following))
+        await self.air.tick()
+        self.assertIsNotNone(self.event(following))
+
     async def test_disabled_channel_withdraws_unresolved_copy(self):
         await self.air.tick()
         waiting = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
@@ -425,6 +462,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.advance_failover()
         self.assertFalse(self.store.open_standby_offers(channel="main", active_at=self.now))
         self.assertEqual(self.main_wakes(), [])
+
+    async def test_first_draft_can_read_the_name_aloud_and_keep_the_original_recording(self):
+        song = self.store.upsert_track(
+            track_id="ONETWOTHREE", source=TrackSource.YOUTUBE, artist="Sky",
+            title="Far Sea (Live) [Official Audio]", seconds=186,
+        )
+        words = "스카이의 파 시, 라이브로 들을게요."
+        cue = "첫 소절 뒤의 박수"
+        ref = await self.draft(text=words, track_id=song["id"], listen_for=cue)
+        draft = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        copy = draft["history"][0]["copy"]
+        self.assertEqual(copy["text"], words)
+        self.assertEqual(copy["recording"]["title"], song["title"])
+        self.assertFalse(self.voice.calls)
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("host-a", words)])
+        self.now += 6
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual((current["track_id"], current["text"]), (song["id"], cue))
 
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
         ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")
@@ -1151,7 +1208,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         state = await self.call(None, "radio_scripts", script_id=ref["script_id"])
         self.assertEqual((state["state"], state["delivery"]["status"]), ("cancelled", "withdrawn"))
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
-        self.assertFalse(self.air.next_break(ch, self.now)["other_work_allowed"])
+        self.assertIsNone(self.air.next_break(ch, self.now)["next_cue_at"])
 
     async def test_show_replacement_withdraws_the_private_queue_receipt_and_paired_song(self):
         await self.call("host-a", "radio_speak", delivery="ad_lib", consent=True, text="Welcome")
@@ -1265,7 +1322,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         state = self.air.next_break(self.cfg_live.station.channel("main"), self.now)
         self.assertFalse(state["script_ready"])
-        self.assertFalse(state["other_work_allowed"])
+        self.assertIsNone(state["next_cue_at"])
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
         self.assertFalse(self.store.queued_segments())
 

@@ -61,6 +61,16 @@ class Delivery(StrEnum):
     AD_LIB = "ad_lib"
 
 
+class BreakState(StrEnum):
+    OFF_DUTY = "off_duty"
+    AWAITING_PANEL = "awaiting_panel"
+    LISTENER_REQUEST = "listener_request"
+    HANDOVER = "handover"
+    AT_MIC = "at_mic"
+    UNCOVERED = "uncovered"
+    READY = "ready"
+
+
 class SegmentKind(StrEnum):
     VOICE = "voice"
     TRACK = "track"

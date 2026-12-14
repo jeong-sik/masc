@@ -367,12 +367,16 @@ A repeated hour keeps one booking from its first occurrence. After a
 timetable reload, a booking for a removed programme stops affecting the
 preview even before the next broadcast tick updates the ledger.
 
-During music, prepare one live host line with `radio_speak`. Check
-`radio_status.channel.next_break` before another task. The line must belong to
-the current host, have playable audio and fit before handover.
-`other_work_until` is an exclusive Unix timestamp. An incoming request,
-a live panel question, the start of the next item or a shift change can end
-that window sooner. Return to the live clock after every wake.
+In `radio_status`, the presenter's own `my_active_shift.pending_script` is
+the first outstanding host draft for the current programme, or null. It
+includes the revision, review state and recording ID. Only the author sees
+this summary in their shift. A request for changes stays attached to that draft.
+
+`channel.next_break.script_ready` reports whether a playable host line fits
+before handover. A pending draft can coexist with an uncovered microphone.
+During music with a ready line, `next_cue_at` is the earlier of track end
+and the handover cue, in Unix seconds. Otherwise it is null. A listener
+request, guest question or change of programme can change this snapshot.
 
 During the final four minutes, a presenter who has spoken on air can
 leave an approved station break running through the cut. The station holds
@@ -1191,6 +1195,13 @@ authorize a review. No editor name or group membership belongs in station data.
    Without that setting the default is `ad_lib`. Live improvisation
    can explicitly use `delivery="ad_lib"`. A music-only play and a live
    panel reply remain separate operations.
+   For a scripted song introduction, put the verified performer, title and
+   distinguishing version in spoken form in the first draft. Keep the original
+   `track_id` in that call. Use `radio_speak(text=..., track_id=..., listen_for=...)`
+   to include a listening cue. `radio_play(intro=...)` takes no separate cue.
+   Use `{song}` in place of
+   the spoken name only when the catalog label reads well. The editor can
+   compare the words with `history[0].copy.recording` before approval.
 4. On a review wake, pass the receipt's `webhook_event_id` to `radio_scripts`.
    Check the programme, language, recording and actual copy. Call
    `radio_script_review` with that ID, `script_id`, `revision`, and either

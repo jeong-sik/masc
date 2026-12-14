@@ -219,7 +219,7 @@ export function StorageCloudOAuth() {
     // Never collapse a failed Keeper roster read into an empty roster or
     // declaration-only rows (that would falsely show attached drives as off).
     if (!keepersRes.ok) {
-      setKeepers([])
+      // Retain the last selection list for navigation only. No cards are usable.
       setRows(null)
       return
     }
@@ -232,11 +232,6 @@ export function StorageCloudOAuth() {
       ? currentChoice
       : (nextKeepers[0] ?? '')
 
-    if (explicitKeeper === undefined && currentChoice === '' && targetKeeper !== '') {
-      selectedKeeperRef.current = targetKeeper
-      setSelectedKeeper(targetKeeper)
-    }
-
     if (targetKeeper !== '' && nextKeepers.includes(targetKeeper)) {
       const attachedRes = await apiGet<unknown>(
         `/api/v1/keepers/oauth/attached-tools?keeper=${encodeURIComponent(targetKeeper)}`,
@@ -244,6 +239,12 @@ export function StorageCloudOAuth() {
       )
       if (signal.aborted || !isEpochCurrent(startEpoch)) return
       if (attachedRes.ok) {
+        // A failed first load stays hidden. Once selected, the Keeper owns
+        // its retry UI even when a subsequent read fails.
+        if (currentChoice === '') {
+          selectedKeeperRef.current = targetKeeper
+          setSelectedKeeper(targetKeeper)
+        }
         setRows(decodeAttachedRows(attachedRes.value))
       } else {
         setRows(null)
@@ -315,18 +316,22 @@ export function StorageCloudOAuth() {
     readAbortRef.current?.abort()
   }, [stopActiveFlow])
 
-  if (!allowed || (!rows?.length && !notice && !activeFlow)) return null
+  const recovering = rows === null && selectedKeeper !== ''
+  if (!allowed || (!rows?.length && !recovering && !notice && !activeFlow)) return null
 
   const keeperValid = selectedKeeper !== '' && keepers.includes(selectedKeeper)
   const keeperMissing = selectedKeeper !== '' && keepers.length > 0 && !keepers.includes(selectedKeeper)
-  const busy = busyAction !== null || (activeFlow !== null
+  const changing = busyAction !== null || (activeFlow !== null
     && (activeFlow.phase === 'starting' || activeFlow.phase === 'awaiting_user' || activeFlow.phase === 'completing'))
+
+  const busy = loading || changing
 
   const handleKeeperChange = (next: string) => {
     stopActiveFlow()
     setActiveFlow(null)
     setConfirmDisconnectId(null)
     setNotice(null)
+    setRows(null)
     setSelectedKeeper(next)
     selectedKeeperRef.current = next
     if (next) void loadSnapshot(next)
@@ -466,7 +471,7 @@ export function StorageCloudOAuth() {
           <label className="storage-oauth-keeper">
             <span>대상 Keeper</span>
             <select className="ap-input" aria-label="OAuth 대상 Keeper"
-              disabled=${busy}
+              disabled=${changing}
               value=${keeperValid ? selectedKeeper : ''}
               onChange=${(e: ChangeEvent<HTMLSelectElement>) => handleKeeperChange(e.currentTarget.value)}>
               ${!keeperValid && html`<option value="">Keeper 선택</option>`}

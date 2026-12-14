@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as transport from '../../core/transport'
 import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { keeperIdentityChanges } from '../../core/keeper-oauth-flow'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
@@ -180,6 +182,23 @@ function setupCloudOAuthHost() {
   return state
 }
 
+async function expectHiddenAfterFailedRead(path: string) {
+  const get = vi.spyOn(transport, 'apiGet')
+  const view = render(html`<${SharedStoragePanel} />`)
+  // Initially hidden is also the loading state. Await the actual error
+  // response and let React apply it before asserting the panel stayed hidden.
+  const index = await waitFor(() => {
+    const i = get.mock.calls.findIndex(([url]) => url.startsWith(path))
+    expect(i).toBeGreaterThanOrEqual(0)
+    return i
+  })
+  await act(async () => {
+    const result = await get.mock.results[index]!.value
+    expect(result.ok).toBe(false)
+  })
+  expect(view.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+}
+
 describe('Cloud Drive OAuth inside Settings -> Storage', () => {
   beforeEach(() => {
     resetAuthStateForTests()
@@ -297,14 +316,72 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(server.switchPosts).toHaveLength(1)
   })
 
+  it.each(['attached', 'keepers'])('keeps the new Keeper selectable and retries only the failed %s read', async failed => {
+    const server = setupCloudOAuthHost()
+    server.dropboxAttached = true
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox 일시 중지' }))
+    await section.findByText(/sangsu의 Dropbox 연결을 일시 중지했습니다/)
+    await section.findByRole('button', { name: 'Dropbox 다시 켜기' })
+
+    server.dropboxAttached = false
+    server.attachedFails = failed === 'attached'
+    server.keepersFails = failed === 'keepers'
+    const selector = section.getByRole('combobox', { name: 'OAuth 대상 Keeper' })
+    fireEvent.change(selector, { target: { value: 'composer' } })
+    const retry = await view.findByRole('button', { name: '연결 상태 다시 불러오기' })
+    expect(section.queryByText(/sangsu의 Dropbox/)).toBeNull()
+    expect(section.queryByRole('button', { name: 'Dropbox 다시 켜기' })).toBeNull()
+    expect(section.getByRole('combobox', { name: 'OAuth 대상 Keeper' })).toBe(selector)
+    expect((selector as HTMLSelectElement).value).toBe('composer')
+    expect(selector.hasAttribute('disabled')).toBe(false)
+
+    server.attachedFails = false
+    server.keepersFails = false
+    fireEvent.click(retry)
+    expect(await section.findByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeTruthy()
+    expect(server.switchPosts).toEqual([{ keeper: 'sangsu', provider: 'dropbox', enabled: false }])
+  })
+
+  it('blocks a repeat change until the latest overlapping refresh settles', async () => {
+    const server = setupCloudOAuthHost()
+    server.dropboxAttached = true
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const pending: Array<() => void> = []
+    server.beforeAttached = () => new Promise<void>(resolve => pending.push(resolve))
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox 일시 중지' }))
+    await section.findByText(/sangsu의 Dropbox 연결을 일시 중지했습니다/)
+    await waitFor(() => expect(pending.length).toBeGreaterThan(0))
+    const previous = pending.length
+    await act(async () => { keeperIdentityChanges.value += 1 })
+    await waitFor(() => expect(pending.length).toBeGreaterThan(previous))
+    await act(async () => { pending.slice(0, previous).forEach(finish => finish()) })
+
+    server.beforeAttached = undefined
+    server.attachedFails = true
+    const stale = section.queryByRole('button', { name: 'Dropbox 일시 중지' })
+    if (stale) fireEvent.click(stale)
+    await act(async () => pending[previous]!())
+    const retry = await section.findByRole('button', { name: '연결 상태 다시 불러오기' })
+    server.attachedFails = false
+    fireEvent.click(retry)
+    expect(await section.findByRole('button', { name: 'Dropbox 다시 켜기' })).toBeTruthy()
+    expect(server.switchPosts).toHaveLength(1)
+  })
+
   it('keeps the newer refresh busy when switching the Keeper aborts a previous read', async () => {
     const server = setupCloudOAuthHost()
+    server.dropboxAttached = true
     const view = render(html`<${SharedStoragePanel} />`)
     const region = await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' })
     const selector = within(region).getByRole('combobox', { name: 'OAuth 대상 Keeper' })
     const pending = new Map<string, () => void>()
     server.beforeAttached = keeper => new Promise<void>(resolve => pending.set(keeper, resolve))
     fireEvent.change(selector, { target: { value: 'composer' } })
+    expect(within(region).queryByRole('button', { name: 'Dropbox 일시 중지' })).toBeNull()
+    expect(within(region).queryByRole('button', { name: 'Dropbox OAuth 해제' })).toBeNull()
     await waitFor(() => expect(pending.has('composer')).toBe(true))
     fireEvent.change(selector, { target: { value: 'sangsu' } })
     await waitFor(() => expect(pending.has('sangsu')).toBe(true))
@@ -314,6 +391,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     await waitFor(() => expect(region.getAttribute('aria-busy')).toBe('false'))
     expect((selector as HTMLSelectElement).value).toBe('sangsu')
     expect(within(region).queryByRole('alert')).toBeNull()
+    expect(within(region).getByRole('button', { name: 'Dropbox 일시 중지' })).toBeTruthy()
   })
 
   it('refuses to overwrite unreadable app files and fails closed when attached-tools read fails', async () => {
@@ -327,10 +405,7 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     view.unmount()
 
     server.attachedFails = true
-    const failedView = render(html`<${SharedStoragePanel} />`)
-    await waitFor(() => {
-      expect(failedView.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
-    })
+    await expectHiddenAfterFailedRead('/api/v1/keepers/oauth/attached-tools?keeper=sangsu')
   })
 
   it('hides cloud drive OAuth for read-only admins, workers, keeper-filtered, and addon views', async () => {
@@ -382,9 +457,6 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
 
     // Failing /api/v1/gate/keepers must fail closed instead of drawing declaration-only rows.
     server.keepersFails = true
-    const rosterFailed = render(html`<${SharedStoragePanel} />`)
-    await waitFor(() => {
-      expect(rosterFailed.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
-    })
+    await expectHiddenAfterFailedRead('/api/v1/gate/keepers')
   })
 })

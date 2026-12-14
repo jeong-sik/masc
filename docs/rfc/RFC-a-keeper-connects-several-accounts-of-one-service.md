@@ -33,7 +33,7 @@ Keeper 하나는 서비스마다 계정을 하나만 가진다.
 - **[제안]** 계정이 둘 이상인 서비스의 도구에는 `account` 인자를 하나 더한다. 도구 수는 계정 수와 상관없이 그대로다(§3.2).
 - **[제안]** `default` 가 아닌 계정으로 부른 호출은 승인 입력에 계정을 적는다. 그래서 한 계정의 「늘 허용」이 다른 계정에 맞지 않는다(§3.3).
 - **[사실]** masc 가 안내하는 Google Personal 모드 앱은 앱을 만든 Google 계정 하나만 로그인시킨다. 지금 masc 는 서비스 그룹마다 운영자 앱을 하나만 저장한다. 그래서 Google 계정 둘째부터는 로그인이 거절된다(§1.5).
-- **[제안]** 운영자 앱도 계정별로 둔다. 계정에 자기 앱이 없으면 `default` 의 앱을 쓴다(§3.5).
+- **[제안]** 운영자 앱도 계정별로 둔다. 계정에 자기 앱이 없으면 `default` 의 앱을 쓴다. 로그인은 쓴 앱의 계정을 기록하고, 갱신과 폐기는 그 앱만 쓴다(§3.5).
 - **[결정]** 계정 이름은 영문 소문자·숫자·하이픈으로 받는다. 이미 연결된 계정은 `default` 가 되고 다시 로그인하지 않는다(사용자, 12-14).
 - **[결정]** Google 계정 여러 개는 계정마다 Personal 앱을 하나씩 만든다. External 앱 하나에 Test users 를 넣는 길은 쓰지 않는다(사용자, 12-14, §7).
 
@@ -82,15 +82,17 @@ Google 문서에 따르면 계정 고르는 화면은 `select_account` 를 보�
 ### 1.5 Google 앱이 받는 계정
 
 Google 서비스 8개는 `client_group = "google"` 으로 운영자 앱 하나를 같이 쓴다.
-masc 의 앱 만들기 안내는 Google 의 Personal 모드 페이지를 연다(`config/identity/googledrive.toml` `[client_setup]`).
+masc 의 앱 만들기 안내는 Google 의 Personal 모드 페이지를 연다(`config/identity/googledrive.toml` `[client_setup] url`).
+그런데 같은 안내의 `notes` 는 계정을 Test users 에 넣고 운영 상태로 바꾸라고 한다. 이것은 External 앱의 화면이고, Personal 앱에는 없다.
+#59461 이 이 안내를 단계 목록과 `limits` 로 바꾸고, 「앱을 만든 계정 하나만 로그인한다」를 `limits` 에 적는다.
 Google 문서가 밝히는 두 모드의 차이는 이렇다.
 
-| | Personal | External (테스트 상태) |
+| | Personal | External |
 |---|---|---|
-| 로그인하는 계정 | 앱을 만든 계정 하나. 다른 계정은 `client_user_mismatch` | Test users 에 넣은 계정, 100개까지 |
-| 로그인 만료 | 없다 | 동의한 때부터 7일 |
-| 앱 검증·미검증 경고 | 없다 | 운영 상태로 바꾸면 Drive·Gmail 범위는 Google 검증이 필요하다 |
-| 나중에 바꾸기 | Personal 프로젝트는 External 로 바꿀 수 없다 | — |
+| 로그인하는 계정 | 앱을 만든 계정 하나. 다른 계정은 `client_user_mismatch` | 테스트 상태: Test users 에 넣은 계정, 100개까지 |
+| 로그인 만료 | 7일 규칙이 없다. Google 문서는 이 규칙을 테스트 상태 External 앱에만 적는다 | 테스트 상태: 동의한 때부터 7일 |
+| Google 검증 | 없다 | 운영 상태로 바꾸면 Drive·Gmail 범위는 검증을 받아야 한다 |
+| 모드 바꾸기 | Personal 프로젝트는 External 로 바꿀 수 없다 | — |
 
 그래서 지금 구조에서 Personal 앱을 쓰면 Google 계정은 하나만 연결된다.
 External 앱을 쓰면 계정은 여럿 연결되지만, 계정·서비스마다 7일마다 다시 로그인해야 한다.
@@ -131,10 +133,10 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 - `write_finished_credential`, 갱신, `detach_local`, 끊기 영수증은 계정별 위치를 쓴다.
 - 켜고 끄기는 서비스 단위로 둔다. 계정 하나만 끄고 싶으면 그 계정을 끊는다.
 - HTTP 경로 `oauth-login`, `identity-refresh`, `oauth/disconnect` 는 본문에, `oauth/attempt-status`(GET)는 query 에 `account` 를 받는다. 빠지면 `default` 다. 있는데 형식이 틀리면 아무것도 쓰거나 지우기 전에 400 으로 거절한다. 그래서 층 1 은 대시보드와 TUI 를 고치지 않아도 된다.
-- `attached-tools` JSON 은 서비스마다 `accounts`(카탈로그가 있는 계정, `default` 먼저)를 싣는다. 그 줄의 도구와 상태는 `default` 계정 것이다. GraphQL 연결 목록은 층 3 에서 싣는다.
-- catalog 를 세는 두 함수: `keepers_with` 는 계정 폴더까지 보므로 `work` 로만 연결한 Keeper 도 「다른 Keeper 에도 연결됨」(`also_on`)에 나온다. `attached_provider_ids` 는 `default` 계정만 센다. 그래서 GraphQL `connections_of`(`lib/graphql_keeper_identity_connections.ml`)는 층 3 전까지 `work` 로만 연결한 서비스를 보이지 않는다. 계정 목록은 `attached_accounts` 가 준다.
+- `attached-tools` JSON 은 서비스마다 `accounts`(카탈로그가 있는 계정, `default` 먼저)를 싣는다. 그 줄의 도구와 상태는 `default` 계정 것이다. GraphQL 연결 목록은 층 4 에서 싣는다.
+- catalog 를 세는 두 함수: `keepers_with` 는 계정 폴더까지 보므로 `work` 로만 연결한 Keeper 도 「다른 Keeper 에도 연결됨」(`also_on`)에 나온다. `attached_provider_ids` 는 `default` 계정만 센다. 그래서 GraphQL `connections_of`(`lib/graphql_keeper_identity_connections.ml`)는 층 4 전까지 `work` 로만 연결한 서비스를 보이지 않는다. 계정 목록은 `attached_accounts` 가 준다.
 - 원격 webhook 등록은 Linear 토큰을 `LINEAR_ACCESS_TOKEN` 이름으로 읽는다(`lib/server/server_webhook_remote_register.ml:101`). 계속 `default` 계정 토큰을 쓴다. 다른 계정으로 등록하는 길은 이 RFC 에 넣지 않는다.
-- 저장소 클라우드 연결 화면도 서비스만으로 로그인을 연다(`dashboard/src/workspaces/settings/storage-cloud-oauth.ts:347`). 층 3 에서 `account` 를 보낸다.
+- 저장소 클라우드 연결 화면도 서비스만으로 로그인을 연다(`dashboard/src/workspaces/settings/storage-cloud-oauth.ts:347`). 층 4 에서 `account` 를 보낸다.
 - `credential_source` 가 `github_cli` 인 서비스(GitHub)는 토큰을 masc 가 쓰지 않고 `gh` 로그인에서 읽는다(`keeper_identity_tools.ml:358`). 이 서비스는 계정을 하나만 받는다. `default` 가 아닌 계정으로 로그인을 열면 거절한다.
 
 ### 3.2 도구는 서비스마다 한 벌, 계정은 인자로 고른다
@@ -186,7 +188,8 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 - Keeper 설정의 서비스 줄에 연결된 계정을 칩으로 보인다. 예: `Google Calendar · default · work`.
 - 「계정 추가」를 누르면 계정 이름을 묻고 로그인 창을 연다. Google 은 계정 고르는 화면을 띄운다(§1.4).
 - 끊기는 계정 칩마다 있다.
-- 앱 설정 창은 계정을 고른다. 계정 칩마다 「자기 앱」인지 「default 앱을 씀」인지 보인다. Google 처럼 앱 만드는 순서를 선언한 서비스는 계정마다 같은 순서를 보인다.
+- 앱을 넣을 때 계정을 고른다. 계정 칩마다 「자기 앱」인지 「default 앱을 씀」인지 보인다. Google 처럼 앱 만드는 순서를 선언한 서비스는 계정마다 같은 순서를 보인다.
+- 「계정 추가」는 이미 앱이 있는 계정 이름을 먼저 보인다(§3.5 앱은 설치 전체의 것).
 - TUI 의 Identity 탭도 같은 경로를 쓴다(`lib/masc_tui/protocol/wire_keeper_context.ml`).
 
 ### 3.5 운영자 앱을 계정별로 둔다
@@ -196,31 +199,53 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 | 상태 | `default` | `work` |
 |---|---|---|
 | 운영자 앱 | `identity/apps/google.json` | `identity/apps/work/google.json` |
+| 로그인이 쓴 앱의 기록(client 기록) | `{"kind":"operator_app","client_id":…}` | `{"kind":"operator_app","client_id":…,"app_account":"work"}` |
 
-- 로그인을 시작할 때 그 계정의 앱을 읽는다. 계정에 자기 앱이 없으면 `default` 의 앱을 쓴다. `default` 에도 앱이 없으면 지금처럼 로그인마다 앱을 등록한다(`lib/keeper_identity/keeper_oauth_session.ml` `start`).
-  - 운영자 앱 하나로 여러 계정이 로그인하는 서비스는 앱을 한 번만 넣으면 된다. 지금 운영자 앱을 넣는 서비스는 대부분 그렇다.
-  - Google Personal 앱은 계정마다 자기 앱을 넣는다. `work` 에 앱이 없으면 `default` 의 앱으로 로그인을 열고, Google 이 `client_user_mismatch` 로 거절한다. masc 는 앱이 Personal 인지 모르므로 이 거절을 미리 막지 못한다. 화면이 계정마다 어떤 앱을 쓰는지 보여 주고, Google 선언의 `[client_setup] limits` 가 「만든 계정 하나만 로그인」을 알린다(§3.4).
-  - 선언에 「계정마다 앱이 있어야 한다」는 칸을 두면 이 거절을 로그인 전에 막을 수 있다. 칸 하나가 Google 여덟 선언과 파서에 더해진다. 화면 안내로 모자라다고 확인되면 그때 더한다.
-- 토큰을 갱신할 때도 같은 규칙으로 앱을 읽는다. 로그인 때 기록한 `client_id` 와 다르면 지금처럼 `App_replaced` 로 거절한다. 그래서 `work` 가 `default` 앱으로 로그인한 뒤 `work` 앱을 새로 등록하면, `work` 는 다시 로그인해야 한다. 다른 앱으로 바꿔 보내지 않는다.
-- 앱 저장 경로 `POST /api/v1/keepers/oauth/client` 는 본문에 `account` 를 받는다. 빠지면 `default` 다. 형식이 틀리면 400 이다.
-- `app_state` 는 계정마다 싣는다. 목록 줄의 `app_state` 는 지금처럼 `default` 의 것이다. `attached-tools` 줄은 계정마다 `own_app` 여부를 더 싣는다.
-- 앱을 지우면 그 계정의 앱만 지운다. `default` 앱을 지워도 `work` 앱은 남는다.
+**로그인을 시작할 때** 그 계정의 앱을 읽는다.
+
+- 앱 파일이 없으면 `default` 의 앱을 쓴다. `default` 에도 없으면 지금처럼 로그인마다 앱을 등록한다(`lib/keeper_identity/keeper_oauth_session.ml` `start`).
+- 앱 파일이 있는데 읽히지 않으면 로그인을 멈춘다. `default` 로 넘어가지 않는다. 읽히지 않는 앱은 없는 앱과 다르다(`lib/server/server_keeper_oauth.ml:216-218` 의 규칙과 같다).
+- Google Personal 앱은 계정마다 자기 앱을 넣는다. `work` 에 앱이 없으면 `default` 앱으로 로그인이 열리고, Google 이 `client_user_mismatch` 로 거절한다. masc 는 앱이 Personal 인지 모르므로 이 거절을 미리 막지 못한다. 화면이 계정마다 어떤 앱을 쓰는지 보여 준다(§3.4).
+- 선언에 「계정마다 앱이 있어야 한다」는 칸을 두면 이 거절을 로그인 전에 막을 수 있다. 칸 하나가 Google 여덟 선언과 파서에 더해진다. 화면 안내로 모자라다고 확인되면 그때 더한다.
+
+**로그인이 끝나면** client 기록(`Bound_to_app`, `keeper_oauth_client_store.ml:34`)에 쓴 앱의 계정을 적는다.
+`default` 앱이면 `app_account` 를 적지 않는다. 그래서 지금 있는 client 기록은 모두 그대로 `default` 앱의 기록이다.
+
+**갱신과 폐기는 기록된 앱만 쓴다.** 로그인 시작의 「없으면 `default`」 규칙을 다시 따르지 않는다.
+
+- `redeeming_client`(`keeper_oauth_client_store.ml:272`)는 기록의 `app_account` 로 앱 파일을 고른다. 그 앱의 `client_id` 가 기록과 다르면 지금처럼 `App_replaced`, 파일이 없으면 `App_gone` 이다.
+- 이 함수를 부르는 곳은 둘이다. 토큰 갱신(`lib/keeper/keeper_identity_tools.ml:1075` `force_refresh_once`)과 연결 끊기의 토큰 폐기(`lib/server/server_keeper_oauth.ml:802-808`)다.
+- 그래서 `default` 앱으로 로그인한 `work` 는 나중에 `work` 앱을 넣어도 끊기지 않는다. 다음 로그인 전까지 `default` 앱으로 갱신한다. `work` 앱으로 바꾸려면 `work` 로 다시 로그인한다.
+- `default` 앱을 바꾸면 `default` 앱으로 로그인한 계정만 `App_replaced` 를 받는다. 자기 앱으로 로그인한 `work` 는 상관없다.
+
+**앱은 설치 전체의 것이고, 계정 이름은 Keeper 마다 정한다.**
+두 Keeper 가 모두 `work` 계정을 두면 둘 다 `identity/apps/work/google.json` 을 쓴다.
+Google Personal 앱이면 두 Keeper 의 `work` 가 같은 Google 계정이어야 한다.
+Keeper 마다 앱을 따로 두면 같은 Google 계정에 앱을 Keeper 수만큼 만들어야 한다. 그래서 설치 전체에 둔다.
+
+**HTTP 와 화면**
+
+- 앱 저장 경로 `POST /api/v1/keepers/oauth/client`(`lib/server/server_keeper_oauth_http.ml:263` `handle_set_client`)는 본문의 `account` 를 `account_in_body`(`server_keeper_oauth.ml:206`)로 읽는다. 빠지면 `default` 다. 형식이 틀리면 400 이다.
+- 지금 이 경로는 모르는 키를 무시한다. 그래서 이 층이 없는 서버에 화면이 `account:"work"` 를 보내면 `default` 앱을 덮는다. 이 층이 화면 층보다 먼저 병합돼야 하는 이유다(§4).
+- 서비스 목록 `/api/v1/keepers/oauth/providers`(`server_keeper_oauth.ml:246`)는 앱처럼 설치 전체의 것이다. 서비스 줄에 `apps: [{account, app_state}]` 를 더한다. 앱 파일이 있는 계정과 `default` 를 싣는다. 줄의 `app_state` 는 지금처럼 `default` 의 것이다.
+- 이 목록을 읽는 곳: `dashboard/src/workspaces/settings/storage-cloud-oauth.ts:116,146`, `lib/masc_tui/protocol/wire_keeper_context.ml:1532`. 층 3 은 `apps` 를 더하기만 하므로 이들은 그대로 돈다.
+- 지금 앱을 지우는 경로는 없다(`set_client` 는 빈 id 를 거절한다, `server_keeper_oauth.ml:262`). 이 RFC 도 만들지 않는다. 앱을 바꾸려면 그 계정 이름으로 다시 저장한다.
 - `credential_source = "github_cli"` 인 서비스는 앱을 쓰지 않으므로 바뀌지 않는다.
 
 ## 4. 순서
 
-세 층짜리 stack 으로 낸다. 셋이 모두 병합돼야 운영자에게 쓸모가 있다.
+네 층으로 낸다. 층 1 은 병합됐다(#59448). 넷이 모두 병합돼야 운영자에게 쓸모가 있다.
 
 1. **저장과 경로**: 열쇠에 계정을 더한다. 첫 층만 병합되면 계정 둘을 저장할 수는 있지만 모델은 `default` 만 본다.
    → 확인: 같은 Keeper·서비스에 두 계정으로 로그인해도 서로의 토큰을 덮지 않는다. 한 계정을 끊어도 다른 계정은 남는다.
 2. **도구와 승인**: `account` 인자, 토큰 고르기, 인자 빼기, 승인 입력.
    → 확인: 가짜 MCP 전송이 받은 `Authorization` 머리가 고른 계정의 토큰이다. 원격 서버가 받은 인자에 `account` 가 없다. 한 계정의 「늘 허용」이 다른 계정 호출에 맞지 않는다.
    `default` 를 끊어 `work` 만 남아도 `default` 의 승인이 `work` 호출에 맞지 않는다. 승인 대기 중인 `default` 호출은 `work` 토큰으로 실행되지 않는다.
-3. **대시보드와 TUI**: 계정 칩, 계정 추가, 계정별 끊기, 계정별 앱 설정.
-   → 확인: vitest 와 브라우저에서 계정 둘 연결, 하나 끊기.
-4. **운영자 앱을 계정별로**(§3.5): 층 2 와 따로 낸다. 서버의 저장·로그인·갱신만 바꾸고, 화면에서 계정을 고르는 일은 층 3 이 한다.
-   → 확인: `work` 앱이 있으면 `work` 로그인의 authorize URL 에 `work` 앱의 `client_id` 가 실린다. 없으면 `default` 앱의 것이 실린다. `work` 갱신은 `work` 앱으로 하고, `default` 앱을 바꿔도 `work` 갱신은 거절되지 않는다.
-   Google 계정 여러 개는 층 3 과 층 4 가 모두 병합돼야 화면에서 쓸 수 있다.
+3. **운영자 앱을 계정별로**(§3.5): 서버의 앱 저장, 로그인 시작, client 기록, 갱신, 폐기, 서비스 목록의 `apps`. 층 2 와 고치는 곳이 겹치지 않아 main 위에 따로 낸다. 층 4 보다 먼저 병합한다.
+   → 확인: `work` 앱이 있으면 `work` 로그인의 authorize URL 에 `work` 앱의 `client_id` 가 실린다. 없으면 `default` 앱의 것이 실린다. `work` 앱 파일이 읽히지 않으면 로그인이 멈춘다.
+   `default` 앱으로 로그인한 `work` 는 `work` 앱을 넣은 뒤에도 갱신된다. 자기 앱으로 로그인한 `work` 는 `default` 앱을 바꿔도 갱신된다. 폐기도 기록된 앱의 `client_id` 로 보낸다.
+4. **대시보드와 TUI**: 계정 칩, 계정 추가, 계정별 끊기, 계정별 앱 넣기.
+   → 확인: vitest 와 브라우저에서 계정 둘 연결, 하나 끊기, `work` 에 앱 넣기.
 
 바뀌는 파일은 OCaml 20여 개, 대시보드 TS 7~9개, 시험 4~6개로 어림한다.
 
@@ -228,7 +253,7 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 
 - **계정 이름과 실제 계정이 어긋난다.** 운영자가 `work` 라고 이름 짓고 Google 화면에서 개인 계정을 고를 수 있다. masc 는 실제 계정(email)을 모른다. 이를 막으려면 `openid email` 범위를 더 받아 로그인한 계정을 읽어야 한다. 동의 화면이 하나 늘어서 이 RFC 에서는 하지 않는다. 운영자가 칩에서 이름을 보고 확인한다.
 - **샌드박스에 토큰이 늘어난다.** Keeper 의 비밀 환경 변수와 파일은 모두 샌드박스 컨테이너에 들어간다(`lib/keeper/keeper_secret_projection.ml:930`, `--env-file` 과 `-v …:ro`). 신원 토큰은 서버만 쓰는데도 그렇다. 계정이 늘면 컨테이너 안 토큰도 늘어난다. 이 RFC 와 따로 다룰 일이다.
-- **로그인 횟수.** Google 계정 셋에 서비스 셋(Gmail, Calendar, Drive)이면 로그인이 아홉 번이다. Personal 앱이면 앱 만들기도 계정마다 한 번씩, 세 번이다. 만료가 없으므로 이것은 처음 한 번뿐이다.
+- **로그인 횟수.** Google 계정 셋에 서비스 셋(Gmail, Calendar, Drive)이면 로그인이 아홉 번이다. Personal 앱이면 앱 만들기도 계정마다 한 번씩, 세 번이다. 7일 만료가 없으므로 로그인과 앱 만들기 모두 처음 한 번뿐이다.
 
 ## 6. 나중에 볼 것
 
@@ -241,4 +266,4 @@ catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비�
 
 1. 계정 이름은 영문 소문자·숫자·하이픈으로 받는다. 한글 표시 이름은 두지 않는다. 표시 이름을 두면 이름과 저장 위치를 잇는 기록이 하나 더 생긴다.
 2. 첫 계정은 `default` 이고 지금 위치를 그대로 쓴다. 기존 연결은 다시 로그인하지 않는다.
-3. Google 계정 여러 개는 계정마다 Personal 앱을 하나씩 만든다(사용자, 12-14). External 앱 하나에 Test users 를 넣으면 masc 코드는 덜 바뀐다. 하지만 계정·서비스마다 7일마다 다시 로그인해야 하고, 운영 상태로 바꾸면 Drive·Gmail 은 Google 검증을 받아야 한다(§1.5). Personal 앱은 계정마다 한 번 만들면 끝이다. Personal 프로젝트는 나중에 External 로 바꿀 수 없으니, 처음부터 이 길로 정했다.
+3. Google 계정 여러 개는 계정마다 Personal 앱을 하나씩 만든다(사용자, 12-14). External 앱 하나에 Test users 를 넣으면 masc 코드는 덜 바뀐다. 하지만 계정·서비스마다 7일마다 다시 로그인해야 하고, 운영 상태로 바꾸면 Drive·Gmail 은 Google 검증을 받아야 한다(§1.5). Personal 앱은 계정마다 한 번 만들면 끝이다. Personal 프로젝트는 나중에 External 로 바꿀 수 없어서, 운영자가 앱을 만들기 전에 정했다.

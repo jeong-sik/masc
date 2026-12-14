@@ -99,9 +99,9 @@ let render {path; backend; grants; lane_grants; name = _} =
   let fields : (string * Otoml.t) list =
     match backend with
     | Local_backend { device; inode } ->
-        [ "path", TomlString path
-        ; "device", TomlInteger device
-        ; "inode", TomlInteger inode
+        [ "path", Otoml.TomlString path
+        ; "device", Otoml.TomlInteger device
+        ; "inode", Otoml.TomlInteger inode
         ; grant_field
         ]
     | S3_backend { config; access_key_hint } ->
@@ -115,13 +115,13 @@ let render {path; backend; grants; lane_grants; name = _} =
           | S3_sigv4.Path_style -> true
           | S3_sigv4.Virtual_hosted -> false
         in
-        [ "backend", TomlString "s3"
-        ; "provider", TomlString (S3_sigv4.provider_to_string config.provider)
-        ; "endpoint", TomlString config.endpoint
-        ; "region", TomlString config.region
-        ; "bucket", TomlString config.bucket
-        ; "path_style", TomlBoolean path_style
-        ; "access_key_hint", TomlString access_key_hint
+        [ "backend", Otoml.TomlString "s3"
+        ; "provider", Otoml.TomlString (S3_sigv4.provider_to_string config.provider)
+        ; "endpoint", Otoml.TomlString config.endpoint
+        ; "region", Otoml.TomlString config.region
+        ; "bucket", Otoml.TomlString config.bucket
+        ; "path_style", Otoml.TomlBoolean path_style
+        ; "access_key_hint", Otoml.TomlString access_key_hint
         ]
         @ prefix_field
         @ [ grant_field ]

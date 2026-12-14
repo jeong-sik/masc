@@ -84,6 +84,158 @@ function gqlBoardHearths(hearths: readonly { name: string; count: number }[] = [
   return jsonResponse({ data: { boardHearths: hearths } })
 }
 
+function gqlBoardSubBoards(
+  subBoards: readonly {
+    subBoardId: string
+    slug: string
+    name: string
+    description: string
+    access: 'OPEN' | 'MEMBERS_ONLY' | 'OWNER_ONLY'
+    postCount: number
+  }[] = [],
+): Response {
+  return jsonResponse({
+    data: {
+      boardSubBoards: {
+        __typename: 'BoardSubBoardsReady',
+        subBoards,
+      },
+    },
+  })
+}
+
+function gqlBoardSubBoardsUnavailable(detail: string): Response {
+  return jsonResponse({
+    data: {
+      boardSubBoards: {
+        __typename: 'BoardSubBoardsUnavailable',
+        detail,
+      },
+    },
+  })
+}
+
+function gqlBoardPostRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    postId: 'post-default',
+    author: 'sangsu',
+    title: 'Post Title',
+    body: 'Post body',
+    origin: null,
+    hearth: null,
+    postKind: 'HUMAN',
+    visibility: 'PUBLIC',
+    audience: null,
+    pinned: false,
+    votes: 0,
+    currentVote: null,
+    replyCount: 0,
+    createdAtIso: '2026-11-24T05:00:00Z',
+    updatedAtIso: '2026-11-24T05:00:00Z',
+    reactions: [],
+    supportedReactionEmojis: [],
+    attachments: [],
+    metaJson: null,
+    closed: null,
+    isSignal: true,
+    ...overrides,
+  }
+}
+
+function gqlBoardPosts(
+  posts: readonly Record<string, unknown>[] = [],
+  overrides: Record<string, unknown> = {},
+): Response {
+  return jsonResponse({
+    data: {
+      boardPosts: {
+        hasMore: false,
+        filteredOutCount: 0,
+        signalScanTruncated: false,
+        posts,
+        ...overrides,
+      },
+    },
+  })
+}
+
+function gqlBoardCommentRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    commentId: 'cmt-default',
+    postId: 'post-default',
+    parentId: null,
+    author: 'keeper',
+    content: '',
+    createdAtIso: '2026-11-25T01:00:00Z',
+    votes: 0,
+    currentVote: null,
+    reactions: [],
+    attachments: [],
+    audience: null,
+    ...overrides,
+  }
+}
+
+function gqlBoardPostFound(
+  post: Record<string, unknown>,
+  comments: readonly Record<string, unknown>[] = [],
+  opts: {
+    readonly commentPage?: { offset: number; returned: number; total: number; nextOffset: number | null }
+    readonly commentContext?: readonly Record<string, unknown>[]
+  } = {},
+): Response {
+  const commentPage = opts.commentPage ?? {
+    offset: 0,
+    returned: comments.length,
+    total: comments.length,
+    nextOffset: null,
+  }
+  return jsonResponse({
+    data: {
+      boardPost: {
+        __typename: 'BoardPostFound',
+        post,
+        comments,
+        commentPage,
+        commentContext: (opts.commentContext ?? []).map((comment) => ({ comment })),
+      },
+    },
+  })
+}
+
+function gqlBoardPostNotFound(postId: string): Response {
+  return jsonResponse({
+    data: {
+      boardPost: {
+        __typename: 'BoardPostNotFound',
+        postId,
+      },
+    },
+  })
+}
+
+function gqlBoardPostInvalidPage(detail: string): Response {
+  return jsonResponse({
+    data: {
+      boardPost: {
+        __typename: 'BoardPostInvalidPage',
+        detail,
+      },
+    },
+  })
+}
+
+function gqlBoardPostUnavailable(detail: string): Response {
+  return jsonResponse({
+    data: {
+      boardPost: {
+        __typename: 'BoardPostUnavailable',
+        detail,
+      },
+    },
+  })
+}
+
 function gqlWikiRow(slug: string, overrides: Record<string, unknown> = {}) {
   return {
     slug,
@@ -310,27 +462,26 @@ describe('workspaces/knowledge', () => {
     expect(parts.collapsedZero).toEqual(['🔥', '👀'])
 
     // Render 250 posts to verify VirtualList DOM bound & zero-count emoji collapse
-    const rawPosts = Array.from({ length: 250 }, (_, i) => ({
-      id: `post-${i}`,
+    const rawPosts = Array.from({ length: 250 }, (_, i) => gqlBoardPostRow({
+      postId: `post-${i}`,
       title: i === 0 ? 'Approved task rollout summary' : i === 1 ? 'Other feed traffic' : `Post #${i}`,
       body: `Body for post ${i}`,
       author: 'code-reviewer-sister',
-      origin: i === 0 ? { source: 'masc_board_post' } : undefined,
-      meta: { source: 'masc_board_post' },
+      origin: i === 0 ? { turnRef: null, source: 'masc_board_post' } : null,
       hearth: 'engineering',
-      post_kind: 'direct',
-      is_signal: i !== 1,
-      votes_up: 4,
-      votes_down: 0,
-      comment_count: 0,
-      created_at: '2026-11-24T05:00:00Z',
+      postKind: 'HUMAN',
+      isSignal: i !== 1,
+      votes: 4,
+      replyCount: 0,
+      createdAtIso: '2026-11-24T05:00:00Z',
+      updatedAtIso: '2026-11-24T05:00:00Z',
       reactions: [
         { emoji: '👍', count: 4, reacted: false },
         { emoji: '🔥', count: 0, reacted: false },
         { emoji: '🎉', count: 0, reacted: false },
         { emoji: '👀', count: 0, reacted: false },
       ],
-      supported_reaction_emojis: ['👍', '🔥', '🎉', '👀'],
+      supportedReactionEmojis: ['👍', '🔥', '🎉', '👀'],
     }))
 
     const manyHearths = [
@@ -340,16 +491,17 @@ describe('workspaces/knowledge', () => {
     const reactCalls: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths(manyHearths)
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths(manyHearths)
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(rawPosts)
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-0') {
+        return gqlBoardPostFound(rawPosts[0]!, [])
+      }
       if (url === '/api/v1/board/reactions' && init?.method === 'POST') {
         reactCalls.push(JSON.parse(String(init.body)))
         return jsonResponse({ target_type: 'post', target_id: 'post-0', user_id: 'op', emoji: '🔥', reacted: true, summary: [] })
       }
-      if (url.startsWith('/api/v1/board/post-0')) {
-        return jsonResponse({ post: rawPosts[0], comments: [], comment_page: { offset: 0, total: 0 } })
-      }
-      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: rawPosts })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -406,15 +558,16 @@ describe('workspaces/knowledge', () => {
   })
 
   it('opens a legacy Board deep link even when the post is outside the current feed', async () => {
-    const post = { id: 'archived-1', title: 'Archived post title', body: 'Direct lookup', author: 'librarian' }
+    const post = gqlBoardPostRow({ postId: 'archived-1', title: 'Archived post title', body: 'Direct lookup', author: 'librarian' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.startsWith('/api/v1/dashboard/board?')) {
-        return jsonResponse({ posts: [{ ...post, id: 'feed-1', title: 'Recent feed post' }] })
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') {
+        return gqlBoardPosts([gqlBoardPostRow({ postId: 'feed-1', title: 'Recent feed post', body: 'Direct lookup', author: 'librarian' })])
       }
-      if (url.startsWith('/api/v1/board/archived-1?')) {
-        return jsonResponse({ post, comments: [] })
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'archived-1') {
+        return gqlBoardPostFound(post, [])
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -426,18 +579,18 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('h2.kn-heading')?.textContent).toBe('Archived post title')
   })
 
-  it.each([false, true])('shows absence for a Board deep link with 404 (cached post: %s)', async (cachedPost) => {
-    const post = { id: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' }
+  it.each([false, true])('shows absence for a Board deep link with BoardPostNotFound (cached post: %s)', async (cachedPost) => {
+    const post = gqlBoardPostRow({ postId: 'post-missing', title: 'Stale Board title', body: 'Stale content', author: 'librarian' })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
-      if (url.startsWith('/api/v1/dashboard/board?')) return jsonResponse({ posts: cachedPost ? [post] : [] })
-      if (url.startsWith('/api/v1/board/post-missing?')) return jsonResponse({ error: 'Board read failed' }, 404)
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts(cachedPost ? [post] : [])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-missing') return gqlBoardPostNotFound('post-missing')
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId="post-missing" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
 
     expect(container.textContent).toContain('게시글을 찾지 못했습니다.')
@@ -450,8 +603,8 @@ describe('workspaces/knowledge', () => {
     const detailReads: string[] = []
     let settleReply!: (response: Response) => void
     const pendingReply = new Promise<Response>((resolve) => { settleReply = resolve })
-    const postA = { id: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', post_kind: 'direct', votes_up: 1, votes_down: 0, comment_count: 1, created_at: '2026-11-24T05:00:00Z' }
-    const postB = { id: 'post-b', title: 'Post B', body: 'Body B', author: 'dreamer', hearth: 'arch', post_kind: 'direct', votes_up: 1, votes_down: 0, comment_count: 0, created_at: '2026-11-24T05:01:00Z' }
+    const postA = gqlBoardPostRow({ postId: 'post-a', title: 'Post A', body: 'Body A', author: 'sangsu', hearth: 'arch', votes: 1, replyCount: 1, createdAtIso: '2026-11-24T05:00:00Z' })
+    const postB = gqlBoardPostRow({ postId: 'post-b', title: 'Post B', body: 'Body B', author: 'dreamer', hearth: 'arch', votes: 1, replyCount: 0, createdAtIso: '2026-11-24T05:01:00Z' })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -459,18 +612,20 @@ describe('workspaces/knowledge', () => {
         commentPosts.push(JSON.parse(String(init.body)))
         return pendingReply
       }
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
-      if (url.startsWith('/api/v1/board/post-a')) {
-        return jsonResponse({
-          post: postA,
-          comments: [{ id: 'cmt-a1', post_id: 'post-a', author: 'sangsu', content: 'First comment', created_at: '2026-11-24T05:05:00Z', votes: 0 }],
-        })
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([postA, postB])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-a') {
+        detailReads.push('post-a')
+        return gqlBoardPostFound(postA, [
+          gqlBoardCommentRow({ commentId: 'cmt-a1', postId: 'post-a', author: 'sangsu', content: 'First comment', createdAtIso: '2026-11-24T05:05:00Z', votes: 0 }),
+        ])
       }
-      if (url.startsWith('/api/v1/board/post-b')) {
-        return jsonResponse({ post: postB, comments: [] })
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-b') {
+        detailReads.push('post-b')
+        return gqlBoardPostFound(postB, [])
       }
-      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [postA, postB] })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -527,19 +682,18 @@ describe('workspaces/knowledge', () => {
     authSession.value = makeSignedInSession({ role: 'worker', accountId: 'acct-worker-42' })
     const fetchedUrls: string[] = []
     const votePayloads: Record<string, unknown>[] = []
-    const post = {
-      id: 'ma-post-1',
+    const post = gqlBoardPostRow({
+      postId: 'ma-post-1',
       title: 'Unified RBAC Design Sync',
       body: 'Member writable board post',
       author: 'sangsu',
       hearth: 'architecture',
-      post_kind: 'direct',
-      votes_up: 3,
-      votes_down: 0,
-      comment_count: 1,
-      supported_reaction_emojis: ['👍', '🔥'],
-      created_at: '2026-11-24T05:00:00Z',
-    }
+      postKind: 'HUMAN',
+      votes: 3,
+      replyCount: 1,
+      supportedReactionEmojis: ['👍', '🔥'],
+      createdAtIso: '2026-11-24T05:00:00Z',
+    })
     const listeners = new Set<observer.ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       listeners.add(listener)
@@ -557,16 +711,22 @@ describe('workspaces/knowledge', () => {
         votePayloads.push(JSON.parse(String(init.body)) as Record<string, unknown>)
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
-      if (url.startsWith('/api/v1/board/ma-post-1?')) {
-        return jsonResponse({
-          post,
-          comments: [
-            { id: 'ma-comment-1', post_id: 'ma-post-1', author: 'minsu', content: 'Member visible reply', votes_up: 7, votes_down: 0, reactions: [{ emoji: '👍', count: 2, reacted: false }], created_at: '2026-11-24T06:00:00Z' },
-          ],
-        })
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'architecture', count: 1 }])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'ma-post-1') {
+        return gqlBoardPostFound(post, [
+          gqlBoardCommentRow({
+            commentId: 'ma-comment-1',
+            postId: 'ma-post-1',
+            author: 'minsu',
+            content: 'Member visible reply',
+            votes: 7,
+            reactions: [{ emoji: '👍', count: 2, reacted: false }],
+            createdAtIso: '2026-11-24T06:00:00Z',
+          }),
+        ])
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
@@ -577,9 +737,12 @@ describe('workspaces/knowledge', () => {
     )
     await flushUi(10)
 
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/board'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.includes('BoardTabPostsQuery'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.includes('BoardTabSubBoardsQuery'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.includes('BoardTabPostQuery'))).toBe(true)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/board'))).toBe(false)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board/'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board?'))).toBe(false)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/board/ma-post-1?'))).toBe(true)
     expect(container.textContent).toContain('Unified RBAC Design Sync')
     expect(container.textContent).toContain('#architecture')
     expect(container.textContent).toContain('Member visible reply')
@@ -599,7 +762,7 @@ describe('workspaces/knowledge', () => {
     expect(votePayloads).toEqual([{ post_id: 'ma-post-1', direction: 'up', voter: 'acct-worker-42' }])
 
     // Observer board_changed event re-reads the open post
-    const detailReads = () => fetchedUrls.filter((u) => u.startsWith('/api/v1/board/ma-post-1?')).length
+    const detailReads = () => fetchedUrls.filter((u) => u.includes('BoardTabPostQuery')).length
     const before = detailReads()
     for (const listener of listeners) {
       listener({
@@ -628,24 +791,23 @@ describe('workspaces/knowledge', () => {
   })
 
   it('a failed hearth or sub-board read keeps the posts and names each failure', async () => {
-    const post = {
-      id: 'filter-post-1',
+    const post = gqlBoardPostRow({
+      postId: 'filter-post-1',
       title: 'Filter Post',
       body: 'Visible despite a failed filter read',
       author: 'sangsu',
       hearth: 'architecture',
-      post_kind: 'direct',
-      votes_up: 1,
-      votes_down: 0,
-      comment_count: 0,
-      created_at: '2026-11-24T05:00:00Z',
-    }
+      postKind: 'HUMAN',
+      votes: 1,
+      replyCount: 0,
+      createdAtIso: '2026-11-24T05:00:00Z',
+    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return jsonResponse({ error: 'source temporarily unavailable' }, 503)
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ error: 'source temporarily unavailable' }, 503)
-      if (url.startsWith('/api/v1/board/filter-post-1?')) return jsonResponse({ post, comments: [] })
-      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [post] })
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return jsonResponse({ error: 'source temporarily unavailable' }, 503)
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoardsUnavailable('sub-board store offline')
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'filter-post-1') return gqlBoardPostFound(post, [])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
@@ -657,20 +819,20 @@ describe('workspaces/knowledge', () => {
 
     expect(container.textContent).toContain('Filter Post')
     expect(container.textContent).toContain('Hearth 목록 조회 실패')
-    expect(container.textContent).toContain('Sub-board 목록 조회 실패')
+    expect(container.textContent).toContain('Sub-board 목록 조회 실패: sub-board store offline')
   })
 
   it('keeps the way back to all hearths when the hearth list fails under a selected hearth', async () => {
     let hearthsUp = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') {
         return hearthsUp
           ? gqlBoardHearths([{ name: 'architecture', count: 1 }])
           : jsonResponse({ error: 'source temporarily unavailable' }, 503)
       }
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
-      if (url.startsWith('/api/v1/dashboard/board')) return jsonResponse({ posts: [] })
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([])
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
@@ -1212,17 +1374,21 @@ describe('workspaces/knowledge', () => {
   })
 
   it('keeps the submitted reply and its ancestors visible after a paginated refresh and its Board observer echo', async () => {
-    const post = { id: 'p-thread', title: 'Paged thread', body: 'Thread body', author: 'keeper', post_kind: 'direct' }
+    const postId = 'p-thread'
+    const post = gqlBoardPostRow({ postId, title: 'Paged thread', body: 'Thread body', author: 'keeper' })
     const originalDecision = 'Original deployment condition'
     const parentEvidence = 'Captured signature check'
-    const comments = Array.from({ length: 40 }, (_, i) => ({
-      id: `c-${i + 1}`, post_id: post.id, parent_id: i === 39 ? 'c-1' : null,
-      author: 'keeper', content: i === 0 ? originalDecision : i === 39 ? parentEvidence : `existing row ${i + 1}`,
-      created_at: '2026-11-25T01:00:00Z',
+    const comments = Array.from({ length: 40 }, (_, i) => gqlBoardCommentRow({
+      commentId: `c-${i + 1}`,
+      postId,
+      parentId: i === 39 ? 'c-1' : null,
+      author: 'keeper',
+      content: i === 0 ? originalDecision : i === 39 ? parentEvidence : `existing row ${i + 1}`,
+      createdAtIso: '2026-11-25T01:00:00Z',
     }))
-    const newest = { ...comments[0]!, id: 'c-new', parent_id: 'c-40', content: 'New nested reply' }
-    const expectedContext = [originalDecision, parentEvidence, newest.content]
-    const reads: URLSearchParams[] = []
+    const newest = gqlBoardCommentRow({ ...comments[0]!, commentId: 'c-new', parentId: 'c-40', content: 'New nested reply' })
+    const expectedContext = [originalDecision, parentEvidence, 'New nested reply']
+    const reads: Record<string, unknown>[] = []
     const scrolled: HTMLElement[] = []
     vi.spyOn(HTMLElement.prototype, 'scrollIntoView').mockImplementation(function (this: HTMLElement) {
       scrolled.push(this)
@@ -1236,37 +1402,45 @@ describe('workspaces/knowledge', () => {
       const url = new URL(String(input), 'http://local')
       if (url.pathname === '/api/v1/tools/masc_board_comment') {
         expect(JSON.parse(String(init?.body))).toMatchObject({
-          post_id: post.id, content: newest.content, parent_id: newest.parent_id,
+          post_id: postId, content: 'New nested reply', parent_id: 'c-40',
         })
         // An earlier record arrives while replying, moving the parent past the first page.
-        comments.unshift({
-          ...comments[0]!, id: 'c-prior', content: 'An earlier update',
-          created_at: '2026-11-25T00:59:00Z',
-        })
+        comments.unshift(gqlBoardCommentRow({
+          ...comments[0]!,
+          commentId: 'c-prior',
+          content: 'An earlier update',
+          createdAtIso: '2026-11-25T00:59:00Z',
+        }))
         comments.push(newest)
         return jsonResponse({ ok: true, message: JSON.stringify({
-          id: newest.id, post_id: post.id, comment_offset: 41, comments_total: 42,
+          id: 'c-new', post_id: postId, comment_offset: 41, comments_total: 42,
         }) }, 201)
       }
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
-      if (url.pathname === `/api/v1/board/${post.id}`) {
-        reads.push(url.searchParams)
-        const offset = Number(url.searchParams.get('comment_offset'))
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === postId) {
+        reads.push(gql.vars)
+        const offset = Number(gql.vars.commentOffset ?? 0)
         const rows = comments.slice(offset, offset + 40)
-        const focused = comments.find((c) => c.id === url.searchParams.get('comment_focus'))
-        const parent = focused && comments.find((c) => c.id === focused.parent_id)
-        return jsonResponse({
-          post, comments: rows,
-          comment_context: focused && parent ? [...rows, parent, focused] : rows,
-          comment_page: { offset, returned: rows.length, total: comments.length,
-            next_offset: offset + rows.length < comments.length ? offset + rows.length : null },
+        const focusId = typeof gql.vars.commentFocus === 'string' ? gql.vars.commentFocus : null
+        const focused = focusId ? comments.find((c) => c.commentId === focusId) : undefined
+        const parent = focused ? comments.find((c) => c.commentId === focused.parentId) : undefined
+        return gqlBoardPostFound(post, rows, {
+          commentContext: focused && parent ? [...rows, parent, focused] : rows,
+          commentPage: {
+            offset,
+            returned: rows.length,
+            total: comments.length,
+            nextOffset: offset + rows.length < comments.length ? offset + rows.length : null,
+          },
         })
       }
       return jsonResponse({})
     }) as typeof fetch
 
-    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    render(html`<${KnowledgeWorkspace} subroute="board" entityId=${postId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
     expect(container.querySelectorAll('.kn-comment')).toHaveLength(40)
     const parentRow = [...container.querySelectorAll('.kn-comment')].find((row) => row.textContent?.includes(parentEvidence))
@@ -1274,127 +1448,121 @@ describe('workspaces/knowledge', () => {
     replyButton!.click()
     await flushUi()
     const textarea = container.querySelector<HTMLTextAreaElement>('textarea.kn-textarea--reply')!
-    textarea.value = newest.content
+    textarea.value = 'New nested reply'
     textarea.dispatchEvent(new Event('input', { bubbles: true }))
     await flushUi()
     textarea.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: true, bubbles: true }))
     await flushUi()
-    const visibleReply = () => [...container.querySelectorAll('.kn-comment')].filter((row) => row.textContent?.includes(newest.content))
+    const visibleReply = () => [...container.querySelectorAll('.kn-comment')].filter((row) => row.textContent?.includes('New nested reply'))
     const replyContext = () => [...container.querySelectorAll('.kn-comment')]
       .map((row) => expectedContext.find((text) => row.textContent?.includes(text)))
       .filter(Boolean)
     expect(visibleReply()).toHaveLength(1)
     expect(scrolled).toContain(visibleReply()[0])
-    expect(reads.at(-1)?.get('comment_offset')).toBe('0')
+    expect(reads.at(-1)?.commentOffset).toBe(0)
+    expect(reads.at(-1)?.includeContext).toBe(true)
     expect(container.querySelector('[aria-label="댓글 스레드"] h3')?.textContent?.trim()).toBe('Comments (40 / 42)')
     expect(replyContext()).toEqual(expectedContext)
     const readCount = reads.length
-    for (const listener of listeners) listener({ event: 'board_comment', id: null, data: { post_id: post.id }, raw: '' })
+    for (const listener of listeners) listener({ event: 'board_comment', id: null, data: { post_id: postId }, raw: '' })
     await vi.waitFor(() => { expect(reads.length).toBeGreaterThan(readCount) }, { timeout: 2000 })
     await flushUi()
-    expect(reads.at(-1)?.get('comment_focus')).toBe(newest.id)
+    expect(reads.at(-1)?.commentFocus).toBe('c-new')
     expect(visibleReply()).toHaveLength(1)
     const more = [...container.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.includes('댓글 더 불러오기'))
     more!.click()
     await flushUi()
-    expect(reads.at(-1)?.get('comment_offset')).toBe('40')
+    expect(reads.at(-1)?.commentOffset).toBe(40)
+    expect(reads.at(-1)?.includeContext).toBe(false)
     expect(replyContext()).toEqual(expectedContext)
     expect(container.querySelector('.kn-comment[aria-current="location"]')).toBe(visibleReply()[0])
   })
 
   it('requests and shows a cited Board comment outside the first page', async () => {
-    const post = { id: 'source-post', title: 'Source post', body: 'Source', author: 'keeper', post_kind: 'direct' }
-    const comment = { id: 'older-reply', post_id: post.id, parent_id: null, author: 'keeper', content: 'Cited evidence' }
+    const postId = 'source-post'
+    const post = gqlBoardPostRow({ postId, title: 'Source post', body: 'Source', author: 'keeper' })
+    const comment = gqlBoardCommentRow({ commentId: 'older-reply', postId, parentId: null, author: 'keeper', content: 'Cited evidence' })
     const reads: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://local')
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.pathname === '/api/v1/board') return jsonResponse({ posts: [post] })
-      if (url.pathname === `/api/v1/board/${post.id}`) {
-        const focus = url.searchParams.get('comment_focus')
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === postId) {
+        const focus = typeof gql.vars.commentFocus === 'string' ? gql.vars.commentFocus : null
         if (focus) reads.push(focus)
-        return jsonResponse({
-          post, comments: [], comment_context: focus === comment.id ? [comment] : [],
-          comment_page: { offset: 0, returned: 0, total: 41, next_offset: 40 },
+        return gqlBoardPostFound(post, [], {
+          commentContext: focus === 'older-reply' ? [comment] : [],
+          commentPage: { offset: 0, returned: 0, total: 41, nextOffset: 40 },
         })
       }
       return jsonResponse({})
     }) as typeof fetch
 
-    resetRouterForTests(`/knowledge/board/${post.id}?comment=${comment.id}`)
+    resetRouterForTests(`/knowledge/board/${postId}?comment=older-reply`)
     try {
-      render(html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-      await vi.waitFor(() => expect(container.querySelector('.kn-comment')?.textContent).toContain(comment.content))
-      expect(reads).toContain(comment.id)
+      render(html`<${KnowledgeWorkspace} subroute="board" entityId=${postId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+      await vi.waitFor(() => expect(container.querySelector('.kn-comment')?.textContent).toContain('Cited evidence'))
+      expect(reads).toContain('older-reply')
     } finally {
       resetRouterForTests()
     }
   })
 
   it('BoardTab renders @audience targets, feed truncation/filtered notice, and comment_page load-more pagination', async () => {
-    const requestedUrls: string[] = []
+    const postRequests: Record<string, unknown>[] = []
+    const audPost = gqlBoardPostRow({
+      postId: 'post-aud',
+      title: 'Audience Thread',
+      body: 'Body',
+      author: 'sangsu',
+      hearth: 'ops',
+      postKind: 'HUMAN',
+      audience: { __typename: 'BoardAudienceTargets', targets: ['code-reviewer'] },
+      createdAtIso: '2026-11-25T00:00:00Z',
+      updatedAtIso: '2026-11-25T01:00:00Z',
+      replyCount: 2,
+    })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = String(input)
-      requestedUrls.push(url)
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'ops', count: 1 }])
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
-      if (url.startsWith('/api/v1/board/post-aud')) {
-        if (url.includes('comment_offset=1')) {
-          return jsonResponse({
-            id: 'post-aud',
-            title: 'Audience Thread',
-            body: 'Body',
-            author: 'sangsu',
-            hearth: 'ops',
-            post_kind: 'direct',
-            audience: { kind: 'targets', targets: ['code-reviewer'] },
-            created_at: '2026-11-25T00:00:00Z',
-            updated_at: '2026-11-25T01:00:00Z',
-            comment_count: 2,
-            comments: [
-              { id: 'c-2', post_id: 'post-aud', author: 'code-reviewer', content: 'Second page comment', created_at: '2026-11-25T01:00:00Z', audience: { kind: 'targets', targets: ['sangsu'] } },
-            ],
-            comment_page: { offset: 1, returned: 1, total: 2, next_offset: null },
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'ops', count: 1 }])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-aud') {
+        postRequests.push(gql.vars)
+        if (gql.vars.commentOffset === 1) {
+          return gqlBoardPostFound(audPost, [
+            gqlBoardCommentRow({
+              commentId: 'c-2',
+              postId: 'post-aud',
+              author: 'code-reviewer',
+              content: 'Second page comment',
+              createdAtIso: '2026-11-25T01:00:00Z',
+              audience: { __typename: 'BoardAudienceTargets', targets: ['sangsu'] },
+            }),
+          ], {
+            commentPage: { offset: 1, returned: 1, total: 2, nextOffset: null },
           })
         }
-        expect(url).toContain('comment_offset=0')
-        return jsonResponse({
-          id: 'post-aud',
-          title: 'Audience Thread',
-          body: 'Body',
-          author: 'sangsu',
-          hearth: 'ops',
-          post_kind: 'direct',
-          audience: { kind: 'targets', targets: ['code-reviewer'] },
-          created_at: '2026-11-25T00:00:00Z',
-          updated_at: '2026-11-25T01:00:00Z',
-          comment_count: 2,
-          comments: [
-            { id: 'c-1', post_id: 'post-aud', author: 'dreamer', content: 'First page comment', created_at: '2026-11-25T00:30:00Z' },
-          ],
-          comment_page: { offset: 0, returned: 1, total: 2, next_offset: 1 },
+        expect(gql.vars.commentOffset).toBe(0)
+        return gqlBoardPostFound(audPost, [
+          gqlBoardCommentRow({
+            commentId: 'c-1',
+            postId: 'post-aud',
+            author: 'dreamer',
+            content: 'First page comment',
+            createdAtIso: '2026-11-25T00:30:00Z',
+          }),
+        ], {
+          commentPage: { offset: 0, returned: 1, total: 2, nextOffset: 1 },
         })
       }
-      if (url.startsWith('/api/v1/dashboard/board?')) {
-        expect(url).toContain('signal_only=true')
-        return jsonResponse({
-          posts: [
-            {
-              id: 'post-aud',
-              title: 'Audience Thread',
-              body: 'Body',
-              author: 'sangsu',
-              hearth: 'ops',
-              post_kind: 'direct',
-              audience: { kind: 'targets', targets: ['code-reviewer'] },
-              created_at: '2026-11-25T00:00:00Z',
-              updated_at: '2026-11-25T01:00:00Z',
-              comment_count: 2,
-            },
-          ],
-          has_more: true,
-          filtered_out_count: 14,
-          signal_scan_truncated: true,
+      if (gql?.op === 'BoardTabPostsQuery') {
+        expect(gql.vars.signalOnly).toBe(true)
+        expect(gql.vars.excludeSystem).toBe(true)
+        return gqlBoardPosts([audPost], {
+          hasMore: true,
+          filteredOutCount: 14,
+          signalScanTruncated: true,
         })
       }
       return jsonResponse({})
@@ -1418,20 +1586,21 @@ describe('workspaces/knowledge', () => {
     loadMoreBtn!.click()
     await flushUi(4)
 
-    expect(requestedUrls.some((u) => u.includes('comment_offset=1'))).toBe(true)
+    expect(postRequests.some((v) => v.commentOffset === 1)).toBe(true)
     expect(container.textContent).toContain('Second page comment')
     expect(container.textContent).toContain('@sangsu')
   })
 
   it('BoardTab preserves loaded comment range 0-79 across SSE refresh and prevents gapped load-more cursor skips', async () => {
-    const post = { id: 'p-paged-race', title: 'Race Post', body: 'Body', author: 'keeper', post_kind: 'direct' }
-    const allComments = Array.from({ length: 120 }, (_, i) => ({
-      id: `cm-${i}`,
-      post_id: post.id,
-      parent_id: null as string | null,
+    const postId = 'p-paged-race'
+    const post = gqlBoardPostRow({ postId, title: 'Race Post', body: 'Body', author: 'keeper' })
+    const allComments = Array.from({ length: 120 }, (_, i) => gqlBoardCommentRow({
+      commentId: `cm-${i}`,
+      postId,
+      parentId: null,
       author: 'keeper',
       content: `Comment #${i}`,
-      created_at: '2026-11-25T01:00:00Z',
+      createdAtIso: '2026-11-25T01:00:00Z',
     }))
     const listeners = new Set<observer.ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
@@ -1440,39 +1609,34 @@ describe('workspaces/knowledge', () => {
     })
 
     // Enforce the real OCaml server contract (Board_types.Limits.max_comment_page_limit = 100):
-    // reject comment_limit outside 1..100 with HTTP 400 and slice by the requested limit.
+    // reject commentLimit outside 1..100 via BoardPostInvalidPage and slice by the requested limit.
     // Also hold an offset=80 load-more response across an overlapping SSE refresh.
     let holdOffset80 = false
     let releaseOffset80!: () => void
     const requestedOffsets: number[] = []
     const requestedLimits: number[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://local')
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.pathname === '/api/v1/board/sub-boards') return jsonResponse({ sub_boards: [] })
-      if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
-      if (url.pathname === `/api/v1/board/${post.id}`) {
-        const offset = Number(url.searchParams.get('comment_offset') ?? '0')
-        const limitRaw = url.searchParams.get('comment_limit')
-        const limit = limitRaw === null ? 20 : Number(limitRaw)
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === postId) {
+        const offset = Number(gql.vars.commentOffset ?? 0)
+        const limitRaw = gql.vars.commentLimit
+        const limit = limitRaw == null ? 20 : Number(limitRaw)
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-          return new Response(
-            JSON.stringify({ error: `comment_limit must be between 1 and 100 (got ${limitRaw})` }),
-            { status: 400, headers: { 'content-type': 'application/json' } },
-          )
+          return gqlBoardPostInvalidPage(`comment_limit must be between 1 and 100 (got ${String(limitRaw)})`)
         }
         requestedOffsets.push(offset)
         requestedLimits.push(limit)
         const respond = () => {
           const rows = allComments.slice(offset, offset + limit)
-          return jsonResponse({
-            post,
-            comments: rows,
-            comment_page: {
+          return gqlBoardPostFound(post, rows, {
+            commentPage: {
               offset,
               returned: rows.length,
               total: allComments.length,
-              next_offset: offset + rows.length < allComments.length ? offset + rows.length : null,
+              nextOffset: offset + rows.length < allComments.length ? offset + rows.length : null,
             },
           })
         }
@@ -1488,7 +1652,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
 
     render(
-      html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${KnowledgeWorkspace} subroute="board" entityId=${postId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(6)
@@ -1512,7 +1676,7 @@ describe('workspaces/knowledge', () => {
     expect(requestedOffsets).toContain(80)
 
     for (const listener of listeners) {
-      listener({ event: 'board_comment', id: null, data: { post_id: post.id }, raw: '' })
+      listener({ event: 'board_comment', id: null, data: { post_id: postId }, raw: '' })
     }
     // Wait for the 450ms SSE debounce + multi-page refresh (0..39 + 40..79) to complete
     await vi.waitFor(
@@ -1532,14 +1696,15 @@ describe('workspaces/knowledge', () => {
   })
 
   it('BoardTab preserves >400 loaded comments across SSE refresh within server comment_limit <= 100 and retains existing comments on continuation failure', async () => {
-    const post = { id: 'p-deep-thread', title: 'Deep Thread', body: 'Body', author: 'keeper', post_kind: 'direct' }
-    const allComments = Array.from({ length: 480 }, (_, i) => ({
-      id: `deep-${i}`,
-      post_id: post.id,
-      parent_id: null as string | null,
+    const postId = 'p-deep-thread'
+    const post = gqlBoardPostRow({ postId, title: 'Deep Thread', body: 'Body', author: 'keeper' })
+    const allComments = Array.from({ length: 480 }, (_, i) => gqlBoardCommentRow({
+      commentId: `deep-${i}`,
+      postId,
+      parentId: null,
       author: 'keeper',
       content: `DeepComment #${i}`,
-      created_at: '2026-11-25T01:00:00Z',
+      createdAtIso: '2026-11-25T01:00:00Z',
     }))
     const listeners = new Set<observer.ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
@@ -1550,36 +1715,28 @@ describe('workspaces/knowledge', () => {
     let failOffset40 = false
     const requestedLimits: number[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://local')
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.pathname === '/api/v1/board/sub-boards') return jsonResponse({ sub_boards: [] })
-      if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
-      if (url.pathname === `/api/v1/board/${post.id}`) {
-        const offset = Number(url.searchParams.get('comment_offset') ?? '0')
-        const limitRaw = url.searchParams.get('comment_limit')
-        const limit = limitRaw === null ? 20 : Number(limitRaw)
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === postId) {
+        const offset = Number(gql.vars.commentOffset ?? 0)
+        const limitRaw = gql.vars.commentLimit
+        const limit = limitRaw == null ? 20 : Number(limitRaw)
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-          return new Response(
-            JSON.stringify({ error: `comment_limit must be between 1 and 100 (got ${limitRaw})` }),
-            { status: 400, headers: { 'content-type': 'application/json' } },
-          )
+          return gqlBoardPostInvalidPage(`comment_limit must be between 1 and 100 (got ${String(limitRaw)})`)
         }
         requestedLimits.push(limit)
         if (offset === 40 && failOffset40) {
-          return new Response(JSON.stringify({ error: 'temporary 503 on page 2' }), {
-            status: 503,
-            headers: { 'content-type': 'application/json' },
-          })
+          return gqlBoardPostUnavailable('temporary 503 on page 2')
         }
         const rows = allComments.slice(offset, offset + limit)
-        return jsonResponse({
-          post,
-          comments: rows,
-          comment_page: {
+        return gqlBoardPostFound(post, rows, {
+          commentPage: {
             offset,
             returned: rows.length,
             total: allComments.length,
-            next_offset: offset + rows.length < allComments.length ? offset + rows.length : null,
+            nextOffset: offset + rows.length < allComments.length ? offset + rows.length : null,
           },
         })
       }
@@ -1587,7 +1744,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
 
     render(
-      html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${KnowledgeWorkspace} subroute="board" entityId=${postId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -1606,7 +1763,7 @@ describe('workspaces/knowledge', () => {
     // 1. SSE refresh succeeds across all 11 pages with every request comment_limit <= 100 -> preserves all 440 comments & reading window!
     const requestsBeforeRefresh = requestedLimits.length
     for (const listener of listeners) {
-      listener({ event: 'board_comment', id: null, data: { post_id: post.id }, raw: '' })
+      listener({ event: 'board_comment', id: null, data: { post_id: postId }, raw: '' })
     }
     await vi.waitFor(
       () => {
@@ -1620,14 +1777,14 @@ describe('workspaces/knowledge', () => {
     expect(refreshLimits).toHaveLength(11)
     expect(refreshLimits.every((l) => l >= 1 && l <= 100)).toBe(true)
 
-    // 2. SSE refresh encounters 503 on continuation page (offset=40) -> preserves 440 comments & surfaces error alert!
+    // 2. SSE refresh encounters BoardPostUnavailable on continuation page (offset=40) -> preserves 440 comments & surfaces error alert!
     failOffset40 = true
     for (const listener of listeners) {
-      listener({ event: 'board_comment', id: null, data: { post_id: post.id }, raw: '' })
+      listener({ event: 'board_comment', id: null, data: { post_id: postId }, raw: '' })
     }
     await vi.waitFor(
       () => {
-        expect(container.textContent).toContain('게시글 상세/댓글 조회 실패')
+        expect(container.textContent).toContain('게시글 상세/댓글 조회 실패: temporary 503 on page 2')
       },
       { timeout: 3000 },
     )
@@ -1636,10 +1793,11 @@ describe('workspaces/knowledge', () => {
   })
 
   it('BoardTab recovers missed comments in the open post detail on observer reconnect and resync without board_comment frames', async () => {
-    const post = { id: 'p-reconnect', title: 'Reconnect Thread', body: 'Body', author: 'keeper', post_kind: 'direct' }
+    const postId = 'p-reconnect'
+    const post = gqlBoardPostRow({ postId, title: 'Reconnect Thread', body: 'Body', author: 'keeper' })
     const comments = [
-      { id: 'rc-1', post_id: post.id, parent_id: null as string | null, author: 'keeper', content: 'Before disconnect #1', created_at: '2026-11-25T01:00:00Z' },
-      { id: 'rc-2', post_id: post.id, parent_id: null as string | null, author: 'keeper', content: 'Before disconnect #2', created_at: '2026-11-25T01:01:00Z' },
+      gqlBoardCommentRow({ commentId: 'rc-1', postId, parentId: null, author: 'keeper', content: 'Before disconnect #1', createdAtIso: '2026-11-25T01:00:00Z' }),
+      gqlBoardCommentRow({ commentId: 'rc-2', postId, parentId: null, author: 'keeper', content: 'Before disconnect #2', createdAtIso: '2026-11-25T01:01:00Z' }),
     ]
     const reconnectListeners = new Set<() => void>()
     const resyncListeners = new Set<(reason: string) => void>()
@@ -1653,29 +1811,24 @@ describe('workspaces/knowledge', () => {
     })
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://local')
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.pathname === '/api/v1/board/sub-boards') return jsonResponse({ sub_boards: [] })
-      if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [post] })
-      if (url.pathname === `/api/v1/board/${post.id}`) {
-        const offset = Number(url.searchParams.get('comment_offset') ?? '0')
-        const limitRaw = url.searchParams.get('comment_limit')
-        const limit = limitRaw === null ? 20 : Number(limitRaw)
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === postId) {
+        const offset = Number(gql.vars.commentOffset ?? 0)
+        const limitRaw = gql.vars.commentLimit
+        const limit = limitRaw == null ? 20 : Number(limitRaw)
         if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
-          return new Response(JSON.stringify({ error: 'Limit_out_of_bounds' }), {
-            status: 400,
-            headers: { 'content-type': 'application/json' },
-          })
+          return gqlBoardPostInvalidPage('Limit_out_of_bounds')
         }
         const rows = comments.slice(offset, offset + limit)
-        return jsonResponse({
-          post,
-          comments: rows,
-          comment_page: {
+        return gqlBoardPostFound(post, rows, {
+          commentPage: {
             offset,
             returned: rows.length,
             total: comments.length,
-            next_offset: offset + rows.length < comments.length ? offset + rows.length : null,
+            nextOffset: offset + rows.length < comments.length ? offset + rows.length : null,
           },
         })
       }
@@ -1683,7 +1836,7 @@ describe('workspaces/knowledge', () => {
     }) as typeof fetch
 
     render(
-      html`<${KnowledgeWorkspace} subroute="board" entityId=${post.id} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      html`<${KnowledgeWorkspace} subroute="board" entityId=${postId} onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
       { container },
     )
     await flushUi(4)
@@ -1691,14 +1844,14 @@ describe('workspaces/knowledge', () => {
     expect(container.textContent).not.toContain('Added while disconnected')
 
     // 1. Comment added while disconnected; no board_comment frame arrives, only reconnect
-    comments.push({
-      id: 'rc-3',
-      post_id: post.id,
-      parent_id: null,
+    comments.push(gqlBoardCommentRow({
+      commentId: 'rc-3',
+      postId,
+      parentId: null,
       author: 'keeper',
       content: 'Added while disconnected',
-      created_at: '2026-11-25T01:02:00Z',
-    })
+      createdAtIso: '2026-11-25T01:02:00Z',
+    }))
     for (const listener of reconnectListeners) listener()
     await vi.waitFor(
       () => {
@@ -1708,14 +1861,14 @@ describe('workspaces/knowledge', () => {
     )
 
     // 2. Another comment added across a stream gap; only observer_resync_required fires
-    comments.push({
-      id: 'rc-4',
-      post_id: post.id,
-      parent_id: null,
+    comments.push(gqlBoardCommentRow({
+      commentId: 'rc-4',
+      postId,
+      parentId: null,
       author: 'keeper',
       content: 'Recovered via observer resync',
-      created_at: '2026-11-25T01:03:00Z',
-    })
+      createdAtIso: '2026-11-25T01:03:00Z',
+    }))
     for (const listener of resyncListeners) listener('stream_gap')
     await vi.waitFor(
       () => {
@@ -1723,6 +1876,124 @@ describe('workspaces/knowledge', () => {
       },
       { timeout: 2000 },
     )
+  })
+
+  it('BoardTab maps metaJson typed media, broadcast audience, sub-boards, unsafe attachment rejection, and BoardPostInvalidPage on load-more', async () => {
+    const safeSha = 'b'.repeat(64)
+    const audioSha = 'c'.repeat(64)
+    const post = gqlBoardPostRow({
+      postId: 'post-media',
+      title: 'Media & Union Parity',
+      body: 'Audio and image check',
+      author: 'composer-keeper',
+      hearth: 'music',
+      audience: { __typename: 'BoardAudienceBroadcast', broadcast: true },
+      attachments: [
+        {
+          attachmentId: `att_${safeSha}`,
+          sha256: safeSha,
+          url: `/api/v1/attachments/att_${safeSha}`,
+          mimeType: 'image/png',
+          kind: 'IMAGE',
+          bytes: 1024,
+          width: 320,
+          height: 180,
+          filename: 'cover.png',
+          origin: 'MODEL_GENERATED',
+          createdAtUnix: 1_764_205_200,
+          retention: 'permanent',
+        },
+        {
+          attachmentId: 'att_evil',
+          sha256: 'd'.repeat(64),
+          url: 'https://evil.example/leak.png',
+          mimeType: 'image/png',
+          kind: 'IMAGE',
+          bytes: 512,
+          width: 100,
+          height: 100,
+          filename: 'leak.png',
+          origin: 'USER_UPLOAD',
+          createdAtUnix: 1_764_205_200,
+          retention: 'permanent',
+        },
+      ],
+      metaJson: JSON.stringify({
+        attachments: [
+          {
+            kind: 'audio',
+            name: 'Nocturne Draft',
+            artifact: {
+              _blob: {
+                sha256: audioSha,
+                bytes: 45_000,
+                mime: 'audio/mpeg',
+                preview: '[audio]',
+              },
+            },
+          },
+        ],
+      }),
+      replyCount: 2,
+    })
+
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([{ name: 'music', count: 1 }])
+      if (gql?.op === 'BoardTabSubBoardsQuery') {
+        return gqlBoardSubBoards([
+          {
+            subBoardId: 'sb-1',
+            slug: 'music',
+            name: 'Music Room',
+            description: 'Audio drafts',
+            access: 'MEMBERS_ONLY',
+            postCount: 1,
+          },
+        ])
+      }
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([post])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-media') {
+        if (Number(gql.vars.commentOffset ?? 0) === 1) {
+          return gqlBoardPostInvalidPage('comment_offset 1 is past the end of thread')
+        }
+        return gqlBoardPostFound(post, [
+          gqlBoardCommentRow({
+            commentId: 'c-media-1',
+            postId: 'post-media',
+            author: 'reviewer',
+            content: 'Sounds clean',
+          }),
+        ], {
+          commentPage: { offset: 0, returned: 1, total: 2, nextOffset: 1 },
+        })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    render(
+      html`<${KnowledgeWorkspace} subroute="board" entityId="post-media" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+      { container },
+    )
+    await flushUi(6)
+
+    // Broadcast audience rendered; safe same-origin attachment rendered while evil external URL rejected
+    expect(container.textContent).toContain('@broadcast')
+    expect(container.querySelector(`[data-attachment-id="att_${safeSha}"]`)).not.toBeNull()
+    expect(container.querySelector('[data-attachment-id="att_evil"]')).toBeNull()
+    // metaJson typed audio media rendered via BoardTypedMediaList
+    expect(container.textContent).toContain('Nocturne Draft')
+    // Sub-board from BoardSubBoardsReady rendered as `/music` chip
+    expect(container.textContent).toContain('/music')
+
+    // Load-more returning BoardPostInvalidPage surfaces detail error while keeping current comment
+    const moreBtn = [...container.querySelectorAll<HTMLButtonElement>('button')].find((b) =>
+      b.textContent?.includes('댓글 더 불러오기 (1 / 2)'),
+    )!
+    moreBtn.click()
+    await flushUi(4)
+    expect(container.textContent).toContain('추가 댓글 조회 실패: comment_offset 1 is past the end of thread')
+    expect(container.textContent).toContain('Sounds clean')
   })
 
   it('keeps Wiki filters and links compact and shares the Memory time window', async () => {
@@ -1906,10 +2177,13 @@ describe('workspaces/knowledge', () => {
 
   it('Board opens on the detail pane for a link to a post, where a post that cannot be read says so', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const url = new URL(String(input), 'http://localhost')
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.pathname === '/api/v1/dashboard/board') return jsonResponse({ posts: [] })
-      if (url.pathname === '/api/v1/board/post-gone') return jsonResponse({ error: 'Board read failed' }, 503)
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') return gqlBoardPosts([])
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-gone') {
+        return gqlBoardPostUnavailable('Board read failed')
+      }
       return jsonResponse({})
     }) as typeof fetch
 
@@ -1917,7 +2191,7 @@ describe('workspaces/knowledge', () => {
     await flushUi()
 
     expect(container.querySelector('.md-split')!.getAttribute('data-pane')).toBe('detail')
-    expect(container.querySelector('.md-detail [role="alert"]')?.textContent).toContain('게시글 상세/댓글 조회 실패')
+    expect(container.querySelector('.md-detail [role="alert"]')?.textContent).toContain('게시글 상세/댓글 조회 실패: Board read failed')
     expect(container.querySelector('.md-detail')?.textContent).not.toContain('게시글을 찾지 못했습니다.')
   })
 
@@ -2597,20 +2871,35 @@ describe('workspaces/knowledge', () => {
       if (url === '/api/v1/published-artifacts') {
         return jsonResponse({ artifacts: [], diagnostics: [] })
       }
-      if (parseGraphqlOp(input, init)?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
-      if (url.startsWith('/api/v1/board/sub-boards')) return jsonResponse({ sub_boards: [] })
-      if (url.startsWith('/api/v1/dashboard/board')) {
-        return jsonResponse({
-          posts: [{
-            id: 'post-rbac-1',
+      const gql = parseGraphqlOp(input, init)
+      if (gql?.op === 'BoardTabHearthsQuery') return gqlBoardHearths([])
+      if (gql?.op === 'BoardTabSubBoardsQuery') return gqlBoardSubBoards([])
+      if (gql?.op === 'BoardTabPostsQuery') {
+        return gqlBoardPosts([
+          gqlBoardPostRow({
+            postId: 'post-rbac-1',
             title: 'Worker read post',
             body: 'Hello board',
             author: 'sangsu',
             hearth: 'ops',
-            created_at: '2026-11-26T00:00:00Z',
-            reply_count: 0,
-          }],
-        })
+            createdAtIso: '2026-11-26T00:00:00Z',
+            replyCount: 0,
+          }),
+        ])
+      }
+      if (gql?.op === 'BoardTabPostQuery' && gql.vars.id === 'post-rbac-1') {
+        return gqlBoardPostFound(
+          gqlBoardPostRow({
+            postId: 'post-rbac-1',
+            title: 'Worker read post',
+            body: 'Hello board',
+            author: 'sangsu',
+            hearth: 'ops',
+            createdAtIso: '2026-11-26T00:00:00Z',
+            replyCount: 0,
+          }),
+          [],
+        )
       }
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch

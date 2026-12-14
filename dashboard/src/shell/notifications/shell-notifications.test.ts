@@ -36,7 +36,21 @@ const T1 = '2026-12-11T07:00:00.000Z'
 const T2 = '2026-12-11T07:30:00.000Z'
 
 function post(id: string, createdAt: string, over: Record<string, unknown> = {}): Record<string, unknown> {
-  return { id, author: 'sangsu', title: `글 ${id}`, post_kind: 'human', comment_count: 0, created_at: createdAt, ...over }
+  return {
+    postId: id,
+    author: 'sangsu',
+    title: `글 ${id}`,
+    body: '',
+    postKind: 'HUMAN',
+    replyCount: 0,
+    createdAtIso: createdAt,
+    ...over,
+  }
+}
+
+function graphqlOpOf(input: RequestInfo | URL): string | null {
+  const url = new URL(String(input), location.href)
+  return url.pathname === '/graphql' ? url.searchParams.get('operationName') : null
 }
 
 function task(id: string, status: string, updatedAt: string): Record<string, unknown> {
@@ -90,8 +104,9 @@ describe('shell notifications · feeds to badge to panel', () => {
     world.schedules = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname
-      if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
-      if (path === '/graphql') {
+      const op = graphqlOpOf(input)
+      if (op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
       }
       if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
@@ -120,7 +135,7 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(shellNotifications.value).toEqual([])
 
     // The world moves on all four feeds.
-    world.posts = [post('p-2', T2), post('p-1', T0, { comment_count: 2 })]
+    world.posts = [post('p-2', T2), post('p-1', T0, { replyCount: 2 })]
     world.tasks = [task('task-1', 'done', T2), task('task-9', 'in_progress', T2)]
     world.asks = [ask('ask-1'), ask('ask-3')]
     world.schedules = [{
@@ -217,14 +232,15 @@ describe('shell notifications · feeds to badge to panel', () => {
     expect(container.querySelector('[data-testid="notifications-enable-push"]')).toBeNull()
   })
 
-  it('requests Query.tasks via GraphQL for shell notification task diffs', async () => {
+  it('requests Query.boardPosts and Query.tasks via GraphQL for shell notification diffs', async () => {
     const requested: string[] = []
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       requested.push(url)
       const path = new URL(url, location.href).pathname
-      if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
-      if (path === '/graphql') {
+      const op = graphqlOpOf(input)
+      if (op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (op === 'FeedTasksQuery') {
         return json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: world.tasks } } })
       }
       if (path === '/api/v1/keepers/asks') return json({ asks: world.asks })
@@ -235,8 +251,27 @@ describe('shell notifications · feeds to badge to panel', () => {
     }))
 
     await refreshShellNotifications('manual')
+    expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedBoardPostsQuery'))).toBe(true)
     expect(requested.some((u) => u.startsWith('/graphql') && u.includes('FeedTasksQuery'))).toBe(true)
+    expect(requested.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requested.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
+  })
+
+  it('derives board notification fallback title from body first line and ignores AUTOMATION/SYSTEM posts', async () => {
+    world.posts = [post('p-1', T0)]
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value).toEqual([])
+
+    world.posts = [
+      post('p-untitled', T2, { title: '   ', body: '첫 줄 요약입니다\n둘째 줄' }),
+      post('p-auto', T2, { postKind: 'AUTOMATION' }),
+      post('p-sys', T2, { postKind: 'SYSTEM' }),
+      post('p-1', T0),
+    ]
+    await refreshShellNotifications('manual')
+    expect(shellNotifications.value.map((n) => ({ id: n.id, body: n.body }))).toEqual([
+      { id: 'board:post:p-untitled', body: '첫 줄 요약입니다' },
+    ])
   })
 
   it('keeps prior task snapshot without bogus notifications when Query.tasks returns TasksBacklogUnavailable', async () => {
@@ -244,8 +279,9 @@ describe('shell notifications · feeds to badge to panel', () => {
     let tasksUnavailable = false
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const path = new URL(String(input), location.href).pathname
-      if (path === '/api/v1/dashboard/board') return json({ posts: world.posts })
-      if (path === '/graphql') {
+      const op = graphqlOpOf(input)
+      if (op === 'FeedBoardPostsQuery') return json({ data: { boardPosts: { posts: world.posts } } })
+      if (op === 'FeedTasksQuery') {
         return json({
           data: {
             tasks: tasksUnavailable

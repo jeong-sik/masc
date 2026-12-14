@@ -16,12 +16,23 @@ afterEach(() => {
 const active = { schedule_id: 'daily', schedule_instance_id: 'run-1', status: 'scheduled' }
 const delivered = { ...active, last_wake: { attempt_id: 'a1', status: 'succeeded', finished_at: 1_796_960_000 } }
 
+function isFeedBoardPostsQuery(url: string): boolean {
+  return url.startsWith('/graphql') && url.includes('FeedBoardPostsQuery')
+}
+
 function scheduleReader() {
   authSession.value = makeSignedInSession()
   let page: object
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
-    if (String(input).includes('/scheduled-automation?active_only=true')) {
+    const url = String(input)
+    if (url.includes('/scheduled-automation?active_only=true')) {
       return Response.json({ status: 'ok', schedule_store_known: true, requests: [], ...page })
+    }
+    if (isFeedBoardPostsQuery(url)) {
+      return Response.json({ data: { boardPosts: { posts: [] } } })
+    }
+    if (url.startsWith('/graphql') && url.includes('FeedTasksQuery')) {
+      return Response.json({ data: { tasks: { __typename: 'TasksSnapshot', currentTasks: [] } } })
     }
     return Response.json({ posts: [], tasks: [], asks: [] })
   }))
@@ -88,10 +99,10 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     urls.push(url)
-    if (url.includes('/api/v1/dashboard/board')) {
+    if (isFeedBoardPostsQuery(url)) {
       boardCalls += 1
       if (boardCalls === 1) await boardGate
-      return Response.json({ posts: [] })
+      return Response.json({ data: { boardPosts: { posts: [] } } })
     }
     if (url.includes('/api/v1/keepers/asks')) {
       return Response.json({ asks: [] })
@@ -101,7 +112,8 @@ it('only fetches the requested feeds on a topic-scoped refresh and queues overla
 
   const first = refreshNotifications('sse', { feeds: ['board'] })
   await Promise.resolve()
-  expect(urls.filter((u) => u.includes('/api/v1/dashboard/board'))).toHaveLength(1)
+  expect(urls.filter(isFeedBoardPostsQuery)).toHaveLength(1)
+  expect(urls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/execution'))).toBe(false)
   expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
 
@@ -128,10 +140,10 @@ it('preserves manual priority and epoch-2 queued refreshes across an overlapping
   let asksCalls = 0
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
-    if (url.includes('/api/v1/dashboard/board')) {
+    if (isFeedBoardPostsQuery(url)) {
       boardCalls += 1
       if (boardCalls === 1) await firstBoardGate
-      return Response.json({ posts: [] })
+      return Response.json({ data: { boardPosts: { posts: [] } } })
     }
     if (url.includes('/api/v1/keepers/asks')) {
       asksCalls += 1

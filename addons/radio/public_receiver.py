@@ -40,6 +40,8 @@ HOP_HEADERS = {
 DISCONNECT = (ClientError, TimeoutError, OSError)
 BODY_READ_TIMEOUT = 5.0
 STREAM_WRITE_TIMEOUT = 15.0
+# Bounds only the short schedule and snapshot requests. Streams and listener
+# requests use their own pool, so held SSE or audio cannot queue them.
 CONNECTOR_LIMIT = 64
 BREAKS_CHECKED = web.AppKey("radio.receiver.breaks_checked", asyncio.Event)
 SCHEDULE_CHECKED = web.AppKey("radio.receiver.schedule_checked", asyncio.Event)
@@ -94,7 +96,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
     )
     app[BREAKS_CHECKED] = asyncio.Event()
     app[SCHEDULE_CHECKED] = asyncio.Event()
-    session: ClientSession
+    snapshots: ClientSession
+    relays: ClientSession
     fallback = Continuity()
     observations = count()
     media = asyncio.Semaphore(4)
@@ -120,7 +123,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         async def station(ch=None):
             seq = next(observations)
             requested_at = clock()
-            async with session.get(
+            async with snapshots.get(
                 upstream + "/station", params={"ch": ch} if ch else None,
                 headers={"Host": authority}, allow_redirects=False, timeout=ClientTimeout(total=2),
             ) as res:
@@ -152,12 +155,18 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
             await update()
             await asyncio.sleep(5)
 
-    async def lifespan(_app):
-        nonlocal session
-        async with ClientSession(
-            connector=TCPConnector(limit=CONNECTOR_LIMIT), cookie_jar=DummyCookieJar(), auto_decompress=False,
+    def client(limit: int) -> ClientSession:
+        return ClientSession(
+            connector=TCPConnector(limit=limit), cookie_jar=DummyCookieJar(), auto_decompress=False,
             skip_auto_headers={"Content-Type", "Accept-Encoding"}, trust_env=False,
-        ) as session:
+        )
+
+    async def lifespan(_app):
+        nonlocal snapshots, relays
+        # The relay pool adds no connection limit (0 = none) below the
+        # station's own SSE limits. Each relayed stream still holds two open
+        # files here, so the process's open-file limit bounds both pools.
+        async with client(CONNECTOR_LIMIT) as snapshots, client(0) as relays:
             # Serving the producer and noticing a signoff must not wait for
             # a full FFmpeg pass through the station's master recordings.
             jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library)]
@@ -278,7 +287,7 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time, ffmpe
         timeout = ClientTimeout(total=2 if snapshot else None, sock_connect=1, sock_read=45)
         response = None
         try:
-            async with session.request(
+            async with (snapshots if snapshot else relays).request(
                 req.method, URL(upstream + req.raw_path, encoded=True), data=body, headers=headers,
                 allow_redirects=False, timeout=timeout,
             ) as res:

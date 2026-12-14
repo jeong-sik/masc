@@ -600,6 +600,200 @@ let test_with_env_restores_missing_env_as_unset () =
   check (option string) "unset after body" None (Sys.getenv_opt name)
 ;;
 
+let test_graphql_small_json_estimator () =
+  let module T = Pages.Graphql_transport_for_testing in
+  let tiny : Yojson.Basic.t =
+    `Assoc [ "data", `Assoc [ "__typename", `String "Query" ] ]
+  in
+  check bool "tiny response stays inline" true (T.is_small_graphql_json tiny);
+  let medium_string : Yojson.Basic.t =
+    `Assoc [ "data", `String (String.make 1024 'a') ]
+  in
+  check
+    bool
+    "1024-byte string exceeds conservative 2048 budget"
+    false
+    (T.is_small_graphql_json medium_string);
+  let wide_list : Yojson.Basic.t =
+    `List (List.init 200 (fun i -> `Int i))
+  in
+  check bool "wide list exceeds inline budget" false (T.is_small_graphql_json wide_list);
+  check
+    bool
+    "custom tight budget rejects slightly larger object"
+    false
+    (T.is_small_graphql_json ~budget:16 tiny);
+  check
+    bool
+    "custom sufficient budget accepts tiny object"
+    true
+    (T.is_small_graphql_json ~budget:128 tiny)
+;;
+
+let test_graphql_compressed_cache_hit_isolation_and_eviction () =
+  let module T = Pages.Graphql_transport_for_testing in
+  let body_a = String.make 4096 'a' in
+  let digest_a = Digest.string body_a in
+  check
+    string
+    "weak_etag_of_digest matches weak_etag_value"
+    (Http.Response.weak_etag_value body_a)
+    (Http.Response.weak_etag_of_digest digest_a);
+  let cache =
+    T.create_compressed_cache
+      ~max_entries:2
+      ~max_total_bytes:1024
+      ~max_entry_bytes:512
+      ~min_body_bytes:256
+      ()
+  in
+  let calls = ref 0 in
+  let fake_compress enc body =
+    incr calls;
+    match enc with
+    | Masc.Http_response_payload.Prefer_gzip ->
+      "gz:" ^ String.sub body 0 8, [ "content-encoding", "gzip"; Masc.Http_response_payload.vary_accept_encoding ]
+    | Masc.Http_response_payload.Prefer_zstd ->
+      "zs:" ^ String.sub body 0 8, [ "content-encoding", "zstd"; Masc.Http_response_payload.vary_accept_encoding ]
+    | Masc.Http_response_payload.Identity_only ->
+      body, [ Masc.Http_response_payload.vary_accept_encoding ]
+  in
+  (* Identity encoding never invokes compressor or populates cache. *)
+  let id_body, id_headers =
+    T.compress_with_cache
+      ~cache
+      ~accept_encoding:None
+      ~compress:fake_compress
+      ~digest:digest_a
+      body_a
+  in
+  check string "identity returns raw body" body_a id_body;
+  check
+    (list (pair string string))
+    "identity carries vary header"
+    [ Masc.Http_response_payload.vary_accept_encoding ]
+    id_headers;
+  check int "identity makes 0 compressor calls" 0 !calls;
+  check (pair int int) "identity leaves cache empty" (0, 0) (T.compressed_cache_stats cache);
+  (* Small body below min_body_bytes compresses without polluting cache. *)
+  let small_body = String.make 64 's' in
+  let _ =
+    T.compress_with_cache
+      ~cache
+      ~accept_encoding:(Some "gzip")
+      ~compress:fake_compress
+      ~digest:(Digest.string small_body)
+      small_body
+  in
+  check int "small body invokes compressor" 1 !calls;
+  check (pair int int) "small body not cached" (0, 0) (T.compressed_cache_stats cache);
+  (* Gzip fill -> hit -> zstd encoding isolation. *)
+  let gz1_body, gz1_hdrs =
+    T.compress_with_cache
+      ~cache
+      ~accept_encoding:(Some "gzip")
+      ~compress:fake_compress
+      ~digest:digest_a
+      body_a
+  in
+  let gz2_body, gz2_hdrs =
+    T.compress_with_cache
+      ~cache
+      ~accept_encoding:(Some "gzip")
+      ~compress:fake_compress
+      ~digest:digest_a
+      body_a
+  in
+  check int "gzip hit skips compressor" 2 !calls;
+  check string "gzip cached body matches" gz1_body gz2_body;
+  check (list (pair string string)) "gzip cached headers match" gz1_hdrs gz2_hdrs;
+  let zs1_body, _ =
+    T.compress_with_cache
+      ~cache
+      ~accept_encoding:(Some "zstd, gzip")
+      ~compress:fake_compress
+      ~digest:digest_a
+      body_a
+  in
+  check int "zstd does not collide with gzip entry" 3 !calls;
+  check bool "zstd output differs from gzip" true (not (String.equal gz1_body zs1_body));
+  check int "cache holds 2 encoding entries" 2 (fst (T.compressed_cache_stats cache));
+  (* Touch gzip entry so zstd entry is LRU; inserting body_b evicts zstd, not gzip. *)
+  ignore
+    (T.compress_with_cache
+       ~cache
+       ~accept_encoding:(Some "gzip")
+       ~compress:fake_compress
+       ~digest:digest_a
+       body_a);
+  check int "touching gzip stays a hit" 3 !calls;
+  let body_b = String.make 4096 'b' in
+  let digest_b = Digest.string body_b in
+  ignore
+    (T.compress_with_cache
+       ~cache
+       ~accept_encoding:(Some "gzip")
+       ~compress:fake_compress
+       ~digest:digest_b
+       body_b);
+  check int "body_b misses and evicts LRU" 4 !calls;
+  check int "cache stays capped at max_entries=2" 2 (fst (T.compressed_cache_stats cache));
+  ignore
+    (T.compress_with_cache
+       ~cache
+       ~accept_encoding:(Some "gzip")
+       ~compress:fake_compress
+       ~digest:digest_a
+       body_a);
+  check int "MRU gzip entry still hits" 4 !calls;
+  ignore
+    (T.compress_with_cache
+       ~cache
+       ~accept_encoding:(Some "zstd")
+       ~compress:fake_compress
+       ~digest:digest_a
+       body_a);
+  check int "evicted LRU zstd entry misses" 5 !calls;
+  (* Byte-cap multi-entry eviction and max_entry_bytes bypass. *)
+  let byte_cache =
+    T.create_compressed_cache
+      ~max_entries:10
+      ~max_total_bytes:250
+      ~max_entry_bytes:200
+      ~min_body_bytes:64
+      ()
+  in
+  let sized_compress n _enc _body =
+    String.make n 'x', [ "content-encoding", "gzip"; Masc.Http_response_payload.vary_accept_encoding ]
+  in
+  let put_sized label len =
+    let raw = label ^ String.make 128 'p' in
+    T.compress_with_cache
+      ~cache:byte_cache
+      ~accept_encoding:(Some "gzip")
+      ~compress:(sized_compress len)
+      ~digest:(Digest.string raw)
+      raw
+  in
+  ignore (put_sized "one" 100);
+  ignore (put_sized "two" 100);
+  check (pair int int) "two 100B entries fit in 250B cap" (2, 200) (T.compressed_cache_stats byte_cache);
+  ignore (put_sized "three" 180);
+  check
+    (pair int int)
+    "180B entry evicts both older 100B entries to stay <= 250B"
+    (1, 180)
+    (T.compressed_cache_stats byte_cache);
+  (* Oversized compressed entry (> max_entry_bytes=200) bypasses without evicting. *)
+  let big_out, _ = put_sized "oversized" 220 in
+  check int "oversized entry still returned" 220 (String.length big_out);
+  check
+    (pair int int)
+    "oversized entry leaves existing cache intact"
+    (1, 180)
+    (T.compressed_cache_stats byte_cache)
+;;
+
 let () =
   run "http_pages_asset_read"
     [ ( "playground_assets"
@@ -657,6 +851,12 @@ let () =
     ; ( "env_helper"
       , [ test_case "missing env restored as unset" `Quick
             test_with_env_restores_missing_env_as_unset
+        ] )
+    ; ( "graphql_transport"
+      , [ test_case "small JSON estimator enforces inline byte budget" `Quick
+            test_graphql_small_json_estimator
+        ; test_case "compressed-body cache hit, encoding isolation, LRU and byte-cap eviction"
+            `Quick test_graphql_compressed_cache_hit_isolation_and_eviction
         ] )
     ]
 ;;

@@ -10,9 +10,16 @@ type response = {
   body : string;
 }
 
+type preencoded_response = {
+  body : string;
+  etag : string;
+  digest : Digest.t;
+}
+
 type http_payload =
   | Response_json of Yojson.Basic.t
   | Response_error_body of string
+  | Response_preencoded of preencoded_response
 
 type http_response = {
   http_status : response_status;
@@ -63,6 +70,11 @@ let workspace_memory_cache_ttl_s = 60.0
 let workspace_memory_cache_max_entries = 64
 let validated_doc_cache_max_entries = 128
 let validated_doc_cache_max_query_bytes = 32_768
+let response_cache_max_entries = 32
+let response_cache_max_total_bytes = 4 * 1024 * 1024
+let response_cache_max_entry_bytes = 1024 * 1024
+let response_cache_max_vars_bytes = 4096
+let response_preencode_inline_max_bytes = 2048
 
 (* ------------------------------------------------------------------------- *)
 (* Declarative field / Node-type permission table (RFC #57418 §3.2 & §6.3)   *)
@@ -579,6 +591,7 @@ type planning_snapshot = {
 
 type cached_entry = {
   cached_at : float;
+  pc_entry_id : int;
   snapshot : planning_snapshot;
 }
 
@@ -749,12 +762,6 @@ type memoized_keeper_groups = {
 
 let memo_load_observer : (string -> unit) option Atomic.t = Atomic.make None
 
-module For_testing = struct
-  let with_memo_load_observer fn f =
-    let prev = Atomic.exchange memo_load_observer (Some fn) in
-    Fun.protect ~finally:(fun () -> Atomic.set memo_load_observer prev) f
-end
-
 let memoize (label : string) (slot : 'a option ref) (f : unit -> 'a) : 'a =
   match !slot with
   | Some v -> v
@@ -773,6 +780,30 @@ type verification_specs_snapshot = {
   vsp_external : Dashboard_tla_specs.specs_snapshot option ref;
   vsp_rocq : Dashboard_rocq.t option ref;
 }
+
+type backing_cache_stamp =
+  | Stamp_planning of { base_path : string; gen : int; entry_id : int }
+  | Stamp_workspace_memory_ledger of {
+      base_path : string;
+      gen : int;
+      entry_id : int;
+    }
+  | Stamp_workspace_memory_context of {
+      base_path : string;
+      gen : int;
+      entry_id : int;
+    }
+  | Stamp_harness_health of {
+      base_path : string;
+      since : string option;
+      until : string option;
+      gen : int;
+      entry_id : int;
+    }
+
+let backing_entry_id_counter : int Atomic.t = Atomic.make 1
+
+let next_backing_entry_id () = Atomic.fetch_and_add backing_entry_id_counter 1
 
 type live_ctx = {
   workspace_config : Workspace_utils.config;
@@ -840,7 +871,15 @@ type live_ctx = {
   goal_verification_runs_cache : memoized_goal_verification_runs option ref;
   keeper_groups_cache : memoized_keeper_groups option ref;
   entity_edge_resolutions : int ref;
+  response_cache_stamps : backing_cache_stamp list ref;
+  response_cache_taint : bool ref;
 }
+
+let record_backing_stamp (live : live_ctx) (stamp : backing_cache_stamp) =
+  live.response_cache_stamps := stamp :: !(live.response_cache_stamps)
+
+let taint_response_cache (live : live_ctx) =
+  live.response_cache_taint := true
 
 type ctx =
   | Introspection_only
@@ -858,22 +897,23 @@ type planning_cache_state = {
 let planning_cache : planning_cache_state Atomic.t =
   Atomic.make { pc_gen = 0; pc_entries = StringMap.empty }
 
-let rec atomic_update_cache f =
+let rec atomic_update_cache_committed f =
   let cur = Atomic.get planning_cache in
   match f cur with
-  | None -> ()
+  | None -> false
   | Some next ->
-      if not (Atomic.compare_and_set planning_cache cur next) then
-        atomic_update_cache f
+      if Atomic.compare_and_set planning_cache cur next then true
+      else atomic_update_cache_committed f
 
 let invalidate_planning_cache ?base_path () =
-  atomic_update_cache (fun cur ->
-      let pc_entries =
-        match base_path with
-        | None -> StringMap.empty
-        | Some path -> StringMap.remove path cur.pc_entries
-      in
-      Some { pc_gen = cur.pc_gen + 1; pc_entries })
+  ignore
+    (atomic_update_cache_committed (fun cur ->
+         let pc_entries =
+           match base_path with
+           | None -> StringMap.empty
+           | Some path -> StringMap.remove path cur.pc_entries
+         in
+         Some { pc_gen = cur.pc_gen + 1; pc_entries }))
 
 let compute_task_backlog_counts (tasks : Masc_domain.task list) :
     task_backlog_counts =
@@ -938,12 +978,17 @@ let load_tasks_uncached (config : Workspace_utils.config) :
 let load_planning_cached (config : Workspace_utils.config) =
   let now = Time_compat.now () in
   let base_path = config.base_path in
-  match StringMap.find_opt base_path (Atomic.get planning_cache).pc_entries with
+  let state = Atomic.get planning_cache in
+  match StringMap.find_opt base_path state.pc_entries with
   | Some entry
     when now >= entry.cached_at && now -. entry.cached_at <= planning_cache_ttl_s ->
-      Ok entry.snapshot
+      Ok
+        ( entry.snapshot,
+          Some
+            (Stamp_planning
+               { base_path; gen = state.pc_gen; entry_id = entry.pc_entry_id }) )
   | Some _ | None ->
-      let start_gen = (Atomic.get planning_cache).pc_gen in
+      let start_gen = state.pc_gen in
       let read_started_at = Time_compat.now () in
       (match
          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
@@ -963,22 +1008,34 @@ let load_planning_cached (config : Workspace_utils.config) =
                task_backlog;
              }
            in
-           atomic_update_cache (fun cur ->
-               if cur.pc_gen <> start_gen then None
-               else
-                 match StringMap.find_opt base_path cur.pc_entries with
-                 | Some existing when existing.cached_at > read_started_at ->
-                     None
-                 | Some _ | None ->
-                     Some
-                       {
-                         pc_gen = cur.pc_gen;
-                         pc_entries =
-                           StringMap.add base_path
-                             { cached_at = read_started_at; snapshot }
-                             cur.pc_entries;
-                       });
-           Ok snapshot)
+           let entry_id = next_backing_entry_id () in
+           let committed =
+             atomic_update_cache_committed (fun cur ->
+                 if cur.pc_gen <> start_gen then None
+                 else
+                   match StringMap.find_opt base_path cur.pc_entries with
+                   | Some existing when existing.cached_at > read_started_at ->
+                       None
+                   | Some _ | None ->
+                       Some
+                         {
+                           pc_gen = cur.pc_gen;
+                           pc_entries =
+                             StringMap.add base_path
+                               {
+                                 cached_at = read_started_at;
+                                 pc_entry_id = entry_id;
+                                 snapshot;
+                               }
+                               cur.pc_entries;
+                         })
+           in
+           let stamp =
+             if committed then
+               Some (Stamp_planning { base_path; gen = start_gen; entry_id })
+             else None
+           in
+           Ok (snapshot, stamp))
 
 (* ------------------------------------------------------------------------- *)
 (* Per-request lazy ledger projections                                       *)
@@ -1491,6 +1548,8 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
       goal_verification_runs_cache = ref None;
       keeper_groups_cache = ref None;
       entity_edge_resolutions = ref 0;
+      response_cache_stamps = ref [];
+      response_cache_taint = ref false;
     }
 
 let max_entity_edge_resolutions = 2000
@@ -1658,29 +1717,36 @@ let timing_for_confirmed ~(goal : Goal_store.goal)
        | Goal_phase.Paused _
        | Goal_phase.Blocked _ -> None)
 
-let authorize (ctx : ctx) (gate : field_gate) =
-  match ctx with
-  | Introspection_only -> Error "introspection-only context"
-  | Live live ->
-      let admitted =
-        match gate with
-        | Holds perm -> Auth_gate.holds live.caller perm
-        | Owns_provider -> Auth_gate.owns_provider live.caller
-        | Owns_keeper -> Auth_gate.owns_keeper live.caller
-      in
-      (match admitted with
-       | Ok _ -> Ok live
-       | Error reason -> Error (Auth_gate.reason_to_string reason))
+let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
+    (unit, string) result =
+  let admitted =
+    match gate with
+    | Holds perm -> Auth_gate.holds caller perm
+    | Owns_provider -> Auth_gate.owns_provider caller
+    | Owns_keeper -> Auth_gate.owns_keeper caller
+  in
+  match admitted with
+  | Ok _ -> Ok ()
+  | Error reason -> Error (Auth_gate.reason_to_string reason)
 
-let authorize_entry (ctx : ctx) ~parent ~field =
+let authorize_caller_entry (caller : Auth_gate.authenticated) ~parent ~field :
+    (unit, string) result =
   match
     List.find_opt
       (fun (p, f, _) -> String.equal p parent && String.equal f field)
       field_permissions
   with
   | None ->
-      Error (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
-  | Some (_, _, gate) -> authorize ctx gate
+      Error
+        (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
+  | Some (_, _, gate) -> authorize_caller caller gate
+
+let authorize_entry (ctx : ctx) ~parent ~field =
+  match ctx with
+  | Introspection_only -> Error "introspection-only context"
+  | Live live ->
+      Result.map (fun () -> live)
+        (authorize_caller_entry live.caller ~parent ~field)
 
 let require_live = function
   | Introspection_only -> failwith "unreachable in introspection context"
@@ -10774,6 +10840,7 @@ module HarnessHealthCacheMap = Map.Make (Harness_health_cache_key)
 
 type cached_harness_health_entry = {
   hh_cached_at : float;
+  hh_entry_id : int;
   hh_snapshot : harness_health_snapshot;
 }
 
@@ -10785,13 +10852,13 @@ type harness_health_cache_state = {
 let harness_health_cache : harness_health_cache_state Atomic.t =
   Atomic.make { hhc_gen = 0; hhc_entries = HarnessHealthCacheMap.empty }
 
-let rec atomic_update_harness_health_cache f =
+let rec atomic_update_harness_health_cache_committed f =
   let cur = Atomic.get harness_health_cache in
   match f cur with
-  | None -> ()
+  | None -> false
   | Some next ->
-      if not (Atomic.compare_and_set harness_health_cache cur next) then
-        atomic_update_harness_health_cache f
+      if Atomic.compare_and_set harness_health_cache cur next then true
+      else atomic_update_harness_health_cache_committed f
 
 let is_harness_health_entry_live ~now (entry : cached_harness_health_entry) =
   now >= entry.hh_cached_at
@@ -10839,20 +10906,22 @@ let insert_bounded_harness_health_cache ~now
   trim_to_max with_entry
 
 let invalidate_harness_health_cache ?base_path () =
-  atomic_update_harness_health_cache (fun cur ->
-      let hhc_entries =
-        match base_path with
-        | None -> HarnessHealthCacheMap.empty
-        | Some path ->
-            HarnessHealthCacheMap.filter
-              (fun (k : Harness_health_cache_key.t) _ ->
-                not (String.equal k.base_path path))
-              cur.hhc_entries
-      in
-      Some { hhc_gen = cur.hhc_gen + 1; hhc_entries })
+  ignore
+    (atomic_update_harness_health_cache_committed (fun cur ->
+         let hhc_entries =
+           match base_path with
+           | None -> HarnessHealthCacheMap.empty
+           | Some path ->
+               HarnessHealthCacheMap.filter
+                 (fun (k : Harness_health_cache_key.t) _ ->
+                   not (String.equal k.base_path path))
+                 cur.hhc_entries
+         in
+         Some { hhc_gen = cur.hhc_gen + 1; hhc_entries }))
 
 type 'a cached_workspace_memory_entry = {
   wm_cached_at : float;
+  wm_entry_id : int;
   wm_value : 'a;
 }
 
@@ -10869,13 +10938,13 @@ let workspace_memory_context_cache :
     Workspace_memory_context.view workspace_memory_cache_state Atomic.t =
   Atomic.make { wmc_gen = 0; wmc_entries = StringMap.empty }
 
-let rec atomic_update_workspace_memory_cache cache f =
+let rec atomic_update_workspace_memory_cache_committed cache f =
   let cur = Atomic.get cache in
   match f cur with
-  | None -> ()
+  | None -> false
   | Some next ->
-      if not (Atomic.compare_and_set cache cur next) then
-        atomic_update_workspace_memory_cache cache f
+      if Atomic.compare_and_set cache cur next then true
+      else atomic_update_workspace_memory_cache_committed cache f
 
 let is_workspace_memory_entry_live ~now entry =
   now >= entry.wm_cached_at
@@ -10917,13 +10986,14 @@ let insert_bounded_workspace_memory_cache ~now key entry entries =
   trim_to_max with_entry
 
 let invalidate_workspace_memory_cache_cell cache ?base_path () =
-  atomic_update_workspace_memory_cache cache (fun cur ->
-      let wmc_entries =
-        match base_path with
-        | None -> StringMap.empty
-        | Some path -> StringMap.remove path cur.wmc_entries
-      in
-      Some { wmc_gen = cur.wmc_gen + 1; wmc_entries })
+  ignore
+    (atomic_update_workspace_memory_cache_committed cache (fun cur ->
+         let wmc_entries =
+           match base_path with
+           | None -> StringMap.empty
+           | Some path -> StringMap.remove path cur.wmc_entries
+         in
+         Some { wmc_gen = cur.wmc_gen + 1; wmc_entries }))
 
 let invalidate_workspace_memory_cache ?base_path () =
   invalidate_workspace_memory_cache_cell workspace_memory_ledger_cache
@@ -15083,8 +15153,15 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (match load_planning_cached live.workspace_config with
-               | Ok snapshot -> Ok (planning_as_snapshot snapshot)
-               | Error unavailable -> Ok (planning_as_unavailable unavailable)))
+               | Ok (snapshot, Some stamp) ->
+                   record_backing_stamp live stamp;
+                   Ok (planning_as_snapshot snapshot)
+               | Ok (snapshot, None) ->
+                   taint_response_cache live;
+                   Ok (planning_as_snapshot snapshot)
+               | Error unavailable ->
+                   taint_response_cache live;
+                   Ok (planning_as_unavailable unavailable)))
     ; Schema.io_field "goals"
         ~typ:(Schema.non_null goals_result_typ)
         ~args:Arg.[]
@@ -15366,74 +15443,115 @@ let schema : ctx Schema.schema =
           | Ok live -> (
               let base_path = live.workspace_config.base_path in
               let now = Time_compat.now () in
-              match
-                StringMap.find_opt base_path
-                  (Atomic.get workspace_memory_ledger_cache).wmc_entries
-              with
+              let state = Atomic.get workspace_memory_ledger_cache in
+              match StringMap.find_opt base_path state.wmc_entries with
               | Some entry when is_workspace_memory_entry_live ~now entry ->
+                  record_backing_stamp live
+                    (Stamp_workspace_memory_ledger
+                       {
+                         base_path;
+                         gen = state.wmc_gen;
+                         entry_id = entry.wm_entry_id;
+                       });
                   Ok entry.wm_value
-              | Some _ | None ->
+              | Some _ | None -> (
                   (* Reads the ledger file and every Keeper memory store. *)
-                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                    (fun () ->
-                      let start_gen =
-                        (Atomic.get workspace_memory_ledger_cache).wmc_gen
-                      in
-                      let read_started_at = Time_compat.now () in
-                      match Workspace_memory_ledger_view.observe ~base_path with
-                      | Error _ as err -> err
-                      | Ok view ->
-                          let has_unavailable_fact facts =
-                            List.exists
-                              (fun (f : Workspace_memory_ledger_view.fact_row) ->
-                                match f.source_state with
-                                | Workspace_memory_ledger_view.Source_unavailable
-                                  ->
-                                    true
-                                | Workspace_memory_ledger_view.Source_present
-                                | Workspace_memory_ledger_view.Source_absent ->
-                                    false)
-                              facts
-                          in
-                          let should_cache =
-                            match view with
-                            | Workspace_memory_ledger_view.Ledger_missing -> true
-                            | Workspace_memory_ledger_view.Ledger_available
-                                {
-                                  source_resolution =
-                                    Workspace_memory_ledger_view.Sources_resolved;
-                                  facts;
-                                  _;
-                                } ->
-                                not (has_unavailable_fact facts)
-                            | Workspace_memory_ledger_view.Ledger_available
-                                {
-                                  source_resolution =
-                                    Workspace_memory_ledger_view.Sources_unavailable
-                                      _;
-                                  _;
-                                } ->
-                                false
-                          in
-                          if should_cache then (
-                            let sweep_now = Time_compat.now () in
-                            atomic_update_workspace_memory_cache
-                              workspace_memory_ledger_cache (fun cur ->
-                                if cur.wmc_gen = start_gen then
+                  let loaded =
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () ->
+                        let start_gen =
+                          (Atomic.get workspace_memory_ledger_cache).wmc_gen
+                        in
+                        let read_started_at = Time_compat.now () in
+                        match Workspace_memory_ledger_view.observe ~base_path with
+                        | Error _ as err -> err
+                        | Ok view ->
+                            let has_unavailable_fact facts =
+                              List.exists
+                                (fun (f : Workspace_memory_ledger_view.fact_row) ->
+                                  match f.source_state with
+                                  | Workspace_memory_ledger_view.Source_unavailable
+                                    ->
+                                      true
+                                  | Workspace_memory_ledger_view.Source_present
+                                  | Workspace_memory_ledger_view.Source_absent ->
+                                      false)
+                                facts
+                            in
+                            let should_cache =
+                              match view with
+                              | Workspace_memory_ledger_view.Ledger_missing -> true
+                              | Workspace_memory_ledger_view.Ledger_available
+                                  {
+                                    source_resolution =
+                                      Workspace_memory_ledger_view.Sources_resolved;
+                                    facts;
+                                    _;
+                                  } ->
+                                  not (has_unavailable_fact facts)
+                              | Workspace_memory_ledger_view.Ledger_available
+                                  {
+                                    source_resolution =
+                                      Workspace_memory_ledger_view.Sources_unavailable
+                                        _;
+                                    _;
+                                  } ->
+                                  false
+                            in
+                            let stamp =
+                              if should_cache then (
+                                let entry_id = next_backing_entry_id () in
+                                let sweep_now = Time_compat.now () in
+                                let committed =
+                                  atomic_update_workspace_memory_cache_committed
+                                    workspace_memory_ledger_cache (fun cur ->
+                                      if cur.wmc_gen <> start_gen then None
+                                      else
+                                        match
+                                          StringMap.find_opt base_path
+                                            cur.wmc_entries
+                                        with
+                                        | Some existing
+                                          when is_workspace_memory_entry_live
+                                                 ~now:sweep_now existing
+                                               && existing.wm_cached_at
+                                                  > read_started_at ->
+                                            None
+                                        | Some _ | None ->
+                                            Some
+                                              {
+                                                wmc_gen = cur.wmc_gen;
+                                                wmc_entries =
+                                                  insert_bounded_workspace_memory_cache
+                                                    ~now:sweep_now base_path
+                                                    {
+                                                      wm_cached_at =
+                                                        read_started_at;
+                                                      wm_entry_id = entry_id;
+                                                      wm_value = view;
+                                                    }
+                                                    cur.wmc_entries;
+                                              })
+                                in
+                                if committed then
                                   Some
-                                    {
-                                      wmc_gen = cur.wmc_gen;
-                                      wmc_entries =
-                                        insert_bounded_workspace_memory_cache
-                                          ~now:sweep_now base_path
-                                          {
-                                            wm_cached_at = read_started_at;
-                                            wm_value = view;
-                                          }
-                                          cur.wmc_entries;
-                                    }
-                                else None));
-                          Ok view)))
+                                    (Stamp_workspace_memory_ledger
+                                       { base_path; gen = start_gen; entry_id })
+                                else None)
+                              else None
+                            in
+                            Ok (view, stamp))
+                  in
+                  match loaded with
+                  | Error _ as err ->
+                      taint_response_cache live;
+                      err
+                  | Ok (view, Some stamp) ->
+                      record_backing_stamp live stamp;
+                      Ok view
+                  | Ok (view, None) ->
+                      taint_response_cache live;
+                      Ok view)))
     ; Schema.io_field "keeperToolApprovals"
         ~typ:
           (Schema.non_null
@@ -16005,57 +16123,93 @@ let schema : ctx Schema.schema =
           | Ok live -> (
               let base_path = live.workspace_config.base_path in
               let now = Time_compat.now () in
-              match
-                StringMap.find_opt base_path
-                  (Atomic.get workspace_memory_context_cache).wmc_entries
-              with
+              let state = Atomic.get workspace_memory_context_cache in
+              match StringMap.find_opt base_path state.wmc_entries with
               | Some entry when is_workspace_memory_entry_live ~now entry ->
+                  record_backing_stamp live
+                    (Stamp_workspace_memory_context
+                       {
+                         base_path;
+                         gen = state.wmc_gen;
+                         entry_id = entry.wm_entry_id;
+                       });
                   Ok entry.wm_value
-              | Some _ | None ->
+              | Some _ | None -> (
                   (* Reads the Keeper directory and every Keeper memory store. *)
-                  Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                    (fun () ->
-                      let start_gen =
-                        (Atomic.get workspace_memory_context_cache).wmc_gen
-                      in
-                      let read_started_at = Time_compat.now () in
-                      let view = Workspace_memory_context.observe ~base_path in
-                      let is_observation_unavailable = function
-                        | Workspace_memory_context.Unavailable _ -> true
-                        | Workspace_memory_context.Missing
-                        | Workspace_memory_context.Available _ ->
-                            false
-                      in
-                      let should_cache =
-                        match view.Workspace_memory_context.discovery with
-                        | Error _ -> false
-                        | Ok keepers ->
-                            not
-                              (List.exists
-                                 (fun (k : Workspace_memory_context.keeper) ->
-                                   is_observation_unavailable k.ordinary
-                                   || is_observation_unavailable k.source_bound)
-                                 keepers)
-                      in
-                      if should_cache then (
-                        let sweep_now = Time_compat.now () in
-                        atomic_update_workspace_memory_cache
-                          workspace_memory_context_cache (fun cur ->
-                            if cur.wmc_gen = start_gen then
+                  let view, stamp =
+                    Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                      (fun () ->
+                        let start_gen =
+                          (Atomic.get workspace_memory_context_cache).wmc_gen
+                        in
+                        let read_started_at = Time_compat.now () in
+                        let view =
+                          Workspace_memory_context.observe ~base_path
+                        in
+                        let is_observation_unavailable = function
+                          | Workspace_memory_context.Unavailable _ -> true
+                          | Workspace_memory_context.Missing
+                          | Workspace_memory_context.Available _ ->
+                              false
+                        in
+                        let should_cache =
+                          match view.Workspace_memory_context.discovery with
+                          | Error _ -> false
+                          | Ok keepers ->
+                              not
+                                (List.exists
+                                   (fun (k : Workspace_memory_context.keeper) ->
+                                     is_observation_unavailable k.ordinary
+                                     || is_observation_unavailable k.source_bound)
+                                   keepers)
+                        in
+                        let stamp =
+                          if should_cache then (
+                            let entry_id = next_backing_entry_id () in
+                            let sweep_now = Time_compat.now () in
+                            let committed =
+                              atomic_update_workspace_memory_cache_committed
+                                workspace_memory_context_cache (fun cur ->
+                                  if cur.wmc_gen <> start_gen then None
+                                  else
+                                    match
+                                      StringMap.find_opt base_path
+                                        cur.wmc_entries
+                                    with
+                                    | Some existing
+                                      when is_workspace_memory_entry_live
+                                             ~now:sweep_now existing
+                                           && existing.wm_cached_at
+                                              > read_started_at ->
+                                        None
+                                    | Some _ | None ->
+                                        Some
+                                          {
+                                            wmc_gen = cur.wmc_gen;
+                                            wmc_entries =
+                                              insert_bounded_workspace_memory_cache
+                                                ~now:sweep_now base_path
+                                                {
+                                                  wm_cached_at = read_started_at;
+                                                  wm_entry_id = entry_id;
+                                                  wm_value = view;
+                                                }
+                                                cur.wmc_entries;
+                                          })
+                            in
+                            if committed then
                               Some
-                                {
-                                  wmc_gen = cur.wmc_gen;
-                                  wmc_entries =
-                                    insert_bounded_workspace_memory_cache
-                                      ~now:sweep_now base_path
-                                      {
-                                        wm_cached_at = read_started_at;
-                                        wm_value = view;
-                                      }
-                                      cur.wmc_entries;
-                                }
-                            else None));
-                      Ok view)))
+                                (Stamp_workspace_memory_context
+                                   { base_path; gen = start_gen; entry_id })
+                            else None)
+                          else None
+                        in
+                        (view, stamp))
+                  in
+                  (match stamp with
+                   | Some s -> record_backing_stamp live s
+                   | None -> taint_response_cache live);
+                  Ok view)))
     ; Schema.io_field "runtimeParams"
         ~typ:(Schema.non_null (Schema.list (Schema.non_null runtime_param_typ)))
         ~args:Arg.[]
@@ -16145,48 +16299,91 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live -> (
               match validate_harness_health_window ~since ~until with
-              | Error msg -> Error msg
+              | Error msg ->
+                  taint_response_cache live;
+                  Error msg
               | Ok (since, until) -> (
                   let base_path = live.workspace_config.base_path in
                   let key : Harness_health_cache_key.t =
                     { Harness_health_cache_key.base_path; since; until }
                   in
                   let now = Time_compat.now () in
-                  match
-                    HarnessHealthCacheMap.find_opt key
-                      (Atomic.get harness_health_cache).hhc_entries
-                  with
+                  let state = Atomic.get harness_health_cache in
+                  match HarnessHealthCacheMap.find_opt key state.hhc_entries with
                   | Some entry when is_harness_health_entry_live ~now entry ->
+                      record_backing_stamp live
+                        (Stamp_harness_health
+                           {
+                             base_path;
+                             since;
+                             until;
+                             gen = state.hhc_gen;
+                             entry_id = entry.hh_entry_id;
+                           });
                       Ok entry.hh_snapshot
                   | Some _ | None ->
-                      Ok
-                        (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                           (fun () ->
-                             let start_gen =
-                               (Atomic.get harness_health_cache).hhc_gen
-                             in
-                             let read_started_at = Time_compat.now () in
-                             let snapshot =
-                               load_harness_health_snapshot ?since ?until
-                                 ~base_path ()
-                             in
-                             let sweep_now = Time_compat.now () in
-                             atomic_update_harness_health_cache (fun cur ->
-                                 if cur.hhc_gen = start_gen then
-                                   Some
+                      let snapshot, stamp =
+                        Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
+                          (fun () ->
+                            let start_gen =
+                              (Atomic.get harness_health_cache).hhc_gen
+                            in
+                            let read_started_at = Time_compat.now () in
+                            let snapshot =
+                              load_harness_health_snapshot ?since ?until
+                                ~base_path ()
+                            in
+                            let entry_id = next_backing_entry_id () in
+                            let sweep_now = Time_compat.now () in
+                            let committed =
+                              atomic_update_harness_health_cache_committed
+                                (fun cur ->
+                                  if cur.hhc_gen <> start_gen then None
+                                  else
+                                    match
+                                      HarnessHealthCacheMap.find_opt key
+                                        cur.hhc_entries
+                                    with
+                                    | Some existing
+                                      when is_harness_health_entry_live
+                                             ~now:sweep_now existing
+                                           && existing.hh_cached_at
+                                              > read_started_at ->
+                                        None
+                                    | Some _ | None ->
+                                        Some
+                                          {
+                                            hhc_gen = cur.hhc_gen;
+                                            hhc_entries =
+                                              insert_bounded_harness_health_cache
+                                                ~now:sweep_now key
+                                                {
+                                                  hh_cached_at = read_started_at;
+                                                  hh_entry_id = entry_id;
+                                                  hh_snapshot = snapshot;
+                                                }
+                                                cur.hhc_entries;
+                                          })
+                            in
+                            let stamp =
+                              if committed then
+                                Some
+                                  (Stamp_harness_health
                                      {
-                                       hhc_gen = cur.hhc_gen;
-                                       hhc_entries =
-                                         insert_bounded_harness_health_cache
-                                           ~now:sweep_now key
-                                           {
-                                             hh_cached_at = read_started_at;
-                                             hh_snapshot = snapshot;
-                                           }
-                                           cur.hhc_entries;
-                                     }
-                                 else None);
-                             snapshot)))))
+                                       base_path;
+                                       since;
+                                       until;
+                                       gen = start_gen;
+                                       entry_id;
+                                     })
+                              else None
+                            in
+                            (snapshot, stamp))
+                      in
+                      (match stamp with
+                       | Some s -> record_backing_stamp live s
+                       | None -> taint_response_cache live);
+                      Ok snapshot)))
     ; Schema.io_field "gateToolEvents"
         ~typ:(Schema.non_null gate_tool_events_typ)
         ~args:Arg.[ Arg.arg "windowMinutes" ~typ:Arg.int ]
@@ -16541,10 +16738,173 @@ end
 
 module ValidatedDocCacheMap = Map.Make (Validated_doc_cache_key)
 
+(* Static AST eligibility check for the generation-stamped response cache.
+   Only read-only Query operations whose reachable root fields are strictly in
+   the verified pure [CanReadState]-only backing-cache set qualify. For
+   [planning], any selection on [Goal] is additionally restricted to pure
+   snapshot fields (excluding live-lookup fields like [criterionReview],
+   [verification], [measurement], [tasks], [activity], [verificationRuns]). *)
+let is_can_read_state_query_field (field : string) : bool =
+  match
+    List.find_opt
+      (fun (p, f, _) -> String.equal p "Query" && String.equal f field)
+      field_permissions
+  with
+  | Some (_, _, Holds perm) -> perm = Masc_domain.CanReadState
+  | Some (_, _, (Owns_provider | Owns_keeper)) | None -> false
+
+let pure_goal_snapshot_fields : StringSet.t =
+  StringSet.of_list
+    [
+      "__typename";
+      "id";
+      "goalId";
+      "criterionRevision";
+      "title";
+      "measure";
+      "procedure";
+      "dueDate";
+      "priority";
+      "phase";
+      "lastReviewNote";
+      "lastReviewAt";
+      "createdAt";
+      "updatedAt";
+    ]
+
+let pure_planning_leaf_fields : StringSet.t =
+  StringSet.of_list
+    [
+      "__typename";
+      "generatedAt";
+      "rollup";
+      "taskBacklog";
+      "reason";
+      "field";
+      "file";
+      "mirror";
+      "resetStep";
+    ]
+
+let collect_doc_fragments (doc : Graphql_parser.document) :
+    Graphql_parser.fragment StringMap.t =
+  List.fold_left
+    (fun acc def ->
+      match def with
+      | Graphql_parser.Operation _ -> acc
+      | Graphql_parser.Fragment frag -> StringMap.add frag.name frag acc)
+    StringMap.empty doc
+
+let rec is_pure_goal_selection_set ~frag_map ~visiting
+    (selections : Graphql_parser.selection list) : bool =
+  List.for_all
+    (function
+      | Graphql_parser.Field f -> StringSet.mem f.name pure_goal_snapshot_fields
+      | Graphql_parser.InlineFragment inf -> (
+          match inf.type_condition with
+          | None | Some "Goal" | Some "Node" ->
+              is_pure_goal_selection_set ~frag_map ~visiting inf.selection_set
+          | Some _ -> false)
+      | Graphql_parser.FragmentSpread spread -> (
+          if StringSet.mem spread.name visiting then false
+          else
+            match StringMap.find_opt spread.name frag_map with
+            | None -> false
+            | Some (frag : Graphql_parser.fragment) -> (
+                match frag.type_condition with
+                | "Goal" | "Node" ->
+                    is_pure_goal_selection_set ~frag_map
+                      ~visiting:(StringSet.add spread.name visiting)
+                      frag.selection_set
+                | _ -> false)))
+    selections
+
+let rec is_pure_planning_selection_set ~frag_map ~visiting
+    (selections : Graphql_parser.selection list) : bool =
+  List.for_all
+    (function
+      | Graphql_parser.Field f ->
+          if String.equal f.name "goals" then
+            is_pure_goal_selection_set ~frag_map ~visiting:StringSet.empty
+              f.selection_set
+          else StringSet.mem f.name pure_planning_leaf_fields
+      | Graphql_parser.InlineFragment inf -> (
+          match inf.type_condition with
+          | None | Some "PlanningResult" | Some "PlanningSnapshot"
+          | Some "GoalStoreUnavailable" ->
+              is_pure_planning_selection_set ~frag_map ~visiting
+                inf.selection_set
+          | Some _ -> false)
+      | Graphql_parser.FragmentSpread spread -> (
+          if StringSet.mem spread.name visiting then false
+          else
+            match StringMap.find_opt spread.name frag_map with
+            | None -> false
+            | Some (frag : Graphql_parser.fragment) -> (
+                match frag.type_condition with
+                | "PlanningResult" | "PlanningSnapshot" | "GoalStoreUnavailable"
+                  ->
+                    is_pure_planning_selection_set ~frag_map
+                      ~visiting:(StringSet.add spread.name visiting)
+                      frag.selection_set
+                | _ -> false)))
+    selections
+
+let cacheable_root_fields_of_operation (doc : Graphql_parser.document)
+    (op : Graphql_parser.operation) : string list =
+  match op.optype with
+  | Graphql_parser.Mutation | Graphql_parser.Subscription -> []
+  | Graphql_parser.Query ->
+      let frag_map = collect_doc_fragments doc in
+      let rec walk ~visiting acc = function
+        | [] -> Some acc
+        | sel :: rest -> (
+            match sel with
+            | Graphql_parser.Field f -> (
+                match f.name with
+                | "__typename" -> walk ~visiting acc rest
+                | ("workspaceMemoryLedger" | "workspaceMemoryContext"
+                  | "harnessHealth") as name
+                  when is_can_read_state_query_field name ->
+                    walk ~visiting (StringSet.add name acc) rest
+                | "planning"
+                  when is_can_read_state_query_field "planning"
+                       && is_pure_planning_selection_set ~frag_map
+                            ~visiting:StringSet.empty f.selection_set ->
+                    walk ~visiting (StringSet.add "planning" acc) rest
+                | _ -> None)
+            | Graphql_parser.InlineFragment inf -> (
+                match inf.type_condition with
+                | None | Some "Query" -> (
+                    match walk ~visiting acc inf.selection_set with
+                    | None -> None
+                    | Some acc' -> walk ~visiting acc' rest)
+                | Some _ -> None)
+            | Graphql_parser.FragmentSpread spread -> (
+                if StringSet.mem spread.name visiting then None
+                else
+                  match StringMap.find_opt spread.name frag_map with
+                  | None -> None
+                  | Some (frag : Graphql_parser.fragment) ->
+                      if String.equal frag.type_condition "Query" then
+                        match
+                          walk
+                            ~visiting:(StringSet.add spread.name visiting)
+                            acc frag.selection_set
+                        with
+                        | None -> None
+                        | Some acc' -> walk ~visiting acc' rest
+                      else None))
+      in
+      (match walk ~visiting:StringSet.empty StringSet.empty op.selection_set with
+       | None -> []
+       | Some fields -> StringSet.elements fields)
+
 type validated_doc_entry = {
   vdc_seq : int;
   vdc_doc : Graphql_parser.document;
   vdc_op : Graphql_parser.operation;
+  vdc_cacheable_root_fields : string list;
 }
 
 type validated_doc_cache_state = {
@@ -16555,14 +16915,20 @@ type validated_doc_cache_state = {
 let validated_doc_cache : validated_doc_cache_state Atomic.t =
   Atomic.make { vdc_next_seq = 0; vdc_entries = ValidatedDocCacheMap.empty }
 
-let rec cache_validated_doc (key : Validated_doc_cache_key.t) doc op =
+let rec cache_validated_doc (key : Validated_doc_cache_key.t) doc op
+    cacheable_root_fields =
   let cur = Atomic.get validated_doc_cache in
   if ValidatedDocCacheMap.mem key cur.vdc_entries then ()
   else
     let seq = cur.vdc_next_seq in
     let with_entry =
       ValidatedDocCacheMap.add key
-        { vdc_seq = seq; vdc_doc = doc; vdc_op = op }
+        {
+          vdc_seq = seq;
+          vdc_doc = doc;
+          vdc_op = op;
+          vdc_cacheable_root_fields = cacheable_root_fields;
+        }
         cur.vdc_entries
     in
     let entries =
@@ -16586,7 +16952,7 @@ let rec cache_validated_doc (key : Validated_doc_cache_key.t) doc op =
     in
     let next = { vdc_next_seq = seq + 1; vdc_entries = entries } in
     if not (Atomic.compare_and_set validated_doc_cache cur next) then
-      cache_validated_doc key doc op
+      cache_validated_doc key doc op cacheable_root_fields
 
 let parse_and_validate_cached ~allow_mutations ?operation_name query =
   let cacheable = String.length query <= validated_doc_cache_max_query_bytes in
@@ -16602,7 +16968,8 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
       ValidatedDocCacheMap.find_opt key (Atomic.get validated_doc_cache).vdc_entries
     else None
   with
-  | Some entry -> Ok (entry.vdc_doc, entry.vdc_op)
+  | Some entry ->
+      Ok (entry.vdc_doc, entry.vdc_op, entry.vdc_cacheable_root_fields)
   | None -> (
       match parse_query_safe query with
       | Error err -> Error err
@@ -16613,8 +16980,291 @@ let parse_and_validate_cached ~allow_mutations ?operation_name query =
           with
           | Error err -> Error err
           | Ok op ->
-              if cacheable then cache_validated_doc key doc op;
-              Ok (doc, op)))
+              let cacheable_root_fields =
+                if cacheable then cacheable_root_fields_of_operation doc op
+                else []
+              in
+              if cacheable then
+                cache_validated_doc key doc op cacheable_root_fields;
+              Ok (doc, op, cacheable_root_fields)))
+
+let is_small_json_within ~budget (json : Yojson.Basic.t) : bool =
+  let rec go acc (v : Yojson.Basic.t) =
+    if acc > budget then None
+    else
+      match v with
+      | `Null -> Some (acc + 4)
+      | `Bool b -> Some (acc + if b then 4 else 5)
+      | `Int _ -> Some (acc + 20)
+      | `Float _ -> Some (acc + 24)
+      | `String s ->
+          let slen = String.length s in
+          if slen > budget then None
+          else
+            let n = acc + 2 + (slen * 2) in
+            if n > budget then None else Some n
+      | `List items -> go_list (acc + 2) items
+      | `Assoc fields -> go_assoc (acc + 2) fields
+  and go_list acc = function
+    | [] -> if acc > budget then None else Some acc
+    | item :: rest -> (
+        match go acc item with
+        | None -> None
+        | Some next ->
+            let sep = match rest with [] -> 0 | _ :: _ -> 1 in
+            go_list (next + sep) rest)
+  and go_assoc acc = function
+    | [] -> if acc > budget then None else Some acc
+    | (k, v) :: rest ->
+        let klen = String.length k in
+        if klen > budget then None
+        else
+          let after_key = acc + 3 + (klen * 2) in
+          if after_key > budget then None
+          else
+            match go after_key v with
+            | None -> None
+            | Some next ->
+                let sep = match rest with [] -> 0 | _ :: _ -> 1 in
+                go_assoc (next + sep) rest
+  in
+  match go 0 json with
+  | Some n when n <= budget -> true
+  | Some _ | None -> false
+
+let preencode_json_response (json : Yojson.Basic.t) : preencoded_response =
+  let encode () =
+    let body = Yojson.Basic.to_string json in
+    let digest = Digest.string body in
+    let etag = Http_server_eio.Response.weak_etag_of_digest digest in
+    { body; etag; digest }
+  in
+  if is_small_json_within ~budget:response_preencode_inline_max_bytes json then
+    encode ()
+  else
+    Domain_pool_ref.submit_cpu_or_inline ~name:"Graphql_api.preencode_response"
+      encode
+
+let canonical_variables_key
+    (variables : (string * Graphql_parser.const_value) list) : string option =
+  match variables with
+  | [] -> Some ""
+  | _ :: _ ->
+      let buf = Buffer.create 128 in
+      let fits () = Buffer.length buf <= response_cache_max_vars_bytes in
+      let add_str tag s =
+        let slen = String.length s in
+        if slen > response_cache_max_vars_bytes - Buffer.length buf then false
+        else (
+          Buffer.add_char buf tag;
+          Buffer.add_string buf (string_of_int slen);
+          Buffer.add_char buf ':';
+          Buffer.add_string buf s;
+          Buffer.add_char buf ';';
+          fits ())
+      in
+      let rec add_val (v : Graphql_parser.const_value) =
+        if not (fits ()) then false
+        else
+          match v with
+          | `Null ->
+              Buffer.add_string buf "N;";
+              fits ()
+          | `Bool b ->
+              Buffer.add_string buf (if b then "B1;" else "B0;");
+              fits ()
+          | `Int i ->
+              Buffer.add_char buf 'I';
+              Buffer.add_string buf (string_of_int i);
+              Buffer.add_char buf ';';
+              fits ()
+          | `Float f ->
+              Buffer.add_char buf 'F';
+              Buffer.add_string buf (Int64.to_string (Int64.bits_of_float f));
+              Buffer.add_char buf ';';
+              fits ()
+          | `String s -> add_str 'S' s
+          | `Enum e -> add_str 'E' e
+          | `List items ->
+              Buffer.add_char buf 'L';
+              Buffer.add_string buf (string_of_int (List.length items));
+              Buffer.add_char buf '[';
+              if not (fits ()) then false
+              else if List.for_all add_val items then (
+                Buffer.add_char buf ']';
+                fits ())
+              else false
+          | `Assoc fields ->
+              let sorted =
+                List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2) fields
+              in
+              Buffer.add_char buf 'A';
+              Buffer.add_string buf (string_of_int (List.length sorted));
+              Buffer.add_char buf '{';
+              if not (fits ()) then false
+              else if
+                List.for_all (fun (k, v) -> add_str 'K' k && add_val v) sorted
+              then (
+                Buffer.add_char buf '}';
+                fits ())
+              else false
+      in
+      let sorted_vars =
+        List.sort (fun (k1, _) (k2, _) -> String.compare k1 k2) variables
+      in
+      if List.for_all (fun (k, v) -> add_str 'V' k && add_val v) sorted_vars
+      then Some (Buffer.contents buf)
+      else None
+
+let backing_stamp_is_live ~now = function
+  | Stamp_planning { base_path; gen; entry_id } -> (
+      let state = Atomic.get planning_cache in
+      if state.pc_gen <> gen then false
+      else
+        match StringMap.find_opt base_path state.pc_entries with
+        | Some entry ->
+            entry.pc_entry_id = entry_id
+            && now >= entry.cached_at
+            && now -. entry.cached_at <= planning_cache_ttl_s
+        | None -> false)
+  | Stamp_workspace_memory_ledger { base_path; gen; entry_id } -> (
+      let state = Atomic.get workspace_memory_ledger_cache in
+      if state.wmc_gen <> gen then false
+      else
+        match StringMap.find_opt base_path state.wmc_entries with
+        | Some entry ->
+            entry.wm_entry_id = entry_id
+            && is_workspace_memory_entry_live ~now entry
+        | None -> false)
+  | Stamp_workspace_memory_context { base_path; gen; entry_id } -> (
+      let state = Atomic.get workspace_memory_context_cache in
+      if state.wmc_gen <> gen then false
+      else
+        match StringMap.find_opt base_path state.wmc_entries with
+        | Some entry ->
+            entry.wm_entry_id = entry_id
+            && is_workspace_memory_entry_live ~now entry
+        | None -> false)
+  | Stamp_harness_health { base_path; since; until; gen; entry_id } -> (
+      let state = Atomic.get harness_health_cache in
+      if state.hhc_gen <> gen then false
+      else
+        let key = { Harness_health_cache_key.base_path; since; until } in
+        match HarnessHealthCacheMap.find_opt key state.hhc_entries with
+        | Some entry ->
+            entry.hh_entry_id = entry_id
+            && is_harness_health_entry_live ~now entry
+        | None -> false)
+
+module Response_cache_key = struct
+  type t = {
+    rc_base_path : string;
+    rc_query : string;
+    rc_operation_name : string option;
+    rc_variables_key : string;
+  }
+
+  let compare a b =
+    match String.compare a.rc_base_path b.rc_base_path with
+    | 0 -> (
+        match
+          Option.compare String.compare a.rc_operation_name b.rc_operation_name
+        with
+        | 0 -> (
+            match String.compare a.rc_variables_key b.rc_variables_key with
+            | 0 -> String.compare a.rc_query b.rc_query
+            | c -> c)
+        | c -> c)
+    | c -> c
+end
+
+module ResponseCacheMap = Map.Make (Response_cache_key)
+
+type response_cache_entry = {
+  rce_seq : int;
+  rce_stamps : backing_cache_stamp list;
+  rce_preencoded : preencoded_response;
+  rce_bytes : int;
+}
+
+type response_cache_state = {
+  rcs_next_seq : int;
+  rcs_entries : response_cache_entry ResponseCacheMap.t;
+}
+
+let response_cache : response_cache_state Atomic.t =
+  Atomic.make { rcs_next_seq = 0; rcs_entries = ResponseCacheMap.empty }
+
+let response_cache_hits : int Atomic.t = Atomic.make 0
+
+let lookup_response_cache_entry ~now (key : Response_cache_key.t) :
+    preencoded_response option =
+  match ResponseCacheMap.find_opt key (Atomic.get response_cache).rcs_entries with
+  | Some entry when List.for_all (backing_stamp_is_live ~now) entry.rce_stamps
+    ->
+      Some entry.rce_preencoded
+  | Some _ | None -> None
+
+let rec store_response_cache_entry ~now (key : Response_cache_key.t)
+    ~(stamps : backing_cache_stamp list) ~(preencoded : preencoded_response) =
+  let entry_bytes = String.length preencoded.body in
+  if
+    entry_bytes > response_cache_max_entry_bytes
+    || entry_bytes > response_cache_max_total_bytes
+    || not (List.for_all (backing_stamp_is_live ~now) stamps)
+  then ()
+  else
+    let cur = Atomic.get response_cache in
+    let live_entries, live_bytes =
+      ResponseCacheMap.fold
+        (fun k e (acc_map, acc_bytes) ->
+          if
+            Response_cache_key.compare k key <> 0
+            && List.for_all (backing_stamp_is_live ~now) e.rce_stamps
+          then (ResponseCacheMap.add k e acc_map, acc_bytes + e.rce_bytes)
+          else (acc_map, acc_bytes))
+        cur.rcs_entries (ResponseCacheMap.empty, 0)
+    in
+    let rec evict_to_fit map bytes =
+      if
+        ResponseCacheMap.cardinal map < response_cache_max_entries
+        && bytes + entry_bytes <= response_cache_max_total_bytes
+      then (map, bytes)
+      else
+        let victim =
+          ResponseCacheMap.fold
+            (fun k e best ->
+              match best with
+              | None -> Some (k, e)
+              | Some (_, best_e) when e.rce_seq < best_e.rce_seq -> Some (k, e)
+              | Some _ -> best)
+            map None
+        in
+        match victim with
+        | None -> (map, bytes)
+        | Some (victim_k, victim_e) ->
+            evict_to_fit
+              (ResponseCacheMap.remove victim_k map)
+              (bytes - victim_e.rce_bytes)
+    in
+    let fitted_entries, _fitted_bytes = evict_to_fit live_entries live_bytes in
+    let seq = cur.rcs_next_seq in
+    let entry =
+      {
+        rce_seq = seq;
+        rce_stamps = stamps;
+        rce_preencoded = preencoded;
+        rce_bytes = entry_bytes;
+      }
+    in
+    let next =
+      {
+        rcs_next_seq = seq + 1;
+        rcs_entries = ResponseCacheMap.add key entry fitted_entries;
+      }
+    in
+    if not (Atomic.compare_and_set response_cache cur next) then
+      store_response_cache_entry ~now:(Time_compat.now ()) key ~stamps ~preencoded
 
 let inspect_graphql_json (json : Yojson.Basic.t) : bool * bool =
   match json with
@@ -16649,52 +17299,120 @@ let handle_query_http ~config ~caller ?read_cache_stats ?keeper_costs ?runtime_p
   | Ok raw_vars ->
       (match parse_and_validate_cached ~allow_mutations ?operation_name query with
        | Error err -> error_http_response `Bad_request err
-       | Ok (doc, op) ->
+       | Ok (doc, op, cacheable_root_fields) ->
            (match
               Graphql_schema_meta.validate_variables schema_meta op
                 raw_vars
             with
             | Error err -> error_http_response `OK err
             | Ok variables ->
-                let ctx =
-                  make_live_ctx ~config ~caller ?read_cache_stats
-                    ?keeper_costs ?runtime_probe ?tool_series
-                    ?models_metrics ?reads_keeper ?board_reader
-                    ?authz_state ()
+                (* Always authorize every selected root field per caller before
+                   consulting the response cache. Any denied caller falls
+                   through to normal execution so error formatting and
+                   skipped-field semantics stay identical. *)
+                let response_cache_key =
+                  match cacheable_root_fields with
+                  | [] -> None
+                  | _ :: _ ->
+                      let authorized_all =
+                        List.for_all
+                          (fun field ->
+                            match
+                              authorize_caller_entry caller ~parent:"Query"
+                                ~field
+                            with
+                            | Ok () -> true
+                            | Error _ -> false)
+                          cacheable_root_fields
+                      in
+                      if not authorized_all then None
+                      else
+                        Option.map
+                          (fun rc_variables_key ->
+                            {
+                              Response_cache_key.rc_base_path =
+                                config.Workspace_utils.base_path;
+                              rc_query = query;
+                              rc_operation_name = operation_name;
+                              rc_variables_key;
+                            })
+                          (canonical_variables_key variables)
                 in
-                let result =
-                  match variables with
-                  | [] -> Schema.execute schema ctx ?operation_name doc
-                  | vars ->
-                      Schema.execute schema ctx ~variables:vars
-                        ?operation_name doc
+                let cached_hit =
+                  match response_cache_key with
+                  | None -> None
+                  | Some key ->
+                      lookup_response_cache_entry ~now:(Time_compat.now ()) key
                 in
-                (match result with
-                 | Ok (`Response json) ->
-                     let has_data, has_errors = inspect_graphql_json json in
+                (match cached_hit with
+                 | Some preencoded ->
+                     Atomic.incr response_cache_hits;
                      {
                        http_status = `OK;
-                       http_payload = Response_json json;
-                       has_data;
-                       has_errors;
+                       http_payload = Response_preencoded preencoded;
+                       has_data = true;
+                       has_errors = false;
                      }
-                 | Ok (`Stream _) ->
-                     error_http_response `Bad_request
-                       "Subscriptions are not supported"
-                 | Error err_json ->
-                     let has_data, _ = inspect_graphql_json err_json in
-                     {
-                       http_status = `OK;
-                       http_payload = Response_json err_json;
-                       has_data;
-                       has_errors = true;
-                     })))
+                 | None ->
+                     let ctx =
+                       make_live_ctx ~config ~caller ?read_cache_stats
+                         ?keeper_costs ?runtime_probe ?tool_series
+                         ?models_metrics ?reads_keeper ?board_reader
+                         ?authz_state ()
+                     in
+                     let result =
+                       match variables with
+                       | [] -> Schema.execute schema ctx ?operation_name doc
+                       | vars ->
+                           Schema.execute schema ctx ~variables:vars
+                             ?operation_name doc
+                     in
+                     (match result with
+                      | Ok (`Response json) ->
+                          let has_data, has_errors = inspect_graphql_json json in
+                          let http_payload =
+                            match (response_cache_key, ctx) with
+                            | Some key, Live live
+                              when has_data
+                                   && not has_errors
+                                   && not !(live.response_cache_taint) -> (
+                                match !(live.response_cache_stamps) with
+                                | [] -> Response_json json
+                                | stamps ->
+                                    let preencoded =
+                                      preencode_json_response json
+                                    in
+                                    store_response_cache_entry
+                                      ~now:(Time_compat.now ()) key ~stamps
+                                      ~preencoded;
+                                    Response_preencoded preencoded)
+                            | (None | Some _), (Live _ | Introspection_only) ->
+                                Response_json json
+                          in
+                          {
+                            http_status = `OK;
+                            http_payload;
+                            has_data;
+                            has_errors;
+                          }
+                      | Ok (`Stream _) ->
+                          error_http_response `Bad_request
+                            "Subscriptions are not supported"
+                      | Error err_json ->
+                          let has_data, _ = inspect_graphql_json err_json in
+                          {
+                            http_status = `OK;
+                            http_payload = Response_json err_json;
+                            has_data;
+                            has_errors = true;
+                          }))))
 
 let response_of_http (r : http_response) : response =
   let body =
     match r.http_payload with
     | Response_error_body s -> s
     | Response_json json -> Yojson.Basic.to_string json
+    | Response_preencoded p -> p.body
   in
   { status = r.http_status; body }
 
@@ -16752,3 +17470,19 @@ let handle_request ~config ~caller ?read_cache_stats ?keeper_costs
     ?runtime_probe ?tool_series ?models_metrics ?reads_keeper
     ?board_reader ?authz_state body_str
   |> response_of_http
+
+module For_testing = struct
+  let with_memo_load_observer fn f =
+    let prev = Atomic.exchange memo_load_observer (Some fn) in
+    Fun.protect ~finally:(fun () -> Atomic.set memo_load_observer prev) f
+
+  let response_cache_hit_count () = Atomic.get response_cache_hits
+
+  let rec clear_response_cache () =
+    let cur = Atomic.get response_cache in
+    let next =
+      { rcs_next_seq = cur.rcs_next_seq; rcs_entries = ResponseCacheMap.empty }
+    in
+    if not (Atomic.compare_and_set response_cache cur next) then
+      clear_response_cache ()
+end

@@ -8858,7 +8858,8 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
     Alcotest.(check bool) "ok_res has_errors false" false ok_res.has_errors;
     (match ok_res.http_payload with
      | Graphql_api.Response_json _ -> ()
-     | Graphql_api.Response_error_body _ -> Alcotest.fail "expected Response_json");
+     | Graphql_api.Response_error_body _ | Graphql_api.Response_preencoded _ ->
+         Alcotest.fail "expected Response_json");
     let bad_res =
       Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
         ~query:"{ nonexistentField }" ()
@@ -8931,6 +8932,243 @@ let test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation () 
     in
     Alcotest.(check (list string)) "post-invalidation observes new keeper"
       [ "alpha" ] keeper_ids)
+
+let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
+  with_workspace (fun ~base_path ~config ->
+    Graphql_api.For_testing.clear_response_cache ();
+    let caller = Masc_test_deps.operator_caller () in
+    let ps_id =
+      id_or_fail "ps_id"
+        (Authz_types.Permission_set_id.of_string "ps-response-cache-no-read")
+    in
+    let denied_caller =
+      make_worker_caller
+        ~narrowing:
+          (Auth.Narrowed_by
+             {
+               permission_set_id = ps_id;
+               name = "tasks-write-only";
+               permissions =
+                 Authz_permission_set_event.Permissions.of_list
+                   [ Masc_domain.CanAddTask ];
+             })
+        ()
+    in
+    let expect_preencoded label (res : Graphql_api.http_response) =
+      Alcotest.(check bool) (label ^ " status OK") true (res.http_status = `OK);
+      Alcotest.(check bool) (label ^ " has_data") true res.has_data;
+      Alcotest.(check bool) (label ^ " has_errors false") false res.has_errors;
+      match res.http_payload with
+      | Graphql_api.Response_preencoded p ->
+          Alcotest.(check string)
+            (label ^ " etag matches weak_etag_value")
+            (Masc.Http_server_eio.Response.weak_etag_value p.body)
+            p.etag;
+          Alcotest.(check bool)
+            (label ^ " digest matches body")
+            true
+            (String.equal p.digest (Digest.string p.body));
+          p
+      | Graphql_api.Response_json _ | Graphql_api.Response_error_body _ ->
+          Alcotest.fail (label ^ ": expected Response_preencoded")
+    in
+    let expect_json_payload label (res : Graphql_api.http_response) =
+      match res.http_payload with
+      | Graphql_api.Response_json j -> j
+      | Graphql_api.Response_preencoded _ | Graphql_api.Response_error_body _ ->
+          Alcotest.fail (label ^ ": expected Response_json")
+    in
+    (* 1. workspaceMemoryContext: fill -> hit -> denied caller refused -> invalidation refreshes. *)
+    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+    mkdir_p keepers_dir;
+    let ctx_q =
+      "{ workspaceMemoryContext { generatedAt discovery { __typename ... on \
+       WorkspaceMemoryContextDiscovered { keepers { keeperId } } } } }"
+    in
+    let hits0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let ctx1 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:ctx_q ()
+      |> expect_preencoded "workspaceMemoryContext fill"
+    in
+    Alcotest.(check int) "fill does not count as hit" hits0
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    let ctx2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:ctx_q ()
+      |> expect_preencoded "workspaceMemoryContext hit"
+    in
+    Alcotest.(check int) "second call hits response cache" (hits0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    Alcotest.(check string) "cached body identical" ctx1.body ctx2.body;
+    Alcotest.(check string) "cached etag identical" ctx1.etag ctx2.etag;
+    let denied_ctx =
+      Graphql_api.handle_query_http ~config ~caller:denied_caller
+        ~allow_mutations:false ~query:ctx_q ()
+    in
+    Alcotest.(check bool) "denied caller gets GraphQL errors" true
+      denied_ctx.has_errors;
+    ignore (expect_json_payload "denied workspaceMemoryContext" denied_ctx);
+    Alcotest.(check int) "denied caller never hits response cache" (hits0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    write_raw (Filename.concat keepers_dir "beta.toml") "";
+    Graphql_api.invalidate_workspace_memory_cache ~base_path ();
+    let ctx3 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:ctx_q ()
+      |> expect_preencoded "workspaceMemoryContext post-invalidation"
+    in
+    Alcotest.(check int) "invalidation forces cache miss" (hits0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    let keeper_ids =
+      Yojson.Safe.from_string ctx3.body
+      |> gql_member "data" |> gql_member "workspaceMemoryContext"
+      |> gql_member "discovery" |> gql_member "keepers" |> gql_list
+      |> List.map (fun k -> gql_string (gql_member "keeperId" k))
+    in
+    Alcotest.(check (list string)) "post-invalidation sees beta" [ "beta" ]
+      keeper_ids;
+    (* 2. workspaceMemoryLedger: fill -> hit -> denied caller refused. *)
+    let ledger_q = "{ workspaceMemoryLedger { status ledgerSha256 } }" in
+    let hits_l0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let l1 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:ledger_q ()
+      |> expect_preencoded "workspaceMemoryLedger fill"
+    in
+    let l2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:ledger_q ()
+      |> expect_preencoded "workspaceMemoryLedger hit"
+    in
+    Alcotest.(check int) "ledger second call hits" (hits_l0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    Alcotest.(check string) "ledger body identical" l1.body l2.body;
+    let denied_ledger =
+      Graphql_api.handle_query_http ~config ~caller:denied_caller
+        ~allow_mutations:false ~query:ledger_q ()
+    in
+    Alcotest.(check bool) "denied ledger caller gets errors" true
+      denied_ledger.has_errors;
+    Alcotest.(check int) "denied ledger never hits" (hits_l0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    (* 3. harnessHealth: variables isolation, invalid-date non-caching, invalidation. *)
+    let hh_q =
+      "query HarnessQ($since: String) { harnessHealth(since: $since) { \
+       generatedAt scopeNote overview { evaluatorStatus } } }"
+    in
+    let vars_jan = `Assoc [ ("since", `String "2026-01-01") ] in
+    let vars_feb = `Assoc [ ("since", `String "2026-02-01") ] in
+    let vars_bad = `Assoc [ ("since", `String "not-a-date") ] in
+    let hits_h0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let h1 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~variables_json:vars_jan ~query:hh_q ()
+      |> expect_preencoded "harnessHealth jan fill"
+    in
+    let h2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~variables_json:vars_jan ~query:hh_q ()
+      |> expect_preencoded "harnessHealth jan hit"
+    in
+    Alcotest.(check int) "harnessHealth jan hit increments" (hits_h0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    Alcotest.(check string) "harnessHealth jan body identical" h1.body h2.body;
+    ignore
+      (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+         ~variables_json:vars_feb ~query:hh_q ()
+       |> expect_preencoded "harnessHealth feb fill");
+    Alcotest.(check int) "harnessHealth feb misses jan entry" (hits_h0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    ignore
+      (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+         ~variables_json:vars_feb ~query:hh_q ()
+       |> expect_preencoded "harnessHealth feb hit");
+    Alcotest.(check int) "harnessHealth feb second call hits" (hits_h0 + 2)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    let h_err =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~variables_json:vars_bad ~query:hh_q ()
+    in
+    Alcotest.(check bool) "invalid harnessHealth date has_errors" true
+      h_err.has_errors;
+    ignore (expect_json_payload "invalid harnessHealth date" h_err);
+    let h_err2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~variables_json:vars_bad ~query:hh_q ()
+    in
+    Alcotest.(check bool) "repeated invalid harnessHealth date still errors"
+      true h_err2.has_errors;
+    ignore (expect_json_payload "repeated invalid harnessHealth date" h_err2);
+    Alcotest.(check int) "invalid harnessHealth date never hits cache"
+      (hits_h0 + 2) (Graphql_api.For_testing.response_cache_hit_count ());
+    Graphql_api.invalidate_harness_health_cache ~base_path ();
+    ignore
+      (Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+         ~variables_json:vars_jan ~query:hh_q ()
+       |> expect_preencoded "harnessHealth jan post-invalidation");
+    Alcotest.(check int) "harnessHealth invalidation forces miss" (hits_h0 + 2)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    (* 4. planning: pure snapshot fields cache; impure Goal fields and
+       GoalStoreUnavailable are strictly excluded. *)
+    let pure_planning_q =
+      "{ planning { __typename ... on PlanningSnapshot { generatedAt goals { \
+       id goalId title phase { kind } } } ... on GoalStoreUnavailable { reason \
+       } } }"
+    in
+    let hits_p0 = Graphql_api.For_testing.response_cache_hit_count () in
+    let p1 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:pure_planning_q ()
+      |> expect_preencoded "pure planning fill"
+    in
+    let p2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:pure_planning_q ()
+      |> expect_preencoded "pure planning hit"
+    in
+    Alcotest.(check int) "pure planning second call hits" (hits_p0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    Alcotest.(check string) "pure planning body identical" p1.body p2.body;
+    let denied_planning =
+      Graphql_api.handle_query_http ~config ~caller:denied_caller
+        ~allow_mutations:false ~query:pure_planning_q ()
+    in
+    Alcotest.(check bool) "denied planning caller gets errors" true
+      denied_planning.has_errors;
+    Alcotest.(check int) "denied planning never hits" (hits_p0 + 1)
+      (Graphql_api.For_testing.response_cache_hit_count ());
+    let impure_planning_q =
+      "{ planning { __typename ... on PlanningSnapshot { goals { id \
+       criterionReview { __typename } } } } }"
+    in
+    let imp1 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:impure_planning_q ()
+    in
+    ignore (expect_json_payload "impure planning first" imp1);
+    let imp2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:impure_planning_q ()
+    in
+    ignore (expect_json_payload "impure planning second" imp2);
+    Alcotest.(check int) "impure planning never hits response cache"
+      (hits_p0 + 1) (Graphql_api.For_testing.response_cache_hit_count ());
+    (* Corrupt goals.json -> GoalStoreUnavailable must never be cached. *)
+    write_raw (Goal_store.goals_path config) "{not valid json";
+    Graphql_api.invalidate_planning_cache ~base_path ();
+    let unavail1 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:pure_planning_q ()
+    in
+    ignore (expect_json_payload "corrupt planning first" unavail1);
+    let unavail2 =
+      Graphql_api.handle_query_http ~config ~caller ~allow_mutations:false
+        ~query:pure_planning_q ()
+    in
+    ignore (expect_json_payload "corrupt planning second" unavail2);
+    Alcotest.(check int) "GoalStoreUnavailable never hits response cache"
+      (hits_p0 + 1) (Graphql_api.For_testing.response_cache_hit_count ()))
 
 let () =
   let open Alcotest in
@@ -9097,6 +9335,8 @@ let () =
             `Quick test_relay_shaped_query
         ; test_case "HTTP envelope flags, validated-doc cache mutation gate, workspace memory cache invalidation"
             `Quick test_http_envelope_validated_doc_cache_and_workspace_memory_invalidation
+        ; test_case "generation-stamped response cache fast path, caller authz, invalidation, and impure/error exclusions"
+            `Quick test_response_cache_fastpath_authz_invalidation_and_exclusions
         ] )
     ; ( "patchbay"
       , [ test_case "Query.patchbay snapshot, unresolved statuses, tools"

@@ -142,10 +142,18 @@ module Response : sig
       distinguish this body from the previous body of the same resource, so it
       is truncated rather than carrying a full digest. *)
 
+  val etag_of_digest : Digest.t -> string
+  (** Entity tag derived from an already-computed {!Digest.t}, truncated to
+      {!etag_hex_chars}. *)
+
   val etag_of_body : string -> string
   (** Entity tag for a response body: a hex digest truncated to
       {!etag_hex_chars}. One policy for every response that carries a tag,
       {!json} and {!html_cached} alike. *)
+
+  val weak_etag_of_digest : Digest.t -> string
+  (** Weak ETag value formatted as [W/"<hash>"] derived from an
+      already-computed {!Digest.t}. *)
 
   val weak_etag_value : string -> string
   (** Weak ETag value formatted as [W/"<hash>"] derived from the body string. *)

@@ -33,9 +33,20 @@ type response = {
   body : string;
 }
 
+type preencoded_response = {
+  body : string;
+  etag : string;
+  digest : Digest.t;
+}
+(** Pre-serialized JSON response together with its content digest and weak ETag,
+    returned on hits (and fresh cacheable fills) of the generation-stamped
+    response fast path so HTTP handlers can validate [If-None-Match] or select
+    a cached compressed representation without re-serializing or re-hashing. *)
+
 type http_payload =
   | Response_json of Yojson.Basic.t
   | Response_error_body of string
+  | Response_preencoded of preencoded_response
 
 type http_response = {
   http_status : response_status;
@@ -349,4 +360,11 @@ module For_testing : sig
       ["goals"], ["tasks"], ["task_goal_map"], ["verification_runs"],
       ["goal_verification_runs"], ["keeper_groups"]). Production never installs
       an observer. *)
+
+  val response_cache_hit_count : unit -> int
+  (** Total number of generation-stamped response cache hits since process
+      start. *)
+
+  val clear_response_cache : unit -> unit
+  (** Clear the generation-stamped response cache between isolated tests. *)
 end

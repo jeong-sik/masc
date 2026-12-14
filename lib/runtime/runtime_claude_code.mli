@@ -112,9 +112,18 @@ type image_input = Runtime_official_client_tool.image_input =
   ; base64_data : string
   }
 
+(** How a launch meets its session. *)
 type session_mode =
   | Start
+      (** A new session, which the client saves as a transcript in the
+          account home so a later launch can resume it. *)
+  | Start_unsaved
+      (** A new session that is never resumed. It adds
+          [--no-session-persistence], so the client writes no transcript of
+          it to the account home: a later [--resume] of its id finds
+          nothing. *)
   | Resume of { session_id : string }
+      (** The saved session [session_id]. *)
 
 (** What the client does by itself with two notations of a prompt before the
     request: an [@path] attaches the file or the listing of the directory it
@@ -677,6 +686,9 @@ val command :
     MCP servers of the launch are exactly those masc names: the masc server
     when [dynamic_tools] is non-empty, none when it is empty. Servers and
     connectors registered on the client's account never load.
+    [Start] passes [--session-id] with [session_id], [Start_unsaved] passes
+    that and [--no-session-persistence], and [Resume] passes [--resume] with
+    the id it carries.
     [Plain_text] adds [--disable-slash-commands]; the mention switch of
     [prompt_notations] is an environment variable, set at the spawn. *)
 

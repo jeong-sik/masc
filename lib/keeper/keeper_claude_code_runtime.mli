@@ -233,7 +233,7 @@ val run :
     [on_transmitted_model_input] fires from [on_prompt_sent] once the
     client input has been written. A failed login reports no transmission.
 
-    It reports [Whole_input_transmitted] only on a [Start], the one branch
+    It reports [Whole_input_transmitted] only on a start, the one branch
     whose prompt carries the history. A [Resume] reports
     [Held_by_client_session]: the accumulated conversation is the CLI's, not
     this process's, so it cannot be measured here.
@@ -266,9 +266,21 @@ val run :
     effect came first: the Gate operation fails for good and the next ordinary
     turn starts a fresh session.
 
-    A [Start] is unchanged: the system prompt file carries the Keeper prompt
+    A start is unchanged: the system prompt file carries the Keeper prompt
     and every System message, and the prompt carries the history and the
-    goal. *)
+    goal.
+
+    A {!Keeper_request_source.Sessionless} input always starts, as
+    [Runtime_claude_code.Start_unsaved]: the client saves no transcript of
+    it in the account home, and a settled session the store holds under
+    [base_path] and [keeper_name] is not resumed. When it ends, or fails
+    with a transient failure ([Pre_dispatch_failed], [Spawn_resources_busy],
+    [Owner_stopped_turn]), the store goes back to the binding it held before
+    the claim, so a settled session stays the one the next [Keeper_history]
+    input resumes; the unsaved session is never named there. Any other
+    failure records a recovery, as on every run, and the next
+    [Keeper_history] input starts a new session. A [Keeper_history] input
+    starts as [Start] and resumes the settled session. *)
 
 (** [project_messages ~started_at messages] splits a Start's messages the way
     its first prompt carries them: each System message as encoded text for the

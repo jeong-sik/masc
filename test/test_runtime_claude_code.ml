@@ -5152,6 +5152,38 @@ let test_toolless_launch_passes_a_strict_empty_mcp_set () =
        (servers with_tool))
 ;;
 
+(* A start that is never resumed keeps no transcript in the account home: a
+   Slack guest walk's would hold the guest's words there. It still names its
+   session, which the result frames carry. A saved start and a resume keep
+   theirs, so a later launch can resume them. *)
+let test_unsaved_start_passes_no_session_persistence () =
+  let session_id = "11111111-1111-4111-8111-111111111111" in
+  let argv session_mode =
+    match
+      Runtime_claude_code.command ~system_prompt_file:None ~prompt_notations:Runtime_claude_code.Mentions_and_commands
+        (Runtime_claude_code.default_config ~cwd:"/tmp")
+        ~dynamic_tools:[]
+        ~reasoning_effort:None
+        ~session_mode
+        ~session_id
+    with
+    | Ok argv -> argv
+    | Error error -> fail (Runtime_claude_code.error_to_string error)
+  in
+  let unsaved = argv Runtime_claude_code.Start_unsaved in
+  check bool "an unsaved start saves no session" true
+    (List.mem "--no-session-persistence" unsaved);
+  check bool "an unsaved start names its session" true
+    (List.mem ("--session-id=" ^ session_id) unsaved);
+  check bool "an unsaved start resumes nothing" false
+    (List.exists (String.starts_with ~prefix:"--resume") unsaved);
+  check bool "a saved start keeps its session" false
+    (List.mem "--no-session-persistence" (argv Runtime_claude_code.Start));
+  check bool "a resume keeps its session" false
+    (List.mem "--no-session-persistence"
+       (argv (Runtime_claude_code.Resume { session_id })))
+;;
+
 (* A Resume leaves out carried context the session already holds, which
    holds only while the session keeps the system prompt it recorded at its
    first launch; the argv pins that instead of relying on the client default. *)
@@ -5433,6 +5465,8 @@ let () =
             test_command_loads_no_settings_layer
         ; test_case "a tool-less launch passes a strict empty MCP set" `Quick
             test_toolless_launch_passes_a_strict_empty_mcp_set
+        ; test_case "an unsaved start passes --no-session-persistence" `Quick
+            test_unsaved_start_passes_no_session_persistence
         ; test_case "system prompt snapshot is pinned on" `Quick
             test_system_prompt_snapshot_is_pinned_on
         ; test_case "declared window sets autocompact on every launch" `Quick

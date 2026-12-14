@@ -441,9 +441,11 @@ let run_keeper_turn ?(tools = []) ?(tools_support = true) ?(initial_messages = [
     ?on_official_client_usage_report ?on_runtime_attempt ?on_runtime_observation
     ?on_refused_model_input
     ?(system_prompt = "pre-dispatch fixture system prompt")
-    ?on_request_attribution ?official_client_continuation ?session_id ?accept ~base_path ~cli_path ~goal () =
-  let input_source = Masc.Keeper_request_source.Keeper_history
-      { trace_id = Option.value session_id ~default:fixture_trace_with_no_completed_turn } in
+    ?on_request_attribution ?official_client_continuation ?session_id ?input_source ?accept ~base_path ~cli_path ~goal () =
+  let input_source = match input_source with
+    | Some input_source -> input_source
+    | None -> Masc.Keeper_request_source.Keeper_history
+        { trace_id = Option.value session_id ~default:fixture_trace_with_no_completed_turn } in
   Masc_test_deps.declare_fixture_keeper
     ~base_path ~sandbox_profile:None "claude-fixture";
   let runtime_snapshot = Runtime.For_testing.snapshot () in
@@ -2098,6 +2100,115 @@ let test_tools_support_false_passes_an_empty_strict_mcp_set () =
                     (Yojson.Safe.Util.member "mcpServers" (Yojson.Safe.from_string value)))))
 ;;
 
+(* A sessionless input keeps no transcript in the account home and is never
+   resumed. The runs share a base path, name and runtime: the Keeper history
+   run resumes nothing because it is first, and each sessionless run finds
+   its session settled in the store and still starts, unsaved, where a
+   Keeper history input would resume. *)
+let test_sessionless_input_starts_unsaved_and_never_resumes () =
+  let base_path = temp_workspace () in
+  let argv_marker = Filename.concat base_path "sessionless-argv.jsonl" in
+  let sessionless = Masc.Keeper_request_source.(Sessionless Completion_review) in
+  let history =
+    Masc.Keeper_request_source.Keeper_history
+      { trace_id = fixture_trace_with_no_completed_turn }
+  in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture
+         ~argv_marker
+         [ Emit (assistant ~turn_id:"turn-unsaved" "MASC_CLAUDE_UNSAVED")
+         ; Emit (result ~turn_id:"turn-unsaved" "MASC_CLAUDE_UNSAVED")
+         ]
+         (fun cli_path ->
+           let run input_source =
+             match run_keeper_turn ~input_source ~base_path ~cli_path ~goal:"UNSAVED" () with
+             | Error error -> fail (Agent_core.Error.to_string error)
+             | Ok turn ->
+               check string "response" "MASC_CLAUDE_UNSAVED" (keeper_response_text turn)
+           in
+           List.iter run [ history; sessionless; sessionless ];
+           let launches =
+             In_channel.with_open_bin argv_marker In_channel.input_lines
+             |> List.map (fun line ->
+               Yojson.Safe.from_string line
+               |> Yojson.Safe.Util.to_list
+               |> List.map Yojson.Safe.Util.to_string)
+           in
+           let resumes argv = List.exists (String.starts_with ~prefix:"--resume") argv in
+           match launches with
+           | [ first; second; third ] ->
+             check bool "a Keeper history start saves its session" false
+               (List.mem "--no-session-persistence" first);
+             List.iter
+               (fun (label, argv) ->
+                  check bool (label ^ " saves no session") true
+                    (List.mem "--no-session-persistence" argv);
+                  check bool (label ^ " resumes nothing") false (resumes argv))
+               [ "a sessionless run after a saved session", second
+               ; "a sessionless run after an unsaved session", third
+               ]
+           | launches -> failf "expected three turn launches, saw %d" (List.length launches)))
+;;
+
+(* A sessionless run between two Keeper history runs on one base path and
+   name settles nothing: the second history run resumes the session the
+   first one saved, never the one the client did not save. *)
+let test_a_sessionless_run_leaves_the_saved_session_to_resume () =
+  let base_path = temp_workspace () in
+  let argv_marker = Filename.concat base_path "between-argv.jsonl" in
+  let sessionless = Masc.Keeper_request_source.(Sessionless Completion_review) in
+  let history =
+    Masc.Keeper_request_source.Keeper_history
+      { trace_id = fixture_trace_with_no_completed_turn }
+  in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture
+         ~argv_marker
+         [ Emit (assistant ~turn_id:"turn-between" "MASC_CLAUDE_BETWEEN")
+         ; Emit (result ~turn_id:"turn-between" "MASC_CLAUDE_BETWEEN")
+         ]
+         (fun cli_path ->
+           let run input_source =
+             match run_keeper_turn ~input_source ~base_path ~cli_path ~goal:"BETWEEN" () with
+             | Error error -> fail (Agent_core.Error.to_string error)
+             | Ok turn ->
+               check string "response" "MASC_CLAUDE_BETWEEN" (keeper_response_text turn)
+           in
+           List.iter run [ history; sessionless; history ];
+           let launches =
+             In_channel.with_open_bin argv_marker In_channel.input_lines
+             |> List.map (fun line ->
+               Yojson.Safe.from_string line
+               |> Yojson.Safe.Util.to_list
+               |> List.map Yojson.Safe.Util.to_string)
+           in
+           let session_of ~prefix argv =
+             List.find_map
+               (fun arg ->
+                  if String.starts_with ~prefix arg
+                  then
+                    Some
+                      (String.sub arg (String.length prefix)
+                         (String.length arg - String.length prefix))
+                  else None)
+               argv
+           in
+           match launches with
+           | [ first; second; third ] ->
+             let saved = session_of ~prefix:"--session-id=" first in
+             let unsaved = session_of ~prefix:"--session-id=" second in
+             check bool "the first history run names its session" true (Option.is_some saved);
+             check bool "the sessionless run starts a session of its own" false
+               (Option.equal String.equal saved unsaved);
+             check (option string) "the second history run resumes the saved session" saved
+               (session_of ~prefix:"--resume=" third)
+           | launches -> failf "expected three turn launches, saw %d" (List.length launches)))
+;;
+
 (* The suite drives two runners under different keeper names, and the session
    store is keyed by that name: the main runner uses [claude-fixture] and
    [run_direct_attempt] uses [claude-pre-dispatch]. Loading under a fixed name
@@ -2108,6 +2219,78 @@ let load_state ?(keeper_name = "claude-fixture") base_path =
   | Error detail -> fail detail
   | Ok None -> fail "Claude Code current-owner state disappeared"
   | Ok (Some state) -> state
+;;
+
+(* The owner stops a sessionless run: a transient failure. It ends as the
+   run's success does, with the binding the claim found, so the next Keeper
+   history run resumes the session the first one saved. *)
+let test_a_stopped_sessionless_run_leaves_the_saved_session_to_resume () =
+  let base_path = temp_workspace () in
+  let argv_marker = Filename.concat base_path "stopped-argv.jsonl" in
+  let history =
+    Masc.Keeper_request_source.Keeper_history
+      { trace_id = fixture_trace_with_no_completed_turn }
+  in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       with_fixture
+         ~argv_marker
+         [ Emit (assistant ~turn_id:"turn-stopped" "MASC_CLAUDE_STOPPED")
+         ; Emit (result ~turn_id:"turn-stopped" "MASC_CLAUDE_STOPPED")
+         ]
+         (fun cli_path ->
+           let run_history () =
+             match run_keeper_turn ~input_source:history ~base_path ~cli_path ~goal:"STOPPED" () with
+             | Error error -> fail (Agent_core.Error.to_string error)
+             | Ok (_ : Runtime_agent.run_result) -> ()
+           in
+           run_history ();
+           let before = load_state base_path in
+           (match
+              run_keeper_turn
+                ~input_source:Masc.Keeper_request_source.(Sessionless Completion_review)
+                ~base_path
+                ~cli_path
+                ~goal:"STOPPED"
+                ~on_event:(function
+                  | Agent_core.Types.MessageStop -> raise Keeper_registry_types.Operator_interrupt
+                  | _ -> ())
+                ()
+            with
+            | exception exn when Keeper_registry_types.is_operator_interrupt exn -> ()
+            | exception exn -> fail (Printexc.to_string exn)
+            | Ok _ | Error _ -> fail "the owner's stop was converted to a run result");
+           check bool "the stopped run leaves the binding it found" true
+             ({ (load_state base_path) with updated_at = before.updated_at } = before);
+           run_history ();
+           let launches =
+             In_channel.with_open_bin argv_marker In_channel.input_lines
+             |> List.map (fun line ->
+               Yojson.Safe.from_string line
+               |> Yojson.Safe.Util.to_list
+               |> List.map Yojson.Safe.Util.to_string)
+           in
+           let session_of ~prefix argv =
+             List.find_map
+               (fun arg ->
+                  if String.starts_with ~prefix arg
+                  then
+                    Some
+                      (String.sub arg (String.length prefix)
+                         (String.length arg - String.length prefix))
+                  else None)
+               argv
+           in
+           match launches with
+           | [ first; stopped; third ] ->
+             let saved = session_of ~prefix:"--session-id=" first in
+             check bool "the first history run names its session" true (Option.is_some saved);
+             check bool "the stopped run was unsaved" true
+               (List.mem "--no-session-persistence" stopped);
+             check (option string) "the next history run resumes the saved session" saved
+               (session_of ~prefix:"--resume=" third)
+           | launches -> failf "expected three turn launches, saw %d" (List.length launches)))
 ;;
 
 let prompt_history path =
@@ -7984,6 +8167,18 @@ let () =
             "tools-support false passes an empty strict MCP set"
             `Quick
             test_tools_support_false_passes_an_empty_strict_mcp_set
+        ; test_case
+            "a sessionless input starts unsaved and never resumes"
+            `Quick
+            test_sessionless_input_starts_unsaved_and_never_resumes
+        ; test_case
+            "a sessionless run leaves the saved session to resume"
+            `Quick
+            test_a_sessionless_run_leaves_the_saved_session_to_resume
+        ; test_case
+            "a stopped sessionless run leaves the saved session to resume"
+            `Quick
+            test_a_stopped_sessionless_run_leaves_the_saved_session_to_resume
         ; test_case
             "post-effect transport enters recovery"
             `Quick

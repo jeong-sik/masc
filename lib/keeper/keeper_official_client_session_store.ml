@@ -2255,7 +2255,7 @@ let revert_claim ~base_path ~keeper_name ~expected ~restore ~reverted_at =
   in
   Log.Keeper.info
     ~keeper_name
-    "reverted untransmitted official-client claim owner_epoch=%s"
+    "reverted official-client claim owner_epoch=%s"
     owner_epoch;
   Ok restored
 ;;

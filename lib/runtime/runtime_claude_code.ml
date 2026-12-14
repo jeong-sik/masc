@@ -152,6 +152,7 @@ type image_input = Runtime_official_client_tool.image_input =
 
 type session_mode =
   | Start
+  | Start_unsaved
   | Resume of { session_id : string }
 
 type prompt_notations =
@@ -2313,9 +2314,9 @@ let parse_result_header fields =
    UUID rather than [expected_session_id] (measured 2026-11-27, #54540).
    Validate the header once here and pass it into [parse_result_body] so the
    fields are not parsed twice; every other start-up result frame -- any
-   [Start] launch, any non-error or non-execution-error result, or any frame
-   without a non-blank [startup_failure_reason] -- still fails closed on a
-   session mismatch. *)
+   [Start] or [Start_unsaved] launch, any non-error or non-execution-error
+   result, or any frame without a non-blank [startup_failure_reason] -- still
+   fails closed on a session mismatch. *)
 let startup_result_identity ~session_mode ~expected_session_id fields =
   let stage = "result message" in
   let* session_id = required_string stage "session_id" fields in
@@ -2326,7 +2327,7 @@ let startup_result_identity ~session_mode ~expected_session_id fields =
     Ok (turn_id, header)
   else
     match session_mode with
-    | Start ->
+    | Start | Start_unsaved ->
       session_id_mismatch_error ~stage ~received:session_id ~expected:expected_session_id
     | Resume _ ->
       let* header = parse_result_header fields in
@@ -3358,6 +3359,11 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
     @ [ "--permission-mode"; "dontAsk" ]
     @ (match session_mode with
        | Start -> [ "--session-id=" ^ session_id ]
+       (* Claude Code 2.1.346 [--help]: "Don't save sessions to disk; they
+          can't be resumed (only works with --print)". This launch is print
+          mode, as [--input-format stream-json] below needs. The session id
+          still names the launch: the result frames carry it. *)
+       | Start_unsaved -> [ "--session-id=" ^ session_id; "--no-session-persistence" ]
        | Resume { session_id } -> [ "--resume=" ^ session_id ])
     @ [ "--mcp-config"; mcp_config dynamic_tools; "--strict-mcp-config" ]
     @ [ Runtime_native_tools.claude_setting_sources_arg ]
@@ -3501,7 +3507,7 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
     ~subscription
     ~resumed:
       (match session_mode with
-       | Start -> false
+       | Start | Start_unsaved -> false
        | Resume _ -> true)
     ~rate_limits:Turn_rate_limits.empty
     ~api_error_cause:None
@@ -3667,7 +3673,7 @@ let validate_prompt config ~session_mode ~prompt =
     match session_mode with
     | Resume { session_id } when String.trim session_id = "" ->
       Error (Invalid_config "resume session_id must not be empty")
-    | Start | Resume _ -> Ok ()
+    | Start | Start_unsaved | Resume _ -> Ok ()
 ;;
 
 let validate_dynamic_tools tools =
@@ -3872,7 +3878,7 @@ let run_turn ?(dynamic_tools = []) ?reasoning_effort ?(session_mode = Start)
     in
     let session_id =
       match session_mode with
-      | Start -> Random_id.uuid_v7 ()
+      | Start | Start_unsaved -> Random_id.uuid_v7 ()
       | Resume { session_id } -> session_id
     in
     Log.Runtime_agent.info

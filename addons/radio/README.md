@@ -629,6 +629,24 @@ time sets the deadline. A retry or worker restart cannot refresh an old item.
 The same article in both feeds produces one lead with the longer deadline.
 If you remove that feed, the other feed's original deadline applies when
 the newsroom has already seen the article there.
+
+If the publisher changes a headline at the same URL and publication time,
+the station withdraws the previous recommendation and any reading still
+waiting to air. A replacement gets a fresh item ID. Read the source again
+before recommending or presenting it. The previous entry keeps its title,
+source and approved words. Its `superseded_by` field links to the replacement
+when available. Existing deadlines still apply. A bulletin that has started
+keeps its original credit and does not replay.
+
+If headlines disagree, or the publication time conflicts with the first
+observation, the desk sets that story aside. Check `news.refresh.conflicts`
+for the number of disputed URLs in that refresh. Other stories continue.
+The newsroom needs a successful refresh of the selected feeds with one
+headline and the original publication time before offering the story
+again. Withdrawing its sources ends the hold permanently. The station
+can detect headline and date changes in a feed. Editors must still check
+the original for changes to the text of the story.
+
 Only an active channel receives leads. The current presenter receives one
 Patchbay notification per batch of new articles on the microphone cable.
 Rehearsal holds the alert. The worker checks for changes in the live roster

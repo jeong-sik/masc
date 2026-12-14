@@ -127,7 +127,8 @@ def parse_feed(key: str, raw: bytes, now: float) -> list[dict]:
             continue
         if not title or any(c in title for c in "<>"):
             continue
-        latest.setdefault(url, {
+        # Preserve contradictory editions for the desk even within one feed.
+        latest.setdefault((url, published, " ".join(title.split())), {
             "source_id": key, "publisher": publisher.label, "url": url, "published_at": published,
             "expires_at": expires, "title": title,
         })
@@ -341,15 +342,22 @@ async def refresh_news(air, home, fetch=fetch_feed):
         host, _, start, end = air.effective_host(ch, now, st.tz())
         if not host or not start <= now < end:
             continue
+        copies = {}
+        for key in keys:
+            for article in by_source.get(key, []):
+                if article["published_at"] <= now < article["expires_at"]:
+                    copies.setdefault(article["url"], []).append(article)
         new_ids = []
+        conflicts = 0
+        complete = all(key in by_source for key in keys)
         with air.store.transaction():
-            for key in keys:
-                for article in by_source.get(key, []):
-                    if not article["published_at"] <= now < article["expires_at"]:
-                        continue
-                    saved = air.store.accept_lead(ch.id, article, now)
-                    if saved is not None:
-                        new_ids.append(saved)
+            for versions in copies.values():
+                saved, conflict = air.store.accept_news_copies(
+                    ch.id, versions, now, withdraw=air.scripts.dismiss_newsroom, complete=complete,
+                )
+                conflicts += int(conflict)
+                if saved is not None:
+                    new_ids.append(saved)
             # Existing Patchbay mic cable. No separate periodic Keeper wake.
             if new_ids:
                 notify_desk(air, ch.id, new_ids[0], now, new_ids)
@@ -371,6 +379,7 @@ async def refresh_news(air, home, fetch=fetch_feed):
             "available": [key for key in keys if key in by_source],
             "unavailable": [key for key in keys if key not in by_source],
             "new_items": len(new_ids),
+            "conflicts": conflicts,
         }
 
 

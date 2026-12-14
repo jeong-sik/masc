@@ -83,8 +83,9 @@ def never_fetch(url: str) -> bytes:
 
 
 class Sources(BaseHTTPRequestHandler):
-    """A local stand-in for the musl sources, on 127.0.0.1 only: /cut and /garbage
-    answer the two ways a broken link or a proxy does, /good serves the whole tarball."""
+    """A local stand-in for the musl sources, on 127.0.0.1 only: /cut, /garbage
+    and /negative-chunk answer the ways a broken link or a proxy does, /good
+    serves the whole tarball."""
 
     def do_GET(self) -> None:  # noqa: N802 - the name http.server calls
         self.close_connection = True
@@ -96,6 +97,12 @@ class Sources(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(MUSL_RELEASE) * 10))
             self.end_headers()
             self.wfile.write(MUSL_RELEASE[:64])
+        elif self.path.startswith("/negative-chunk/"):
+            # A chunked reply whose first chunk size is a negative number.
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"-5\r\nhello\r\n0\r\n\r\n")
         else:
             self.send_response(200)
             self.send_header("Content-Length", str(len(MUSL_RELEASE)))
@@ -231,6 +238,10 @@ class ExecShimNotices(unittest.TestCase):
         self.assertRefused(shim_notices.fetch_url(f"{base}/cut/musl-1.2.5.tar.gz"), "/cut/", "IncompleteRead")
         # BadStatusLine shows the line it was given, not its own name.
         self.assertRefused(shim_notices.fetch_url(f"{base}/garbage/musl-1.2.5.tar.gz"), "/garbage/", "not http at all")
+        # A negative chunk size is a ValueError, which is neither an OSError nor an HTTPException.
+        self.assertRefused(shim_notices.fetch_url(f"{base}/negative-chunk/musl-1.2.5.tar.gz"), "/negative-chunk/", "non-negative")
+        # So is a URL that has no scheme.
+        self.assertRefused(shim_notices.fetch_url("musl-1.2.5.tar.gz"), "unknown url type")
         self.assertEqual(MUSL_RELEASE, shim_notices.fetch_url(f"{base}/good/musl-1.2.5.tar.gz"))
 
     def test_a_reply_cut_off_mid_body_moves_on_to_the_next_source(self) -> None:
@@ -250,6 +261,18 @@ class ExecShimNotices(unittest.TestCase):
         good = f"{base}/good/musl-1.2.5.tar.gz"
         with mock.patch.object(shim_notices, "MUSL_SOURCE_URLS",
                                (f"{base}/garbage/musl-{{version}}.tar.gz", f"{base}/good/musl-{{version}}.tar.gz")):
+            self.musl = shim_notices.musl_notice(installed(INSTALLED_MUSL), shim_notices.fetch_url, PINS)
+        self.assertIsInstance(self.musl, shim_notices.MuslNotice)
+        self.assertEqual((good, MUSL_COPYRIGHT), (self.musl.source, self.musl.data))
+        self.assertEqual(1, self.package("amd64"))
+        provenance = json.loads(members_of(self.dist / shim_notices.notices_asset("amd64"))[shim_notices.PROVENANCE])
+        self.assertEqual(good, provenance["musl"]["source"])
+
+    def test_a_negative_chunk_size_moves_on_to_the_next_source(self) -> None:
+        base = self.local_sources()
+        good = f"{base}/good/musl-1.2.5.tar.gz"
+        with mock.patch.object(shim_notices, "MUSL_SOURCE_URLS",
+                               (f"{base}/negative-chunk/musl-{{version}}.tar.gz", f"{base}/good/musl-{{version}}.tar.gz")):
             self.musl = shim_notices.musl_notice(installed(INSTALLED_MUSL), shim_notices.fetch_url, PINS)
         self.assertIsInstance(self.musl, shim_notices.MuslNotice)
         self.assertEqual((good, MUSL_COPYRIGHT), (self.musl.source, self.musl.data))

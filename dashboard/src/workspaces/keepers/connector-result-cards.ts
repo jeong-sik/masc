@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { ActionSteps, OccurrenceChart, statusTone } from './connector-operation-views'
 import { Artwork, FrameDiagram, RecordingRow } from './connector-studio-cards'
 import { ConnectorProperties } from './connector-properties'
 import { ConnectorLetter } from './connector-letter'
@@ -80,20 +81,7 @@ function visual(item: ConnectorItem) {
       `
     case 'code':
       return html`<pre dir="ltr" className="connector-snippet"><code>${preview.source}</code></pre>`
-    case 'occurrences': {
-      const max = preview.buckets.reduce((peak, [, n]) => Math.max(peak, n), 1)
-      const label = `${preview.period} · 발생 수 ${preview.buckets.map(([, n]) => n).join(', ')}`
-      return html`
-        <div className="connector-occurrences" role="img" aria-label=${label}>
-          <small>${preview.period}</small>
-          <div dir="ltr">${preview.buckets.map(([time, n]) => html`
-            <span key=${time} title=${`${time} · ${n}건`}>
-              <i style=${{ height: `${n / max * 100}%` }}></i>
-            </span>`)}
-          </div>
-        </div>
-      `
-    }
+    case 'occurrences': return html`<${OccurrenceChart} period=${preview.period} buckets=${preview.buckets} />`
     case 'swatches':
       return html`
         ${preview.layout && html`<${FrameDiagram} title=${item.title} layout=${preview.layout} />`}
@@ -136,6 +124,7 @@ function messageTime(timestamp: string) {
 
 function cardMetadata(field: Dimension, value: string | undefined) {
   if (value === undefined) return
+  if (field === 'commit' && /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(value)) return value.slice(0, 8)
   if (field === 'size' && /^\d+ B$/.test(value)) {
     const bytes = Number(value.slice(0, -2))
     if (Number.isSafeInteger(bytes) && bytes >= 1024) {
@@ -148,7 +137,7 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   }
   // Numeric diagnostic levels can use different scales across editors.
   // Keep the source value and label the field only in the card view.
-  const label = field === 'likes' || field === 'parent' || field === 'subtasks' || field === 'approval' || field === 'due'
+  const label = field === 'step' || field === 'attempt' || field === 'likes' || field === 'parent' || field === 'subtasks' || field === 'approval' || field === 'due'
     || field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
     || field === 'replies' || field === 'files' || field === 'comments' || field === 'version'
     || field === 'runNumber' || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
@@ -215,12 +204,17 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
           ${item.tags.map((tag, i) => html`<span key=${i}>${tag}</span>`)}
         </span>`
         const Symbol = field === 'channel' && item.kind === 'message' ? undefined : fieldIcons[field]
-        return html`<span key=${field} data-field=${field} title=${columnNames[field]}
+        const operational = ['deployment', 'test', 'log', 'alert'].includes(item.kind)
+        const stamp = operational && (field === 'start' || field === 'end' || field === 'updated')
+          && value && /^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(value) ? value : undefined
+        return html`<span key=${field} data-field=${field} title=${field === 'commit' || stamp ? value : columnNames[field]}
+          data-tone=${operational && (field === 'status' || field === 'level') ? statusTone(value) : undefined}
           data-value=${field === 'status' || field === 'level' ? value : undefined}>
           ${Symbol && html`<${Symbol} size=${13} aria-hidden="true" />`}
           ${(field === 'firstSeen' || field === 'lastSeen') && html`<small>${columnNames[field]}</small>`}
-          ${item.kind === 'task' && field === 'start' && html`<small>시작</small>`}
-          <bdi>${cardMetadata(field, value)}</bdi>
+          ${((item.kind === 'task' && field === 'start') || (operational && ['start', 'end', 'elapsed', 'environment', 'source'].includes(field)))
+            && html`<small>${columnNames[field]}</small>`}
+          ${stamp ? html`<time dateTime=${stamp}>${messageTime(stamp)}</time>` : html`<bdi>${cardMetadata(field, value)}</bdi>`}
         </span>`
       })}
       ${item.kind === 'pull_request' && html`<${ChangeBar} item=${item} />`}
@@ -237,10 +231,12 @@ function ResultRow({ item, service, index }: {
   if (item.recording) return html`<${RecordingRow} item=${item} recording=${item.recording} index=${index} />`
   if (item.mail) return html`<${ConnectorLetter} item=${item} mail=${item.mail} />`
   if (item.agenda) return html`<${ConnectorAgenda} item=${item} agenda=${item.agenda} />`
-  const more = item.bodyFormat && !item.excerpt ? '세부 정보' : '여기서 보기'
+  const ops = item.kind === 'deployment' || item.kind === 'test' || item.kind === 'alert'
+  const more = (item.bodyFormat || ops) && !item.excerpt ? '세부 정보' : '여기서 보기'
   const destination = serviceName[service]
   const metadata = (Object.keys(item.metadata) as Dimension[]).filter(field =>
     !((field === 'host' || field === 'service') && item.metadata[field] === item.title))
+  const detail = ops ? metadata.some(field => !['status', 'step', 'elapsed', 'attempt', 'runNumber'].includes(field)) : metadata.length > 0
   return html`
     <li className="connector-row" data-kind=${item.kind} data-open=${open}>
       ${itemMark(item, index)}
@@ -256,6 +252,7 @@ function ResultRow({ item, service, index }: {
           <${Metadata} item=${item} fields=${metadata} />
         `}
       </div>
+      ${!!item.steps?.length && html`<${ActionSteps} steps=${item.steps} />`}
       ${!!item.properties?.length && html`<${ConnectorProperties} fields=${item.properties} />`}
       ${item.missingBlocks && html`<small className="ck-missing">일부 블록이 결과에 포함되지 않았습니다.</small>`}
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
@@ -276,7 +273,7 @@ function ResultRow({ item, service, index }: {
           첨부 ${item.files.length}개 중 ${PREVIEW_ROWS}개 표시 · 여기서 보기로 모두 열기
         </small>`}
       `}
-      ${(item.excerpt || (!item.bodyFormat && item.bodyText) || metadata.length > 0 || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
+      ${(item.excerpt || (!item.bodyFormat && item.bodyText) || detail || item.timestamp || (item.files?.length ?? 0) > PREVIEW_ROWS)
         && item.kind !== 'video' && html`
         <button type="button" className="connector-local" aria-expanded=${open}
           aria-label=${item.title + ' ' + (open ? '접기' : more)} onClick=${() => setOpen(!open)}>

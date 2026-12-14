@@ -2,8 +2,20 @@ import { languageTagOfPath } from '../../components/common/source-payload'
 import { portraitSource, resultImage } from './connector-media'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, hasError, markdownBody, meta, operations, serviceLink, type ConnectorItem, type Registration, type Row, type Template,
+  collection, hasError, markdownBody, meta, operations, serviceLink, type ConnectorItem, type ConnectorPerson, type Registration, type Row, type Template,
 } from './connector-model'
+
+export function githubPerson(field: ConnectorPerson['field'], raw: unknown): ConnectorPerson | undefined {
+  const account = asRecord(raw)
+  const login = asString(account?.login)
+  if (!account || hasError(account) || !login || login === '[REDACTED]') return
+  const avatar = portraitSource([account.avatar_url, account.avatarUrl],
+    value => resultImage(value, 'avatars.githubusercontent.com'))
+  const href = serviceLink(account.html_url ?? account.url, 'github.com') ?? undefined
+  const display = asString(account.name)
+  const name = display && display !== '[REDACTED]' ? display : login
+  return { field, name, avatar, href, handle: name === login ? undefined : login }
+}
 
 function repository(row: Row) {
   const base = asRecord(asRecord(row.base)?.repo)

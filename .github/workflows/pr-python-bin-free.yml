@@ -45,6 +45,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          # The exec shim notices suite answers through a http.server it starts
+          # on 127.0.0.1; nothing leaves the runner.
           for suite in \
             test/test_release_dashboard_bundle.py \
             test/test_package_macos_runtime.py \
@@ -53,7 +55,8 @@ jobs:
             test/test_installer_upgrade.py \
             test/test_installer_uninstall.py \
             test/test_install_runtime_setup.py \
-            test/test_onboarding_journey.py
+            test/test_onboarding_journey.py \
+            scripts/tests/test_package_exec_shim_notices.py
           do
             echo "::group::${suite}"
             python3 "${suite}" -v

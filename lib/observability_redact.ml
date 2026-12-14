@@ -221,11 +221,13 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
             sum + 1 + key_len + 1 + member_len)
           0 members
       in
-      (* [cut] is set once a member has been shrunk: the document then differs
-         from the input and takes the marker, and the members after it still
-         get their turn. *)
-      let rec keep acc used cut = function
-        | [] -> (List.rev acc, used, cut || had_truncated)
+      (* [need] says this object must end with the marker: the input already
+         had one, a member was dropped here, or a shrunk member is a cut
+         string that carries no marker of its own. A shrunk member whose value
+         is an object or an array marks the cut there and leaves no second
+         marker here, and the members after it still get their turn. *)
+      let rec keep acc used need = function
+        | [] -> (List.rev acc, used, need || had_truncated)
         | (key, value) :: rest ->
           let comma_before_key = match acc with [] -> 0 | _ :: _ -> 1 in
           let has_rest = match rest with [] -> false | _ :: _ -> true in
@@ -233,14 +235,14 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
             comma_before_key + serialized_len (`String key) + 1
           in
           let val_len = serialized_len value in
-          let marker_reserved = has_rest || had_truncated || cut in
+          let marker_reserved = has_rest || had_truncated || need in
           let rem_if_whole =
             budget - used - entry_overhead
             - (if marker_reserved then marker_reserve_if_cut else 0)
           in
           if val_len <= rem_if_whole then
             keep ((key, value) :: acc)
-              (used + entry_overhead + val_len) cut rest
+              (used + entry_overhead + val_len) need rest
           else
             let child_can_self_mark =
               match value with
@@ -248,12 +250,13 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
               | `String _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ ->
                 false
             in
-            let need_parent_marker =
-              had_truncated || cut || has_rest || not child_can_self_mark
-            in
+            (* The marker is also reserved before the shrink when this object
+               may still end with one: a cut string needs it, and so does a
+               later member that does not fit. *)
+            let marker_reserved = marker_reserved || not child_can_self_mark in
             let rem_for_shrunk =
               budget - used - entry_overhead
-              - (if need_parent_marker then marker_reserve_if_cut else 0)
+              - (if marker_reserved then marker_reserve_if_cut else 0)
             in
             if rem_for_shrunk < min_budget then (List.rev acc, used, true)
             else
@@ -274,7 +277,8 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
               in
               if val'_len <= rem_for_shrunk then
                 keep ((key, val') :: acc)
-                  (used + entry_overhead + val'_len) true rest
+                  (used + entry_overhead + val'_len)
+                  (need || child_unmarked) rest
               else (List.rev acc, used, true)
       in
       let kept, used, need_marker = keep [] 2 false fields in

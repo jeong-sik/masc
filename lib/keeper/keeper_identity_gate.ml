@@ -38,20 +38,30 @@ let provider_authority_sha256 (provider : Provider.t) =
   Agent_core_sha256.(authority |> Yojson.Safe.to_string |> digest_string |> to_hex)
 ;;
 
-let gate_input ~provider ~remote_name ~arguments ~input_schema ~read_only =
+(* The account is written only when it is not the default one, and then
+   whatever the number of accounts. A call to the default account keeps the
+   input it had before accounts existed, so the rules already granted still
+   match it. A field that came and went with the number of accounts would
+   let a rule granted to one account match another's call once the first
+   was detached. *)
+let gate_input ~provider ~account ~remote_name ~arguments ~input_schema ~read_only =
   `Assoc
-    [ "provider_id", `String provider.Provider.id
-    ; "provider_authority_sha256", `String (provider_authority_sha256 provider)
-    ; "remote_name", `String remote_name
-    ; "arguments", arguments
-    ; "input_schema", input_schema
-    ; "read_only", (match read_only with Some value -> `Bool value | None -> `Null)
-    ]
+    ([ "provider_id", `String provider.Provider.id
+     ; "provider_authority_sha256", `String (provider_authority_sha256 provider)
+     ]
+     @ (if Keeper_oauth_account.is_default account then []
+        else [ "account", `String (Keeper_oauth_account.to_string account) ])
+     @ [ "remote_name", `String remote_name
+       ; "arguments", arguments
+       ; "input_schema", input_schema
+       ; "read_only", (match read_only with Some value -> `Bool value | None -> `Null)
+       ])
 ;;
 
 type replay_call = {
   input : Yojson.Safe.t;
   provider_id : string;
+  account : Keeper_oauth_account.t;
   provider_authority_sha256 : string option;
   remote_name : string;
   arguments : Yojson.Safe.t;
@@ -110,6 +120,20 @@ let replay_of_gate_input input =
       | [ _ ] -> Error "approved identity_call provider_authority_sha256 is invalid"
       | _ -> Error "approved identity_call repeats provider_authority_sha256"
     in
+    let* account =
+      match field "account" fields with
+      | [] -> Ok Keeper_oauth_account.default
+      | [ `String name ] ->
+        (match Keeper_oauth_account.of_string name with
+         | Error problem -> Error ("approved identity_call account is invalid: " ^ problem)
+         (* Written by leaving the field out; a second spelling of the same
+            call would be a second input for one approval. *)
+         | Ok account when Keeper_oauth_account.is_default account ->
+           Error "approved identity_call names the default account, which is written by leaving account out"
+         | Ok account -> Ok account)
+      | [ _ ] -> Error "approved identity_call account must be a string"
+      | _ -> Error "approved identity_call repeats account"
+    in
     let* remote_name = required_string "remote_name" fields in
     let* arguments = required "arguments" fields in
     let* input_schema =
@@ -127,10 +151,10 @@ let replay_of_gate_input input =
     in
     let* () =
       reject_unknown
-        ~allowed:[ "provider_id"; "provider_authority_sha256"; "remote_name";
+        ~allowed:[ "provider_id"; "provider_authority_sha256"; "account"; "remote_name";
                    "arguments"; "input_schema"; "read_only" ] fields
     in
-    Ok { input; provider_id; provider_authority_sha256; remote_name; arguments;
+    Ok { input; provider_id; account; provider_authority_sha256; remote_name; arguments;
          input_schema; read_only }
   | _ -> Error "approved identity_call input must be an object"
 ;;
@@ -152,7 +176,10 @@ let validate_replay_provider ~(provider : Provider.t) (call : replay_call) =
    payload and are not read; a field in them named like a command is the
    remote tool's business, not this call's summary. *)
 let call_summary (call : replay_call) =
-  String_util.first_nonblank_line (call.provider_id ^ "/" ^ call.remote_name)
+  let surface = call.provider_id ^ "/" ^ call.remote_name in
+  String_util.first_nonblank_line
+    (if Keeper_oauth_account.is_default call.account then surface
+     else surface ^ " as " ^ Keeper_oauth_account.to_string call.account)
 ;;
 
 let decide
@@ -217,6 +244,7 @@ let send_call
       ~(config : Workspace.config)
       ~(meta : keeper_meta)
       ~provider
+      ~account
       ~remote_name
       ~arguments
       ~input_schema
@@ -231,6 +259,7 @@ let send_call
       ~config
       ~keeper_name:meta.name
       ~provider
+      ~account
       ~remote_name
       ~arguments
       ~catalog_authority:
@@ -305,6 +334,62 @@ let observed_of_call_result ~tool_name ~start_time ~answer ~read =
           ~effect_disposition:Tool_result.Effect_outcome_unknown)
 ;;
 
+(* Which account a model call reaches, and the arguments the service is
+   sent. The account argument is masc's unless the service's own schema
+   declares it, and masc's is removed: the service never declared it, and
+   the approval records the account in its own field.
+
+   A tool offered with several accounts takes the one the call names. A tool
+   offered with one takes no account argument, but a model that saw several
+   in an earlier turn may still send one: naming the one account is
+   accepted, and naming another is refused rather than sent as this one. *)
+let account_of_call (offered : Keeper_identity_tools.offered_tool) arguments =
+  let parameter = Keeper_identity_tools.account_parameter in
+  let choice = offered.Keeper_identity_tools.account_choice in
+  let accounts = Keeper_identity_tools.choice_accounts choice in
+  let names = String.concat ", " (List.map Keeper_oauth_account.to_string accounts) in
+  let named fields =
+    ( List.filter (fun (name, _) -> String.equal name parameter) fields
+    , `Assoc (List.filter (fun (name, _) -> not (String.equal name parameter)) fields) )
+  in
+  let pick name rest =
+    match
+      List.find_opt
+        (fun account -> String.equal (Keeper_oauth_account.to_string account) name)
+        accounts
+    with
+    | Some account -> Ok (account, rest)
+    | None ->
+      Error
+        (Printf.sprintf "%s %S is not one this tool can use; name one of: %s" parameter name
+           names)
+  in
+  match choice, arguments with
+  | Keeper_identity_tools.Only account, _
+    when Keeper_identity_tools.schema_takes_account
+           offered.Keeper_identity_tools.remote_input_schema ->
+    Ok (account, arguments)
+  | Keeper_identity_tools.Only account, `Assoc fields ->
+    (match named fields with
+     | [], _ -> Ok (account, arguments)
+     | [ (_, `String name) ], rest -> pick name rest
+     | [ _ ], _ -> Error (Printf.sprintf "%s must be a string naming %s" parameter names)
+     | _ :: _ :: _, _ -> Error (Printf.sprintf "%s is given more than once" parameter))
+  (* Not an object: there is no account argument to read, and the schema
+     check answers the arguments as before. *)
+  | Keeper_identity_tools.Only account, _ -> Ok (account, arguments)
+  | Keeper_identity_tools.Named_by_call _, `Assoc fields ->
+    (match named fields with
+     | [ (_, `String name) ], rest -> pick name rest
+     | [], _ -> Error (Printf.sprintf "%s is required; name one of: %s" parameter names)
+     | [ _ ], _ -> Error (Printf.sprintf "%s must be a string naming one of: %s" parameter names)
+     | _ :: _ :: _, _ -> Error (Printf.sprintf "%s is given more than once" parameter))
+  | Keeper_identity_tools.Named_by_call _, _ ->
+    Error
+      (Printf.sprintf "the arguments are not an object, so they name no %s; name one of: %s"
+         parameter names)
+;;
+
 let agent_tool
       ?transports
       ?(accepts_image_input = false)
@@ -317,13 +402,14 @@ let agent_tool
       ~inline_ceiling_bytes
       (offered : Keeper_identity_tools.offered_tool)
   =
-  let send arguments =
+  let send ~account arguments =
     send_call
       ?transports
       ?clock
       ~config
       ~meta
       ~provider:offered.Keeper_identity_tools.provider
+      ~account
       ~remote_name:offered.Keeper_identity_tools.remote_name
       ~arguments
       ~input_schema:(Some offered.Keeper_identity_tools.remote_input_schema)
@@ -363,15 +449,28 @@ let agent_tool
       dispatch result
     in
     let start_time = Tool_timing.start () in
+    match account_of_call offered arguments with
+    | Error message ->
+      (* Nothing was asked of the Gate or sent: the model named no account
+         this tool can reach, and naming one (or none, for a tool with one
+         account) fixes it. *)
+      observe
+        (observed_failure ~tool_name ~start_time ~class_:Tool_result.Policy_rejection
+           ~effect_disposition:Tool_result.Proven_pre_effect);
+      Error
+        { Agent_core.Types.message; recoverable = true
+        ; error_class = Some Agent_core.Types.Deterministic }
+    | Ok (account, arguments) ->
     (* Provider annotations are hints, not authority to bypass this lane. *)
       let provider = offered.Keeper_identity_tools.provider in
       let provider_id = provider.Provider.id in
       let remote_name = offered.Keeper_identity_tools.remote_name in
       let call =
-        { input = gate_input ~provider ~remote_name ~arguments
+        { input = gate_input ~provider ~account ~remote_name ~arguments
                     ~input_schema:offered.Keeper_identity_tools.remote_input_schema
                     ~read_only:offered.Keeper_identity_tools.read_only
         ; provider_id
+        ; account
         ; provider_authority_sha256 = Some (provider_authority_sha256 provider)
         ; remote_name
         ; arguments
@@ -418,7 +517,7 @@ let agent_tool
            ; error_class = Some Agent_core.Types.Transient
            }
        | Keeper_gate.Allow authorization ->
-         let answer = send arguments in
+         let answer = send ~account arguments in
          let read = read_answer ~invocation answer in
          observe (observed_of_call_result ~tool_name ~start_time ~answer ~read);
          (match read with
@@ -538,6 +637,7 @@ let replay_call_with_outcome
                ~config
                ~meta
                ~provider
+               ~account:call.account
                ~remote_name:call.remote_name
                ~arguments:call.arguments
                ~input_schema:call.input_schema

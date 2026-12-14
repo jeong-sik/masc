@@ -70,6 +70,8 @@ another account is refused with `client_user_mismatch`. Make one on that page
 while signed in as each account, and enter it with `account` set to the name
 the Keeper uses for that account:
 `{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
+One Keeper can hold several of them: see
+[Several accounts of one service](#several-accounts-of-one-service).
 
 - An account with no app of its own logs in with the `default` account's.
   With no `default` app either, each login registers a client of its own;
@@ -419,6 +421,34 @@ Ask the Keeper for the next page of that search to see more. Clearing a table
 filter restores the rows already received. Loading more of the stored record
 or changing the filter does not run another search.
 
+## Several accounts of one service
+
+A Keeper can hold more than one account of a service, each under a name of
+lowercase letters, digits and `-` (1–24 characters). The first login is the
+`default` account. The dashboard has no button for another account yet; send
+`POST /api/v1/keepers/<keeper>/oauth-login` with
+`{"provider":"<service id>","account":"<name>"}` and open the URL it answers
+with. Google asks which account to sign in as.
+
+- **One account connected.** The Keeper sees the service's tools as listed,
+  and every call goes to that account, whatever its name. A call that still
+  names another account (one detached since an earlier turn) is refused.
+- **Several connected.** Each tool is offered once with a required `account`
+  argument naming one of the accounts that have it. masc removes the
+  argument before the call is approved or sent; the service never sees it.
+  A tool whose own schema already takes `account` is not offered and is
+  listed as unusable. A tool whose schema differs between accounts is
+  offered as the most recently listed account has it; a call is checked
+  against what the service lists before it is sent.
+- **Approvals.** A call to any account but `default` records the account in
+  its approval, so "always allow" for one account does not cover another.
+  Rules granted before accounts existed are the `default` account's and keep
+  matching it. An approved call runs as the account it recorded; if that
+  account was detached meanwhile, it fails rather than running as another.
+
+masc does not learn which real account a browser signed in as: the name is
+the operator's word for it.
+
 ## Detaching a service
 
 Send `POST /api/v1/keepers/oauth/disconnect` with an admin token and the body
@@ -475,6 +505,7 @@ The message names the cause.
 | client a login used | `.masc/identity/clients/<keeper>/<service>.json` -- renewal and detach use this one, because a refresh token belongs to the client it was issued to |
 | tool catalog | `.masc/identity/catalogs/<keeper>/<service>.json` |
 | detach receipt | `.masc/identity/disconnects/<keeper>/<service>.json` |
+| another account's | the same with `<account>/` before `<service>.json`; its env entries end in `__<ACCOUNT>` and its refresh token file in `.<account>` |
 
 ## Adding one more service
 

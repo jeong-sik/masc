@@ -13,8 +13,9 @@
       never parses provider or tool names, and the replay dispatch stays an
       exact match over a closed set;
     - the concrete input, {!gate_input} — provider id, a fingerprint of its
-      endpoint and credential declaration, remote tool name, arguments,
-      offered input schema and read-only hint;
+      endpoint and credential declaration, the account when it is not the
+      default one, remote tool name, arguments, offered input schema and
+      read-only hint;
     - the inversion, {!replay_of_gate_input} — this producer owns both the
       argument schema and the effect encoding, so it owns the decode.
 
@@ -26,6 +27,11 @@ val gate_operation : string
 
 val gate_input :
   provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+      (** Written as ["account"] when it is not
+          {!Keeper_oauth_account.default}, whatever the number of accounts;
+          left out for the default account, whose input is what it was
+          before a Keeper could hold several. *)
   remote_name:string ->
   arguments:Yojson.Safe.t ->
   input_schema:Yojson.Safe.t ->
@@ -35,6 +41,9 @@ val gate_input :
 type replay_call = private {
   input : Yojson.Safe.t;  (** the approved input, kept verbatim *)
   provider_id : string;
+  account : Keeper_oauth_account.t;
+      (** The account the approved call reaches: the input's ["account"],
+          or the default account when it has none. *)
   provider_authority_sha256 : string option;
   remote_name : string;
   arguments : Yojson.Safe.t;
@@ -43,7 +52,8 @@ type replay_call = private {
 }
 
 val replay_of_gate_input : Yojson.Safe.t -> (replay_call, string) result
-(** Unknown fields, duplicate fields and blank ids are rejected. A recorded
+(** Unknown fields, duplicate fields and blank ids are rejected, and so is an
+    ["account"] that is malformed or names the default account. A recorded
     approval without a schema or provider fingerprint remains readable but
     cannot authorize a call. The fingerprint contains no credential value and
     does not prove that the account behind a credential has stayed the same. *)
@@ -55,7 +65,8 @@ val validate_replay_provider :
 
 val call_summary : replay_call -> string option
 (** The one line an identity_call approval is about: the provider surface it
-    would reach, as [provider_id/remote_name]. This is the identity tool's
+    would reach, as [provider_id/remote_name], followed by [as <account>]
+    for an account that is not the default one. This is the identity tool's
     declared call summary; the submitting path and the replay engine both
     state it through this function. The arguments are the remote tool's
     payload and take no part in it. *)

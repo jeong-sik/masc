@@ -264,7 +264,7 @@ let run_with send =
   with_temp_base
   @@ fun ~base_path ->
   project_token ~base_path;
-  Keeper_identity_tools.run_call
+  Keeper_identity_tools.run_call ~account:Keeper_oauth_account.default
     ~transports:
       { Keeper_identity_tools.mcp_post
       ; token_post = never_token_post

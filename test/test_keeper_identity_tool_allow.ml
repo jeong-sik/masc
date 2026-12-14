@@ -45,6 +45,7 @@ let offered name : Identity_tools.offered_tool =
   ; read_only = None
   ; provider = provider ()
   ; remote_name = name
+  ; account_choice = Identity_tools.Only Keeper_oauth_account.default
   }
 
 (* The four Confluence write tools measured at 21.3 KB on

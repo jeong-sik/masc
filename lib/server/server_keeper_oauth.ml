@@ -486,12 +486,17 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
               names every account holding a catalog, so a login made under
               another name is not invisible. *)
            let accounts =
-             ( "accounts"
-             , `List
-                 (List.map
-                    (fun account -> `String (Keeper_oauth_account.to_string account))
-                    (Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
-                       ~provider_id:provider.Provider.id)) )
+             match
+               Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
+                 ~provider_id:provider.Provider.id
+             with
+             | Ok accounts ->
+               ( "accounts"
+               , `List
+                   (List.map
+                      (fun account -> `String (Keeper_oauth_account.to_string account))
+                      accounts) )
+             | Error problem -> "accounts_problem", `String problem
            in
            (match
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper

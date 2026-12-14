@@ -78,7 +78,8 @@ let offered ?read_only remote_name =
       ()
   with
   | Ok schema ->
-      { Identity_tools.schema; remote_input_schema; read_only; provider = provider (); remote_name }
+      { Identity_tools.schema; remote_input_schema; read_only; provider = provider (); remote_name
+      ; account_choice = Identity_tools.Only Keeper_oauth_account.default }
   | Error detail -> Alcotest.failf "fixture schema rejected: %s" detail
 
 (* A transport that records what it was asked and answers whatever the test
@@ -841,7 +842,7 @@ let test_the_external_lane_defaults_to_manual () =
 let test_the_gate_input_inverts () =
   let arguments = `Assoc [ ("key", `String "PK-1"); ("body", `String "hello") ] in
   let input =
-    Gate.gate_input ~provider:(provider ())
+    Gate.gate_input ~account:Keeper_oauth_account.default ~provider:(provider ())
       ~remote_name:"addCommentToJiraIssue" ~arguments
       ~input_schema:(`Assoc [ "type", `String "object" ])
       ~read_only:(Some false)
@@ -864,7 +865,7 @@ let test_the_gate_input_inverts () =
 
 let test_replay_requires_same_provider_authority () =
   let original = provider () in
-  let input = Gate.gate_input ~provider:original ~remote_name:"getJiraIssue"
+  let input = Gate.gate_input ~account:Keeper_oauth_account.default ~provider:original ~remote_name:"getJiraIssue"
     ~arguments:(`Assoc []) ~input_schema:(`Assoc [ "type", `String "object" ])
     ~read_only:(Some true) in
   let call = match Gate.replay_of_gate_input input with

@@ -64,11 +64,13 @@ val catalog_path :
 
 val attached_accounts :
   base_path:string -> keeper_name:string -> provider_id:string ->
-  Keeper_oauth_account.t list
+  (Keeper_oauth_account.t list, string) result
 (** The accounts this Keeper holds a catalog for at this provider: the
-    default account first when it has one, then the others by name. Empty
-    when the Keeper never attached, or when its catalog directory cannot be
-    read -- {!attached_provider_ids} is the call that tells those apart. *)
+    default account first when it has one, then the others by name. [Ok []]
+    for a Keeper that never attached; an [Error] when its catalog directory
+    is there and cannot be listed, with a reason that names no path. An
+    account whose catalog file cannot be checked is listed, and {!load}
+    says why. *)
 
 val save :
   publication:Keeper_oauth_pending.catalog_publication -> catalog ->
@@ -175,12 +177,36 @@ val refresh :
     read on this host, or, for a Remote_ssh Keeper, a session whose every
     request is sent from its endpoint. *)
 
+(** Which of the Keeper's accounts a call to an offered tool reaches. *)
+type account_choice =
+  | Only of Keeper_oauth_account.t
+      (** The service has one connected account, whatever its name: the
+          model sees the remote schema unchanged and every call goes to this
+          account, named when the turn's tools were built. *)
+  | Named_by_call of Keeper_oauth_account.t * Keeper_oauth_account.t list
+      (** The service has several: the model schema adds a required
+          {!account_parameter} listing these -- the accounts whose catalog
+          has this tool, never none -- and each call names one. *)
+
+val choice_accounts : account_choice -> Keeper_oauth_account.t list
+(** The accounts a call may reach, in the order offered. Never empty. *)
+
+val account_parameter : string
+(** ["account"]: the argument a {!Named_by_call} tool takes, which masc
+    removes before the call is approved or sent. *)
+
+val schema_takes_account : Yojson.Safe.t -> bool
+(** Whether a remote input schema names {!account_parameter} itself, as a
+    property or a required argument. Such a tool is not offered
+    {!Named_by_call}; offered {!Only}, its [account] is the service's. *)
+
 type offered_tool = {
   schema : Agent_core.Types.tool_schema;
       (** Model-facing name is the provider id prefixed onto the remote
           name. A provider is free to call something [search], and so is
           masc; the model would otherwise be handed two tools with one name
-          and no way to mean either. *)
+          and no way to mean either. For {!Named_by_call} its input schema
+          also takes {!account_parameter}. *)
   remote_input_schema : Yojson.Safe.t;
       (** The provider schema shown when this tool was offered, including
           routing annotations that must remain bound to an approval. *)
@@ -190,6 +216,7 @@ type offered_tool = {
           the same as saying no. *)
   provider : Keeper_oauth_provider.t;
   remote_name : string;
+  account_choice : account_choice;
 }
 
 type offering = {
@@ -201,8 +228,10 @@ type offering = {
           what happened. *)
 }
 
-val agent_tools : provider:Keeper_oauth_provider.t -> catalog -> offering
-(** Project a written catalog onto data a Keeper's runtime can place.
+val agent_tools :
+  provider:Keeper_oauth_provider.t -> account:Keeper_oauth_account.t -> catalog -> offering
+(** Project one account's written catalog onto data a Keeper's runtime can
+    place, every tool {!Only} that account.
 
     Data rather than closures on purpose: what runs an offered tool is
     {!Keeper_identity_gate}, which decides per call whether the durable Gate
@@ -251,6 +280,11 @@ val run_call :
   config:Workspace.config ->
   keeper_name:string ->
   provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
+      (** Whose credential the call carries. An account with no credential
+          fails the call; it is never sent as another account. A provider
+          that takes only the default account ({!Keeper_oauth_provider.accepts_account})
+          refuses any other before anything is sent. *)
   remote_name:string ->
   arguments:Yojson.Safe.t ->
   ?catalog_authority:Mcp_client.catalog_authority ->
@@ -351,7 +385,18 @@ val for_turn : base_path:string -> keeper_name:string -> offering
     contributes nothing either, and is not [unusable]: nothing is broken,
     the identity screen says off, and the audit log says who threw the
     switch. An unreadable switch store marks every declared provider
-    unusable rather than offering tools that may have been turned off. *)
+    unusable rather than offering tools that may have been turned off.
+
+    A provider with one connected account is offered as {!Only} that
+    account. One with several is offered once, each tool {!Named_by_call}
+    the accounts whose catalog lists it. Several is the count of accounts
+    listed, so one whose catalog does not read still leaves the others
+    {!Named_by_call}; it is reported as [<provider> as <account>]. A tool
+    whose schema or read-only hint differs between accounts is offered as
+    the most recently listed catalog has it: the call is checked against
+    the service's own list before sending. A tool whose remote schema
+    already takes {!account_parameter} is [unusable] when there are
+    several. *)
 
 type renewal_error =
   | Renew_transient of string

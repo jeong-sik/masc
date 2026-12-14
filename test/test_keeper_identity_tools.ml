@@ -134,7 +134,7 @@ let execute_offered ?(post = never_post) ~base_path
   let retained = ref [] in
   Identity_tools.tool_result_of_call ~base_path ~retain_artifacts:(fun roots -> retained := roots)
     ~accepts_image_input:false ~inline_ceiling_bytes:Common.max_tool_result_wire_bytes
-    (Identity_tools.run_call ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path)
+    (Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path)
        ~keeper_name:"acme-daycare" ~provider:offered.Identity_tools.provider
        ~remote_name:offered.Identity_tools.remote_name ~arguments ())
   |> fun projection -> projection.Identity_tools.tool_result
@@ -406,7 +406,7 @@ let test_names_are_namespaced_by_provider () =
   with
   | Ok (Some catalog) ->
       let offering =
-        Identity_tools.agent_tools ~provider:(provider ()) catalog
+        Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider:(provider ()) catalog
       in
       check (Alcotest.list str) "prefixed" [ "atlassian_search" ]
         (names offering)
@@ -427,7 +427,7 @@ let test_a_schema_that_cannot_be_projected_is_reported () =
   with
   | Ok (Some catalog) ->
       let offering =
-        Identity_tools.agent_tools ~provider:(provider ()) catalog
+        Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider:(provider ()) catalog
       in
       check (Alcotest.list str) "the usable one is offered"
         [ "atlassian_fine" ] (names offering);
@@ -447,7 +447,7 @@ let test_a_keeper_with_no_token_gets_a_refusal_not_a_crash () =
   with
   | Ok (Some catalog) -> (
       let offering =
-        Identity_tools.agent_tools ~provider:(provider ()) catalog
+        Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider:(provider ()) catalog
       in
       match offering.Identity_tools.offered with
       | [ offered ] -> (
@@ -504,7 +504,7 @@ let single_offered ~base_path =
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) -> (
-      let offering = Identity_tools.agent_tools ~provider:(provider ()) catalog in
+      let offering = Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider:(provider ()) catalog in
       match offering.Identity_tools.offered with
       | [ offered ] -> offered
       | _ -> Alcotest.fail "expected exactly one tool")
@@ -569,7 +569,7 @@ let test_github_cli_credential_is_what_gets_sent () =
   write_gh_identity ~base_path ~keeper_name "gho_from_device_login";
   let post, sent = recording_transport () in
   match
-    Identity_tools.run_call ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
+    Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
       ~provider:(github_provider ()) ~remote_name:"list_issues"
       ~arguments:(`Assoc []) ()
   with
@@ -586,7 +586,7 @@ let test_github_cli_credential_follows_a_relogin () =
   write_gh_identity ~base_path ~keeper_name "gho_first";
   let post, sent = recording_transport () in
   (match
-     Identity_tools.run_call ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
+     Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
        ~provider:(github_provider ()) ~remote_name:"list_issues"
        ~arguments:(`Assoc []) ()
    with
@@ -595,7 +595,7 @@ let test_github_cli_credential_follows_a_relogin () =
   write_gh_identity ~base_path ~keeper_name "gho_second";
   let post, sent = recording_transport () in
   match
-    Identity_tools.run_call ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
+    Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name
       ~provider:(github_provider ()) ~remote_name:"list_issues"
       ~arguments:(`Assoc []) ()
   with
@@ -613,7 +613,7 @@ let test_an_oauth_provider_ignores_the_gh_credential () =
   write_gh_identity ~base_path ~keeper_name "gho_not_for_atlassian";
   let post, sent = recording_transport () in
   match
-    Identity_tools.run_call ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider:(provider ())
+    Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider:(provider ())
       ~remote_name:"getJiraIssue" ~arguments:(`Assoc []) ()
   with
   | Ok _ -> Alcotest.fail "an OAuth provider spent the gh credential"
@@ -847,7 +847,7 @@ let test_an_expected_not_found_does_not_reach_for_the_catalog () =
   project_token ~base_path;
   let post, sent, calls = drifting_transport () in
   match
-    Identity_tools.run_call ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name:"acme-daycare"
+    Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post) ~config:(Masc.Workspace.default_config base_path) ~keeper_name:"acme-daycare"
       ~provider:(provider ()) ~remote_name:"aToolNobodyOffered"
       ~arguments:(`Assoc []) ()
   with
@@ -944,7 +944,7 @@ let approved_as (offered : Identity_tools.offered_tool) =
        })
 
 let call_approved_as ~post ~base_path ~approval (offered : Identity_tools.offered_tool) =
-  Identity_tools.run_call ~transports:(transports_of_post post)
+  Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post)
     ~config:(Masc.Workspace.default_config base_path) ~keeper_name:"acme-daycare"
     ~provider:offered.Identity_tools.provider ~remote_name:offered.Identity_tools.remote_name
     ~arguments:(`Assoc [ ("key", `String "PK-1") ]) ~catalog_authority:approval ()
@@ -1175,7 +1175,7 @@ let test_an_absent_tool_never_in_catalog_does_not_rediscover () =
       (Some { Mcp_client.input_schema = string_properties [ "key" ]; read_only = Some true })
   in
   (match
-     Identity_tools.run_call ~transports:(transports_of_post post)
+     Identity_tools.run_call ~account:Keeper_oauth_account.default ~transports:(transports_of_post post)
        ~config:(Masc.Workspace.default_config base_path) ~keeper_name:"acme-daycare"
        ~provider:(provider ()) ~remote_name:"neverOffered"
        ~arguments:(`Assoc []) ~catalog_authority:approval ()
@@ -1212,7 +1212,7 @@ let offer ~base_path tools =
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
-      Identity_tools.agent_tools ~provider:(provider ()) catalog
+      Identity_tools.agent_tools ~account:Keeper_oauth_account.default ~provider:(provider ()) catalog
   | Ok None | Error _ -> Alcotest.fail "the catalog did not come back"
 
 (* The effect-level cases — a declared read reaches the wire, a write and a
@@ -1719,7 +1719,7 @@ let check_a_401_is_cleared_by_one_reactive_refresh ~proactive () =
       }
   in
   match
-    Identity_tools.run_call
+    Identity_tools.run_call ~account:Keeper_oauth_account.default
       ~transports:{ Identity_tools.mcp_post; token_post; discover; endpoint_post = never_endpoint_post }
       ~config:(Masc.Workspace.default_config base_path) ~keeper_name
       ~provider ~remote_name:"getJiraIssue" ~arguments:(`Assoc []) ()
@@ -1841,7 +1841,7 @@ let test_post_send_401_does_not_refresh_and_repeat () =
   in
   let token_post ~url:_ ~headers:_ ~body:_ = Alcotest.fail "post-send 401 triggered token refresh" in
   let discover ~mcp_url:_ = Alcotest.fail "post-send 401 triggered OAuth discovery" in
-  (match Identity_tools.run_call
+  (match Identity_tools.run_call ~account:Keeper_oauth_account.default
            ~transports:{ Identity_tools.mcp_post; token_post; discover; endpoint_post = never_endpoint_post }
            ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider
            ~remote_name:"getJiraIssue" ~arguments:(`Assoc []) () with

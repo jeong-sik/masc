@@ -28,6 +28,14 @@ let existsb f =
   | a :: l0 -> (||) (f a) (existsb0 l0)
   in existsb0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
 type ('actor, 'timestamp, 'vrf_id, 'text) status =
 | Todo
 | Claimed of 'actor * 'timestamp
@@ -425,4 +433,21 @@ module VerdictDelivery =
       ((&&) ((&&) (negb deleted) (negb rejected)) (actor_eq producer owner))
       (time_eq committed at_time)
   | None -> false
+ end
+
+module VerdictConfirmation =
+ struct
+  type evidence =
+  | Queue_committed
+  | No_keeper
+  | Retry
+
+  (** val settle :
+      ('a1 -> bool) -> evidence -> 'a1 list -> 'a1 list option **)
+
+  let settle target receipt pending =
+    match receipt with
+    | Queue_committed -> Some (filter (fun r -> negb (target r)) pending)
+    | No_keeper -> Some (filter (fun r -> negb (target r)) pending)
+    | Retry -> None
  end

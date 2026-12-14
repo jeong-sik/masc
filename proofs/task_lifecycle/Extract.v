@@ -23,4 +23,5 @@ Extraction "workspace_task_lifecycle_laws.ml"
   is_active_for
   holds_active
   focus_after_rejection
-  VerdictDelivery.inspect VerdictDelivery.matches_done.
+  VerdictDelivery.inspect VerdictDelivery.matches_done
+  VerdictConfirmation.settle.

@@ -12,6 +12,8 @@ module Nat :
 
 val existsb : ('a1 -> bool) -> 'a1 list -> bool
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
 type ('actor, 'timestamp, 'vrf_id, 'text) status =
 | Todo
 | Claimed of 'actor * 'timestamp
@@ -138,4 +140,14 @@ module VerdictDelivery :
   val matches_done :
     ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> bool ->
     bool -> ('a1 * 'a2) option -> bool
+ end
+
+module VerdictConfirmation :
+ sig
+  type evidence =
+  | Queue_committed
+  | No_keeper
+  | Retry
+
+  val settle : ('a1 -> bool) -> evidence -> 'a1 list -> 'a1 list option
  end

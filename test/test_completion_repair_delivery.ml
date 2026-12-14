@@ -3,6 +3,7 @@
     its work from a fresh authoritative backlog read. *)
 module D = Masc_domain
 module W = Workspace_core
+module Approval = Workspace_task_approval_outbox
 module Outbox = Workspace_task_rejection_outbox
 module Wake = Masc.Completion_authority_wakeup
 module Task_wake = Masc.Keeper_task_outcome_wake
@@ -79,7 +80,7 @@ let standing config ~verification_id ~authority =
   Outbox.standing config ~task_id ~verification_id ~producer ~reason ~authority
 
 let pending config = ok (Outbox.pending config)
-let approvals config = ok (Workspace_task_approval_outbox.pending config)
+let approvals config = ok (Approval.pending config)
 let queue config =
   ok (Queue.load_result ~base_path:config.W.base_path ~keeper_name:producer)
   |> Keeper_event_queue.to_list
@@ -757,10 +758,67 @@ let test_deleted_approval_snapshot () =
 
 let test_retired_approval_snapshot () =
   with_workspace (fun config ->
-    let item = approved_snapshot config "vrf-acked" in
-    ok (Workspace_task_approval_outbox.acknowledge config ~task_id ~verification_id:item.verification_id);
+    let verification_id = "vrf-acked" in
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id D.Verdict_approved;
+    let item = List.hd (approvals config) in
+    reconcile config ~delivered:0 ~unroutable:1 ~retained:0;
+    persist_producer config;
     check_retired config item;
     Alcotest.(check int) "a stale snapshot cannot reissue an acknowledged approval" 0 (List.length (queue config)))
+
+let test_confirm_exact_approval () =
+  with_workspace (fun config ->
+    let item = approved_snapshot config "vrf-exact-ack" in
+    (match dispatch_approval config item with
+     | Task_wake.Approval_delivery (Queued_for_later _) -> ()
+     | _ -> Alcotest.fail "fixture could not enqueue approval");
+    let read () = ok (Workspace_backlog.read_backlog_r config) in
+    let backlog = read () in
+    let confirm () = Approval.acknowledge config ~item ~delivery:Approval.Queued in
+    let refuse snapshot =
+      W.write_backlog config snapshot;
+      let before = read () in
+      Alcotest.(check bool) "conflicting acknowledgement refused" true (Result.is_error (confirm ()));
+      Alcotest.(check bool) "no source change" true (before = read ())
+    in
+    List.iter (fun changed -> refuse {backlog with pending_completion_approvals = [changed]})
+      [ {item with authority = human}; {item with producer = "another"};
+        {item with committed_at = "2026-09-09T00:00:00Z"} ];
+    refuse {backlog with tasks = []};
+    let other = {item with task_id = "task-043"} in
+    W.write_backlog config {backlog with pending_completion_approvals = [other; item]};
+    Alcotest.(check bool) "first confirmation" true (ok (confirm ()) = Approval.Acknowledged);
+    let after = read () in
+    Alcotest.(check bool) "other Task survives" true (after.pending_completion_approvals = [other]);
+    Alcotest.(check bool) "duplicate confirmation" true (ok (confirm ()) = Approval.Already_retired);
+    Alcotest.(check bool) "duplicate confirmation writes nothing" true (read () = after))
+
+let test_approval_route_changes () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-returning-route" in
+    prepare_submission config verification_id;
+    commit config ~authority:human ~verification_id D.Verdict_approved;
+    let item = List.hd (approvals config) in
+    (match dispatch_approval config item with
+     | Task_wake.Approval_delivery (Unroutable_producer _) -> ()
+     | _ -> Alcotest.fail "expected no producer route yet");
+    let retain still_unroutable =
+      let delivery = Approval.Unroutable {still_unroutable} in
+      Alcotest.(check bool) "late route blocks acknowledgement" true
+        (Result.is_error (Approval.acknowledge config ~item ~delivery));
+      Alcotest.(check bool) "still pending" true (approvals config = [item]);
+      check_done config
+    in
+    retain (fun () -> Error "metadata unavailable");
+    persist_producer config;
+    retain (fun () ->
+      match Task_wake.producer_keeper ~config ~producer ~task_id with
+      | Ok _ -> Ok false
+      | Error _ -> Alcotest.fail "the new Keeper is routable");
+    reconcile config ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[verification_id] ~authority:human;
+    check_done config)
 
 let test_approval_task_conflicts () =
   with_workspace (fun config ->
@@ -830,7 +888,10 @@ let test_approval_enqueue_before_ack_is_idempotent () =
     (* The persisted source remains after the queue write: replay the same
        crash window in a fresh configuration, without a second model verdict. *)
     Alcotest.(check int) "source not yet acknowledged" 1 (List.length (approvals config));
-    ok (Workspace_task_approval_outbox.acknowledge config ~task_id ~verification_id:"vrf-stale");
+    let stale = {item with verification_id = "vrf-stale"} in
+    Alcotest.(check bool) "superseded acknowledgement is distinct" true
+      (ok (Approval.acknowledge config ~item:stale ~delivery:Approval.Queued)
+       = Approval.Already_retired);
     Alcotest.(check int) "stale acknowledgement cannot lose current approval" 1
       (List.length (approvals config));
     reconcile (W.default_config config.W.base_path) ~delivered:1 ~retained:0;
@@ -1234,6 +1295,8 @@ let () =
       ; Alcotest.test_case "archived approval recovers" `Quick test_archived_approval_recovery
       ; Alcotest.test_case "deletion retires an approval snapshot" `Quick test_deleted_approval_snapshot
       ; Alcotest.test_case "acknowledgment retires an approval snapshot" `Quick test_retired_approval_snapshot
+      ; Alcotest.test_case "approval confirmation requires the entire verdict" `Quick test_confirm_exact_approval
+      ; Alcotest.test_case "an approval route can appear before confirmation" `Quick test_approval_route_changes
       ; Alcotest.test_case "contradictory tasks retain an approval" `Quick test_approval_task_conflicts
       ; Alcotest.test_case "approval boot recovery" `Quick
           (test_daemon_delivery ~approve:true ~start_before_commit:false)

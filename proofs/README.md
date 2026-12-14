@@ -49,7 +49,7 @@ module paths are excluded from the run.
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 43 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 48 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
@@ -519,6 +519,11 @@ owner and commit time and excludes deletion and either rejection relation.
 `approval_is_eligible` connects this evidence to the verdict decision. The
 adapter looks up the unique live Task first and uses the archive only on
 absence. The successful publication check holds through the queue write.
+Before a source is acknowledged the adapter repeats the check. For a producer
+without a route it also asks again under the backlog lock. `VerdictConfirmation`
+proves that this removes just the authorized row. A replacement survives a
+delayed confirmation. Failed queue writes, unreadable routes and newly
+available routes do not authorize removal.
 
 Both claim paths use the extracted start decision. The observation pair for a
 fresh auto-start represents one locked write. The proofs assume faithful

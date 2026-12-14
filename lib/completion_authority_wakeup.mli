@@ -53,11 +53,12 @@ val reconcile_pending :
   config:Workspace_utils_backend_setup.config -> (recovery_report, string) result
 (** Deliver both rejection and approval obligations from the authoritative backlog.
     Approval delivery never changes the completed Task back to an active state.
-    A durable Keeper queue write precedes exact-key source acknowledgment.
+    A durable Keeper queue write precedes source acknowledgment. Approvals
+    recheck the exact verdict, completed Task and any absent route before
+    retiring the source. Superseded attempts do not increase the counts.
     Identity lookup, queue and acknowledgement failures retain the obligation
-    for the next recovery. An {!Keeper_task_outcome_wake.Unroutable_producer}
-    returns the Task to the
-    backlog and is then acknowledged and counted in [unroutable]: retrying
+    for the next recovery. For a rejection an unroutable producer returns the
+    Task to the backlog and is then counted in [unroutable]. Retrying
     cannot create a Keeper queue, and a Task whose producer will never act
     again has to be claimable by someone else. The route is read once more
     inside the backlog lock, so a Keeper queue that appears between the two

@@ -116,18 +116,19 @@ let release_failure_is_permanent (error : Masc_domain.masc_error) =
   | Masc_domain.Auth _ -> false
 ;;
 
+let still_unroutable ~config producer () =
+  Keeper_producer_route.resolve ~config producer
+  |> Result.map (function
+    | Keeper_producer_route.No_keeper -> true
+    | Keeper_producer_route.Keeper _ -> false)
+;;
+
 let release_unroutable_task ~config (item : Masc_domain.pending_completion_rejection) =
   (* Asked again inside the backlog lock: the routing answer above was read
      before it, and a Keeper meta can land at the producer's name in between.
      A meta this binary does not decode may still be a Keeper: [resolve]
      answers [Error] for it, the release reports [Producer_route_unread], and
      the obligation stays for the next interval. *)
-  let still_unroutable () =
-    Keeper_producer_route.resolve ~config item.producer
-    |> Result.map (function
-      | Keeper_producer_route.No_keeper -> true
-      | Keeper_producer_route.Keeper _ -> false)
-  in
   match
     Workspace_task.release_unroutable_rejected_task_r
       config
@@ -136,7 +137,7 @@ let release_unroutable_task ~config (item : Masc_domain.pending_completion_rejec
       ~producer:item.producer
       ~verification_id:item.verification_id
       ~reason:item.reason
-      ~still_unroutable
+      ~still_unroutable:(still_unroutable ~config item.producer)
       ()
   with
   | Error error when release_failure_is_permanent error ->
@@ -254,20 +255,24 @@ let reconcile_approvals ~config =
   let deliver report (item : Masc_domain.pending_completion_approval) =
     let acknowledged =
       let open Keeper_task_outcome_wake in
-      let acknowledge outcome =
-        Workspace_task_approval_outbox.acknowledge config
-          ~task_id:item.task_id ~verification_id:item.verification_id
-        |> Result.map (fun () -> outcome)
+      let module Approval = Workspace_task_approval_outbox in
+      let acknowledge delivery =
+        let* ack = Approval.acknowledge config ~item ~delivery in
+        match ack, delivery with
+        | Approval.Already_retired, _ -> Ok `Superseded
+        | Approval.Acknowledged, Approval.Queued -> Ok `Queued
+        | Approval.Acknowledged, Approval.Unroutable _ -> Ok `Unroutable
       in
       match wake_approved_producer ~config ~item with
       | Approval_superseded -> Ok `Superseded
       | Approval_delivery (Queued_for_later _ | Signaled _ | Durable_deferred _) ->
-        acknowledge `Queued
+        acknowledge Approval.Queued
       | Approval_delivery (Durable_wake_failed { keeper_name; detail }) ->
         Log.Misc.warn "approval queued; live wake failed task_id=%s keeper=%s detail=%s"
           item.task_id keeper_name detail;
-        acknowledge `Queued
-      | Approval_delivery (Unroutable_producer _) -> acknowledge `Unroutable
+        acknowledge Approval.Queued
+      | Approval_delivery (Unroutable_producer _) ->
+        acknowledge (Approval.Unroutable {still_unroutable = still_unroutable ~config item.producer})
       | Approval_delivery (Producer_identity_lookup_failed { detail; _ }
                           | Durable_queue_failed { detail; _ }) -> Error detail
     in

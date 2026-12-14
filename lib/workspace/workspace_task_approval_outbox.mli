@@ -16,8 +16,17 @@ val deliver_if_pending :
     Only write the queue here. Run notifications and wakeups after returning
     from the intake fence. *)
 
-(** Acknowledges only the exact verification identity. A stale acknowledgement
-    cannot retire a newer approval for the same task. *)
+type delivery =
+  | Queued
+  | Unroutable of { still_unroutable : unit -> (bool, string) result }
+
+type acknowledgement = Acknowledged | Already_retired
+
 val acknowledge :
   Workspace_utils_backend_setup.config ->
-  task_id:string -> verification_id:string -> (unit, string) result
+  item:Masc_domain.pending_completion_approval ->
+  delivery:delivery -> (acknowledgement, string) result
+(** Revalidate the whole approval and its completed Task before retiring it.
+    Supply [Queued] only after durable queue commit. For [Unroutable], recheck
+    the route under the backlog lock. A new or unreadable route is retryable.
+    Only [Acknowledged] counts towards delivery or absent-route totals. *)

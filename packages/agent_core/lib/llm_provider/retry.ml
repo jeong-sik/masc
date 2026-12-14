@@ -24,7 +24,11 @@ type api_error =
       }
   | AuthError of { message : string }
   | AuthorizationError of { message : string }
-  | PaymentRequired of { message : string }
+  | PaymentRequired of
+      { status : int
+      ; retry_after : float option
+      ; message : string
+      }
   | InvalidRequest of
       { message : string
       ; reason : invalid_request_reason
@@ -51,6 +55,22 @@ type api_error =
       { message : string
       ; phase : Http_client.timeout_phase option
       }
+
+let retry_after_of_api_error : api_error -> float option = function
+  | RateLimited { retry_after; _ }
+  | PaymentRequired { retry_after; _ } -> retry_after
+  | Overloaded _
+  | ServerError _
+  | AuthError _
+  | AuthorizationError _
+  | InvalidRequest _
+  | NotFound _
+  | ContextOverflow _
+  | InputCapacity _
+  | NetworkError _
+  | Connect_failed _
+  | Timeout _ -> None
+;;
 
 type server_status_class =
   | Overloaded_status
@@ -721,16 +741,20 @@ let classify_text ?http_status ?retry_after (text : string) : signal_refusal opt
 let classify_status ~retry_after_header ~status ~body ~message : api_error =
   match status with
   | 401 -> AuthError { message }
-  | 402 -> PaymentRequired { message }
+  | 402 ->
+    let retry_after = resolve_retry_after ~body ~header:retry_after_header in
+    PaymentRequired { status; retry_after; message }
   | 403 ->
     (match classify_structured_refusal ~retry_after_header ~status ~body with
-     | Some (Structured_account_quota { message; _ }) -> PaymentRequired { message }
+     | Some (Structured_account_quota { message; retry_after }) ->
+       PaymentRequired { status; retry_after; message }
      | Some (Structured_context_overflow _) | None -> AuthorizationError { message })
   | 400 | 422 ->
     (match classify_structured_refusal ~retry_after_header ~status ~body with
      | Some (Structured_context_overflow { message; limit }) ->
        ContextOverflow { message; limit }
-     | Some (Structured_account_quota { message; _ }) -> PaymentRequired { message }
+     | Some (Structured_account_quota { message; retry_after }) ->
+       PaymentRequired { status; retry_after; message }
      | None -> InvalidRequest { message; reason = Unknown_invalid_request })
   | 413 ->
     (* HTTP 413 states the refusal cause in the status line: the payload was too
@@ -1293,7 +1317,8 @@ let%test "classify_error 429: neither body nor header yields None, message prese
 let%test "classify_error 402 maps to PaymentRequired" =
   let body = {|{"error":{"message":"Insufficient Balance"}}|} in
   match classify_error ~retry_after_header:None ~status:402 ~body with
-  | PaymentRequired { message } -> String.equal message "Insufficient Balance"
+  | PaymentRequired { status; retry_after; message } ->
+    status = 402 && Option.is_none retry_after && String.equal message "Insufficient Balance"
   | RateLimited _
   | Overloaded _
   | ServerError _

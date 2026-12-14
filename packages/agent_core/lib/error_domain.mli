@@ -72,7 +72,7 @@ type provider_error =
     (** provider, wire format, wire failure kind, detail *)
   | `Provider_reported_error of string * string option * string
     (** provider, provider-owned subtype, detail *)
-  | `Payment_required of string
+  | `Payment_required of int * float option * string
     (** HTTP 402 — hard billing/quota exhaustion, distinct from
         [`Invalid_request]. Always non-retryable. *)
   ]

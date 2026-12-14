@@ -167,8 +167,12 @@ let core_error_to_runtime_outcome err =
     ; body = Llm_provider.Http_client.Received message
     ; retry_after_header = retry_after
     }
-         | PaymentRequired { message } ->
-           http_error ~code:402 ~body:message
+         | PaymentRequired { status; retry_after; message } ->
+           Llm_provider.Http_client.HttpError
+             { code = status
+             ; body = Llm_provider.Http_client.Received message
+             ; retry_after_header = retry_after
+             }
          | NotFound { message } ->
            http_error ~code:404 ~body:message
          | ServerError { status; message } ->

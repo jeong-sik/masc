@@ -115,7 +115,7 @@ let test_classify_error_402_payment_required () =
   let body = {|{"error":{"message":"Insufficient Balance"}}|} in
   let err = Retry.classify_error ~retry_after_header:None ~status:402 ~body in
   (match err with
-   | Retry.PaymentRequired { message } ->
+   | Retry.PaymentRequired { status = 402; retry_after = None; message } ->
      check string "402 message" "Insufficient Balance" message
    | _ -> fail "expected PaymentRequired for 402");
   check bool "402 is not retryable" false (Retry.is_retryable err);
@@ -124,6 +124,24 @@ let test_classify_error_402_payment_required () =
     "402 error_message rendering"
     "Payment required: Insufficient Balance"
     (Retry.error_message err)
+;;
+
+let test_payment_status_and_wait () =
+  let check_payment ~status ~body expected =
+    let err =
+      Retry.classify_refusal ~retry_after_header:(Some 60.) ~status ~body
+    in
+    match err with
+    | Retry.PaymentRequired { status = actual; _ } ->
+      check int "original HTTP status" status actual;
+      check (option (float 0.001)) "resolved wait" (Some expected)
+        (Retry.retry_after_of_api_error err)
+    | _ -> fail "expected typed account refusal"
+  in
+  check_payment ~status:402 ~body:(Http_client.Received {|{"error":{"retry_after":7}}|}) 7.;
+  check_payment ~status:402 ~body:(Http_client.Received {|{"error":{}}|}) 60.;
+  check_payment ~status:403
+    ~body:(Http_client.Received {|{"error":{"code":"key_limit_exceeded"}}|}) 60.
 ;;
 
 let test_classify_error_403_authorization_denied () =
@@ -261,7 +279,7 @@ let test_is_retryable () =
     bool
     "payment required not retryable"
     false
-    (Retry.is_retryable (Retry.PaymentRequired { message = "" }))
+    (Retry.is_retryable (Retry.PaymentRequired { status = 402; retry_after = None; message = "" }))
 ;;
 
 (* 413 states its cause in the status line. Before this it fell through the final
@@ -495,7 +513,8 @@ let test_error_message_all_variants () =
     ; Retry.ServerError { status = 503; message = "down" }, "Server error 503: down"
     ; Retry.AuthError { message = "bad key" }, "Auth error: bad key"
     ; Retry.AuthorizationError { message = "forbidden" }, "Authorization error: forbidden"
-    ; Retry.PaymentRequired { message = "Insufficient Balance" }, "Payment required: Insufficient Balance"
+    ; Retry.PaymentRequired { status = 402; retry_after = None; message = "Insufficient Balance" }
+    , "Payment required: Insufficient Balance"
     ; ( Retry.InvalidRequest { message = "wrong"; reason = Unknown_invalid_request }
       , "Invalid request (unknown): wrong" )
     ; Retry.NotFound { message = "no model" }, "Not found: no model"
@@ -1224,6 +1243,7 @@ let () =
             `Quick
             test_a_refusal_body_keeps_its_text_only_when_json_or_undeclared
         ; test_case "402 payment required" `Quick test_classify_error_402_payment_required
+        ; test_case "payment status and wait" `Quick test_payment_status_and_wait
         ; test_case
             "403 authorization denied"
             `Quick

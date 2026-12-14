@@ -3053,7 +3053,7 @@ let () =
     ; Keeper_internal_error.Fenced_core
         (Keeper_request_failure_core.of_core_error
            (Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired
-                                    { message = "Insufficient Balance" })))
+                                    { status = 402; retry_after = None; message = "Insufficient Balance" })))
     ]
   in
   (* No wildcard: a new cause arm is a compile error here until it has a

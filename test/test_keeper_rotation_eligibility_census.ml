@@ -120,7 +120,8 @@ let api_network_error =
 
 let api_payment_required =
   Agent_core.Error.Api
-    (Agent_core.Retry.PaymentRequired { message = "quota exhausted" })
+    (Agent_core.Retry.PaymentRequired
+        { status = 402; retry_after = None; message = "quota exhausted" })
 
 let api_rate_limited =
   Agent_core.Error.Api

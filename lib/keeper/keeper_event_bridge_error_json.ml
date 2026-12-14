@@ -153,8 +153,12 @@ let core_api_error_fields = function
     [ "variant", `String "auth_error"; "message", `String message ]
   | Agent_core.Retry.AuthorizationError { message } ->
     [ "variant", `String "authorization_error"; "message", `String message ]
-  | Agent_core.Retry.PaymentRequired { message } ->
-    [ "variant", `String "payment_required"; "message", `String message ]
+  | Agent_core.Retry.PaymentRequired { status; retry_after; message } ->
+    [ "variant", `String "payment_required"
+    ; "status", `Int status
+    ; "message", `String message
+    ; "retry_after_s", Json_util.float_opt_to_json retry_after
+    ]
   | Agent_core.Retry.InvalidRequest { message; reason } ->
     [ "variant", `String "invalid_request"
     ; "message", `String message

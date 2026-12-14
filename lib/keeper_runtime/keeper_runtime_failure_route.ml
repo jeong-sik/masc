@@ -284,27 +284,6 @@ let route_of_masc_internal ~has_backup_candidates
   | Keeper_internal_error.Internal_bridge_exception _ ->
     exhaust Internal_opaque
 
-(* [api_error_retry_after] extracts the provider's wait hint from the typed
-   [Retry.api_error] when one exists. It is the only reason the route still
-   touches the raw [api_error]: the route class comes from the closed
-   [Candidate_fault] judgment below, and only the hint needs the original
-   constructor's payload. *)
-let api_error_retry_after (api : Llm_provider.Retry.api_error) =
-  match api with
-  | Llm_provider.Retry.RateLimited { retry_after; _ } -> retry_after
-  | Llm_provider.Retry.Overloaded _
-  | Llm_provider.Retry.ServerError _
-  | Llm_provider.Retry.AuthError _
-  | Llm_provider.Retry.AuthorizationError _
-  | Llm_provider.Retry.PaymentRequired _
-  | Llm_provider.Retry.InvalidRequest _
-  | Llm_provider.Retry.NotFound _
-  | Llm_provider.Retry.ContextOverflow _
-  | Llm_provider.Retry.InputCapacity _
-  | Llm_provider.Retry.NetworkError _ | Llm_provider.Retry.Connect_failed _
-  | Llm_provider.Retry.Timeout _ -> None
-;;
-
 (* [route_of_api_error] derives its rotate / retry / exhaust class from the
    closed [Candidate_fault] judgment ([of_api_error]) rather than matching
    [Retry.api_error] by hand. The two walks (exact and Keeper) therefore read
@@ -318,15 +297,7 @@ let api_error_retry_after (api : Llm_provider.Retry.api_error) =
    previous hand-written match live on the [rotate_class] / [retry_class] /
    [terminal_class] type declarations and the .mli docstrings. *)
 let route_of_api_error (api : Llm_provider.Retry.api_error) =
-  (* Intended, not a pass-through: the wait hint belongs to the source
-     constructor and the class belongs to [Candidate_fault], so every
-     [observe_retry] arm forwards whatever hint the constructor carried
-     through this one binding, and no arm picks the hint by class. Today
-     only [RateLimited] carries one; Account ([PaymentRequired]), Capacity,
-     Server, Deadline, Unknown_after_dispatch ([NetworkError]) and Not_sent
-     ([Connect_failed]) receive [None]. When a constructor gains a hint in [api_error_retry_after],
-     its arm forwards it without an edit here. *)
-  let observe = observe_retry ?retry_after:(api_error_retry_after api) in
+  let observe = observe_retry ?retry_after:(Llm_provider.Retry.retry_after_of_api_error api) in
   match Llm_provider.Candidate_fault.of_api_error api with
   | Llm_provider.Candidate_fault.Binding Credential -> rotate Auth_failed
   | Llm_provider.Candidate_fault.Binding Account_access -> rotate Authorization_refused

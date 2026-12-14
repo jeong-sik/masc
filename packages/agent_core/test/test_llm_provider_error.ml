@@ -224,12 +224,13 @@ let test_retry_payment_required_mapping () =
   let err =
     Error.of_retry_api_error
       ~provider:"deepseek"
-      (Retry.PaymentRequired { message = "Insufficient Balance" })
+      (Retry.PaymentRequired
+          { status = 402; retry_after = Some 23.; message = "Insufficient Balance" })
   in
   match err with
   | Error.HardQuota { provider; retry_after; detail } ->
     check string "provider" "deepseek" provider;
-    check (option (float 0.001)) "retry_after" None retry_after;
+    check (option (float 0.001)) "retry_after" (Some 23.) retry_after;
     check string "detail" "Insufficient Balance" detail
   | _ -> fail "expected HardQuota"
 ;;

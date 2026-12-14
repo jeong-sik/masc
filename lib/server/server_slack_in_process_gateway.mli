@@ -11,7 +11,7 @@
     2. For each triggered [Message_create] / [App_mention] event, looks up the
        channel→keeper binding and durably accepts the exact source event before
        the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
-       the Keeper-scoped connector lane projects the threaded status notice; the Keeper Owner operation owns the
+       the Keeper-scoped connector lane marks the source message with a receipt reaction; the Keeper Owner operation owns the
        eventual turn and connector reply.
        Before it keeps anything, the writer passes the sender gate once the
        Keeper is known ({!Server_slack_sender_gate}).

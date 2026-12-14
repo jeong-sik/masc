@@ -4,8 +4,9 @@
    {!Server_discord_in_process_gateway}: fork a long-running fiber that runs
    {!Slack_socket_client.run} and, for each triggered event, looks up the
    channel→keeper binding and durably accepts the exact event before the socket
-   callback returns. The connector lane then projects only the threaded ACK;
-   the durable queue consumer owns the Keeper turn and final reply.
+   callback returns. The connector lane then marks the source message with a
+   receipt reaction; the durable queue consumer owns the Keeper turn and final
+   reply.
 
    Ambient parity with the Discord gateway: a human message that
    fails the trigger policy is delivered on the record-only ambient lane —
@@ -446,7 +447,7 @@ let finish_ambient_original ~base_dir ~keeper_name ~matched ~conversation ~team_
 
 type accepted_inbound =
   { channel_id : string
-  ; reply_to_thread_ts : string
+  ; message_ts : string
   ; keeper_name : string
   ; matched : State.binding_match
   ; attention_event_id : (Keeper_external_attention.item, string) result
@@ -897,7 +898,7 @@ let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
     in
     Some
       { channel_id
-      ; reply_to_thread_ts
+      ; message_ts = ts
       ; keeper_name
       ; matched = resolution.State.matched
       ; attention_event_id
@@ -905,73 +906,34 @@ let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
       ; outcome
       }
 
-(* The gateway's bot token is read at each send, so a send without one fails
-   the way a refused request does: logged and counted as a failed reply. *)
-let send_reply ~app ~clock ~channel_id ~thread_ts ~text =
-  match gateway_bot_token app with
-  | None -> Error "SLACK_BOT_TOKEN is unset or empty"
-  | Some token ->
-    Slack_rest_client.send_message ~clock ~token ~channel_id ~text ~thread_ts ()
-    |> Result.map_error (Format.asprintf "slack rest error: %a" Slack_rest_client.pp_error)
+(* The mark a message gets when its Keeper's queue takes it, as on Discord:
+   the turn posts the answer when it runs, so the queue receipt is not text. *)
+let receipt_reaction = Slack_rest_client.reaction_name_of_string "eyes"
 
-let deliver_inbound ~app ~clock accepted =
-  let { channel_id; reply_to_thread_ts; keeper_name; matched = _
-      ; attention_event_id = _; operation_id = _; outcome } = accepted
+(* Runs only after [accepted_receipt] answered [Durable_accepted], so the
+   operation is in the Keeper's queue. The gateway's bot token is read here,
+   so a missing one fails the way a refused request does: logged and counted
+   as a failed receipt. *)
+let mark_receipt ~app ~clock accepted =
+  let { channel_id; message_ts; keeper_name; operation_id; _ } = accepted in
+  let marked =
+    match gateway_bot_token app, receipt_reaction with
+    | None, _ -> Error "SLACK_BOT_TOKEN is unset or empty"
+    | Some _, Error detail -> Error detail
+    | Some token, Ok name ->
+      Slack_rest_client.add_reaction ~clock ~token ~channel_id ~timestamp:message_ts
+        ~name ()
+      |> Result.map_error (Format.asprintf "%a" Slack_rest_client.pp_add_reaction_error)
   in
-  match outcome with
-     | Error gate_err -> (
-       match gate_err with
-       | Channel_gate.Dispatch_unavailable ->
-         let notice = Printf.sprintf "⚠️ `%s` 오프라인" keeper_name in
-         (match
-            send_reply ~app ~clock ~channel_id ~thread_ts:reply_to_thread_ts
-              ~text:notice
-          with
-          | Ok _ ->
-            Slack_observability.record_inbound_dispatch
-              Slack_observability.Dispatch_unavailable;
-            Slack_observability.record_reply Slack_observability.Reply_send_ok
-          | Error detail ->
-            Slack_observability.record_inbound_dispatch
-              Slack_observability.Dispatch_unavailable;
-            Slack_observability.record_reply
-              Slack_observability.Reply_send_failed;
-            Log.Server.error
-              "slack send unavailable notice failed (channel=%s): %s" channel_id
-              detail);
-         Log.Server.info
-           "slack inbound -> keeper unavailable, notice sent (channel=%s \
-            keeper=%s)"
-           channel_id keeper_name
-       | Channel_gate.Validation _ | Channel_gate.Keeper_error _
-       | Channel_gate.Internal _ ->
-         Slack_observability.record_inbound_dispatch
-           Slack_observability.Gate_error;
-         Log.Server.warn
-           "slack inbound -> keeper failed (channel=%s keeper=%s): %s" channel_id
-           keeper_name
-           (Channel_gate.gate_error_to_string gate_err))
-     | Ok out ->
-       if String.equal out.content "" then begin
-                  Slack_observability.record_inbound_dispatch
-           Slack_observability.Empty_reply;
-         Slack_observability.record_reply Slack_observability.Reply_empty
-       end
-       else
-         match
-           send_reply ~app ~clock ~channel_id ~thread_ts:reply_to_thread_ts
-             ~text:out.content
-         with
-         | Ok _ ->
-                      Slack_observability.record_inbound_dispatch
-             Slack_observability.Reply_sent;
-           Slack_observability.record_reply Slack_observability.Reply_send_ok
-         | Error detail ->
-           Slack_observability.record_inbound_dispatch
-             Slack_observability.Reply_send_error;
-           Slack_observability.record_reply Slack_observability.Reply_send_failed;
-           Log.Server.error "slack send_message failed (channel=%s): %s"
-             channel_id detail
+  match marked with
+  | Ok (Slack_rest_client.Reaction_added | Slack_rest_client.Reaction_already_present) ->
+    Slack_observability.record_inbound_dispatch Slack_observability.Receipt_reacted
+  | Error detail ->
+    Slack_observability.record_inbound_dispatch
+      Slack_observability.Receipt_reaction_error;
+    Log.Server.warn
+      "slack receipt reaction failed (channel=%s keeper=%s operation=%s): %s"
+      channel_id keeper_name operation_id detail
 
 let accept_event ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
     ~download_file ~clock ~base_dir ~team_id (ev : Gw.slack_event) =
@@ -1564,13 +1526,13 @@ let submit_event ~app ?deliver ?binding ?team_id ?user_directory ?bot_user_id
            let lane = Connector_ingress_lane.Keeper_lane accepted.keeper_name in
            let ingress_event_id = Connector_ingress_lane.{source="slack_triggered"; opaque_id=event_id} in
            let delivery = match deliver with Some deliver -> deliver
-             | None -> fun () -> deliver_inbound ~app ~clock accepted in
+             | None -> fun () -> mark_receipt ~app ~clock accepted in
            (* The durable Keeper operation owns the actual reply. This lane
-              only projects its status notice; failure is not lost ingress. *)
+              only marks the message as received; failure is not lost ingress. *)
            match Connector_ingress_lane.submit ingress ~lane ~event_id:ingress_event_id delivery with
            | Ok () -> ()
            | Error error ->
-             Log.Server.error "Slack status notice handoff failed after durable accept: %s"
+             Log.Server.error "Slack receipt mark handoff failed after durable accept: %s"
                (Connector_ingress_lane.submit_error_to_string error))
             | Error _ -> ()));
         Ok receipt

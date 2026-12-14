@@ -9245,7 +9245,9 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
             provider = "openai";
             provider_label = "OpenAI";
             attached = true;
-            accounts = [ Wire_keeper_context.Account_held { account = "default"; tool_count = 1 } ];
+            accounts =
+              Wire_keeper_context.Accounts_listed
+                [ Wire_keeper_context.Account_held { account = "default"; tool_count = 1 } ];
             app_state_kind = "connected";
             enabled = Some true;
             switch_problem = None;
@@ -9361,47 +9363,60 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
   (* 5b. A service held under a second account lists each account on its own
      row; [U] and refresh on an account's row reach that account, and the
      service's row cuts nothing. *)
-  let two_accounts_snap =
-    {
-      sample_oauth_snap with
-      providers =
-        List.map
-          (fun (p : Wire_keeper_context.oauth_attached_provider) ->
-            {
-              p with
-              accounts =
-                [
-                  Wire_keeper_context.Account_held { account = "default"; tool_count = 1 };
-                  Wire_keeper_context.Account_held { account = "work"; tool_count = 3 };
-                ];
-            })
-          sample_oauth_snap.providers;
-    }
-  in
-  let m_two =
+  let with_accounts accounts =
+    let snap =
+      {
+        sample_oauth_snap with
+        providers =
+          List.map
+            (fun (p : Wire_keeper_context.oauth_attached_provider) -> { p with accounts })
+            sample_oauth_snap.providers;
+      }
+    in
     {
       m_id_dive with
       keeper_context =
         Keeper_context_store.apply_oauth_attached_tools ~observed_at:t0
-          ~keeper:"alpha" two_accounts_snap base.keeper_context;
+          ~keeper:"alpha" snap base.keeper_context;
     }
   in
-  let rows = Update_nav.keeper_identity_entries m_two ~name:"alpha" in
+  let held account tool_count = Wire_keeper_context.Account_held { account; tool_count } in
+  let row_names (m : Model.t) =
+    List.map
+      (function
+        | Update_nav.Identity_oauth { accounts = Update_nav.Default_only; _ } -> "service"
+        | Update_nav.Identity_oauth { accounts = Update_nav.Account_rows_follow; _ } ->
+            "service:per-account"
+        | Update_nav.Identity_oauth { accounts = Update_nav.Accounts_unlisted _; _ } ->
+            "service:unlisted"
+        | Update_nav.Identity_oauth_account { account; _ } ->
+            Wire_keeper_context.oauth_account_name account
+        | Update_nav.Identity_github -> "github")
+      (Update_nav.keeper_identity_entries m ~name:"alpha")
+  in
+  let m_two =
+    with_accounts (Wire_keeper_context.Accounts_listed [ held "default" 1; held "work" 3 ])
+  in
   Alcotest.(check (list string)) "each account of the service has a row"
-    [ "service"; "default"; "work"; "github" ]
-    (List.map
-       (function
-         | Update_nav.Identity_oauth _ -> "service"
-         | Update_nav.Identity_oauth_account { account; _ } ->
-             Wire_keeper_context.oauth_account_name account
-         | Update_nav.Identity_github -> "github")
-       rows);
-  let select idx (m : Model.t) =
+    [ "service:per-account"; "default"; "work"; "github" ]
+    (row_names m_two);
+  (* Puts the selection on the row named [row], so a check on what a row does
+     fails when the row is not where it is looked for. *)
+  let select row (m : Model.t) =
+    let rows = row_names m in
+    let rec index i = function
+      | [] -> Alcotest.failf "no %s row in [%s]" row (String.concat "; " rows)
+      | r :: _ when String.equal r row -> i
+      | _ :: rest -> index (i + 1) rest
+    in
+    let current =
+      (Keeper_context_store.get_keeper ~keeper:"alpha" m.keeper_context).identity_selected_idx
+    in
     {
       m with
       keeper_context =
         Keeper_context_store.move_identity_selection ~keeper:"alpha"
-          ~count:(List.length rows) ~delta:idx m.keeper_context;
+          ~count:(List.length rows) ~delta:(index 0 rows - current) m.keeper_context;
     }
   in
   let disconnects account = function
@@ -9414,31 +9429,55 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     | Cmd.Http_post { req = Cmd.Post_oauth_disconnect _; _ } -> true
     | _ -> false
   in
-  let press_u_twice m =
-    let asked, _ = step m (char_key ~shift:true "U") in
-    snd (step asked (char_key ~shift:true "U"))
-  in
+  let press_u m = step m (char_key ~shift:true "U") in
+  let press_u_twice m = snd (press_u (fst (press_u m))) in
   Alcotest.(check bool) "U twice on the work row disconnects work" true
-    (has_cmd (disconnects "work") (press_u_twice (select 2 m_two)));
+    (has_cmd (disconnects "work") (press_u_twice (select "work" m_two)));
   Alcotest.(check bool) "U twice on the default row disconnects default" true
-    (has_cmd (disconnects "default") (press_u_twice (select 1 m_two)));
+    (has_cmd (disconnects "default") (press_u_twice (select "default" m_two)));
   Alcotest.(check bool) "U twice on the service row disconnects nothing" false
-    (has_cmd any_disconnect (press_u_twice (select 0 m_two)));
+    (has_cmd any_disconnect (press_u_twice (select "service:per-account" m_two)));
+  (* The first press arms one account; a second press on another asks again. *)
+  let armed_on_work, _ = press_u (select "work" m_two) in
+  Alcotest.(check bool) "U on work then U on default disconnects nothing" false
+    (has_cmd any_disconnect (snd (press_u (select "default" armed_on_work))));
   let refreshes account = function
     | Cmd.Http_post
         { req = Cmd.Post_oauth_identity_refresh { provider = "openai"; account = a; _ }; _ } ->
         String.equal a account
     | _ -> false
   in
+  let any_refresh = function
+    | Cmd.Http_post { req = Cmd.Post_oauth_identity_refresh _; _ } -> true
+    | _ -> false
+  in
+  let refresh m = snd (Update_action_requests.refresh ~now:t0 m) in
   Alcotest.(check bool) "refresh on the work row refreshes work" true
-    (has_cmd (refreshes "work")
-       (snd (Update_action_requests.refresh ~now:t0 (select 2 m_two))));
-  Alcotest.(check bool) "refresh on the service row of two accounts refreshes none" false
-    (has_cmd
-       (function
-         | Cmd.Http_post { req = Cmd.Post_oauth_identity_refresh _; _ } -> true
-         | _ -> false)
-       (snd (Update_action_requests.refresh ~now:t0 (select 0 m_two))));
+    (has_cmd (refreshes "work") (refresh (select "work" m_two)));
+  Alcotest.(check bool) "refresh on the default row refreshes default" true
+    (has_cmd (refreshes "default") (refresh (select "default" m_two)));
+  Alcotest.(check bool) "refresh on the service row of account rows refreshes none" false
+    (has_cmd any_refresh (refresh (select "service:per-account" m_two)));
+  (* A default whose catalog does not read gets a row too, so its trouble
+     shows and it can be refreshed by name. *)
+  let m_default_broken =
+    with_accounts
+      (Wire_keeper_context.Accounts_listed
+         [ Wire_keeper_context.Account_unreadable { account = "default"; problem = "bad json" } ])
+  in
+  Alcotest.(check (list string)) "an unreadable default has a row"
+    [ "service:per-account"; "default"; "github" ]
+    (row_names m_default_broken);
+  Alcotest.(check bool) "refresh on an unreadable default row refreshes default" true
+    (has_cmd (refreshes "default") (refresh (select "default" m_default_broken)));
+  (* Unlisted accounts are not read as default alone: the service's row says
+     so, and still reaches default, the account it names. *)
+  let m_unlisted = with_accounts (Wire_keeper_context.Accounts_unlisted "permission denied") in
+  Alcotest.(check (list string)) "an unlisted service keeps one row and says so"
+    [ "service:unlisted"; "github" ]
+    (row_names m_unlisted);
+  Alcotest.(check bool) "U twice on an unlisted service row disconnects default" true
+    (has_cmd (disconnects "default") (press_u_twice (select "service:unlisted" m_unlisted)));
 
   (* 6. Space ZERO-POST / ZERO-FETCH guarantee in Keeper_memory (non-Facts-Tree view) *)
   let m_mem_dive =

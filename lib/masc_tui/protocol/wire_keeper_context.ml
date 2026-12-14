@@ -1311,13 +1311,20 @@ type oauth_attached_account =
   | Account_held of { account : string; tool_count : int }
   | Account_unreadable of { account : string; problem : string }
 
+(** A service's accounts, or why its account folders could not be listed: an
+    unlisted service may hold accounts besides [default]. *)
+type oauth_attached_accounts =
+  | Accounts_listed of oauth_attached_account list
+  | Accounts_unlisted of string
+
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
   attached : bool;
       (** Whether the [default] account is attached; [tools] are its. *)
-  accounts : oauth_attached_account list;
-      (** Every account holding a catalog, [default] first. *)
+  accounts : oauth_attached_accounts;
+      (** Every account holding a catalog, [default] first. A row of a
+          service that keeps one login lists none. *)
   app_state_kind : string;
   enabled : bool option;
   switch_problem : string option;
@@ -1598,10 +1605,17 @@ let default_account = "default"
 let oauth_account_name = function
   | Account_held { account; _ } | Account_unreadable { account; _ } -> account
 
-let holds_other_accounts accounts =
-  List.exists
-    (fun account -> not (String.equal (oauth_account_name account) default_account))
-    accounts
+let accounts_apart = function
+  | Accounts_unlisted _ -> []
+  | Accounts_listed accounts ->
+      let apart = function
+        | Account_unreadable _ -> true
+        | Account_held { account; _ } -> not (String.equal account default_account)
+      in
+      if List.exists apart accounts then accounts else []
+
+let account_scoped ~provider ~account =
+  if String.equal account default_account then provider else provider ^ " · " ^ account
 
 let decode_oauth_attached_account json =
   let* account = required_nonblank_string json "account" in
@@ -1630,8 +1644,15 @@ let decode_oauth_attached_provider json =
   let* also_on = optional_string_list json "also_on" in
   let* discovered_at = optional_finite_float json "discovered_at" in
   let* tools = optional_string_list json "tools" in
-  let* account_items = optional_list_field json "accounts" in
-  let* accounts = decode_list "accounts" decode_oauth_attached_account account_items in
+  let* accounts_problem = optional_nonblank_string json "accounts_problem" in
+  let* accounts =
+    match accounts_problem with
+    | Some problem -> Ok (Accounts_unlisted problem)
+    | None ->
+        let* items = optional_list_field json "accounts" in
+        let* accounts = decode_list "accounts" decode_oauth_attached_account items in
+        Ok (Accounts_listed accounts)
+  in
   let top_prob =
     match optional_nonblank_string json "problem" with Ok v -> v | Error _ -> None
   in

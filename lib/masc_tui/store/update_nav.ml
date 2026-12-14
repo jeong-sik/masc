@@ -4078,21 +4078,27 @@ let code_fuzzy_matches ~query (m : Model.t) : string list =
            if c <> 0 then c else String.compare p1 p2)
     |> List.map snd
 
-(* A service held under an account other than [default] lists each of its
-   accounts on a row of its own under the service's row. Refreshing and
-   disconnecting then happen on an account's row, since the service's row
-   reaches [default] alone. The switch is the service's on every row. *)
+(* A service held under an account other than [default], or with an account
+   whose catalog does not read, lists each of its accounts on a row of its own
+   under the service's row. Refreshing and disconnecting then happen on an
+   account's row, since the service's row reaches [default] alone. The switch
+   is the service's on every row. *)
+type identity_service_accounts =
+  | Default_only  (** The service's row acts on [default]. *)
+  | Account_rows_follow  (** The service's row acts on no account. *)
+  | Accounts_unlisted of string
+      (** The service's row acts on [default]; the account folders did not list. *)
+
 type keeper_identity_entry =
   | Identity_oauth of {
       provider : string;
       label : string;
       attached : bool;
       enabled : bool option;
-      other_accounts : bool;
+      accounts : identity_service_accounts;
     }
   | Identity_oauth_account of {
       provider : string;
-      label : string;
       account : Wire_keeper_context.oauth_attached_account;
       enabled : bool option;
     }
@@ -4114,13 +4120,17 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   let seen = Hashtbl.create 8 in
   let acc = ref [] in
   let push_service ~provider ~label ~attached ~enabled ~accounts =
-    let other_accounts = Wire_keeper_context.holds_other_accounts accounts in
-    acc := Identity_oauth { provider; label; attached; enabled; other_accounts } :: !acc;
-    if other_accounts then
-      List.iter
-        (fun account ->
-          acc := Identity_oauth_account { provider; label; account; enabled } :: !acc)
-        accounts
+    let apart = Wire_keeper_context.accounts_apart accounts in
+    let accounts =
+      match accounts, apart with
+      | Wire_keeper_context.Accounts_unlisted problem, _ -> Accounts_unlisted problem
+      | Wire_keeper_context.Accounts_listed _, [] -> Default_only
+      | Wire_keeper_context.Accounts_listed _, _ :: _ -> Account_rows_follow
+    in
+    acc := Identity_oauth { provider; label; attached; enabled; accounts } :: !acc;
+    List.iter
+      (fun account -> acc := Identity_oauth_account { provider; account; enabled } :: !acc)
+      apart
   in
   (match Observed.to_option m.keeper_context.oauth_providers with
   | Some snap ->
@@ -4133,7 +4143,11 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
               match att with Some a -> a.attached | None -> false
             in
             let enabled = Option.bind att (fun a -> a.enabled) in
-            let accounts = match att with Some a -> a.accounts | None -> [] in
+            let accounts =
+              match att with
+              | Some a -> a.accounts
+              | None -> Wire_keeper_context.Accounts_listed []
+            in
             push_service ~provider:p.id ~label:p.label ~attached ~enabled ~accounts))
         snap.providers
   | None -> ());
@@ -6603,13 +6617,13 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
       let mark = if is_sel then ">" else " " in
       let tone = if is_sel then Line_selected else Line_plain in
       match entry with
-      | Identity_oauth { provider; label; attached; enabled; other_accounts } ->
+      | Identity_oauth { provider; label; attached; enabled; accounts } ->
+          let held = if attached then "attached" else "unattached" in
           let st =
-            match attached, other_accounts with
-            | true, false -> "attached"
-            | true, true -> "attached · several accounts"
-            | false, true -> "other accounts"
-            | false, false -> "unattached"
+            match accounts with
+            | Default_only -> held
+            | Account_rows_follow -> "per account"
+            | Accounts_unlisted _ -> held ^ " · ⚠ accounts unlisted"
           in
           let en =
             match enabled with
@@ -6673,9 +6687,14 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
         (fun (p : Wire_keeper_context.oauth_attached_provider) ->
           (* [tools] are the default account's catalog. *)
           let owner =
-            if Wire_keeper_context.holds_other_accounts p.accounts then p.provider ^ " · " ^ Wire_keeper_context.default_account
-            else p.provider
+            match Wire_keeper_context.accounts_apart p.accounts with
+            | [] -> p.provider
+            | _ :: _ -> p.provider ^ " · " ^ Wire_keeper_context.default_account
           in
+          (match p.accounts with
+          | Wire_keeper_context.Accounts_unlisted pr ->
+              push ~tone:Line_warn ("  [" ^ p.provider ^ " accounts problem]: " ^ pr)
+          | Wire_keeper_context.Accounts_listed _ -> ());
           if p.tools <> [] then
             push_all
               (wrap_lines ~width:w

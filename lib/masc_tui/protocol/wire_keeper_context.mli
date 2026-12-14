@@ -462,13 +462,20 @@ type oauth_attached_account =
   | Account_held of { account : string; tool_count : int }
   | Account_unreadable of { account : string; problem : string }
 
+(** A service's accounts, or why its account folders could not be listed: an
+    unlisted service may hold accounts besides [default]. *)
+type oauth_attached_accounts =
+  | Accounts_listed of oauth_attached_account list
+  | Accounts_unlisted of string
+
 type oauth_attached_provider = {
   provider : string;
   provider_label : string;
   attached : bool;
       (** Whether the [default] account is attached; [tools] are its. *)
-  accounts : oauth_attached_account list;
-      (** Every account holding a catalog, [default] first. *)
+  accounts : oauth_attached_accounts;
+      (** Every account holding a catalog, [default] first. A row of a
+          service that keeps one login lists none. *)
   app_state_kind : string;
   enabled : bool option;
   switch_problem : string option;
@@ -555,8 +562,13 @@ val default_account : string
 
 val oauth_account_name : oauth_attached_account -> string
 
-val holds_other_accounts : oauth_attached_account list -> bool
-(** Whether any account but {!default_account} is in the list. *)
+val accounts_apart : oauth_attached_accounts -> oauth_attached_account list
+(** The accounts worth a row each: all of a listed service's accounts when one
+    is not {!default_account} or one does not read, so its trouble shows and it
+    can be refreshed or detached by name. Empty otherwise. *)
+
+val account_scoped : provider:string -> account:string -> string
+(** [provider], with [account] after it unless it is {!default_account}. *)
 
 val encode_oauth_provider_body : provider:string -> account:string -> Yojson.Safe.t
 (** [account] is left out of the body for {!default_account}. *)

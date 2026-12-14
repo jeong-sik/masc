@@ -7306,18 +7306,34 @@ let test_wave3_live_wire_codecs () =
       (Wire_keeper_context.decode_oauth_attached_tools
          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "default", "tool_count": 2, "discovered_at": 1.0 }, { "account": "work", "problem": "unreadable" }] }] }|}))
   in
+  let accounts_of json =
+    List.concat_map
+      (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+        match p.accounts with
+        | Wire_keeper_context.Accounts_unlisted problem -> [ "unlisted:" ^ problem ]
+        | Wire_keeper_context.Accounts_listed accounts ->
+            List.map
+              (function
+                | Wire_keeper_context.Account_held { account; tool_count } ->
+                    Printf.sprintf "%s:%d" account tool_count
+                | Wire_keeper_context.Account_unreadable { account; problem } ->
+                    account ^ ":" ^ problem)
+              accounts)
+      json.Wire_keeper_context.providers
+  in
   Alcotest.(check (list string)) "each account is read with its state"
-    [ "default:2"; "work:unreadable" ]
-    (List.concat_map
-       (fun (p : Wire_keeper_context.oauth_attached_provider) ->
-         List.map
-           (function
-             | Wire_keeper_context.Account_held { account; tool_count } ->
-                 Printf.sprintf "%s:%d" account tool_count
-             | Wire_keeper_context.Account_unreadable { account; problem } ->
-                 account ^ ":" ^ problem)
-           p.accounts)
-       oa_accounts.providers);
+    [ "default:2"; "work:unreadable" ] (accounts_of oa_accounts);
+  let oa_unlisted =
+    expect_ok "decode_oauth_attached_tools (accounts_problem)"
+      (Wire_keeper_context.decode_oauth_attached_tools
+         (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts_problem": "permission denied" }] }|}))
+  in
+  Alcotest.(check (list string)) "an unlisted account folder is not read as no accounts"
+    [ "unlisted:permission denied" ] (accounts_of oa_unlisted);
+  Alcotest.(check bool) "an account item with neither tool count nor problem is refused" true
+    (Result.is_error
+       (Wire_keeper_context.decode_oauth_attached_tools
+          (parse_json {|{ "keeper": "alpha", "providers": [{ "provider": "google", "provider_label": "Google", "attached": true, "app_state": { "kind": "on_file" }, "accounts": [{ "account": "work" }] }] }|})));
   Alcotest.(check (list string)) "an account is sent only when it is not default"
     [ {|{"provider":"google"}|}; {|{"provider":"google","account":"work"}|} ]
     (List.map

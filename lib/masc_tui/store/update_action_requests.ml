@@ -131,7 +131,12 @@ let refresh ~now (m : Model.t) =
           with
           | Some
               (Update_nav.Identity_oauth
-                 { provider; attached = true; other_accounts = false; _ }) ->
+                 {
+                   provider;
+                   attached = true;
+                   accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
+                   _;
+                 }) ->
               [
                 Cmd.Http_post
                   {
@@ -155,10 +160,10 @@ let refresh ~now (m : Model.t) =
                         };
                   };
               ]
-          (* A service with other accounts refreshes on each account's row. *)
+          (* A service with account rows refreshes on each account's row. *)
           | Some
               ( Update_nav.Identity_oauth { attached = false; _ }
-              | Update_nav.Identity_oauth { other_accounts = true; _ }
+              | Update_nav.Identity_oauth { accounts = Update_nav.Account_rows_follow; _ }
               | Update_nav.Identity_github )
           | None ->
               [])
@@ -485,24 +490,32 @@ let unbind_connector ~now (m : Model.t) =
           (Update_nav.clamp_index (List.length entries)
              ks.identity_selected_idx)
       with
-      | Some (Update_nav.Identity_oauth { provider; other_accounts = false; _ }) ->
+      | Some
+          (Update_nav.Identity_oauth
+             {
+               provider;
+               accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
+               _;
+             }) ->
           unbind_oauth ~now ~keeper ~provider
             ~account:Wire_keeper_context.default_account ~named:provider m
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
           let account = Wire_keeper_context.oauth_account_name account in
           unbind_oauth ~now ~keeper ~provider ~account
-            ~named:(Printf.sprintf "%s · %s" provider account) m
-      (* The service's row reaches [default] alone: with other accounts,
-         each is disconnected from its own row. *)
-      | Some (Update_nav.Identity_oauth { provider; other_accounts = true; _ }) ->
+            ~named:(Wire_keeper_context.account_scoped ~provider ~account) m
+      (* The service's row reaches [default] alone: with account rows, each
+         account is disconnected from its own row. *)
+      | Some
+          (Update_nav.Identity_oauth
+             { provider; accounts = Update_nav.Account_rows_follow; _ }) ->
           ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:
                    (Printf.sprintf
-                      "%s 은 계정이 여럿입니다. 끊을 계정 줄을 골라 [U]를 누르세요" provider)
+                      "%s 은 계정 줄에서 끊습니다. 아래 계정 줄을 골라 [U]를 누르세요" provider)
                  ~en:
                    (Printf.sprintf
-                      "%s has several accounts. Pick an account row and press [U]"
+                      "%s is disconnected per account: pick an account row below and press [U]"
                       provider))
               m
           , [] )
@@ -859,39 +872,42 @@ let account_login ~now (m : Model.t) =
         Keeper_context_store.get_keeper ~keeper m.keeper_context
       in
       let entries = Update_nav.keeper_identity_entries m ~name:keeper in
+      let default_login provider =
+        ( Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make
+               ~ko:("OAuth 로그인 시작: " ^ provider)
+               ~en:("Starting OAuth login: " ^ provider))
+            m
+        , [
+            Cmd.Http_post
+              { epoch = m.epoch; req = Cmd.Post_oauth_login { keeper; provider } };
+          ] )
+      in
       match
         List.nth_opt entries
           (Update_nav.clamp_index (List.length entries)
              ks.identity_selected_idx)
       with
-      | Some (Update_nav.Identity_oauth { provider; _ }) ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:("OAuth 로그인 시작: " ^ provider)
-                 ~en:("Starting OAuth login: " ^ provider))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req = Cmd.Post_oauth_login { keeper; provider };
-                };
-            ] )
-      (* A login under another account needs its name typed, which the
-         dashboard's Keeper settings take. *)
+      | Some (Update_nav.Identity_oauth { provider; _ }) -> default_login provider
       | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:
-                   (Printf.sprintf
-                      "%s · %s 로그인은 대시보드 Keeper 설정의 OAuth 연결에서 합니다"
-                      provider (Wire_keeper_context.oauth_account_name account))
-                 ~en:
-                   (Printf.sprintf
-                      "Log in %s · %s from the OAuth card of the Keeper's settings in the dashboard"
-                      provider (Wire_keeper_context.oauth_account_name account)))
-              m
-          , [] )
+          let account = Wire_keeper_context.oauth_account_name account in
+          if String.equal account Wire_keeper_context.default_account then
+            default_login provider
+          else
+            (* The pending login and its status reads carry no account yet, so
+               a login under another account starts from the dashboard. *)
+            ( Model.with_toast ~now ~level:Model.Toast_info
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf
+                        "%s 로그인은 대시보드 Keeper 설정의 OAuth 연결에서 합니다"
+                        (Wire_keeper_context.account_scoped ~provider ~account))
+                   ~en:
+                     (Printf.sprintf
+                        "Log in %s from the OAuth card of the Keeper's settings in the dashboard"
+                        (Wire_keeper_context.account_scoped ~provider ~account)))
+                m
+            , [] )
       | Some Update_nav.Identity_github ->
           let keeper_context =
             Keeper_context_store.start_github_login ~keeper m.keeper_context

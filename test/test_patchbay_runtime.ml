@@ -46,8 +46,9 @@ let receivers =
 let with_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
-  (* The server sets the clock at startup. A routing fiber that finds the
-     backlog lock held waits on it, as the server's does. *)
+  (* A fiber that finds the backlog lock held sleeps before it tries again.
+     With no clock in the Eio context, as here, that sleep is
+     Time_compat.sleep, which fails when no clock is set. *)
   Time_compat.set_clock (Eio.Stdenv.clock env);
   let base_path = temp_dir () in
   Fun.protect
@@ -94,11 +95,28 @@ let submitted_move ?notes ?duration_ms ~agent_name ~task_id () =
       authority = None;
     }
 
+(* Commits [observation] as the task tools do: the backlog write and the
+   record of the move under the backlog lock, the observation once the lock
+   is released. A routing pass removing a row then never writes the backlog
+   between this read and this write. *)
 let publish_committed_move config observation () =
-  let backlog = Workspace_backlog.read_backlog config in
-  let committed, after_primary_commit = Workspace_task_observation.stage_source config backlog observation in
-  ignore (Result.get_ok (Workspace_backlog.write_backlog_result ?after_primary_commit config committed));
-  Workspace_hooks.prepare_task_observation config observation ()
+  match
+    Workspace_task_observation.with_backlog_lock config (fun ~record ->
+        let backlog = Workspace_backlog.read_backlog config in
+        let committed, after_primary_commit =
+          Workspace_task_observation.stage_source config backlog observation
+        in
+        match
+          Workspace_backlog.write_backlog_result ?after_primary_commit config
+            committed
+        with
+        | Ok _ -> Ok (record observation)
+        | Error msg -> Alcotest.failf "write_backlog_result: %s" msg)
+  with
+  | Ok () -> ()
+  | Error err ->
+      Alcotest.failf "with_backlog_lock: %s"
+        (Masc_domain.masc_error_to_string err)
 
 let read_schedules config =
   match Schedule_store.read_state_result config with
@@ -278,14 +296,12 @@ let task_sentence task_id =
 let turn_ref keeper_name =
   Ids.Turn_ref.make ~trace_id:("trace-" ^ keeper_name) ~absolute_turn:1
 
-(* Runs [f] with the runtime installed for [config] and an Eio root switch, so
-   a finished turn's routing runs, and returns once that routing finished.
-   Puts back the Eio context, and the hooks as [install] left them: the
-   runtime stays installed for the rest of this executable. *)
-(* Runs [f] with the runtime installed under a server switch, as the server
-   runs it. Routing runs on fibers of that switch after the caller's next
-   pause, so what it delivered is read after this returns: the switch ends
-   only once they have. *)
+(* Runs [f] with the runtime installed for [config] under an Eio root switch,
+   as the server runs it. Routing runs on fibers of that switch after the
+   caller's next pause, and this returns only once they have ended, so a test
+   reads what was delivered after it returns. Puts back the Eio context, and
+   the hooks as [install] left them: the runtime stays installed for the rest
+   of this executable. *)
 let with_installed_runtime ~config f =
   let eio_snap = Eio_context.snapshot_state () in
   let saved_task = ref None in
@@ -1154,8 +1170,9 @@ let test_install_routes_a_created_task () =
 (* A worker the engine does not admit by its owner, such as a definition
    nobody owns, never runs. Under a host-tool access the engine admits no
    name: the Task the coordinator creates wakes no worker. The access stays
-   published until the routing fiber has run, and the line the routing writes
-   for the group with no member shows that it ran. *)
+   published until the routing fiber has run. Only the routing writes the
+   passage record, and nothing else routes here, so the record shows that the
+   routing ran. *)
 let test_a_worker_the_engine_does_not_admit_takes_no_work () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   write_hand_out ~base_path ~config_root;

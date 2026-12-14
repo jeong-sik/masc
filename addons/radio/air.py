@@ -630,12 +630,16 @@ class AirEngine:
             if kind == SignalKind.PANEL_ASK:
                 guest = ask["guest"]
                 if payload.get("prepare") is not True:
+                    # A new private output must not retire the live cue already
+                    # selected at playout. Its receipt may still be in flight.
                     if sig["binding"] == "cue":
-                        return sig["binding"] == self._panel_binding(guest) and self.question_live(ask, now)
+                        if not source or not self.question_live(ask, now):
+                            return False
+                        return True if "cue" in self.wired_outputs else None
                     if sig["binding"] != binding_id("panel", guest) or not self.question_live(ask, now):
                         return False
                     if not self.wired_outputs and not sig.get("return_binding"):
-                        return True  # Preserve _panel_binding's implicit dedicated output.
+                        return True  # Older workers have no explicit list of installed outputs.
                 elif (not source or ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
                       or source["speaker"] != ask["host"] or payload.get("guest") != guest
                       or sig["binding"] != binding_id("panel", guest)):
@@ -711,6 +715,12 @@ class AirEngine:
                 return b
         return "cue"
 
+    def _recover_aired_reservations(self, now: float):
+        if self.store.mode() == PlaybackMode.LIVE:
+            for ask in self.store.aired_reservations():
+                if self.question_live(ask, now):
+                    self._invite_panel(ask, now)
+
     def reconcile_on_boot(self, now: float | None = None) -> int:
         ts = float(self.clock()) if now is None else now
         # Lost audio must not turn into a completed introduction merely
@@ -723,6 +733,7 @@ class AirEngine:
         recovered += self.store.reconcile_orphaned_playing(ts)
         self.expire_queue(ts)
         self.store.recover_expired_panel_asks(ts)
+        self._recover_aired_reservations(ts)
         self.scripts.recover_expired_notices(ts)
         # A restart should cover an already idle scheduled station immediately.
         st = self.config.station
@@ -2691,10 +2702,13 @@ class AirEngine:
 
     def _invite_panel(self, ask: dict, now: float, *, prepare: bool = False):
         dedup_key = f"ask:{ask['id']}"
-        if not prepare and self.store.activate_prepared_invitation(ask["guest"], dedup_key, now):
+        binding = self._panel_binding(ask["guest"])
+        if not prepare and self.store.activate_prepared_invitation(
+            ask["guest"], dedup_key, now, outputs=self.wired_outputs,
+        ):
             return
         self.store.enqueue_signal(
-            binding=self._panel_binding(ask["guest"]),
+            binding=binding,
             kind=SignalKind.PANEL_ASK,
             payload={
                 "channel": ask["channel"], "ask_id": ask["id"], "thread_id": ask["thread_id"],
@@ -3708,6 +3722,7 @@ class AirEngine:
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
             elif command == ControlCommand.RESUME:
                 self.store.set_mode(PlaybackMode.LIVE)
+                self._recover_aired_reservations(ts)
                 local_action = await self._tick_locked(now)
                 result = {"channel": ch.id, "mode": PlaybackMode.LIVE.value}
             elif command == ControlCommand.SKIP:

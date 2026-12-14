@@ -1036,10 +1036,20 @@ the phase becomes `live` and the ordinary response deadline begins.
 An invitation that failed in transit becomes due again at that moment.
 Preparation failures do not use up the live retry limit. Patchbay keeps
 the same delivery ID. Confirmed deliveries and permanent rejections stay closed.
-After a send with no receipt, the station waits for the original output.
+The worker reads installed outputs at startup. If a reinstall removes the
+panel output and any assigned return before the first send, the station can
+use the shared `cue` once the question airs. Its payload includes the kind
+and channel.
+Connect a recipient to this output in Patchbay. A pending delivery with
+no proof that it stayed local must wait for its original output.
 Reconnect it before the reply deadline to retry the same delivery. An assigned
 `return-<keeper>` output can still reach the guest at airtime if it remains
 connected. The guest can also check `radio_inbox` for the live question.
+
+The station reserves a new private invitation before its first delivery.
+Older workers leave reservations untouched. If you roll back while one is
+waiting, restart an updated worker before the guest's deadline so it can
+resume the invitation, even when the question has already started.
 A prepared answer can be retracted, and it cannot play after a failed,
 cancelled or skipped question. If a question is skipped or a guest retracts
 an unplayed answer, the station drops queued follow-ups that depended on
@@ -1135,11 +1145,12 @@ same request remains in the queue, so avoid repeating an answer. An invitation,
 an offer of relief, an idle notice, news or a listener request follows the
 ordinary route. A cue does not imply an appearance or a response.
 
-The station keeps each event ID tied to the original microphone or panel.
-The first committed event also fixes which cable will carry it. A retry keeps
-that cable and the same ID across worker replacement, even if the option
-changes. See `signals.return_binding` for a selected return cable. A null
-value uses `signals.binding`.
+The station keeps each event ID tied to its original cable. Retries use that
+cable and the same ID across worker replacement. If only the assigned
+`return-…` output disappears, the station waits for it. If both private
+outputs disappear, a prepared invitation that has never left the station
+can be replaced by a new shared cue at airtime. See `signals.return_binding`
+for a selected return cable. A null value uses `signals.binding`.
 
 While Patchbay is slow the station can wait for receipts on up to eight
 different destinations. Each destination has only one outstanding delivery.

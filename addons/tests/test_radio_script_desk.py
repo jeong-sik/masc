@@ -469,6 +469,9 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         return wake
 
     async def test_receipt_mid_fill_recovers_one_host_call_across_restart(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        self.now = _kst_ts(11, 59) + 55
         ref, clip = await self.pending_during_station_music()
         self.retain_review(ref)
         await self.air.tick()
@@ -478,11 +481,32 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.store.mark_signal_delivered(wake["id"], "received", self.now)
         breaks = self.air.breaks
         await self.air.shutdown()
+        self.now += 7  # Continuous programme, same clip, new clock hour.
         self.open_worker()
         self.air.breaks = breaks
         self.air.reconcile_on_boot()
         await self.air.tick()
         self.assertEqual(self.store.current_segment("main")["id"], clip)
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_expired_fill_call_is_replaced_until_the_host_receives_it(self):
+        ref, first = await self.pending_during_station_music()
+        self.retain_review(ref)
+        await self.air.tick()
+        expired = self.host_call()
+        self.now = self.store.current_segment("main")["ends_at"]
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", expired)
+        send.assert_not_called()
+        await self.air.tick()
+        second = self.store.current_segment("main")
+        self.assertNotEqual(second["id"], first)
+        replacement = self.host_call()
+        self.assertEqual(json.loads(replacement["payload_json"])["segment_id"], second["id"])
+        self.store.mark_signal_delivered(replacement["id"], "received", self.now)
+        self.now = second["ends_at"]
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["id"], second["id"])
         self.assertEqual(self.main_wakes(), [])
 
     async def test_transport_failure_restores_only_undelivered_host_call_during_same_fill(self):

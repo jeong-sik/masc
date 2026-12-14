@@ -325,7 +325,7 @@ class AirEngine:
         self._fallback_channels: dict[str, set[str]] = {}
         self._fallback_retry_after: dict[str, float] = {}
         self._last_break_key: dict[str, str] = {}
-        self._last_idle_key: dict[str, str] = {}
+        self._last_idle_call: dict[str, tuple[str, str]] = {}
         self._last_shift_start_key: dict[str, str] = {}
         self._last_shift_closing_key: dict[str, str] = {}
         self._roster: StationConfig | None = None
@@ -383,7 +383,7 @@ class AirEngine:
 
     def _clear_host_deadlines(self, channel_id: str) -> None:
         # Station fill uses _idle_since even when no host response is due.
-        self._last_idle_key.pop(channel_id, None)
+        self._last_idle_call.pop(channel_id, None)
         self._last_break_key.pop(channel_id, None)
         self._pre_break_sent.pop(channel_id, None)
         self._reminder_sent_key.pop(channel_id, None)
@@ -672,7 +672,8 @@ class AirEngine:
                 return False
             if self._covered_handover(ch, row, cur, now):
                 return False
-            if payload.get("reason") == "station_fill" and cur and not cur["is_fill"]:
+            if payload.get("reason") == "station_fill" and (
+                    not cur or not cur["is_fill"] or payload.get("segment_id") != cur["id"]):
                 return False
             if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
                 return False
@@ -1717,7 +1718,7 @@ class AirEngine:
                 self.store.record_shift_programme(shift_row["id"], key, now)
                 self._observed_shifts[ch.id] = pair
         if key != self._programme_keys.get(ch.id) or key is None:
-            for state in (self._idle_since, self._last_idle_key, self._last_break_key, self._spot_streak):
+            for state in (self._idle_since, self._last_idle_call, self._last_break_key, self._spot_streak):
                 state.pop(ch.id, None)
             self._programme_keys.pop(ch.id, None)
             if key is not None:
@@ -1753,7 +1754,7 @@ class AirEngine:
             if cur is not None:
                 self.notify_change(ch.id, "segment_start")
                 self._idle_since.pop(ch.id, None)
-                self._last_idle_key.pop(ch.id, None)
+                self._last_idle_call.pop(ch.id, None)
                 buffer.on_start(cur, idle_notice=self._idle_notice(cur))
                 if ch.id == self.local_channel:
                     local_action = ("play", cur)
@@ -2060,20 +2061,25 @@ class AirEngine:
         # An ongoing Auto DJ track with a shift uses its normal track cue above.
         in_fill = (cur is not None and cur["is_fill"]
                    and (cur["kind"] == SegmentKind.SPOT or not shift_row))
-        needs_host = in_fill and ch.id not in self._host_silent_since
+        previous_call = self._last_idle_call.get(ch.id)
+        # A deferred notice may end before its call is delivered. Reissue
+        # against the next clip without restarting the standby deadline.
+        needs_host = in_fill and (
+            ch.id not in self._host_silent_since
+            or (started_fill and previous_call is not None and self.store.unsent_fill_call(previous_call[1]))
+        )
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
             if active_host and not has_open_panel and not panel_just_closed:
                 reason = "station_fill" if in_fill else "idle"
                 episode = cur["id"] if in_fill else int(now // 60)
-                ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{episode}"
-                if self._last_idle_key.get(ch.id) != ikey:
-                    self._last_idle_key[ch.id] = ikey
+                ikey = f"{reason}:{ch.id}:{active_host}:{key}:{episode}"
+                if not previous_call or previous_call[0] != ikey:
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     if not in_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
-                    self.store.enqueue_signal(
+                    signal_id = self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
                         kind=SignalKind.BREAK_DUE,
                         payload={
@@ -2086,6 +2092,7 @@ class AirEngine:
                         coalesce_key=None if in_fill else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
+                    self._last_idle_call[ch.id] = (ikey, signal_id)
 
         # Standby 1-song relief failover when primary host stays silent past standby_failover_seconds
         silent_info = self._host_silent_since.get(ch.id)
@@ -2720,7 +2727,7 @@ class AirEngine:
     async def _play_takeover(self, started: dict):
         channel = started["channel"]
         self._idle_since.pop(channel, None)
-        self._last_idle_key.pop(channel, None)
+        self._last_idle_call.pop(channel, None)
         self._buffer(channel).on_start(started, idle_notice=self._idle_notice(started))
         self.notify_change(channel, "segment_start")
         if channel == self.local_channel:

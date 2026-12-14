@@ -3713,6 +3713,14 @@ class RadioStore:
             (signal_id,),
         ).fetchone() is not None
 
+    def unsent_fill_call(self, signal_id: str) -> bool:
+        """An expired clip can retire an undelivered call before the next tick."""
+        return self.db.execute(
+            """SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND kind=?
+               AND json_extract(payload_json, '$.reason')='station_fill'""",
+            (signal_id, SignalKind.BREAK_DUE.value),
+        ).fetchone() is not None
+
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):
         with self.transaction():
             self.db.execute(

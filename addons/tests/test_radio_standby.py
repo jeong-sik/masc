@@ -328,6 +328,19 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(await self.tick(6))
         self.assertIsNotNone(await self.tick(1))
 
+    async def test_deferred_station_notice_cannot_also_wake_the_host_for_the_next_song(self):
+        self.track(seconds=600)
+        self.cue()
+        await self.tick()
+        await self.rendered()
+        notice = await self.tick(10)
+        self.assertEqual(notice["kind"], SegmentKind.SPOT)
+        song = await self.tick(notice["duration"])
+        calls = [(row, json.loads(row["payload_json"])) for row in self.store.due_signals(self.now)
+                 if row["kind"] == SignalKind.BREAK_DUE]
+        live = [p for row, p in calls if p["channel"] == "main" and self.air.signal_current(row, p, self.now)]
+        self.assertEqual([c["track_segment_id"] for c in live], [song["id"]])
+
     async def test_host_wakes_once_when_the_station_covers_a_voice_ending(self):
         self.write("spots.json", "[]")
         self.track(seconds=600)

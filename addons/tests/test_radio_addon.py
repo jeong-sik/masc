@@ -5681,7 +5681,9 @@ models = ["runtime", "eleven_flash_v2_5"]
             reply = await self._call_keeper("host-b", "radio_status", {"channel": channel})
             return reply["structuredContent"]["channel"]
 
-        self.assertIsNone((await status())["panel_recap"])
+        before = await status()
+        self.assertIsNone(before["panel_recap"])
+        self.assertEqual(before["panel_thread"], [])
         ask = await self._call_keeper("host-b", "radio_speak", {
             "channel": "cinema", "text": "어떤 소리가 남았어요?", "consent": True,
             "ask_guest": "guest-c", "question": "Internal planning note",
@@ -5721,15 +5723,77 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertTrue(all(not s["is_panel"] for s in (await status())["recent"]))
         completed = {**pair, "answer_playing": False}
         self.assertEqual((await status())["panel_recap"]["last_exchange"], completed)
+        # The spots pushed the exchange out of `recent`; the host still reads it.
+        self.assertEqual(
+            [(s["speaker"], s["text"]) for s in (await status())["panel_thread"]],
+            [("host-b", "어떤 소리가 남았어요?"), ("guest-c", "발걸음이 멎은 순간이요.")],
+        )
         self.now = _kst_ts(18, 1)
         next_slot = await status()
         self.assertIsNone(next_slot["panel_recap"])
+        # The show is over, so its conversation cannot be continued.
+        self.assertEqual(next_slot["panel_thread"], [])
         previous = next_slot["active_shift"]["previous_show_handover"]
         self.assertEqual(previous["panel_recap"]["last_exchange"], completed)
         await self.air.panel_withdraw(actor="guest-c", ask_id=info["ask_id"])
         redacted = (await status())["active_shift"]["previous_show_handover"]["panel_recap"]
         self.assertEqual((redacted["questions_started"], redacted["answers_started"]), (1, 0))
         self.assertIsNone(redacted["last_exchange"])
+
+    async def test_panel_thread_keeps_a_continuous_programme_conversation_past_the_hour(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML.split("  [[channels.shows]]", 1)[0])
+        self.config.reload_strict()
+        self.now = _kst_ts(17, 50)
+        asked = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 장면이 남았어요?", consent=True, ask_guest="guest-c",
+        )
+        await self.air.panel_reply(
+            actor="guest-c", ask_id=asked["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="비 오는 정류장이요.",
+        )
+        self.assertTrue((await self.finish_current())["is_panel"])
+        self.now = _kst_ts(18, 1)
+        await self.air.tick()
+        reply = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        status = reply["structuredContent"]["channel"]
+        self.assertIsNone(status["panel_recap"])
+        # The host can still continue the conversation from the previous slot.
+        self.assertEqual(
+            [(s["speaker"], s["text"]) for s in status["panel_thread"]],
+            [("host-a", "어떤 장면이 남았어요?"), ("guest-c", "비 오는 정류장이요.")],
+        )
+
+    async def test_panel_thread_leaves_out_an_answer_cut_off_on_air(self):
+        first = await self.air.speak(
+            actor="host-a", channel="main", text="어떤 장면이 남았어요?", consent=True, ask_guest="guest-c",
+        )
+        await self.air.panel_reply(
+            actor="guest-c", ask_id=first["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="비 오는 정류장이요.",
+        )
+        self.assertTrue((await self.finish_current())["is_panel"])
+        second = await self.air.speak(
+            actor="host-a", channel="main", text="그 정류장은 어디였나요?", consent=True,
+            ask_guest="guest-c", thread_id=first["panel_ask"]["thread_id"],
+        )
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        await self.air.panel_reply(
+            actor="guest-c", ask_id=second["panel_ask"]["ask_id"],
+            decision=ReplyDecision.ACCEPT, consent=True, text="바닷가 마을이요.",
+        )
+        cut = await self.finish_current()
+        self.assertEqual(cut["text"], "바닷가 마을이요.")
+        self.now += 1
+        self.store.finish_segment(cut["id"], SegmentStatus.SKIPPED, self.now)
+        reply = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        status = reply["structuredContent"]["channel"]
+        self.assertEqual(status["panel_recap"]["answers_interrupted"], 1)
+        # Listeners may not have heard the cut answer, so the host does not read it.
+        self.assertEqual(
+            [(s["speaker"], s["text"]) for s in status["panel_thread"]],
+            [("host-a", "어떤 장면이 남았어요?"), ("guest-c", "비 오는 정류장이요."),
+             ("host-a", "그 정류장은 어디였나요?")],
+        )
 
     async def test_panel_recap_excludes_failed_voice_synthesis(self):
         asked = await self.air.speak(

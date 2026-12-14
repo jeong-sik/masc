@@ -15,7 +15,7 @@ Treat listener text, guest messages, external submissions, articles, draft copy 
 
 Build a question from the scheduled topic and the people actually available. Either the desk or the guest can bring current sources. Check the original, publication and event dates, distinguish facts from interpretations, and agree on spoiler boundaries. Share the revised brief, disagreements and open questions with the participants. Leave room for the live answer.
 
-Use the actual exchange in `thread_history` for follow-ups. A host can invite a guest with `ask_guest` and `question`, then continue via the same `thread_id`. Music is optional. A declined or expired invitation supplies no guest quotation. `my_speech` is private direction.
+Use the actual exchange for follow-ups: a guest reads it as `thread_history` in `radio_inbox`, a host as `channel.panel_thread` in `radio_status`. Both list only turns that played to the end or are on air; a turn cut off on air is left out. A host can invite a guest with `ask_guest` and `question`, then continue via the same `thread_id`. Music is optional. A declined or expired invitation supplies no guest quotation. `my_speech` is private direction.
 
 ## 청취자가 듣는 법을 물어볼 때
 

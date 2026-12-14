@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
-from air import AirEngine, LocalPlayback
+from air import THREAD_HISTORY_TURNS, AirEngine, LocalPlayback
 from editorial import awaiting_refresh, desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
@@ -37,6 +37,7 @@ from inputs import Refusal, fields, require_bool, require_enum, require_int, req
 from media_vault import ASSET_KINDS, ORIGINS
 from models import (
     AIR_TICK_SECONDS,
+    ChannelConfig,
     ControlCommand,
     Delivery,
     LiveConfig,
@@ -144,7 +145,8 @@ TOOL_SPECS = {
         "Read live on-air state across channels, active show/host, next_show and its booking, available panelists, "
         "my_active_shift.pending_script, next_break audio readiness and next_cue_at, "
         "active stage cue, recent segments, open panel asks, panel_recap with the latest aired "
-        "exchange, reactions, and pending request counts.",
+        "exchange, panel_thread with the aired turns of that exchange's conversation, "
+        "reactions, and pending request counts.",
         closed({"channel": STR, "queue_offset": {
             "type": "integer", "minimum": 0,
             "description": "Continue at channel.next_queue_offset while queue_revision is unchanged.",
@@ -848,6 +850,7 @@ class RadioWorker:
 
         rt = self.air.realtime_status(now, station=st)
         ch_rt = rt["channels"].get(ch.id, {})
+        recap = self.store.panel_recap(ch.id, slot_start, slot_end)
         return {
             "queue_revision": revision,
             "station": {
@@ -902,7 +905,8 @@ class RadioWorker:
                     }
                 ),
                 "available_panelists": avail_panelists,
-                "panel_recap": self.store.panel_recap(ch.id, slot_start, slot_end),
+                "panel_recap": recap,
+                "panel_thread": self._panel_thread(ch, now, recap, handover),
                 "prepared_panel_decisions": (
                     self.air.prepared_panel_decisions(ch, active_host, now)
                     if controls_queue and active_host else []
@@ -946,6 +950,25 @@ class RadioWorker:
                 "suggested_tracks": fresh,
             },
         }
+
+    def _panel_thread(self, ch: ChannelConfig, now: float, recap: dict | None,
+                      handover: dict | None) -> list[dict]:
+        """The latest aired turns of the latest exchange's conversation, oldest first.
+
+        Songs and spots push a conversation out of `recent`; the host reads
+        it here, and the guest reads the same turns as `thread_history`.
+        A continuous programme runs past the hourly slot, so a slot with no
+        exchange yet keeps the previous slot's conversation while it can
+        still be continued.
+        """
+        exchange = recap["last_exchange"] if recap else None
+        if exchange is None:
+            prior = handover["panel_recap"] if handover else None
+            exchange = prior["last_exchange"] if prior else None
+            if exchange is None or not self.air.thread_current(exchange["thread_id"], ch, now):
+                return []
+        history = self.store.aired_thread_history(ch.id, exchange["thread_id"], THREAD_HISTORY_TURNS)
+        return [keeper_segment(s) for s in history]
 
     def _inbox_payload(self, actor: str | None, channel_id: str | None, include_history: bool) -> dict:
         st = self.config.station

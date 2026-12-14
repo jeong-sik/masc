@@ -315,6 +315,10 @@ let test_enum_exhaustiveness () =
       , [ "GATE"; "SWITCH"; "FUSION_INPUT"; "FUSION_PANEL"; "FUSION_JUDGE"; "FUSION_FINAL"; "FUSION_OUTPUT" ] )
     ; ( "PatchbayWakeMode"
       , [ "STEER"; "NOW"; "AT_TICK"; "CARRY" ] )
+    ; ( "RuntimeAssignmentSource"
+      , [ "EXPLICIT"; "DEFAULT" ] )
+    ; ( "RuntimeQuotaRestCause"
+      , [ "PAYMENT_REFUSED"; "PROVIDER_QUOTA_REFUSED"; "USAGE_READ" ] )
     ; ( "RuntimeStorePartialReason"
       , [ "DEPTH_LIMIT"; "ENTRY_LIMIT"; "SCAN_READ_FAILED" ] )
     ; ( "RuntimeStoreUnavailableReason"
@@ -327,6 +331,9 @@ let test_enum_exhaustiveness () =
       , [ "REVIEW_PREPARATION"; "LOOKUP_SURFACE" ] )
     ; ( "VerificationToolDisposition"
       , [ "COMPLETED"; "DEFERRED"; "FAILED" ] )
+    ; ( "WorldMemoryChangeKind"
+      , [ "FACT_UPSERTED"; "FACT_LIFECYCLE_CHANGED"; "EDGE_ADDED"
+        ; "INDEX_UPSERTED"; "DIGEST_COMMITTED" ] )
     ]
   in
   let open Yojson.Safe.Util in
@@ -2330,6 +2337,7 @@ let runtime_resolved_toml =
    max-context = 400000\n\
    \n\
    [rr_claude.sonnet]\n\
+   is-default = true\n\
    \n\
    [rr_codex.sol]\n\
    \n\
@@ -2343,13 +2351,28 @@ let test_runtime_resolved_query () =
   with_workspace @@ fun ~base_path ~config ->
   let saved = Runtime.For_testing.snapshot () in
   Fun.protect
-    ~finally:(fun () -> Runtime.For_testing.restore saved)
+    ~finally:(fun () ->
+      Runtime_quota_window.reset_for_testing ();
+      Runtime.For_testing.restore saved)
     (fun () ->
       let config_path = Filename.concat base_path "runtime.toml" in
       write_raw config_path runtime_resolved_toml;
       (match Runtime.init_default ~config_path with
        | Ok () -> ()
        | Error detail -> Alcotest.failf "fixture runtime.toml should load: %s" detail);
+      let resets_at = Unix.gettimeofday () +. 3600. in
+      (match Runtime.get_runtime_by_id "rr_claude.sonnet" with
+       | Some rt ->
+           Runtime_candidate_backpressure.note_unstarted_answer
+             ~candidate:rt.candidate_backpressure
+       | None -> Alcotest.fail "rr_claude.sonnet should be loaded");
+      (match Runtime.get_runtime_by_id "rr_codex.sol" with
+       | Some rt ->
+           Runtime_quota_window.note_exhausted
+             ~scope:(Runtime_instance.quota_scope_of_runtime rt)
+             ~source:Runtime_quota_window.Provider_quota_refused
+             ~resets_at
+       | None -> Alcotest.fail "rr_codex.sol should be loaded");
       let query =
         {|{
             runtimeResolved {
@@ -2370,9 +2393,40 @@ let test_runtime_resolved_query () =
                 supportsImageOutput
                 standing { state cause until { at by } }
                 admission { scope declaredMax enforcedForRuntime slots { maxSlots } }
+                effectiveMaxContext
+                maxContextSource
+                maxOutputTokens
+                isDefault
+                lastAnsweredAt
+                quotaRest { cause resetStated until }
               }
               lanes { laneId runtimeIds declared }
               media { visionReader imageGenerator }
+              exactLanes {
+                __typename
+                ... on RuntimeExactLanesRead {
+                  lanes { laneId runtimeIds }
+                }
+                ... on RuntimeExactLanesUnavailable {
+                  reason
+                }
+              }
+              assignments {
+                keeper
+                assignmentSource
+                resolved {
+                  __typename
+                  ... on RuntimeAssignmentLane { laneId }
+                  ... on RuntimeAssignmentMissing { missing }
+                  ... on RuntimeAssignmentUnavailable {
+                    runtimeId
+                    message
+                    providerId
+                    providerLabel
+                    modelId
+                  }
+                }
+              }
             }
           }|}
       in
@@ -2409,11 +2463,75 @@ let test_runtime_resolved_query () =
             (row |> member "credentialState" |> to_string);
           Alcotest.(check bool) (r.runtime_id ^ " has no API admission") true
             (member "admission" row = `Null);
+          Alcotest.(check int) (r.runtime_id ^ " effectiveMaxContext")
+            r.effective_max_context
+            (row |> member "effectiveMaxContext" |> to_int);
+          Alcotest.(check string) (r.runtime_id ^ " maxContextSource")
+            (Runtime_instance.max_context_source_to_string r.max_context_source)
+            (row |> member "maxContextSource" |> to_string);
+          Alcotest.(check (option int)) (r.runtime_id ^ " maxOutputTokens")
+            r.max_output_tokens
+            (row |> member "maxOutputTokens" |> to_int_option);
+          Alcotest.(check bool) (r.runtime_id ^ " isDefault")
+            r.is_default
+            (row |> member "isDefault" |> to_bool);
           Alcotest.(check bool) (r.runtime_id ^ " standing names a state") true
             (List.mem
                (row |> member "standing" |> member "state" |> to_string)
                [ "BLOCKED_ACCOUNT"; "DEFERRED"; "BLOCKED"; "VERIFIED"; "UNVERIFIED" ]))
         view.runtimes;
+      let claude_row =
+        List.find
+          (fun x -> member "runtimeId" x |> to_string = "rr_claude.sonnet")
+          runtimes
+      in
+      Alcotest.(check int) "rr_claude.sonnet effectiveMaxContext" 200_000
+        (claude_row |> member "effectiveMaxContext" |> to_int);
+      Alcotest.(check bool) "rr_claude.sonnet isDefault" true
+        (claude_row |> member "isDefault" |> to_bool);
+      Alcotest.(check bool) "rr_claude.sonnet records lastAnsweredAt" true
+        (Option.is_some (claude_row |> member "lastAnsweredAt" |> to_float_option));
+      Alcotest.(check bool) "rr_claude.sonnet has no quotaRest" true
+        (member "quotaRest" claude_row = `Null);
+      let codex_row =
+        List.find
+          (fun x -> member "runtimeId" x |> to_string = "rr_codex.sol")
+          runtimes
+      in
+      Alcotest.(check int) "rr_codex.sol effectiveMaxContext" 400_000
+        (codex_row |> member "effectiveMaxContext" |> to_int);
+      Alcotest.(check bool) "rr_codex.sol isDefault" false
+        (codex_row |> member "isDefault" |> to_bool);
+      Alcotest.(check bool) "rr_codex.sol has no lastAnsweredAt" true
+        (member "lastAnsweredAt" codex_row = `Null);
+      let quota_rest = member "quotaRest" codex_row in
+      Alcotest.(check string) "rr_codex.sol quotaRest cause"
+        "PROVIDER_QUOTA_REFUSED"
+        (quota_rest |> member "cause" |> to_string);
+      Alcotest.(check bool) "rr_codex.sol quotaRest resetStated" true
+        (quota_rest |> member "resetStated" |> to_bool);
+      Alcotest.(check (float 0.001)) "rr_codex.sol quotaRest until" resets_at
+        (quota_rest |> member "until" |> to_float);
+      let exact_typename =
+        resolved |> member "exactLanes" |> member "__typename" |> to_string
+      in
+      Alcotest.(check bool) "exactLanes resolves to union member" true
+        (List.mem exact_typename
+           [ "RuntimeExactLanesRead"; "RuntimeExactLanesUnavailable" ]);
+      let assignments = resolved |> member "assignments" |> to_list in
+      let assigned_row =
+        List.find
+          (fun a -> member "keeper" a |> to_string = "assigned")
+          assignments
+      in
+      Alcotest.(check string) "assigned source is EXPLICIT" "EXPLICIT"
+        (assigned_row |> member "assignmentSource" |> to_string);
+      let assigned_resolved = member "resolved" assigned_row in
+      Alcotest.(check string) "assigned resolves to RuntimeAssignmentLane"
+        "RuntimeAssignmentLane"
+        (assigned_resolved |> member "__typename" |> to_string);
+      Alcotest.(check string) "assigned laneId" "rr_codex.sol"
+        (assigned_resolved |> member "laneId" |> to_string);
       let lanes = resolved |> member "lanes" |> to_list in
       Alcotest.(check (list (triple string (list string) bool)))
         "lanes are the declared lanes and the one the assignment resolves to"
@@ -2435,6 +2553,209 @@ let test_runtime_resolved_query () =
         (List.exists
            (fun l -> l |> member "runtimeIds" |> to_list |> List.map to_string = [ "rr_codex.sol" ])
            lanes))
+
+let test_world_memory_query () =
+  with_workspace @@ fun ~base_path ~config ->
+  let open Yojson.Safe.Util in
+  let query =
+    {|{
+        worldMemory {
+          state
+          indexCount
+          digest {
+            sha256
+            text
+            factCount
+            digestRevision
+            canonicalCount
+            wikiCount
+            artifactCount
+            resourceCount
+          }
+          claims {
+            claimId
+            claim
+            stage
+            facets
+            revision
+            createdSeq
+            updatedSeq
+            proposals {
+              keeperId
+              sourceFactIds
+            }
+          }
+          edges {
+            fromFactId
+            toFactId
+            kind
+            reason
+            createdSeq
+          }
+          log {
+            __typename
+            ... on WorldMemoryLogAvailable {
+              lastCommittedSeq
+              committedChangesCount
+              recent {
+                seq
+                kind
+                factId
+                summary
+                recordedAt
+              }
+            }
+            ... on WorldMemoryLogUnavailable {
+              error
+            }
+          }
+        }
+      }|}
+  in
+  let run_wm () =
+    let resp =
+      Graphql_api.handle_query ~config
+        ~caller:(Masc_test_deps.operator_caller ())
+        ~reads_keeper:(fun _ -> true)
+        ~allow_mutations:false ~query ()
+    in
+    (match resp.status with
+     | `OK -> ()
+     | `Bad_request ->
+         Alcotest.failf "worldMemory expected 200 OK, got 400: %s" resp.body);
+    let json = Yojson.Safe.from_string resp.body in
+    Alcotest.(check bool) "worldMemory no errors" true (member "errors" json = `Null);
+    json |> member "data" |> member "worldMemory"
+  in
+  let missing_wm = run_wm () in
+  Alcotest.(check string) "missing state" "MISSING"
+    (missing_wm |> member "state" |> to_string);
+  Alcotest.(check int) "missing indexCount" 0
+    (missing_wm |> member "indexCount" |> to_int);
+  Alcotest.(check bool) "missing log is null" true
+    (member "log" missing_wm = `Null);
+  Alcotest.(check bool) "missing digest is null" true
+    (member "digest" missing_wm = `Null);
+  let scope_str = "workspace" in
+  let scope =
+    match Masc.World_memory_types.scope_of_string scope_str with
+    | Ok s -> s
+    | Error msg -> Alcotest.fail msg
+  in
+  let unwrap_store label = function
+    | Ok v -> v
+    | Error err ->
+        Alcotest.failf "%s: %s" label
+          (Masc.World_memory_store.error_to_string err)
+  in
+  let claim1 = "Primary port is 8935" in
+  let f1 = Masc.World_memory_types.fact_id_of_claim ~scope ~claim:claim1 in
+  ignore
+    (unwrap_store "upsert f1"
+       (Masc.World_memory_store.upsert_fact ~base_path ~now:100.
+          ~actor:"sangsu" ~fact_id:f1 ~claim:claim1
+          ~category:Masc.Keeper_memory_os_types.Fact
+          ~facets:[ "ops"; "runtime" ] ~scope:scope_str
+          ~provenance:
+            (Masc.World_memory_types.Proposed_by
+               { keeper_id = "sangsu"; source_fact_ids = [ "local-secret-1" ] })
+          ~lifecycle:Masc.World_memory_types.Canonical));
+  let claim2 = "Primary port is 8935 with TLS" in
+  let f2 = Masc.World_memory_types.fact_id_of_claim ~scope ~claim:claim2 in
+  ignore
+    (unwrap_store "upsert f2"
+       (Masc.World_memory_store.upsert_fact ~base_path ~now:101.
+          ~actor:"helen" ~fact_id:f2 ~claim:claim2
+          ~category:Masc.Keeper_memory_os_types.Fact
+          ~facets:[ "ops" ] ~scope:scope_str
+          ~provenance:
+            (Masc.World_memory_types.Proposed_by
+               { keeper_id = "helen"; source_fact_ids = [ "local-secret-2" ] })
+          ~lifecycle:Masc.World_memory_types.Working));
+  ignore
+    (unwrap_store "add edge"
+       (Masc.World_memory_store.add_edge ~base_path ~now:102.
+          ~actor:"helen" ~from_fact_id:f2 ~to_fact_id:f1
+          ~kind:Masc.World_memory_types.Refines ~reason:"adds TLS detail"));
+  ignore
+    (unwrap_store "upsert index"
+       (Masc.World_memory_store.upsert_index_entry ~base_path ~now:103.
+          ~actor:"sangsu" ~entry_id:"wiki:ops"
+          ~kind:Masc.World_memory_types.Wiki_page
+          ~title:"Ops Guide" ~uri:"wiki://ops"
+          ~summary:"Port configuration" ~facets:[ "ops" ] ~sha256:None));
+  ignore
+    (unwrap_store "commit digest"
+       (Masc.World_memory_store.commit_digest ~base_path ~now:104.
+          ~actor:"sangsu" ()));
+  let wm = run_wm () in
+  Alcotest.(check string) "available state" "AVAILABLE"
+    (wm |> member "state" |> to_string);
+  Alcotest.(check int) "indexCount reflects indexed wiki entry" 1
+    (wm |> member "indexCount" |> to_int);
+  let digest = member "digest" wm in
+  Alcotest.(check int) "digest factCount" 2 (digest |> member "factCount" |> to_int);
+  Alcotest.(check bool) "digestRevision >= 1" true
+    (digest |> member "digestRevision" |> to_int >= 1);
+  Alcotest.(check int) "digest canonicalCount" 1
+    (digest |> member "canonicalCount" |> to_int);
+  Alcotest.(check int) "digest wikiCount" 1
+    (digest |> member "wikiCount" |> to_int);
+  Alcotest.(check int) "digest artifactCount" 0
+    (digest |> member "artifactCount" |> to_int);
+  Alcotest.(check int) "digest resourceCount" 0
+    (digest |> member "resourceCount" |> to_int);
+  let claims = wm |> member "claims" |> to_list in
+  let c1 =
+    List.find (fun c -> member "claimId" c |> to_string = f1) claims
+  in
+  Alcotest.(check (list string)) "claim facets" [ "ops"; "runtime" ]
+    (c1 |> member "facets" |> to_list |> List.map to_string);
+  Alcotest.(check int) "claim revision" 1 (c1 |> member "revision" |> to_int);
+  let created_seq = c1 |> member "createdSeq" |> to_int in
+  let updated_seq = c1 |> member "updatedSeq" |> to_int in
+  Alcotest.(check bool) "claim createdSeq > 0" true (created_seq > 0);
+  Alcotest.(check bool) "claim updatedSeq >= createdSeq" true
+    (updated_seq >= created_seq);
+  let proposals =
+    c1 |> member "proposals" |> to_list
+    |> List.map (fun p ->
+         ( p |> member "keeperId" |> to_string
+         , p |> member "sourceFactIds" |> to_list |> List.map to_string ))
+  in
+  Alcotest.(check (list (pair string (list string))))
+    "proposals preserve keeperId and scrub Keeper-local sourceFactIds"
+    [ ("sangsu", []) ] proposals;
+  let edges = wm |> member "edges" |> to_list in
+  (match edges with
+   | [ edge ] ->
+       Alcotest.(check string) "edge kind" "REFINES"
+         (edge |> member "kind" |> to_string);
+       Alcotest.(check bool) "edge createdSeq > 0" true
+         (edge |> member "createdSeq" |> to_int > 0)
+   | [] | _ :: _ :: _ -> Alcotest.fail "expected one edge");
+  let log = member "log" wm in
+  Alcotest.(check string) "log is WorldMemoryLogAvailable"
+    "WorldMemoryLogAvailable"
+    (log |> member "__typename" |> to_string);
+  Alcotest.(check bool) "log lastCommittedSeq > 0" true
+    (log |> member "lastCommittedSeq" |> to_int > 0);
+  Alcotest.(check bool) "log committedChangesCount > 0" true
+    (log |> member "committedChangesCount" |> to_int > 0);
+  let recent = log |> member "recent" |> to_list in
+  Alcotest.(check bool) "log recent is non-empty" true (recent <> []);
+  let valid_kinds =
+    [ "FACT_UPSERTED"; "FACT_LIFECYCLE_CHANGED"; "EDGE_ADDED"
+    ; "INDEX_UPSERTED"; "DIGEST_COMMITTED" ]
+  in
+  List.iter
+    (fun ev ->
+      Alcotest.(check bool) "change seq > 0" true (ev |> member "seq" |> to_int > 0);
+      Alcotest.(check bool) "change kind is valid enum" true
+        (List.mem (ev |> member "kind" |> to_string) valid_kinds);
+      Alcotest.(check bool) "change recordedAt is finite" true
+        (Float.is_finite (ev |> member "recordedAt" |> to_float)))
+    recent
 
 (* Query.keeperCosts hands the window the server's reader answered over as
    typed fields: a sum no sample reported is null, the three sample counts stay
@@ -8995,6 +9316,10 @@ let () =
     ; ( "runtimeResolved"
       , [ test_case "renders the loaded runtimes and lanes typed"
             `Quick test_runtime_resolved_query
+        ] )
+    ; ( "worldMemory"
+      , [ test_case "renders indexCount, log union, digest counts, claim facets/seq/scrubbed proposals, and edge createdSeq"
+            `Quick test_world_memory_query
         ] )
     ; ( "runtimeAccounts"
       , [ test_case "lists the accounts typed, with their windows or since when they have been silent"

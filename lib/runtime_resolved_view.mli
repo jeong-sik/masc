@@ -24,12 +24,37 @@ type runtime =
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
+  ; effective_max_context : int
+  ; max_context_source : Runtime_instance.max_context_source
+  ; max_output_tokens : int option
+  ; is_default : bool
+  ; quota_rest : Runtime_quota_window.spent option
   }
 
 type lane =
   { lane_id : string
   ; runtime_ids : string list
   ; origin : Runtime_dispatch_lanes.origin
+  }
+
+type exact_lane =
+  { exact_lane_id : string
+  ; exact_runtime_ids : string list
+  }
+
+type exact_lanes =
+  | Exact_lanes_read of exact_lane list
+  | Exact_lanes_unavailable of string
+
+type assignment_resolution =
+  | Assignment_lane of string
+  | Assignment_unavailable of Runtime.missing_catalog_model
+  | Assignment_missing
+
+type assignment =
+  { keeper : string
+  ; assignment_source : Runtime_dispatch_lanes.assignment_source
+  ; resolved : assignment_resolution
   }
 
 type t =
@@ -39,6 +64,8 @@ type t =
   ; runtimes : runtime list
   ; lanes : lane list
   ; media : Runtime_schema.media_overrides
+  ; exact_lanes : exact_lanes
+  ; assignments : assignment list
   }
 
 val runtime_of : now:float -> Runtime_instance.t -> runtime

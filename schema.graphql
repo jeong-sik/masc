@@ -2652,6 +2652,29 @@ type RuntimeAdmissionSlots {
   queueLength: Int!
 }
 
+type RuntimeAssignmentLane {
+  laneId: String!
+}
+
+type RuntimeAssignmentMissing {
+  missing: Boolean!
+}
+
+union RuntimeAssignmentResolution = RuntimeAssignmentLane | RuntimeAssignmentMissing | RuntimeAssignmentUnavailable
+
+enum RuntimeAssignmentSource {
+  EXPLICIT
+  DEFAULT
+}
+
+type RuntimeAssignmentUnavailable {
+  runtimeId: String!
+  message: String!
+  providerId: String!
+  providerLabel: String!
+  modelId: String!
+}
+
 type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
@@ -2707,6 +2730,21 @@ type RuntimeEventBusMetrics {
   contracts: [RuntimeEventBusContract!]!
 }
 
+type RuntimeExactLane {
+  laneId: String!
+  runtimeIds: [String!]!
+}
+
+type RuntimeExactLanesRead {
+  lanes: [RuntimeExactLane!]!
+}
+
+union RuntimeExactLanesResult = RuntimeExactLanesRead | RuntimeExactLanesUnavailable
+
+type RuntimeExactLanesUnavailable {
+  reason: String!
+}
+
 type RuntimeFdMetrics {
   open: Int
   limit: Int
@@ -2723,6 +2761,12 @@ type RuntimeFdResourceErrorCount {
   kind: String!
   error: String!
   count: Int!
+}
+
+type RuntimeKeeperAssignment {
+  keeper: String!
+  assignmentSource: RuntimeAssignmentSource!
+  resolved: RuntimeAssignmentResolution!
 }
 
 type RuntimeMediaOverrides {
@@ -2929,6 +2973,18 @@ enum RuntimeProviderProbeStatus {
   NETWORK_ERROR
 }
 
+type RuntimeQuotaRest {
+  cause: RuntimeQuotaRestCause!
+  resetStated: Boolean!
+  until: Float!
+}
+
+enum RuntimeQuotaRestCause {
+  PAYMENT_REFUSED
+  PROVIDER_QUOTA_REFUSED
+  USAGE_READ
+}
+
 type RuntimeResolved {
   generatedAt: String!
   configPath: String
@@ -2937,6 +2993,8 @@ type RuntimeResolved {
   runtimes: [RuntimeResolvedRuntime!]!
   lanes: [RuntimeResolvedLane!]!
   media: RuntimeMediaOverrides!
+  exactLanes: RuntimeExactLanesResult!
+  assignments: [RuntimeKeeperAssignment!]!
 }
 
 type RuntimeResolvedLane {
@@ -2958,6 +3016,12 @@ type RuntimeResolvedRuntime {
   supportsImageOutput: Boolean!
   standing: RuntimeStanding!
   admission: RuntimeAdmission
+  effectiveMaxContext: Int!
+  maxContextSource: String!
+  maxOutputTokens: Int
+  isDefault: Boolean!
+  lastAnsweredAt: Float
+  quotaRest: RuntimeQuotaRest
 }
 
 type RuntimeStanding {
@@ -4350,6 +4414,8 @@ type WorldMemory {
   edges: [WorldMemoryEdge!]!
   conflicts: [WorldMemoryConflict!]!
   writers: WorldMemoryWriters
+  indexCount: Int!
+  log: WorldMemoryLog
 }
 
 enum WorldMemoryAct {
@@ -4360,6 +4426,22 @@ enum WorldMemoryAct {
   SKIP_LINE
 }
 
+type WorldMemoryChange {
+  seq: Int!
+  kind: WorldMemoryChangeKind!
+  factId: String!
+  summary: String!
+  recordedAt: Float!
+}
+
+enum WorldMemoryChangeKind {
+  FACT_UPSERTED
+  FACT_LIFECYCLE_CHANGED
+  EDGE_ADDED
+  INDEX_UPSERTED
+  DIGEST_COMMITTED
+}
+
 type WorldMemoryClaim {
   claimId: String!
   claim: String!
@@ -4368,6 +4450,11 @@ type WorldMemoryClaim {
   supportCount: Int!
   category: String!
   scope: String!
+  facets: [String!]!
+  revision: Int!
+  createdSeq: Int!
+  updatedSeq: Int!
+  proposals: [WorldMemoryProposal!]!
 }
 
 type WorldMemoryConflict {
@@ -4381,6 +4468,11 @@ type WorldMemoryDigest {
   sha256: String!
   text: String!
   factCount: Int!
+  digestRevision: Int!
+  canonicalCount: Int!
+  wikiCount: Int!
+  artifactCount: Int!
+  resourceCount: Int!
 }
 
 type WorldMemoryEdge {
@@ -4388,12 +4480,30 @@ type WorldMemoryEdge {
   toFactId: String!
   kind: WorldMemoryEdgeKind!
   reason: String!
+  createdSeq: Int!
 }
 
 enum WorldMemoryEdgeKind {
   SUPERSEDES
   REFINES
   CONTRADICTS
+}
+
+union WorldMemoryLog = WorldMemoryLogAvailable | WorldMemoryLogUnavailable
+
+type WorldMemoryLogAvailable {
+  lastCommittedSeq: Int!
+  committedChangesCount: Int!
+  recent: [WorldMemoryChange!]!
+}
+
+type WorldMemoryLogUnavailable {
+  error: String!
+}
+
+type WorldMemoryProposal {
+  keeperId: String!
+  sourceFactIds: [String!]!
 }
 
 type WorldMemorySnapshotFile {

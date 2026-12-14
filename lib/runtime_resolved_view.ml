@@ -17,12 +17,37 @@ type runtime =
   ; standing : Runtime_standing.standing
   ; last_answered : Runtime_candidate_backpressure.answered option
   ; admission : Runtime_admission.t option
+  ; effective_max_context : int
+  ; max_context_source : Runtime_instance.max_context_source
+  ; max_output_tokens : int option
+  ; is_default : bool
+  ; quota_rest : Runtime_quota_window.spent option
   }
 
 type lane =
   { lane_id : string
   ; runtime_ids : string list
   ; origin : Runtime_dispatch_lanes.origin
+  }
+
+type exact_lane =
+  { exact_lane_id : string
+  ; exact_runtime_ids : string list
+  }
+
+type exact_lanes =
+  | Exact_lanes_read of exact_lane list
+  | Exact_lanes_unavailable of string
+
+type assignment_resolution =
+  | Assignment_lane of string
+  | Assignment_unavailable of Runtime.missing_catalog_model
+  | Assignment_missing
+
+type assignment =
+  { keeper : string
+  ; assignment_source : Runtime_dispatch_lanes.assignment_source
+  ; resolved : assignment_resolution
   }
 
 type t =
@@ -32,11 +57,24 @@ type t =
   ; runtimes : runtime list
   ; lanes : lane list
   ; media : Runtime_schema.media_overrides
+  ; exact_lanes : exact_lanes
+  ; assignments : assignment list
   }
 
 let runtime_of ~now (rt : Runtime_instance.t) : runtime =
+  let effective_max_context, max_context_source =
+    match Runtime_instance.resolve_max_context_of_runtime rt with
+    | Some resolution -> resolution
+    | None ->
+        invalid_arg
+          (Printf.sprintf
+             "runtime resolved projection invariant violated: runtime %S has no max-context resolution"
+             rt.id)
+  in
   let media_caps = Runtime_instance.effective_media_capabilities rt in
   let credential_state = Runtime_credential_state.of_runtime rt in
+  let quota_scope = Runtime_instance.quota_scope_of_runtime rt in
+  let quota_rest = Runtime_quota_window.spent ~scope:quota_scope ~now in
   let standing, last_answered =
     Runtime_standing.runtime
       ~now
@@ -44,7 +82,7 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
       (Runtime_standing.read_scope
          ~now
          ~key_missing:(Runtime_credential_state.key_missing credential_state)
-         ~scope:(Runtime_instance.quota_scope_of_runtime rt))
+         ~scope:quota_scope)
       rt.candidate_backpressure
   in
   { runtime_id = rt.id
@@ -66,6 +104,11 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
   ; standing
   ; last_answered
   ; admission = Runtime_admission.of_runtime rt
+  ; effective_max_context
+  ; max_context_source
+  ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
+  ; is_default = rt.binding.is_default
+  ; quota_rest
   }
 ;;
 
@@ -76,9 +119,36 @@ let lane_of ((lane : Runtime_lane.t), origin) : lane =
   }
 ;;
 
+let assignment_of (snapshot : Runtime.dashboard_runtime_resolved_snapshot) keeper
+    : assignment =
+  let assignment_source, runtime_id =
+    Runtime_dispatch_lanes.assignment_target snapshot keeper
+  in
+  let resolved =
+    match runtime_id with
+    | Some id ->
+        (match snapshot.rs_resolve_assignment id with
+         | `Lane lane -> Assignment_lane (Runtime_lane.id lane)
+         | `Unavailable missing -> Assignment_unavailable missing
+         | `Missing -> Assignment_missing)
+    | None -> Assignment_missing
+  in
+  { keeper; assignment_source; resolved }
+;;
+
 let load ~now ~(config : Workspace.config) : t =
   let snapshot = Runtime.dashboard_runtime_resolved_snapshot () in
   let keeper_names = Runtime_dispatch_lanes.all_keeper_names ~snapshot ~config in
+  let exact_lanes =
+    match Standalone_lane_projection.lane_runtime_ids () with
+    | Ok rows ->
+        Exact_lanes_read
+          (List.map
+             (fun (exact_lane_id, exact_runtime_ids) ->
+                { exact_lane_id; exact_runtime_ids })
+             rows)
+    | Error reason -> Exact_lanes_unavailable reason
+  in
   { config_path = snapshot.rs_config_path
   ; default_route = snapshot.rs_default_route
   ; default_runtime = Option.map (runtime_of ~now) snapshot.rs_default_runtime
@@ -86,5 +156,7 @@ let load ~now ~(config : Workspace.config) : t =
   ; lanes =
       List.map lane_of (Runtime_dispatch_lanes.dispatchable_lanes ~keeper_names snapshot)
   ; media = snapshot.rs_media
+  ; exact_lanes
+  ; assignments = List.map (assignment_of snapshot) keeper_names
   }
 ;;

@@ -68,15 +68,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
   let exact_slot_group =
     Runtime.exact_slot_list_key_of_api_format rt.provider.api_format
   in
-  let effective_max_context, source =
-    match Runtime_instance.resolve_max_context_of_runtime rt with
-    | Some resolution -> resolution
-    | None ->
-      failwith
-        (Printf.sprintf
-           "runtime resolved projection invariant violated: runtime %S has no max-context resolution"
-           rt.id)
-  in
+  let view = Runtime_resolved_view.runtime_of ~now rt in
   (* Life state: the quota window says whether the
      provider side of this runtime is currently refusing work (2026-09-12
      operator ask: the runtime list shows what exists, not what is alive).
@@ -88,7 +80,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
      expose it. *)
   let quota_scope = Runtime_instance.quota_scope_of_runtime rt in
   let quota_rest =
-    match Runtime_quota_window.spent ~scope:quota_scope ~now with
+    match view.Runtime_resolved_view.quota_rest with
     | None -> `Null
     | Some { Runtime_quota_window.cause; rest } ->
       let reset_stated, until =
@@ -126,11 +118,6 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
       ~candidate:rt.candidate_backpressure
   in
   let rate_limited, rate_limit_resets_at = runtime_rate_limit ~now observed in
-  (* The standing the Quotas now tab draws, decided by the proved function.
-     It reads the cell, window and refusal table again, so a write between
-     the two reads can leave the fields above one observation behind it.
-     Those fields move out in a later layer of the RFC (A1). *)
-  let view = Runtime_resolved_view.runtime_of ~now rt in
   let evidence_fields =
     match purpose with
     | Read ->
@@ -187,9 +174,12 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
           (Runtime.exact_slot_lacks_body_deadline
              ~target_source:(Runtime.exact_output_target_source ())
              rt) )
-    ; "effective_max_context", `Int effective_max_context
-    ; "max_context_source", `String (Runtime_instance.max_context_source_to_string source)
-    ; "max_output_tokens", int_opt_json (Runtime_instance.max_output_tokens_of_runtime rt)
+    ; "effective_max_context", `Int view.Runtime_resolved_view.effective_max_context
+    ; ( "max_context_source"
+      , `String
+          (Runtime_instance.max_context_source_to_string
+             view.Runtime_resolved_view.max_context_source) )
+    ; "max_output_tokens", int_opt_json view.Runtime_resolved_view.max_output_tokens
       (* The effort this binding declares. Bindings of one model that differ
          only in effort share provider, model and context, so without it the
          picker draws them as identical rows. [null] is an unset effort, not
@@ -205,7 +195,7 @@ let runtime_resolution_json ~purpose ~now (rt : Runtime_instance.t) : Yojson.Saf
         | Some effort -> `String effort
         | None -> `Null )
     ; "is_local", `Bool view.Runtime_resolved_view.is_local
-    ; "is_default", `Bool rt.binding.is_default
+    ; "is_default", `Bool view.Runtime_resolved_view.is_default
     ; ( "credential_state"
       , `String (Runtime_credential_state.to_wire view.Runtime_resolved_view.credential_state) )
     ; "quota_rest", quota_rest

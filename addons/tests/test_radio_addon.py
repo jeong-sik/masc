@@ -3804,6 +3804,63 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick(self.now)
         self.assertIsNone(self.store.current_segment("cinema"))
 
+    async def test_host_search_and_live_intro_survive_automatic_station_fill(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        info = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        revision = info["structuredContent"]["queue_revision"]
+        first = self.store.current_segment("main")
+        self.now = first["ends_at"]
+        await self.air.tick(self.now)
+        current = self.store.current_segment("main")
+        self.assertNotEqual(first["id"], current["id"])
+        query = {"channel": "main", "query": "Cinema", "source": "catalog", "queue_revision": revision}
+        found = await self._call_keeper("host-a", "radio_search", query)
+        self.assertFalse(found["isError"], found)
+        self.assertGreater(found["structuredContent"]["count"], 0)
+        self.now = current["ends_at"]
+        await self.air.tick(self.now)
+        before = self.store.current_segment("main")
+        args = {"channel": "main", "text": "Listen to the piano.", "consent": True,
+                "track_id": self.track["id"], "queue_revision": revision}
+        intro = await self._call_keeper("host-a", "radio_speak", args)
+        self.assertFalse(intro["isError"], intro)
+        self.assertEqual(self.store.current_segment("main")["id"], before["id"])
+        self.assertEqual([r["kind"] for r in self.store.queued_segments("main")], ["voice", "track"])
+        duplicate = await self._call_keeper("host-a", "radio_speak", args)
+        self.assertEqual(duplicate["structuredContent"]["code"], "queue_changed")
+        self.now = before["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.assertEqual(self.store.next_queued("main")["track_id"], self.track["id"])
+
+    async def test_station_fill_does_not_hide_a_cancelled_insert_or_a_timed_notice(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        def revision():
+            return self.air.queue_revision("host-a", "main", self.now)
+
+        initial = revision()
+        row = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station",
+                                         duration=8, title="Not automatic", now=self.now)
+        self.store.finish_segment(row["id"], SegmentStatus.CANCELLED, self.now)
+        cancelled = revision()
+        self.assertNotEqual(cancelled, initial)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(revision(), cancelled)
+        current = self.store.current_segment("main")
+        self.now = current["ends_at"]
+        self.store.finish_segment(current["id"], now=self.now)
+        timed = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station",
+                                           duration=8, title="Timed campaign", now=self.now)
+        self.store.start_segment(timed["id"], self.now)
+        self.store.record_station_play(timed, "campaign", self.now, self.now + 300)
+        self.assertNotEqual(revision(), cancelled)
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertNotEqual(revision(), cancelled)
+
     async def test_library_and_recently_aired_cache_survive_seven_day_retirement(self):
         self._add_breaks()
         for name in ("old.mp3", "reused.mp3", "station-original.mp3"):

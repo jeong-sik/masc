@@ -863,25 +863,11 @@ class AirEngine:
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
-        # At the boundary the public player must hide expired audio, even
-        # before the clock has retired it. Keep the same empty opening for
-        # a decision made in this interval, only for the actual station reel.
-        if (not current and key and len(entries) == 1 and self.store.mode() == PlaybackMode.LIVE
-                and entries[0][1] == SegmentStatus.PLAYING):
-            item = self.store.last_station_fill(channel, entries[0][0], SegmentStatus.PLAYING)
-            if (item and item["programme_key"] == key and item["started_at"] is not None
-                    and item["ends_at"] is not None and item["started_at"] < item["ends_at"] <= now
-                    and self._audio_ready(item) and self._matches_programme(item, ch, key, now)):
-                current = item
-        current_id = current["id"] if current else None
-        run = self._station_runs.get(channel)
-        if run and run[0] == current_id and len(entries) == 1 and entries[0][0] == current_id:
-            # Only the live recording has changed. A new insertion, even
-            # one already cancelled, remains visible in playout_identity.
-            entries = [run[1]]
-            current_id = run[1][0]
+        # The listener still hears station fill. Only the queue decision
+        # ignores it. A real segment crossing its airtime boundary still counts.
+        current_id = current["id"] if current and any(row[0] == current["id"] for row in entries) else None
         revision = identity(
-            "radio-queue-v2", self._incarnation.get(), st.revision, self.store.mode().value,
+            "radio-queue-v3", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
             key, current_id, eligible,
         )

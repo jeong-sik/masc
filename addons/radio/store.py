@@ -1218,15 +1218,26 @@ class RadioStore:
         return [self._row_to_segment(r) for r in rows]
 
     def playout_identity(self, channel: str) -> list[tuple]:
-        """Include the full queue and last insertion, even when the queue drains."""
-        # Look up both sets of rowids separately. IN includes an active last
-        # insertion only once, without walking finished history on every check.
+        """Preserve the last deliberate insertion even after the queue drains."""
+        # Only an actual, untimed station play can fill a gap without
+        # invalidating a DJ decision. Keep queued spots, timed notices, failed
+        # or interrupted plays, newsroom speech and unregistered station items.
+        # Keep the two lookups indexed and deduplicate an active last insertion.
         rows = self.db.execute(
-            """SELECT id, status, started_at, ends_at FROM segments
+            """WITH decisions AS NOT MATERIALIZED (
+                   SELECT s.rowid AS position, s.status FROM segments s
+                   WHERE s.channel = ?1 AND NOT EXISTS (
+                       SELECT 1 FROM station_plays p
+                       WHERE p.segment_id = s.id AND p.channel = s.channel AND p.slot IS NULL
+                         AND s.kind = 'spot' AND s.speaker = 'station' AND s.started_at IS NOT NULL
+                         AND s.status IN ('playing', 'finished')
+                   )
+               )
+               SELECT id, status, started_at, ends_at FROM segments
                WHERE rowid IN (
-                   SELECT rowid FROM segments WHERE channel = ?1 AND status IN ('playing', 'queued')
+                   SELECT position FROM decisions WHERE status IN ('playing', 'queued')
                    UNION ALL
-                   SELECT MAX(rowid) FROM segments WHERE channel = ?1
+                   SELECT MAX(position) FROM decisions
                )
                ORDER BY created_at, id""",
             (channel,),

@@ -5,7 +5,9 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shlex
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -57,6 +59,45 @@ class PublishTests(unittest.TestCase):
             return
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def refusal(self, *args) -> str:
+        result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
+        self.assertNotEqual(result.returncode, 0)
+        return result.stderr
+
+    def test_an_update_keeps_the_separate_station_until_the_clock_returns_explicitly(self):
+        socket_dir = self.base / "link"
+        socket_dir.mkdir(mode=0o700)
+        link = str(socket_dir / "air.sock")
+        manifest = Path(self.install("--station-socket", link)["manifest_path"])
+        live = self.declaration.read_bytes()
+        plan = self.install("--embedded-clock", "--dry-run")
+        # Even the exact previewed replacement needs the flag that moves the clock.
+        for mode in (["--dry-run"], ["--publish", plan["publish_id"]]):
+            self.assertIn(f"--station-socket {shlex.quote(link)}", self.refusal(*mode))
+        self.assertEqual(self.declaration.read_bytes(), live)
+        self.install("--station-socket", link, "--embedded-clock", "--dry-run", refused=True)
+        self.assertFalse(self.install("--station-socket", link, "--dry-run")["changed"])
+        moved = str(socket_dir / "moved.sock")
+        with socket.socket(socket.AF_UNIX) as station:
+            station.bind(link)
+            station.listen(1)
+            refusal = self.refusal("--station-socket", moved, "--dry-run")
+            self.assertIn(f"--station-socket {shlex.quote(link)}", refusal)
+        os.unlink(link)
+        self.assertTrue(self.install("--station-socket", moved, "--dry-run")["changed"])
+        # An unreadable live manifest blocks only the update that names no owner.
+        hidden = manifest.with_name("lane.toml.hidden")
+        manifest.rename(hidden)
+        refusal = self.refusal("--dry-run")
+        self.assertIn("--embedded-clock", refusal)
+        self.assertIn("--station-socket", refusal)
+        self.install("--station-socket", link, "--dry-run")
+        hidden.rename(manifest)
+        result = self.install("--embedded-clock", "--publish", plan["publish_id"])
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        self.assertNotIn("--station-socket", command)
+        self.assertFalse(self.install("--dry-run")["changed"])
 
     def test_station_link_is_published_explicitly_and_bound_to_its_preview(self):
         self.install()

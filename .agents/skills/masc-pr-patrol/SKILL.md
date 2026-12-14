@@ -108,7 +108,7 @@ gh pr diff <N> --repo jeong-sik/masc
 4. 전체 diff 를 읽는다.
 5. 바뀐 함수와 타입을 부르는 곳을 같은 head 에서 읽는다.
 6. 바뀐 시험이 2번 문장을 실제로 확인하는지 본다. 고치기 전 코드에서도 통과할 시험은 증거가 아니다.
-7. 도구 출력이 비밀처럼 보이는 값(예: `Authorization` 헤더의 `Bearer` 토큰)을 `[REDACTED]` 로 바꾸고 그 줄의 나머지를 지운다. diff 의 `-`/`+` 줄이 똑같아 보이면 소스가 아니라 출력을 의심한다. 글자 사이에 구분자를 넣어 다시 읽으면(`sed 's/[A-Za-z]/&·/g'`) 차이가 보이고, 내려받은 파일의 `git hash-object` 값을 API 의 파일 sha 와 맞춰 보면 받은 바이트가 맞는지 확인된다(#59582 의 `wire_observer.ml`). `sed 's/./&·/g'` 는 로캐일이 UTF-8 이 아니면(로캐일이 C 이거나, 설치되지 않은 UTF-8 로캐일 이름을 주어도) 한글을 바이트 단위로 쪼개 UTF-8 이 아닌 바이트를 내고 rc 는 0 이다. `[A-Za-z]` 쪽은 로캐일에 상관없이 ASCII 글자 사이에만 구분자를 넣는다. 실제 비밀일 수 있는 값이면 구분자를 넣어 다시 읽지도, 그 값을 대화 기록에 옮겨 적지도 않고 `git hash-object` 대조만 쓴다. 그 값의 본보기는 이 줄에 그대로 적지 않는다. 적으면 셸 출력에서 이 줄 끝이 잘린다.
+7. 도구 출력이 비밀처럼 보이는 값(예: `Authorization` 헤더의 `Bearer` 토큰)을 `[REDACTED]` 로 바꾸고 그 줄의 나머지를 지운다. diff 의 `-`/`+` 줄이 똑같아 보이면 소스가 아니라 출력을 의심한다. 글자 사이에 구분자를 넣어 다시 읽으면(`sed 's/[A-Za-z]/&·/g'`) 차이가 보이고, 내려받은 파일의 `git hash-object` 값을 API 의 파일 sha 와 맞춰 보면 받은 바이트가 맞는지 확인된다(#59582 의 `wire_observer.ml`). `sed 's/./&·/g'` 는 로캐일이 UTF-8 이 아니면(로캐일이 C 이거나, 설치되지 않은 UTF-8 로캐일 이름을 주어도) 한글을 바이트 단위로 쪼개 UTF-8 이 아닌 바이트를 내고 rc 는 0 이다. `[A-Za-z]` 쪽은 로캐일에 상관없이 ASCII 글자 사이에만 구분자를 넣는다. 그래서 `[A-Za-z]` 로 차이가 안 보이면 글자가 아닌 글자(공백·줄바꿈·제어 글자)나 ASCII 밖 글자가 다른 것이니 `LC_ALL=C.UTF-8 sed 's/./&·/g'` 나 바이트 대조(`git hash-object`·`cmp`)로 넘어간다. 실제 비밀일 수 있는 값이면 구분자를 넣어 다시 읽지도, 그 값을 대화 기록에 옮겨 적지도 않고 `git hash-object` 대조만 쓴다. 그 값의 본보기는 이 줄에 그대로 적지 않는다. 적으면 셸 출력에서 이 줄 끝이 잘린다.
 
 이전 리뷰, 지난 녹색 CI, 남의 요약은 지금 변경의 증거가 아니다.
 
@@ -288,7 +288,7 @@ gh api repos/jeong-sik/masc/pulls/<맨 위 PR>/merge-async/<details.uuid>   # �
 
 - 병합 직전에 스택 구성과 모든 head·리뷰를 다시 읽는다.
 - 접수는 완료가 아니다. `merged` 상태와 병합 커밋을 읽는다. 결과를 읽기 전에는 다시 보내지 않는다.
-- 스택이 아닌 PR 은 `gh pr merge --squash --match-head-commit <SHA>` 를 쓴다.
+- 스택이 아닌 PR 은 `gh pr merge --squash --match-head-commit <SHA> --repo jeong-sik/masc` 를 쓴다.
 - `--auto`·`--admin` 을 쓰지 않는다.
 
 ## Release/Tag 검증

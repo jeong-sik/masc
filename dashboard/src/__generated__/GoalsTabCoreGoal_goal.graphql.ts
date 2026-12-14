@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<e1cf2309d2e955e08eca4baf0ecba391>>
+ * @generated SignedSource<<32b5f2fe54b815f039a0acf45391391d>>
  * @lightSyntaxTransform
  */
 
@@ -8,7 +8,6 @@
 // @ts-nocheck
 
 import { ReaderInlineDataFragment } from 'relay-runtime';
-export type GoalMeasureDirection = "AT_LEAST" | "AT_MOST" | "%future added value";
 export type GoalPhaseKind = "AWAITING_CONFIRMATION" | "BLOCKED" | "COMPLETED" | "DROPPED" | "EXECUTING" | "PAUSED" | "VERIFYING" | "%future added value";
 export type GoalResumablePhase = "AWAITING_CONFIRMATION" | "EXECUTING" | "VERIFYING" | "%future added value";
 import { FragmentRefs } from "relay-runtime";
@@ -54,21 +53,7 @@ export type GoalsTabCoreGoal_goal$data = {
   readonly goalId: string;
   readonly lastReviewNote: string | null | undefined;
   readonly measure: {
-    readonly __typename: "GoalCountMeasure";
-    readonly noun: string;
-    readonly total: number;
-  } | {
-    readonly __typename: "GoalDoneWhenMeasure";
-    readonly condition: string;
-  } | {
-    readonly __typename: "GoalQuantityMeasure";
-    readonly direction: GoalMeasureDirection;
-    readonly target: number;
-    readonly unit: string;
-  } | {
-    // This will never be '%other', but we need some
-    // value in case none of the concrete values match.
-    readonly __typename: "%other";
+    readonly " $fragmentSpreads": FragmentRefs<"GoalsTabMeasure_measure">;
   };
   readonly phase: {
     readonly kind: GoalPhaseKind;
@@ -104,79 +89,12 @@ export type GoalsTabCoreGoal_goal$data = {
         readonly __typename: "%other";
       } | null | undefined;
       readonly verdict: {
-        readonly actor: string;
-        readonly criterion: {
-          readonly measure: {
-            readonly __typename: "GoalCountMeasure";
-            readonly noun: string;
-            readonly total: number;
-          } | {
-            readonly __typename: "GoalDoneWhenMeasure";
-            readonly condition: string;
-          } | {
-            readonly __typename: "GoalQuantityMeasure";
-            readonly direction: GoalMeasureDirection;
-            readonly target: number;
-            readonly unit: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly procedure: string;
-          readonly revision: string;
-          readonly title: string;
-        };
-        readonly evidence: {
-          readonly __typename: "EvidenceArtifact";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceBoardPost";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceFusionRun";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceNote";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceTask";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceUnresolvable";
-          readonly reference: string;
-        } | {
-          // This will never be '%other', but we need some
-          // value in case none of the concrete values match.
-          readonly __typename: "%other";
-        };
-        readonly recordedAt: string;
-        readonly requestId: string;
-        readonly verificationRunId: string;
+        readonly " $fragmentSpreads": FragmentRefs<"GoalsTabProofVerdict_verdict">;
       };
     } | {
       readonly __typename: "GoalProofPending";
       readonly criterion: {
-        readonly measure: {
-          readonly __typename: "GoalCountMeasure";
-          readonly noun: string;
-          readonly total: number;
-        } | {
-          readonly __typename: "GoalDoneWhenMeasure";
-          readonly condition: string;
-        } | {
-          readonly __typename: "GoalQuantityMeasure";
-          readonly direction: GoalMeasureDirection;
-          readonly target: number;
-          readonly unit: string;
-        } | {
-          // This will never be '%other', but we need some
-          // value in case none of the concrete values match.
-          readonly __typename: "%other";
-        };
-        readonly procedure: string;
-        readonly revision: string;
-        readonly title: string;
+        readonly " $fragmentSpreads": FragmentRefs<"GoalsTabCriterion_criterion">;
       };
       readonly requestId: string;
       readonly requestedAt: string;
@@ -196,109 +114,13 @@ export type GoalsTabCoreGoal_goal$data = {
         readonly __typename: "%other";
       } | null | undefined;
       readonly verdict: {
-        readonly actor: string;
-        readonly criterion: {
-          readonly measure: {
-            readonly __typename: "GoalCountMeasure";
-            readonly noun: string;
-            readonly total: number;
-          } | {
-            readonly __typename: "GoalDoneWhenMeasure";
-            readonly condition: string;
-          } | {
-            readonly __typename: "GoalQuantityMeasure";
-            readonly direction: GoalMeasureDirection;
-            readonly target: number;
-            readonly unit: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly procedure: string;
-          readonly revision: string;
-          readonly title: string;
-        };
-        readonly evidence: {
-          readonly __typename: "EvidenceArtifact";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceBoardPost";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceFusionRun";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceNote";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceTask";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceUnresolvable";
-          readonly reference: string;
-        } | {
-          // This will never be '%other', but we need some
-          // value in case none of the concrete values match.
-          readonly __typename: "%other";
-        };
-        readonly recordedAt: string;
-        readonly requestId: string;
-        readonly verificationRunId: string;
+        readonly " $fragmentSpreads": FragmentRefs<"GoalsTabProofVerdict_verdict">;
       };
     } | {
       readonly __typename: "GoalProofRefuted";
       readonly reason: string | null | undefined;
       readonly verdict: {
-        readonly actor: string;
-        readonly criterion: {
-          readonly measure: {
-            readonly __typename: "GoalCountMeasure";
-            readonly noun: string;
-            readonly total: number;
-          } | {
-            readonly __typename: "GoalDoneWhenMeasure";
-            readonly condition: string;
-          } | {
-            readonly __typename: "GoalQuantityMeasure";
-            readonly direction: GoalMeasureDirection;
-            readonly target: number;
-            readonly unit: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly procedure: string;
-          readonly revision: string;
-          readonly title: string;
-        };
-        readonly evidence: {
-          readonly __typename: "EvidenceArtifact";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceBoardPost";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceFusionRun";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceNote";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceTask";
-          readonly reference: string;
-        } | {
-          readonly __typename: "EvidenceUnresolvable";
-          readonly reference: string;
-        } | {
-          // This will never be '%other', but we need some
-          // value in case none of the concrete values match.
-          readonly __typename: "%other";
-        };
-        readonly recordedAt: string;
-        readonly requestId: string;
-        readonly verificationRunId: string;
+        readonly " $fragmentSpreads": FragmentRefs<"GoalsTabProofVerdict_verdict">;
       };
     } | {
       readonly __typename: "GoalStaleCriterion";
@@ -307,132 +129,17 @@ export type GoalsTabCoreGoal_goal$data = {
         readonly confirmedAt: string;
         readonly operatorId: string;
         readonly verdict: {
-          readonly actor: string;
-          readonly criterion: {
-            readonly measure: {
-              readonly __typename: "GoalCountMeasure";
-              readonly noun: string;
-              readonly total: number;
-            } | {
-              readonly __typename: "GoalDoneWhenMeasure";
-              readonly condition: string;
-            } | {
-              readonly __typename: "GoalQuantityMeasure";
-              readonly direction: GoalMeasureDirection;
-              readonly target: number;
-              readonly unit: string;
-            } | {
-              // This will never be '%other', but we need some
-              // value in case none of the concrete values match.
-              readonly __typename: "%other";
-            };
-            readonly procedure: string;
-            readonly revision: string;
-            readonly title: string;
-          };
-          readonly evidence: {
-            readonly __typename: "EvidenceArtifact";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceBoardPost";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceFusionRun";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceNote";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceTask";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceUnresolvable";
-            readonly reference: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly recordedAt: string;
-          readonly requestId: string;
-          readonly verificationRunId: string;
+          readonly " $fragmentSpreads": FragmentRefs<"GoalsTabProofVerdict_verdict">;
         };
       } | {
         readonly __typename: "GoalHistoricalProofProven";
         readonly verdict: {
-          readonly actor: string;
-          readonly criterion: {
-            readonly measure: {
-              readonly __typename: "GoalCountMeasure";
-              readonly noun: string;
-              readonly total: number;
-            } | {
-              readonly __typename: "GoalDoneWhenMeasure";
-              readonly condition: string;
-            } | {
-              readonly __typename: "GoalQuantityMeasure";
-              readonly direction: GoalMeasureDirection;
-              readonly target: number;
-              readonly unit: string;
-            } | {
-              // This will never be '%other', but we need some
-              // value in case none of the concrete values match.
-              readonly __typename: "%other";
-            };
-            readonly procedure: string;
-            readonly revision: string;
-            readonly title: string;
-          };
-          readonly evidence: {
-            readonly __typename: "EvidenceArtifact";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceBoardPost";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceFusionRun";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceNote";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceTask";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceUnresolvable";
-            readonly reference: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly recordedAt: string;
-          readonly requestId: string;
-          readonly verificationRunId: string;
+          readonly " $fragmentSpreads": FragmentRefs<"GoalsTabProofVerdict_verdict">;
         };
       } | {
         readonly __typename: "GoalProofPending";
         readonly criterion: {
-          readonly measure: {
-            readonly __typename: "GoalCountMeasure";
-            readonly noun: string;
-            readonly total: number;
-          } | {
-            readonly __typename: "GoalDoneWhenMeasure";
-            readonly condition: string;
-          } | {
-            readonly __typename: "GoalQuantityMeasure";
-            readonly direction: GoalMeasureDirection;
-            readonly target: number;
-            readonly unit: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly procedure: string;
-          readonly revision: string;
-          readonly title: string;
+          readonly " $fragmentSpreads": FragmentRefs<"GoalsTabCriterion_criterion">;
         };
         readonly requestId: string;
         readonly requestedAt: string;
@@ -440,55 +147,7 @@ export type GoalsTabCoreGoal_goal$data = {
         readonly __typename: "GoalProofRefuted";
         readonly reason: string | null | undefined;
         readonly verdict: {
-          readonly actor: string;
-          readonly criterion: {
-            readonly measure: {
-              readonly __typename: "GoalCountMeasure";
-              readonly noun: string;
-              readonly total: number;
-            } | {
-              readonly __typename: "GoalDoneWhenMeasure";
-              readonly condition: string;
-            } | {
-              readonly __typename: "GoalQuantityMeasure";
-              readonly direction: GoalMeasureDirection;
-              readonly target: number;
-              readonly unit: string;
-            } | {
-              // This will never be '%other', but we need some
-              // value in case none of the concrete values match.
-              readonly __typename: "%other";
-            };
-            readonly procedure: string;
-            readonly revision: string;
-            readonly title: string;
-          };
-          readonly evidence: {
-            readonly __typename: "EvidenceArtifact";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceBoardPost";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceFusionRun";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceNote";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceTask";
-            readonly reference: string;
-          } | {
-            readonly __typename: "EvidenceUnresolvable";
-            readonly reference: string;
-          } | {
-            // This will never be '%other', but we need some
-            // value in case none of the concrete values match.
-            readonly __typename: "%other";
-          };
-          readonly recordedAt: string;
-          readonly requestId: string;
-          readonly verificationRunId: string;
+          readonly " $fragmentSpreads": FragmentRefs<"GoalsTabProofVerdict_verdict">;
         };
       } | {
         // This will never be '%other', but we need some
@@ -517,6 +176,6 @@ const node: ReaderInlineDataFragment = {
   "name": "GoalsTabCoreGoal_goal"
 };
 
-(node as any).hash = "8834cafae166c9959de2d16662c456ff";
+(node as any).hash = "d44036f4a2222b34144f28999ea999fa";
 
 export default node;

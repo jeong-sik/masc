@@ -39,9 +39,10 @@ val execution_codec_domains : int
 (** Agent Core execution codec workers when the host has room: 2. *)
 
 val read_pool_domains : int
-(** Read pool workers when the host has room: 2. Short of room the codec
-    runtime drops to 1 first, then the read pool, so the shared pool keeps
-    {!shared_pool_kept_first} workers as long as the room allows. *)
+(** Read pool workers when the host has room: 4. Short of room the read pool
+    steps down to 2 first, then the codec runtime drops to 1, then the read
+    pool drops to 1, so the shared pool keeps {!shared_pool_kept_first}
+    workers as long as the room allows. *)
 
 val shared_pool_kept_first : int
 (** Shared pool workers kept before the codec runtime or the read pool gets

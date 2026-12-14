@@ -26,7 +26,6 @@ import { copyToClipboard } from '../../components/common/copyable-code'
 import { usePreloadedQuery, useRelayEnvironment } from 'react-relay'
 import { graphql, readInlineData, type OperationAvailability } from 'relay-runtime'
 import { err, ok, type Result } from '../../lib/result'
-import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
 import type { GoalsTabWorkGoal_goal$key } from '../../__generated__/GoalsTabWorkGoal_goal.graphql'
 import type { GoalsTabGoalsQuery } from '../../__generated__/GoalsTabGoalsQuery.graphql'
 import type { GoalEvidenceMeasurement_goal$key } from '../../__generated__/GoalEvidenceMeasurement_goal.graphql'
@@ -34,7 +33,7 @@ import type { GoalVerificationRunsSection_goal$key } from '../../__generated__/G
 import type { GoalVerificationRunsProof_goal$key } from '../../__generated__/GoalVerificationRunsProof_goal.graphql'
 import { GoalLatestMeasurement } from './goal-evidence'
 import { GoalProofRun, GoalVerificationRuns } from './goal-verification-runs'
-import { mapRelayGoalToItem, mapRelayWorkGoalToItem } from './planning-relay'
+import { mapRelayGoalToItem, mapRelayWorkGoalToItem, readGoalsTabCoreGoal } from './planning-relay'
 import {
   activeWorkspaceId, authSession, canAccessMemberWorkspace, canManageWorkspaceContent,
   canWriteWorkspaceContent, currentSessionEpoch, isEpochCurrent, isSharedWorkspaceReadOnly,
@@ -150,317 +149,6 @@ function goalActivityText(activity: GoalActivity) {
   }
 }
 
-const goalsTabCoreGoalFragment = graphql`
-  fragment GoalsTabCoreGoal_goal on Goal @inline {
-    goalId
-    criterionRevision
-    title
-    measure {
-      __typename
-      ... on GoalCountMeasure {
-        noun
-        total
-      }
-      ... on GoalQuantityMeasure {
-        unit
-        direction
-        target
-      }
-      ... on GoalDoneWhenMeasure {
-        condition
-      }
-    }
-    procedure
-    dueDate
-    priority
-    phase {
-      kind
-      resumePhase
-    }
-    lastReviewNote
-    createdAt
-    updatedAt
-    criterionReview {
-      __typename
-      ... on GoalCriterionReviewViable {
-        reason
-      }
-      ... on GoalCriterionReviewNeedsRevision {
-        reason
-      }
-      ... on GoalCriterionReviewUnavailable {
-        detail
-      }
-      ... on GoalCriterionReviewExecutionUnknown {
-        detail
-      }
-      ... on GoalCriterionReviewPending {
-        detail
-      }
-      ... on GoalCriterionReviewDeferred {
-        detail
-      }
-      ... on GoalCriterionReviewUnchecked {
-        unchecked
-      }
-      ... on GoalCriterionReviewDispatching {
-        dispatching
-      }
-      ... on GoalCriterionReviewJudgmentPending {
-        judgmentPending
-      }
-      ... on GoalCriterionReviewSuperseded {
-        superseded
-      }
-    }
-    verification {
-      __typename
-      ... on GoalVerificationLedgerError {
-        detail
-      }
-      ... on GoalVerificationRecord {
-        completion {
-          __typename
-          ... on GoalCompletionIdle {
-            idle
-          }
-          ... on GoalProofPending {
-            requestId
-            requestedAt
-            criterion {
-              revision
-              title
-              procedure
-              measure {
-                __typename
-                ... on GoalCountMeasure { noun total }
-                ... on GoalQuantityMeasure { unit direction target }
-                ... on GoalDoneWhenMeasure { condition }
-              }
-            }
-          }
-          ... on GoalProofProven {
-            verdict {
-              requestId
-              verificationRunId
-              actor
-              evidence {
-                __typename
-                ... on EvidenceArtifact { reference }
-                ... on EvidenceBoardPost { reference }
-                ... on EvidenceFusionRun { reference }
-                ... on EvidenceNote { reference }
-                ... on EvidenceTask { reference }
-                ... on EvidenceUnresolvable { reference }
-              }
-              recordedAt
-              criterion {
-                revision
-                title
-                procedure
-                measure {
-                  __typename
-                  ... on GoalCountMeasure { noun total }
-                  ... on GoalQuantityMeasure { unit direction target }
-                  ... on GoalDoneWhenMeasure { condition }
-                }
-              }
-            }
-            timing {
-              __typename
-              ... on GoalConfirmationAwaitingTiming {
-                creationToProofSeconds
-                provenAt
-              }
-              ... on GoalConfirmationCompletedTiming {
-                creationToProofSeconds
-                proofToConfirmationSeconds
-              }
-            }
-          }
-          ... on GoalProofRefuted {
-            reason
-            verdict {
-              requestId
-              verificationRunId
-              actor
-              evidence {
-                __typename
-                ... on EvidenceArtifact { reference }
-                ... on EvidenceBoardPost { reference }
-                ... on EvidenceFusionRun { reference }
-                ... on EvidenceNote { reference }
-                ... on EvidenceTask { reference }
-                ... on EvidenceUnresolvable { reference }
-              }
-              recordedAt
-              criterion {
-                revision
-                title
-                procedure
-                measure {
-                  __typename
-                  ... on GoalCountMeasure { noun total }
-                  ... on GoalQuantityMeasure { unit direction target }
-                  ... on GoalDoneWhenMeasure { condition }
-                }
-              }
-            }
-          }
-          ... on GoalHumanConfirmed {
-            operatorId
-            confirmedAt
-            verdict {
-              requestId
-              verificationRunId
-              actor
-              evidence {
-                __typename
-                ... on EvidenceArtifact { reference }
-                ... on EvidenceBoardPost { reference }
-                ... on EvidenceFusionRun { reference }
-                ... on EvidenceNote { reference }
-                ... on EvidenceTask { reference }
-                ... on EvidenceUnresolvable { reference }
-              }
-              recordedAt
-              criterion {
-                revision
-                title
-                procedure
-                measure {
-                  __typename
-                  ... on GoalCountMeasure { noun total }
-                  ... on GoalQuantityMeasure { unit direction target }
-                  ... on GoalDoneWhenMeasure { condition }
-                }
-              }
-            }
-            timing {
-              __typename
-              ... on GoalConfirmationAwaitingTiming {
-                creationToProofSeconds
-                provenAt
-              }
-              ... on GoalConfirmationCompletedTiming {
-                creationToProofSeconds
-                proofToConfirmationSeconds
-              }
-            }
-          }
-          ... on GoalStaleCriterion {
-            historicalCompletion {
-              __typename
-              ... on GoalProofPending {
-                requestId
-                requestedAt
-                criterion {
-                  revision
-                  title
-                  procedure
-                  measure {
-                    __typename
-                    ... on GoalCountMeasure { noun total }
-                    ... on GoalQuantityMeasure { unit direction target }
-                    ... on GoalDoneWhenMeasure { condition }
-                  }
-                }
-              }
-              ... on GoalHistoricalProofProven {
-                verdict {
-                  requestId
-                  verificationRunId
-                  actor
-                  evidence {
-                    __typename
-                    ... on EvidenceArtifact { reference }
-                    ... on EvidenceBoardPost { reference }
-                    ... on EvidenceFusionRun { reference }
-                    ... on EvidenceNote { reference }
-                    ... on EvidenceTask { reference }
-                    ... on EvidenceUnresolvable { reference }
-                  }
-                  recordedAt
-                  criterion {
-                    revision
-                    title
-                    procedure
-                    measure {
-                      __typename
-                      ... on GoalCountMeasure { noun total }
-                      ... on GoalQuantityMeasure { unit direction target }
-                      ... on GoalDoneWhenMeasure { condition }
-                    }
-                  }
-                }
-              }
-              ... on GoalProofRefuted {
-                reason
-                verdict {
-                  requestId
-                  verificationRunId
-                  actor
-                  evidence {
-                    __typename
-                    ... on EvidenceArtifact { reference }
-                    ... on EvidenceBoardPost { reference }
-                    ... on EvidenceFusionRun { reference }
-                    ... on EvidenceNote { reference }
-                    ... on EvidenceTask { reference }
-                    ... on EvidenceUnresolvable { reference }
-                  }
-                  recordedAt
-                  criterion {
-                    revision
-                    title
-                    procedure
-                    measure {
-                      __typename
-                      ... on GoalCountMeasure { noun total }
-                      ... on GoalQuantityMeasure { unit direction target }
-                      ... on GoalDoneWhenMeasure { condition }
-                    }
-                  }
-                }
-              }
-              ... on GoalHistoricalHumanConfirmed {
-                operatorId
-                confirmedAt
-                verdict {
-                  requestId
-                  verificationRunId
-                  actor
-                  evidence {
-                    __typename
-                    ... on EvidenceArtifact { reference }
-                    ... on EvidenceBoardPost { reference }
-                    ... on EvidenceFusionRun { reference }
-                    ... on EvidenceNote { reference }
-                    ... on EvidenceTask { reference }
-                    ... on EvidenceUnresolvable { reference }
-                  }
-                  recordedAt
-                  criterion {
-                    revision
-                    title
-                    procedure
-                    measure {
-                      __typename
-                      ... on GoalCountMeasure { noun total }
-                      ... on GoalQuantityMeasure { unit direction target }
-                      ... on GoalDoneWhenMeasure { condition }
-                    }
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-  }
-`
-
 const goalsTabWorkGoalFragment = graphql`
   fragment GoalsTabWorkGoal_goal on Goal @inline {
     linkedTaskSummary {
@@ -557,7 +245,7 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
     switch (answer.__typename) {
       case 'GoalTaskLinksUnavailable': {
         const rows = answer.goals.map((ref) => ({
-          goal: mapRelayGoalToItem(readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)),
+          goal: mapRelayGoalToItem(readGoalsTabCoreGoal(ref)),
           ref,
         }))
         const goals = rows.map((row) => row.goal)
@@ -570,7 +258,7 @@ function goalListFromAnswer(answer: GoalsAnswer): Result<GoalListRead, ApiError>
       }
       case 'GoalsSnapshot': {
         const rows = answer.goals.map((ref) => {
-          const coreRow = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
+          const coreRow = readGoalsTabCoreGoal(ref)
           const workRow = readInlineData<GoalsTabWorkGoal_goal$key>(goalsTabWorkGoalFragment, ref)
           return { goal: mapRelayWorkGoalToItem(coreRow, workRow), ref }
         })

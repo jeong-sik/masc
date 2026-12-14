@@ -6,6 +6,11 @@
  * checked by `relay-compiler` against `schema.graphql`.
  */
 
+import { graphql, readInlineData } from 'relay-runtime'
+import type { GoalsTabCoreGoal_goal$key } from '../../__generated__/GoalsTabCoreGoal_goal.graphql'
+import type { GoalsTabCriterion_criterion$key } from '../../__generated__/GoalsTabCriterion_criterion.graphql'
+import type { GoalsTabMeasure_measure$key } from '../../__generated__/GoalsTabMeasure_measure.graphql'
+import type { GoalsTabProofVerdict_verdict$key } from '../../__generated__/GoalsTabProofVerdict_verdict.graphql'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { goalMeasureText, type GoalMeasure } from '../../api/goal-measure'
 import type {
@@ -709,5 +714,333 @@ export function mapRelayWorkGoalToItem(
     linkedTasks,
     pendingApprovalCount,
     activity: mapRelayGoalActivity(work.activity),
+  }
+}
+
+const goalsTabMeasureFragment = graphql`
+  fragment GoalsTabMeasure_measure on GoalMeasure @inline {
+    __typename
+    ... on GoalCountMeasure {
+      noun
+      total
+    }
+    ... on GoalQuantityMeasure {
+      unit
+      direction
+      target
+    }
+    ... on GoalDoneWhenMeasure {
+      condition
+    }
+  }
+`
+
+const goalsTabCriterionFragment = graphql`
+  fragment GoalsTabCriterion_criterion on GoalCriterion @inline {
+    revision
+    title
+    procedure
+    measure {
+      ...GoalsTabMeasure_measure
+    }
+  }
+`
+
+const goalsTabProofVerdictFragment = graphql`
+  fragment GoalsTabProofVerdict_verdict on GoalProofVerdict @inline {
+    requestId
+    verificationRunId
+    actor
+    evidence {
+      __typename
+      ... on EvidenceArtifact { reference }
+      ... on EvidenceBoardPost { reference }
+      ... on EvidenceFusionRun { reference }
+      ... on EvidenceNote { reference }
+      ... on EvidenceTask { reference }
+      ... on EvidenceUnresolvable { reference }
+    }
+    recordedAt
+    criterion {
+      ...GoalsTabCriterion_criterion
+    }
+  }
+`
+
+const goalsTabCoreGoalFragment = graphql`
+  fragment GoalsTabCoreGoal_goal on Goal @inline {
+    goalId
+    criterionRevision
+    title
+    measure {
+      ...GoalsTabMeasure_measure
+    }
+    procedure
+    dueDate
+    priority
+    phase {
+      kind
+      resumePhase
+    }
+    lastReviewNote
+    createdAt
+    updatedAt
+    criterionReview {
+      __typename
+      ... on GoalCriterionReviewViable {
+        reason
+      }
+      ... on GoalCriterionReviewNeedsRevision {
+        reason
+      }
+      ... on GoalCriterionReviewUnavailable {
+        detail
+      }
+      ... on GoalCriterionReviewExecutionUnknown {
+        detail
+      }
+      ... on GoalCriterionReviewPending {
+        detail
+      }
+      ... on GoalCriterionReviewDeferred {
+        detail
+      }
+      ... on GoalCriterionReviewUnchecked {
+        unchecked
+      }
+      ... on GoalCriterionReviewDispatching {
+        dispatching
+      }
+      ... on GoalCriterionReviewJudgmentPending {
+        judgmentPending
+      }
+      ... on GoalCriterionReviewSuperseded {
+        superseded
+      }
+    }
+    verification {
+      __typename
+      ... on GoalVerificationLedgerError {
+        detail
+      }
+      ... on GoalVerificationRecord {
+        completion {
+          __typename
+          ... on GoalCompletionIdle {
+            idle
+          }
+          ... on GoalProofPending {
+            requestId
+            requestedAt
+            criterion {
+              ...GoalsTabCriterion_criterion
+            }
+          }
+          ... on GoalProofProven {
+            verdict {
+              ...GoalsTabProofVerdict_verdict
+            }
+            timing {
+              __typename
+              ... on GoalConfirmationAwaitingTiming {
+                creationToProofSeconds
+                provenAt
+              }
+              ... on GoalConfirmationCompletedTiming {
+                creationToProofSeconds
+                proofToConfirmationSeconds
+              }
+            }
+          }
+          ... on GoalProofRefuted {
+            reason
+            verdict {
+              ...GoalsTabProofVerdict_verdict
+            }
+          }
+          ... on GoalHumanConfirmed {
+            operatorId
+            confirmedAt
+            verdict {
+              ...GoalsTabProofVerdict_verdict
+            }
+            timing {
+              __typename
+              ... on GoalConfirmationAwaitingTiming {
+                creationToProofSeconds
+                provenAt
+              }
+              ... on GoalConfirmationCompletedTiming {
+                creationToProofSeconds
+                proofToConfirmationSeconds
+              }
+            }
+          }
+          ... on GoalStaleCriterion {
+            historicalCompletion {
+              __typename
+              ... on GoalProofPending {
+                requestId
+                requestedAt
+                criterion {
+                  ...GoalsTabCriterion_criterion
+                }
+              }
+              ... on GoalHistoricalProofProven {
+                verdict {
+                  ...GoalsTabProofVerdict_verdict
+                }
+              }
+              ... on GoalProofRefuted {
+                reason
+                verdict {
+                  ...GoalsTabProofVerdict_verdict
+                }
+              }
+              ... on GoalHistoricalHumanConfirmed {
+                operatorId
+                confirmedAt
+                verdict {
+                  ...GoalsTabProofVerdict_verdict
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+`
+
+function readInlineMeasure(ref: GoalsTabMeasure_measure$key): RelayMeasureShape {
+  return readInlineData<GoalsTabMeasure_measure$key>(goalsTabMeasureFragment, ref)
+}
+
+function readInlineCriterion(ref: GoalsTabCriterion_criterion$key): RelayCriterionShape {
+  const criterion = readInlineData<GoalsTabCriterion_criterion$key>(goalsTabCriterionFragment, ref)
+  return {
+    revision: criterion.revision,
+    title: criterion.title,
+    procedure: criterion.procedure,
+    measure: readInlineMeasure(criterion.measure),
+  }
+}
+
+function readInlineVerdict(ref: GoalsTabProofVerdict_verdict$key): RelayVerdictShape {
+  const verdict = readInlineData<GoalsTabProofVerdict_verdict$key>(goalsTabProofVerdictFragment, ref)
+  if (verdict.evidence.__typename === '%other') {
+    throw new Error('알 수 없는 증거 참조 타입입니다.')
+  }
+  return {
+    requestId: verdict.requestId,
+    verificationRunId: verdict.verificationRunId,
+    actor: verdict.actor,
+    evidence: { reference: verdict.evidence.reference },
+    recordedAt: verdict.recordedAt,
+    criterion: readInlineCriterion(verdict.criterion),
+  }
+}
+
+export function readGoalsTabCoreGoal(ref: GoalsTabCoreGoal_goal$key): RelayGoalFullShape {
+  const row = readInlineData<GoalsTabCoreGoal_goal$key>(goalsTabCoreGoalFragment, ref)
+  const verification: RelayVerificationShape = (() => {
+    if (row.verification.__typename !== 'GoalVerificationRecord') {
+      return row.verification
+    }
+    const completion = row.verification.completion
+    const mappedCompletion: RelayCompletionShape = (() => {
+      switch (completion.__typename) {
+        case 'GoalCompletionIdle':
+          return completion
+        case 'GoalProofPending':
+          return {
+            __typename: 'GoalProofPending',
+            requestId: completion.requestId,
+            requestedAt: completion.requestedAt,
+            criterion: readInlineCriterion(completion.criterion),
+          }
+        case 'GoalProofProven':
+          return {
+            __typename: 'GoalProofProven',
+            verdict: readInlineVerdict(completion.verdict),
+            timing: completion.timing,
+          }
+        case 'GoalProofRefuted':
+          return {
+            __typename: 'GoalProofRefuted',
+            reason: completion.reason,
+            verdict: readInlineVerdict(completion.verdict),
+          }
+        case 'GoalHumanConfirmed':
+          return {
+            __typename: 'GoalHumanConfirmed',
+            operatorId: completion.operatorId,
+            confirmedAt: completion.confirmedAt,
+            verdict: readInlineVerdict(completion.verdict),
+            timing: completion.timing,
+          }
+        case 'GoalStaleCriterion': {
+          const hist = completion.historicalCompletion
+          const mappedHistorical: RelayHistoricalCompletionShape | null | undefined = (() => {
+            if (hist == null) return hist
+            switch (hist.__typename) {
+              case 'GoalProofPending':
+                return {
+                  __typename: 'GoalProofPending',
+                  requestId: hist.requestId,
+                  requestedAt: hist.requestedAt,
+                  criterion: readInlineCriterion(hist.criterion),
+                }
+              case 'GoalHistoricalProofProven':
+                return {
+                  __typename: 'GoalHistoricalProofProven',
+                  verdict: readInlineVerdict(hist.verdict),
+                }
+              case 'GoalProofRefuted':
+                return {
+                  __typename: 'GoalProofRefuted',
+                  reason: hist.reason,
+                  verdict: readInlineVerdict(hist.verdict),
+                }
+              case 'GoalHistoricalHumanConfirmed':
+                return {
+                  __typename: 'GoalHistoricalHumanConfirmed',
+                  operatorId: hist.operatorId,
+                  confirmedAt: hist.confirmedAt,
+                  verdict: readInlineVerdict(hist.verdict),
+                }
+              default:
+                return hist
+            }
+          })()
+          return {
+            __typename: 'GoalStaleCriterion',
+            historicalCompletion: mappedHistorical,
+          }
+        }
+        default:
+          return completion
+      }
+    })()
+    return {
+      __typename: 'GoalVerificationRecord',
+      completion: mappedCompletion,
+    }
+  })()
+
+  return {
+    goalId: row.goalId,
+    criterionRevision: row.criterionRevision,
+    title: row.title,
+    measure: readInlineMeasure(row.measure),
+    procedure: row.procedure,
+    dueDate: row.dueDate,
+    priority: row.priority,
+    phase: row.phase,
+    lastReviewNote: row.lastReviewNote,
+    createdAt: row.createdAt,
+    updatedAt: row.updatedAt,
+    criterionReview: row.criterionReview,
+    verification,
   }
 }

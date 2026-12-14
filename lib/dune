@@ -104,6 +104,7 @@
   keeper_board_attention_partition_types
   keeper_board_attention_partition_wire
   keeper_reaction_ledger_wire
+  keeper_verdict_history
   keeper_checkpoint_store_history_files
   keeper_checkpoint_store_decode
   keeper_checkpoint_store_summary

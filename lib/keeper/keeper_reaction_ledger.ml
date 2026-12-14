@@ -1155,46 +1155,8 @@ module Delivery_source_set = Set.Make (struct
   let compare = Stdlib.compare
 end)
 
-(* A turn start can establish ordinary delivery evidence but cannot
-   establish a particular Task verdict. Only retain a digest from the
-   single-source terminal receipt. A disagreement survives day-file unions. *)
-module Verdict_posts = Map.Make (String)
-module Retained = Keeper_event_queue_transition_laws.Retained
-let combine_verdict = Retained.combine String.equal
-
-let add_verdict ~keeper_name evidence (metadata : current_row_metadata) reaction (post_id, kind) =
-  match transition_receipt_of_reaction reaction with
-  | None -> Ok evidence
-  | Some receipt ->
-    let source = Keeper_event_queue_state.transition_source receipt.transition in
-    let actual = stimulus_kind_of_event_queue source in
-    let verdict k = k = Task_outcome || k = Completion_authority_rejected in
-    if not (verdict kind || verdict actual) then Ok evidence
-    else
-      (* The wire validates the transition id and envelope. Additionally
-         bind the envelope, source count and nested source to this exact
-         typed, single-source transition. Never accept duplicate fields. *)
-      let expected =
-        event_queue_transition_reaction_json ~keeper_name ~source_index:0 ~source_count:1
-          ~transition_source:(transition_source_of_stimulus source) receipt source in
-      (* The writer emits OCaml [int64] revisions through [Intlit].
-         Read them through the same parser as the persisted row, which
-         represents small integer literals by [Int]. *)
-      let canonical = Yojson.Safe.from_string (Yojson.Safe.to_string expected) in
-      if not (String.equal post_id source.post_id && actual = kind
-              && Yojson.Safe.equal metadata.raw canonical)
-      then Error Transition_source_identity_mismatch
-      else
-        let fingerprint = Keeper_event_queue_persistence.verdict_fingerprint source in
-        let current = Retained.Exact fingerprint in
-        Ok (Verdict_posts.update post_id (function
-          | None -> Some current
-          | Some previous -> Some (combine_verdict previous current)) evidence)
-;;
-
 type delivery_evidence =
   { proven : Delivery_source_set.t
-  ; verdicts : string Retained.evidence Verdict_posts.t
   ; rows : int
   ; malformed_rows : int
   ; semantic_invalid_rows : int
@@ -1203,7 +1165,6 @@ type delivery_evidence =
 
 let no_delivery_evidence =
   { proven = Delivery_source_set.empty
-  ; verdicts = Verdict_posts.empty
   ; rows = 0
   ; malformed_rows = 0
   ; semantic_invalid_rows = 0
@@ -1243,11 +1204,9 @@ let add_delivery_evidence ~keeper_name evidence entry =
          let reference = match Json_util.assoc_member_opt "reaction" metadata.raw with
            | None -> Error Missing_reaction
            | Some reaction -> decode_reaction_stimulus_reference reaction in
-         match Result.bind reference (fun source ->
-           add_verdict ~keeper_name evidence.verdicts metadata reaction source
-           |> Result.map (fun verdicts -> source, verdicts)) with
-         | Ok (source, verdicts) ->
-             { evidence with proven = Delivery_source_set.add source evidence.proven; verdicts }
+         match reference with
+         | Ok source ->
+             { evidence with proven = Delivery_source_set.add source evidence.proven }
          | Error reason ->
              { evidence with semantic_invalid_rows = evidence.semantic_invalid_rows + 1;
                first_invalid = note_first_invalid evidence reason })
@@ -1257,8 +1216,6 @@ let add_delivery_evidence ~keeper_name evidence entry =
    first invalid row of the pair is the earlier one's when it has any. *)
 let append_delivery_evidence earlier later =
   { proven = Delivery_source_set.union earlier.proven later.proven
-  ; verdicts = Verdict_posts.union (fun _ a b -> Some (combine_verdict a b))
-      earlier.verdicts later.verdicts
   ; rows = earlier.rows + later.rows
   ; malformed_rows = earlier.malformed_rows + later.malformed_rows
   ; semantic_invalid_rows = earlier.semantic_invalid_rows + later.semantic_invalid_rows
@@ -1379,29 +1336,17 @@ let read_delivery_evidence_file ~keeper_name path =
 ;;
 
 (* Called with [delivery_evidence_files_lock] held. *)
-let read_delivery_evidence_cached ?verdict_post ~keeper_name store ~not_before =
+let read_delivery_evidence_cached ~keeper_name store ~not_before =
   let open Result.Syntax in
   let* paths =
-    let all = not_before <= 0. in
-    Dated_jsonl.range_day_file_paths_result ~refresh:all store
-      ~since:(if all then "0000-01-01" else Jsonl_writer.day_key ~ts:not_before) ~until:"9999-12-31"
+    Dated_jsonl.range_day_file_paths_result store
+      ~since:(Jsonl_writer.day_key ~ts:not_before) ~until:"9999-12-31"
   in
   List.fold_left
     (fun acc path ->
        let* acc = acc in
        let* file_evidence = read_delivery_evidence_file ~keeper_name path in
-       (* A single-verdict query can span all retained days. Never merge
-          the full source sets for all historical Keeper traffic. *)
-       let evidence =
-         match verdict_post with
-         | None -> file_evidence
-         | Some post ->
-           let verdicts =
-             match Verdict_posts.find_opt post file_evidence.verdicts with
-             | None -> Verdict_posts.empty
-             | Some row -> Verdict_posts.singleton post row in
-           { file_evidence with proven = Delivery_source_set.empty; verdicts } in
-       Ok (append_delivery_evidence acc evidence))
+       Ok (append_delivery_evidence acc file_evidence))
     (Ok no_delivery_evidence)
     paths
 ;;
@@ -1419,7 +1364,7 @@ let read_delivery_evidence_cached ?verdict_post ~keeper_name store ~not_before =
    queued behind them for tens of seconds (#55146). The lock is the durable
    form, so a cancelled caller keeps it until its submitted read returns and
    two reads never update the cache together. *)
-let read_delivery_evidence ?verdict_post ~keeper_name store ~not_before =
+let read_delivery_evidence ~keeper_name store ~not_before =
   let name = __FUNCTION__ in
   let offload read =
     Domain_pool_ref.submit_cpu_or_inline ~name (fun () ->
@@ -1428,12 +1373,12 @@ let read_delivery_evidence ?verdict_post ~keeper_name store ~not_before =
   let uncached () =
     offload (fun () -> read_delivery_evidence_uncached ~keeper_name store ~not_before)
   in
-  if not_before <= 0. && Option.is_none verdict_post
+  if not_before <= 0.
   then uncached ()
   else
     match
       Cross_context_mutex.with_durable_lock delivery_evidence_files_lock (fun () ->
-        offload (fun () -> read_delivery_evidence_cached ?verdict_post ~keeper_name store ~not_before))
+        offload (fun () -> read_delivery_evidence_cached ~keeper_name store ~not_before))
     with
     | Ok _ as evidence -> evidence
     | Error _ -> uncached ()
@@ -1469,23 +1414,12 @@ let source_delivery_seen_in_snapshot snapshot ~post_id ~stimulus_kind =
     | Some incomplete -> Error (Evidence_incomplete incomplete)
 ;;
 
-let retained_verdict_result ~base_path ~keeper_name (source : Keeper_event_queue.stimulus) =
-  let open Result.Syntax in
+let retained_verdict_result ~base_path ~keeper_name source =
   let store = store_for_base_path ~base_path ~keeper_name in
-  let* snapshot = read_delivery_evidence ~verdict_post:source.post_id ~keeper_name store ~not_before:0.
-    |> Result.map_error (fun error ->
-      event_queue_reaction_evidence_error_to_string (Evidence_read_error error)) in
-  let entry = Verdict_posts.find_opt source.post_id snapshot.verdicts in
-  let incomplete = strict_source_delivery_snapshot_incomplete snapshot in
-  match Retained.lookup String.equal (Keeper_event_queue_persistence.verdict_fingerprint source)
-          entry (Option.is_none incomplete) with
-  | Retained.Import -> Ok true
-  | Retained.Missing -> Ok false
-  | Retained.Disagrees -> Error "Task verdict conflicts with a retained queue transition"
-  | Retained.Incomplete ->
-    Error (match incomplete with
-      | Some detail -> strict_delivery_evidence_error_to_string (Evidence_incomplete detail)
-      | None -> "incomplete Task verdict history")
+  let encode receipt stimulus =
+    event_queue_transition_reaction_json ~keeper_name ~source_index:0 ~source_count:1
+      ~transition_source:(transition_source_of_stimulus stimulus) receipt stimulus in
+  Keeper_verdict_history.retained_result ~store ~keeper_name ~encode source
 ;;
 
 let event_queue_delivery_seen_for_source_strict_result

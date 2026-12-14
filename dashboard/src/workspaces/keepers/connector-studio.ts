@@ -1,48 +1,9 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { isValidYoutubeVideoId } from '../../lib/keeper-media'
-import { formatPlaybackTime } from '../../components/common/alphatab-score'
+import { recordingTemplates } from './connector-recordings'
 import {
-  collection, date, hasError, list, meta, operations, serviceLink, single,
+  hasError, list, meta, operations, serviceLink, single,
   type Clip, type ConnectorItem, type DesignBounds, type DesignLayout, type Registration, type Row, type Template,
 } from './connector-model'
-
-function duration(raw: unknown) {
-  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? formatPlaybackTime(raw) : undefined
-}
-
-function spotify(row: Row): ConnectorItem | null {
-  const track = asRecord(row.track) ?? row
-  const title = asString(track.name)
-  if (!title || !Array.isArray(track.artists) || hasError(track)) return null
-  const artists = track.artists.map(artist => asString(asRecord(artist)?.name))
-  if (!artists.length || artists.some(name => !name)) return null
-  return {
-    kind: 'track', title, href: serviceLink(asRecord(track.external_urls)?.spotify, 'open.spotify.com'),
-    metadata: meta({ artist: artists.join(', '), album: asRecord(track.album)?.name, duration: duration(track.duration_ms) }),
-  }
-}
-
-function appleMusic(row: Row): ConnectorItem | null {
-  const attrs = asRecord(row.attributes)
-  const title = asString(attrs?.name)
-  if (!attrs || !title || !asString(attrs.artistName) || hasError(attrs)) return null
-  return {
-    kind: 'track', title, href: serviceLink(attrs.url, 'music.apple.com'),
-    metadata: meta({ artist: attrs.artistName, album: attrs.albumName, duration: duration(attrs.durationInMillis) }),
-  }
-}
-
-function video(row: Row): ConnectorItem | null {
-  const videoId = asRecord(row.id)?.videoId ?? row.id
-  const snippet = asRecord(row.snippet)
-  const title = asString(snippet?.title)
-  if (!title || !snippet || !isValidYoutubeVideoId(videoId)) return null
-  return {
-    kind: 'video', title, href: `https://www.youtube.com/watch?v=${videoId}`, preview: { kind: 'video', videoId },
-    metadata: meta({ channel: snippet.channelTitle, updated: date(snippet.publishedAt) }),
-    excerpt: asString(snippet.description),
-  }
-}
 
 function clips(value: unknown): Clip[] | null {
   if (!Array.isArray(value)) return null
@@ -116,13 +77,14 @@ function designLayout(frame: Row): DesignLayout | undefined {
   const layers = frame.children.flatMap(raw => {
     const child = asRecord(raw)
     const part = bounds(child)
-    if (!child || !part || child.visible === false || child.opacity === 0 || !Array.isArray(child.fills)) return []
+    if (!child || hasError(child) || !part || child.visible === false || child.opacity === 0 || !Array.isArray(child.fills)) return []
     const opacity = child.opacity ?? 1
     if (typeof opacity !== 'number' || !(opacity > 0 && opacity <= 1)) return []
     const fill = child.fills.map(swatch).find(color => color !== null)
     const x = part.x - box.x, y = part.y - box.y
     if (!fill || !Number.isFinite(x) || !Number.isFinite(y)) return []
-    return [{ ...part, x, y, fill, opacity }]
+    const label = asString(child.name) ?? asString(child.type)
+    return [{ ...part, x, y, fill, opacity, label }]
   })
   return layers.length ? { width: box.width, height: box.height, layers } : undefined
 }
@@ -133,11 +95,23 @@ function design(row: Row): ConnectorItem | null {
   const rect = asRecord(row.absoluteBoundingBox)
   const colors = Array.isArray(row.fills) ? [...new Set(row.fills.map(swatch).filter((c): c is string => c !== null))] : []
   const layout = designLayout(row)
-  const size = Number.isFinite(rect?.width) && Number.isFinite(rect?.height)
+  const style = row.type === 'TEXT' ? asRecord(row.style) : null
+  const font = !hasError(style) && asString(style?.fontFamily)
+  const fontSize = typeof style?.fontSize === 'number' && Number.isFinite(style.fontSize) && style.fontSize > 0
+    ? ' · ' + style.fontSize + 'px' : ''
+  const direction = row.layoutMode === 'HORIZONTAL' ? '가로' : row.layoutMode === 'VERTICAL' ? '세로'
+    : row.layoutMode === 'GRID' ? '그리드' : undefined
+  const gap = typeof row.itemSpacing === 'number' && Number.isFinite(row.itemSpacing) && row.layoutMode !== 'GRID'
+    ? ' · 간격 ' + row.itemSpacing + 'px' : ''
+  const size = typeof rect?.width === 'number' && Number.isFinite(rect.width) && rect.width >= 0
+    && typeof rect.height === 'number' && Number.isFinite(rect.height) && rect.height >= 0
     ? `${rect?.width} × ${rect?.height}` : undefined
   return {
     kind: 'design', title, href: serviceLink(row.url, 'www.figma.com', 'figma.com'),
-    metadata: meta({ type: row.type, screen: size }), excerpt: asString(row.description),
+    metadata: meta({
+      type: row.type, screen: size, font: font ? font + fontSize : undefined, layout: direction && direction + gap,
+    }),
+    excerpt: asString(row.description),
     preview: colors.length || layout ? { kind: 'swatches', colors, layout } : undefined,
   }
 }
@@ -171,12 +145,7 @@ const frames: Template['decode'] = (value, envelope) => {
 }
 
 export const studioTemplates: Registration[] = [
-  ...operations('spotify', ['search', 'search_tracks', 'get_playlist_tracks', 'get_tracks'], '곡',
-    (value, env) => list(asRecord(env?.tracks)?.items ?? env?.tracks ?? env?.items ?? value, spotify)),
-  ...operations('spotify', ['get_track'], '곡 상세', single(spotify)),
-  ...operations('applemusic', ['search', 'search_songs', 'get_songs'], '곡',
-    (value, env) => list(asRecord(asRecord(env?.results)?.songs)?.data ?? env?.data ?? value, appleMusic)),
-  ...operations('youtube', ['search', 'list_videos', 'search_videos'], '동영상', collection('items', video)),
+  ...recordingTemplates,
   ...operations('daw', ['list_tracks', 'get_project', 'get_tracks'], '트랙', tracks),
   ...operations('figma', ['get_file', 'get_nodes', 'get_metadata'], '디자인', frames),
   ...operations('figma', ['get_node'], '레이어', single(design)),

@@ -1,3 +1,4 @@
+import type { Recording } from './connector-recordings'
 import type { Letter } from './connector-mail'
 import type { Agenda } from './connector-calendar'
 import type { AttachmentRef } from '../../api/attachments'
@@ -32,6 +33,7 @@ export const columnNames = {
   branch: '브랜치', level: '등급', count: '건수', users: '사용자 수',
   subtasks: '하위 작업', parent: '상위 작업', approval: '승인 상태',
   artist: '아티스트', album: '앨범', duration: '길이', instrument: '악기', clips: '클립',
+  released: '발매', genre: '장르', show: '프로그램', likes: '좋아요', font: '글꼴', layout: '배치',
   path: '파일', code: '코드', model: '모델', host: '호스트', screen: '크기 (px)',
   words: '단어 수', views: '조회 수', sections: '섹션', messages: '대화 메일 수', attachments: '첨부 파일',
   editor: '마지막 편집자', access: '접근', organizer: '주최자', guests: '참석 대상',
@@ -55,11 +57,11 @@ export interface DesignBounds {
 export interface DesignLayout {
   readonly width: number
   readonly height: number
-  readonly layers: readonly (DesignBounds & { readonly fill: string; readonly opacity: number })[]
+  readonly layers: readonly (DesignBounds & { readonly fill: string; readonly opacity: number; readonly label?: string })[]
 }
 
 type ItemPreview =
-  | { readonly kind: 'video'; readonly videoId: string }
+  | { readonly kind: 'video'; readonly videoId: string; readonly poster?: string }
   | { readonly kind: 'swatches'; readonly colors: readonly string[]; readonly layout?: DesignLayout }
   | { readonly kind: 'occurrences'; readonly period: string; readonly buckets: readonly (readonly [string, number])[] }
   | { readonly kind: 'timeline'; readonly end: number; readonly clips: readonly Clip[] }
@@ -114,6 +116,7 @@ export interface ProjectField {
 }
 
 export interface ConnectorItem {
+  readonly recording?: Recording
   readonly properties?: readonly ProjectField[]
   readonly missingBlocks?: boolean
   readonly kind: ResultKind

@@ -64,7 +64,7 @@ let tool ?(input_schema = query_schema) name =
   { Mcp_client.name; description = "does " ^ name; input_schema; read_only = Some true }
 ;;
 
-let save_catalog ~base_path ~account tools =
+let save_catalog ?(discovered_at = 0.) ~base_path ~account tools =
   let provider = provider () in
   let attachment =
     Pending.capture_attachment (Pending.for_base_path base_path) ~keeper:keeper_name
@@ -77,7 +77,7 @@ let save_catalog ~base_path ~account tools =
        Identity_tools.save ~publication
          { Identity_tools.provider_id
          ; provider_label = provider.Provider.label
-         ; discovered_at = 0.
+         ; discovered_at
          ; tools
          }
      with
@@ -148,7 +148,7 @@ let test_several_accounts_add_one_account_argument () =
        offered);
   let choice name =
     match (offered_named ~base_path name).Identity_tools.account_choice with
-    | Identity_tools.Named_by_call accounts -> account_names accounts
+    | Identity_tools.Named_by_call (first, rest) -> account_names (first :: rest)
     | Identity_tools.Only _ -> Alcotest.failf "%s takes no account argument" name
   in
   check (list string) "a tool both accounts list names both" [ "default"; "work" ]
@@ -172,10 +172,14 @@ let test_several_accounts_add_one_account_argument () =
     | None -> []
   in
   check (list string) "the model schema lists the accounts" [ {|"default"|}; {|"work"|} ] enum;
-  check bool "and requires one" true
+  check (list string) "and requires one after the service's own"
+    [ "query"; "account" ]
     (match member "required" schema with
-     | Some (`List required) -> List.mem (`String "account") required
-     | _ -> false);
+     | Some (`List required) -> List.map Yojson.Safe.Util.to_string required
+     | _ -> []);
+  check bool "the service's own argument is still offered" true
+    (Option.bind (member "properties" schema) (member "query")
+     = Some (`Assoc [ "type", `String "string" ]));
   check bool "the remote schema is kept as the service listed it" true
     ((offered_named ~base_path "slack_search_messages").Identity_tools.remote_input_schema
      = query_schema)
@@ -201,13 +205,37 @@ let test_a_tool_that_takes_account_is_not_offered () =
        (offering ~base_path).Identity_tools.offered)
 ;;
 
-let test_a_tool_whose_schema_differs_between_accounts_is_not_offered () =
+(* A service that changed a tool is listed anew by one account first. The
+   tool stays offered to both, as the newer list has it. *)
+let test_a_tool_whose_schema_differs_is_offered_as_last_listed () =
   let base_path = temp_base () in
+  let newer = `Assoc [ "type", `String "object" ] in
+  save_catalog ~base_path ~discovered_at:1. ~account:Account.default [ tool "search_messages" ];
+  save_catalog ~base_path ~discovered_at:2. ~account:(work ())
+    [ tool ~input_schema:newer "search_messages" ];
+  let offered = offered_named ~base_path "slack_search_messages" in
+  check bool "the newer schema is offered" true
+    (offered.Identity_tools.remote_input_schema = newer);
+  check (list string) "to both accounts" [ "default"; "work" ]
+    (account_names (Identity_tools.choice_accounts offered.Identity_tools.account_choice));
+  check (list string) "and nothing is unusable" [] (unusable_names ~base_path)
+;;
+
+(* Two accounts with one catalog unreadable: the tool still asks which
+   account, so a call meant for the unreadable one is not sent to the other. *)
+let test_one_unreadable_catalog_of_two_still_asks_for_an_account () =
+  let base_path = temp_base () in
+  let work = work () in
   save_catalog ~base_path ~account:Account.default [ tool "search_messages" ];
-  save_catalog ~base_path ~account:(work ())
-    [ tool ~input_schema:(`Assoc [ "type", `String "object" ]) "search_messages" ];
-  check bool "it is reported" true
-    (List.mem "slack_search_messages" (unusable_names ~base_path))
+  save_catalog ~base_path ~account:work [ tool "search_messages" ];
+  Out_channel.with_open_bin
+    (Identity_tools.catalog_path ~base_path ~keeper_name ~provider_id ~account:Account.default)
+    (fun channel -> Out_channel.output_string channel "{ not json");
+  check bool "the account is still named by the call" true
+    (match (offered_named ~base_path "slack_search_messages").Identity_tools.account_choice with
+     | Identity_tools.Named_by_call (only, []) -> Account.equal only work
+     | Identity_tools.Named_by_call _ | Identity_tools.Only _ -> false);
+  check (list string) "and the unreadable one is reported" [ "slack" ] (unusable_names ~base_path)
 ;;
 
 (* ---- the call ---- *)
@@ -389,6 +417,37 @@ let test_a_call_that_names_no_usable_account_sends_nothing () =
   check int "nothing was sent" 0 (List.length !calls)
 ;;
 
+(* One account left after another was detached: a model that saw both in an
+   earlier turn may still name one. Naming the one there is goes out without
+   the argument; naming the detached one is refused, not sent as this one. *)
+let test_a_lone_account_refuses_a_call_naming_another () =
+  let base_path = temp_base () in
+  allow_external ~base_path;
+  let work = work () in
+  save_catalog ~base_path ~account:work [ tool "search_messages" ];
+  project_token ~base_path work;
+  let post, calls = recording_server [ tool "search_messages" ] in
+  let offered = offered_named ~base_path "slack_search_messages" in
+  (match
+     execute ~base_path ~post offered
+       (`Assoc [ "query", `String "standup"; "account", `String "default" ])
+   with
+   | Ok output -> Alcotest.failf "a call naming default ran: %s" output.Agent_core.Types.content
+   | Error err -> check bool "it can be corrected" true err.Agent_core.Types.recoverable);
+  check int "nothing was sent for it" 0 (List.length !calls);
+  (match
+     execute ~base_path ~post offered
+       (`Assoc [ "query", `String "standup"; "account", `String "work" ])
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.failf "a call naming work failed: %s" err.Agent_core.Types.message);
+  match !calls with
+  | [ call ] ->
+    check bool "the service got its own arguments and no account" true
+      (call.arguments = Some (`Assoc [ "query", `String "standup" ]))
+  | calls -> Alcotest.failf "expected one tools/call, got %d" (List.length calls)
+;;
+
 (* ---- the approval ---- *)
 
 let pending_inputs ~base_path =
@@ -470,23 +529,98 @@ let test_a_lone_other_account_still_records_its_name () =
     (contains ~needle:{|"account":"work"|} (pending_inputs ~base_path))
 ;;
 
-(* A replay goes to the account it recorded. With that account's token gone
-   and another account's present, it fails rather than going as the other. *)
-let test_a_call_to_an_account_without_a_token_is_not_sent_as_another () =
-  let base_path = temp_base () in
+(* A call naming work, deferred and approved, then run from the stored
+   input: the replay reads the account back from the approval. *)
+let approved_call_naming_work ~base_path =
+  let config = Masc.Workspace.default_config base_path in
+  let keeper = meta () in
+  (match Masc.Keeper_meta_store.replace_snapshot config keeper with
+   | Ok () -> ()
+   | Error error -> Alcotest.fail error);
+  install_queue ~base_path;
   let work = work () in
   save_catalog ~base_path ~account:Account.default [ tool "search_messages" ];
   save_catalog ~base_path ~account:work [ tool "search_messages" ];
-  project_token ~base_path work;
-  let post, calls = recording_server [ tool "search_messages" ] in
+  let unreachable ~url:_ ~headers:_ ~body:_ =
+    Alcotest.fail "the service was reached before approval"
+  in
   (match
-     Identity_tools.run_call ~transports:(transports_of_post post)
-       ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider:(provider ())
-       ~account:Account.default ~remote_name:"search_messages"
-       ~arguments:(`Assoc [ "query", `String "standup" ]) ()
+     execute ~base_path ~post:unreachable
+       (offered_named ~base_path "slack_search_messages")
+       (`Assoc [ "query", `String "standup"; "account", `String "work" ])
    with
-   | Ok _ -> Alcotest.fail "a call to the default account ran without its token"
-   | Error _ -> ());
+   | Ok _ -> ()
+   | Error err -> Alcotest.failf "a deferral is an answer: %s" err.Agent_core.Types.message);
+  let pending =
+    match Queue.list_pending_entries_for_workspace ~base_path with
+    | Ok [ pending ] -> pending
+    | Ok _ -> Alcotest.fail "expected exactly one pending approval"
+    | Error error ->
+      Alcotest.fail (Masc.Keeper_approval_queue_result.storage_error_to_string error)
+  in
+  (match
+     Queue.resolve_with_policy ~base_path ~id:pending.Keeper_approval_queue_rules_types.id
+       ~decision:Keeper_approval_queue_rules_types.Decision.Approve
+       ~source:Keeper_approval_queue_rules_types.Human_operator ()
+   with
+   | Ok _ -> ()
+   | Error error -> Alcotest.fail (Queue.resolve_error_to_string error));
+  let grant =
+    match
+      Masc.Keeper_gate.cycle_grant_of_resolution
+        { Keeper_event_queue.approval_id = pending.id
+        ; decision = Keeper_event_queue.Hitl_approved
+        ; channel = pending.continuation_channel
+        }
+    with
+    | Some grant -> grant
+    | None -> Alcotest.fail "the approval produced no grant"
+  in
+  let call =
+    match Gate.replay_of_gate_input pending.Keeper_approval_queue_rules_types.input with
+    | Ok call -> call
+    | Error problem -> Alcotest.fail problem
+  in
+  config, keeper, grant, call
+;;
+
+let replay ~post (config, keeper, grant, call) =
+  Gate.replay_call_with_outcome ~transports:(transports_of_post post) ~config ~meta:keeper
+    ~gate_grant:grant call
+;;
+
+let test_an_approved_call_runs_as_the_account_it_recorded () =
+  let base_path = temp_base () in
+  let approved = approved_call_naming_work ~base_path in
+  project_token ~base_path Account.default;
+  project_token ~base_path (work ());
+  let post, calls = recording_server [ tool "search_messages" ] in
+  let result = replay ~post approved in
+  (match result.Masc.Keeper_tool_execution.disposition with
+   | Tool_result.Completed () -> ()
+   | Tool_result.Deferred () | Tool_result.Failed _ ->
+     Alcotest.failf "the approved call did not run: %s" result.raw_output);
+  match !calls with
+  | [ call ] ->
+    check (option string) "it went as work" (Some ("Bearer " ^ token_of (work ())))
+      call.authorization;
+    check bool "without the account argument" true
+      (call.arguments = Some (`Assoc [ "query", `String "standup" ]))
+  | calls -> Alcotest.failf "expected one tools/call, got %d" (List.length calls)
+;;
+
+(* Work's login is gone by the time the approval comes; default's is there.
+   The replay fails rather than going as default. *)
+let test_an_approved_call_is_not_sent_as_another_account () =
+  let base_path = temp_base () in
+  let approved = approved_call_naming_work ~base_path in
+  project_token ~base_path Account.default;
+  let post, calls = recording_server [ tool "search_messages" ] in
+  let result = replay ~post approved in
+  (match result.Masc.Keeper_tool_execution.disposition with
+   | Tool_result.Failed _ -> ()
+   | Tool_result.Completed () | Tool_result.Deferred () ->
+     Alcotest.failf "the approved call ran without work's token: %s" result.raw_output);
   check int "nothing was sent" 0 (List.length !calls)
 ;;
 
@@ -499,16 +633,18 @@ let () =
             test_several_accounts_add_one_account_argument;
           Alcotest.test_case "a tool that takes account is not offered" `Quick
             test_a_tool_that_takes_account_is_not_offered;
-          Alcotest.test_case "a tool whose schema differs between accounts is not offered"
-            `Quick test_a_tool_whose_schema_differs_between_accounts_is_not_offered
+          Alcotest.test_case "a tool whose schema differs is offered as last listed" `Quick
+            test_a_tool_whose_schema_differs_is_offered_as_last_listed;
+          Alcotest.test_case "one unreadable catalog of two still asks for an account" `Quick
+            test_one_unreadable_catalog_of_two_still_asks_for_an_account
         ] );
       ( "call",
         [ Alcotest.test_case "a call carries the named account's token and not the argument"
             `Quick test_a_call_carries_the_named_accounts_token_and_not_the_argument;
           Alcotest.test_case "a call that names no usable account sends nothing" `Quick
             test_a_call_that_names_no_usable_account_sends_nothing;
-          Alcotest.test_case "a call to an account without a token is not sent as another"
-            `Quick test_a_call_to_an_account_without_a_token_is_not_sent_as_another
+          Alcotest.test_case "a lone account refuses a call naming another" `Quick
+            test_a_lone_account_refuses_a_call_naming_another
         ] );
       ( "approval",
         [ Alcotest.test_case "an approval input names any account but default" `Quick
@@ -516,7 +652,11 @@ let () =
           Alcotest.test_case "an approval input refuses a second spelling" `Quick
             test_an_approval_input_refuses_a_second_spelling;
           Alcotest.test_case "a lone other account still records its name" `Quick
-            test_a_lone_other_account_still_records_its_name
+            test_a_lone_other_account_still_records_its_name;
+          Alcotest.test_case "an approved call runs as the account it recorded" `Quick
+            test_an_approved_call_runs_as_the_account_it_recorded;
+          Alcotest.test_case "an approved call is not sent as another account" `Quick
+            test_an_approved_call_is_not_sent_as_another_account
         ] )
     ]
 ;;

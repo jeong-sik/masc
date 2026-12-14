@@ -335,38 +335,59 @@ let observed_of_call_result ~tool_name ~start_time ~answer ~read =
 ;;
 
 (* Which account a model call reaches, and the arguments the service is
-   sent. A tool offered with one account takes the arguments as they are. A
-   tool offered with several takes the account the call names and loses the
-   argument: the service never declared it, and the approval records the
-   account in its own field. *)
-let account_of_call (choice : Keeper_identity_tools.account_choice) arguments =
-  match choice with
-  | Keeper_identity_tools.Only account -> Ok (account, arguments)
-  | Keeper_identity_tools.Named_by_call accounts ->
-    let names = String.concat ", " (List.map Keeper_oauth_account.to_string accounts) in
-    let parameter = Keeper_identity_tools.account_parameter in
-    (match arguments with
-     | `Assoc fields ->
-       let rest = List.filter (fun (name, _) -> not (String.equal name parameter)) fields in
-       (match List.filter (fun (name, _) -> String.equal name parameter) fields with
-        | [ (_, `String name) ] ->
-          (match
-             List.find_opt
-               (fun account -> String.equal (Keeper_oauth_account.to_string account) name)
-               accounts
-           with
-           | Some account -> Ok (account, `Assoc rest)
-           | None ->
-             Error
-               (Printf.sprintf "%s %S is not one this tool can use; name one of: %s"
-                  parameter name names))
-        | [] -> Error (Printf.sprintf "%s is required; name one of: %s" parameter names)
-        | [ _ ] -> Error (Printf.sprintf "%s must be a string naming one of: %s" parameter names)
-        | _ :: _ :: _ -> Error (Printf.sprintf "%s is given more than once" parameter))
-     | _ ->
-       Error
-         (Printf.sprintf "the arguments are not an object, so they name no %s; name one of: %s"
-            parameter names))
+   sent. The account argument is masc's unless the service's own schema
+   declares it, and masc's is removed: the service never declared it, and
+   the approval records the account in its own field.
+
+   A tool offered with several accounts takes the one the call names. A tool
+   offered with one takes no account argument, but a model that saw several
+   in an earlier turn may still send one: naming the one account is
+   accepted, and naming another is refused rather than sent as this one. *)
+let account_of_call (offered : Keeper_identity_tools.offered_tool) arguments =
+  let parameter = Keeper_identity_tools.account_parameter in
+  let choice = offered.Keeper_identity_tools.account_choice in
+  let accounts = Keeper_identity_tools.choice_accounts choice in
+  let names = String.concat ", " (List.map Keeper_oauth_account.to_string accounts) in
+  let named fields =
+    ( List.filter (fun (name, _) -> String.equal name parameter) fields
+    , `Assoc (List.filter (fun (name, _) -> not (String.equal name parameter)) fields) )
+  in
+  let pick name rest =
+    match
+      List.find_opt
+        (fun account -> String.equal (Keeper_oauth_account.to_string account) name)
+        accounts
+    with
+    | Some account -> Ok (account, rest)
+    | None ->
+      Error
+        (Printf.sprintf "%s %S is not one this tool can use; name one of: %s" parameter name
+           names)
+  in
+  match choice, arguments with
+  | Keeper_identity_tools.Only account, _
+    when Keeper_identity_tools.schema_takes_account
+           offered.Keeper_identity_tools.remote_input_schema ->
+    Ok (account, arguments)
+  | Keeper_identity_tools.Only account, `Assoc fields ->
+    (match named fields with
+     | [], _ -> Ok (account, arguments)
+     | [ (_, `String name) ], rest -> pick name rest
+     | [ _ ], _ -> Error (Printf.sprintf "%s must be a string naming %s" parameter names)
+     | _ :: _ :: _, _ -> Error (Printf.sprintf "%s is given more than once" parameter))
+  (* Not an object: there is no account argument to read, and the schema
+     check answers the arguments as before. *)
+  | Keeper_identity_tools.Only account, _ -> Ok (account, arguments)
+  | Keeper_identity_tools.Named_by_call _, `Assoc fields ->
+    (match named fields with
+     | [ (_, `String name) ], rest -> pick name rest
+     | [], _ -> Error (Printf.sprintf "%s is required; name one of: %s" parameter names)
+     | [ _ ], _ -> Error (Printf.sprintf "%s must be a string naming one of: %s" parameter names)
+     | _ :: _ :: _, _ -> Error (Printf.sprintf "%s is given more than once" parameter))
+  | Keeper_identity_tools.Named_by_call _, _ ->
+    Error
+      (Printf.sprintf "the arguments are not an object, so they name no %s; name one of: %s"
+         parameter names)
 ;;
 
 let agent_tool
@@ -428,10 +449,11 @@ let agent_tool
       dispatch result
     in
     let start_time = Tool_timing.start () in
-    match account_of_call offered.Keeper_identity_tools.account_choice arguments with
+    match account_of_call offered arguments with
     | Error message ->
       (* Nothing was asked of the Gate or sent: the model named no account
-         this tool can reach, and naming one fixes it. *)
+         this tool can reach, and naming one (or none, for a tool with one
+         account) fixes it. *)
       observe
         (observed_failure ~tool_name ~start_time ~class_:Tool_result.Policy_rejection
            ~effect_disposition:Tool_result.Proven_pre_effect);

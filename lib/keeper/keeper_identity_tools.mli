@@ -68,7 +68,9 @@ val attached_accounts :
 (** The accounts this Keeper holds a catalog for at this provider: the
     default account first when it has one, then the others by name. [Ok []]
     for a Keeper that never attached; an [Error] when its catalog directory
-    is there and cannot be listed, with a reason that names no path. *)
+    is there and cannot be listed, with a reason that names no path. An
+    account whose catalog file cannot be checked is listed, and {!load}
+    says why. *)
 
 val save :
   publication:Keeper_oauth_pending.catalog_publication -> catalog ->
@@ -181,14 +183,22 @@ type account_choice =
       (** The service has one connected account, whatever its name: the
           model sees the remote schema unchanged and every call goes to this
           account, named when the turn's tools were built. *)
-  | Named_by_call of Keeper_oauth_account.t list
+  | Named_by_call of Keeper_oauth_account.t * Keeper_oauth_account.t list
       (** The service has several: the model schema adds a required
           {!account_parameter} listing these -- the accounts whose catalog
-          has this tool -- and each call names one. *)
+          has this tool, never none -- and each call names one. *)
+
+val choice_accounts : account_choice -> Keeper_oauth_account.t list
+(** The accounts a call may reach, in the order offered. Never empty. *)
 
 val account_parameter : string
 (** ["account"]: the argument a {!Named_by_call} tool takes, which masc
     removes before the call is approved or sent. *)
+
+val schema_takes_account : Yojson.Safe.t -> bool
+(** Whether a remote input schema names {!account_parameter} itself, as a
+    property or a required argument. Such a tool is not offered
+    {!Named_by_call}; offered {!Only}, its [account] is the service's. *)
 
 type offered_tool = {
   schema : Agent_core.Types.tool_schema;
@@ -379,11 +389,14 @@ val for_turn : base_path:string -> keeper_name:string -> offering
 
     A provider with one connected account is offered as {!Only} that
     account. One with several is offered once, each tool {!Named_by_call}
-    the accounts whose catalog lists it. An account whose catalog does not
-    read is reported as [<provider> as <account>] and the others are still
-    offered. A tool whose schema or read-only hint differs between
-    accounts, or whose remote schema already takes {!account_parameter}, is
-    [unusable]. *)
+    the accounts whose catalog lists it. Several is the count of accounts
+    listed, so one whose catalog does not read still leaves the others
+    {!Named_by_call}; it is reported as [<provider> as <account>]. A tool
+    whose schema or read-only hint differs between accounts is offered as
+    the most recently listed catalog has it: the call is checked against
+    the service's own list before sending. A tool whose remote schema
+    already takes {!account_parameter} is [unusable] when there are
+    several. *)
 
 type renewal_error =
   | Renew_transient of string

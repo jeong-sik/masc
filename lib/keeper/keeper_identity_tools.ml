@@ -108,12 +108,29 @@ let directory_entries dir =
           Error "not a directory"))
 ;;
 
+(* Whether anything is at [path]. [Sys.file_exists] answers false for a
+   file behind a directory that denies the search, which would read as "never
+   attached"; only a missing entry is [Ok false] here. *)
+let presence path =
+  match Unix.lstat path with
+  | _ -> Ok true
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok false
+  | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)
+;;
+
 (* The default account's catalog sits in the Keeper's directory and every
    other account's in a subdirectory named for it, so this is one directory
    read and one existence check per subdirectory. An entry that is not a
-   valid account name is not one masc wrote, and is not an account. *)
+   valid account name is not one masc wrote, and is not an account. An
+   account whose file cannot be checked is listed, so that {!load} says why
+   rather than the account going missing. *)
 let accounts_in ~dir ~provider_id =
   let file = provider_id ^ provider_file_suffix in
+  let listed path =
+    match presence path with
+    | Ok present -> present
+    | Error _ -> true
+  in
   Result.map
     (fun entries ->
       let others =
@@ -123,14 +140,14 @@ let accounts_in ~dir ~provider_id =
              | Error _ -> None
              | Ok account when Keeper_oauth_account.is_default account -> None
              | Ok account ->
-               if Sys.file_exists (Filename.concat (Filename.concat dir entry) file)
+               if listed (Filename.concat (Filename.concat dir entry) file)
                then Some account
                else None)
         |> List.sort (fun left right ->
              String.compare (Keeper_oauth_account.to_string left)
                (Keeper_oauth_account.to_string right))
       in
-      if Sys.file_exists (Filename.concat dir file)
+      if listed (Filename.concat dir file)
       then Keeper_oauth_account.default :: others
       else others)
     (directory_entries dir)
@@ -251,8 +268,11 @@ let load ~base_path ~keeper_name ~provider_id ~account =
     (match Yojson.Safe.from_string contents with
      | json -> Result.map Option.some (catalog_of_json json)
      | exception Yojson.Json_error detail -> Error detail)
-  | exception Sys_error _ when not (Sys.file_exists path) -> Ok None
-  | exception Sys_error message -> Error message
+  | exception Sys_error message ->
+    (match presence path with
+     | Ok false -> Ok None
+     | Ok true -> Error message
+     | Error problem -> Error problem)
 ;;
 
 let forget_catalog_file ~base_path ~keeper_name ~provider_id ~account =
@@ -608,7 +628,12 @@ let rediscover_catalog ~attachment ~observation ~mcp_post ~keeper_name ~(provide
 
 type account_choice =
   | Only of Keeper_oauth_account.t
-  | Named_by_call of Keeper_oauth_account.t list
+  | Named_by_call of Keeper_oauth_account.t * Keeper_oauth_account.t list
+
+let choice_accounts = function
+  | Only account -> [ account ]
+  | Named_by_call (first, rest) -> first :: rest
+;;
 
 type offered_tool = {
   schema : Agent_core.Types.tool_schema;
@@ -1356,6 +1381,17 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
 
 let account_parameter = "account"
 
+let schema_takes_account = function
+  | `Assoc fields ->
+    (match List.assoc_opt "properties" fields with
+     | Some (`Assoc properties) -> List.mem_assoc account_parameter properties
+     | Some _ | None -> false)
+    || (match List.assoc_opt "required" fields with
+        | Some (`List required) -> List.mem (`String account_parameter) required
+        | Some _ | None -> false)
+  | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ -> false
+;;
+
 (* The model names the account in one more argument. It is the remote
    schema plus that one property, required, listing the accounts that hold
    this tool. A remote tool that already takes an argument by that name
@@ -1382,7 +1418,7 @@ let with_account_parameter ~accounts input_schema =
       | Some (`List required) -> Ok required
       | Some _ -> Error "its input schema's required is not a list"
     in
-    if List.mem_assoc account_parameter properties
+    if schema_takes_account input_schema
     then
       Error
         (Printf.sprintf
@@ -1413,8 +1449,8 @@ let offer ~(provider : Provider.t) ~account_choice ~(tool : Mcp_client.tool) =
   let model_schema =
     match account_choice with
     | Only _ -> Ok tool.Mcp_client.input_schema
-    | Named_by_call accounts ->
-      with_account_parameter ~accounts tool.Mcp_client.input_schema
+    | Named_by_call (first, rest) ->
+      with_account_parameter ~accounts:(first :: rest) tool.Mcp_client.input_schema
   in
   match
     Result.bind model_schema (fun input_schema ->
@@ -1452,49 +1488,52 @@ let agent_tools ~(provider : Provider.t) ~account catalog =
 ;;
 
 (* Several accounts: one tool per name across their catalogs, offered with
-   the accounts that list it. A name whose schema or read-only hint differs
-   between accounts is not offered: one model schema cannot describe two
-   remote ones, and the approval binds the schema it was shown. *)
+   the accounts that list it. Where their schemas differ, the most recently
+   listed one is offered. A service that changed a tool is listed anew by
+   the account whose call met the change, and another account's older list
+   catches up the same way: its call is checked against what the service
+   lists now, refused before sending, and listed anew. Declaring the tool
+   unusable instead would leave it gone until an operator refreshed every
+   account by hand, since no call would reach the stale ones. *)
 let agent_tools_of_accounts ~(provider : Provider.t) catalogs =
-  let names =
+  let account_of (account, _, _) = account in
+  let groups =
     List.fold_left
-      (fun names (_, catalog) ->
+      (fun groups (account, catalog) ->
         List.fold_left
-          (fun names (tool : Mcp_client.tool) ->
-            if List.mem tool.Mcp_client.name names then names
-            else names @ [ tool.Mcp_client.name ])
-          names catalog.tools)
+          (fun groups (tool : Mcp_client.tool) ->
+            let name = tool.Mcp_client.name in
+            let holder = account, catalog.discovered_at, tool in
+            match List.assoc_opt name groups with
+            | None -> groups @ [ name, (holder, []) ]
+            | Some (first, rest) ->
+              (* A catalog that lists a name twice: its first entry counts,
+                 as a lookup by name would find. *)
+              if List.exists
+                   (fun held -> Keeper_oauth_account.equal (account_of held) account)
+                   (first :: rest)
+              then groups
+              else
+                List.map
+                  (fun ((other, _) as group) ->
+                    if String.equal other name then name, (first, rest @ [ holder ])
+                    else group)
+                  groups)
+          groups catalog.tools)
       [] catalogs
   in
   List.map
-    (fun remote_name ->
-      let holders =
-        List.filter_map
-          (fun (account, catalog) ->
-            List.find_opt
-              (fun (tool : Mcp_client.tool) -> String.equal tool.Mcp_client.name remote_name)
-              catalog.tools
-            |> Option.map (fun tool -> account, tool))
-          catalogs
+    (fun (_, (first, rest)) ->
+      let _, _, tool =
+        List.fold_left
+          (fun ((_, newest_at, _) as newest) ((_, at, _) as holder) ->
+            if Float.compare at newest_at > 0 then holder else newest)
+          first rest
       in
-      match holders with
-      | [] -> Error (model_tool_name ~provider ~remote_name, "no account lists it")
-      | (_, first) :: _ ->
-        let same (_, (tool : Mcp_client.tool)) =
-          Yojson.Safe.equal tool.Mcp_client.input_schema first.Mcp_client.input_schema
-          && Option.equal Bool.equal tool.Mcp_client.read_only first.Mcp_client.read_only
-        in
-        if List.for_all same holders
-        then
-          offer ~provider ~account_choice:(Named_by_call (List.map fst holders)) ~tool:first
-        else
-          Error
-            ( model_tool_name ~provider ~remote_name
-            , Printf.sprintf "its schema differs between the accounts %s"
-                (String.concat ", "
-                   (List.map (fun (account, _) -> Keeper_oauth_account.to_string account) holders))
-            ))
-    names
+      offer ~provider
+        ~account_choice:(Named_by_call (account_of first, List.map account_of rest))
+        ~tool)
+    groups
   |> offering_of
 ;;
 
@@ -1554,12 +1593,15 @@ let for_turn ~base_path ~keeper_name =
                     | Error problem -> catalogs, unusable_as account problem :: problems)
                   ([], []) accounts
               in
+              (* One account or several is the listing's count, not how many
+                 catalogs read: with one of two unreadable, a call meant for
+                 it must still name an account rather than go to the other. *)
               let offering =
-                match catalogs with
-                (* Never attached. Nothing to offer and nothing wrong. *)
-                | [] -> { offered = []; unusable = [] }
-                | [ (account, catalog) ] -> agent_tools ~provider ~account catalog
-                | _ :: _ :: _ -> agent_tools_of_accounts ~provider catalogs
+                match accounts, catalogs with
+                (* Never attached, or nothing read. *)
+                | _, [] -> { offered = []; unusable = [] }
+                | [ _ ], [ (account, catalog) ] -> agent_tools ~provider ~account catalog
+                | _, _ :: _ -> agent_tools_of_accounts ~provider catalogs
               in
               { offered = acc.offered @ offering.offered
               ; unusable =

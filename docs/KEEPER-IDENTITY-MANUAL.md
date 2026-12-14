@@ -431,12 +431,15 @@ lowercase letters, digits and `-` (1–24 characters). The first login is the
 with. Google asks which account to sign in as.
 
 - **One account connected.** The Keeper sees the service's tools as listed,
-  and every call goes to that account, whatever its name.
+  and every call goes to that account, whatever its name. A call that still
+  names another account (one detached since an earlier turn) is refused.
 - **Several connected.** Each tool is offered once with a required `account`
   argument naming one of the accounts that have it. masc removes the
   argument before the call is approved or sent; the service never sees it.
-  A tool whose own schema already takes `account`, or whose schema differs
-  between accounts, is not offered and is listed as unusable.
+  A tool whose own schema already takes `account` is not offered and is
+  listed as unusable. A tool whose schema differs between accounts is
+  offered as the most recently listed account has it; a call is checked
+  against what the service lists before it is sent.
 - **Approvals.** A call to any account but `default` records the account in
   its approval, so "always allow" for one account does not cover another.
   Rules granted before accounts existed are the `default` account's and keep

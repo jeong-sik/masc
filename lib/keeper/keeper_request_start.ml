@@ -104,7 +104,9 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
         if not (Front.anchor Keeper_turn_log.Log_id.equal view.turn_log (Some turn_log))
         then Not_comparable Lines_unread
         else
-          let lines = { turn_log; line; within; log_end = offset } in
+          (* Equal request ids can come from separate parses. Use the writer's
+             identity so its per-log decode index survives the next request. *)
+          let lines = { turn_log = view.turn_log; line; within; log_end = offset } in
           (match (lines_since lines : Keeper_covered_point.unread_lines) with
            | Reset_at { offset } -> Not_comparable (Reset_between { offset })
            | Not_scanned { detail = (_ : string) } -> Not_comparable Lines_unread

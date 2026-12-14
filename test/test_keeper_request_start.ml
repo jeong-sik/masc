@@ -372,9 +372,22 @@ let test_standing_rechecks_the_same_log () =
   in
   Fun.protect ~finally:(fun () -> Start.forget ~config ~keeper_name)
   @@ fun () ->
-  record 4 next.new_end;
   let behind = Start.Behind { sends_from = 4; read_end = 2 } in
+  let new_request () =
+    let request = Start.of_request ~config ~keeper_name ~trace_id ~sends_from:4 in
+    let lines_since (lines : Start.lines) =
+      check bool "the decode index follows the writer across requests" true
+        (lines.turn_log == read_end.turn_log);
+      Point.No_reset
+    in
+    check string "the request and writer still agree on the log" (standing_label behind)
+      (compared ~lines_since request read_end);
+    Start.record ~config ~keeper_name request
+  in
+  new_request ();
   expect behind read_end;
+  expect behind read_end;
+  new_request ();
   expect behind read_end;
   (* A previously ordinary close is now the writer's named line. Check
      its full mark. The request must still fall at a row boundary. *)

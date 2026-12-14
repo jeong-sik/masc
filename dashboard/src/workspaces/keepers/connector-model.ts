@@ -124,7 +124,11 @@ export interface ActionStep {
   readonly elapsed?: string
 }
 
+// Private chart identity, excluded from visible metadata and JSON output.
+export const assigneeIdentity = Symbol('assigneeIdentity')
+
 export interface ConnectorItem {
+  readonly [assigneeIdentity]?: string
   readonly durationMs?: number
   readonly steps?: readonly ActionStep[]
   readonly message?: readonly MessageBlock[]

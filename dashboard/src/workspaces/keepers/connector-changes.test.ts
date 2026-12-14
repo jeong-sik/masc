@@ -20,6 +20,32 @@ function show(tool: string, value: unknown) {
 describe('Reviewing a recorded GitHub change', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
+  it.each(['pull_request_read', 'get_pr_info'])('keeps untitled pr_number patches in %s', tool => {
+    const diff = '@@ -1 +1 @@\n-a\n+b'
+    const pr = { pr_number: 78, display_url: href }
+    const anonymous = show(tool, { ...pr, diff })
+    expect(anonymous.getByRole('link', { name: '#78' }).getAttribute('href')).toBe(href)
+    expect(anonymous.getByText('+b')).toBeTruthy()
+    anonymous.unmount()
+    const files = [{ filename: 'app.ts', patch: diff }]
+    const named = show(tool, { ...pr, files, changed_files: 2, display_url: href + '9' })
+    expect(named.getByText('app.ts')).toBeTruthy()
+    expect(named.getByText('+b')).toBeTruthy()
+    expect(named.getByText('일부 변경만 받았습니다.')).toBeTruthy()
+    expect(named.queryByRole('link')).toBeNull()
+    expect(decode(tool, { ...pr, display_title: 'Launch', diff })).toMatchObject({
+      kind: 'list', items: [{ title: '#78 · Launch', changes: { files: [{ patch: diff }] } }],
+    })
+    expect(decode(tool, { ...pr, diff: '@@ -1 +1 @@\n-a' })).toBeNull()
+    expect(decode(tool, { ...pr, diff, files: [{ filename: 'app.ts', error: 'bad' }] })).toBeNull()
+    expect(decode(tool, { pr_number: -1, diff })).toBeNull()
+    const fileLink = JSON.stringify({ ...pr, files, display_url: href + '/files' })
+    expect(connectorResult('github_' + tool, fileLink, { pullNumber: 78 })).toMatchObject({ href: href + '/files' })
+    for (const input of [{ pullNumber: 79 }, '{"pr_number":79}', { repository_full_name: 'other/studio' }]) {
+      expect(connectorResult('github_' + tool, fileLink, input)).toMatchObject({ kind: 'changes', href: undefined })
+    }
+  })
+
   it('matches returned files, switches sides, and preserves the active file in wide view', () => {
     vi.stubGlobal('fetch', vi.fn())
     const view = show('fetch_pr_patch', {

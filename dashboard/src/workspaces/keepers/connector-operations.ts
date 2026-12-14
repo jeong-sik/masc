@@ -2,7 +2,7 @@ import { resultImage } from './connector-media'
 import { actionTemplates } from './connector-actions'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, list, meta, operations, serviceLink, single,
+  assigneeIdentity, collection, date, hasError, list, meta, operations, serviceLink, single,
   type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -159,10 +159,11 @@ function issues(rows: unknown) {
     const id = rawId === '[REDACTED]' ? undefined : rawId
     ids.set(id, label)
     peers.set(label, ids)
-    return { name, kinds, ids, id }
+    const identity = JSON.stringify([role, id, id === undefined ? name : undefined])
+    return { name, kinds, ids, id, identity }
   })
-  // A filter uses the displayed label. Keep it stable when the same issues
-  // arrive in a different order, and reserve real names before adding labels.
+  // Reserve real names before adding labels. Ordinals can change as new
+  // assignees arrive, so they are presentation only.
   const used = new Set(roles.keys())
   for (const [label, ids] of peers) {
     const ordered = [...ids.keys()].sort()
@@ -178,11 +179,11 @@ function issues(rows: unknown) {
     const owner = owners[index]
     if (!owner) return alert(row)
     const { name, kinds, ids, id } = owner
-    return alert(row, ids.size > 1 || kinds.size > 1 ? ids.get(id) : name)
+    return alert(row, ids.size > 1 || kinds.size > 1 ? ids.get(id) : name, owner.identity)
   })
 }
 
-function alert(row: Row, assignee?: string): ConnectorItem | null {
+function alert(row: Row, assignee?: string, identity?: string): ConnectorItem | null {
   const title = asString(row.title)
   const key = asString(row.shortId) ?? asString(row.id)
   if (!title || !key) return null
@@ -193,6 +194,7 @@ function alert(row: Row, assignee?: string): ConnectorItem | null {
   const path = asString(detail?.filename)
   const culprit = asString(row.culprit)
   return {
+    [assigneeIdentity]: identity,
     people: assignee ? [{ field: 'assignee', name: assignee, avatar }] : [],
     kind: 'alert', title: `${key} · ${title}`, href: serviceLink(row.permalink, 'sentry.io', '.sentry.io'),
     metadata: meta({

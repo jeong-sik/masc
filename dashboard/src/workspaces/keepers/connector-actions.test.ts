@@ -146,6 +146,32 @@ describe('Recorded workflow results', () => {
     expect(view.container.innerHTML).not.toContain('internal-')
   })
 
+  it('follows the same Sentry owner after a new namesake renumbers the chart labels', () => {
+    const card = (ids: string[]) => {
+      const issues = ids.map(id => ({ id, title: 'Delay', assignedTo: { type: 'user', name: 'Studio', id: 'internal-' + id } }))
+      const result = connectorResult('sentry_search_issues', JSON.stringify({ issues }))
+      expect(JSON.stringify(result)).not.toContain('internal-')
+      return html`<${ConnectorOutput} result=${result} />`
+    }
+    const view = render(card(['A', 'B']))
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: /Studio · 개인 2.*1건/ }))
+    view.rerender(card(['A', 'B', '0']))
+    const table = within(view.getByRole('table'))
+    expect(table.getByText('B · Delay')).toBeTruthy()
+    expect(table.queryByText('A · Delay')).toBeNull()
+    expect(table.getByText('Studio · 개인 3')).toBeTruthy()
+    expect(view.getByText('“Studio · 개인 3”')).toBeTruthy()
+    expect(view.container.innerHTML).not.toContain('internal-')
+    view.rerender(card(['A', 'C', '0']))
+    expect(view.queryByText(/· Delay/)).toBeNull()
+    view.rerender(card(['C']))
+    expect(view.queryByText('C · Delay')).toBeNull()
+    expect(view.container.innerHTML).not.toContain('internal-')
+    fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
+    expect(view.getByText('C · Delay')).toBeTruthy()
+  })
+
   it('moves through Sentry samples without conflating a zero point with a lifetime or affected user count', () => {
     const view = read('sentry_get_issue_details', {
       id: 'e', title: 'Slow', assignedTo: { name: 'Studio', type: 'team' }, count: '78', userCount: 21,

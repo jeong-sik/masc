@@ -1,0 +1,11 @@
+(** Lookup for a Task verdict whose projected transition predates
+    per-post retention. The queue owner serializes projections. *)
+val retained_result :
+  store:Dated_jsonl.t ->
+  keeper_name:string ->
+  encode:(Keeper_event_queue_state.transition_receipt ->
+          Keeper_event_queue.stimulus -> Yojson.Safe.t) ->
+  Keeper_event_queue.stimulus -> (bool, string) result
+(** Only a canonical single-source terminal transaction can confirm a
+    consumed verdict. Require a complete, stable ledger before returning
+    absence. This read never submits work to the shared executor. *)

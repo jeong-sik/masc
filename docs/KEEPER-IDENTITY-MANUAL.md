@@ -202,7 +202,18 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
   appears inside its card. A successful lookup can still report a failed
   deployment or test.
 - Search Keeper, service or operation names. **대화 열기** opens that Keeper's
-  chat. **필터 초기화** clears all filters.
+  chat. **필터 초기화** clears the search and filter selections.
+- On narrow screens, open **필터** beside the search box to select dates and
+  operations. **조회 범위 보기** shows how much history is loaded.
+- This browser remembers filters, order, layout and Webhook visibility by
+  workspace and account. It excludes search text and result bodies. Relative
+  periods such as **최근 7일** are recalculated on the next visit. A link opens a
+  temporary selection. Choose **내 보기로** to return to your saved filters.
+- Switch **Webhook 모두** to **Webhook 문제만** to keep rejected inbound events,
+  unsent deliveries and unconfirmed sends. **Webhook 숨김** omits Webhooks before
+  the server selects the latest receipts. Both options leave trigger execution
+  and delivery unchanged. Opening activity directly from a Webhook connection
+  includes its successful receipts as well.
 - The first read checks each Keeper's most recent 50 tool calls. Use
   **이전 호출 50건 더 확인** to extend the window up to 200 calls per Keeper.
   Date filters operate within that window. Expand the coverage notice to see

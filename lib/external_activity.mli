@@ -49,6 +49,15 @@ val observe :
     RBAC-protected receipt event ID, never payload bytes or secrets. *)
 
 type error = Invalid_cursor | Unavailable
+type webhook_visibility = All | Problems | Hidden
+
+val page_with_visibility :
+  webhooks:webhook_visibility -> base_path:string -> readers:owner list -> before:string option ->
+  (Yojson.Safe.t, error) result
+(** Filter before pagination so a burst of successful Webhooks cannot displace
+    chat. [Problems] keeps rejections and unsuccessful or unconfirmed sends.
+    A cursor must itself be visible in the requested view. *)
+
 val page :
   base_path:string -> readers:owner list -> before:string option ->
   (Yojson.Safe.t, error) result

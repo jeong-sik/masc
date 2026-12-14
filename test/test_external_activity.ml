@@ -26,6 +26,45 @@ let read ~base_path ~readers before =
   | Error Invalid_cursor -> fail "cursor refused"
   | Error Unavailable -> fail "store unavailable"
 
+let webhook_visibility () =
+  in_workspace @@ fun base_path _ ->
+  let readers = [keeper; A.Installation] in
+  let page webhooks before =
+    match A.page_with_visibility ~webhooks ~base_path ~readers ~before with
+    | Ok page -> page
+    | Error _ -> fail "could not read filtered page" in
+  let add owner i event =
+    A.observe ~base_path ~owner ~key:(string_of_int i) ~at:(float_of_int i) event in
+  for i = 1 to 101 do add keeper i (chat Message) done;
+  add other 102 (chat (Reply Unconfirmed));
+  add A.Installation 103 (webhook (Rejected 401));
+  add keeper 104 (webhook Not_dispatched);
+  add A.Installation 105 (webhook (Unknown None));
+  for i = 106 to 210 do
+    if i mod 2 = 0 then add keeper i (webhook (Acknowledged 204))
+    else add A.Installation i (webhook Received)
+  done;
+  let ordinary = page All None in
+  check bool "unfiltered first page contains only Webhooks" true
+    (List.for_all (fun row -> field "service" row = "webhook") (entries ordinary));
+  let hidden = page Hidden None in
+  check int "chat fills the first page" 100 (List.length (entries hidden));
+  check bool "only visible chat" true
+    (List.for_all (fun row -> field "service" row = "slack") (entries hidden));
+  let last = page Hidden (next hidden) in
+  check int "owner's last message" 1 (List.length (entries last));
+  check (option string) "last page" None (next last);
+  let problems = page Problems None in
+  check (list string) "issues and chat share chronological order"
+    ["unconfirmed"; "not_sent"; "rejected"; "received"]
+    (List.take 4 (List.map (field "state") (entries problems)));
+  check int "filter before taking a page" 4 (List.length (entries (page Problems (next problems))));
+  check bool "a hidden success cannot anchor a filtered page" true
+    (A.page_with_visibility ~webhooks:Problems ~base_path ~readers ~before:(next ordinary)
+     = Error A.Invalid_cursor);
+  check bool "display preference does not change stored activity" true
+    (Yojson.Safe.equal ordinary (read ~base_path ~readers None))
+
 let reception_and_dispatch () =
   in_workspace @@ fun base_path directory ->
   let all = read ~base_path ~readers:[keeper; Installation] in
@@ -189,6 +228,39 @@ let continuation_tenants () =
   check bool "no DM address recorded" true
     (List.for_all (fun row -> Yojson.Safe.Util.member "label" row = `Null) rows)
 
+let visibility_upgrade () =
+  in_workspace @@ fun base_path directory ->
+  let path = Filename.concat directory "external-activity.sqlite3" in
+  let sql ?cb query =
+    let db = Sqlite3.db_open ~mode:`NO_CREATE path in
+    Fun.protect ~finally:(fun () -> ignore (Sqlite3.db_close db : bool)) (fun () ->
+      let rc = Sqlite3.exec db ?cb query in
+      if not (Sqlite3.Rc.is_success rc) then fail (Sqlite3.errmsg db)) in
+  let values query =
+    let rows = ref [] in
+    sql ~cb:(fun row _ -> rows := row.(0) :: !rows) query;
+    List.rev !rows in
+  let add key at event = A.observe ~base_path ~owner:keeper ~key ~at event in
+  add "chat" 1. (chat ~team_id:"T1" Message);
+  add "issue" 2. (webhook (Rejected 401));
+  add "delivery" 3. (webhook Received);
+  (* v2 has exactly the same rows and only the unfiltered scope index. *)
+  sql "DROP INDEX IF EXISTS by_scope_problems; DROP INDEX IF EXISTS by_scope_hidden; PRAGMA user_version=2;";
+  let previous = read ~base_path ~readers:[keeper] None in
+  check (list (option string)) "read keeps v2 unchanged" [Some "2"] (values "PRAGMA user_version");
+  check (list (option string)) "no index created on read" []
+    (values "SELECT name FROM pragma_index_list('activity') WHERE partial=1");
+  add "delivery" 3. (webhook Received);
+  check (list (option string)) "upgrade recorded after the first write" [Some "3"] (values "PRAGMA user_version");
+  check bool "index migration preserves every id and tenant" true
+    (Yojson.Safe.equal previous (read ~base_path ~readers:[keeper] None));
+  (* INDEXED BY rejects indexes whose predicate cannot serve the requested view. *)
+  check (list (option string)) "chat and failed deliveries" [Some "rejected"; Some "received"]
+    (values "SELECT state FROM activity INDEXED BY by_scope_problems \
+             WHERE (service <> 'webhook' OR state NOT IN ('received','confirmed')) ORDER BY at DESC");
+  check (list (option string)) "only chat" [Some "slack"]
+    (values "SELECT service FROM activity INDEXED BY by_scope_hidden WHERE service <> 'webhook'")
+
 let tenant_upgrade () =
   in_workspace @@ fun base_path directory ->
   let path = Filename.concat directory "external-activity.sqlite3" in
@@ -227,6 +299,8 @@ let tenant_upgrade () =
 let () =
   run "external activity" [
     "timeline", [test_case "scoped receipts" `Quick reception_and_dispatch;
+                 test_case "Webhook visibility before pagination" `Quick webhook_visibility;
+                 test_case "index v2 activity on the first write" `Quick visibility_upgrade;
                  test_case "post and reply tenant evidence" `Quick continuation_tenants;
                  test_case "independent provider tenants" `Quick tenant_identity;
                  test_case "preserve unscoped activity" `Quick tenant_upgrade;

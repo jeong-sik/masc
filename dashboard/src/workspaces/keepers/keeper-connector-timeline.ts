@@ -6,6 +6,7 @@ import { createPreloadableLazy } from '../../lib/lazy-component'
 import { connectorSetupPath, connectorTimelinePath, connectorTimelineTarget } from '../../routes/paths'
 import { currentRoute, KEEPER_TIMELINE, navigate } from '../../routes/router'
 import { useConnectorPatchActivity } from './connector-patch-activity'
+import { timelinePreferenceKey, useTimelinePreferences } from './connector-timeline-preferences'
 import { ConnectorTimeline } from './connector-timeline'
 import { receiptRow, timelineSources, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
 import { readConnectorCalls, timelinePageReader, type KeeperCalls, type TimelineReader } from './connector-timeline-read'
@@ -29,6 +30,7 @@ export interface KeeperConnectorTimelineProps {
 }
 
 interface ConnectedProps {
+  readonly preferenceKey: string | null
   readonly toolScope: string
   readonly readers: readonly string[]
   readonly operators: readonly string[]
@@ -77,7 +79,8 @@ export function KeeperConnectorTimeline(props: KeeperConnectorTimelineProps) {
     s.connections.map(c => JSON.stringify([c.providerId, c.providerLabel])).sort(),
   ])).sort()
   const owners = readers.map(k => JSON.stringify([k.name, keeperOwnershipKey(k.ownership)])).sort()
-  return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, owners])} toolScope=${JSON.stringify(scope)}
+  const preferenceKey = timelinePreferenceKey(session)
+  return html`<${ConnectedTimeline} key=${JSON.stringify([sessionEpoch.value, preferenceKey, owners])} preferenceKey=${preferenceKey} toolScope=${JSON.stringify(scope)}
     operators=${readers.filter(k => isOperatorKeeper(k.ownership)).map(k => k.name)}
     readers=${readers.map(k => k.name)} sourceNotice=${sourceNotice} unavailable=${unavailable} resolving=${resolving}
     sources=${sources} partial=${partial} onKeeper=${props.onKeeper} back=${props.back} retryRoster=${props.retryRoster} />`
@@ -98,7 +101,9 @@ interface HistoryRead {
 function ConnectedTimeline(props: ConnectedProps) {
   const target = connectorTimelineTarget(currentRoute.value.query)
   const [readers] = useState(() => new Set(props.readers))
-  const external = useExternalActivity()
+  const preferences = useTimelinePreferences(props.preferenceKey)
+  const direct = target?.kind === 'webhook' || (target?.kind === 'service' && target.service === 'webhook')
+  const external = useExternalActivity(direct ? 'all' : preferences.view.webhooks)
   const patches = useConnectorPatchActivity()
   const patchRead = patches.read
   const patchIssue = patchRead.kind === 'failed' ? '패치 기록을 읽지 못했습니다.'
@@ -154,6 +159,7 @@ function ConnectedTimeline(props: ConnectedProps) {
     void loadKeeperIdentityConnections('manual')
   }
   const adding = currentRoute.value.query.setup === 'add'
+  const [coverageOpen, setCoverageOpen] = useState(false)
   const actions = html`
     ${canManageWorkspaceContent(authSession.value) && html`
       <button type="button" className="ct-add" aria-label="연결 추가" aria-haspopup="dialog"
@@ -176,14 +182,19 @@ function ConnectedTimeline(props: ConnectedProps) {
       <button type="button" onClick=${props.retryRoster}>목록 다시 확인</button>
     </span>`}
     ${props.sourceNotice}
-    ${sources.length > 0 && html`
-      <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
-      <span>Keeper당 최근 ${read.limit}건 기준</span>
-    `}
-    ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
+    ${(sources.length > 0 || receipts.length > 0 || (patchRead.kind === 'ready' && patchRead.value.rows.length > 0))
+      && html`<button className="ct-coverage-toggle" type="button" aria-expanded=${coverageOpen}
+        onClick=${() => setCoverageOpen(!coverageOpen)}>조회 범위 ${coverageOpen ? '접기' : '보기'}</button>`}
+    <span className="ct-coverage" data-visible=${coverageOpen || busy}>
+      ${sources.length > 0 && html`
+        <span role="status">도구 이력 ${all.filter(p => !p.failed).length}/${sources.length}명 ${busy ? '조회 중' : '조회'}</span>
+        <span>Keeper당 최근 ${read.limit}건 기준</span>
+      `}
+      ${receipts.length > 0 && html`<span>수발신 ${receipts.length.toLocaleString()}건</span>`}
+      ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
+        <span>패치 · 케이블별 마지막 신호와 전달 대기</span>`}
+    </span>
     ${patchRead.kind === 'loading' && html`<span role="status">패치 조회 중…</span>`}
-    ${patchRead.kind === 'ready' && patchRead.value.rows.length > 0 && html`
-      <span>패치 · 케이블별 마지막 신호와 전달 대기</span>`}
     ${patchIssue && html`<span role="alert" className="ct-partial">${patchIssue}
       <button type="button" onClick=${patches.refresh}>패치 다시 읽기</button>
     </span>`}
@@ -203,7 +214,8 @@ function ConnectedTimeline(props: ConnectedProps) {
       ${issues.map(page => html`<div key=${page.name}><bdi>${page.name}</bdi> · ${page.failed ? '조회 실패' : page.warning}</div>`)}
     </details>`}
   `
-  return html`<${ConnectorTimeline} target=${target} sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
+  return html`<${ConnectorTimeline} target=${target} preferences=${preferences} directWebhook=${direct}
+    sources=${props.sources} rows=${rows} busy=${busy || !!external.pending || props.resolving || patchRead.kind === 'loading'}
     moreReceipts=${!!external.next} sourcesReady=${!props.resolving && !props.unavailable && !external.pending && !external.failed}
     incomplete=${!!props.partial || issues.length > 0 || props.unavailable || !!external.failed || !!patchIssue} notice=${notice}
     onResetTarget=${() => navigate(KEEPER_TIMELINE.path, { replace: true })}

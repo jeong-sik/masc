@@ -521,6 +521,20 @@ sources=[]
     let rows = Yojson.Safe.Util.(Yojson.Safe.from_string activity_json |> member "entries" |> to_list
       |> List.filter (fun row -> member "kind" row = `String "webhook_in")) in
     check int "key rotation and retry show one occurrence" 1 (List.length rows);
+    let filtered suffix headers =
+      send ~meth:"GET" ~path:("/api/v1/external-activity?" ^ suffix) ~headers ~body:"" in
+    List.iter (fun mode ->
+      let status, body = filtered ("webhooks=" ^ mode) admin in
+      check int "admin chooses visibility" 200 status;
+      let records = Yojson.Safe.Util.(Yojson.Safe.from_string body |> member "entries" |> to_list) in
+      check bool "successful inbound event is omitted" false
+        (List.exists (fun row -> Yojson.Safe.Util.member "kind" row = `String "webhook_in") records))
+      ["hidden"; "problems"];
+    check int "visibility does not grant access" 403
+      (fst (filtered "webhooks=hidden" (Masc_test_rbac_fixture.worker_headers fx)));
+    List.iter (fun query ->
+      check int "bad visibility query" 400 (fst (filtered query admin)))
+      ["webhooks=unknown"; "webhooks=hidden&webhooks=all"];
     let receipt = List.hd rows in
     check string "declared port" binding Yojson.Safe.Util.(member "label" receipt |> to_string);
     check bool "neither payload nor signature nor authority" true

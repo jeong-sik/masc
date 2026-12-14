@@ -98,6 +98,32 @@
 .ct-picked button { min-height: 28px; font-size: var(--fs-12); padding: 3px 8px; max-width: 100%; overflow-wrap: anywhere; }
 .ct-picked .ct-reset { border: none; background: transparent; }
 .ct-notice { color: var(--ct-muted); font-size: var(--fs-12); padding-block: var(--sp-2); overflow-wrap: anywhere; }
+.ct-webhook-mode {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding-inline: 8px 4px;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-md);
+  background: var(--bg-1);
+  font-weight: 550;
+}
+.ct-webhook-mode[data-quiet="true"] {
+  color: var(--info-fg);
+  background: var(--ct-active);
+  border-color: color-mix(in srgb, var(--info-fg) 35%, transparent);
+}
+.ct-webhook-mode select {
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  min-height: 30px;
+  border: 0;
+  background: transparent;
+}
+.ct-webhook-mode:focus-within { outline: 2px solid var(--focus); }
+.ct-coverage, .ct-advanced { display: contents; }
+.ct-controls button.ct-more-filters, .ct-coverage-toggle { display: none; }
 .ct-notice button { color: var(--info-fg); cursor: pointer; }
 .ct-empty { color: var(--ct-muted); padding: 10vh var(--sp-3); text-align: center; }
 .ct-day { display: flex; align-items: center; gap: 14px; margin: var(--sp-4) 0; color: var(--ct-muted); font-size: var(--fs-13); font-weight: 570; }
@@ -398,10 +424,14 @@
   .ct-flows { flex-basis: 100%; }
   .ct-controls .ct-density button { min-height: 28px; padding: 2px 8px; }
   .ct-options { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
-  .ct-options .ct-search { grid-column: 1 / -1; margin: 0; }
+  .ct-options .ct-search { grid-column: 1 / span 3; margin: 0; }
+  .ct-controls button.ct-more-filters { display: inline-flex; }
+  .ct-advanced[data-open="false"], .ct-coverage[data-visible="false"] { display: none; }
+  .ct-coverage-toggle { display: inline-flex; align-items: center; min-height: 32px; }
+  .ct-coverage[data-visible="true"] { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 8px; }
   .ct-options select { grid-column: span 2; max-width: 100%; width: 100%; }
   .ct-options .ct-sort { grid-column: span 2; }
-  .ct-options select + select + .ct-sort { grid-column: 1 / -1; }
+  .ct-options select + select + .ct-sort { grid-column: 1 / -1; width: 100%; }
   .ct-options button { white-space: nowrap; }
 }
 

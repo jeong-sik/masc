@@ -122,18 +122,33 @@ let table_ddl table_name = Printf.sprintf {|
   ) STRICT;
 |} table_name
 
-let schema_v2 =
-  table_ddl "activity"
-  ^ "CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\nPRAGMA user_version=2;"
+type webhook_visibility = All | Problems | Hidden
 
-let migrate_v0_to_v2 =
+(* Keep the cursor, page and partial index predicates identical. SQLite can
+   then seek past a burst of successful deliveries within a single scope. *)
+let visibility_clause prefix = function
+  | All -> ""
+  | Problems -> prefix ^ "(service <> 'webhook' OR state NOT IN ('received','confirmed'))"
+  | Hidden -> prefix ^ "service <> 'webhook'"
+
+let webhook_clause = visibility_clause " AND "
+
+let indexes_v3 =
+  let index name view =
+    Printf.sprintf "CREATE INDEX IF NOT EXISTS %s ON activity(scope, at DESC, id DESC)%s;\n"
+      name (visibility_clause " WHERE " view) in
+  index "by_scope" All
+  ^ index "by_scope_problems" Problems
+  ^ index "by_scope_hidden" Hidden
+  ^ "PRAGMA user_version=3;"
+
+let migrate_v0_to_v3 =
   "ALTER TABLE activity RENAME TO activity_v0;\n"
   ^ table_ddl "activity"
   ^ "INSERT INTO activity(id,event_key,scope,at,service,kind,state,label,installation,http) \
      SELECT id,event_key,scope,at,service,kind,state,label,installation,http FROM activity_v0;\n\
-     DROP TABLE activity_v0;\n\
-     CREATE INDEX IF NOT EXISTS by_scope ON activity(scope, at DESC, id DESC);\n\
-     PRAGMA user_version=2;"
+     DROP TABLE activity_v0;\n"
+  ^ indexes_v3
 
 let storage_failure ~operation ~detail =
   Log.Keeper.warn "external activity %s: %s" operation detail;
@@ -166,15 +181,16 @@ let ensure_schema db =
   let run () =
     let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
     match Sqlite3.Data.to_int64 version with
-    | Some 2L -> Ok ()
+    | Some 3L -> Ok ()
+    | Some 2L -> exec db ~operation:"index activity views" indexes_v3
     | Some 1L ->
         exec db ~operation:"add activity tenant"
-          "ALTER TABLE activity ADD COLUMN tenant_id TEXT \
-           CHECK (tenant_id IS NULL OR service IN ('slack','discord')); PRAGMA user_version=2;"
+          ("ALTER TABLE activity ADD COLUMN tenant_id TEXT \
+           CHECK (tenant_id IS NULL OR service IN ('slack','discord'));" ^ indexes_v3)
     | Some 0L ->
         let* exists = table_exists db in
-        if exists then exec db ~operation:"upgrade activity" migrate_v0_to_v2
-        else exec db ~operation:"initialize" schema_v2
+        if exists then exec db ~operation:"upgrade activity" migrate_v0_to_v3
+        else exec db ~operation:"initialize" (table_ddl "activity" ^ indexes_v3)
     | Some _ | None -> Error Unavailable
   in
   match run () with
@@ -287,10 +303,11 @@ let row_json scopes st =
       "receipt_id", optional_string 9; "detail", optional_string 10;
       "tenant_id", optional_string 11])
 
-let cursor db scopes = function
+let cursor ~webhooks db scopes = function
   | None -> Ok ("", [])
   | Some id ->
-      statement db ~operation:"resolve cursor" "SELECT scope,at FROM activity WHERE id=?" (fun st ->
+      let sql = "SELECT scope,at FROM activity WHERE id=?" ^ webhook_clause webhooks in
+      statement db ~operation:"resolve cursor" sql (fun st ->
         let* () = bind db st [text id] in
         match Sql.step st with
         | Failed rc -> Error (Sql.failure ~error:storage_failure db ~operation:"cursor" rc)
@@ -334,10 +351,10 @@ let details ~schema db scopes page =
                 else Error (Sql.failure ~error:storage_failure db ~operation rc) in
       read [] page)
 
-let window ~schema db scopes before =
-  let* more, cursor_params = cursor db scopes before in
+let window ~schema ~webhooks db scopes before =
+  let* more, cursor_params = cursor ~webhooks db scopes before in
   let query = "SELECT id,at FROM activity \
-    WHERE scope=?" ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
+    WHERE scope=?" ^ webhook_clause webhooks ^ more ^ " ORDER BY at DESC,id DESC LIMIT ?" in
   let operation = "page" in
   statement db ~operation query (fun st ->
     let limit = page_size + 1 in
@@ -365,7 +382,10 @@ let window ~schema db scopes before =
     let+ entries = details ~schema db scopes page in
     response entries next)
 
-let page ~base_path ~readers ~before =
+let page_with_visibility ~webhooks ~base_path ~readers ~before =
+  let readers = match webhooks with
+    | All | Problems -> readers
+    | Hidden -> List.filter (function Installation -> false | Keeper _ -> true) readers in
   let scopes = List.fold_left (fun m owner -> Scopes.add (scope owner) owner m) Scopes.empty readers in
   let empty = match before with None -> Ok (response [] None) | Some _ -> Error Invalid_cursor in
   if Scopes.is_empty scopes then empty
@@ -375,12 +395,14 @@ let page ~base_path ~readers ~before =
       let read_result =
         let* version = Sql.scalar ~error:storage_failure ~on_cleanup:cleanup db "PRAGMA user_version" in
         match Sqlite3.Data.to_int64 version with
-        | Some 2L -> window ~schema:V2 db scopes before
-        | Some 1L -> window ~schema:V1 db scopes before
+        | Some (2L | 3L) -> window ~webhooks ~schema:V2 db scopes before
+        | Some 1L -> window ~webhooks ~schema:V1 db scopes before
         | Some 0L ->
             let* exists = table_exists db in
-            if not exists then empty else window ~schema:V0 db scopes before
+            if not exists then empty else window ~webhooks ~schema:V0 db scopes before
         | Some _ | None -> Error Unavailable
       in
       let* () = exec db ~operation:"end page" "COMMIT" in
       read_result)
+
+let page = page_with_visibility ~webhooks:All

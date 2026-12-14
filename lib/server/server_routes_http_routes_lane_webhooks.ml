@@ -65,7 +65,7 @@ let activity state _actor request reqd =
   let bad_cursor () = failure request reqd `Bad_request "invalid activity cursor" in
   match Access.current () with
   | Some { caller; state = authz } when Access.is_admin_session caller ->
-      let read before =
+      let read webhooks before =
         (* Match the timeline's roster: operator and owned personal Keepers.
            A grant for someone else's shared Keeper does not expand this feed. *)
         let readers = Access.visible_keeper_names ~state:authz caller
@@ -74,14 +74,22 @@ let activity state _actor request reqd =
             Lane_webhook_grant.subject_in ~state:authz name
             |> Option.map (fun principal -> A.Keeper { name; principal })) in
         let base_path = (Mcp_server.workspace_config state).base_path in
-        match A.page ~base_path ~readers:(A.Installation :: readers) ~before with
+        match A.page_with_visibility ~webhooks ~base_path ~readers:(A.Installation :: readers) ~before with
         | Ok json -> reply request reqd `OK json
         | Error Invalid_cursor -> bad_cursor ()
         | Error Unavailable -> failure request reqd `Service_unavailable "external activity unavailable" in
-      (match Uri.query (Uri.of_string request.Httpun.Request.target) with
-       | [] -> read None
-       | ["before", [id]] when id <> "" -> read (Some id)
-       | _ -> bad_cursor ())
+      let rec parse before webhooks = function
+        | [] -> read (Option.value webhooks ~default:A.All) before
+        | ("before", [id]) :: rest when id <> "" && Option.is_none before ->
+            parse (Some id) webhooks rest
+        | ("webhooks", [mode]) :: rest when Option.is_none webhooks ->
+            (match mode with
+             | "all" -> parse before (Some A.All) rest
+             | "problems" -> parse before (Some A.Problems) rest
+             | "hidden" -> parse before (Some A.Hidden) rest
+             | _ -> failure request reqd `Bad_request "invalid Webhook visibility")
+        | _ -> bad_cursor () in
+      parse None None (Uri.query (Uri.of_string request.Httpun.Request.target))
   | Some _ | None -> failure request reqd `Forbidden "administrator session required"
 
 let respond_no_store ?(status = `OK) request reqd json =

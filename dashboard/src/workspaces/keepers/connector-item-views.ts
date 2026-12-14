@@ -63,6 +63,18 @@ function calendarSort(field: Dimension, items: readonly ConnectorItem[]) {
   return { header, sortValue }
 }
 
+function operationSort(field: Dimension, items: readonly ConnectorItem[]) {
+  if (field !== 'start' && field !== 'end' && field !== 'updated') return
+  if (!items.every(item => item.kind === 'deployment' || item.kind === 'test'
+    || item.kind === 'log' || item.kind === 'alert')) return
+  return { sortValue: (item: ConnectorItem) => {
+    const value = item.metadata[field]
+    if (!value || !/^\d{4}-\d\d-\d\dT.+(?:Z|[+-]\d\d:\d\d)$/.test(value)) return value ?? ''
+    const instant = new Date(value)
+    return Number.isFinite(instant.getTime()) ? instant.toISOString() : value
+  } }
+}
+
 function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]): DataTableColumn<ConnectorItem>[] {
   return [
     {
@@ -98,7 +110,8 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
       id: field, header: columnNames[field], width: '8rem', sortable: true,
       accessor: (item: ConnectorItem) => item.metadata[field],
       ...calendarSort(field, items),
-      ...(field === 'duration' && items.some(item => item.durationMs !== undefined) && {
+      ...operationSort(field, items),
+      ...((field === 'duration' || field === 'elapsed') && items.some(item => item.durationMs !== undefined) && {
         sortValue: (item: ConnectorItem) => item.durationMs ?? Number.POSITIVE_INFINITY,
       }),
       cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]

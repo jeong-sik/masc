@@ -1,3 +1,5 @@
+import { resultImage } from './connector-media'
+import { actionTemplates } from './connector-actions'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
   collection, date, hasError, list, meta, operations, serviceLink, single,
@@ -14,13 +16,15 @@ function deployment(raw: Row): ConnectorItem | null {
   const id = asString(row.id)
   const status = asString(row.status)
   if (!id || !status || hasError(row)) return null
-  const detail = asRecord(row.meta)
+  const details = asRecord(row.meta)
+  const detail = hasError(details) ? null : details
   const service = asRecord(row.service)?.name ?? row.serviceName
   return {
     kind: 'deployment', title: asString(service) ?? id, href: serviceLink(row.url, 'railway.app', 'railway.com'),
     metadata: meta({
       status, environment: asRecord(row.environment)?.name ?? row.environmentName,
-      branch: detail?.branch, commit: detail?.commitHash, author: detail?.commitAuthor, updated: date(row.createdAt),
+      project: detail?.repo, branch: detail?.branch, commit: detail?.commitHash, author: detail?.commitAuthor,
+      start: date(row.createdAt) && row.createdAt, updated: date(row.updatedAt) && row.updatedAt,
     }),
     excerpt: asString(detail?.commitMessage) ?? (service ? id : undefined),
   }
@@ -34,19 +38,6 @@ const railway: Template['decode'] = (value, envelope) => {
   const result = list(connection?.edges ?? deployments ?? value, deployment)
   return result && asRecord(connection?.pageInfo)?.hasNextPage === true
     ? { ...result, page: { more: true, incomplete: false } } : result
-}
-
-function workflow(row: Row): ConnectorItem | null {
-  const title = asString(row.name) ?? asString(row.display_title)
-  if (!title || !count(row.id) || !asString(row.status)) return null
-  return {
-    kind: 'deployment', title, href: serviceLink(row.html_url, 'github.com'),
-    metadata: meta({
-      status: row.conclusion ?? row.status, branch: row.head_branch, runNumber: count(row.run_number),
-      author: asRecord(row.actor)?.login, updated: date(row.updated_at),
-    }),
-    excerpt: asString(row.display_title),
-  }
 }
 
 function pod(row: Row): ConnectorItem | null {
@@ -149,16 +140,54 @@ function occurrences(raw: unknown): ConnectorItem['preview'] {
   return { kind: 'occurrences', period, buckets }
 }
 
-function alert(row: Row): ConnectorItem | null {
+// Keep Sentry's opaque IDs local to this response. Qualify a display name
+// only when it would otherwise merge distinct assignees in the chart.
+function issues(rows: unknown) {
+  if (!Array.isArray(rows)) return null
+  const roles = new Map<string, Set<string>>()
+  const peers = new Map<string, Map<string | undefined, number>>()
+  const owners = rows.map(raw => {
+    const owner = asRecord(asRecord(raw)?.assignedTo)
+    const name = asString(owner?.name)
+    if (!owner || hasError(owner) || !name || name === '[REDACTED]') return
+    const role = owner.type === 'team' ? '팀' : owner.type === 'user' ? '개인' : '유형 미상'
+    const label = name + ' · ' + role
+    const kinds = roles.get(name) ?? new Set<string>()
+    roles.set(name, kinds.add(role))
+    const ids = peers.get(label) ?? new Map<string | undefined, number>()
+    const rawId = asString(owner.id) ?? count(owner.id)
+    const id = rawId === '[REDACTED]' ? undefined : rawId
+    if (!ids.has(id)) ids.set(id, ids.size + 1)
+    peers.set(label, ids)
+    return { name, label, kinds, ids, id }
+  })
+  return list(rows, (row, _, index) => {
+    const owner = owners[index]
+    if (!owner) return alert(row)
+    const { name, label, kinds, ids, id } = owner
+    if (ids.size > 1) return alert(row, label + ' ' + (id ? ids.get(id) : '(식별 정보 없음)'))
+    return alert(row, kinds.size > 1 ? label : name)
+  })
+}
+
+function alert(row: Row, assignee?: string): ConnectorItem | null {
   const title = asString(row.title)
   const key = asString(row.shortId) ?? asString(row.id)
   if (!title || !key) return null
+  const owner = asRecord(row.assignedTo)
+  const avatar = assignee && owner?.type === 'user' ? resultImage(owner.avatarUrl, 'sentry.io', '.sentry.io') : undefined
+  const details = asRecord(row.metadata)
+  const detail = hasError(details) ? null : details
+  const path = asString(detail?.filename)
+  const culprit = asString(row.culprit)
   return {
+    people: assignee ? [{ field: 'assignee', name: assignee, avatar }] : [],
     kind: 'alert', title: `${key} · ${title}`, href: serviceLink(row.permalink, 'sentry.io', '.sentry.io'),
     metadata: meta({
       status: row.status, level: row.level, project: asRecord(row.project)?.name,
+      assignee, priority: row.priority, comments: count(row.numComments), path: path !== culprit ? path : undefined,
       count: count(row.count), users: count(row.userCount), firstSeen: date(row.firstSeen), lastSeen: date(row.lastSeen),
-    }), excerpt: asString(row.culprit), preview: occurrences(row.stats),
+    }), excerpt: culprit ?? asString(detail?.function), preview: occurrences(row.stats),
   }
 }
 
@@ -170,16 +199,29 @@ function log(row: Row, envelope: Row | null): ConnectorItem | null {
   const message = asString(attrs.message)
   if (!message || hasError(attrs)) return null
   const service = asString(attrs.service) ?? asString(attrs.host)
+  // Datadog tags may include arbitrary application payloads. Surface
+  // only named operational facets and leave private fields in the source.
+  const tags = Array.isArray(attrs.tags) ? attrs.tags.flatMap(value => asString(value) ?? []) : []
+  const tag = (key: string) => {
+    const prefix = key + ':'
+    const values = tags.filter(value => value.startsWith(prefix))
+      .map(value => value.slice(prefix.length)).filter(Boolean)
+    return [...new Set(values)].join(', ')
+  }
+  const extra = asRecord(attrs.attributes)
+  const env = tag('env') || asString(extra?.env)
+  const version = tag('version') || asString(extra?.version)
   return {
     kind: 'log', title: service ?? '로그', href: null, metadata: meta({
       level: attrs.status, service, host: attrs.host, updated: attrs.timestamp,
+      environment: env, version, region: tag('region'), source: tag('source'),
     }), excerpt: message,
   }
 }
 
 export const operationsTemplates: Registration[] = [
   ...operations('railway', ['list-deployments', 'list_deployments', 'deployment_list'], '배포', railway),
-  ...operations('github', ['list_workflow_runs', 'actions_list_workflow_runs'], 'Actions', collection('workflow_runs', workflow)),
+  ...actionTemplates,
   ...operations('runpod', ['list_pods', 'get_pods'], 'Pods', collection('pods', pod)),
   ...operations('runpod', ['get_pod'], 'Pod', single(pod)),
   ...operations('cloudflare', ['workers_list', 'workers_list_scripts', 'list_workers'], 'Workers',
@@ -187,8 +229,9 @@ export const operationsTemplates: Registration[] = [
   ...operations('aws', ['describe_instances', 'ec2_describe_instances'], 'EC2', ec2),
   ...operations('aws', ['list_buckets', 's3_list_buckets'], 'S3', collection('Buckets', bucket)),
   ...operations('supabase', ['list_tables'], '테이블', collection('tables', table)),
-  ...operations('sentry', ['search_issues', 'list_issues'], '이슈', collection('issues', alert)),
-  ...operations('sentry', ['get_issue_details', 'get_issue'], '이슈 상세', single(alert)),
+  ...operations('sentry', ['search_issues', 'list_issues'], '이슈',
+    (value, env) => issues(Array.isArray(value) ? value : env?.issues)),
+  ...operations('sentry', ['get_issue_details', 'get_issue'], '이슈 상세', value => issues([value])),
   ...operations('datadog', ['search_datadog_logs', 'search_logs', 'list_logs'], '로그',
     (value, env) => list(env?.data ?? env?.logs ?? value, log, env)),
 ]

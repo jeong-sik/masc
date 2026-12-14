@@ -290,7 +290,8 @@ Use **도구 호출** to return to just the tool result cards.
 | GitHub code changes | Search either path of a renamed file with **파일 찾기**. Compare old and new lines with **나란히 보기**, wrap with **줄바꿈**, or copy the selected patch with **Diff 복사**. Files without a returned patch stay in the list. |
 | Google Sheets ranges and Supabase SQL rows | For Sheets, select **첫 행을 열 이름으로** if row one contains headers. Choose category and numeric columns, then a bar or line chart. Page across wide ranges. |
 | Datadog metrics and logs, Amplitude series | Choose a series and switch between table, bars and lines. Missing observations leave gaps in the line. Log rows include the message and level. |
-| Railway deployments, Cloudflare Workers, Sentry issues, GitHub Actions | Compare returned statuses, environments or error counts. |
+| GitHub Actions | Review workflow and job outcomes. Open the step list to see the returned steps in order. Durations require both start and completion timestamps. |
+| Railway, Cloudflare, Sentry and Datadog logs | Compare service, branch, environment and status. Choose a Sentry interval with the slider or arrow keys. Its UTC count is separate from the issue total and affected users. |
 | Google Docs, Slides, Drive, Dropbox, Figma | Page through extracted text, browse file lists or inspect frame dimensions and solid fills. |
 | Images and Keeper attachments | Open a thumbnail. Use the arrow keys to navigate, `+` and `-` to zoom, `R` and `Shift+R` to rotate, `0` to reset and fit, and `Esc` to close. The original stays unchanged. |
 

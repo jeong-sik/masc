@@ -6,10 +6,10 @@ import {
   collection, date, hasError, isSheetCell, list, markdownBody, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorItem, type ConnectorPerson, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
-import { mediaTemplates, portraitSource, resultImage } from './connector-media'
+import { mediaTemplates, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
 import { recordedChanges } from './connector-changes'
-import { repositoryTemplates } from './connector-repository'
+import { githubPerson, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
@@ -61,18 +61,6 @@ function githubSearch(decode: typeof githubIssue): Template['decode'] {
     if (envelope?.items != null && envelope.issues != null) return null
     return list(envelope?.items ?? envelope?.issues ?? value, decode)
   }
-}
-
-function githubPerson(field: ConnectorPerson['field'], raw: unknown): ConnectorPerson | undefined {
-  const account = asRecord(raw)
-  const login = asString(account?.login)
-  if (!account || hasError(account) || !login || login === '[REDACTED]') return
-  const avatar = portraitSource([account.avatar_url, account.avatarUrl],
-    value => resultImage(value, 'avatars.githubusercontent.com'))
-  const href = serviceLink(account.html_url ?? account.url, 'github.com') ?? undefined
-  const display = asString(account.name)
-  const name = display && display !== '[REDACTED]' ? display : login
-  return { field, name, avatar, href, handle: name === login ? undefined : login }
 }
 
 function githubPeople(field: 'reviewer' | 'assignee', entries: unknown) {

@@ -16,27 +16,6 @@
   font: var(--fs-12) var(--font-mono);
   order: -1;
 }
-.connector-occurrences {
-  grid-column: 1 / -1;
-  display: flex;
-  align-items: center;
-  gap: var(--sp-2);
-  color: var(--fg-2);
-}
-.connector-occurrences > div {
-  display: flex;
-  min-width: 0;
-  overflow-x: auto;
-  align-items: stretch;
-  gap: 1px;
-  background: var(--bg-2);
-  border-bottom: 1px solid var(--line-1);
-  flex: 1;
-  height: 2.4rem;
-}
-.connector-occurrences span { flex: 1 0 2px; display: flex; align-items: end; }
-.connector-occurrences i { width: 100%; background: var(--source-color); border-radius: 2px 2px 0 0; }
-.connector-occurrences span:hover { background: var(--source-soft); }
 .connector-layout {
   grid-column: 1 / -1;
   margin: 0;
@@ -74,11 +53,11 @@
   margin-inline-start: auto;
 }
 @container connector-list (min-width: 46rem) {
-  .connector-row[data-kind="alert"]:has(.connector-occurrences) {
-    grid-template-columns: auto minmax(0, 1fr) 24% auto;
+  .connector-row[data-kind="alert"]:has(.co-chart) {
+    grid-template-columns: auto minmax(0, 1fr) minmax(13rem, 30%) auto;
   }
-  .connector-row:has(.connector-occurrences) .connector-local { grid-column: 4; }
-  .connector-occurrences { grid-column: 3; grid-row: 1; }
+  .connector-row:has(.co-chart) .connector-local { grid-column: 4; }
+  .co-chart { grid-column: 3; grid-row: 1; }
   .connector-row[data-kind="log"] .connector-entry { flex-direction: row; align-items: baseline; flex-wrap: wrap; gap: var(--sp-3); }
   .connector-row[data-kind="log"], .connector-row[data-kind="track"] { padding-block: var(--sp-3); }
   .connector-row:has(.connector-index) { align-items: center; }

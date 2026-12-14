@@ -222,7 +222,8 @@ at the approved directory when installing the worker. For each local ID add
 local ID as a key and the SHA-256 of the audio file as its value. This binds
 the approval to its contents even when a new file replaces the same path.
 The receiver skips catalog alternatives whose duration in whole seconds
-differs from the slot's original duration. A standalone provider stage cue
+differs from the scheduled recording, even if a handover cuts the slot short.
+A standalone provider stage cue
 uses the same selection until a segment takes precedence.
 The active slot opens only its own alternatives. A similar title alone never
 grants access to local files. The operator approves the audio they serve. The station

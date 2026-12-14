@@ -538,6 +538,20 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("announced_interval", data["stage"])
         self.assertEqual((await self.client.get(self.url)).status, 404)
 
+    async def test_clipped_handover_uses_master_duration_for_selection_and_streaming(self):
+        self.store.upsert_track(track_id="ABCDEFGHIJK", source=TrackSource.YOUTUBE,
+                                artist="한 사람", title="첫차", seconds=90)
+        self.store.start_segment(self.seg["id"], self.now, until=self.now + 90)
+        current = await self.on_air()
+        self.assertEqual((current["duration"], current["track"]["seconds"]), (90, 190))
+        self.assertEqual([t["id"] for t in current["track"]["alternatives"]], [LOCAL])
+        url = "/track/" + LOCAL
+        self.assertEqual((await self.client.get(url)).status, 200)
+        self.store.upsert_track(track_id=LOCAL, source=TrackSource.LOCAL, artist="한 사람", title="첫차",
+                                local_path=str(self.local), seconds=90)
+        self.assertNotIn("alternatives", (await self.on_air())["track"])
+        self.assertEqual((await self.client.get(url)).status, 404)
+
     async def test_equal_metadata_and_a_legacy_video_cannot_choose_the_recording(self):
         self.config_file.write_text(MULTI_CHANNEL_TOML)
         self.live.reload_strict()

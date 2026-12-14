@@ -70,7 +70,7 @@ from models import (
 )
 from news_wire import (active_sources, article_for_sources, news_loop, notify_desk, retire_news,
                        sources_for_channel, sync_feeds)
-from patchbay_signal import deliver
+from patchbay_signal import NotSent, deliver
 from protocol import INPUT_SCHEMA, OUTPUT_SCHEMA, InvalidInput, stable_id, validate_json
 from radio_mcp import closed, requests, tool_description, tool_result
 from script_desk import Verdict
@@ -2235,6 +2235,11 @@ async def _deliver_one_signal(
         receipt, terminal = await deliver(
             workspace, port, installation, sig["binding"], sig["id"], sig["kind"], **options
         )
+    except NotSent:
+        # Only undo a reservation made by this send. A previous timeout
+        # still pins the original route even if the next connection fails.
+        store.fail_signal(sig["id"], clock(), unsent_attempt=sig["attempts"] if sig.get("panel_unsent") else None)
+        return
     except asyncio.CancelledError:
         raise
     except Exception as exc:

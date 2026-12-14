@@ -1037,11 +1037,14 @@ An invitation that failed in transit becomes due again at that moment.
 Preparation failures do not use up the live retry limit. Patchbay keeps
 the same delivery ID. Confirmed deliveries and permanent rejections stay closed.
 The worker reads installed outputs at startup. If a reinstall removes the
-panel output and any assigned return before the first send, the station can
-use the shared `cue` once the question airs. Its payload includes the kind
-and channel.
-Connect a recipient to this output in Patchbay. A pending delivery with
-no proof that it stayed local must wait for its original output.
+panel output and any assigned return, the station can use the shared `cue`
+once the question airs if it can prove that no request left the station.
+This includes a local connection refusal. The payload contains the kind and
+channel. Connect a recipient to this output in Patchbay.
+
+A timeout or missing receipt leaves the result uncertain, even if the next
+connection fails. Older pending invitations also lack proof of non-delivery.
+In these cases the station waits for the original output.
 Reconnect it before the reply deadline to retry the same delivery. An assigned
 `return-<keeper>` output can still reach the guest at airtime if it remains
 connected. The guest can also check `radio_inbox` for the live question.

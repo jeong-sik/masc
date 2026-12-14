@@ -16,6 +16,10 @@ BINDING_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
 SLUG_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 
 
+class NotSent(OSError):
+    """This particular attempt could not have reached the webhook receiver."""
+
+
 def signing_key(workspace: Path, installation: str, binding: str, *, create: bool = False) -> bytes:
     if not SLUG_RE.fullmatch(installation) or len(installation) > 64:
         raise ValueError("Use a valid installation slug")
@@ -70,7 +74,7 @@ async def deliver(
     script_ref: dict | None = None,
     retry: bool = False,
 ) -> tuple[str | None, bool]:
-    """Send a signed Patchbay webhook. Returns (receipt_or_none, terminal_failure)."""
+    """Return (receipt_or_none, terminal_failure). NotSent is safe to retry locally."""
     # A receipt identifies a wake. Keep scripts, prompts, names, user
     # messages and handover notes in the booth, never in the webhook.
     payload = {"kind": kind}
@@ -91,22 +95,26 @@ async def deliver(
         key = signing_key(workspace, installation, binding)
     except ValueError:
         return None, True
-    except OSError:
-        return None, False
+    except OSError as exc:
+        raise NotSent("Signing key unavailable") from exc
     signature = hmac.digest(key, body.encode(), "sha256").hex()
     curl = shutil.which("curl", path=os.defpath)
     if curl is None:
-        return None, False
+        raise NotSent("curl unavailable")
     config = f'header = "X-MASC-Signature: sha256={signature}"\ndata-binary = {json.dumps(body)}\n'
     # A busy local server can retain an event before its receipt reaches us.
     # Keep the exact same signed event on retry and give that receipt longer.
-    child = await asyncio.create_subprocess_exec(
-        curl, "--disable", "--silent", "--noproxy", "*", "--connect-timeout", "5",
-        "--max-time", "20" if retry else "5", "--max-filesize", "2048",
-        "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
-        f"http://127.0.0.1:{port}/api/v1/lane-webhooks/{installation}/{binding}",
-        stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-    )
+    try:
+        child = await asyncio.create_subprocess_exec(
+            curl, "--disable", "--silent", "--noproxy", "*", "--connect-timeout", "5",
+            "--max-time", "20" if retry else "5", "--max-filesize", "2048",
+            "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
+            f"http://127.0.0.1:{port}/api/v1/lane-webhooks/{installation}/{binding}",
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+        )
+    except OSError as exc:
+        # Only communicate() below supplies the signed request to curl.
+        raise NotSent("Could not start curl") from exc
     try:
         output, _ = await child.communicate(config.encode())
     finally:
@@ -117,6 +125,11 @@ async def deliver(
                 pass
             await child.wait()
     payload, _, status = output.rpartition(b"\n")
+    # CURLE_COULDNT_CONNECT on a single, direct loopback URL means no HTTP
+    # request was sent. A timeout, truncated receipt or retryable HTTP error
+    # can all occur after the receiver has retained the event.
+    if child.returncode == 7 and status == b"000" and not payload:
+        raise NotSent("Patchbay connection failed")
     if child.returncode:
         return None, False
     if status in (b"400", b"409"):

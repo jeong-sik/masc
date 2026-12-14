@@ -68,6 +68,7 @@ async def deliver(
     *,
     context: dict | None = None,
     script_ref: dict | None = None,
+    retry: bool = False,
 ) -> tuple[str | None, bool]:
     """Send a signed Patchbay webhook. Returns (receipt_or_none, terminal_failure)."""
     # A receipt identifies a wake. Keep scripts, prompts, names, user
@@ -97,8 +98,11 @@ async def deliver(
     if curl is None:
         return None, False
     config = f'header = "X-MASC-Signature: sha256={signature}"\ndata-binary = {json.dumps(body)}\n'
+    # A busy local server can retain an event before its receipt reaches us.
+    # Keep the exact same signed event on retry and give that receipt longer.
     child = await asyncio.create_subprocess_exec(
-        curl, "--disable", "--silent", "--noproxy", "*", "--max-time", "5", "--max-filesize", "2048",
+        curl, "--disable", "--silent", "--noproxy", "*", "--connect-timeout", "5",
+        "--max-time", "20" if retry else "5", "--max-filesize", "2048",
         "--header", "Content-Type: application/json", "--write-out", "\\n%{http_code}", "--config", "-",
         f"http://127.0.0.1:{port}/api/v1/lane-webhooks/{installation}/{binding}",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,

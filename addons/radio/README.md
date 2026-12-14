@@ -932,6 +932,17 @@ that cable and the same ID across worker replacement, even if the option
 changes. See `signals.return_binding` for a selected return cable. A null
 value uses `signals.binding`.
 
+While Patchbay is slow the station can wait for receipts on up to eight
+different destinations. Each destination has only one outstanding delivery.
+An editor waiting for a receipt leaves other slots available for the DJ and
+guests. The first attempt waits up to five seconds. A retry allows up to
+twenty seconds for the same receipt. Check the current assignment and the
+event ID before acting on any delayed signal.
+
+For a slow local operator session, `radio-ctl.py --timeout` applies to the
+workspace check and each HTTP request separately. A failed ownership check
+still stops the command before it reads the session.
+
 To retire the feature, change the return cables to `wake = "now"` and allow
 pending webhooks and Keeper receipts to drain before reinstalling without
 `--steer`. Reinstall the wiring after adding new presenters.

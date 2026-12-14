@@ -1401,9 +1401,11 @@ export function decodeWebhookTunnelStatus(
 
 export function fetchWebhookTunnelStatus(
   signal?: AbortSignal,
+  options?: { readonly timeoutMs?: number },
 ): Promise<Result<WebhookTunnelStatus, ApiError>> {
   return apiGet<WebhookTunnelStatus>(WEBHOOK_TUNNEL_STATUS_PATH, {
     signal,
+    timeoutMs: options?.timeoutMs,
     decode: (raw) => decodeWebhookTunnelStatus(raw, `GET ${WEBHOOK_TUNNEL_STATUS_PATH}`),
   })
 }

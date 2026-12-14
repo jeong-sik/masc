@@ -45,12 +45,14 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 /** A server whose tunnel is `live` until a test says otherwise. Records each
- *  request as `METHOD path`. `refusesStopWith` makes it answer a stop with
- *  that error; `diedBecause` is the reason it reports once the tunnel is down. */
+ *  request as `METHOD path`. `refusesStartWith`/`refusesStopWith` make it
+ *  answer a start or stop with that error; `diedBecause` is the reason it
+ *  reports once the tunnel is down. */
 function installTunnelServer(initial: { live: boolean }) {
   const server = {
     live: initial.live,
     requests: [] as string[],
+    refusesStartWith: null as string | null,
     refusesStopWith: null as string | null,
     diedBecause: null as string | null,
   }
@@ -62,6 +64,7 @@ function installTunnelServer(initial: { live: boolean }) {
       return jsonResponse(server.live ? running : { ...stopped, last_error: server.diedBecause })
     }
     if (method === 'POST' && url.pathname === `${TUNNEL_PATH}/start`) {
+      if (server.refusesStartWith !== null) return jsonResponse({ ok: false, error: server.refusesStartWith }, 409)
       server.live = true
       return jsonResponse(running)
     }
@@ -167,6 +170,52 @@ describe('PatchbayWebhookTunnelStrip', () => {
     expect(strip().getAttribute('data-state')).toBe('stopped')
     expect(strip().textContent).toContain(server.diedBecause)
     expect(strip().textContent).not.toContain(server.refusesStopWith)
+
+    // If the tunnel later starts again, the cleared stop failure must not return.
+    server.live = true
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    })
+    expect(strip().getAttribute('data-state')).toBe('running')
+    expect(strip().textContent).not.toContain(server.refusesStopWith)
+  })
+
+  it('clears a failed open once running is observed so a later stop shows last_error instead', async () => {
+    vi.useFakeTimers()
+    const server = installTunnelServer({ live: false })
+    server.refusesStartWith = 'another operator is already starting the tunnel'
+    const view = render(html`<${PatchbayWebhookTunnelStrip} />`)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    fireEvent.click(view.getByTestId('pb-wh-tunnel-start'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const strip = () => view.getByTestId('pb-wh-tunnel-strip')
+    expect(strip().getAttribute('data-state')).toBe('stopped')
+    expect(strip().textContent).toContain('터널을 열지 못했습니다')
+    expect(strip().textContent).toContain(server.refusesStartWith)
+
+    // The tunnel opens anyway (e.g. the other operator's start succeeded).
+    server.live = true
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    })
+    expect(strip().getAttribute('data-state')).toBe('running')
+    expect(strip().textContent).not.toContain(server.refusesStartWith)
+
+    // Later the tunnel process exits; the stopped screen must show last_error,
+    // not the stale open failure from before it ran.
+    server.live = false
+    server.diedBecause = 'cloudflared exited with status 1'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    })
+    expect(strip().getAttribute('data-state')).toBe('stopped')
+    expect(strip().textContent).toContain(`터널이 꺼진 이유: ${server.diedBecause}`)
+    expect(strip().textContent).not.toContain(server.refusesStartWith)
   })
 
   it('is on the Webhook tab of the trigger drawer', async () => {

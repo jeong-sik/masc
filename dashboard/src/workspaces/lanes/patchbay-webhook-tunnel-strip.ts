@@ -20,6 +20,9 @@ import {
 /** How often the shown strip asks again, so a tunnel process that died is not
  *  shown as running until someone presses a button. */
 const TUNNEL_STATUS_REFRESH_MS = 10_000
+/** Bound each status poll below the refresh cadence so a hung server surfaces a
+ *  read failure instead of leaving a stale running badge on screen. */
+const TUNNEL_STATUS_TIMEOUT_MS = 8_000
 
 type TunnelRead =
   | { readonly kind: 'pending' }
@@ -29,34 +32,46 @@ type TunnelRead =
 /** A start or stop that did not go through. */
 type ActionFailure = { readonly action: 'start' | 'stop'; readonly message: string }
 
+/** Whether a status snapshot still offers the action that failed. Once the
+ *  tunnel moves to a state that does not offer that action (for example a
+ *  failed open followed by a running poll, or a failed close followed by a
+ *  stopped poll), the failure belongs to an earlier cycle and must be cleared
+ *  rather than merely hidden so it cannot return later and mask [lastError]. */
+function actionStillOffered(action: ActionFailure['action'], status: WebhookTunnelStatus): boolean {
+  if (status.state !== 'running' && status.effectiveSource === 'configured' && status.effectivePublicOrigin !== null) {
+    return false
+  }
+  switch (action) {
+    case 'start':
+      return status.state === 'stopped'
+    case 'stop':
+      return status.state === 'running' || status.state === 'starting'
+  }
+}
+
 /** The line for a failed start or stop, while the tunnel is still in a state
- *  that offers the same action. Once it is seen in another state (it died, or
- *  the start went through after all), the line would name an action that the
- *  shown buttons do not have. */
-function failureLine(failure: ActionFailure | null, state: WebhookTunnelState): string | null {
-  if (failure === null) return null
+ *  that offers the same action. */
+function failureLine(failure: ActionFailure | null, status: WebhookTunnelStatus): string | null {
+  if (failure === null || !actionStillOffered(failure.action, status)) return null
   switch (failure.action) {
     case 'start':
-      return state === 'stopped' ? `터널을 열지 못했습니다: ${failure.message}` : null
+      return `터널을 열지 못했습니다: ${failure.message}`
     case 'stop':
-      switch (state) {
-        case 'running':
-          return `터널을 닫지 못했습니다: ${failure.message}`
-        case 'starting':
-          return `터널 열기를 중단하지 못했습니다: ${failure.message}`
-        case 'stopped':
-          return null
-      }
+      return status.state === 'starting'
+        ? `터널 열기를 중단하지 못했습니다: ${failure.message}`
+        : `터널을 닫지 못했습니다: ${failure.message}`
   }
 }
 
 /** What a restart of the server does to the address, per tunnel tool. */
-function restartNote(provider: WebhookTunnelProviderId): string {
+function restartNote(provider: WebhookTunnelProviderId, state: WebhookTunnelState): string {
   switch (provider) {
     case 'tailscale_funnel':
       return '서버를 다시 켜면 터널이 꺼집니다. 주소는 이 기기의 Tailscale 이름이라, 여기서 다시 켜면 같은 주소를 씁니다.'
-    case 'cloudflared':
-      return '이 주소는 임시입니다. 서버를 다시 켜면 터널이 꺼지고, 다시 켜면 주소가 바뀝니다. 외부 서비스에 등록한 Webhook 은 새 주소로 다시 등록해야 합니다.'
+    case 'cloudflared': {
+      const lead = state === 'running' ? '이 주소는 임시입니다.' : 'Cloudflare Quick Tunnel 주소는 임시입니다.'
+      return `${lead} 서버를 다시 켜면 터널이 꺼지고, 다시 켜면 주소가 바뀝니다. 외부 서비스에 등록한 Webhook 은 새 주소로 다시 등록해야 합니다.`
+    }
   }
 }
 
@@ -72,10 +87,15 @@ export function PatchbayWebhookTunnelStrip() {
   const readStatus = useCallback(async () => {
     const startEpoch = currentSessionEpoch()
     const seq = ++readSeqRef.current
-    const res = await fetchWebhookTunnelStatus()
+    const res = await fetchWebhookTunnelStatus(undefined, { timeoutMs: TUNNEL_STATUS_TIMEOUT_MS })
     // A newer read, or a start/stop that ran meanwhile, already knows better.
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || readSeqRef.current !== seq) return
-    setRead(res.ok ? { kind: 'read', status: res.value } : { kind: 'failed', message: res.error.message })
+    if (res.ok) {
+      setRead({ kind: 'read', status: res.value })
+      setActionFailure((prev) => (prev !== null && actionStillOffered(prev.action, res.value) ? prev : null))
+    } else {
+      setRead({ kind: 'failed', message: res.error.message })
+    }
   }, [])
 
   // The tunnel process is outside the page: ask while the strip is on screen.
@@ -136,7 +156,7 @@ export function PatchbayWebhookTunnelStrip() {
   }
 
   const status = read.status
-  const failure = failureLine(actionFailure, status.state)
+  const failure = failureLine(actionFailure, status)
   const installed = status.availableProviders.filter((p) => p.installed)
   const provider = installed.find((p) => p.id === chosenProvider)?.id ?? installed[0]?.id ?? null
 
@@ -169,7 +189,7 @@ export function PatchbayWebhookTunnelStrip() {
           >${busy ? '닫는 중...' : '터널 닫기'}</button>
         </div>
         ${status.publicOrigin !== null && html`<code className="mono">${status.publicOrigin}</code>`}
-        ${status.provider !== null && html`<span className="pb-wiz-tunnel-scope">${restartNote(status.provider)}</span>`}
+        ${status.provider !== null && html`<span className="pb-wiz-tunnel-scope">${restartNote(status.provider, status.state)}</span>`}
         ${failure !== null && html`<span role="alert">${failure}</span>`}
       </div>
     `
@@ -228,7 +248,7 @@ export function PatchbayWebhookTunnelStrip() {
         `}
       </div>
       ${provider !== null
-        ? html`<span className="pb-wiz-tunnel-scope">${restartNote(provider)}</span>`
+        ? html`<span className="pb-wiz-tunnel-scope">${restartNote(provider, status.state)}</span>`
         : html`
             <div className="pb-wiz-tunnel-row">
               <span>호스트 PATH 에 터널 도구가 없습니다:</span>

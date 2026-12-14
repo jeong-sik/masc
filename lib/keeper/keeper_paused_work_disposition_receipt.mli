@@ -35,6 +35,7 @@ type t =
 type save_result =
   | Created
   | Existing of t
+  | Queue_conflict
 
 type keeper_lock
 
@@ -87,10 +88,19 @@ val confirm_if_present :
     outside that lock. An absent receipt does not create a directory. A busy
     writer defers confirmation without pinning a recovery worker. *)
 
+val with_queue_operation :
+  Workspace.config -> keeper_name:string -> operator_operation_id:string ->
+  (unit -> ('a, string) result) -> ('a option, string) result
+(** Claim a new ordinary transfer or cancellation while holding the
+    paused-work writer lock. [Ok None] means a paused action owns this
+    id. Busy writers and unreadable receipts fail before the callback.
+    The caller must replay an existing queue operation separately. *)
+
 val save_if_absent :
   keeper_lock -> Workspace.config -> t -> (save_result, string) result
 (** Persist [t] with a strict durable atomic write. An existing operation ID is
-    returned for exact replay or conflict handling and is never overwritten. *)
+    returned for exact replay or conflict handling and is never overwritten.
+    [Queue_conflict] means a retained queue transition already owns the id. *)
 
 val durable_receipt_exists :
   masc_root:string -> keeper_name:string -> operator_operation_id:string -> bool

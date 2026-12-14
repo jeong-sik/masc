@@ -34,4 +34,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Generation.select
   Observation.reusable Observation.resolve
   TransferAdmission.plan
-  Restoration.decide.
+  Restoration.decide
+  Claim.claim.

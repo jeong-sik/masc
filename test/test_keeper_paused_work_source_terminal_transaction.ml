@@ -923,6 +923,62 @@ let test_mismatched_terminal_receipt_is_rejected_before_commit () =
     Alcotest.(check int) "invalid receipt retains source" 1 (Queue.length (State.pending state)))
 ;;
 
+let test_queue_claim prevents_resume () =
+  with_source_terminal_lane @@ fun config keeper_name meta request ->
+  let module Operator = Keeper_paused_work_operator in
+  let base_path = config.Workspace.base_path in
+  let load () =
+    Persistence.load_state_result ~base_path ~keeper_name |> require_ok "inspect source" in
+  let source : Queue.stimulus =
+    { post_id = "other-post"; payload = Bootstrap; urgency = Normal; arrived_at = 3. } in
+  ignore (Persistence.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source
+          |> require_ok "add unrelated work");
+  let moved =
+    List.find (fun (entry : State.pending_selection) -> entry.source = source)
+      (State.pending_selections (load ())) in
+  let operator_operation_id = request.operator_operation_id in
+  let transfer : Persistence.accepted_transfer =
+    {source; source_incarnation = moved.admitted_revision; operator_operation_id
+    ; from_keeper = keeper_name; to_keeper = "elsewhere"; target_trace_id = meta.runtime.trace_id} in
+  ignore (Persistence.transfer_pending_accepted_result ~base_path ~keeper_name
+            ~applied_at:4. ~transfer () |> require_ok "other operation commits source ACK");
+  let before = load () in
+  let action = if prevents_resume then Operator.Resume_owner {operator_operation_id}
+               else Operator.Ack_source_terminal request in
+  let check_collision () =
+    match Operator.execute config ~keeper_name action with
+    | Error error when Operator.error_class error = `Conflict -> ()
+    | Error error -> Alcotest.fail (Operator.error_to_string error)
+    | Ok _ -> Alcotest.fail "paused action stole a committed operator ID" in
+  check_collision ();
+  Alcotest.(check bool) "preserve recovery and pending work" true (load () = before);
+  let project () =
+    Persistence.project_transition_outbox_result ~base_path ~keeper_name
+      ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true)
+    |> require_ok "advance test outbox" in
+  project ();
+  check_collision ();
+  let first = List.hd (State.pending_selections (load ())) in
+  ignore (Persistence.terminalize_pending_turn_completed_result
+            ~base_path ~keeper_name ~applied_at:5. ~selection:first ()
+          |> require_ok "displace last transfer");
+  project ();
+  if prevents_resume then check_collision ();
+  Alcotest.(check bool) "no permanently conflicting receipt" true
+    (Receipt.load config ~keeper_name ~operator_operation_id = Ok None)
+;;
+
+let test_misfiled_terminal_owner () =
+  with_source_terminal_lane @@ fun config keeper_name meta request ->
+  let path = Keeper_types_profile.keeper_meta_path config keeper_name in
+  write_json path (Keeper_meta_json.meta_to_json {meta with name = "different"});
+  (match Transaction.ack_pending config ~keeper_name request with
+   | Error {cause = Durable_meta_read_failed _; _} -> ()
+   | _ -> Alcotest.fail "a different owner authorized terminal removal");
+  Alcotest.(check bool) "no receipt" true
+    (Receipt.load config ~keeper_name ~operator_operation_id:request.operator_operation_id = Ok None)
+;;
+
 let test_nonterminal_payload_is_rejected () =
   with_source_terminal_lane (fun config keeper_name _meta request ->
     let bootstrap =
@@ -950,6 +1006,9 @@ let () =
             "writes current-only ACK wire"
             `Quick
             test_source_ack_wire_is_current_only
+        ; Alcotest.test_case "queue id cannot resume a paused owner" `Quick (test_queue_claim true)
+        ; Alcotest.test_case "queue id cannot terminalize another item" `Quick (test_queue_claim false)
+        ; Alcotest.test_case "misfiled source metadata" `Quick test_misfiled_terminal_owner
         ; Alcotest.test_case
             "exact receipt ACKs pending"
             `Quick

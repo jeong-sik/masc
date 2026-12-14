@@ -279,3 +279,10 @@ module Restoration :
 
   val decide : ('a1 -> bool) -> 'a1 option -> 'a1 list -> 'a1 decision
  end
+
+module Claim :
+ sig
+  val claim :
+    (unit -> (bool, 'a2) result) -> (unit -> ('a1, 'a2) result) -> ('a1
+    option, 'a2) result
+ end

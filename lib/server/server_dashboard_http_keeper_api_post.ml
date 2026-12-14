@@ -1432,6 +1432,7 @@ let resume_error_status (error : Keeper_paused_work_resume_transaction.error) =
   | Durable_meta_missing -> `Not_found
   | Reservation_conflict _
   | Receipt_conflict _
+  | Operation_conflict
   | Durable_owner_identity_changed
   | Durable_owner_not_paused
   | Registry_owner_identity_changed

@@ -35,6 +35,7 @@ type t =
 type save_result =
   | Created
   | Existing of t
+  | Queue_conflict
 
 open Result.Syntax
 (* The receipt shape and the store that holds it move together. [of_yojson] is
@@ -411,7 +412,7 @@ let load config ~keeper_name ~operator_operation_id =
       else Error "paused-work disposition receipt path identity does not match payload"
 ;;
 
-let with_keeper_lock config ~keeper_name f =
+let prepare_lock config ~keeper_name =
   if String.equal (String.trim keeper_name) ""
   then Error "paused-work disposition keeper name must not be empty"
   else
@@ -426,13 +427,15 @@ let with_keeper_lock config ~keeper_name f =
       | exn -> Error (Printexc.to_string exn)
     in
     let* () = prepared in
-    (match
-       File_lock_eio.with_durable_lock
-         ~lock_path:(Filename.concat dir "keeper-disposition.lock")
-         (fun () -> f ({ keeper_name; directory = dir } : keeper_lock))
-     with
-     | Error error -> Error (File_lock_eio.durable_lock_error_to_string error)
-     | Ok result -> Ok result)
+    Ok ({ keeper_name; directory = dir } : keeper_lock)
+;;
+
+let with_keeper_lock config ~keeper_name f =
+  let* lock = prepare_lock config ~keeper_name in
+  File_lock_eio.with_durable_lock
+    ~lock_path:(Filename.concat lock.directory "keeper-disposition.lock")
+    (fun () -> f lock)
+  |> Result.map_error File_lock_eio.durable_lock_error_to_string
 ;;
 
 let load_confirmed (lock : keeper_lock) config ~operator_operation_id =
@@ -476,13 +479,42 @@ let confirm_if_present config ~keeper_name ~operator_operation_id =
     | Lock_attempted (Body_completed {value; release_error = None}) -> value
 ;;
 
-let save_if_absent (lock : keeper_lock) config receipt =
-  let* () = validate receipt in
-  let* () =
-    if String.equal lock.keeper_name receipt.keeper_name
-    then Ok ()
-    else Error "paused-work disposition lock owner does not match receipt"
+let with_queue_operation config ~keeper_name ~operator_operation_id commit =
+  let* lock = prepare_lock config ~keeper_name in
+  let lock_path = Filename.concat lock.directory "keeper-disposition.lock" in
+  let occupied () =
+    let* prior = load config ~keeper_name ~operator_operation_id in
+    Ok (Option.is_some prior)
   in
+  (* Intake and the schedule ledger can already be held. Never wait for
+     a paused writer, or release the lock between absence and the ACK. *)
+  let run () = Keeper_event_queue_transition_laws.Claim.claim occupied commit in
+  match File_lock_eio.try_with_durable_lock_observed ~lock_path run with
+  | Lock_held_elsewhere -> Error "paused-work receipt writer is active"
+  | Lock_attempted (Lock_not_acquired error) ->
+    Error (File_lock_eio.durable_lock_error_to_string error)
+  | Lock_attempted (Body_completed {value; release_error}) ->
+    (* The queue result determines whether an ACK exists. A later cleanup
+       error must not turn a committed ACK into a fresh rejection. *)
+    Option.iter (fun error ->
+      Log.Keeper.error "operator receipt lock cleanup failed keeper=%s error=%s"
+        keeper_name (File_lock_eio.durable_lock_error_to_string error)) release_error;
+    value
+;;
+
+let queue_occupied config (receipt : t) =
+  let module P = Keeper_event_queue_persistence in
+  match P.validate_existing_state_read_only_classified_result
+          ~base_path:config.Workspace.base_path ~keeper_name:receipt.keeper_name with
+  | Error (State_failed (State_missing _)) -> Ok false
+  | Error ((Owner_unresolved _ | Read_raised _ | State_failed (File_rejected _)) as failure) ->
+    Error (P.read_only_failure_to_string failure)
+  | Ok state ->
+    Ok (Option.is_some (Keeper_event_queue_state.prior_disposition_by_operation_id
+                           receipt.operator_operation_id state))
+;;
+
+let save_new config (receipt : t) =
   let root = Workspace.masc_dir config in
   let path =
     receipt_path
@@ -490,28 +522,45 @@ let save_if_absent (lock : keeper_lock) config receipt =
       ~keeper_name:receipt.keeper_name
       ~operator_operation_id:receipt.operator_operation_id
   in
+  let* bytes =
+    Eio_guard.run_in_systhread ~label:"paused-receipt-write" (fun () ->
+      try Ok (Yojson.Safe.to_string (to_yojson receipt)) with
+      | Eio.Cancel.Cancelled _ as exn -> raise exn
+      | exn -> Error (Printexc.to_string exn)) in
+  (match Keeper_fs.save_bytes_durable_atomic ~ownership_root:root path bytes with
+   | Error error -> Error (Keeper_fs.durable_write_error_to_string error)
+   | Ok () ->
+     let* persisted =
+       load
+         config
+         ~keeper_name:receipt.keeper_name
+         ~operator_operation_id:receipt.operator_operation_id
+     in
+     (match persisted with
+      | Some persisted when equal persisted receipt -> Ok Created
+      | Some _ -> Error "paused-work disposition receipt changed after durable write"
+      | None -> Error "paused-work disposition receipt missing after durable write"))
+;;
+
+let save_if_absent (lock : keeper_lock) config receipt =
+  let* () = validate receipt in
+  let* () =
+    if String.equal lock.keeper_name receipt.keeper_name
+    then Ok ()
+    else Error "paused-work disposition lock owner does not match receipt"
+  in
   let* existing =
     load_confirmed lock config ~operator_operation_id:receipt.operator_operation_id
   in
   match existing with
   | Some existing -> Ok (Existing existing)
   | None ->
-    let* bytes =
-      Eio_guard.run_in_systhread ~label:"paused-receipt-write" (fun () ->
-        try Ok (Yojson.Safe.to_string (to_yojson receipt)) with
-        | Eio.Cancel.Cancelled _ as exn -> raise exn
-        | exn -> Error (Printexc.to_string exn)) in
-    (match Keeper_fs.save_bytes_durable_atomic ~ownership_root:root path bytes with
-     | Error error -> Error (Keeper_fs.durable_write_error_to_string error)
-     | Ok () ->
-       let* persisted =
-         load
-           config
-           ~keeper_name:receipt.keeper_name
-           ~operator_operation_id:receipt.operator_operation_id
-       in
-       (match persisted with
-        | Some persisted when equal persisted receipt -> Ok Created
-        | Some _ -> Error "paused-work disposition receipt changed after durable write"
-        | None -> Error "paused-work disposition receipt missing after durable write"))
+    let* stored =
+      Keeper_event_queue_transition_laws.Claim.claim
+        (fun () -> queue_occupied config receipt)
+        (fun () -> save_new config receipt)
+    in
+    (match stored with
+     | None -> Ok Queue_conflict
+     | Some result -> Ok result)
 ;;

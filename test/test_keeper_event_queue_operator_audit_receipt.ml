@@ -95,13 +95,13 @@ let post ?(committed = true) state keeper_name body =
 
 module Intent = Masc.Keeper_paused_work_disposition_receipt
 
-let save_intent config ~at (transfer : P.accepted_transfer) =
+let save_intent ?(resume = false) config ~at (transfer : P.accepted_transfer) =
   let receipt : Intent.t =
     { keeper_name = transfer.from_keeper
     ; expected_trace_id = ok (Keeper_id.Trace_id.of_string "source-trace")
     ; operator_operation_id = transfer.operator_operation_id
     ; requested_at = at
-    ; operation = Transfer_owner
+    ; operation = if resume then Resume_owner else Transfer_owner
         { from_keeper = transfer.from_keeper; to_keeper = transfer.to_keeper
         ; target_trace_id = transfer.target_trace_id; source = transfer.source
         ; source_incarnation = transfer.source_incarnation
@@ -109,6 +109,7 @@ let save_intent config ~at (transfer : P.accepted_transfer) =
   match ok (Intent.with_keeper_lock config ~keeper_name:transfer.from_keeper
               (fun lock -> Intent.save_if_absent lock config receipt)) |> ok with
   | Created -> ()
+  | Queue_conflict -> fail "intent id already in queue"
   | Existing _ -> fail "intent already present"
 
 let with_transfer run =
@@ -168,6 +169,21 @@ let fresh action () =
     check bool "moved and projected" true
       (S.pending_selections (load from_keeper) = [] && S.transition_outbox (load from_keeper) = []
        && S.accepted_transfer_projections (load to_keeper) = [transfer])
+  | `Locked ->
+    ok (Intent.with_keeper_lock config ~keeper_name:from_keeper (fun _ ->
+      ignore (post ~committed:false state from_keeper request)));
+    check bool "writer contention precedes the ACK" true (source = load from_keeper);
+    ignore (post state from_keeper request);
+    check bool "retry commits once" true
+      (S.accepted_transfer_projections (load to_keeper) = [transfer])
+  | `Cancel ->
+    save_intent config ~resume:true ~at:2. transfer;
+    let fields = Yojson.Safe.from_string request |> Yojson.Safe.Util.to_assoc in
+    let cancel = Yojson.Safe.to_string (`Assoc (
+      ("action", `String "cancel") :: ("reason", `String "operator") ::
+      List.remove_assoc "action" (List.remove_assoc "target_keeper" fields))) in
+    ignore (post ~committed:false state from_keeper cancel);
+    check bool "receipt blocks ordinary cancellation" true (source = load from_keeper)
   | (`Conflicting_id | `Paused) as conflict ->
     (match conflict with
      | `Paused -> save_intent config ~at:2. transfer
@@ -182,11 +198,14 @@ let fresh action () =
     check bool "refused before source mutation" true
       (source = load from_keeper && target = load to_keeper)
 
-let test_replay failure () =
-  with_transfer @@ fun ~base_path ~state ~sw:_ ~config:_ ~set_target ~request
+let test_replay ?(collision = false) failure () =
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config ~set_target ~request
        (transfer : P.accepted_transfer) ->
   let from_keeper, to_keeper, source = transfer.from_keeper, transfer.to_keeper, transfer.source in
   let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+  (* Older writers could leave two independent records with one id.
+     Seed them directly, bypassing the new operator-id guard. *)
+  if collision then save_intent config ~resume:true ~at:3. transfer;
   let outbox () = S.transition_outbox (load from_keeper) in
   let target () = S.pending_selections (load to_keeper) in
   let receipt = match ok (P.transfer_pending_accepted_result
@@ -247,6 +266,12 @@ let compact evidence () =
   let project () =
     ok (P.project_transition_outbox_result ~base_path ~keeper_name:from_keeper
           ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true)) in
+  let other = {transfer with source = {transfer.source with post_id = "different"}} in
+  (match evidence with
+   | `Restore -> save_intent config ~at:2. transfer
+   | `Wrong_time -> save_intent config ~at:3. transfer
+   | `Wrong_payload -> save_intent config ~at:2. other
+   | `Wrong_binding | `Missing | `Existing -> ());
   let first =
     match ok (P.transfer_pending_accepted_result
                 ~base_path ~keeper_name:from_keeper ~applied_at:2. ~transfer ()) with
@@ -281,10 +306,10 @@ let compact evidence () =
     | _ -> fail "could not install original destination" in
   let pending () = S.pending_selections (load to_keeper) in
   match evidence with
-  | `Restore ->
+  | `Missing ->
     replay "committed_followup_failed";
-    check bool "no invented target" true (pending () = []);
-    save_intent config ~at:2. transfer;
+    check bool "no invented target" true (pending () = [])
+  | `Restore ->
     ignore (set_target "different-trace");
     replay "committed_followup_failed";
     check bool "new owner unaffected" true (pending () = []);
@@ -302,11 +327,7 @@ let compact evidence () =
     replay "already_applied";
     check bool "consumed binding stays consumed" true (pending () = [])
   | (`Wrong_time | `Wrong_payload | `Wrong_binding) as mismatch ->
-    let other = {transfer with source = {transfer.source with post_id = "different"}} in
-    (match mismatch with
-     | `Wrong_time -> save_intent config ~at:3. transfer
-     | `Wrong_payload -> save_intent config ~at:2. other
-     | `Wrong_binding -> install other);
+    if mismatch = `Wrong_binding then install other;
     let before = load to_keeper in
     replay "committed_followup_failed";
     check bool "conflicting evidence cannot install" true (before = load to_keeper)
@@ -323,6 +344,13 @@ let () =
       [ test_case "new move commits both owners" `Quick (fresh `Ready)
       ; test_case "conflicting target id keeps the source" `Quick (fresh `Conflicting_id)
       ; test_case "HTTP cannot take over an unacknowledged paused intent" `Quick (fresh `Paused)
+      ; test_case "writer busy before ordinary transfer" `Quick (fresh `Locked)
+      ; test_case "ordinary cancellation cannot take a resume id" `Quick (fresh `Cancel)
+      ; test_case "legacy resume collision and transfer recovery" `Quick
+          (test_replay ~collision:true `Target)
+      ; test_case "legacy resume collision and HTTP projection" `Quick
+          (test_replay ~collision:true `Ledger)
+      ; test_case "compact witness without full evidence" `Quick (compact `Missing)
       ; test_case "restore a compact transfer from the exact intent" `Quick (compact `Restore)
       ; test_case "confirm a compact consumed binding" `Quick (compact `Existing)
       ; test_case "compact intent has another time" `Quick (compact `Wrong_time)

@@ -1478,3 +1478,92 @@ Proof. reflexivity. Qed.
 
 End Witness.
 End Restoration.
+
+(** A manual operation id is local to one sender. An ordinary operator
+    first records a queue transition. Paused work first records an intent.
+    Under the common writer lock, each first write consults the other
+    store. A confirmed intent may then project its OWN queue transition.
+    Replays of a known owner follow the separate exact payload checks. *)
+Module Claim.
+Import Handoff.
+
+Definition claim {A E : Type}
+    (occupied : unit -> outcome bool E) (save : unit -> outcome A E)
+    : outcome (option A) E :=
+  match occupied tt with
+  | Failed e => Failed e
+  | Stored true => Stored None
+  | Stored false =>
+    match save tt with
+    | Failed e => Failed e
+    | Stored a => Stored (Some a)
+    end
+  end.
+
+Section ClaimResult.
+Context {A E : Type}.
+Variable probe : unit -> outcome bool E.
+Variable save : unit -> outcome A E.
+
+Theorem applied_iff a : claim probe save = Stored (Some a) <->
+  probe tt = Stored false /\ save tt = Stored a.
+Proof.
+  unfold claim. destruct (probe tt) as [[]|], (save tt); intuition congruence.
+Qed.
+
+Theorem occupied_iff : claim probe save = Stored None <-> probe tt = Stored true.
+Proof.
+  unfold claim. destruct (probe tt) as [[]|], (save tt); intuition congruence.
+Qed.
+
+Theorem failure_iff e : claim probe save = Failed e <->
+  probe tt = Failed e \/ (probe tt = Stored false /\ save tt = Failed e).
+Proof.
+  unfold claim. destruct (probe tt) as [[]|], (save tt); intuition congruence.
+Qed.
+
+Theorem refused_no_write other : probe tt <> Stored false ->
+  claim probe save = claim probe other.
+Proof.
+  unfold claim. destruct (probe tt) as [[]|]; intros; congruence.
+Qed.
+End ClaimResult.
+
+(** One visible operation, up to deliberate retirement of the retained
+    evidence. A failed write can be visible after rename. The next holder
+    must observe its actual durable state, regardless of prior replies. *)
+Inductive origin := Queue | Intent.
+Definition same (a b : origin) :=
+  match a, b with
+  | Queue, Queue | Intent, Intent => true
+  | _, _ => false
+  end.
+
+Definition first (owner : option origin) (request : origin) :=
+  let other := match owner with
+    | None => false
+    | Some prior => negb (same prior request)
+    end in
+  match @claim origin unit (fun _ => Stored other) (fun _ => Stored request) with
+  | Stored (Some recorded) => Some recorded
+  | _ => owner
+  end.
+
+Theorem vacancy request : first None request = Some request.
+Proof. reflexivity. Qed.
+
+Theorem ownership prior request : first (Some prior) request = Some prior.
+Proof. destruct prior, request; reflexivity. Qed.
+
+Theorem interleavings prior later :
+  fold_left first later (Some prior) = Some prior.
+Proof.
+  induction later as [|next rest IH]; simpl; [reflexivity|].
+  now rewrite ownership.
+Qed.
+
+Theorem first_visible request later :
+  fold_left first (request :: later) None = Some request.
+Proof. simpl. apply interleavings. Qed.
+
+End Claim.

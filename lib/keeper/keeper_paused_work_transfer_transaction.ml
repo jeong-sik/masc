@@ -414,14 +414,24 @@ let receipt_matches_accepted_transfer
   && Int64.equal receipt_transfer.source_incarnation accepted.source_incarnation
 ;;
 
+(* Older ordinary transfers did not share the receipt writer lock. A
+   later Resume or terminal ACK could take their id. Neither could have
+   originated a committed Transfer_accepted. Never use those other
+   receipts to supply a missing transfer or authorize a fresh operation. *)
+let confirmed_intent config ~from_keeper ~operator_operation_id =
+  let module Receipt = Keeper_paused_work_disposition_receipt in
+  let* stored =
+    Receipt.confirm_if_present config ~keeper_name:from_keeper ~operator_operation_id
+  in
+  match stored with
+  | None | Some {operation = (Resume_owner | Ack_source_terminal _); _} -> Ok None
+  | Some ({operation = Transfer_owner transfer; _} as receipt) -> Ok (Some (receipt, transfer))
+;;
+
 let confirmed_transfer_result config ~from_keeper ~operator_operation_id =
-  let* receipt = Keeper_paused_work_disposition_receipt.confirm_if_present
-      config ~keeper_name:from_keeper ~operator_operation_id in
-  match receipt with
-  | None -> Ok None
-  | Some receipt ->
-    let* transfer = transfer_of_receipt receipt |> Result.map_error failure_to_string in
-    Ok (Some (accepted_transfer receipt transfer, receipt.requested_at))
+  let* intent = confirmed_intent config ~from_keeper ~operator_operation_id in
+  Ok (Option.map (fun (receipt, transfer) ->
+        accepted_transfer receipt transfer, receipt.requested_at) intent)
 ;;
 
 let project_committed_target_if_receipted
@@ -430,17 +440,14 @@ let project_committed_target_if_receipted
       ~applied_at
       ~(transfer : Keeper_registry_event_queue.accepted_transfer)
   =
-  let* receipt =
-    Keeper_paused_work_disposition_receipt.confirm_if_present
-      config
-      ~keeper_name:transfer.from_keeper
+  let* intent =
+    confirmed_intent config ~from_keeper:transfer.from_keeper
       ~operator_operation_id:transfer.operator_operation_id
     |> Result.map_error (fun detail -> Receipt_read_failed detail)
   in
-  match receipt with
+  match intent with
   | None -> Ok None
-  | Some receipt ->
-    let* receipt_transfer = transfer_of_receipt receipt in
+  | Some (receipt, receipt_transfer) ->
     if Float.equal receipt.requested_at applied_at
        && receipt_matches_accepted_transfer receipt receipt_transfer transfer
     then
@@ -509,6 +516,8 @@ let run_owned
            receipt
        with
        | Error detail -> Error (Receipt_write_failed detail)
+       | Ok Keeper_paused_work_disposition_receipt.Queue_conflict ->
+         Error (Source_queue_validation_failed "source operation id already committed")
        | Ok Keeper_paused_work_disposition_receipt.Created ->
          Ok (receipt, Committed)
        | Ok (Keeper_paused_work_disposition_receipt.Existing existing)

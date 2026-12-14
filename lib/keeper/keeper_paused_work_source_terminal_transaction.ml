@@ -111,6 +111,8 @@ let read_meta config keeper_name =
     Keeper_meta_store.read_meta config keeper_name) with
   | Error detail -> Error (Durable_meta_read_failed detail)
   | Ok None -> Error Durable_meta_missing
+  | Ok (Some meta) when not (String.equal meta.name keeper_name) ->
+    Error (Durable_meta_read_failed "metadata belongs to a different Keeper")
   | Ok (Some meta) -> Ok meta
 ;;
 
@@ -246,6 +248,8 @@ let run_owned receipt_lock config ~keeper_name request =
            receipt
        with
        | Error detail -> Error (Receipt_write_failed detail)
+       | Ok Keeper_paused_work_disposition_receipt.Queue_conflict ->
+         Error (Source_queue_validation_failed "source operation id already committed")
        | Ok Keeper_paused_work_disposition_receipt.Created ->
          Ok (receipt, Committed)
        | Ok (Keeper_paused_work_disposition_receipt.Existing existing)

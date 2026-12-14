@@ -51,6 +51,9 @@ let observe try_observe ~capture_id ~provider ~model ~chunk =
       }
 ;;
 
+(* An [Authorization:] header value is hidden to the end of its line or quote
+   span (#54414), so text that follows the token on the same line is hidden
+   with it. The observer hands that redacted chunk through untouched. *)
 let%test "observer receives one redacted observation with exact metadata" =
   let authorization = "Authorization: Bearer opaque-token" in
   let observed = ref None in
@@ -71,7 +74,7 @@ let%test "observer receives one redacted observation with exact metadata" =
       { capture_id = Some "request-1"
       ; provider = "openai"
       ; model = "exact-model"
-      ; redacted_chunk = "prefix Authorization: Bearer [REDACTED] suffix"
+      ; redacted_chunk = "prefix Authorization: Bearer [REDACTED]"
       } -> true
   | Some _ | None -> false
 ;;

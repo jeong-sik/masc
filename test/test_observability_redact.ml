@@ -598,6 +598,116 @@ let test_truncate_json_document_list_fits () =
    | exception Yojson.Json_error e ->
      Alcotest.fail ("stored value is not JSON: " ^ e))
 
+(* Regression: wrapped payloads like [{"data": {"issues": [...]}}] used to lose
+   half their byte budget at every nesting level ([budget / 2]), leaving 70%+ of
+   a 4000-byte preview budget unused and truncating an early 498-byte item more
+   severely than a shorter second item. Passing remaining bytes keeps complete
+   leading items intact and marks only the cut array. *)
+let test_truncate_json_document_wrapped_list_uses_remaining_budget () =
+  let make_issue i summary =
+    `Assoc
+      [ ("id", `String (Printf.sprintf "%d" (147000 + i)))
+      ; ("key", `String (Printf.sprintf "PK-%d" (43669 + i)))
+      ; ( "fields",
+          `Assoc
+            [ ("summary", `String summary)
+            ; ( "status",
+                `Assoc
+                  [ ("name", `String "In Progress")
+                  ; ("statusCategory", `Assoc [ ("name", `String "In Progress") ])
+                  ] )
+            ; ("assignee", `Assoc [ ("displayName", `String "Operator") ])
+            ; ("priority", `Assoc [ ("name", `String "Medium") ])
+            ; ("issuetype", `Assoc [ ("name", `String "Task") ])
+            ; ("created", `String "2026-12-14T14:11+0900")
+            ; ("updated", `String "2026-12-14T16:02+0900")
+            ; ("labels", `List [ `String "rum"; `String "monitor" ])
+            ; ( "project",
+                `Assoc [ ("key", `String "PK"); ("name", `String "Main Project") ] )
+            ] )
+      ]
+  in
+  let first_summary =
+    "[iOS][DD-Monitor] \xed\x82\xa4\xeb\x85\xb8\xeb\xa7\x81\xed\x81\xac \xeb\xa1\x9c\xea\xb7\xb8\xec\x95\x84\xec\x9b\x83 \xec\xa0\x95\xec\x83\x81 \xec\xb2\x98\xeb\xa6\xac \xeb\xa1\x9c\xea\xb7\xb8\xea\xb0\x80 error \xeb\xa0\x88\xeb\xb2\xa8\xeb\xa1\x9c \xec\xa0\x84\xec\x86\xa1\xeb\x90\x98\xec\x96\xb4 \xeb\xa1\x9c\xea\xb7\xb8 \xeb\xb3\xb4\xea\xb0\x95"
+  in
+  let issues =
+    make_issue 0 first_summary
+    :: List.init 19 (fun i ->
+         make_issue (i + 1) (Printf.sprintf "Issue summary number %d" (i + 1)))
+  in
+  let doc =
+    `Assoc
+      [ ( "data",
+          `Assoc
+            [ ("nextPageToken", `String (String.make 180 'A'))
+            ; ("isLast", `Bool false)
+            ; ("appliedContentFormat", `String "mixed")
+            ; ("issues", `List issues)
+            ] )
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let out = Observability_redact.truncate_json_document ~max_len:4000 doc in
+  Alcotest.(check bool) "within 4000-byte budget" true (String.length out <= 4000);
+  Alcotest.(check bool)
+    (Printf.sprintf "uses most of the 4000-byte budget (got %d)" (String.length out))
+    true (String.length out >= 3000);
+  Alcotest.(check bool) "valid utf8" true (is_valid_utf8 out);
+  match Yojson.Safe.from_string out with
+  | `Assoc root_fields ->
+    Alcotest.(check bool) "root has no redundant _truncated marker" false
+      (List.mem_assoc "_truncated" root_fields);
+    (match List.assoc_opt "data" root_fields with
+     | Some (`Assoc data_fields) ->
+       Alcotest.(check bool) "data has no redundant _truncated marker" false
+         (List.mem_assoc "_truncated" data_fields);
+       (match List.assoc_opt "issues" data_fields with
+        | Some (`List kept_issues) ->
+          let n = List.length kept_issues in
+          Alcotest.(check bool)
+            (Printf.sprintf "keeps many complete issues plus marker (got %d)" n)
+            true (n >= 7);
+          Alcotest.(check string) "ends with marker element"
+            {|{"_truncated":true}|}
+            (Yojson.Safe.to_string (List.nth kept_issues (n - 1)));
+          (match List.hd kept_issues with
+           | `Assoc item0 ->
+             Alcotest.(check bool) "first issue is not truncated" false
+               (List.mem_assoc "_truncated" item0);
+             (match List.assoc_opt "fields" item0 with
+              | Some (`Assoc f0) ->
+                Alcotest.(check bool) "first issue keeps trailing project field"
+                  true (List.mem_assoc "project" f0)
+              | _ -> Alcotest.fail "first issue missing fields object")
+           | _ -> Alcotest.fail "first issue is not an object")
+        | _ -> Alcotest.fail "data.issues missing or not a list")
+     | _ -> Alcotest.fail "root.data missing or not an object")
+  | _ -> Alcotest.fail "truncated output is not a JSON object"
+  | exception Yojson.Json_error e ->
+    Alcotest.fail ("truncated output is not valid JSON: " ^ e)
+
+(* When a single element in a list exceeds the whole budget, shrink that first
+   element instead of dropping everything down to a bare marker. *)
+let test_truncate_json_document_single_oversized_list_item () =
+  let doc =
+    `List
+      [ `Assoc
+          [ ("id", `String "item-1")
+          ; ("body", `String (String.make 500 'z'))
+          ]
+      ]
+    |> Yojson.Safe.to_string
+  in
+  let out = Observability_redact.truncate_json_document ~max_len:200 doc in
+  Alcotest.(check bool) "fits budget" true (String.length out <= 200);
+  match Yojson.Safe.from_string out with
+  | `List [ `Assoc item; marker ] ->
+    Alcotest.(check (option string)) "keeps id of oversized item" (Some "item-1")
+      (match List.assoc_opt "id" item with Some (`String s) -> Some s | _ -> None);
+    Alcotest.(check string) "ends with marker" {|{"_truncated":true}|}
+      (Yojson.Safe.to_string marker)
+  | _ -> Alcotest.failf "unexpected single-item list shape: %s" out
+
 (* Keys are text too: a credential in a key is redacted, and two keys that
    redact to the same text both stay, in order. *)
 let test_redact_json_strings_redacts_keys () =
@@ -728,6 +838,10 @@ let () =
             test_truncate_json_document_string_leaf_fits;
           Alcotest.test_case "truncate_json_document list fits the budget" `Quick
             test_truncate_json_document_list_fits;
+          Alcotest.test_case "truncate_json_document wrapped list uses remaining budget"
+            `Quick test_truncate_json_document_wrapped_list_uses_remaining_budget;
+          Alcotest.test_case "truncate_json_document single oversized list item"
+            `Quick test_truncate_json_document_single_oversized_list_item;
           Alcotest.test_case "redact_json_strings redacts keys" `Quick
             test_redact_json_strings_redacts_keys;
           Alcotest.test_case "extended secret patterns and headers" `Quick

@@ -41,6 +41,7 @@ let subjects =
       { owner = get (User_id.of_string "alice")
       ; conversation_id = get (Conversation_id.of_string "conversation-1")
       }
+  ; Subject.Slack_link (get (Slack_link_id.of_string "link-1"))
   ]
 ;;
 

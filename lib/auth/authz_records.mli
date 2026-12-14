@@ -100,7 +100,10 @@ end
     its id (plan S1b-3c). The start of its purge takes it out of reads (design
     8.5-1 and 8.5-2), so that start is an intent too. [Policy] is one delegate
     policy, so a revocation closes that policy alone instead of the whole
-    principal it names (design 4.2-2). *)
+    principal it names (design 4.2-2). [Slack_link] is the link of a Slack
+    account to a person, which lets that Slack account act as the person
+    through a Slack app until it is unlinked (user decision 2026-12-14), so
+    the unlink is an intent too. *)
 module Subject : sig
   type t =
     | Grant of Grant_id.t
@@ -118,6 +121,7 @@ module Subject : sig
         { owner : User_id.t
         ; conversation_id : Conversation_id.t
         }
+    | Slack_link of Slack_link_id.t
 
   val equal : t -> t -> bool
   val to_string : t -> string

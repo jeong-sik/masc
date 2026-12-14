@@ -5527,6 +5527,8 @@
 (include stanzas/test_authz_admin_event.inc)
 (include stanzas/test_authz_session_event.inc)
 (include stanzas/test_authz_session_state.inc)
+(include stanzas/test_authz_slack_link_event.inc)
+(include stanzas/test_authz_slack_link_state.inc)
 (include stanzas/test_authz_browser_session.inc)
 (include stanzas/test_authz_browser_request.inc)
 (include stanzas/test_authz_credential_token.inc)

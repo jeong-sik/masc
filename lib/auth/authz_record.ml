@@ -53,6 +53,7 @@ module Kind = struct
     | Purge
     | Permission_set
     | Permission_set_attachment
+    | Slack_link
 
   let all =
     [ Runtime_grant
@@ -80,6 +81,7 @@ module Kind = struct
     ; Purge
     ; Permission_set
     ; Permission_set_attachment
+    ; Slack_link
     ]
   ;;
 
@@ -109,6 +111,7 @@ module Kind = struct
     | Purge -> "purge"
     | Permission_set -> "permission_set"
     | Permission_set_attachment -> "permission_set_attachment"
+    | Slack_link -> "slack_link"
   ;;
 
   let of_string label = List.find_opt (fun kind -> String.equal (to_string kind) label) all
@@ -150,7 +153,8 @@ let writers : Kind.t -> writer list = function
   | Kind.Pat
   | Kind.Provider_account
   | Kind.Runtime
-  | Kind.Keeper -> [ Authenticated_principal ]
+  | Kind.Keeper
+  | Kind.Slack_link -> [ Authenticated_principal ]
   | Kind.Trigger_evidence -> [ Cron ]
   | Kind.Lease_terminal_evidence | Kind.Preauthorized_expiry -> [ Maintenance ]
   | Kind.Local_recovery | Kind.Mode_event | Kind.Internal_service_credential ->

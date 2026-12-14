@@ -52,6 +52,7 @@ let writers_of =
     ; Purge, authenticated @ [ "system maintenance" ]
     ; Permission_set, [ "authenticated human" ]
     ; Permission_set_attachment, [ "authenticated human" ]
+    ; Slack_link, authenticated
     ]
 ;;
 
@@ -94,6 +95,7 @@ let ordinal = function
   | R.Kind.Player_credential -> 22
   | R.Kind.Permission_set -> 23
   | R.Kind.Permission_set_attachment -> 24
+  | R.Kind.Slack_link -> 25
 ;;
 
 let kinds_are_all_listed () =
@@ -429,6 +431,7 @@ let kind_labels_are_the_names_on_disk () =
     ; "purge"
     ; "permission_set"
     ; "permission_set_attachment"
+    ; "slack_link"
     ]
     (List.map R.Kind.to_string R.Kind.all)
 ;;

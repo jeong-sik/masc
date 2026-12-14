@@ -259,6 +259,8 @@ let state_refusal : S.refusal -> state_refusal = function
   | S.Cancel_owner_unknown _
   | S.Session_unreadable _
   | S.Session _
+  | S.Slack_link_unreadable _
+  | S.Slack_link _
   | S.Service_credential_unreadable _
   | S.Service_credential _
   | S.Player_credential_unreadable _

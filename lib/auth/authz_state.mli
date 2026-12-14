@@ -68,6 +68,8 @@ type t = private
   ; purges : Authz_purge_state.t  (** Plan S1b-3c. *)
   ; permission_sets : Authz_permission_set_state.t
         (** RFC a-person-is-narrowed-inside-their-role, L2. *)
+  ; slack_links : Authz_slack_link_state.t
+        (** Slack accounts linked to people (user decision 2026-12-14). *)
   ; revocation_pending : held list
         (** The reductions whose intent the external store gave up (design
             8.3). No record adds one: the writer zone does, from the store
@@ -146,6 +148,24 @@ val provider_account_status
   :  t
   -> Authz_types.Provider_account_id.t
   -> Authz_records.Resource_status.t option
+
+(** The person a Slack account acts as: the owner of its live link, while
+    that owner is active and neither the link nor the owner is held by a
+    reduction that the store gave up (design 8.3). These are the checks a
+    browser session passes ({!Authz_browser_session.authenticate}). [None]
+    for a Slack account that no live link names. *)
+val slack_link_owner
+  :  t
+  -> team_id:Authz_types.Slack_team_id.t
+  -> slack_user_id:Authz_types.Slack_user_id.t
+  -> Authz_types.User_id.t option
+
+(** The live Slack links of a person, in the order of their ids, whether or
+    not a reduction holds them. *)
+val slack_links_of
+  :  t
+  -> Authz_types.User_id.t
+  -> (Authz_types.Slack_link_id.t * Authz_slack_link_state.link) list
 
 (** Why a [Runtime_grant] record is refused. *)
 type runtime_grant_refusal =
@@ -266,7 +286,8 @@ type refusal =
           again, or a new sign-in of the browser by ending the session (plan
           C3). Nor is the block of a Keeper conversation whose purge was given
           up: its owner closes it by asking for the purge again (plan
-          S1b-3c). *)
+          S1b-3c). Nor the block of a Slack link whose unlink was given up:
+          its owner closes it by unlinking again. *)
   | Registration_unreadable of Authz_registration_event.error
   | Registration of Authz_registration_state.refusal
   | Session_unreadable of Authz_session_event.error
@@ -292,6 +313,8 @@ type refusal =
   | Permission_set_unreadable of Authz_permission_set_event.error
   | Permission_set_attachment_unreadable of Authz_permission_set_attachment_event.error
   | Permission_set of Authz_permission_set_state.refusal
+  | Slack_link_unreadable of Authz_slack_link_event.error
+  | Slack_link of Authz_slack_link_state.refusal
 
 val refusal_to_string : refusal -> string
 
@@ -325,7 +348,11 @@ val refusal_to_string : refusal -> string
     start of a purge is a [Purge] on its target, so a log restored from before
     it does not make the target read again (design 8.5-1, plan S1b-3c). Its
     end has none: a log restored from before it holds the purge pending, and
-    the maintenance deletes once more. *)
+    the maintenance deletes once more. The link of a Slack account has none:
+    a log restored from before it has no such link, and the Slack account
+    acts as nobody. Its unlink is a [Revoke] on the link, as a sign-out is on
+    its session, so a log restored from before it does not bring the link
+    back. *)
 type applied =
   { state : t
   ; high_water : Authz_external_store.Change.t option

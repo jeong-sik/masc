@@ -63,6 +63,8 @@ let state_status = function
   | S.Cancel_owner_unknown _
   | S.Session_unreadable _
   | S.Session _
+  | S.Slack_link_unreadable _
+  | S.Slack_link _
   | S.Pat_unreadable _
   | S.Pat _
   | S.Service_credential_unreadable _

@@ -32,6 +32,7 @@ type t =
   ; keepers : Authz_keeper_state.t
   ; purges : Authz_purge_state.t
   ; permission_sets : Authz_permission_set_state.t
+  ; slack_links : Authz_slack_link_state.t
   ; revocation_pending : held list
   ; latest_at_ms : int option
   }
@@ -51,6 +52,7 @@ let empty =
   ; keepers = Authz_keeper_state.empty
   ; purges = Authz_purge_state.empty
   ; permission_sets = Authz_permission_set_state.empty
+  ; slack_links = Authz_slack_link_state.empty
   ; revocation_pending = []
   ; latest_at_ms = None
   }
@@ -124,6 +126,21 @@ let key_to_replace state ~user_id provider_account_id =
     ~user_id
     provider_account_id
 ;;
+
+(* The checks of a browser session ({!Authz_browser_session.authenticate}):
+   the link is live and not held, and its owner is active and not held. *)
+let slack_link_owner state ~team_id ~slack_user_id =
+  match Authz_slack_link_state.link_of_account state.slack_links ~team_id ~slack_user_id with
+  | None -> None
+  | Some (link_id, owner) ->
+    if is_pending state (Authz_records.Subject.Slack_link link_id)
+       || (not (Authz_principal_state.is_active state.principals owner))
+       || is_pending state (Authz_records.Subject.Principal (Authz_types.Principal.Human owner))
+    then None
+    else Some owner
+;;
+
+let slack_links_of state user_id = Authz_slack_link_state.links_of state.slack_links user_id
 
 let hold_revocations state helds =
   let revocation_pending =
@@ -305,6 +322,8 @@ type refusal =
   | Permission_set_unreadable of Authz_permission_set_event.error
   | Permission_set_attachment_unreadable of Authz_permission_set_attachment_event.error
   | Permission_set of Authz_permission_set_state.refusal
+  | Slack_link_unreadable of Authz_slack_link_event.error
+  | Slack_link of Authz_slack_link_state.refusal
 
 let refusal_to_string = function
   | Before_bootstrap kind ->
@@ -411,6 +430,9 @@ let refusal_to_string = function
     "the permission set attachment record cannot be read: "
     ^ Authz_permission_set_attachment_event.error_to_string error
   | Permission_set refusal -> Authz_permission_set_state.refusal_to_string refusal
+  | Slack_link_unreadable error ->
+    "the Slack link record cannot be read: " ^ Authz_slack_link_event.error_to_string error
+  | Slack_link refusal -> Authz_slack_link_state.refusal_to_string refusal
 ;;
 
 type applied =
@@ -669,7 +691,11 @@ let owner_of_issuer = function
    a start of the server finds none to end, and the key of the account stays
    on disk until its owner asks again. Nor the block of one whose key
    replacement was given up (the same RFC, 3.7): its owner closes it by
-   asking for the replacement again, or removes the account. *)
+   asking for the replacement again, or removes the account. Nor the block of
+   a Slack link whose unlink was given up (user decision 2026-12-14): the
+   Slack account acts as nobody while it is blocked, and its owner closes the
+   block by unlinking again. Lifting it would only bring back a link that its
+   owner meant to end. *)
 let owner_behind state = function
   | Authz_records.Subject.Invite invite_id ->
     Option.map
@@ -698,7 +724,8 @@ let owner_behind state = function
   | Authz_records.Subject.Player_credential _
   | Authz_records.Subject.Credential _
   | Authz_records.Subject.Runtime _
-  | Authz_records.Subject.Keeper_conversation _ -> None
+  | Authz_records.Subject.Keeper_conversation _
+  | Authz_records.Subject.Slack_link _ -> None
   | Authz_records.Subject.Policy _ -> None
 ;;
 
@@ -722,6 +749,7 @@ let granted_by state subject canceller =
   | Authz_records.Subject.Credential _
   | Authz_records.Subject.Runtime _
   | Authz_records.Subject.Keeper_conversation _
+  | Authz_records.Subject.Slack_link _
   | Authz_records.Subject.Policy _ -> false
 ;;
 
@@ -795,6 +823,34 @@ let session state (record : R.t) =
          | Authz_session_event.Revoked { session_id } -> ended session_id
        in
        Ok { state = { state with sessions }; high_water })
+;;
+
+(* An unlink ends what the link lets in: the Slack account no longer acts as
+   its owner. So it is a [Revoke] intent on the link (design 8.2), as a
+   sign-out is on its session: a log restored from before the unlink
+   disagrees with the store, and the link does not come back. A link takes
+   no intent: cut back to before it, the link is gone, and the Slack account
+   acts as nobody until its owner links it again. *)
+let slack_link state (record : R.t) =
+  match Authz_slack_link_event.of_body record.R.body with
+  | Error error -> Error (Slack_link_unreadable error)
+  | Ok event ->
+    (match
+       Authz_slack_link_state.apply
+         state.slack_links
+         ~author:record.R.author
+         ~is_active:(Authz_principal_state.is_active state.principals)
+         event
+     with
+     | Error refusal -> Error (Slack_link refusal)
+     | Ok slack_links ->
+       let high_water =
+         match event with
+         | Authz_slack_link_event.Linked _ -> None
+         | Authz_slack_link_event.Unlinked { link_id } ->
+           Some (C.Authz { event = C.Revoke; subject = Authz_records.Subject.Slack_link link_id })
+       in
+       Ok { state = { state with slack_links }; high_water })
 ;;
 
 (* The revocation of a PAT or a Service credential raises auth_binding_epoch
@@ -1070,7 +1126,8 @@ let permission_revocation state (record : R.t) =
            | Authz_records.Subject.Invite _
            | Authz_records.Subject.Registration _
            | Authz_records.Subject.Policy _
-           | Authz_records.Subject.Keeper_conversation _ ) as other ->
+           | Authz_records.Subject.Keeper_conversation _
+           | Authz_records.Subject.Slack_link _ ) as other ->
            Error (Permission_revocation (Unsupported_revocation_subject other)))
      | Authz_records.Author.Authenticated (Authz_types.Principal.Service _ as principal) ->
        Error (Permission_revocation (Revocation_not_a_human principal))
@@ -1247,6 +1304,8 @@ let read state (record : R.t) =
     permission_set_attachment state record
   | ((K.Permission_set | K.Permission_set_attachment) as kind), Authz_mode_state.Off _ ->
     Error (Accounts_off kind)
+  | K.Slack_link, Authz_mode_state.Multi_account _ -> slack_link state record
+  | K.Slack_link, Authz_mode_state.Off _ -> Error (Accounts_off K.Slack_link)
   | ( ( K.Runtime_grant
       | K.Delegate_policy
       | K.Principal
@@ -1270,7 +1329,8 @@ let read state (record : R.t) =
       | K.Operator_keeper
       | K.Purge
       | K.Permission_set
-      | K.Permission_set_attachment ) as kind )
+      | K.Permission_set_attachment
+      | K.Slack_link ) as kind )
     , Authz_mode_state.Not_bootstrapped -> Error (Before_bootstrap kind)
   | ( ( K.Delegate_policy
       | K.Trigger_evidence
@@ -1377,5 +1437,6 @@ let closed_by (record : R.t) =
   | K.Operator_keeper
   | K.Purge
   | K.Permission_set
-  | K.Permission_set_attachment -> record.R.closes
+  | K.Permission_set_attachment
+  | K.Slack_link -> record.R.closes
 ;;

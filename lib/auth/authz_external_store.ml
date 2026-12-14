@@ -273,6 +273,7 @@ let subject_text = function
     ^ {|,"conversation_id":|}
     ^ literal (Conversation_id.to_string conversation_id)
     ^ "}"
+  | Subject.Slack_link id -> {|{"type":"slack_link","id":|} ^ literal (Slack_link_id.to_string id) ^ "}"
 ;;
 
 let change_text = function
@@ -370,6 +371,8 @@ let subject_of_json = function
      | Ok owner, Ok conversation_id -> Some (Subject.Keeper_conversation { owner; conversation_id })
      | Error (_ : Authz_id.error), (Ok (_ : Conversation_id.t) | Error (_ : Authz_id.error))
      | Ok (_ : User_id.t), Error (_ : Authz_id.error) -> None)
+  | `Assoc [ ("type", `String "slack_link"); ("id", `String id) ] ->
+    Option.map (fun id -> Subject.Slack_link id) (Result.to_option (Slack_link_id.of_string id))
   | _ -> None
 ;;
 

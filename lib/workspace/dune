@@ -16,6 +16,7 @@
   workspace_request_id
   workspace_hooks
   workspace_skill_publish
+  workspace_skill_update
   workspace_telemetry_drop_event
   workspace_identity
   workspace_task_id
@@ -83,6 +84,8 @@
   ; Config_dir_resolver.base_path_or_cwd ().
   masc.config_dir_resolver
   masc.skill_reference
+  ; source ids in a Keeper's Skill reference are parsed by their owner
+  masc.skill_config
   ; the one @-address grammar; broadcast routes a mention on it
   masc.board_addressing
   masc.keeper_registry

@@ -30,6 +30,7 @@ let artifact_draft = schema_of_name "keeper_artifact_draft"
 let artifact_publish = schema_of_name "keeper_artifact_publish"
 let skill_validate = schema_of_name "keeper_skill_validate"
 let skill_publish = schema_of_name "keeper_skill_publish"
+let skill_update = schema_of_name "keeper_skill_update"
 let keeper_analyze_image = schema_of_name "keeper_analyze_image"
 let keeper_image_read = schema_of_name "keeper_image_read"
 let keeper_generate_image = schema_of_name "keeper_generate_image"
@@ -48,6 +49,7 @@ let schemas =
   ; artifact_publish
   ; skill_validate
   ; skill_publish
+  ; skill_update
   ; fusion
   ; fusion_decision
   ; fusion_status

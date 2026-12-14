@@ -503,6 +503,7 @@ let catalog_rows : (string * Keeper_access_scope.column * metadata) list =
     ("keeper_artifact_draft", Own_keepers, keeper_shard_write);
     ("keeper_skill_validate", Own_keepers, keeper_shard_read);
     ("keeper_skill_publish", Own_keepers, keeper_shard_write);
+    ("keeper_skill_update", Own_keepers, keeper_shard_write);
     ("keeper_artifact_transfer", Own_keepers, keeper_shard_write);
     (* Both vision tools only read: [keeper_image_read] returns an owned
        image's pixels and never writes one, so it shares the read authority

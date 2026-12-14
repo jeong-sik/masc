@@ -85,6 +85,7 @@ type runtime_handler =
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
+  | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
   | Tool_memory_select
@@ -222,6 +223,7 @@ let runtime_handler_to_string = function
   | Tool_artifact_draft -> "tool_artifact_draft"
   | Tool_artifact_publish -> "tool_artifact_publish"
   | Tool_skill_publish -> "tool_skill_publish"
+  | Tool_skill_update -> "tool_skill_update"
   | Tool_workspace_memory_read -> "tool_workspace_memory_read"
   | Tool_memory_search -> "tool_memory_search"
   | Tool_memory_select -> "tool_memory_select"
@@ -290,6 +292,7 @@ let lane_addon_export = function
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
+  | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
   | Tool_memory_select
@@ -372,7 +375,7 @@ let reach_of_handler : runtime_handler -> Keeper_tool_reach.t option = function
   (* Projections of what the process holds, and stores under the base path. *)
   | Tool_lane_status | Tool_tools_list | Tool_capability_search | Tool_context_status
   | Tool_artifact_read | Tool_skill_validate | Tool_artifact_draft | Tool_artifact_publish
-  | Tool_skill_publish | Tool_workspace_memory_read | Tool_memory_search | Tool_memory_select
+  | Tool_skill_publish | Tool_skill_update | Tool_workspace_memory_read | Tool_memory_search | Tool_memory_select
   | Tool_memory_retract | Tool_memory_write | Tool_constitution_write
   | Tool_constitution_read | Tool_constitution_remove | Tool_wiki_search | Tool_wiki_read
   | Tool_task_dispatch | Tool_board_dispatch | Tool_masc_task_dispatch
@@ -638,6 +641,7 @@ let descriptor
   | Tool_artifact_read
       | Tool_skill_validate
       | Tool_artifact_draft | Tool_artifact_publish | Tool_skill_publish
+      | Tool_skill_update
       | Tool_workspace_memory_read
       | Tool_memory_search
       | Tool_memory_select
@@ -1932,6 +1936,17 @@ let internal_descriptors : t list =
       ~input_schema:Keeper_runtime_schemas_toml.skill_publish.input_schema
       ~policy:(write_in_process_policy ())
       ~handler:Tool_skill_publish
+      ()
+  ; in_process_descriptor_with_schema_source
+      ~capability_identity:Internal_name_identity
+      ~keeper_model_projection:Internal_name
+      ~input_schema_source:Canonical_registry
+      ~id:"keeper.skill.update"
+      ~name:Keeper_runtime_schemas_toml.skill_update.name
+      ~description:Keeper_runtime_schemas_toml.skill_update.description
+      ~input_schema:Keeper_runtime_schemas_toml.skill_update.input_schema
+      ~policy:(write_in_process_policy ())
+      ~handler:Tool_skill_update
       ()
   ; in_process_descriptor_with_schema_source
       ~capability_identity:Internal_name_identity

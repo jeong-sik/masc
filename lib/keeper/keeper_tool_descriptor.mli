@@ -96,6 +96,7 @@ type runtime_handler =
   | Tool_artifact_draft
   | Tool_artifact_publish
   | Tool_skill_publish
+  | Tool_skill_update
   | Tool_workspace_memory_read
   | Tool_memory_search
   | Tool_memory_select

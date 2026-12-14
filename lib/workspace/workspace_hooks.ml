@@ -68,6 +68,16 @@ let keeper_skill_publish_fn
       Atomic.t
   = Atomic.make (fun _config _request -> Error Workspace_skill_publish.Not_installed)
 
+(* The other half of the same editor path: replace an existing Skill's body.
+   The default refuses with [Workspace_skill_update.Not_installed] so a host
+   without the server wiring cannot silently accept an edit. *)
+let keeper_skill_update_fn
+  : (Workspace_utils_backend_setup.config ->
+     Workspace_skill_update.request ->
+     (Workspace_skill_update.outcome, Workspace_skill_update.error) result)
+      Atomic.t
+  = Atomic.make (fun _config _request -> Error Workspace_skill_update.Not_installed)
+
 (* Default allows every target so embedded contexts without the runtime wiring
    keep creating schedules; the runtime installs the durable-metadata reader at
    boot. Tool_schedule stays free of static keeper dependencies. *)

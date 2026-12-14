@@ -325,6 +325,10 @@ val available_flairs : (string * string * string) list
     and by {!flair_to_yojson} when serialising a
     karma-enriched post. *)
 
+val extract_flair : string -> (string * string * string) option
+(** Extract the first known [\[flair:<name>\]] tag from post content,
+    returning [(name, emoji, label)] when it matches {!available_flairs}. *)
+
 val flair_to_yojson :
   string * string * string -> Yojson.Safe.t
 (** Wire encoder for a single flair entry.  Emits

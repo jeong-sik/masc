@@ -1,0 +1,644 @@
+(** Contract tests for standalone Board GraphQL queries
+    ([Query.boardSubBoards], [Query.boardPost], [Query.boardPosts]).
+
+    Covers [Board_access.reader] Direct-post privacy, human-member authorization
+    (denying [Player], [Service], narrowed workers, and missing [board_reader]),
+    sub-board reader-scoped counts, comment pagination/ancestry, filtering, and
+    succession chain projection. *)
+
+module Graphql_api = Masc.Graphql_api
+module Workspace = Masc.Workspace
+module Auth_gate = Masc.Auth_gate
+module Board = Masc.Board
+module Board_dispatch = Masc.Board_dispatch
+module Board_access = Masc_board_handlers.Board_access
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_board_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  dir
+
+let rec remove_tree path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error _ -> ()
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+      (match Sys.readdir path with
+       | entries ->
+           Array.iter
+             (fun name -> remove_tree (Filename.concat path name))
+             entries
+       | exception Sys_error _ -> ());
+      (try Unix.rmdir path with Unix.Unix_error _ -> ())
+  | {
+      Unix.st_kind =
+        Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK);
+      _;
+    } ->
+      (try Unix.unlink path with Unix.Unix_error _ -> ())
+
+let id_or_fail label = function
+  | Ok v -> v
+  | Error (err : Authz_id.error) ->
+      Alcotest.failf "%s: %s" label (Authz_id.error_to_string err)
+
+let make_worker_caller ~narrowing () : Auth_gate.authenticated =
+  let user_id = id_or_fail "user_id" (Authz_types.User_id.of_string "user-board-1") in
+  let session_id =
+    id_or_fail "session_id" (Authz_types.Session_id.of_string "sess-board-1")
+  in
+  {
+    principal = Authz_types.Principal.Human user_id;
+    binding = Auth_gate.Session session_id;
+    pat_binding = Authz_types.Pat_binding.Not_pat;
+    role = Masc_domain.Worker;
+    narrowing;
+  }
+
+let every_name_declared =
+  Masc.Recipient_lookup.make (fun candidate ->
+      Ok
+        (Result.to_option
+           (Board.Agent_id.parse
+              (Masc.Recipient_lookup.Candidate.to_string candidate))))
+
+let with_board_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  let prev_base = Sys.getenv_opt "MASC_BASE_PATH" in
+  Fun.protect
+    ~finally:(fun () ->
+      Board.reset_global_for_test ();
+      Board_dispatch.reset_for_test ();
+      (match prev_base with
+       | None -> Unix.unsetenv "MASC_BASE_PATH"
+       | Some v -> Unix.putenv "MASC_BASE_PATH" v);
+      remove_tree base_path)
+    (fun () ->
+      Unix.putenv "MASC_BASE_PATH" base_path;
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None);
+      Board.reset_global_for_test ();
+      Board_dispatch.reset_for_test ();
+      (match
+         Board_dispatch.init_jsonl ~base_path
+           ~recipient_lookup:every_name_declared ()
+       with
+       | Ok () -> ()
+       | Error
+           ( Board_dispatch.Workspace_mismatch _
+           | Board_dispatch.Workspace_binding_refused _ ) ->
+           Alcotest.fail "Board_dispatch.init_jsonl refused isolated workspace");
+      f ~base_path ~config)
+
+let exec_ok ~config ?(caller = Masc_test_deps.operator_caller ())
+    ?board_reader query =
+  let response =
+    Graphql_api.handle_query ~config ~caller ?board_reader ~query ()
+  in
+  (match response.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400 Bad Request: %s"
+         response.body);
+  Yojson.Safe.from_string response.body
+
+let create_post ?(author = "author-a") ?(post_kind = Board.Human_post)
+    ?visibility ?hearth ?meta_json ~title content =
+  match
+    Board_dispatch.create_post ~author ~title ~content ~post_kind ?visibility
+      ?hearth ?meta_json ()
+  with
+  | Ok post -> Board.Post_id.to_string post.Board.id
+  | Error failure ->
+      Alcotest.fail (Board.Post_publication_failure.to_string failure)
+
+let add_comment ~reader ~post_id ~author ?parent_id content =
+  match
+    Board_dispatch.add_comment ~reader ~post_id ~author ?parent_id ~content ()
+  with
+  | Ok comment -> Board.Comment_id.to_string comment.Board.id
+  | Error err -> Alcotest.fail (Board.show_board_error err)
+
+let is_uppercase_enum_name s =
+  String.length s > 0
+  && String.for_all
+       (fun c ->
+         (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_')
+       s
+
+let test_field_permissions_and_uppercase_enums () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  List.iter
+    (fun field_name ->
+      Alcotest.(check bool)
+        ("field_permissions declares Query." ^ field_name)
+        true
+        (List.exists
+           (fun (parent, field, gate) ->
+             String.equal parent "Query"
+             && String.equal field field_name
+             && gate = Graphql_api.Holds Masc_domain.CanReadState)
+           Graphql_api.field_permissions))
+    [ "boardSubBoards"; "boardPost"; "boardPosts" ];
+  let expected_enums =
+    [ ("BoardSubBoardAccess", [ "OPEN"; "MEMBERS_ONLY"; "OWNER_ONLY" ])
+    ; ("BoardVisibility", [ "PUBLIC"; "UNLISTED"; "INTERNAL"; "DIRECT" ])
+    ; ("BoardPostKind", [ "HUMAN"; "AUTOMATION"; "SYSTEM" ])
+    ; ( "BoardSortOrder"
+      , [ "HOT"; "TRENDING"; "RECENT"; "UPDATED"; "DISCUSSED" ] )
+    ; ("BoardVoteDirection", [ "UP"; "DOWN" ])
+    ; ("BoardAttachmentMediaKind", [ "IMAGE"; "AUDIO"; "VIDEO"; "DOCUMENT" ])
+    ; ( "BoardAttachmentOrigin"
+      , [ "USER_UPLOAD"; "TOOL_CAPTURE"; "MODEL_GENERATED"; "CONNECTOR_INBOUND" ] )
+    ; ("BoardSuccessionChainScope", [ "FULL"; "BOUNDED" ])
+    ]
+  in
+  let open Yojson.Safe.Util in
+  List.iter
+    (fun (enum_name, expected_values) ->
+      let query =
+        Printf.sprintf
+          {|{ __type(name: %S) { kind enumValues { name } } }|} enum_name
+      in
+      let json = exec_ok ~config query in
+      let typ = json |> member "data" |> member "__type" in
+      Alcotest.(check string)
+        (enum_name ^ " kind") "ENUM"
+        (typ |> member "kind" |> to_string);
+      let actual_values =
+        typ |> member "enumValues" |> to_list
+        |> List.map (fun ev -> ev |> member "name" |> to_string)
+      in
+      List.iter
+        (fun v ->
+          Alcotest.(check bool)
+            (enum_name ^ "." ^ v ^ " uppercase")
+            true (is_uppercase_enum_name v))
+        actual_values;
+      Alcotest.(check (list string))
+        (enum_name ^ " values") expected_values actual_values)
+    expected_enums
+
+let test_authorization_denials_and_missing_reader () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let service =
+    {
+      worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Service
+          (id_or_fail "service_id"
+             (Authz_types.Service_id.of_string "svc-board-1"));
+    }
+  in
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-board-no-read")
+  in
+  let narrowed_no_read =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "no-read";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanVote ];
+           })
+      ()
+  in
+  let queries =
+    [ ("boardSubBoards", "{ boardSubBoards { __typename } }")
+    ; ("boardPost", {|{ boardPost(id: "p-missing") { __typename } }|})
+    ; ("boardPosts", "{ boardPosts { count } }")
+    ]
+  in
+  let check_denied ~label ~caller ?board_reader (name, q) =
+    let resp = exec_ok ~config ~caller ?board_reader q in
+    let errs = resp |> member "errors" |> to_list in
+    Alcotest.(check bool)
+      (Printf.sprintf "%s denied on Query.%s" label name)
+      true (List.length errs >= 1)
+  in
+  List.iter
+    (fun pair ->
+      check_denied ~label:"Player" ~caller:player
+        ~board_reader:Board_access.Operator pair;
+      check_denied ~label:"Service" ~caller:service
+        ~board_reader:Board_access.Operator pair;
+      check_denied ~label:"narrowed worker" ~caller:narrowed_no_read
+        ~board_reader:Board_access.Operator pair;
+      check_denied ~label:"missing board_reader" ~caller:worker pair)
+    queries
+
+let test_board_sub_boards_and_reader_counts () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let operator = Board_access.Operator in
+  let create_sb ~slug ~name ~access =
+    match
+      Board_dispatch.create_sub_board ~reader:operator ~slug ~name
+        ~description:(name ^ " desc") ~owner:"owner-a" ~members:[ "member-b" ]
+        ~access ()
+    with
+    | Ok sb -> Board.Sub_board_id.to_string sb.Board.id
+    | Error err -> Alcotest.fail (Board.show_board_error err)
+  in
+  let sb_open = create_sb ~slug:"general" ~name:"General" ~access:Board.Open in
+  let _sb_members =
+    create_sb ~slug:"secret-room" ~name:"Secret Room" ~access:Board.Members_only
+  in
+  let _sb_owner =
+    create_sb ~slug:"owner-desk" ~name:"Owner Desk" ~access:Board.Owner_only
+  in
+  ignore (create_post ~hearth:"general" ~title:"Public note" "visible to all");
+  ignore
+    (create_post ~author:"member-b" ~visibility:Board.Direct
+       ~hearth:"secret-room" ~title:"Private DM" "for @bob only");
+  let q =
+    {|{
+        boardSubBoards {
+          __typename
+          ... on BoardSubBoardsReady {
+            subBoards { subBoardId slug name description owner members access postCount }
+          }
+        }
+      }|}
+  in
+  let query_for reader =
+    let resp = exec_ok ~config ~caller:worker ~board_reader:reader q in
+    Alcotest.(check bool) "no errors" true (member "errors" resp = `Null);
+    let node = resp |> member "data" |> member "boardSubBoards" in
+    Alcotest.(check string)
+      "ready union" "BoardSubBoardsReady"
+      (node |> member "__typename" |> to_string);
+    node |> member "subBoards" |> to_list
+  in
+  let outsider =
+    Board_access.Workspace_member
+      { actor_id = "charlie"; owned_keeper_ids = [] }
+  in
+  let outsider_rows = query_for outsider in
+  Alcotest.(check int) "3 sub-boards" 3 (List.length outsider_rows);
+  let find_by_slug slug rows =
+    List.find (fun r -> String.equal (r |> member "slug" |> to_string) slug) rows
+  in
+  let gen = find_by_slug "general" outsider_rows in
+  Alcotest.(check string) "subBoardId" sb_open (gen |> member "subBoardId" |> to_string);
+  Alcotest.(check string) "OPEN enum" "OPEN" (gen |> member "access" |> to_string);
+  Alcotest.(check int) "general count" 1 (gen |> member "postCount" |> to_int);
+  let sec_outsider = find_by_slug "secret-room" outsider_rows in
+  Alcotest.(check string)
+    "MEMBERS_ONLY enum" "MEMBERS_ONLY"
+    (sec_outsider |> member "access" |> to_string);
+  Alcotest.(check int)
+    "outsider cannot see Direct post in sub-board count" 0
+    (sec_outsider |> member "postCount" |> to_int);
+  let own_row = find_by_slug "owner-desk" outsider_rows in
+  Alcotest.(check string)
+    "OWNER_ONLY enum" "OWNER_ONLY"
+    (own_row |> member "access" |> to_string);
+  let bob_reader =
+    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
+  in
+  let bob_rows = query_for bob_reader in
+  let sec_bob = find_by_slug "secret-room" bob_rows in
+  Alcotest.(check int)
+    "addressed recipient sees Direct post in sub-board count" 1
+    (sec_bob |> member "postCount" |> to_int)
+
+let test_board_post_detail_and_direct_privacy () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let admin = Masc_test_deps.operator_caller () in
+  let operator = Board_access.Operator in
+  let post_id =
+    create_post ~author:"alice" ~hearth:"ops"
+      ~meta_json:(`Assoc [ ("tag", `String "v1") ])
+      ~title:"Incident note" "[flair:insight] Hello @bob"
+  in
+  let c1 = add_comment ~reader:operator ~post_id ~author:"bob" "root comment" in
+  let c2 =
+    add_comment ~reader:operator ~post_id ~author:"alice" ~parent_id:c1
+      "nested reply"
+  in
+  (match
+     Board_dispatch.toggle_reaction ~reader:operator
+       ~target_type:Board.Reaction_post ~target_id:post_id
+       ~user_id:"user-board-1" ~emoji:"👍"
+   with
+   | Ok (_ : Board_dispatch.reaction_write) -> ()
+   | Error err -> Alcotest.fail (Board.show_board_error err));
+  (match
+     Board_dispatch.vote ~reader:operator ~voter:"user-board-1" ~post_id
+       ~direction:Board.Up
+   with
+   | Ok (_ : int) -> ()
+   | Error err -> Alcotest.fail (Board.show_board_error err));
+  let detail_q =
+    Printf.sprintf
+      {|{
+          boardPost(id: %S, commentOffset: 1, commentLimit: 1) {
+            __typename
+            ... on BoardPostFound {
+              post {
+                postId author title body postKind visibility isSignal hearth
+                votes currentVote metaJson
+                flair { name emoji label }
+                audience {
+                  __typename
+                  ... on BoardAudienceTargets { targets }
+                  ... on BoardAudienceBroadcast { broadcast }
+                }
+                reactions { emoji count reacted }
+              }
+              comments { commentId parentId content }
+              commentPage { offset returned total hasMore nextOffset }
+              commentContext { threadOffset comment { commentId parentId } }
+              commentRevision
+              commentIntake {
+                __typename
+                ... on BoardCommentIntakeOpen { open }
+                ... on BoardCommentIntakeClosed { closed { closedBy summary successorId } }
+              }
+            }
+            ... on BoardPostNotFound { postId }
+            ... on BoardPostInvalidPage { detail }
+          }
+        }|}
+      post_id
+  in
+  let bob_reader =
+    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
+  in
+  let resp = exec_ok ~config ~caller:worker ~board_reader:bob_reader detail_q in
+  Alcotest.(check bool) "no errors" true (member "errors" resp = `Null);
+  let node = resp |> member "data" |> member "boardPost" in
+  Alcotest.(check string)
+    "BoardPostFound" "BoardPostFound"
+    (node |> member "__typename" |> to_string);
+  let post = node |> member "post" in
+  Alcotest.(check string) "postId" post_id (post |> member "postId" |> to_string);
+  Alcotest.(check int) "votes 1" 1 (post |> member "votes" |> to_int);
+  Alcotest.(check string) "currentVote UP" "UP" (post |> member "currentVote" |> to_string);
+  let reactions = post |> member "reactions" |> to_list in
+  Alcotest.(check int) "1 reaction summary" 1 (List.length reactions);
+  Alcotest.(check string) "reaction emoji" "👍" (List.hd reactions |> member "emoji" |> to_string);
+  Alcotest.(check int) "reaction count" 1 (List.hd reactions |> member "count" |> to_int);
+  Alcotest.(check bool) "reaction reacted true" true (List.hd reactions |> member "reacted" |> to_bool);
+  Alcotest.(check string) "flair" "insight" (post |> member "flair" |> member "name" |> to_string);
+  Alcotest.(check string)
+    "audience union" "BoardAudienceTargets"
+    (post |> member "audience" |> member "__typename" |> to_string);
+  Alcotest.(check (list string))
+    "audience targets" [ "bob" ]
+    (post |> member "audience" |> member "targets" |> to_list |> List.map to_string);
+  let comments = node |> member "comments" |> to_list in
+  Alcotest.(check int) "page size 1" 1 (List.length comments);
+  Alcotest.(check string)
+    "second comment returned" c2
+    (List.hd comments |> member "commentId" |> to_string);
+  let ctx = node |> member "commentContext" |> to_list in
+  Alcotest.(check int)
+    "commentContext includes parent ancestry + page item" 2 (List.length ctx);
+  Alcotest.(check (list int))
+    "threadOffsets" [ 0; 1 ]
+    (List.map (fun r -> r |> member "threadOffset" |> to_int) ctx);
+  let cp = node |> member "commentPage" in
+  Alcotest.(check int) "offset" 1 (cp |> member "offset" |> to_int);
+  Alcotest.(check int) "total" 2 (cp |> member "total" |> to_int);
+  Alcotest.(check bool) "hasMore false" false (cp |> member "hasMore" |> to_bool);
+  Alcotest.(check string)
+    "intake open" "BoardCommentIntakeOpen"
+    (node |> member "commentIntake" |> member "__typename" |> to_string);
+
+  (* Invalid comment page returns BoardPostInvalidPage *)
+  let bad_page_q =
+    Printf.sprintf
+      {|{ boardPost(id: %S, commentOffset: 99, commentLimit: 10) { __typename ... on BoardPostInvalidPage { detail } } }|}
+      post_id
+  in
+  let bad_resp =
+    exec_ok ~config ~caller:worker ~board_reader:bob_reader bad_page_q
+  in
+  Alcotest.(check string)
+    "out-of-range offset -> BoardPostInvalidPage" "BoardPostInvalidPage"
+    (bad_resp |> member "data" |> member "boardPost" |> member "__typename"
+     |> to_string);
+
+  (* Direct post privacy: non-addressed Workspace_member (even Admin!) gets BoardPostNotFound *)
+  let dm_id =
+    create_post ~author:"alice" ~visibility:Board.Direct ~title:"Secret"
+      "Private note for @keeper-bob"
+  in
+  let dm_q =
+    Printf.sprintf
+      {|{ boardPost(id: %S) { __typename ... on BoardPostFound { post { postId visibility } } ... on BoardPostNotFound { postId } } }|}
+      dm_id
+  in
+  let non_addressed_admin =
+    Board_access.Workspace_member
+      { actor_id = "admin-other"; owned_keeper_ids = [ "keeper-other" ] }
+  in
+  let denied_dm =
+    exec_ok ~config ~caller:admin ~board_reader:non_addressed_admin dm_q
+  in
+  Alcotest.(check string)
+    "non-addressed Admin gets BoardPostNotFound on Direct post"
+    "BoardPostNotFound"
+    (denied_dm |> member "data" |> member "boardPost" |> member "__typename"
+     |> to_string);
+  let dm_oob_q =
+    Printf.sprintf
+      {|{ boardPost(id: %S, commentOffset: 99, commentLimit: 10) { __typename ... on BoardPostNotFound { postId } ... on BoardPostInvalidPage { detail } } }|}
+      dm_id
+  in
+  let denied_dm_oob =
+    exec_ok ~config ~caller:admin ~board_reader:non_addressed_admin dm_oob_q
+  in
+  Alcotest.(check string)
+    "non-addressed Admin with out-of-range offset still gets BoardPostNotFound (no comment-count leak)"
+    "BoardPostNotFound"
+    (denied_dm_oob |> member "data" |> member "boardPost" |> member "__typename"
+     |> to_string);
+  let keeper_owner_reader =
+    Board_access.Workspace_member
+      { actor_id = "bob"; owned_keeper_ids = [ "keeper-bob" ] }
+  in
+  let allowed_dm =
+    exec_ok ~config ~caller:worker ~board_reader:keeper_owner_reader dm_q
+  in
+  Alcotest.(check string)
+    "keeper owner gets BoardPostFound on Direct post" "BoardPostFound"
+    (allowed_dm |> member "data" |> member "boardPost" |> member "__typename"
+     |> to_string)
+
+let test_board_posts_filters_chains_and_direct_privacy () =
+  with_board_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let operator = Board_access.Operator in
+  let sb_id =
+    match
+      Board_dispatch.create_sub_board ~reader:operator ~slug:"release"
+        ~name:"Release" ~description:"Releases" ~owner:"alice" ~members:[]
+        ~access:Board.Open ()
+    with
+    | Ok sb -> Board.Sub_board_id.to_string sb.Board.id
+    | Error err -> Alcotest.fail (Board.show_board_error err)
+  in
+  let p_root =
+    create_post ~author:"alice" ~hearth:"release" ~title:"Release v1"
+      "Initial release plan"
+  in
+  let p_next =
+    create_post ~author:"alice" ~hearth:"release" ~title:"Release v2"
+      "Follow-up release plan"
+  in
+  (match
+     Board_dispatch.set_closed ~post_id:p_root ~closed_by:"alice"
+       ~successor:(Board.Successor p_next) ~summary:"continued in v2" ()
+   with
+   | Ok () -> ()
+   | Error err -> Alcotest.fail (Board.show_board_error err));
+  let _p_sys =
+    create_post ~author:"system" ~post_kind:Board.System_post ~hearth:"release"
+      ~title:"System tick" "noise"
+  in
+  let p_dm =
+    create_post ~author:"alice" ~visibility:Board.Direct ~hearth:"release"
+      ~title:"Secret release DM" "only for @bob"
+  in
+  let feed_q ~args =
+    Printf.sprintf
+      {|{
+          boardPosts(%s) {
+            count limit offset hasMore total sortBy signalOnly
+            filteredOutCount signalScanTruncated successionChainScope
+            posts { postId title successionChainRootId chainDepth }
+          }
+        }|}
+      args
+  in
+  let charlie_reader =
+    Board_access.Workspace_member
+      { actor_id = "charlie"; owned_keeper_ids = [] }
+  in
+  (* 1. subBoard filter by subBoardId + signalOnly filters out System_post and hides Direct post *)
+  let by_sb_id =
+    exec_ok ~config ~caller:worker ~board_reader:charlie_reader
+      (feed_q
+         ~args:
+           (Printf.sprintf {|subBoard: %S, signalOnly: true, sortBy: RECENT|}
+              sb_id))
+  in
+  Alcotest.(check bool) "no errors" true (member "errors" by_sb_id = `Null);
+  let page = by_sb_id |> member "data" |> member "boardPosts" in
+  let ids =
+    page |> member "posts" |> to_list
+    |> List.map (fun p -> p |> member "postId" |> to_string)
+  in
+  Alcotest.(check bool) "Direct post hidden from outsider feed" false (List.mem p_dm ids);
+  Alcotest.(check int) "only 2 human release posts visible" 2 (List.length ids);
+  Alcotest.(check int)
+    "system post counted in filteredOutCount" 1
+    (page |> member "filteredOutCount" |> to_int);
+  Alcotest.(check string)
+    "successionChainScope FULL" "FULL"
+    (page |> member "successionChainScope" |> to_string);
+  let next_row =
+    List.find
+      (fun p -> String.equal (p |> member "postId" |> to_string) p_next)
+      (page |> member "posts" |> to_list)
+  in
+  Alcotest.(check string)
+    "successionChainRootId points to root" p_root
+    (next_row |> member "successionChainRootId" |> to_string);
+  Alcotest.(check int) "chainDepth 1" 1 (next_row |> member "chainDepth" |> to_int);
+
+  (* 2. Addressed recipient sees the Direct post in boardPosts *)
+  let bob_reader =
+    Board_access.Workspace_member { actor_id = "bob"; owned_keeper_ids = [] }
+  in
+  let bob_resp =
+    exec_ok ~config ~caller:worker ~board_reader:bob_reader
+      (feed_q ~args:{|subBoard: "release", excludeSystem: true, sortBy: RECENT|})
+  in
+  let bob_ids =
+    bob_resp |> member "data" |> member "boardPosts" |> member "posts" |> to_list
+    |> List.map (fun p -> p |> member "postId" |> to_string)
+  in
+  Alcotest.(check bool) "recipient sees Direct post" true (List.mem p_dm bob_ids);
+
+  (* 3. Unknown subBoard returns clean empty page *)
+  let empty_resp =
+    exec_ok ~config ~caller:worker ~board_reader:charlie_reader
+      (feed_q ~args:{|subBoard: "sb-does-not-exist"|})
+  in
+  Alcotest.(check int)
+    "unknown subBoard -> 0 posts" 0
+    (empty_resp |> member "data" |> member "boardPosts" |> member "count"
+     |> to_int);
+
+  (* 5. Closed post reports BoardCommentIntakeClosed with successorId *)
+  let closed_q =
+    Printf.sprintf
+      {|{
+          boardPost(id: %S) {
+            __typename
+            ... on BoardPostFound {
+              commentIntake {
+                __typename
+                ... on BoardCommentIntakeClosed { closed { closedBy successorId summary } }
+              }
+            }
+          }
+        }|}
+      p_root
+  in
+  let closed_resp =
+    exec_ok ~config ~caller:worker ~board_reader:charlie_reader closed_q
+  in
+  let intake =
+    closed_resp |> member "data" |> member "boardPost" |> member "commentIntake"
+  in
+  Alcotest.(check string)
+    "closed post intake union" "BoardCommentIntakeClosed"
+    (intake |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "closed post successorId" p_next
+    (intake |> member "closed" |> member "successorId" |> to_string);
+
+  (* 4. Conflicting subBoard + hearth fails closed with GraphQL error *)
+  let conflict_resp =
+    exec_ok ~config ~caller:worker ~board_reader:charlie_reader
+      (feed_q ~args:{|subBoard: "release", hearth: "ops"|})
+  in
+  Alcotest.(check bool)
+    "conflicting subBoard + hearth returns error" true
+    (List.length (conflict_resp |> member "errors" |> to_list) >= 1)
+
+let () =
+  Alcotest.run "graphql_board"
+    [ ( "schema_and_auth"
+      , [ Alcotest.test_case "field_permissions and uppercase enums" `Quick
+            test_field_permissions_and_uppercase_enums
+        ; Alcotest.test_case "Player, Service, narrowed worker, and missing reader denied"
+            `Quick test_authorization_denials_and_missing_reader
+        ] )
+    ; ( "board_reads"
+      , [ Alcotest.test_case "Query.boardSubBoards reader-scoped postCount and access enum"
+            `Quick test_board_sub_boards_and_reader_counts
+        ; Alcotest.test_case "Query.boardPost comments, ancestry, invalid page, and Direct privacy"
+            `Quick test_board_post_detail_and_direct_privacy
+        ; Alcotest.test_case "Query.boardPosts filters, subBoard, chains, and Direct privacy"
+            `Quick test_board_posts_filters_chains_and_direct_privacy
+        ] )
+    ]

@@ -113,9 +113,265 @@ enum AsyncWorkerOwnership {
   DISK_ONLY_OWNERSHIP_UNKNOWN
 }
 
+type BoardAttachment {
+  attachmentId: String!
+  sha256: String!
+  url: String!
+  mimeType: String!
+  kind: BoardAttachmentMediaKind!
+  bytes: Int!
+  width: Int
+  height: Int
+  filename: String
+  origin: BoardAttachmentOrigin!
+  createdAtUnix: Float!
+  retention: String!
+}
+
+enum BoardAttachmentMediaKind {
+  IMAGE
+  AUDIO
+  VIDEO
+  DOCUMENT
+}
+
+enum BoardAttachmentOrigin {
+  USER_UPLOAD
+  TOOL_CAPTURE
+  MODEL_GENERATED
+  CONNECTOR_INBOUND
+}
+
+union BoardAudience = BoardAudienceBroadcast | BoardAudienceDiscoverable | BoardAudienceTargets | BoardAudienceThreadParticipants
+
+type BoardAudienceBroadcast {
+  broadcast: Boolean!
+}
+
+type BoardAudienceDiscoverable {
+  discoverable: Boolean!
+}
+
+type BoardAudienceTargets {
+  targets: [String!]!
+}
+
+type BoardAudienceThreadParticipants {
+  threadParticipants: Boolean!
+}
+
+type BoardComment {
+  commentId: String!
+  postId: String!
+  parentId: String
+  author: String!
+  content: String!
+  audience: BoardAudience
+  createdAt: Float!
+  createdAtIso: String!
+  expiresAt: Float!
+  votesUp: Int!
+  votesDown: Int!
+  votes: Int!
+  currentVote: BoardVoteDirection
+  reactions: [BoardReactionSummary!]!
+  supportedReactionEmojis: [String!]!
+  attachmentIds: [String!]!
+  attachments: [BoardAttachment!]!
+}
+
+type BoardCommentContextItem {
+  threadOffset: Int!
+  comment: BoardComment!
+}
+
+union BoardCommentIntake = BoardCommentIntakeCapReached | BoardCommentIntakeClosed | BoardCommentIntakeOpen
+
+type BoardCommentIntakeCapReached {
+  cap: Int!
+}
+
+type BoardCommentIntakeClosed {
+  closed: BoardPostCloseState!
+}
+
+type BoardCommentIntakeOpen {
+  open: Boolean!
+}
+
+type BoardCommentPageInfo {
+  offset: Int!
+  returned: Int!
+  total: Int!
+  hasMore: Boolean!
+  nextOffset: Int
+}
+
+type BoardFlair {
+  name: String!
+  emoji: String!
+  label: String!
+}
+
 type BoardHearth {
   name: String!
   count: Int!
+}
+
+type BoardPost {
+  postId: String!
+  author: String!
+  authorKarma: Int!
+  title: String!
+  body: String!
+  postKind: BoardPostKind!
+  visibility: BoardVisibility!
+  audience: BoardAudience
+  isSignal: Boolean!
+  classificationReason: String
+  hearth: String
+  threadId: String
+  pinned: Boolean!
+  votesUp: Int!
+  votesDown: Int!
+  votes: Int!
+  currentVote: BoardVoteDirection
+  replyCount: Int!
+  createdAt: Float!
+  createdAtIso: String!
+  contentUpdatedAt: Float!
+  updatedAt: Float!
+  updatedAtIso: String!
+  expiresAt: Float!
+  origin: BoardPostOrigin
+  closed: BoardPostCloseState
+  flair: BoardFlair
+  reactions: [BoardReactionSummary!]!
+  supportedReactionEmojis: [String!]!
+  attachmentIds: [String!]!
+  attachments: [BoardAttachment!]!
+  metaJson: String
+  successionChainRootId: String
+  chainDepth: Int!
+}
+
+type BoardPostCloseState {
+  closedBy: String!
+  closedAt: Float!
+  closedAtIso: String!
+  successorId: String
+  summary: String
+}
+
+type BoardPostFound {
+  post: BoardPost!
+  comments: [BoardComment!]!
+  commentPage: BoardCommentPageInfo!
+  commentContext: [BoardCommentContextItem!]!
+  commentRevision: String!
+  commentIntake: BoardCommentIntake!
+}
+
+type BoardPostInvalidPage {
+  detail: String!
+}
+
+enum BoardPostKind {
+  HUMAN
+  AUTOMATION
+  SYSTEM
+}
+
+type BoardPostNotFound {
+  postId: String!
+}
+
+type BoardPostOrigin {
+  turnRef: String
+  source: String
+  fusionRunId: String
+  fusionProducer: String
+}
+
+union BoardPostResult = BoardPostFound | BoardPostInvalidPage | BoardPostNotFound | BoardPostUnavailable
+
+type BoardPostUnavailable {
+  detail: String!
+}
+
+type BoardPostsPage {
+  generatedAt: String!
+  posts: [BoardPost!]!
+  count: Int!
+  limit: Int!
+  offset: Int!
+  hasMore: Boolean!
+  total: Int
+  sortBy: BoardSortOrder!
+  signalOnly: Boolean!
+  filteredOutCount: Int!
+  signalScanTruncated: Boolean!
+  successionChainScope: BoardSuccessionChainScope!
+}
+
+type BoardReactionSummary {
+  emoji: String!
+  count: Int!
+  reacted: Boolean!
+  recentUserIds: [String!]!
+}
+
+enum BoardSortOrder {
+  HOT
+  TRENDING
+  RECENT
+  UPDATED
+  DISCUSSED
+}
+
+type BoardSubBoard {
+  subBoardId: String!
+  slug: String!
+  name: String!
+  description: String!
+  owner: String!
+  members: [String!]!
+  access: BoardSubBoardAccess!
+  createdAt: Float!
+  postCount: Int!
+}
+
+enum BoardSubBoardAccess {
+  OPEN
+  MEMBERS_ONLY
+  OWNER_ONLY
+}
+
+type BoardSubBoardsReady {
+  subBoards: [BoardSubBoard!]!
+}
+
+union BoardSubBoardsResult = BoardSubBoardsReady | BoardSubBoardsUnavailable
+
+type BoardSubBoardsUnavailable {
+  detail: String!
+}
+
+enum BoardSuccessionChainScope {
+  FULL
+  BOUNDED
+}
+
+enum BoardVisibility {
+  PUBLIC
+  UNLISTED
+  INTERNAL
+  DIRECT
+}
+
+enum BoardVoteDirection {
+  UP
+  DOWN
 }
 
 enum CheckpointErrorKind {
@@ -2560,6 +2816,9 @@ type Query {
   sharedStoragePresets: [SharedStoragePreset!]!
   sharedStorageEntries(directory: [String!], keeperName: String!, storage: String!): SharedStorageDirectoryListing!
   sharedStorageFile(directory: [String!], keeperName: String!, name: String!, storage: String!): SharedStorageFileRead!
+  boardSubBoards: BoardSubBoardsResult!
+  boardPost(commentFocus: String, commentLimit: Int, commentOffset: Int, id: String!): BoardPostResult!
+  boardPosts(author: String, excludeAutomation: Boolean, excludeSystem: Boolean, hearth: String, limit: Int, offset: Int, query: String, signalOnly: Boolean, sortBy: BoardSortOrder, subBoard: String): BoardPostsPage!
 }
 
 type Repository {

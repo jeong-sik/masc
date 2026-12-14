@@ -257,8 +257,9 @@ val handle_query :
     operate on workspace installations and server-approved host presets
     independently of Keepers.
     [board_reader] is the caller's Board reader;
-    when it is omitted, queries selecting [Query.boardHearths] fail closed with
-    a GraphQL error.
+    when it is omitted, queries selecting [Query.boardHearths],
+    [Query.boardSubBoards], [Query.boardPost], or [Query.boardPosts] fail
+    closed with a GraphQL error.
     [authz_state] is the authorization state the request was judged against:
     when it is omitted, queries selecting [Query.personalKeepers] or
     [Query.providerAccounts] fail closed with a GraphQL error. *)

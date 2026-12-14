@@ -123,6 +123,21 @@ let test_no_two_accounts_share_a_place () =
   check (list string) "every refresh file is one pair's" [] (duplicates files)
 ;;
 
+(* gh holds one login per host, so a second GitHub account would have
+   nowhere of its own: the start refuses it rather than attaching the
+   default login under another name. *)
+let test_a_gh_service_takes_only_the_default_account () =
+  let github = provider_or_fail "github" in
+  let slack = provider_or_fail "slack" in
+  let work = Lazy.force work in
+  check bool "github takes the default account" true
+    (Result.is_ok (Provider.accepts_account github Account.default));
+  check bool "github refuses another" true
+    (Result.is_error (Provider.accepts_account github work));
+  check bool "an OAuth service takes another" true
+    (Result.is_ok (Provider.accepts_account slack work))
+;;
+
 (* ---- credentials ---- *)
 
 let registered client_id =
@@ -204,6 +219,37 @@ let test_two_logins_keep_their_own_credentials () =
      = Ok (Some (Store.Bound_to_registered (registered "first-client")))
      && client_on_file ~base_path ~provider ~account:work
         = Ok (Some (Store.Bound_to_registered (registered "second-client"))))
+;;
+
+(* A login writes three places in order and stops at the first refusal, so
+   a refused env name would leave a refresh token with no access token. The
+   names are valid by construction -- an account name is [a-z0-9-], which
+   maps onto the projection's [A-Za-z0-9_] -- and this writes each place of
+   every shipped declaration under the longest name to show it. *)
+let test_every_declaration_takes_the_longest_name () =
+  with_base_path
+  @@ fun base_path ->
+  let account = account_or_fail "a-0123456789-01234567890" in
+  let scope = Projection.Keeper_secret in
+  Keeper_oauth_declarations.all ()
+  |> List.iter (function
+       | Keeper_oauth_declarations.Unreadable _ -> ()
+       | Keeper_oauth_declarations.Declared provider ->
+         let places = Provider.places provider ~account in
+         let refused what = function
+           | Ok () -> ()
+           | Error problem ->
+             Alcotest.failf "%s refuses %s: %s" provider.Provider.id what problem
+         in
+         refused places.Provider.token_env
+           (Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope
+              ~name:places.Provider.token_env ~value:"v");
+         refused places.Provider.expiry_env
+           (Projection.set_env_entry ~base_path ~keeper_name:keeper ~scope
+              ~name:places.Provider.expiry_env ~value:"1");
+         refused places.Provider.refresh_file
+           (Projection.set_file_entry ~base_path ~keeper_name:keeper ~scope
+              ~container_path:places.Provider.refresh_file ~value:"v"))
 ;;
 
 (* ---- pending scopes ---- *)
@@ -292,11 +338,15 @@ let () =
         [ Alcotest.test_case "account names" `Quick test_account_names;
           Alcotest.test_case "places follow the account" `Quick test_places_follow_the_account;
           Alcotest.test_case "no two accounts share a place" `Quick
-            test_no_two_accounts_share_a_place
+            test_no_two_accounts_share_a_place;
+          Alcotest.test_case "a gh service takes only the default account" `Quick
+            test_a_gh_service_takes_only_the_default_account
         ] );
       ( "credentials",
         [ Alcotest.test_case "two logins keep their own credentials" `Quick
-            test_two_logins_keep_their_own_credentials
+            test_two_logins_keep_their_own_credentials;
+          Alcotest.test_case "every declaration takes the longest name" `Quick
+            test_every_declaration_takes_the_longest_name
         ] );
       ( "pending scopes",
         [ Alcotest.test_case "retiring one account leaves the other current" `Quick

@@ -304,13 +304,8 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
     | Some register -> register
     | None -> register_with ~clock
   in
+  let* () = Provider.accepts_account provider account in
   match provider.Provider.credential_source with
-  (* gh holds one login per host, so there is no second account to keep
-     apart. Refused rather than quietly attaching the default one. *)
-  | Provider.Github_cli _ when not (Keeper_oauth_account.is_default account) ->
-    Error
-      (Printf.sprintf "%s uses the Keeper's gh login, which is one account; only %s can attach"
-         provider.Provider.label (Keeper_oauth_account.to_string Keeper_oauth_account.default))
   | Provider.Github_cli { hostname } ->
     let attachment =
       Keeper_oauth_pending.capture_attachment (pending_for_base_path base_path)

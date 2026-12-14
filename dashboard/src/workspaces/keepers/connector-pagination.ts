@@ -1,15 +1,20 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { isCount, type Service, type Row, type ListResult } from './connector-model'
+import { isCount, recordedArgs, type Service, type Row, type ListResult } from './connector-model'
 
 function hasLaterPage(current: unknown, pages: unknown) {
   return isCount(current) && current > 0 && isCount(pages) && current < pages
+}
+
+function githubCollection(row: Row) {
+  return [row.issues, row.items, row.jobs, row.workflow_runs, row.workflows, row.artifacts,
+    row.check_runs, row.labels, row.review_threads, row.comments, row.sub_issues, row.files].some(Array.isArray)
 }
 
 // Keep only the presence of a continuation, never the cursor itself.
 // Dropbox also returns a cursor on the last page, when has_more is false.
 function serviceHasMore(service: Service, row: Row): boolean {
   switch (service) {
-    case 'github': return (Array.isArray(row.issues) || Array.isArray(row.review_threads))
+    case 'github': return githubCollection(row)
       && asRecord(row.pageInfo)?.hasNextPage === true
     case 'slack': {
       const messages = asRecord(row.messages) ?? row
@@ -38,8 +43,13 @@ function serviceHasMore(service: Service, row: Row): boolean {
   }
 }
 
-export function pageInfo(service: Service, row: Row | null, view: ListResult): ListResult['page'] {
-  const page = view.page
+export function pageInfo(service: Service, row: Row | null, view: ListResult, input?: unknown): ListResult['page'] {
+  // An empty later page says nothing about the first page or the next.
+  const args = !view.items.length && !view.page && !view.emptyLabel ? recordedArgs(input) : null
+  const continued = (isCount(args?.page) && args.page > 1) || !!asString(args?.pageToken)
+    || (service === 'github' && (!!asString(args?.after) || (!!row && githubCollection(row)
+      && asRecord(row.pageInfo)?.hasPreviousPage === true)))
+  const page = view.page ?? (continued ? { more: false, incomplete: false } : undefined)
   if (!row) return page
   const more = page?.more === true || row.has_more === true || row.hasMore === true
     || serviceHasMore(service, row)
@@ -49,8 +59,7 @@ export function pageInfo(service: Service, row: Row | null, view: ListResult): L
   const incomplete = page?.incomplete === true || row.incompleteSearch === true || row.incomplete_results === true
     || (row.truncated === true && ['googlecalendar', 'gmail', 'microsoft', 'resend'].includes(service))
   // A total describes the entire query, not the position of the current page.
-  const reported = service === 'github' && [row.issues, row.items, row.jobs, row.workflow_runs, row.workflows, row.artifacts,
-    row.check_runs, row.labels, row.review_threads].some(Array.isArray)
+  const reported = service === 'github' && githubCollection(row)
     ? row.total_count ?? row.totalCount
     : service === 'atlassian' && [row.issues, row.comments, row.results].some(Array.isArray) ? row.total : undefined
   const total = isCount(reported) && reported > view.items.length ? reported : page?.total

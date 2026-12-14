@@ -2,7 +2,7 @@ import { githubChangeLink } from './connector-github-identity'
 import { parsePatch } from 'diff'
 import { unifiedDiffStats } from '../../components/common/unified-diff'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { hasError, isCount, operations, type ChangeSet, type FileChange, type Registration, type Row } from './connector-model'
+import { hasError, isCount, operations, type ChangeSet, type FileChange, type Registration, type Template, type Row } from './connector-model'
 
 const statuses = new Map([
   ['added', '추가'], ['removed', '삭제'], ['renamed', '이름 변경'], ['copied', '복사'],
@@ -167,11 +167,14 @@ export function recordedChanges(row: Row, input?: unknown): ChangeSet | null {
   return changes(merged, row, input)
 }
 
+export const githubDiff: Template['decode'] = (value, row, input) => {
+  if (row?.files != null) return null
+  const text = typeof value === 'string' ? value : row?.diff
+  return typeof text === 'string' ? changes(diffs(text), row, input) : null
+}
+
 export const changeTemplates: Registration[] = [
-  ['github_get_pr_diff', { service: 'github', operation: '코드 변경', diff: true, decode: (value, row, input) => {
-    const text = typeof value === 'string' ? value : row?.diff
-    return typeof text === 'string' ? changes(diffs(text), row, input) : null
-  } }],
+  ['github_get_pr_diff', { service: 'github', operation: '코드 변경', diff: true, decode: githubDiff }],
   ...operations('github', ['fetch_pr_patch'], '파일별 변경', (_, row, input) => changes(namedFiles(row?.patches), row, input)),
   ...operations('github', ['fetch_pr_file_patch'], '파일 변경', (_, row, input) => changes(namedFiles([row?.patch], true), row, input)),
   ...operations('github', ['list_pull_request_files', 'get_pull_request_files', 'compare_commits'], '변경 파일',

@@ -1,5 +1,5 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { recordedChanges } from './connector-changes'
+import { githubDiff, recordedChanges } from './connector-changes'
 import { githubDiscussion, githubRepository } from './connector-github-identity'
 import { githubComment, githubComments, githubPerson } from './connector-repository'
 import {
@@ -104,7 +104,7 @@ const issue: Template['decode'] = (value, row, input) => {
   if (!row) return null
   if (Object.hasOwn(row, 'issue') && (row.title != null || row.number != null)) return null
   return list([Object.hasOwn(row, 'issue') ? row.issue : value],
-    item => githubItem(item, 'issue', recordedArgs(input)))
+    item => githubItem(item, 'issue', recordedArgs(input), item === row ? {} : row))
 }
 
 const issueParent: Template['decode'] = (_, row) => {
@@ -171,13 +171,14 @@ const status: Template['decode'] = (_, row) => {
 
 const checks: Template['decode'] = (_, row, input) => {
   const args = recordedArgs(input)
-  return list(row?.check_runs, check => {
+  if (!row) return null
+  return list(row.check_runs, check => {
     const title = asString(check.name)
     const status = asString(check.conclusion) ?? asString(check.status)
     if (!title || !status || !githubNumber(check.id)) return null
     const link = serviceLink(check.html_url, 'github.com')
     const match = link && /^\/([\w.-]+\/[\w.-]+)\/(?:actions\/runs\/\d+\/job|runs)\/(\d+)\/?$/.exec(new URL(link).pathname)
-    const href = match && match[2] === String(check.id) && githubRepository(args, [], [match[1]!]) ? link : null
+    const href = match && match[2] === String(check.id) && githubRepository(args, [row, check], [match[1]!]) ? link : null
     return { title, kind: 'test', href, metadata: meta({
       status, start: check.started_at, end: check.completed_at,
     }) }
@@ -189,7 +190,15 @@ const reviews: Template['decode'] = (value, _, input) => {
   return list(value, row => githubComment(row, null, args))
 }
 
-const empty = (label: string) => ({ kind: 'list' as const, items: [], emptyLabel: label })
+const pullDetails: Template['decode'] = (_, row, input) => row && row.diff == null && row.files == null
+  ? list([row], item => githubItem(item, 'pull_request', recordedArgs(input))) : null
+
+const pullFiles: Template['decode'] = (value, row, input) => {
+  const files = row?.files ?? value
+  if (!Array.isArray(files) || row?.diff != null) return null
+  if (!files.length) return { kind: 'list', items: [] }
+  return recordedChanges(row ?? { files }, input)
+}
 
 export const githubTemplates: Registration[] = [
   ...operations('github', ['search_issues'], '이슈 검색', githubList('issue')),
@@ -207,10 +216,9 @@ export const githubTemplates: Registration[] = [
     ['get_labels', { operation: '이슈 라벨', decode: labels }],
   ]) }],
   ['github_pull_request_read', { service: 'github', operation: 'PR 조회', decode: pull, diff: true, methods: new Map([
-    ['get', { operation: 'PR 상세', decode: pull }],
-    ['get_diff', { operation: 'PR 코드 변경', decode: pull, diff: true }],
-    ['get_files', { operation: 'PR 변경 파일', decode: (value: unknown, row: Row | null, input?: unknown) =>
-      Array.isArray(value) && !value.length ? empty('변경 파일이 없습니다.') : pull(value, row, input) }],
+    ['get', { operation: 'PR 상세', decode: pullDetails }],
+    ['get_diff', { operation: 'PR 코드 변경', decode: githubDiff, diff: true }],
+    ['get_files', { operation: 'PR 변경 파일', decode: pullFiles }],
     ['get_status', { operation: 'PR 커밋 상태', decode: status }],
     ['get_commits', { operation: 'PR 커밋', decode: commits }],
     ['get_review_comments', { operation: 'PR 코드 리뷰', decode: threads }],

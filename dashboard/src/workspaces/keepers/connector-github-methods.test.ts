@@ -75,7 +75,34 @@ describe('GitHub MCP method-specific results', () => {
     expect(run('get_files', files)).toMatchObject({ kind: 'changes' })
     expect(run('get_diff', { diff: files[0]!.patch })).toMatchObject({ kind: 'changes' })
     expect(run('get_reviews', files)).toBeNull()
+    expect(run('get', files)).toBeNull()
+    expect(run('get_files', { number: 7, title: 'Other' })).toBeNull()
+    expect(run('get_diff', { number: 7, title: 'Other' })).toBeNull()
+    expect(run('get_diff', files)).toBeNull()
+    expect(run('get_files', { files, diff: 'not a patch' })).toBeNull()
+    expect(run('get_diff', { files, diff: 'not a patch' })).toBeNull()
     expect(run('unregistered', files)).toBeNull()
+  })
+
+  it('preserves method page evidence and checks identities on every level', () => {
+    const other = { repository_full_name: 'team/other' }
+    const check = { id: 6, name: 'Test', status: 'completed', html_url: base + '/runs/6' }
+    for (const check_runs of [[{ ...check, ...other }], [check]]) {
+      expect(read('pull_request_read', { ...pr, method: 'get_check_runs' },
+        { check_runs, ...(check_runs[0] === check ? other : {}) })).toMatchObject({ items: [{ href: null }] })
+    }
+    expect(read('issue_read', { ...issue, method: 'get' },
+      { issue: { number: 7, title: 'Guide', html_url: base + '/issues/7' }, ...other }))
+      .toMatchObject({ items: [{ href: null }] })
+    const files = read('pull_request_read', { ...pr, method: 'get_files', page: 2 }, [])
+    expect(files).toMatchObject({ items: [], page: { more: false, incomplete: false } })
+    expect(render(html`<${ConnectorOutput} result=${files}>Original<//>`)
+      .getByText('이 페이지에는 항목이 없습니다.')).toBeTruthy()
+    for (const key of ['comments', 'sub_issues']) {
+      expect(read('issue_read', { ...issue, method: 'get_' + key },
+        { [key]: [], pageInfo: { hasNextPage: true }, totalCount: 5 }))
+        .toMatchObject({ items: [], page: { more: true, total: 5 } })
+    }
   })
 
   it('uses the canonical slug for chart groups and validates each result against the selected repositories', () => {

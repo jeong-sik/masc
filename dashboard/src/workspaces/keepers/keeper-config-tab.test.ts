@@ -313,6 +313,8 @@ describe('Keeper connections', () => {
         reads++
         return json({ providers: [github, { ...slack, problem: reads === 1 ? 'expired' : 'needs auth' }] })
       }
+      // The Slack guests card reads its own list; only the switch is refused.
+      if (url.includes('/slack-guests')) return json({ grants: [] })
       return json({ error: { message: 'switch refused' } }, 400)
     })
     fireEvent.click(await view.findByRole('button', { name: 'GitHub 끄기' }))

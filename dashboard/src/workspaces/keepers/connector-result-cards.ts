@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { ConnectorLetter } from './connector-letter'
 import { ConnectorAgenda } from './connector-agenda'
 import { ConnectorProse } from './connector-prose'
 import { ConnectorChangeView } from './connector-change-view'
@@ -234,6 +235,7 @@ function ResultRow({ item, service, index }: {
   readonly index: number
 }) {
   const [open, setOpen] = useState(false)
+  if (item.mail) return html`<${ConnectorLetter} item=${item} mail=${item.mail} />`
   if (item.agenda) return html`<${ConnectorAgenda} item=${item} agenda=${item.agenda} />`
   const more = item.bodyFormat && !item.excerpt ? '세부 정보' : '여기서 보기'
   const destination = serviceName[service]

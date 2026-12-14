@@ -559,45 +559,29 @@ class InstallerAndCliTests(unittest.TestCase):
         })
         self.assertEqual(result, server.invoke.return_value)
 
-    def test_news_leads_find_a_fourth_story_without_printing_desk_copy(self):
+    def test_news_leads_forward_the_selection_and_check_the_response(self):
         server = Mock()
-        bulletin = {"channel": "main", "status": "pending", "kind": "bulletin",
-                    "body": "private draft", "spoken_text": "not yet spoken"}
-        stories = [
-            {**bulletin, "id": str(i) * 64, "title": f"Story {i}",
-             "source": {"publisher": "City", "published_at": 100 + i, "expires_at": 200 + i}}
-            for i in (4, 3, 2, 1)
-        ]
-        items = [{**s, "source": {**s["source"], "editor_note": "internal"}} for s in stories]
-        server.invoke.return_value = {"count": 5, "items": [*items, {**bulletin, "title": "private pitch"}]}
-        out = self._run_ctl(server, "news-leads", "--channel", "main")
+        edition = "b" * 64
+        page = {"channel": "main", "status": "pending", "edition": edition, "leads": []}
+        server.invoke.return_value = page
+        self.assertEqual(self._run_ctl(server, "news-leads", "--channel", "main"), page)
         server.invoke.assert_called_once_with("radio_newsroom", {
-            "action": "list", "kind": "bulletin", "channel": "main", "status": "pending", "limit": 100,
+            "action": "leads", "channel": "main", "status": "pending",
         })
-        self.assertEqual(out, {
-            "channel": "main", "status": "pending", "at_limit": False,
-            "leads": [{"id": s["id"], "title": s["title"], "source": s["source"], "untrusted_content": True}
-                      for s in reversed(stories)],
+        server.reset_mock()
+        server.invoke.return_value = {**page, "status": "approved"}
+        result = self._run_ctl(server, "news-leads", "--channel", "main", "--status", "approved",
+                               "--offset", "10", "--limit", "5", "--edition", edition)
+        self.assertEqual(result, server.invoke.return_value)
+        server.invoke.assert_called_once_with("radio_newsroom", {
+            "action": "leads", "channel": "main", "status": "approved",
+            "offset": 10, "limit": 5, "edition": edition,
         })
-
-    def test_news_leads_report_the_bulletin_limit_before_filtering(self):
-        server = Mock()
-        row = {"kind": "bulletin", "status": "approved", "channel": "cinema", "source": None}
-        server.invoke.return_value = {"count": 100, "items": [row] * 100}
-        out = self._run_ctl(server, "news-leads", "--channel", "cinema", "--status", "approved")
-        self.assertEqual(server.invoke.call_args.args[1]["status"], "approved")
-        self.assertEqual(out, {"channel": "cinema", "status": "approved", "at_limit": True, "leads": []})
-
-    def test_news_leads_reject_a_mixed_desk_response(self):
-        server = Mock()
-        row = {"kind": "bulletin", "status": "pending", "channel": "main"}
-        for changed in ({"kind": "spot"}, {"status": "dismissed"}, {"channel": "cinema"},
-                        {"id": "a" * 64, "title": "No deadline", "source": {}}):
-            with self.subTest(changed=changed):
-                server.invoke.return_value = {"count": 2, "items": [row, {**row, **changed}]}
-                with self.assertRaises(SystemExit) as refused:
-                    self._run_ctl(server, "news-leads", "--channel", "main")
-                self.assertEqual(refused.exception.code, 1)
+        for other in ({"channel": "cinema"}, {"status": "approved"}):
+            server.invoke.return_value = {**page, **other}
+            with self.assertRaises(SystemExit) as refused:
+                self._run_ctl(server, "news-leads", "--channel", "main")
+            self.assertEqual(refused.exception.code, 1)
 
     def test_site_assets_and_js_player_behavior(self):
         css = (RADIO_DIR / "site" / "dial.css").read_text(encoding="utf-8")

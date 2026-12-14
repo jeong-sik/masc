@@ -571,10 +571,14 @@ radio=(python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_
 ```
 
 The overview lists the three newest stories. An older story may expire
-first. Use `news-leads` for pending stories in deadline order, or pass
-`--status approved` for approved stories. Each read considers up to 100
-bulletins in the selected channel and state before filtering for stories
-with a source. When `at_limit` is true there may be more stories.
+first. Upgrade the worker before using `news-leads`. It lists pending stories
+in deadline order. Pass `--status approved` for approved stories.
+Only the current presenter, newsroom and operator can request these pages
+with `radio_newsroom(action="leads", channel="main")`. A page contains up to
+100 stories (10 by default). Use `next_offset` as `--offset` with the same
+channel, status and returned `--edition` until it is null. If a story expires
+or changes, start again on the first page. Use `news-source` to check a link
+and its publisher summary before deciding whether to air anything.
 
 The overview shows data available on the installed worker. A missing
 forecast or a null news refresh time leaves that check outstanding.

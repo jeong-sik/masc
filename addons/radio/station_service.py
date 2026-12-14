@@ -92,6 +92,16 @@ def identity(args) -> bytes:
     return b"radio/1 " + hashlib.sha256(encoded).hexdigest().encode() + b"\n"
 
 
+class ControllerReader(asyncio.StreamReader):
+    # at_eof() also requires an empty buffer. A final notification can
+    # still be buffered when the controller goes away during synthesis.
+    peer_eof = False
+
+    def feed_eof(self):
+        self.peer_eof = True
+        super().feed_eof()
+
+
 async def serve_station(sock, args, worker, version):
     """A disconnect closes only that controller's stream. Never retry a call."""
     expected = identity(args)
@@ -131,7 +141,7 @@ async def serve_station(sock, args, worker, version):
         try:
             if await reader.readexactly(len(expected)) != expected:
                 return
-            if active is not None and not active.at_eof() and active.exception() is None:
+            if active is not None and not active.peer_eof and active.exception() is None:
                 return
             active = reader
             worker.air.controller_attached()
@@ -154,7 +164,10 @@ async def serve_station(sock, args, worker, version):
         clients[task] = writer
         task.add_done_callback(clients.pop)
 
-    server = await asyncio.start_unix_server(accept, sock=sock, limit=frame_limit(args.max_reply_bytes))
+    def protocol():
+        return asyncio.StreamReaderProtocol(ControllerReader(limit=frame_limit(args.max_reply_bytes)), accept)
+
+    server = await asyncio.get_running_loop().create_unix_server(protocol, sock=sock)
     try:
         await asyncio.Future()
     finally:

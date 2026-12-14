@@ -163,10 +163,11 @@ default_host = "host-a"
             try:
                 old = await self.connect()
                 before = (await invoke(old, request("radio_status")))["result"]["queue_revision"]
-                old[1].write(request("radio_speak", text="First line", consent=True, queue_revision=before))
+                old[1].write(request("radio_speak", text="First line", consent=True, queue_revision=before)
+                             + b'{"jsonrpc":"2.0","method":"notifications/cancelled"}\n'
+                             + request("radio_speak", text="Unsent line", consent=True))
                 await asyncio.wait_for(started.wait(), 5)
-                old[1].close()
-                await old[1].wait_closed()
+                old[1].write_eof()
                 new = await self.connect()
                 observed = (await invoke(new, request("radio_status")))["result"]["queue_revision"]
                 self.assertNotEqual(before, observed)
@@ -174,11 +175,10 @@ default_host = "host-a"
                 self.assertEqual(blocked["status"], "failed_before_effect")
                 self.assertEqual(blocked["result"]["code"], "controller_busy")
                 release.set()
-                async with asyncio.timeout(5):
-                    while True:
-                        status = (await invoke(new, request("radio_status")))["result"]
-                        if status["queue_revision"] != observed:
-                            break
+                original = json.loads(await asyncio.wait_for(old[0].readline(), 5))
+                self.assertEqual(original["result"]["structuredContent"]["status"], "confirmed")
+                self.assertEqual(await asyncio.wait_for(old[0].read(), 5), b"")
+                status = (await invoke(new, request("radio_status")))["result"]
                 stale = await invoke(new, request("radio_speak", text="Again", consent=True, queue_revision=observed))
                 self.assertEqual(stale["result"]["code"], "queue_changed")
                 voice.synthesize.assert_awaited_once()

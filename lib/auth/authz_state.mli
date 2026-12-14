@@ -164,7 +164,8 @@ val slack_links_of
 
 (** The live Slack guest grants of the Keeper of this engine name, in the
     order of their ids, whether or not a reduction holds them: what the page
-    of the Keeper's guests shows. No gate reads it. *)
+    of the Keeper's guests shows, and what {!Authz_slack_guest.admits}
+    chooses from. *)
 val slack_guests_of
   :  t
   -> Authz_types.Engine_name.t
@@ -362,7 +363,8 @@ val refusal_to_string : refusal -> string
     back. A Slack guest grant has none either, and its revocation is a
     [Revoke] on the grant, for the same reasons. The deletion of a person
     also ends the Slack guest grants of the Keepers they own, with no record
-    of each. *)
+    of each, and drops the blocks of their given-up revocations, which
+    nobody could close any more. *)
 type applied =
   { state : t
   ; high_water : Authz_external_store.Change.t option

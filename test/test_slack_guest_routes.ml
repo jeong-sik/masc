@@ -44,8 +44,6 @@ let channel_body ?(keeper = person_keeper) ?(channel = "C0GENERAL") () =
   Printf.sprintf {|{"keeper":%S,"kind":"channel","team_id":"T0TEAM1","channel_id":%S}|} keeper channel
 ;;
 
-let revoke_body ~keeper grant_id = Printf.sprintf {|{"keeper":%S,"grant_id":%S}|} keeper grant_id
-
 (* Grants as the person of [cookie] and gives the id the route answered. *)
 let granted routes cookie body =
   let answer = G.grant routes (request (Some cookie)) ~body in
@@ -64,12 +62,20 @@ let listed routes cookie keeper =
   | _ -> Alcotest.failf "no list in %S" answer.R.body
 ;;
 
-let person_entry grant_id user =
-  Printf.sprintf {|{"grant_id":"%s","kind":"person","team_id":"T0TEAM1","slack_user_id":"%s"}|} grant_id user
+let person_entry ?(pending = false) grant_id user =
+  Printf.sprintf
+    {|{"grant_id":"%s","kind":"person","team_id":"T0TEAM1","slack_user_id":"%s","revocation_pending":%b}|}
+    grant_id
+    user
+    pending
 ;;
 
-let channel_entry grant_id channel =
-  Printf.sprintf {|{"grant_id":"%s","kind":"channel","team_id":"T0TEAM1","channel_id":"%s"}|} grant_id channel
+let channel_entry ?(pending = false) grant_id channel =
+  Printf.sprintf
+    {|{"grant_id":"%s","kind":"channel","team_id":"T0TEAM1","channel_id":"%s","revocation_pending":%b}|}
+    grant_id
+    channel
+    pending
 ;;
 
 let in_id_order entries = List.map snd (List.sort (fun (a, _) (b, _) -> String.compare a b) entries)
@@ -86,7 +92,7 @@ let the_owner_grants_lists_and_revokes () =
       (in_id_order [ person, person_entry person "U0GUEST1"; channel, channel_entry channel "C0GENERAL" ])
       (listed routes t.worker_session person_keeper);
     let revoked =
-      G.revoke routes (request (Some t.worker_session)) ~body:(revoke_body ~keeper:person_keeper person)
+      G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]
     in
     Alcotest.(check int) ("revoked: " ^ revoked.R.body) 204 (code revoked);
     Alcotest.(check (list string))
@@ -96,7 +102,7 @@ let the_owner_grants_lists_and_revokes () =
     Alcotest.(check int)
       "revoked again"
       404
-      (code (G.revoke routes (request (Some t.worker_session)) ~body:(revoke_body ~keeper:person_keeper person)));
+      (code (G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]));
     let again = granted routes t.worker_session (person_body ()) in
     Alcotest.(check bool) "granted again under a new id" false (String.equal again person))
 ;;
@@ -111,7 +117,7 @@ let an_admin_grants_on_an_operator_keeper () =
     Alcotest.(check int)
       "revoked by the Admin"
       204
-      (code (G.revoke routes (request (Some t.admin_session)) ~body:(revoke_body ~keeper:operator_keeper channel))))
+      (code (G.revoke routes (request (Some t.admin_session)) ~grant_id:channel ~query:[ "keeper", operator_keeper ])))
 ;;
 
 (* A Keeper the person may not change is a 403, whether it is there or not,
@@ -136,7 +142,7 @@ let a_keeper_the_person_may_not_change_is_refused () =
         , G.revoke
             routes
             (request (Some t.worker_session))
-            ~body:(revoke_body ~keeper:operator_keeper operator_grant) )
+            ~grant_id:operator_grant ~query:[ "keeper", operator_keeper ] )
       ]
     in
     List.iter (fun (name, answer) -> Alcotest.(check int) (name ^ ": " ^ answer.R.body) 403 (code answer)) cases;
@@ -159,12 +165,12 @@ let a_grant_of_another_keeper_is_not_found () =
     let (_ : string) = granted routes t.admin_session (person_body ~keeper:operator_keeper ~user:"U0OTHER1" ()) in
     let worker_grant = granted routes t.worker_session (person_body ()) in
     List.iter
-      (fun (name, body) ->
-        let answer = G.revoke routes (request (Some t.worker_session)) ~body in
+      (fun (name, grant_id) ->
+        let answer =
+          G.revoke routes (request (Some t.worker_session)) ~grant_id ~query:[ "keeper", person_keeper ]
+        in
         Alcotest.(check int) (name ^ ": " ^ answer.R.body) 404 (code answer))
-      [ "a grant of the Operator Keeper", revoke_body ~keeper:person_keeper operator_grant
-      ; "a grant never made", revoke_body ~keeper:person_keeper "guest-never"
-      ];
+      [ "a grant of the Operator Keeper", operator_grant; "a grant never made", "guest-never" ];
     Alcotest.(check int)
       "an Admin names their Keeper and the member's grant"
       404
@@ -172,11 +178,55 @@ let a_grant_of_another_keeper_is_not_found () =
          (G.revoke
             routes
             (request (Some t.admin_session))
-            ~body:(revoke_body ~keeper:operator_keeper worker_grant)));
+            ~grant_id:worker_grant ~query:[ "keeper", operator_keeper ]));
     Alcotest.(check int)
       "both grants stay"
       2
       (List.length (listed routes t.admin_session operator_keeper)))
+;;
+
+(* A revocation whose record cannot be appended: the log is read-only while
+   the zone writes it. The next start holds the block of the grant (design
+   8.3), which stays live and is listed as pending, so its owner sees it and
+   revokes it again from the list, which closes the block. *)
+let a_held_grant_is_listed_as_pending () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_routes (fun t routes ->
+    let person = granted routes t.worker_session (person_body ()) in
+    let channel = granted routes t.worker_session (channel_body ()) in
+    Unix.chmod t.log_path 0o400;
+    let blocked =
+      Fun.protect
+        ~finally:(fun () -> Unix.chmod t.log_path 0o600)
+        (fun () ->
+          G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ])
+    in
+    Alcotest.(check int) ("the blocked revocation: " ^ blocked.R.body) 503 (code blocked);
+    let zone =
+      match
+        Authz_zone.open_at_start
+          ~changes:None
+          ~now_ms:t.now_ms
+          ~log_path:t.log_path
+          ~store_path:t.store_path
+      with
+      | Ok zone -> zone
+      | Error error -> Alcotest.failf "zone not reopened: %s" (Authz_zone.open_error_to_string error)
+    in
+    let routes = Server_login_http.slack_guest_routes { t.login_routes with R.zone } in
+    Alcotest.(check (list string))
+      "the held grant is marked"
+      (in_id_order
+         [ person, person_entry ~pending:true person "U0GUEST1"; channel, channel_entry channel "C0GENERAL" ])
+      (listed routes t.worker_session person_keeper);
+    let again =
+      G.revoke routes (request (Some t.worker_session)) ~grant_id:person ~query:[ "keeper", person_keeper ]
+    in
+    Alcotest.(check int) ("revoked again: " ^ again.R.body) 204 (code again);
+    Alcotest.(check (list string))
+      "the block is closed"
+      [ channel_entry channel "C0GENERAL" ]
+      (listed routes t.worker_session person_keeper))
 ;;
 
 let refused_requests_write_nothing () =
@@ -188,7 +238,7 @@ let refused_requests_write_nothing () =
     status
       "a revocation with no session"
       401
-      (G.revoke routes (request None) ~body:(revoke_body ~keeper:person_keeper "guest-1"));
+      (G.revoke routes (request None) ~grant_id:"guest-1" ~query:[ "keeper", person_keeper ]);
     status
       "a grant without the CSRF token"
       403
@@ -209,11 +259,14 @@ let refused_requests_write_nothing () =
       ; {|{"keeper":"worker-keeper","kind":"person","team_id":"T0TEAM1","slack_user_id":"U0GUEST1","extra":"x"}|}
       ];
     List.iter
-      (fun body -> status body 400 (G.revoke routes (request (Some t.worker_session)) ~body))
-      [ "not json"
-      ; {|{"grant_id":"guest-1"}|}
-      ; {|{"grant_id":"guest-1","keeper":"worker-keeper"}|}
-      ; {|{"keeper":"worker-keeper","grant_id":""}|}
+      (fun (name, grant_id, query) ->
+        status name 400 (G.revoke routes (request (Some t.worker_session)) ~grant_id ~query))
+      [ "no grant id", "", [ "keeper", person_keeper ]
+      ; "a grant id with a slash", "guest-1/more", [ "keeper", person_keeper ]
+      ; "a grant id that is a path segment", "..", [ "keeper", person_keeper ]
+      ; "no query", "guest-1", []
+      ; "an empty Keeper", "guest-1", [ "keeper", "" ]
+      ; "another parameter", "guest-1", [ "keeper", person_keeper; "grant_id", "guest-2" ]
       ];
     List.iter
       (fun (name, query) -> status name 400 (G.list routes (read (Some t.worker_session)) ~query))
@@ -241,8 +294,8 @@ let the_route_table () =
     let entries = Http.Router.routes router in
     Alcotest.(check (list string))
       "the paths"
-      [ G.path; G.path; G.path ]
-      (List.map (fun route -> route.Http.Router.path) entries);
+      [ G.path; G.path; G.entry_prefix ]
+      (List.sort String.compare (List.map (fun route -> route.Http.Router.path) entries));
     Alcotest.(check (list string))
       "the methods"
       [ "DELETE"; "GET"; "POST" ]
@@ -267,6 +320,7 @@ let () =
       , [ Alcotest.test_case "the owner grants, lists and revokes" `Quick the_owner_grants_lists_and_revokes
         ; Alcotest.test_case "an Admin on an Operator Keeper" `Quick an_admin_grants_on_an_operator_keeper
         ; Alcotest.test_case "a guest granted twice" `Quick a_guest_granted_twice_is_a_conflict
+        ; Alcotest.test_case "a held grant is listed" `Quick a_held_grant_is_listed_as_pending
         ] )
     ; ( "refused"
       , [ Alcotest.test_case

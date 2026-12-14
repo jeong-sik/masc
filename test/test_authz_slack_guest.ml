@@ -24,7 +24,6 @@ let workers = get (Engine_name.of_string person_keeper)
 let nowhere = get (Engine_name.of_string "nowhere")
 let team = get (Slack_team_id.of_string "T0TEAM1")
 let guest_user = get (Slack_user_id.of_string "U0GUEST1")
-let other_user = get (Slack_user_id.of_string "U0OTHER1")
 let general = get (Slack_channel_id.of_string "C0GENERAL")
 let person = E.Person { team_id = team; slack_user_id = guest_user }
 let channel = E.Channel { team_id = team; channel_id = general }
@@ -95,14 +94,7 @@ let grants (t : F.t) keeper =
       (List.map
          (fun (grant_id, (grant : Gs.grant)) ->
            Slack_guest_grant_id.to_string grant_id ^ "=" ^ subject_name grant.Gs.subject)
-         (G.grants trusted ~engine_name:keeper))
-;;
-
-let admitted ?(keeper = workers) ?(slack_user_id = guest_user) ?channel (t : F.t) =
-  let state = (Z.snapshot t.zone).state in
-  match Gs.admits state.Authz_state.slack_guests ~engine_name:keeper ~team_id:team ~slack_user_id ~channel with
-  | None -> "none"
-  | Some grant_id -> Slack_guest_grant_id.to_string grant_id
+         (Authz_state.slack_guests_of (trusted :> Z.snapshot).Z.state keeper))
 ;;
 
 let read_file path = In_channel.with_open_bin path In_channel.input_all
@@ -133,6 +125,33 @@ let admin_writes (t : F.t) event =
 ;;
 
 let skip_for_superuser () = if Unix.geteuid () = 0 then Alcotest.skip ()
+
+(* A revocation whose record cannot be appended: the log is read-only while
+   the zone writes it, so the store keeps a Revoke intent that no record
+   follows. *)
+let revoke_blocked (t : F.t) ~author grant_id =
+  Unix.chmod t.log_path 0o400;
+  Fun.protect
+    ~finally:(fun () -> Unix.chmod t.log_path 0o600)
+    (fun () ->
+      match G.revoke t.zone ~author grant_id with
+      | Ok () -> Alcotest.fail "the read-only log took the record"
+      | Error (_ : G.error) -> ())
+;;
+
+(* The next start reads the given-up intent and holds the block of the grant
+   (design 8.3). *)
+let reopen (t : F.t) =
+  match Z.open_at_start ~changes:None ~now_ms:t.now_ms ~log_path:t.log_path ~store_path:t.store_path with
+  | Ok zone -> { t with zone }
+  | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
+;;
+
+let held (t : F.t) grant_id =
+  match Authz_state.revocation (Z.snapshot t.zone).state (Subject.Slack_guest_grant grant_id) with
+  | Revocation_state.Pending -> "held"
+  | Revocation_state.Not_pending -> "clear"
+;;
 
 (* ---- the checks ---- *)
 
@@ -220,24 +239,6 @@ let a_revocation_is_an_intent_and_the_guest_comes_back_with_a_new_id () =
     Alcotest.(check string) "granted again" "guest-2=person T0TEAM1/U0GUEST1" (grants t workers))
 ;;
 
-(* A person grant lets that person in before a channel grant does; a revoked
-   grant lets nobody in. *)
-let a_person_grant_comes_before_a_channel_grant () =
-  with_installation (fun t ->
-    let in_general = Some { Gs.channel_team_id = team; channel_id = general } in
-    let channel_grant =
-      grant t ~author:t.worker_user_id ~keeper:workers ~subject:channel ~draw:(drawing [ "guest-1" ])
-    in
-    Alcotest.(check string) "a member of the channel" "guest-1" (admitted ~slack_user_id:other_user ?channel:in_general t);
-    Alcotest.(check string) "outside the channel" "none" (admitted t);
-    let person_grant = grant t ~author:t.worker_user_id ~keeper:workers ~draw:(drawing [ "guest-2" ]) in
-    Alcotest.(check string) "the person's own grant" "guest-2" (admitted ?channel:in_general t);
-    revoke t ~author:t.worker_user_id person_grant;
-    Alcotest.(check string) "the channel once the person's is revoked" "guest-1" (admitted ?channel:in_general t);
-    revoke t ~author:t.worker_user_id channel_grant;
-    Alcotest.(check string) "nothing once both are revoked" "none" (admitted ?channel:in_general t))
-;;
-
 (* A deleted owner writes no revocation, so the deletion record ends the
    grants of the Keepers they own. A disabled owner keeps them and grants no
    more. *)
@@ -259,7 +260,6 @@ let a_deleted_owner_ends_the_grants () =
       (Pe.Deleted
          { user_id = t.worker_user_id; identity = get (Authz_external_identity.google ~sub:"fixture-worker-sub") });
     Alcotest.(check string) "no grant of the deleted owner's Keeper" "" (grants t workers);
-    Alcotest.(check string) "nobody let in" "none" (admitted t);
     Alcotest.(check string) "the Operator Keeper keeps its grant" "guest-2=person T0TEAM1/U0GUEST1" (grants t luna);
     Alcotest.(check string)
       "an Admin does not take the Keeper over"
@@ -289,37 +289,54 @@ let a_taken_id_is_drawn_again () =
     | Ok _ | Error _ -> Alcotest.fail "an empty id was not refused")
 ;;
 
-(* A revocation whose record cannot be appended: the log is read-only while
-   the zone writes it. The next start reads the given-up intent and holds the
-   block of the grant (design 8.3), which is live in the state all the same.
+(* A blocked revocation leaves the grant live in the state and holds it.
    Revoking again closes the block. *)
 let a_blocked_revocation_holds_the_grant () =
   skip_for_superuser ();
   with_installation (fun t ->
     let grant_id = grant t ~author:t.worker_user_id ~keeper:workers in
-    Unix.chmod t.log_path 0o400;
-    Fun.protect
-      ~finally:(fun () -> Unix.chmod t.log_path 0o600)
-      (fun () ->
-        match G.revoke t.zone ~author:t.worker_user_id grant_id with
-        | Ok () -> Alcotest.fail "the read-only log took the record"
-        | Error (_ : G.error) -> ());
-    let zone =
-      match Z.open_at_start ~changes:None ~now_ms:t.now_ms ~log_path:t.log_path ~store_path:t.store_path with
-      | Ok zone -> zone
-      | Error error -> Alcotest.failf "zone not reopened: %s" (Z.open_error_to_string error)
-    in
-    let t = { t with zone } in
-    let held () =
-      match Authz_state.revocation (Z.snapshot t.zone).state (Subject.Slack_guest_grant grant_id) with
-      | Revocation_state.Pending -> "held"
-      | Revocation_state.Not_pending -> "clear"
-    in
+    revoke_blocked t ~author:t.worker_user_id grant_id;
+    let t = reopen t in
     Alcotest.(check string) "live in the state" "guest-1=person T0TEAM1/U0GUEST1" (grants t workers);
-    Alcotest.(check string) "held" "held" (held ());
+    Alcotest.(check string) "held" "held" (held t grant_id);
     revoke t ~author:t.worker_user_id grant_id;
-    Alcotest.(check string) "the block is closed" "clear" (held ());
+    Alcotest.(check string) "the block is closed" "clear" (held t grant_id);
     Alcotest.(check string) "revoked at last" "" (grants t workers))
+;;
+
+(* Once the owner is deleted, nobody could close the block of their grant:
+   a revocation of the ended grant is refused, and no owner stands behind it
+   for an Admin to cancel. So the deletion drops it, as it is written and as
+   it is read again. The block of a grant on another Keeper stays. *)
+let a_deleted_owner_drops_the_blocks_of_their_grants () =
+  skip_for_superuser ();
+  with_installation (fun t ->
+    let worker_grant = grant t ~author:t.worker_user_id ~keeper:workers in
+    let operator_grant = grant t ~author:t.admin_user_id ~keeper:luna ~draw:(drawing [ "guest-2" ]) in
+    revoke_blocked t ~author:t.worker_user_id worker_grant;
+    let t = reopen t in
+    revoke_blocked t ~author:t.admin_user_id operator_grant;
+    let t = reopen t in
+    Alcotest.(check (list string))
+      "both held"
+      [ "held"; "held" ]
+      [ held t worker_grant; held t operator_grant ];
+    admin_writes
+      t
+      (Pe.Deleted
+         { user_id = t.worker_user_id; identity = get (Authz_external_identity.google ~sub:"fixture-worker-sub") });
+    Alcotest.(check (list string))
+      "as the deletion is written"
+      [ "clear"; "held" ]
+      [ held t worker_grant; held t operator_grant ];
+    let t = reopen t in
+    Alcotest.(check (list string))
+      "as the log is read again"
+      [ "clear"; "held" ]
+      [ held t worker_grant; held t operator_grant ];
+    Alcotest.(check string) "no grant of the deleted owner's Keeper" "" (grants t workers);
+    revoke t ~author:t.admin_user_id operator_grant;
+    Alcotest.(check string) "the other block still closes" "clear" (held t operator_grant))
 ;;
 
 let () =
@@ -334,10 +351,13 @@ let () =
             "a revocation"
             `Quick
             a_revocation_is_an_intent_and_the_guest_comes_back_with_a_new_id
-        ; Alcotest.test_case "a person before a channel" `Quick a_person_grant_comes_before_a_channel_grant
         ; Alcotest.test_case "a deleted owner" `Quick a_deleted_owner_ends_the_grants
         ; Alcotest.test_case "a taken id" `Quick a_taken_id_is_drawn_again
         ; Alcotest.test_case "a blocked revocation" `Quick a_blocked_revocation_holds_the_grant
+        ; Alcotest.test_case
+            "a deleted owner's blocks"
+            `Quick
+            a_deleted_owner_drops_the_blocks_of_their_grants
         ] )
     ]
 ;;

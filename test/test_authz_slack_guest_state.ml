@@ -1,8 +1,7 @@
 (* The Slack guests that the Slack guest records add up to: who may grant and
    revoke on a Person Keeper and on an Operator Keeper, one live grant per
-   guest and Keeper, a grant id named once for good, which grant lets a
-   Slack person in, and the grants of a Keeper that is gone. No files, clock,
-   or network. *)
+   guest and Keeper, a grant id named once for good, and the grants of a
+   Keeper that is gone. No files, clock, or network. *)
 
 open Authz_types
 open Authz_records
@@ -51,7 +50,6 @@ let other_team = get (Slack_team_id.of_string "T0TEAM2")
 let guest_user = get (Slack_user_id.of_string "U0GUEST1")
 let other_user = get (Slack_user_id.of_string "U0OTHER1")
 let general = get (Slack_channel_id.of_string "C0GENERAL")
-let random = get (Slack_channel_id.of_string "C0RANDOM")
 let person ?(team_id = team) ?(slack_user_id = guest_user) () = E.Person { team_id; slack_user_id }
 let channel ?(team_id = team) ?(channel_id = general) () = E.Channel { team_id; channel_id }
 
@@ -102,14 +100,6 @@ let grants_name t engine_name =
          Printf.sprintf "%s=%s" (Slack_guest_grant_id.to_string grant_id) (subject_name grant.S.subject))
        (S.grants_of_keeper t engine_name))
 ;;
-
-let admitted ?(engine_name = bobs) ?(team_id = team) ?(slack_user_id = guest_user) ?channel t =
-  match S.admits t ~engine_name ~team_id ~slack_user_id ~channel with
-  | None -> "none"
-  | Some grant_id -> Slack_guest_grant_id.to_string grant_id
-;;
-
-let in_channel ?(channel_team_id = team) channel_id = { S.channel_team_id; channel_id }
 
 (* ---- who may grant ---- *)
 
@@ -219,34 +209,6 @@ let an_admin_revokes_on_an_operator_keeper () =
   Alcotest.(check string) "revoked" "" (grants_name t luna)
 ;;
 
-(* ---- which grant lets a person in ---- *)
-
-let a_person_grant_comes_before_a_channel_grant () =
-  let t = apply_ok S.empty (granted ~subject:(channel ()) ()) in
-  Alcotest.(check string) "in the channel" "guest-1" (admitted ~channel:(in_channel general) t);
-  Alcotest.(check string) "in another channel" "none" (admitted ~channel:(in_channel random) t);
-  Alcotest.(check string) "in no channel" "none" (admitted t);
-  Alcotest.(check string)
-    "a Slack Connect member writing in the channel"
-    "guest-1"
-    (admitted ~team_id:other_team ~slack_user_id:other_user ~channel:(in_channel general) t);
-  Alcotest.(check string)
-    "a channel of that id in another workspace"
-    "none"
-    (admitted ~channel:(in_channel ~channel_team_id:other_team general) t);
-  Alcotest.(check string)
-    "the channel on another Keeper"
-    "none"
-    (admitted ~engine_name:luna ~channel:(in_channel general) t);
-  let t = apply_ok t (granted ~grant_id:second ()) in
-  Alcotest.(check string) "the person's own grant first" "guest-2" (admitted ~channel:(in_channel general) t);
-  Alcotest.(check string) "the person in no channel" "guest-2" (admitted t);
-  let t = apply_ok t (revoked ~grant_id:second ()) in
-  Alcotest.(check string) "a revoked person grant" "guest-1" (admitted ~channel:(in_channel general) t);
-  let t = apply_ok t (revoked ()) in
-  Alcotest.(check string) "a revoked channel grant" "none" (admitted ~channel:(in_channel general) t)
-;;
-
 (* ---- a Keeper that is gone ---- *)
 
 let the_grants_of_a_forgotten_keeper_end () =
@@ -254,7 +216,7 @@ let the_grants_of_a_forgotten_keeper_end () =
   let t = apply_ok ~author:alice t (granted ~grant_id:second ~engine_name:luna ()) in
   let t = S.forget_keeper t bobs in
   Alcotest.(check string) "none of the Keeper" "" (grants_name t bobs);
-  Alcotest.(check string) "the person is not let in" "none" (admitted t);
+  Alcotest.(check bool) "the grant is not found" true (Option.is_none (S.find t first));
   Alcotest.(check string) "another Keeper keeps its grant" "guest-2=person T0TEAM1/U0GUEST1" (grants_name t luna);
   Alcotest.(check bool) "the id stays used" true (S.mem t first)
 ;;
@@ -293,8 +255,6 @@ let () =
       , [ Alcotest.test_case "and grant again" `Quick a_revoked_guest_is_granted_again_with_a_new_id
         ; Alcotest.test_case "an Admin on an Operator Keeper" `Quick an_admin_revokes_on_an_operator_keeper
         ] )
-    ; ( "admits"
-      , [ Alcotest.test_case "a person before a channel" `Quick a_person_grant_comes_before_a_channel_grant ] )
     ; ( "forget"
       , [ Alcotest.test_case "a Keeper that is gone" `Quick the_grants_of_a_forgotten_keeper_end
         ; Alcotest.test_case "texts" `Quick texts_are_told_apart

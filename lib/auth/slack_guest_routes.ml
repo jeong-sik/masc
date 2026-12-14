@@ -15,12 +15,14 @@ type t =
   }
 
 let path = "/api/v1/auth/keepers/slack-guests"
+let entry_prefix = path ^ "/"
 let keeper_member = "keeper"
 let kind_member = "kind"
 let team_member = "team_id"
 let slack_user_member = "slack_user_id"
 let channel_member = "channel_id"
 let grant_id_member = "grant_id"
+let revocation_pending_member = "revocation_pending"
 let person_kind = "person"
 let channel_kind = "channel"
 
@@ -195,20 +197,10 @@ let grant_request body =
     Error grant_shape
 ;;
 
-let revoke_request body =
-  match Yojson.Safe.from_string body with
-  | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
-  | `Assoc [ (keeper_name, `String keeper); (grant_name, `String grant_id) ]
-    when String.equal keeper_name keeper_member && String.equal grant_name grant_id_member ->
-    let* engine_name = engine_name_of keeper in
-    let* grant_id =
-      Result.map_error
-        (fun error -> "the grant id is refused: " ^ Authz_id.error_to_string error)
-        (Slack_guest_grant_id.of_string grant_id)
-    in
-    Ok (engine_name, grant_id)
-  | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error {|the body is not {"keeper": "...", "grant_id": "..."}|}
+let grant_id_of text =
+  Result.map_error
+    (fun error -> "the grant id is refused: " ^ Authz_id.error_to_string error)
+    (Slack_guest_grant_id.of_string text)
 ;;
 
 (* The session first, then what the request names, then whether its person
@@ -224,8 +216,18 @@ let acting_on t request ~parse =
 
 (* ---- the list ---- *)
 
-let listed (grant_id, { Gs.engine_name = _; subject }) =
+(* A grant whose revocation was given up is still live, and its Keeper
+   still shows it: the owner sees that it is held and revokes it again,
+   which closes the block (design 8.3). *)
+let listed state (grant_id, { Gs.engine_name = _; subject }) =
   let id = grant_id_member, `String (Slack_guest_grant_id.to_string grant_id) in
+  let pending =
+    ( revocation_pending_member
+    , `Bool
+        (match S.revocation state (Authz_records.Subject.Slack_guest_grant grant_id) with
+         | Authz_records.Revocation_state.Pending -> true
+         | Authz_records.Revocation_state.Not_pending -> false) )
+  in
   match subject with
   | E.Person { team_id; slack_user_id } ->
     `Assoc
@@ -233,6 +235,7 @@ let listed (grant_id, { Gs.engine_name = _; subject }) =
       ; kind_member, `String person_kind
       ; team_member, `String (Slack_team_id.to_string team_id)
       ; slack_user_member, `String (Slack_user_id.to_string slack_user_id)
+      ; pending
       ]
   | E.Channel { team_id; channel_id } ->
     `Assoc
@@ -240,6 +243,7 @@ let listed (grant_id, { Gs.engine_name = _; subject }) =
       ; kind_member, `String channel_kind
       ; team_member, `String (Slack_team_id.to_string team_id)
       ; channel_member, `String (Slack_channel_id.to_string channel_id)
+      ; pending
       ]
 ;;
 
@@ -250,7 +254,7 @@ let list t request ~query =
   with
   | Error answer -> answer
   | Ok ((_ : Bs.signed_in), state, engine_name, ()) ->
-    R.json R.Ok_200 [ "grants", `List (List.map listed (S.slack_guests_of state engine_name)) ]
+    R.json R.Ok_200 [ "grants", `List (List.map (listed state) (S.slack_guests_of state engine_name)) ]
 ;;
 
 (* ---- the grant ---- *)
@@ -277,8 +281,13 @@ let grant t request ~body =
 (* A grant of another Keeper is answered as one that is not there, so a
    person who may change one Keeper learns nothing of the grants of
    another. *)
-let revoke t request ~body =
-  match acting_on t request ~parse:(fun () -> revoke_request body) with
+let revoke t request ~grant_id ~query =
+  match
+    acting_on t request ~parse:(fun () ->
+      let* engine_name = keeper_of_query query in
+      let* grant_id = grant_id_of grant_id in
+      Ok (engine_name, grant_id))
+  with
   | Error answer -> answer
   | Ok ({ Bs.user_id; session_id = _; expires_at_ms = _ }, state, engine_name, grant_id) ->
     (match Gs.find state.S.slack_guests grant_id with

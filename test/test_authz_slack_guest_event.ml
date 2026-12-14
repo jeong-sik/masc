@@ -38,6 +38,10 @@ let to_body_exn t =
   | Error error -> Alcotest.failf "the body was refused: %s" (Authz_body.error_to_string error)
 ;;
 
+(* Two events are the same when they write the same bytes: the body names
+   every member of the event. *)
+let same a b = String.equal (Authz_body.to_string (to_body_exn a)) (Authz_body.to_string (to_body_exn b))
+
 let id_error_name : Authz_id.error -> string = function
   | Authz_id.Empty -> "empty"
   | Authz_id.Too_long -> "too long"
@@ -108,46 +112,34 @@ let a_body_reads_back () =
   List.iter
     (fun t ->
       match E.of_body (to_body_exn t) with
-      | Ok back -> Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (E.equal t back)
+      | Ok back -> Alcotest.(check bool) (Authz_body.to_string (to_body_exn t)) true (same t back)
       | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))
     bodies
 ;;
 
-let equality_looks_at_every_member () =
-  let t = granted () in
-  Alcotest.(check bool) "itself" true (E.equal t t);
+(* The duplicate check of a grant compares subjects: a person and a channel
+   differ even when their ids read the same, and every id counts. *)
+let subjects_are_told_apart () =
+  Alcotest.(check bool) "itself" true (E.equal_subject person person);
+  Alcotest.(check bool) "a channel itself" true (E.equal_subject channel channel);
   List.iter
-    (fun (name, other) -> Alcotest.(check bool) name false (E.equal t other))
-    [ "another grant", granted ~grant_id:(grant_of "guest-2") ()
-    ; "another Keeper", granted ~engine_name:(get (Engine_name.of_string "sol")) ()
-    ; ( "another workspace"
-      , granted
-          ~subject:(E.Person { team_id = get (Slack_team_id.of_string "T0TEAM2"); slack_user_id = slack_guest })
-          () )
+    (fun (name, a, b) -> Alcotest.(check bool) name false (E.equal_subject a b))
+    [ ( "another workspace"
+      , person
+      , E.Person { team_id = get (Slack_team_id.of_string "T0TEAM2"); slack_user_id = slack_guest } )
     ; ( "another Slack user"
-      , granted
-          ~subject:(E.Person { team_id = team; slack_user_id = get (Slack_user_id.of_string "U0OTHER1") })
-          () )
-    ; "a channel", granted ~subject:channel ()
-    ; "a revocation", revoked
-    ];
-  Alcotest.(check bool)
-    "another channel"
-    false
-    (E.equal_subject
-       channel
-       (E.Channel { team_id = team; channel_id = get (Slack_channel_id.of_string "C0RANDOM") }));
-  Alcotest.(check bool)
-    "a person and a channel of the same text"
-    false
-    (E.equal_subject
-       (E.Person { team_id = team; slack_user_id = get (Slack_user_id.of_string "C0GENERAL") })
-       channel);
-  Alcotest.(check string) "the grant of a grant" "guest-1" (Slack_guest_grant_id.to_string (E.grant_id t));
-  Alcotest.(check string)
-    "the grant of a revocation"
-    "guest-1"
-    (Slack_guest_grant_id.to_string (E.grant_id revoked))
+      , person
+      , E.Person { team_id = team; slack_user_id = get (Slack_user_id.of_string "U0OTHER1") } )
+    ; ( "another channel"
+      , channel
+      , E.Channel { team_id = team; channel_id = get (Slack_channel_id.of_string "C0RANDOM") } )
+    ; ( "a channel of another workspace"
+      , channel
+      , E.Channel { team_id = get (Slack_team_id.of_string "T0TEAM2"); channel_id = general } )
+    ; ( "a person and a channel of the same text"
+      , E.Person { team_id = team; slack_user_id = get (Slack_user_id.of_string "C0GENERAL") }
+      , channel )
+    ]
 ;;
 
 (* ---- the bodies that are not Slack guest records ---- *)
@@ -275,7 +267,7 @@ let a_record_carries_the_body () =
          | Ok read ->
            Alcotest.(check string) "the kind" "slack_guest" (R.Kind.to_string read.R.kind);
            (match E.of_body read.R.body with
-            | Ok back -> Alcotest.(check bool) "the body" true (E.equal t back)
+            | Ok back -> Alcotest.(check bool) "the body" true (same t back)
             | Error error -> Alcotest.failf "refused: %s" (E.error_to_string error))))
     [ granted (); granted ~subject:channel (); revoked ]
 ;;
@@ -301,7 +293,7 @@ let () =
     ; ( "body"
       , [ Alcotest.test_case "bytes" `Quick bytes_of_the_body
         ; Alcotest.test_case "reads back" `Quick a_body_reads_back
-        ; Alcotest.test_case "equality" `Quick equality_looks_at_every_member
+        ; Alcotest.test_case "subjects" `Quick subjects_are_told_apart
         ; Alcotest.test_case "refused" `Quick a_body_that_is_not_a_slack_guest_record_is_refused
         ] )
     ; ( "record"

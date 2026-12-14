@@ -59,19 +59,6 @@ let live_grant_of t ~engine_name subject =
     (live_grants t)
 ;;
 
-type channel =
-  { channel_team_id : Slack_team_id.t
-  ; channel_id : Slack_channel_id.t
-  }
-
-let admits t ~engine_name ~team_id ~slack_user_id ~channel =
-  match live_grant_of t ~engine_name (E.Person { team_id; slack_user_id }) with
-  | Some grant_id -> Some grant_id
-  | None ->
-    Option.bind channel (fun { channel_team_id; channel_id } ->
-      live_grant_of t ~engine_name (E.Channel { team_id = channel_team_id; channel_id }))
-;;
-
 let forget_keeper t engine_name =
   Grant_map.map
     (fun entry ->

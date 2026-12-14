@@ -137,3 +137,37 @@ val get_server_state_result :
 val serve_favicon : Httpun.Request.t -> Http_reqd.t -> unit
 (** Serves [/favicon.svg] (inline SVG bytes from
     {!favicon_svg}). *)
+
+module Graphql_transport_for_testing : sig
+  val inline_encode_max_bytes : int
+  (** Payload byte budget below which GraphQL HTTP encoding stays inline on the
+      request fiber instead of hopping to the CPU domain pool. *)
+
+  val is_small_graphql_json : ?budget:int -> Yojson.Basic.t -> bool
+  (** O([budget]) upper-bound estimator deciding whether a JSON response can be
+      serialized inline without blocking on large payloads. *)
+
+  type compressed_cache
+
+  val create_compressed_cache :
+    max_entries:int ->
+    max_total_bytes:int ->
+    max_entry_bytes:int ->
+    min_body_bytes:int ->
+    unit ->
+    compressed_cache
+
+  val compress_with_cache :
+    cache:compressed_cache ->
+    accept_encoding:string option ->
+    compress:
+      (Http_response_payload.negotiated_encoding ->
+       string ->
+       string * (string * string) list) ->
+    digest:Digest.t ->
+    string ->
+    string * (string * string) list
+
+  val compressed_cache_stats : compressed_cache -> int * int
+  (** [(entry_count, total_cached_bytes)] currently held by [cache]. *)
+end

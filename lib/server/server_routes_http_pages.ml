@@ -693,9 +693,244 @@ let with_graphql_caller reqd f =
       Server_auth_context.respond reqd
         (Server_auth_context.gate_error_answer Auth_gate.Credential_required)
 
-let serialize_graphql_payload = function
-  | Graphql_api.Response_error_body s -> s
-  | Graphql_api.Response_json json -> Yojson.Basic.to_string json
+let graphql_inline_encode_max_bytes = 2048
+let graphql_compressed_cache_max_entries = 32
+let graphql_compressed_cache_max_total_bytes = 8 * 1024 * 1024
+let graphql_compressed_cache_max_entry_bytes = 2 * 1024 * 1024
+let graphql_compressed_cache_min_body_bytes = graphql_inline_encode_max_bytes + 1
+
+(* Bounded O(budget) upper-bound estimator for serialized JSON byte length.
+   Returns [true] only when the conservative estimate stays within [budget].
+   Strings are charged 2x raw length + quotes; callers still verify actual
+   [String.length body <= graphql_inline_encode_max_bytes] after serialization
+   so control-character escaping cannot sneak a large body onto the inline
+   compression path. *)
+let is_small_graphql_json ?(budget = graphql_inline_encode_max_bytes)
+    (json : Yojson.Basic.t) : bool =
+  let rec go acc (v : Yojson.Basic.t) =
+    if acc > budget then None
+    else
+      match v with
+      | `Null -> Some (acc + 4)
+      | `Bool b -> Some (acc + if b then 4 else 5)
+      | `Int _ -> Some (acc + 20)
+      | `Float _ -> Some (acc + 24)
+      | `String s ->
+          let slen = String.length s in
+          if slen > budget then None
+          else
+            let n = acc + 2 + (slen * 2) in
+            if n > budget then None else Some n
+      | `List items -> go_list (acc + 2) items
+      | `Assoc fields -> go_assoc (acc + 2) fields
+  and go_list acc = function
+    | [] -> if acc > budget then None else Some acc
+    | item :: rest -> (
+        match go acc item with
+        | None -> None
+        | Some next ->
+            let sep = match rest with [] -> 0 | _ :: _ -> 1 in
+            go_list (next + sep) rest)
+  and go_assoc acc = function
+    | [] -> if acc > budget then None else Some acc
+    | (k, v) :: rest ->
+        let klen = String.length k in
+        if klen > budget then None
+        else
+          let after_key = acc + 3 + (klen * 2) in
+          if after_key > budget then None
+          else
+            match go after_key v with
+            | None -> None
+            | Some next ->
+                let sep = match rest with [] -> 0 | _ :: _ -> 1 in
+                go_assoc (next + sep) rest
+  in
+  match go 0 json with
+  | Some n when n <= budget -> true
+  | Some _ | None -> false
+
+type graphql_compressed_encoding =
+  | Gql_enc_zstd
+  | Gql_enc_gzip
+
+let compare_graphql_compressed_encoding a b =
+  match (a, b) with
+  | Gql_enc_zstd, Gql_enc_zstd | Gql_enc_gzip, Gql_enc_gzip -> 0
+  | Gql_enc_zstd, Gql_enc_gzip -> -1
+  | Gql_enc_gzip, Gql_enc_zstd -> 1
+
+module Graphql_compressed_cache_key = struct
+  type t = {
+    gck_digest : Digest.t;
+    gck_raw_len : int;
+    gck_encoding : graphql_compressed_encoding;
+  }
+
+  let compare a b =
+    match compare_graphql_compressed_encoding a.gck_encoding b.gck_encoding with
+    | 0 -> (
+        match Int.compare a.gck_raw_len b.gck_raw_len with
+        | 0 -> String.compare a.gck_digest b.gck_digest
+        | c -> c)
+    | c -> c
+end
+
+module GraphqlCompressedCacheMap = Map.Make (Graphql_compressed_cache_key)
+
+type graphql_compressed_cache_entry = {
+  gce_last_used : int;
+  gce_body : string;
+  gce_headers : (string * string) list;
+  gce_bytes : int;
+}
+
+type graphql_compressed_cache = {
+  gcc_mu : Mutex.t;
+  gcc_max_entries : int;
+  gcc_max_total_bytes : int;
+  gcc_max_entry_bytes : int;
+  gcc_min_body_bytes : int;
+  mutable gcc_next_seq : int;
+  mutable gcc_total_bytes : int;
+  mutable gcc_entries :
+    graphql_compressed_cache_entry GraphqlCompressedCacheMap.t;
+}
+
+let create_graphql_compressed_cache ~max_entries ~max_total_bytes
+    ~max_entry_bytes ~min_body_bytes () : graphql_compressed_cache =
+  {
+    gcc_mu = Mutex.create ();
+    gcc_max_entries = max_entries;
+    gcc_max_total_bytes = max_total_bytes;
+    gcc_max_entry_bytes = max_entry_bytes;
+    gcc_min_body_bytes = min_body_bytes;
+    gcc_next_seq = 0;
+    gcc_total_bytes = 0;
+    gcc_entries = GraphqlCompressedCacheMap.empty;
+  }
+
+let graphql_compressed_cache =
+  create_graphql_compressed_cache
+    ~max_entries:graphql_compressed_cache_max_entries
+    ~max_total_bytes:graphql_compressed_cache_max_total_bytes
+    ~max_entry_bytes:graphql_compressed_cache_max_entry_bytes
+    ~min_body_bytes:graphql_compressed_cache_min_body_bytes ()
+
+let lookup_compressed_cache (cache : graphql_compressed_cache)
+    (key : Graphql_compressed_cache_key.t) :
+    (string * (string * string) list) option =
+  Mutex.protect cache.gcc_mu (fun () ->
+      match GraphqlCompressedCacheMap.find_opt key cache.gcc_entries with
+      | None -> None
+      | Some entry ->
+          let seq = cache.gcc_next_seq in
+          cache.gcc_next_seq <- seq + 1;
+          cache.gcc_entries <-
+            GraphqlCompressedCacheMap.add key
+              { entry with gce_last_used = seq }
+              cache.gcc_entries;
+          Some (entry.gce_body, entry.gce_headers))
+
+let store_compressed_cache (cache : graphql_compressed_cache)
+    (key : Graphql_compressed_cache_key.t) (encoded_body : string)
+    (encoding_headers : (string * string) list) : unit =
+  let entry_bytes = String.length encoded_body in
+  if
+    cache.gcc_max_entries <= 0
+    || cache.gcc_max_total_bytes <= 0
+    || entry_bytes > cache.gcc_max_entry_bytes
+    || entry_bytes > cache.gcc_max_total_bytes
+  then ()
+  else
+    Mutex.protect cache.gcc_mu (fun () ->
+        match GraphqlCompressedCacheMap.find_opt key cache.gcc_entries with
+        | Some existing ->
+            let seq = cache.gcc_next_seq in
+            cache.gcc_next_seq <- seq + 1;
+            cache.gcc_entries <-
+              GraphqlCompressedCacheMap.add key
+                { existing with gce_last_used = seq }
+                cache.gcc_entries
+        | None ->
+            let rec evict_to_fit () =
+              if
+                GraphqlCompressedCacheMap.cardinal cache.gcc_entries
+                >= cache.gcc_max_entries
+                || cache.gcc_total_bytes + entry_bytes
+                   > cache.gcc_max_total_bytes
+              then
+                let victim =
+                  GraphqlCompressedCacheMap.fold
+                    (fun k e best ->
+                      match best with
+                      | None -> Some (k, e)
+                      | Some (_, best_e)
+                        when e.gce_last_used < best_e.gce_last_used ->
+                          Some (k, e)
+                      | Some _ -> best)
+                    cache.gcc_entries None
+                in
+                match victim with
+                | None -> ()
+                | Some (victim_k, victim_e) ->
+                    cache.gcc_entries <-
+                      GraphqlCompressedCacheMap.remove victim_k
+                        cache.gcc_entries;
+                    cache.gcc_total_bytes <-
+                      cache.gcc_total_bytes - victim_e.gce_bytes;
+                    evict_to_fit ()
+            in
+            evict_to_fit ();
+            let seq = cache.gcc_next_seq in
+            cache.gcc_next_seq <- seq + 1;
+            let entry =
+              {
+                gce_last_used = seq;
+                gce_body = encoded_body;
+                gce_headers = encoding_headers;
+                gce_bytes = entry_bytes;
+              }
+            in
+            cache.gcc_entries <-
+              GraphqlCompressedCacheMap.add key entry cache.gcc_entries;
+            cache.gcc_total_bytes <- cache.gcc_total_bytes + entry_bytes)
+
+let compressed_cache_stats (cache : graphql_compressed_cache) : int * int =
+  Mutex.protect cache.gcc_mu (fun () ->
+      (GraphqlCompressedCacheMap.cardinal cache.gcc_entries, cache.gcc_total_bytes))
+
+let compressed_encoding_of_negotiated = function
+  | Http_response_payload.Identity_only -> None
+  | Http_response_payload.Prefer_zstd -> Some Gql_enc_zstd
+  | Http_response_payload.Prefer_gzip -> Some Gql_enc_gzip
+
+(* Content-addressed compressed-body lookup & fill. Compression always executes
+   outside [cache.gcc_mu]. *)
+let compress_graphql_body_with_cache ~(cache : graphql_compressed_cache)
+    ~accept_encoding ~compress ~digest body =
+  let encoding = Http_response_payload.negotiate_encoding accept_encoding in
+  let raw_len = String.length body in
+  match compressed_encoding_of_negotiated encoding with
+  | None -> (body, [ Http_response_payload.vary_accept_encoding ])
+  | Some cache_enc ->
+      if raw_len < Compression_codec.min_size then
+        (body, [ Http_response_payload.vary_accept_encoding ])
+      else if raw_len < cache.gcc_min_body_bytes then compress encoding body
+      else
+        let key =
+          {
+            Graphql_compressed_cache_key.gck_digest = digest;
+            gck_raw_len = raw_len;
+            gck_encoding = cache_enc;
+          }
+        in
+        match lookup_compressed_cache cache key with
+        | Some hit -> hit
+        | None ->
+            let encoded_body, encoding_headers = compress encoding body in
+            store_compressed_cache cache key encoded_body encoding_headers;
+            (encoded_body, encoding_headers)
 
 let graphql_accept_encoding request =
   Http_response_payload.accept_encoding_fields
@@ -706,20 +941,32 @@ let graphql_if_none_match request =
   | [] -> None
   | fields -> Some (String.concat ", " fields)
 
+let compress_no_store_body ~accept_encoding body =
+  if String.length body <= graphql_inline_encode_max_bytes then
+    Http_response_payload.compress_body ~compress:true ~accept_encoding body
+  else
+    Http_response_payload.compress_body_on_cpu ~compress:true ~accept_encoding
+      body
+
 let respond_graphql_no_store_payload ~prefers_graphql_response request reqd status
     (payload : Graphql_api.http_payload) =
   let accept_encoding = graphql_accept_encoding request in
   let encoded_body, encoding_headers =
     match payload with
     | Graphql_api.Response_error_body body ->
-        Http_response_payload.compress_body_on_cpu ~compress:true ~accept_encoding
-          body
+        compress_no_store_body ~accept_encoding body
+    | Graphql_api.Response_preencoded { body; _ } ->
+        compress_no_store_body ~accept_encoding body
     | Graphql_api.Response_json json ->
-        Domain_pool_ref.submit_cpu_or_inline
-          ~name:"Server_routes_http_pages.encode_graphql_no_store" (fun () ->
-            let body = Yojson.Basic.to_string json in
-            Http_response_payload.compress_body ~compress:true ~accept_encoding
-              body)
+        if is_small_graphql_json json then
+          let body = Yojson.Basic.to_string json in
+          compress_no_store_body ~accept_encoding body
+        else
+          Domain_pool_ref.submit_cpu_or_inline
+            ~name:"Server_routes_http_pages.encode_graphql_no_store" (fun () ->
+              let body = Yojson.Basic.to_string json in
+              Http_response_payload.compress_body ~compress:true ~accept_encoding
+                body)
   in
   let headers =
     ("cache-control", "no-store")
@@ -735,25 +982,99 @@ let respond_graphql_no_store ~prefers_graphql_response request reqd status body 
   respond_graphql_no_store_payload ~prefers_graphql_response request reqd status
     (Graphql_api.Response_error_body body)
 
+let prepare_cached_graphql_body ~accept_encoding ~if_none_match ~digest ~etag
+    body =
+  match if_none_match with
+  | Some client_tag
+    when Http.Response.client_tag_matches ~etag ~client_tag ->
+      `Not_modified etag
+  | Some _ | None ->
+      let encoded_body, encoding_headers =
+        compress_graphql_body_with_cache ~cache:graphql_compressed_cache
+          ~accept_encoding
+          ~compress:Http_response_payload.compress_encoded_body ~digest body
+      in
+      `Body (etag, encoded_body, encoding_headers)
+
+let prepare_cached_graphql_string ~accept_encoding ~if_none_match body =
+  let digest = Digest.string body in
+  let etag = Http.Response.weak_etag_of_digest digest in
+  prepare_cached_graphql_body ~accept_encoding ~if_none_match ~digest ~etag body
+
 let respond_graphql_cached ~prefers_graphql_response request reqd
     (payload : Graphql_api.http_payload) =
   let accept_encoding = graphql_accept_encoding request in
   let if_none_match = graphql_if_none_match request in
   let prepared =
-    Domain_pool_ref.submit_cpu_or_inline
-      ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
-        let body = serialize_graphql_payload payload in
-        let etag = Http.Response.weak_etag_value body in
+    match payload with
+    | Graphql_api.Response_preencoded { body; etag; digest } -> (
         match if_none_match with
         | Some client_tag
           when Http.Response.client_tag_matches ~etag ~client_tag ->
             `Not_modified etag
-        | Some _ | None ->
-            let encoded_body, encoding_headers =
-              Http_response_payload.compress_body ~compress:true ~accept_encoding
-                body
+        | Some _ | None -> (
+            let encoding =
+              Http_response_payload.negotiate_encoding accept_encoding
             in
-            `Body (etag, encoded_body, encoding_headers))
+            let raw_len = String.length body in
+            match compressed_encoding_of_negotiated encoding with
+            | None ->
+                `Body
+                  (etag, body, [ Http_response_payload.vary_accept_encoding ])
+            | Some cache_enc ->
+                if raw_len < Compression_codec.min_size then
+                  `Body
+                    (etag, body, [ Http_response_payload.vary_accept_encoding ])
+                else if raw_len <= graphql_inline_encode_max_bytes then
+                  let encoded_body, encoding_headers =
+                    Http_response_payload.compress_encoded_body encoding body
+                  in
+                  `Body (etag, encoded_body, encoding_headers)
+                else
+                  let key =
+                    {
+                      Graphql_compressed_cache_key.gck_digest = digest;
+                      gck_raw_len = raw_len;
+                      gck_encoding = cache_enc;
+                    }
+                  in
+                  match lookup_compressed_cache graphql_compressed_cache key with
+                  | Some (encoded_body, encoding_headers) ->
+                      `Body (etag, encoded_body, encoding_headers)
+                  | None ->
+                      Domain_pool_ref.submit_cpu_or_inline
+                        ~name:
+                          "Server_routes_http_pages.compress_graphql_preencoded"
+                        (fun () ->
+                          let encoded_body, encoding_headers =
+                            Http_response_payload.compress_encoded_body encoding
+                              body
+                          in
+                          store_compressed_cache graphql_compressed_cache key
+                            encoded_body encoding_headers;
+                          `Body (etag, encoded_body, encoding_headers))))
+    | Graphql_api.Response_error_body body ->
+        if String.length body <= graphql_inline_encode_max_bytes then
+          prepare_cached_graphql_string ~accept_encoding ~if_none_match body
+        else
+          Domain_pool_ref.submit_cpu_or_inline
+            ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
+              prepare_cached_graphql_string ~accept_encoding ~if_none_match body)
+    | Graphql_api.Response_json json ->
+        if is_small_graphql_json json then
+          let body = Yojson.Basic.to_string json in
+          if String.length body <= graphql_inline_encode_max_bytes then
+            prepare_cached_graphql_string ~accept_encoding ~if_none_match body
+          else
+            Domain_pool_ref.submit_cpu_or_inline
+              ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
+                prepare_cached_graphql_string ~accept_encoding ~if_none_match
+                  body)
+        else
+          Domain_pool_ref.submit_cpu_or_inline
+            ~name:"Server_routes_http_pages.encode_graphql_cached" (fun () ->
+              let body = Yojson.Basic.to_string json in
+              prepare_cached_graphql_string ~accept_encoding ~if_none_match body)
   in
   match prepared with
   | `Not_modified etag ->
@@ -887,3 +1208,14 @@ let handle_graphql state request reqd =
   | `POST -> handle_post_graphql state request reqd
   | `PUT | `DELETE | `CONNECT | `OPTIONS | `TRACE | `Other _ ->
     Http.Response.method_not_allowed ~allow:[ `GET; `HEAD; `POST ] reqd
+
+module Graphql_transport_for_testing = struct
+  let inline_encode_max_bytes = graphql_inline_encode_max_bytes
+  let is_small_graphql_json = is_small_graphql_json
+
+  type compressed_cache = graphql_compressed_cache
+
+  let create_compressed_cache = create_graphql_compressed_cache
+  let compress_with_cache = compress_graphql_body_with_cache
+  let compressed_cache_stats = compressed_cache_stats
+end

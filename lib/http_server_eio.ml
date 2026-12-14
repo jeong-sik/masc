@@ -159,15 +159,19 @@ module Response = struct
      the same resource, not resist collision from an attacker. *)
   let etag_hex_chars = 12
 
-  let etag_of_body body =
-    let hash = Digest.string body |> Digest.to_hex in
+  let etag_of_digest digest =
+    let hash = Digest.to_hex digest in
     String.sub hash 0 (min etag_hex_chars (String.length hash))
+
+  let etag_of_body body = etag_of_digest (Digest.string body)
 
   (* Weak, because the same JSON goes out gzipped, zstd-compressed, or plain
      depending on Accept-Encoding, and those are three encodings of one
      payload rather than three payloads. If-None-Match compares weakly, which
      is the comparison we want. *)
-  let weak_etag_value body = "W/\"" ^ etag_of_body body ^ "\""
+  let weak_etag_of_digest digest = "W/\"" ^ etag_of_digest digest ^ "\""
+
+  let weak_etag_value body = weak_etag_of_digest (Digest.string body)
 
   (* Store the response but revalidate before every use. Without this a cache
      is free to invent a freshness lifetime for a 200 that carries a validator

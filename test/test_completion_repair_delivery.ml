@@ -1380,7 +1380,7 @@ let test_rejection_alias () =
     ok (Workspace_task_id.append_archive_tasks config original.tasks);
     blocked empty)
 
-let test_legacy_producer_alias approval () =
+let test_legacy_producer_alias ?(published=false) approval () =
   with_workspace (fun config ->
     let verification_id = "vrf-legacy-producer" in
     persist_producer config;
@@ -1402,15 +1402,36 @@ let test_legacy_producer_alias approval () =
       ; pending_completion_rejections = List.map (fun (row : D.pending_completion_rejection) ->
           {row with producer=alias}) original.pending_completion_rejections };
     let before = read () in
+    let expected =
+      if not published then []
+      else (
+        (* Older binaries used the trimmed name only for the destination. *)
+        let outcome : Keeper_event_queue.task_outcome =
+          { to_task_id=task_id; to_verification_id=verification_id; to_producer=alias
+          ; to_authority=system } in
+        let queued : Keeper_event_queue.stimulus =
+          { post_id=Keeper_event_queue.task_outcome_post_id outcome
+          ; payload=Task_outcome outcome; urgency=Low; arrived_at=1. } in
+        ok (Masc.Keeper_registry_event_queue.enqueue_durable_result
+              ~base_path:config.W.base_path producer queued);
+        Queue.For_testing.reset_snapshot_cache_for_testing ();
+        [queued])
+    in
     reconcile config ~delivered:0 ~retained:1;
     Alcotest.(check bool) "no release or acknowledgement" true (before = read ());
-    Alcotest.(check bool) "no delivery to the trimmed name" true (queue config = []);
-    (* Repair the authoritative Task and pending row together. *)
+    Alcotest.(check bool) "no new delivery" true (queue config = expected);
     W.write_backlog config original;
-    reconcile config ~delivered:1 ~retained:0;
-    reconcile config ~delivered:0 ~retained:0;
-    if approval then check_approved config ~verification_ids:[verification_id] ~authority:system
-    else check_rejection config ~verification_id ~authority:system)
+    if published then (
+      (* Correcting only the Workspace cannot rewrite a previous delivery. *)
+      let restored = read () in
+      reconcile config ~delivered:0 ~retained:1;
+      Alcotest.(check bool) "old delivery remains intact" true (queue config = expected);
+      Alcotest.(check bool) "conflicting evidence cannot confirm" true (restored = read ()))
+    else (
+      reconcile config ~delivered:1 ~retained:0;
+      reconcile config ~delivered:0 ~retained:0;
+      if approval then check_approved config ~verification_ids:[verification_id] ~authority:system
+      else check_rejection config ~verification_id ~authority:system))
 
 let test_retirement_during_delivery approval retire () =
   with_workspace (fun config ->
@@ -1918,6 +1939,8 @@ let () =
           `Quick (test_legacy_producer_alias true)
       ; Alcotest.test_case "keep a rejection for a legacy producer alias"
           `Quick (test_legacy_producer_alias false)
+      ; Alcotest.test_case "preserve a pre-upgrade alias even after Workspace repair"
+          `Quick (test_legacy_producer_alias ~published:true true)
       ; Alcotest.test_case "do not retry a retired rejection on route failure"
           `Quick (test_retirement_during_delivery false true)
       ; Alcotest.test_case "do not retry a retired approval on route failure"

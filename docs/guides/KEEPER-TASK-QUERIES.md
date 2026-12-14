@@ -17,10 +17,12 @@ It does not infer semantic relevance or search receipt bodies. An exact ID or
 Goal is preferable when already known. A zero-result query says only that these
 filters matched no rows; it does not prove that no related work exists.
 
-The default status selection excludes completed and cancelled tasks, including
-when `task_ids` is supplied. Use `include_done=true` to include completed tasks,
-or an explicit `status="done"` / `status="cancelled"` selection. `assignee` matches
-the performer, including after completion, and never treats a canceller as one.
+An exact `task_ids` lookup includes every lifecycle state when you omit both
+`status` and `include_done`. General discovery defaults to active tasks.
+An explicit `include_done=false` excludes completed and cancelled tasks.
+`include_done=true` adds completed tasks. An explicit status such as
+`status="cancelled"` takes precedence. `assignee` matches the performer,
+including after completion, and never treats a canceller as one.
 
 Compact rows keep identity, priority, lifecycle state, actors and timestamps;
 completion notes are available through `projection="full"`. `new_tasks` is an
@@ -37,3 +39,21 @@ not carry another copy of the rows. Revisions include selection and returned dat
 Goal selection reads the authoritative link registry. An unreadable registry is
 an error, not an empty result. No Keeper state, task ownership or scheduling
 policy changes when using these filters.
+
+## Resume a task you already hold
+
+When the primary backlog confirms ownership of the current task, direct and
+autonomous turns also show the IDs of your other claimed or in-progress tasks.
+The list omits ambiguous IDs and work awaiting verification. A recovery copy
+cannot supply this list. The IDs give you a way to look up work without
+changing the selected task or taking another claim.
+
+If the current task is blocked, pick up independent work you already hold.
+Read only the IDs you need. When the blocker clears, check which effects
+already landed before continuing from the next unfinished step.
+
+After a rejection, compare the decision with the latest submission. Check
+the current assignee and status with an exact lookup. If the rejection still
+applies and the task is yours and in progress, correct the missing work and
+submit the result with its supporting evidence through `keeper_task_done`.
+Wait for the verdict on a newer pending submission.

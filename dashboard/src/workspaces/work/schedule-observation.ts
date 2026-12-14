@@ -125,6 +125,7 @@ export interface ScheduleRow {
   readonly recurrence: string | null
   readonly repeat: ScheduleRepeat | null
   readonly definition: ScheduleDefinition | null
+  readonly payloadKind?: string | null
   readonly keeperName: string | null
   readonly target: string | null
   readonly summary: string | null

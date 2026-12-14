@@ -10,8 +10,11 @@ import { resourceCache } from '../../core/resource-cache'
 import { currentRoute, navigate, resetRouterForTests } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlScheduledAutomationPageData,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { WorkWorkspace } from './index'
-import { schedulePagePath } from './schedule-observation'
 import { executionKey, loadTaskSources, planningKey } from './task-sources'
 
 const tab = vi.hoisted(() => {
@@ -199,18 +202,31 @@ it('keeps a read still running when the tab opens and leaves a later failure vis
   expect(reads).toBe(1)
 })
 
-/** Opens Work > schedules on [route] with an empty schedule ledger; `pages` collects the schedule pages asked for. */
+/** Opens Work > schedules on [route] with an empty schedule ledger; `pages` collects the schedule page variables asked for. */
 async function openScheduleScreen(route: string) {
   tab.open()
   resetRouterForTests(route)
   authSession.value = makeSignedInSession({ role: 'worker', workspaceId: 'first' })
-  const pages: string[] = []
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+  const pages: Array<{ activeOnly: unknown; payloadTarget: unknown; cursor: unknown }> = []
+  const urls: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
+    urls.push(url)
     if (url === '/api/v1/auth/events') return new Response(new ReadableStream(), { headers: observerHeaders })
-    if (url.startsWith('/api/v1/dashboard/scheduled-automation?')) {
-      pages.push(url)
-      return Response.json({ status: 'ok', requests: [], request_count: 0 })
+    const parsed = parseGateGraphqlRequest(input, init)
+    if (parsed?.op === 'ScheduledAutomationPageQuery') {
+      pages.push({
+        activeOnly: parsed.vars.activeOnly,
+        payloadTarget: parsed.vars.payloadTarget,
+        cursor: parsed.vars.cursor,
+      })
+      return Response.json({
+        data: gqlScheduledAutomationPageData([], {
+          activeOnlySelector: Boolean(parsed.vars.activeOnly),
+          payloadTargetSelector: typeof parsed.vars.payloadTarget === 'string' ? parsed.vars.payloadTarget : null,
+          requestCount: 0,
+        }),
+      })
     }
     return Response.json({ tasks: [], goals: [], items: [], schedules: [] })
   }))
@@ -219,16 +235,23 @@ async function openScheduleScreen(route: string) {
   const view = render(h(WorkWorkspace, { subroute: currentRoute.value.subroute, onNavigate: navigate, onInspect: vi.fn() }))
   const pressed = () => [...view.container.querySelectorAll('.wk-chip[aria-pressed="true"]')].map((node) => node.textContent?.trim())
   const keeper = () => view.container.querySelector<HTMLSelectElement>('.wk-schedule-keeper')?.value
-  return { view, pages, pressed, keeper }
+  return { view, pages, urls, pressed, keeper }
 }
 
 // The Keeper Config card links here for the schedules it does not list: the
 // finished and cancelled ones of that Keeper.
 it("lists a Keeper's whole schedule history when the route names it", async () => {
-  const { pages, pressed, keeper } = await openScheduleScreen(scheduleHistoryRoute('acme-clerk'))
+  const { pages, urls, pressed, keeper } = await openScheduleScreen(scheduleHistoryRoute('acme-clerk'))
 
-  await waitFor(() => expect(pages).toContain(schedulePagePath(false, 'acme-clerk')))
-  expect(new Set(pages)).toEqual(new Set(['/api/v1/dashboard/scheduled-automation?active_only=false&payload_target=keeper%3Aacme-clerk']))
+  await waitFor(() => expect(pages).toContainEqual({
+    activeOnly: false,
+    payloadTarget: 'keeper:acme-clerk',
+    cursor: null,
+  }))
+  expect(new Set(pages.map((p) => JSON.stringify(p)))).toEqual(new Set([
+    JSON.stringify({ activeOnly: false, payloadTarget: 'keeper:acme-clerk', cursor: null }),
+  ]))
+  expect(urls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
   await waitFor(() => expect(keeper()).toBe('acme-clerk'))
   expect(pressed()).toContain('전체 이력')
   expect(pressed()).not.toContain('활성만')

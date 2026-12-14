@@ -7,8 +7,13 @@ import { h } from '../../lib/html'
 import { currentRoute, navigate, resetRouterForTests, resolveRoute, routeAddress } from '../../routes/router'
 import { scheduleHistoryRoute } from '../../routes/work-tasks-view'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationDetailData,
+  gqlScheduledAutomationPageData,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { SchedulesTab } from './schedules-tab'
-import { scheduleDetailPath, schedulePagePath } from './schedule-observation'
 
 const row = (id: string, instance: string, title: string) => ({
   schedule_id: id, schedule_instance_id: instance, status: 'scheduled', payload_summary: title,
@@ -18,16 +23,32 @@ const row = (id: string, instance: string, title: string) => ({
 const first = row('plan', 'first', 'First row')
 const linked = row('agenda', 'expected', 'Meeting')
 const link = scheduleHistoryRoute('desk', { scheduleId: linked.schedule_id, scheduleInstanceId: linked.schedule_instance_id })
-const endpoint = schedulePagePath(false, 'desk')
 function detail(request: typeof first) {
-  return Response.json({ status: 'found', schedule_id: request.schedule_id, request, wakes: [] })
+  return Response.json({ data: gqlScheduledAutomationDetailData(gqlScheduleRequestFromRest(request), []) })
 }
 
 let readDetail: () => Response | Promise<Response>
 let write: () => Response | Promise<Response>
-let page: Record<string, unknown>
-let calls: string[]
+let page: {
+  readonly requests: readonly Record<string, unknown>[]
+  readonly requestCount?: number
+  readonly nextCursor?: string | null
+  readonly truncated?: boolean
+}
+let calls: Array<{ readonly op: string; readonly vars: Record<string, unknown>; readonly raw: string }>
 let writes: Record<string, unknown>[]
+
+function detailCallsFor(id: string) {
+  return calls.filter((c) => c.op === 'ScheduledAutomationDetailQuery' && c.vars.scheduleId === id)
+}
+
+function pageCallsFor(activeOnly: boolean, payloadTarget: string | null, cursor: string | null = null) {
+  return calls.filter((c) =>
+    c.op === 'ScheduledAutomationPageQuery'
+    && c.vars.activeOnly === activeOnly
+    && (c.vars.payloadTarget ?? null) === payloadTarget
+    && (c.vars.cursor ?? null) === cursor)
+}
 
 function open(path = link) {
   resetRouterForTests(path)
@@ -41,18 +62,43 @@ beforeEach(() => {
   resourceCache.clearAll()
   readDetail = () => detail(linked)
   write = () => Response.json({ ok: true, data: { schedule_id: linked.schedule_id, schedule_instance_id: 'edited' } })
-  page = { status: 'ok', requests: [first], request_count: 2, next_cursor: 'more', truncated: true }
+  page = { requests: [first], requestCount: 2, nextCursor: 'more', truncated: true }
   calls = []
   writes = []
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-    const path = String(input)
-    calls.push(path)
-    if (path === endpoint || path === schedulePagePath(false, '')) return Response.json(page)
-    if (path === schedulePagePath(false, 'desk', 'more')) {
-      return Response.json({ status: 'ok', request_count: 1, requests: [] })
+    const raw = String(input)
+    const gql = parseGateGraphqlRequest(input, init)
+    if (gql) {
+      calls.push({ op: gql.op, vars: gql.vars, raw })
+      if (gql.op === 'ScheduledAutomationPageQuery') {
+        if (gql.vars.cursor === 'more') {
+          return Response.json({
+            data: gqlScheduledAutomationPageData([], {
+              activeOnlySelector: false,
+              payloadTargetSelector: 'keeper:desk',
+              pageCursor: 'more',
+              requestCount: 1,
+            }),
+          })
+        }
+        return Response.json({
+          data: gqlScheduledAutomationPageData(
+            page.requests.map(gqlScheduleRequestFromRest),
+            {
+              activeOnlySelector: Boolean(gql.vars.activeOnly),
+              payloadTargetSelector: typeof gql.vars.payloadTarget === 'string' ? gql.vars.payloadTarget : null,
+              requestCount: page.requestCount ?? page.requests.length,
+              nextCursor: page.nextCursor ?? null,
+              truncated: page.truncated ?? false,
+            },
+          ),
+        })
+      }
+      if (gql.op === 'ScheduledAutomationDetailQuery') {
+        if (gql.vars.scheduleId === first.schedule_id) return detail(first)
+        if (gql.vars.scheduleId === linked.schedule_id) return readDetail()
+      }
     }
-    if (path === scheduleDetailPath(first.schedule_id)) return detail(first)
-    if (path === scheduleDetailPath(linked.schedule_id)) return readDetail()
     if (init?.method === 'POST') {
       writes.push(JSON.parse(String(init.body)))
       return write()
@@ -72,9 +118,9 @@ afterEach(() => {
 it('reads the linked instance outside the first page, retaining it read-only until a refresh settles', async () => {
   const view = open()
   const edit = await view.findByRole('button', { name: '수정' }) as HTMLButtonElement
-  expect(calls).toContain(scheduleDetailPath(linked.schedule_id))
-  expect(calls).not.toContain(scheduleDetailPath(first.schedule_id))
-  expect(calls.some(path => path.includes('/dashboard/execution') || path.startsWith('/graphql'))).toBe(false)
+  expect(detailCallsFor(linked.schedule_id)).toHaveLength(1)
+  expect(detailCallsFor(first.schedule_id)).toHaveLength(0)
+  expect(calls.some((c) => c.raw.includes('/dashboard/execution') || c.raw.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
   let finish!: (reply: Response) => void
   readDetail = () => new Promise(resolve => { finish = resolve })
   fireEvent.click(view.getByRole('button', { name: '새로고침' }))
@@ -87,7 +133,7 @@ it('reads the linked instance outside the first page, retaining it read-only unt
 
 it('never substitutes another instance or offers to act on it when a link has expired', async () => {
   const replacement = row(linked.schedule_id, 'new-id', 'Replacement')
-  page = { status: 'ok', requests: [first, replacement] }
+  page = { requests: [first, replacement] }
   readDetail = () => detail(replacement)
   const view = open()
   await view.findByText(/예약이 바뀌었습니다/)
@@ -99,7 +145,7 @@ it('never substitutes another instance or offers to act on it when a link has ex
 })
 
 it('opens the same notification again after a different item was selected', async () => {
-  page = { status: 'ok', requests: [first, linked] }
+  page = { requests: [first, linked] }
   const view = open()
   const detailText = () => view.container.querySelector('.md-detail')?.textContent
   await waitFor(() => expect(detailText()).toContain('Meeting'))
@@ -110,7 +156,7 @@ it('opens the same notification again after a different item was selected', asyn
   act(() => { navigate(link) })
   await waitFor(() => expect(detailText()).toContain('Meeting'))
   expect(routeAddress(currentRoute.value)).toBe(link)
-  expect(calls.filter(path => path === endpoint)).toHaveLength(1)
+  expect(pageCallsFor(false, 'keeper:desk')).toHaveLength(1)
 })
 
 it.each(['/work/schedules/agenda', '/work/schedules?instance=expired'])('rejects incomplete schedule identity %s', async path => {
@@ -142,7 +188,7 @@ it('follows the replacement instance returned by edit even outside the loaded pa
   expect(writes).toMatchObject([{ schedule_id: 'agenda', expected_schedule_instance_id: 'expected' }])
   expect(currentRoute.value.query.instance).toBe('edited')
   expect(view.getByRole('region', { name: '예약 상세' }).contains(document.activeElement)).toBe(true)
-  expect(calls).not.toContain(scheduleDetailPath(first.schedule_id))
+  expect(detailCallsFor(first.schedule_id)).toHaveLength(0)
 })
 
 it.each([
@@ -166,8 +212,8 @@ it.each([
   const filter = view.getByRole('combobox', { name: '예약 대상 Keeper' })
   filter.focus()
   await act(async () => finish(status === 200 ? await success() : Response.json({ error: 'late failure' }, { status })))
-  await waitFor(() => expect(calls.filter(path => path === scheduleDetailPath(first.schedule_id))).toHaveLength(2))
-  expect(calls.filter(path => path === scheduleDetailPath(linked.schedule_id))).toHaveLength(1)
+  await waitFor(() => expect(detailCallsFor(first.schedule_id)).toHaveLength(2))
+  expect(detailCallsFor(linked.schedule_id)).toHaveLength(1)
   expect((view.getByRole('button', { name: '수정' }) as HTMLButtonElement).disabled).toBe(false)
   expect(routeAddress(currentRoute.value)).toBe(other)
   expect(document.activeElement).toBe(filter)

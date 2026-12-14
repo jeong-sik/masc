@@ -26,6 +26,7 @@ import {
   sessionEpoch,
 } from '../core/auth'
 import { graphql, readInlineData } from 'relay-runtime'
+import { readOpenKeeperAsks } from '../api/keeper-asks-read'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../api/keeper-tool-approvals'
 import { fetchRelayQuery } from '../core/relay-environment'
 import { apiGet, apiMutate } from '../core/transport'
@@ -1302,27 +1303,13 @@ function fetchSingleHitlSource(
     })
   }
   if (key === 'asks') {
-    const parsersJob = loadHitlParsersSafe()
-    return apiGet<unknown>('/api/v1/keepers/asks?include_resolved=false', reqOpts).then(async (asksRes) => {
-      if (!isCurrent()) return
-      const parsersRes = asksRes.ok ? await parsersJob : null
+    return readOpenKeeperAsks(reqOpts).then((asksRes) => {
       if (!isCurrent()) return
       batch(() => {
-        if (asksRes.ok && parsersRes) {
+        if (asksRes.ok) {
           rejectedHitlSources.delete('asks')
-          if (!parsersRes.ok) {
-            setHitlSourceState('asks', { kind: 'failed', message: parsersRes.message })
-            recordHitlIncidentOnce('asks', 'Keeper asks decoder unavailable', parsersRes.message)
-            return
-          }
-          const decoded = parsersRes.parsers.decodeKeeperAsksWire(asksRes.value)
-          if (!decoded.ok) {
-            setHitlSourceState('asks', { kind: 'failed', message: decoded.error })
-            recordHitlIncidentOnce('asks', 'Keeper asks queue response invalid', decoded.error)
-            return
-          }
           clearHitlIncident('asks')
-          pendingAsks.value = decoded.asks.map((ask) => ({
+          pendingAsks.value = asksRes.value.map((ask) => ({
             askId: ask.askId,
             keeper: ask.keeper,
             prompt: ask.promptSummary ?? 'Keeper awaiting operator answer',
@@ -1332,8 +1319,7 @@ function fetchSingleHitlSource(
           }))
           setHitlSourceState('asks', { kind: 'ok' })
         } else if (
-          !asksRes.ok
-          && asksRes.error.kind !== 'epoch_stale'
+          asksRes.error.kind !== 'epoch_stale'
           && asksRes.error.kind !== 'aborted'
         ) {
           if (asksRes.error.kind === 'unauthorized') rejectedHitlSources.set('asks', startEpoch)

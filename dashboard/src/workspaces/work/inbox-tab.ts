@@ -51,10 +51,10 @@ import { ok } from '../../lib/result'
 import { decodeScheduleFailures, scheduleFailuresPath } from './schedule-observation'
 import { refreshPendingHitl, visibleInboxAsk } from '../../shell/shell-state'
 import { decodeAskAnswerRefusal, readAskAnswerRecorded } from '../../api/keeper-asks'
+import { readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { readKeeperToolApprovals } from '../../api/keeper-tool-approvals'
 import {
   decodeGateQueueStrict,
-  decodeKeeperAsksWire,
   readGateUnavailableReason,
 } from '../../api/hitl-decoders'
 import {
@@ -155,11 +155,11 @@ async function readToolApprovalWaits(signal: AbortSignal): Promise<Result<ToolAp
   return ok(waits)
 }
 
-function decodeKeeperAsks(raw: unknown): KeeperAskItem[] {
-  const decoded = decodeKeeperAsksWire(raw)
-  if (!decoded.ok) throw new Error(decoded.error)
+async function readOpenKeeperAsksRelay(signal: AbortSignal): Promise<Result<KeeperAskItem[], ApiError>> {
+  const res = await readOpenKeeperAsks({ signal })
+  if (!res.ok) return res
   const out: KeeperAskItem[] = []
-  for (const ask of decoded.asks) {
+  for (const ask of res.value) {
     if (ask.questions.length === 0) continue
     out.push({
       askId: ask.askId,
@@ -182,7 +182,7 @@ function decodeKeeperAsks(raw: unknown): KeeperAskItem[] {
       revision: ask.revision,
     })
   }
-  return out
+  return ok(out)
 }
 
 function decodeDecisionKind(v: unknown): GateResolvedAuditRow['decision'] | null {
@@ -462,9 +462,11 @@ const inboxReads = {
   keeper_ask: {
     key: 'work:inbox:keeper-asks',
     label: 'Keeper 질문',
-    path: '/api/v1/keepers/asks?include_resolved=false',
+    path: '/graphql',
     topics: ['ask', 'keeper_ask', 'keeper_asks_changed', 'keeper_waiting_inventory_changed'],
-    decode: decodeKeeperAsks,
+    decode: (): KeeperAskItem[] => {
+      throw new Error('keeper_ask reads via readOpenKeeperAsksRelay')
+    },
   },
   channel_gate: {
     key: 'work:inbox:channel-gate',
@@ -536,6 +538,7 @@ function refreshInboxSource(source: InboxSource, reason: FetchReason) {
   return resourceCache.fetch<unknown>(read.key, (signal) => {
     if (source === 'goal_confirmation') return readAwaitingGoalsRelay(signal)
     if (source === 'tool_approval') return readToolApprovalWaits(signal)
+    if (source === 'keeper_ask') return readOpenKeeperAsksRelay(signal)
     return source === 'channel_gate'
       ? apiGet<unknown>(read.path, { signal, bodyFormat: 'text',
           decode: (text) => read.decode(readGatePayload(text)) })
@@ -594,7 +597,7 @@ export function InboxTab(props: WorkspaceViewProps) {
   const [pendingAlwaysAllow, setPendingAlwaysAllow] = useState<'workspace' | 'external' | null>(null)
   const availableSources = canReadMember ? allInboxSources : noInboxSources
   const approvalsObs = resourceCache.observe<ToolApprovalWait[]>(inboxReads.tool_approval.key).value
-  const asksObs = resourceCache.observe<ReturnType<typeof decodeKeeperAsks>>(inboxReads.keeper_ask.key).value
+  const asksObs = resourceCache.observe<KeeperAskItem[]>(inboxReads.keeper_ask.key).value
   const gateObs = resourceCache.observe<ReturnType<typeof decodeGatePayload>>(inboxReads.channel_gate.key).value
   const goalsObs = resourceCache.observe<GoalItem[]>(inboxReads.goal_confirmation.key).value
   const scheduleFailuresObs = resourceCache.observe<ReturnType<typeof decodeScheduleFailures>>(inboxReads.schedule_failure.key).value

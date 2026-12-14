@@ -79,6 +79,16 @@ import {
   makeSignedOutSession,
 } from '../test-support/auth-session'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../test-support/keeper-tool-approvals'
+import {
+  gqlKeeperAsk,
+  gqlKeeperAsksListData,
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationPageData,
+  gqlScheduledAutomationUnavailableData,
+  isKeeperAsksOpenRead,
+  isScheduledAutomationPageRead,
+  parseGateGraphqlRequest,
+} from '../test-support/gate-graphql'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 
 const AUTH_METHODS = { google: true, github: true, local_operator: false } as const
@@ -93,28 +103,20 @@ const EMPTY_VERIFICATION_REQUESTS = {
 }
 
 const EMPTY_HITL: Readonly<Record<string, object>> = {
-  '/api/v1/keepers/asks': { asks: [] },
   '/api/v1/dashboard/gate': { approval_queue: [] },
   '/graphql': {
     data: {
       planning: { __typename: 'PlanningSnapshot', goals: [] },
       verificationRequests: EMPTY_VERIFICATION_REQUESTS,
       ...keeperToolApprovalsData(),
+      ...gqlKeeperAsksListData(),
+      ...gqlScheduledAutomationPageData(),
     },
   },
 }
 
 const EMPTY_ACTIVE_SCHEDULES = {
-  status: 'ok',
-  schedule_store_known: true,
-  schedule_store_read_error: null,
-  active_only_selector: true,
-  request_count: 0,
-  request_limit: 20,
-  truncated: false,
-  counts: {},
-  fsm: { state: 'idle', active_count: 0, terminal_count: 0 },
-  requests: [],
+  data: gqlScheduledAutomationPageData(),
 }
 
 function hitlJson(payload: object, status = 200): Response {
@@ -297,7 +299,6 @@ describe('Proposal A+ Shell components', () => {
     const firstRead = new Promise<void>((resolve) => { release = resolve })
     let recovered = false
     const blockedStatuses: Readonly<Record<string, number>> = {
-      '/api/v1/keepers/asks': 403,
       '/api/v1/dashboard/gate': 404,
       '/graphql': 403,
     }
@@ -615,25 +616,25 @@ describe('Proposal A+ Shell components', () => {
       if (url.startsWith('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
         return json({ data: { dashboardShell: { counts: { keepers: 3, tasks: 7, agents: 2 } } } })
       }
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+      if (isScheduledAutomationPageRead(url)) {
         return json({
-          ...EMPTY_ACTIVE_SCHEDULES,
-          request_count: 2,
-          truncated: true,
-          requests: [
-            {
-              schedule_id: 'sc-1',
-              status: 'scheduled',
-              payload_keeper_name: 'sangsu',
-              payload_summary: 'Nightly patrol',
-              next_due_at: 1795651200,
-              next_due_at_iso: '2026-11-26T00:00:00Z',
-            },
-          ],
+          data: gqlScheduledAutomationPageData(
+            [
+              gqlScheduleRequestFromRest({
+                schedule_id: 'sc-1',
+                status: 'scheduled',
+                payload_keeper_name: 'sangsu',
+                payload_summary: 'Nightly patrol',
+                next_due_at: 1795651200,
+                next_due_at_iso: '2026-11-26T00:00:00Z',
+              }),
+            ],
+            { requestCount: 2, truncated: true },
+          ),
         })
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [{ id: 'g-1', keeper_name: 'sangsu', tool_name: 'masc_git_push', sequence: 1, phase: 'human_required', waiting_s: 42, requested_at: 1800000000.5 }] })
       if (url.startsWith('/graphql')) {
         return json({
@@ -693,7 +694,7 @@ describe('Proposal A+ Shell components', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData() })
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
       if (url.includes('/graphql')) {
         return json({
           data: {
@@ -736,9 +737,24 @@ describe('Proposal A+ Shell components', () => {
           }]),
         }))
       }
-      if (url.includes('/api/v1/keepers/asks')) {
+      if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(json({
-          asks: [{ ask_id: 'ask-fast-1', keeper: 'sangsu', resolution: { state: 'open' }, question: 'Proceed?' }],
+          data: gqlKeeperAsksListData([
+            gqlKeeperAsk({
+              askId: 'ask-fast-1',
+              keeper: 'sangsu',
+              questions: [
+                {
+                  questionId: 'q1',
+                  header: '확인',
+                  prompt: 'Proceed?',
+                  mode: 'SINGLE',
+                  freeText: { allowed: false, hint: null },
+                  choices: [],
+                },
+              ],
+            }),
+          ]),
         }))
       }
       if (url.includes('/api/v1/dashboard/gate')) return Promise.resolve(json({ approval_queue: [] }))
@@ -768,7 +784,7 @@ describe('Proposal A+ Shell components', () => {
     await refreshPendingHitl(fetchImpl)
     fetchImpl.mockClear()
     await refreshPendingHitl(fetchImpl, { sources: ['asks', 'approvals'] })
-    expect(fetchImpl.mock.calls.map(([url]) => new URL(String(url), location.href).pathname)).toEqual(['/api/v1/keepers/asks'])
+    expect(fetchImpl.mock.calls.map(([url]) => parseGateGraphqlRequest(String(url))?.op)).toEqual(['KeeperAsksOpenQuery'])
     reject = false
     await refreshPendingHitl(fetchImpl)
     fetchImpl.mockClear()
@@ -871,7 +887,8 @@ describe('Proposal A+ Shell components', () => {
           }]),
         })
       }
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
+      if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
       if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
@@ -884,14 +901,14 @@ describe('Proposal A+ Shell components', () => {
           },
         })
       }
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
       return json({})
     })
     vi.stubGlobal('fetch', unifiedFetch)
 
     await refreshPendingHitl(unifiedFetch as unknown as typeof fetch)
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
+    expect(requestedUrls.some(isKeeperAsksOpenRead)).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
 
     await act(async () => {
       render(h('div', {}, h(FastApprovalStrip, {}), h(QueueContextOverlayBody, {})), { container })
@@ -917,8 +934,8 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
         return json({ data: { dashboardShell: { counts: { keepers: 2, tasks: 4, agents: 1 } } } })
       }
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) return json(EMPTY_ACTIVE_SCHEDULES)
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (isScheduledAutomationPageRead(url)) return json(EMPTY_ACTIVE_SCHEDULES)
+      if (isKeeperAsksOpenRead(url)) return json({ data: gqlKeeperAsksListData() })
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
       if (url.includes('/graphql')) {
         return json({
@@ -962,7 +979,7 @@ describe('Proposal A+ Shell components', () => {
       if (url.includes('/graphql') && url.includes('QueueContextOverlayShellQuery')) {
         return json({ data: { dashboardShell: { counts: { keepers: 1, tasks: 2, agents: 1 } } } })
       }
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+      if (isScheduledAutomationPageRead(url)) {
         return json(EMPTY_ACTIVE_SCHEDULES)
       }
       if (url.includes('ShellVerificationRequestsQuery')) {
@@ -1107,7 +1124,7 @@ describe('Proposal A+ Shell components', () => {
         const calls: AbortSignal[] = []
         vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
           const url = String(input)
-          if (!url.includes(page)) return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
+          if (!isScheduledAutomationPageRead(url)) return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
           calls.push(init!.signal!)
           if (calls.length > 1) return hitlJson(EMPTY_ACTIVE_SCHEDULES)
           return new Promise<Response>((_, reject) => {
@@ -1132,8 +1149,8 @@ describe('Proposal A+ Shell components', () => {
     it('reports a missing schedule array as unavailable', async () => {
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-          return hitlJson({ ...EMPTY_ACTIVE_SCHEDULES, requests: undefined })
+        if (isScheduledAutomationPageRead(url)) {
+          return hitlJson({ data: gqlScheduledAutomationPageData([], { requests: null }) })
         }
         return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
       }))
@@ -1162,7 +1179,7 @@ describe('Proposal A+ Shell components', () => {
       }))
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/scheduled-automation?active_only=true')) {
+        if (isScheduledAutomationPageRead(url)) {
           return new Promise<Response>(resolve => { reads.push(resolve) })
         }
         return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
@@ -1174,9 +1191,9 @@ describe('Proposal A+ Shell components', () => {
         await waitFor(() => expect(reads).toHaveLength(1))
         expect(container.textContent).toContain('예약 불러오는 중')
         await act(async () => reads[0]!(hitlJson({
-          ...EMPTY_ACTIVE_SCHEDULES,
-          request_count: 1,
-          requests: [{ schedule_id: 'sc-2', status: 'scheduled', payload_summary: 'Patrol sample' }],
+          data: gqlScheduledAutomationPageData([
+            gqlScheduleRequestFromRest({ schedule_id: 'sc-2', status: 'scheduled', payload_summary: 'Patrol sample' }),
+          ], { requestCount: 1 }),
         })))
         await waitFor(() => expect(container.textContent).toContain('Patrol sample'))
         expect(container.textContent).toContain('Upcoming Schedules (1)')
@@ -1186,9 +1203,7 @@ describe('Proposal A+ Shell components', () => {
         expect(container.textContent).toContain('예약 갱신 중')
         expect(container.textContent).toContain('Patrol sample')
         await act(async () => reads[1]!(hitlJson({
-          status: 'unknown',
-          schedule_store_known: false,
-          schedule_store_read_error: 'ledger offline',
+          data: gqlScheduledAutomationUnavailableData('ledger offline'),
         })))
         await waitFor(() => expect(container.textContent).toContain('ledger offline'))
         expect(container.textContent).toContain('Patrol sample')
@@ -1226,20 +1241,25 @@ describe('Proposal A+ Shell components', () => {
       ])
       vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
-        if (url.includes('/api/v1/dashboard/scheduled-automation?active_only=true')) {
+        if (isScheduledAutomationPageRead(url)) {
           return new Promise<Response>(finish => { reads.push({ url, signal: init?.signal ?? null, finish }) })
         }
         return hitlJson(Object.entries(EMPTY_HITL).find(([path]) => url.includes(path))?.[1] ?? {})
       }))
       const page = (id: string) => hitlJson({
-        ...EMPTY_ACTIVE_SCHEDULES, request_count: 1,
-        requests: [{ schedule_id: id, payload_summary: id, status: 'scheduled' }],
+        data: gqlScheduledAutomationPageData([
+          gqlScheduleRequestFromRest({ schedule_id: id, payload_summary: id, status: 'scheduled' }),
+        ], { requestCount: 1 }),
       })
       void startObserverStream({ fetchImpl: observerFetch })
       try {
         await act(async () => { render(h(QueueContextOverlayBody, {}), { container }) })
         await waitFor(() => expect(reads).toHaveLength(1))
-        expect(reads[0]?.url).toBe('/ws/alpha/api/v1/dashboard/scheduled-automation?active_only=true')
+        expect(reads[0]?.url.startsWith('/ws/alpha/graphql?')).toBe(true)
+        expect(parseGateGraphqlRequest(reads[0]!.url)).toEqual({
+          op: 'ScheduledAutomationPageQuery',
+          vars: { activeOnly: true, payloadTarget: null, cursor: null },
+        })
         await act(async () => reads[0]!.finish(page('Alpha patrol')))
         await waitFor(() => expect(container.textContent).toContain('Alpha patrol'))
 
@@ -1249,7 +1269,11 @@ describe('Proposal A+ Shell components', () => {
         expect(container.textContent).not.toContain('Alpha patrol')
         expect(reads[1]?.signal?.aborted).toBe(true)
         await waitFor(() => expect(reads).toHaveLength(3))
-        expect(reads[2]?.url).toBe('/ws/beta/api/v1/dashboard/scheduled-automation?active_only=true')
+        expect(reads[2]?.url.startsWith('/ws/beta/graphql?')).toBe(true)
+        expect(parseGateGraphqlRequest(reads[2]!.url)).toEqual({
+          op: 'ScheduledAutomationPageQuery',
+          vars: { activeOnly: true, payloadTarget: null, cursor: null },
+        })
         await act(async () => reads[2]!.finish(page('Beta patrol')))
         await waitFor(() => expect(container.textContent).toContain('Beta patrol'))
         await act(async () => reads[1]!.finish(page('Alpha late patrol')))
@@ -1998,7 +2022,7 @@ describe('Proposal A+ Shell components', () => {
           })
         })
       }
-      if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
+      if (isKeeperAsksOpenRead(url)) return okJson({ data: gqlKeeperAsksListData() })
       if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
       if (url.includes('/graphql')) {
         return okJson({
@@ -2154,7 +2178,7 @@ describe('Proposal A+ Shell components', () => {
           data: keeperToolApprovalsData([{ approvalId: 'apr-retried', keeper: 'k1', toolCallId: 'tc-9', tool: 'bash' }]),
         })
       }
-      if (url.includes('/api/v1/keepers/asks')) return okJson({ ok: true, asks: [] })
+      if (isKeeperAsksOpenRead(url)) return okJson({ data: gqlKeeperAsksListData() })
       if (url.includes('/api/v1/dashboard/gate')) return okJson({ ok: true, pending: [] })
       if (url.includes('/graphql')) {
         return okJson({

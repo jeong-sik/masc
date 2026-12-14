@@ -34,6 +34,17 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetPortraitCacheForTests } from '../../lib/portrait-cache'
 import { shellToasts } from '../../shell/shell-state'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import {
+  gqlKeeperAskFromRest,
+  gqlKeeperAsksListData,
+  gqlScheduleRequestFromRest,
+  gqlScheduledAutomationDetailData,
+  gqlScheduledAutomationPageData,
+  isKeeperAsksOpenRead,
+  isScheduledAutomationDetailRead,
+  isScheduledAutomationPageRead,
+  parseGateGraphqlRequest,
+} from '../../test-support/gate-graphql'
 import { isKeeperToolApprovalsRead, keeperToolApprovalsData } from '../../test-support/keeper-tool-approvals'
 import {
   WorkWorkspace,
@@ -1468,6 +1479,9 @@ describe('workspaces/work', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         calls.push({ url, method: init?.method ?? 'GET' })
+        if (isScheduledAutomationPageRead(url)) {
+          return jsonResponse({ data: gqlScheduledAutomationPageData([]) })
+        }
         if (url.startsWith('/graphql')) {
           const asked = typeof init?.body === 'string' ? init.body : url
           if (asked.includes('GoalsTabGoalsQuery')) {
@@ -1490,7 +1504,6 @@ describe('workspaces/work', () => {
         if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
           return jsonResponse({ entries: [], has_more: false, next_cursor: null })
         }
-        if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ status: 'ok', requests: [] })
         return jsonResponse({ error: 'unsupported_route' }, 404)
       }) as typeof fetch
 
@@ -1537,14 +1550,21 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isTasksGql(url)) return execution.clone()
-      if (url.startsWith('/graphql')) return (await planning).clone()
-      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
+      if (isScheduledAutomationPageRead(url)) {
         return jsonResponse({
-          schedule_store_known: true,
-          status: 'ok',
-          requests: [{ schedule_id: 'sched-ready', payload_summary: 'Observed schedule' }],
+          data: gqlScheduledAutomationPageData([
+            gqlScheduleRequestFromRest({ schedule_id: 'sched-ready', payload_summary: 'Observed schedule' }),
+          ]),
         })
       }
+      if (isScheduledAutomationDetailRead(url)) {
+        return jsonResponse({
+          data: gqlScheduledAutomationDetailData(
+            gqlScheduleRequestFromRest({ schedule_id: 'sched-ready', payload_summary: 'Observed schedule' }),
+          ),
+        })
+      }
+      if (url.startsWith('/graphql')) return (await planning).clone()
       return jsonResponse({})
     }) as typeof fetch
     render(
@@ -1606,11 +1626,11 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-100', title: 'Second task fast', status: 'claimed', assignee: 'sangsu', priority: 2, goalId: null }),
         ]))
       }
+      if (isScheduledAutomationPageRead(url)) {
+        return Promise.resolve(jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) }))
+      }
       if (url.startsWith('/graphql')) {
         return Promise.resolve(gqlPlanning())
-      }
-      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) {
-        return Promise.resolve(jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, requests: [], truncated: false }))
       }
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         if (url.includes('task_id=task-99') && !url.includes('cursor=')) {
@@ -1687,9 +1707,9 @@ describe('workspaces/work', () => {
         approvalReads += 1
         return rejectApprovals ? jsonResponse({}, 401) : jsonResponse({ data: keeperToolApprovalsData() })
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
+      if (isKeeperAsksOpenRead(url)) {
         askReads += 1
-        return jsonResponse({ asks: [] })
+        return jsonResponse({ data: gqlKeeperAsksListData() })
       }
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({ approval_queue: [], recent_resolved: [] })
@@ -1815,10 +1835,10 @@ describe('workspaces/work', () => {
         }
         return jsonResponse(receipt, status)
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
+      if (isKeeperAsksOpenRead(url)) {
         askReads += 1
         // Return the same snapshot again to verify the draft independently of row removal.
-        return jsonResponse({ asks: [ask] })
+        return jsonResponse({ data: gqlKeeperAsksListData([gqlKeeperAskFromRest(ask)]) })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       if (url.startsWith('/api/v1/dashboard/gate')) return jsonResponse({ approval_queue: [], recent_resolved: [] })
@@ -1861,11 +1881,13 @@ describe('workspaces/work', () => {
           recent_resolved: [],
         })
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
-        return jsonResponse({ asks: [{
-          ask_id: 'release-question', keeper: 'reviewer',
-          questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
-        }] })
+      if (isKeeperAsksOpenRead(url)) {
+        return jsonResponse({
+          data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
+            ask_id: 'release-question', keeper: 'reviewer',
+            questions: [{ question_id: 'scope', prompt: 'Which release?', mode: 'single', choices: [] }],
+          })]),
+        })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
       return jsonResponse({ goals: [] })
@@ -1909,7 +1931,7 @@ describe('workspaces/work', () => {
       if (isKeeperToolApprovalsRead(url)) {
         return jsonResponse(approvalBody)
       }
-      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/gate')) return (await gateRead).clone()
       return jsonResponse({})
@@ -1992,7 +2014,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({
@@ -2063,7 +2085,8 @@ describe('workspaces/work', () => {
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return raw(`{"approval_queue_state":{"state":"ready"},"approval_queue":[{"id":"gate","keeper_name":"k","tool_name":"gate-tool","sequence":1,"input":${source},"input_preview":"truncated…"}],"recent_resolved_state":{"state":"ready"},"recent_resolved":[]}`)
       }
-      return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      return jsonResponse({ goals: [] })
     }) as typeof fetch
     render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
@@ -2110,7 +2133,8 @@ describe('workspaces/work', () => {
           }))),
         })
       }
-      return jsonResponse(url.includes('/asks') ? { asks: [] } : { goals: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      return jsonResponse({ goals: [] })
     }) as typeof fetch
     render(html`<${WorkWorkspace} subroute="inbox" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
@@ -2150,13 +2174,11 @@ describe('workspaces/work', () => {
           ]),
         })
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
+      if (isKeeperAsksOpenRead(url)) {
         if (waitForNewEpoch) return new Promise<Response>(() => {})
         return jsonResponse({
-          scope: 'fleet',
-          open_count: 1,
-          asks: [
-            {
+          data: gqlKeeperAsksListData([
+            gqlKeeperAskFromRest({
               ask_id: 'ask-55',
               keeper: 'sangsu',
               revision: 'ask-rev-2',
@@ -2180,8 +2202,8 @@ describe('workspaces/work', () => {
                   free_text: { allowed: true, hint: 'optional note' },
                 },
               ],
-            },
-          ],
+            }),
+          ]),
         })
       }
       if (url.startsWith('/api/v1/dashboard/gate')) {
@@ -2312,6 +2334,8 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       fetchedUrls.push(url)
+      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url.startsWith('/graphql')) {
         return gqlPlanning([
           gqlGoal({
@@ -2324,8 +2348,6 @@ describe('workspaces/work', () => {
           }),
         ])
       }
-      if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({
           approval_queue_state: { state: 'ready' },
@@ -2344,7 +2366,8 @@ describe('workspaces/work', () => {
     await flushUi()
 
     expect(fetchedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
-    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(true)
+    expect(fetchedUrls.some(isKeeperAsksOpenRead)).toBe(true)
+    expect(fetchedUrls.some((u) => u.startsWith('/api/v1/keepers/asks'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/dashboard/gate'))).toBe(true)
     expect(fetchedUrls.some((u) => u.startsWith('/api/v1/goals/confirmation'))).toBe(false)
     expect(fetchedUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
@@ -2527,7 +2550,8 @@ describe('workspaces/work', () => {
   it('retains access to task verification and to the full, paginated schedule history on separate tabs', async () => {
     authSession.value = makeSignedInSession({ role: 'admin' })
     const requestedUrls: string[] = []
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+    const requestedScheduleVars: Record<string, unknown>[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       requestedUrls.push(url)
       if (isTasksGql(url)) {
@@ -2558,38 +2582,52 @@ describe('workspaces/work', () => {
           ],
         })
       }
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
-        return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-unlinked-1', events: [], next_cursor: null })
-      }
-      if (url.includes('/api/v1/dashboard/scheduled-automation?active_only=false')) {
+      const parsed = parseGateGraphqlRequest(input, init)
+      if (parsed?.op === 'ScheduledAutomationPageQuery') {
+        requestedScheduleVars.push(parsed.vars)
+        if (parsed.vars.activeOnly === false) {
+          return jsonResponse({
+            data: gqlScheduledAutomationPageData([
+              gqlScheduleRequestFromRest({
+                schedule_id: 'sched-hist-1',
+                status: 'completed',
+                payload_keeper_name: 'sangsu',
+                payload_summary: 'Completed run',
+                due_at: 1795478400,
+                due_at_iso: '2026-11-24T00:00:00Z',
+              }),
+            ], {
+              activeOnlySelector: false,
+              requestCount: 50,
+              truncated: true,
+            }),
+          })
+        }
         return jsonResponse({
-          status: 'ok',
-          schedule_store_known: true,
-          schedule_store_read_error: null,
-          request_count: 50,
-          truncated: true,
-          requests: [
-            {
+          data: gqlScheduledAutomationPageData([], {
+            activeOnlySelector: true,
+            requestCount: 0,
+            truncated: false,
+          }),
+        })
+      }
+      if (parsed?.op === 'ScheduledAutomationDetailQuery') {
+        return jsonResponse({
+          data: gqlScheduledAutomationDetailData(
+            gqlScheduleRequestFromRest({
               schedule_id: 'sched-hist-1',
               status: 'completed',
               payload_keeper_name: 'sangsu',
               payload_summary: 'Completed run',
               due_at: 1795478400,
               due_at_iso: '2026-11-24T00:00:00Z',
-            },
-          ],
+            }),
+          ),
         })
       }
-      if (url.includes('/api/v1/dashboard/scheduled-automation?active_only=true')) {
-        return jsonResponse({
-          status: 'ok',
-          schedule_store_known: true,
-          schedule_store_read_error: null,
-          request_count: 0,
-          truncated: false,
-          requests: [],
-        })
+      if (url.startsWith('/graphql')) return gqlPlanning()
+      if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
+        return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-unlinked-1', events: [], next_cursor: null })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -2625,7 +2663,8 @@ describe('workspaces/work', () => {
     allHistBtn.click()
     await flushUi(4)
 
-    expect(requestedUrls.some((u) => u.includes('active_only=false'))).toBe(true)
+    expect(requestedScheduleVars.some((vars) => vars.activeOnly === false)).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/scheduled-automation'))).toBe(false)
     expect(container.textContent).toContain('Completed run')
     expect(container.textContent).toContain('표시 제한으로 일부만 표시됩니다 (1 / 50건)')
   })
@@ -2686,7 +2725,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
-      if (url.startsWith('/api/v1/keepers/asks')) return Promise.resolve(jsonResponse({ asks: [] }))
+      if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({
           approval_queue: [],
@@ -2738,7 +2777,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn((input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
-      if (url.startsWith('/api/v1/keepers/asks')) return Promise.resolve(jsonResponse({ asks: [] }))
+      if (isKeeperAsksOpenRead(url)) return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
       }
@@ -2781,7 +2820,7 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return jsonResponse({ approval_queue: [], recent_resolved: [] })
       }
@@ -2854,13 +2893,13 @@ describe('workspaces/work', () => {
           }]),
         }))
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
+      if (isKeeperAsksOpenRead(url)) {
         return Promise.resolve(jsonResponse({
-          asks: [{
+          data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
             ask_id: 'ask-old', keeper: 'fixture-asker', revision: 'ask-rev-1', asked_at: nowSec - 3000,
             resolution: { state: 'open' },
             questions: [{ question_id: 'q-1', header: 'Old question', prompt: 'Still open?', mode: 'single', choices: [], free_text: { allowed: true, hint: null } }],
-          }],
+          })]),
         }))
       }
       if (url.startsWith('/api/v1/dashboard/gate')) {
@@ -2901,8 +2940,8 @@ describe('workspaces/work', () => {
         if (approvalCalls === 1) return Promise.resolve(jsonResponse({ data: keeperToolApprovalsData() }))
         return new Promise<Response>((resolve) => { resolveSecondApprovals = resolve })
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
-        return Promise.resolve(jsonResponse({ asks: [] }))
+      if (isKeeperAsksOpenRead(url)) {
+        return Promise.resolve(jsonResponse({ data: gqlKeeperAsksListData() }))
       }
       if (url.startsWith('/api/v1/dashboard/gate')) {
         return Promise.resolve(jsonResponse({ approval_queue: [], recent_resolved: [] }))
@@ -3415,12 +3454,12 @@ describe('workspaces/work', () => {
       let queued = true
       let finishFirstRead: (() => void) | undefined
       const scheduleId = 'schedule-queue-refresh'
-      globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        const url = new URL(String(input), 'https://example.test')
-        if (url.pathname !== '/api/v1/dashboard/scheduled-automation') {
+      globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const parsed = parseGateGraphqlRequest(input, init)
+        if (parsed?.op !== 'ScheduledAutomationPageQuery' && parsed?.op !== 'ScheduledAutomationDetailQuery') {
           return jsonResponse({ goals: [], tasks: [] })
         }
-        const request = {
+        const request = gqlScheduleRequestFromRest({
           schedule_id: scheduleId,
           schedule_instance_id: 'schedule-instance',
           status: 'scheduled',
@@ -3434,12 +3473,12 @@ describe('workspaces/work', () => {
                 turn_finished_disposition: 'completed',
               },
           keeper_queue_evidence: { projection_status: queued ? 'matched_pending' : 'matched_terminal_completed' },
-        }
-        if (url.searchParams.has('schedule_id')) {
+        })
+        if (parsed.op === 'ScheduledAutomationDetailQuery') {
           historyReads += 1
-          return jsonResponse({ status: 'found', schedule_id: scheduleId, request, wakes: [] })
+          return jsonResponse({ data: gqlScheduledAutomationDetailData(request, []) })
         }
-        const page = { status: 'ok', request_count: 1, requests: [request] }
+        const page = { data: gqlScheduledAutomationPageData([request], { requestCount: 1 }) }
         pageReads += 1
         if (phase === 'initial read' && pageReads === 1) {
           return new Promise<Response>((resolve) => { finishFirstRead = () => resolve(jsonResponse(page)) })
@@ -3515,26 +3554,23 @@ describe('workspaces/work', () => {
         ])
       }
       if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      const nightlyReq = gqlScheduleRequestFromRest({
+        schedule_id: 'sched-1',
+        status: 'pending',
+        payload_keeper_name: 'sangsu',
+        payload_summary: 'Nightly run',
+        due_at: 1795478400,
+        due_at_iso: '2026-11-24T00:00:00Z',
+      })
+      if (isScheduledAutomationPageRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationPageData([nightlyReq], { requestCount: 1, truncated: false }) })
+      }
+      if (isScheduledAutomationDetailRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationDetailData(nightlyReq) })
+      }
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
-      }
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-        return jsonResponse({
-          status: 'ok',
-          schedule_store_known: true,
-          schedule_store_read_error: null,
-          request_count: 1,
-          truncated: false,
-          requests: [{
-            schedule_id: 'sched-1',
-            status: 'pending',
-            payload_keeper_name: 'sangsu',
-            payload_summary: 'Nightly run',
-            due_at: 1795478400,
-            due_at_iso: '2026-11-24T00:00:00Z',
-          }],
-        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -3573,10 +3609,10 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-cancelled', title: 'Stopped task', status: 'cancelled', priority: 1, goalId: null }),
         ])
       }
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-        return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
+      if (isScheduledAutomationPageRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -3610,10 +3646,10 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-middle', title: 'Claimed forty minutes ago', status: 'claimed', priority: 1, goalId: null, lastTransitionAt: minutesAgo(40) }),
         ])
       }
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-        return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
+      if (isScheduledAutomationPageRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -3665,10 +3701,10 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (isTasksGql(url)) return gqlTasks(executionRows)
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-        return jsonResponse({ status: 'ok', schedule_store_known: true, schedule_store_read_error: null, request_count: 0, truncated: false, requests: [] })
+      if (isScheduledAutomationPageRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({})
     }) as typeof fetch
 
@@ -3711,15 +3747,12 @@ describe('workspaces/work', () => {
         ])
       }
       if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
+      if (isScheduledAutomationPageRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationPageData([], { requestCount: 0, truncated: false }) })
+      }
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
-      }
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-        return jsonResponse({
-          status: 'ok', schedule_store_known: true, schedule_store_read_error: null,
-          request_count: 0, truncated: false, requests: [],
-        })
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4231,6 +4264,7 @@ describe('workspaces/work', () => {
         const rpc = JSON.parse(String(init.body)) as { id?: unknown }
         return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: '{"ok":true}' }] } })
       }
+      if (isScheduledAutomationPageRead(url)) return jsonResponse({ data: gqlScheduledAutomationPageData([]) })
       if (url.startsWith('/graphql')) {
         if (asked.includes('GoalsTabReadsVerificationRequestsQuery') || asked.includes('TaskVerificationsReadQuery')) {
           return gqlVerificationRequests()
@@ -4252,7 +4286,6 @@ describe('workspaces/work', () => {
         if (asked.includes('TaskSourcesExecutionQuery')) return gqlTasks([])
         return gqlPlanning()
       }
-      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
       if (url.startsWith('/api/v1/candle/ledger')) {
         return jsonResponse({
           schema_version: 1,
@@ -4372,15 +4405,15 @@ describe('workspaces/work', () => {
         postedApproval = true
         return jsonResponse({ settled: true })
       }
-      if (url.startsWith('/api/v1/keepers/asks')) {
+      if (isKeeperAsksOpenRead(url)) {
         return jsonResponse({
-          asks: [{
+          data: gqlKeeperAsksListData([gqlKeeperAskFromRest({
             ask_id: 'ask-local-1',
             keeper: 'sangsu',
             asked_at: 1_700_000_000,
             revision: '1',
             questions: [{ question_id: 'q1', header: 'Confirm', prompt: 'Proceed?', mode: 'single', choices: [] }],
-          }],
+          })]),
         })
       }
       if (url.startsWith('/api/v1/dashboard/gate')) {
@@ -4487,20 +4520,25 @@ describe('workspaces/work', () => {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = String(input)
         if (isTasksGql(url)) return gqlTasks([])
-        if (url.startsWith('/graphql')) return gqlPlanning()
-        if (url.includes('/api/v1/dashboard/scheduled-automation')) {
+        const doneReq = gqlScheduleRequestFromRest({
+          schedule_id: 'sched-done-1',
+          status: 'completed',
+          payload_keeper_name: 'sangsu',
+          payload_summary: 'Done run',
+        })
+        if (isScheduledAutomationPageRead(url)) {
           scheduleFetches += 1
           return jsonResponse({
-            status: 'ok',
-            schedule_store_known: true,
-            schedule_store_read_error: null,
-            request_count: scheduleFetches === 1 ? 1 : 0,
-            truncated: false,
-            requests: scheduleFetches === 1
-              ? [{ schedule_id: 'sched-done-1', status: 'completed', payload_keeper_name: 'sangsu', payload_summary: 'Done run' }]
-              : [],
+            data: gqlScheduledAutomationPageData(
+              scheduleFetches === 1 ? [doneReq] : [],
+              { requestCount: scheduleFetches === 1 ? 1 : 0, truncated: false },
+            ),
           })
         }
+        if (isScheduledAutomationDetailRead(url)) {
+          return jsonResponse({ data: gqlScheduledAutomationDetailData(doneReq) })
+        }
+        if (url.startsWith('/graphql')) return gqlPlanning()
         if (url.includes('/api/v1/dashboard/schedule/prune') && init?.method === 'POST') {
           pruneCalls += 1
           return jsonResponse({ ok: true, pruned_count: 3 })
@@ -4563,17 +4601,19 @@ describe('workspaces/work', () => {
             gqlTask({ id: 'task-1', title: 'Sample task', status: 'todo', priority: 2, goalId: null }),
           ])
         }
-        if (url.startsWith('/graphql')) return gqlPlanning()
-        if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-          return jsonResponse({
-            status: 'ok',
-            schedule_store_known: true,
-            schedule_store_read_error: null,
-            request_count: 1,
-            truncated: false,
-            requests: [{ schedule_id: 'sched-1', status: 'scheduled', payload_keeper_name: 'sangsu', payload_summary: 'Active run' }],
-          })
+        const activeReq = gqlScheduleRequestFromRest({
+          schedule_id: 'sched-1',
+          status: 'scheduled',
+          payload_keeper_name: 'sangsu',
+          payload_summary: 'Active run',
+        })
+        if (isScheduledAutomationPageRead(url)) {
+          return jsonResponse({ data: gqlScheduledAutomationPageData([activeReq], { requestCount: 1, truncated: false }) })
         }
+        if (isScheduledAutomationDetailRead(url)) {
+          return jsonResponse({ data: gqlScheduledAutomationDetailData(activeReq) })
+        }
+        if (url.startsWith('/graphql')) return gqlPlanning()
         return jsonResponse({})
       }) as typeof fetch
 
@@ -4605,20 +4645,22 @@ describe('workspaces/work', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       if (isTasksGql(url)) return gqlTasks([])
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.includes('/api/v1/dashboard/scheduled-automation')) {
-        if (deferReload && url.includes('active_only=')) {
+      const doneReq = gqlScheduleRequestFromRest({
+        schedule_id: 'sched-done-1',
+        status: 'completed',
+        payload_keeper_name: 'sangsu',
+        payload_summary: 'Done run',
+      })
+      if (isScheduledAutomationPageRead(url)) {
+        if (deferReload) {
           await new Promise<void>((resolve) => { resolveReload = resolve })
         }
-        return jsonResponse({
-          status: 'ok',
-          schedule_store_known: true,
-          schedule_store_read_error: null,
-          request_count: 1,
-          truncated: false,
-          requests: [{ schedule_id: 'sched-done-1', status: 'completed', payload_keeper_name: 'sangsu', payload_summary: 'Done run' }],
-        })
+        return jsonResponse({ data: gqlScheduledAutomationPageData([doneReq], { requestCount: 1, truncated: false }) })
       }
+      if (isScheduledAutomationDetailRead(url)) {
+        return jsonResponse({ data: gqlScheduledAutomationDetailData(doneReq) })
+      }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.includes('/api/v1/dashboard/schedule/prune') && init?.method === 'POST') {
         return await new Promise<Response>((resolve) => {
           resolvePrunes.push(resolve)
@@ -4777,8 +4819,8 @@ describe('workspaces/work', () => {
         })
       }
       if (isKeeperToolApprovalsRead(url)) return jsonResponse({ data: keeperToolApprovalsData() })
-      if (url.startsWith('/api/v1/keepers/asks')) return jsonResponse({ asks: [] })
-      if (url.startsWith('/api/v1/dashboard/scheduled-automation')) return jsonResponse({ schedules: [] })
+      if (isKeeperAsksOpenRead(url)) return jsonResponse({ data: gqlKeeperAsksListData() })
+      if (isScheduledAutomationPageRead(url)) return jsonResponse({ data: gqlScheduledAutomationPageData([]) })
       if (url.startsWith('/api/v1/dashboard/gate/retry') && method === 'POST') {
         return jsonResponse({ ok: true, id: 'gate-1' })
       }

@@ -8,20 +8,18 @@
  */
 
 import { graphql } from 'relay-runtime'
-import { decodeKeeperAsksWire } from '../../api/hitl-decoders'
+import { readKeeperAskResolutionRelay, readOpenKeeperAsks } from '../../api/keeper-asks-read'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
-import { apiGet, type ApiError } from '../../core/transport'
+import type { ApiError } from '../../core/transport'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { readInstantMs } from '../../lib/format-time'
 import { err, ok, type Result } from '../../lib/result'
 import type { FeedBoardPostsQuery } from '../../__generated__/FeedBoardPostsQuery.graphql'
 import type { FeedTasksQuery } from '../../__generated__/FeedTasksQuery.graphql'
 import type { BoardPostItem } from '../../workspaces/knowledge/types'
-import {
-  decodeSchedulesResponse,
-  type ScheduleRow,
-} from '../../workspaces/work/schedule-observation'
+import type { ScheduleRow } from '../../workspaces/work/schedule-observation'
+import { fetchScheduledAutomationFeedPage } from '../../workspaces/work/schedule-relay'
 import { taskTopics } from '../../workspaces/work/task-sources'
 import type { RejectionDelivery, TaskStatus, UnansweredRejection } from '../../workspaces/work/types'
 import type { AskResolutionFeed, BoardFeedPost, OpenAskFeedRow, TaskFeedItem } from './diff'
@@ -33,10 +31,6 @@ const boardKey = 'shell:notifications:board'
 const tasksKey = 'shell:notifications:tasks'
 const asksKey = 'shell:notifications:asks'
 const schedulesKey = 'shell:notifications:schedules'
-
-const OPEN_ASKS_PATH = '/api/v1/keepers/asks?include_resolved=false'
-/** Active rows only: a finished run is read from `lastWake`, an ended one from its absence. */
-const SCHEDULES_PATH = '/api/v1/dashboard/scheduled-automation?active_only=true'
 
 /** The Board tab's default view (signal-only, system posts out), shorter. */
 const feedBoardPostsQuery = graphql`
@@ -173,36 +167,9 @@ async function fetchBoardFeed(signal: AbortSignal): Promise<Result<readonly Boar
   return ok(posts)
 }
 
-function decodeOpenAsks(raw: unknown): OpenAskFeedRow[] {
-  const decoded = decodeKeeperAsksWire(raw)
-  if (!decoded.ok) throw new Error(decoded.error)
-  return decoded.asks.map((ask) => ({
-    askId: ask.askId,
-    keeper: ask.keeper,
-    promptSummary: ask.promptSummary,
-  }))
-}
-
 interface ScheduleFeed {
   readonly rows: readonly ScheduleRow[]
   readonly complete: boolean
-}
-
-function decodeScheduleFeed(raw: unknown): ScheduleFeed {
-  const page = decodeSchedulesResponse(raw)
-  if (page.state === 'unavailable') throw new Error(page.reason)
-  if (!isRecord(raw) || !Array.isArray(raw.requests) || raw.payload_target_selector != null
-    || raw.page_cursor != null || (raw.active_only_selector !== undefined && raw.active_only_selector !== true)) {
-    throw new Error('요청한 활성 예약 목록과 응답 범위가 다릅니다.')
-  }
-  // Only the full active selection can prove a schedule ended. The workspace
-  // decoder skips malformed rows and falls back to the decoded count.
-  const size = page.rows.length
-  const complete = raw.requests.length === size && raw.next_cursor == null
-    && (raw.truncated === undefined || raw.truncated === false)
-    && (raw.request_count === undefined || raw.request_count === size)
-    && (page.counts.active === null || page.counts.active === size)
-  return { rows: page.rows, complete }
 }
 
 function options(reason: FetchReason) {
@@ -224,7 +191,17 @@ export async function readBoardFeed(reason: FetchReason): Promise<readonly Board
 export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly OpenAskFeedRow[] | null> {
   return valueOf(await resourceCache.fetch<readonly OpenAskFeedRow[]>(
     asksKey,
-    (signal) => apiGet<readonly OpenAskFeedRow[]>(OPEN_ASKS_PATH, { signal, decode: decodeOpenAsks }),
+    async (signal) => {
+      const res = await readOpenKeeperAsks({ signal })
+      if (!res.ok) return res
+      return ok(
+        res.value.map((ask) => ({
+          askId: ask.askId,
+          keeper: ask.keeper,
+          promptSummary: ask.promptSummary,
+        })),
+      )
+    },
     options(reason),
   ))
 }
@@ -232,7 +209,7 @@ export async function readOpenAsksFeed(reason: FetchReason): Promise<readonly Op
 export async function readSchedulesFeed(reason: FetchReason): Promise<ScheduleFeed | null> {
   return valueOf(await resourceCache.fetch<ScheduleFeed>(
     schedulesKey,
-    (signal) => apiGet<ScheduleFeed>(SCHEDULES_PATH, { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS, decode: decodeScheduleFeed }),
+    (signal) => fetchScheduledAutomationFeedPage({ signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS }),
     options(reason),
   ))
 }
@@ -391,7 +368,5 @@ export function decodeAskResolution(raw: unknown, askId: string): AskResolutionF
 
 /** One read of a single keeper's rows, resolved ones included. Not cached: it runs once per settled ask. */
 export async function readAskResolution(keeper: string, askId: string): Promise<AskResolutionFeed | null> {
-  const path = `/api/v1/keepers/asks?include_resolved=true&name=${encodeURIComponent(keeper)}`
-  const res = await apiGet<AskResolutionFeed | null>(path, { decode: (raw) => decodeAskResolution(raw, askId) })
-  return res.ok ? res.value : null
+  return readKeeperAskResolutionRelay(keeper, askId)
 }

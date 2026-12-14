@@ -4,6 +4,7 @@ import { extractObserverTopics, observerFrame } from '../../core/observer'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { gqlScheduledAutomationPageData, parseGateGraphqlRequest } from '../../test-support/gate-graphql'
 import { schedulePagePath } from './schedule-observation'
 import { loadSchedulePage } from './schedule-read'
 import { executionKey, loadTaskSources, type ExecutionTasks } from './task-sources'
@@ -19,11 +20,13 @@ it('keeps Task reads fresh for schedule changes and still reads both sources for
   authSession.value = makeSignedInSession({ role: 'worker' })
   const page = schedulePagePath(true, 'reviewer')
   const reads = { planning: 0, execution: 0, schedules: 0 }
-  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
-    if (url === page) {
+    const gql = parseGateGraphqlRequest(input, init)
+    if (gql?.op === 'ScheduledAutomationPageQuery') {
+      expect(gql.vars).toEqual({ activeOnly: true, payloadTarget: 'keeper:reviewer', cursor: null })
       reads.schedules++
-      return Response.json({ status: 'ok', schedule_store_known: true, requests: [] })
+      return Response.json({ data: gqlScheduledAutomationPageData([]) })
     }
     if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
       reads.planning++

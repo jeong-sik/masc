@@ -1,7 +1,7 @@
 /**
  * Lanes → Add-ons: Layer 3 per-module `예약` card (`lane:<installationId>`).
  *
- * Wraps the card in a collapsed `<details>` and fetches `GET /api/v1/dashboard/scheduled-automation`
+ * Wraps the card in a collapsed `<details>` and fetches `Query.scheduledAutomation`
  * strictly when opened (plus manual refresh and post-mutation reload), keeping 0 mount fetches.
  * Admin sessions (`canAdmin`) may create (`masc_schedule_lane_act_create`), update active `lane`
  * schedules (`masc_schedule_lane_act_update`), and cancel non-terminal schedules (`masc_schedule_cancel`).
@@ -9,15 +9,13 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
-import { apiGet, apiMutate, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
+import { apiMutate, currentSessionEpoch, isEpochCurrent, resourceCache } from '../../core'
 import { err, ok, type Result } from '../../lib/result'
 import { isJsonRecord } from '../../lib/wire-decode'
 import { pushShellToast } from '../../shell/shell-state'
 import { scheduleCancelFailure } from '../work/schedule-cancel-failure'
 import {
-  decodeSchedulesResponse,
   isActiveScheduleStatus,
-  laneSchedulePagePath,
   runStatus,
   scheduleKey,
   scheduleStatus,
@@ -27,6 +25,7 @@ import {
   type ScheduleRepeat,
   type ScheduleRow,
 } from '../work/schedule-observation'
+import { fetchScheduledAutomationPage } from '../work/schedule-relay'
 
 export const SCHEDULE_CREATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_create'
 export const SCHEDULE_UPDATE_TOOL_PATH = '/api/v1/tools/masc_schedule_lane_act_update'
@@ -334,10 +333,10 @@ export function AddonSchedulesCard({ installationId, canAdmin }: AddonSchedulesC
     hasLoadedRef.current = true
     setRefreshing(true)
     setLoadState((prev) => (prev.kind === 'idle' || prev.kind === 'failed' ? { kind: 'loading' } : prev))
-    const res = await apiGet<ScheduleProjection>(laneSchedulePagePath(installationId, false), {
-      signal: ctrl.signal,
-      decode: decodeSchedulesResponse,
-    })
+    const res = await fetchScheduledAutomationPage(
+      { activeOnly: false, payloadTarget: 'lane:' + installationId, cursor: null },
+      { signal: ctrl.signal },
+    )
     if (!mountedRef.current || !isEpochCurrent(startEpoch) || ctrl.signal.aborted) return
     setRefreshing(false)
     if (!res.ok) {

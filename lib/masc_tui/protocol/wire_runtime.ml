@@ -59,12 +59,11 @@ let models_metrics_stream_path =
 
 let runtime_metrics_path = Runtime_metrics_graphql_query.get_path
 
-(* The filtered read answers the REST body, and so does the series stream: the
-   summary decoder reads both, and [Query.toolSeries] has no tool filter. *)
-let tool_series_rest_path ~bucket ~since_hours =
-  let b = match bucket with `Hour -> "hour" | `Day -> "day" in
-  Printf.sprintf "/api/v1/tool-metrics/series?bucket=%s&since_hours=%d" b
-    (max 1 since_hours)
+let normalized_tool_filter = function
+  | Some t ->
+      let trimmed = String.trim t in
+      if String.equal trimmed "" then None else Some trimmed
+  | None -> None
 
 let tool_series_path ~bucket ~since_hours =
   let width =
@@ -76,11 +75,13 @@ let tool_series_path ~bucket ~since_hours =
     ~since_hours:(max 1 since_hours)
 
 let tool_series_filtered_path ~bucket ~since_hours ?tool () =
-  let base = tool_series_rest_path ~bucket ~since_hours in
-  match tool with
-  | Some t when not (String.equal (String.trim t) "") ->
-      base ^ "&tool=" ^ percent_encode (String.trim t)
-  | Some _ | None -> base
+  let width =
+    match bucket with
+    | `Hour -> Tool_series_summary_graphql_t.Width_hour
+    | `Day -> Tool_series_summary_graphql_t.Width_day
+  in
+  Tool_series_summary_graphql_query.get_path ~bucket:width
+    ~since_hours:(max 1 since_hours) ~tool_name:(normalized_tool_filter tool)
 
 let dashboard_tools_path ?keeper () =
   match keeper with
@@ -2625,22 +2626,22 @@ let tool_series_bucket_of_graphql (b : Tool_series_gql.bucket) =
   in
   Ok { start_unix = b.start; activity }
 
+let validate_tool_series_bucket_scalars bucket =
+  let* _ = required_finite_float bucket "start" in
+  let* _ = required_nonnegative_int_field bucket "callCount" in
+  let* _ = required_nonnegative_int_field bucket "failureCount" in
+  let* _ = required_nonnegative_int_field bucket "deferredCount" in
+  let* _ = optional_finite_float bucket "p95Ms" in
+  Ok ()
+
 (* atdgen accepts quoted numbers, so a count of ["3"] or a p95 of ["NaN"] would
    read as data. Check the JSON scalars and the counts' sign before coercion.
    The generated reader still owns field presence, nesting and the record. *)
 let validate_tool_series_scalars data =
   let* series = required_object_field data "toolSeries" in
   let* _ = required_finite_float series "generatedAt" in
-  let check_bucket bucket =
-    let* _ = required_finite_float bucket "start" in
-    let* _ = required_nonnegative_int_field bucket "callCount" in
-    let* _ = required_nonnegative_int_field bucket "failureCount" in
-    let* _ = required_nonnegative_int_field bucket "deferredCount" in
-    let* _ = optional_finite_float bucket "p95Ms" in
-    Ok ()
-  in
   let* buckets = required_list_field series "buckets" in
-  let* _ = decode_list "buckets" check_bucket buckets in
+  let* _ = decode_list "buckets" validate_tool_series_bucket_scalars buckets in
   Ok ()
 
 (* The answer of [Query.toolSeries]. It carries neither the bucket width nor the
@@ -2844,6 +2845,109 @@ let decode_tool_series_summary json =
       failure_classes;
       series;
     }
+
+module Tool_series_summary_gql = Tool_series_summary_graphql_t
+
+let tool_series_summary_bucket_of_graphql (b : Tool_series_summary_gql.bucket) =
+  let* activity =
+    tool_series_activity_of ~calls:b.call_count ~failures:b.failure_count
+      ~deferred:b.deferred_count ~p95:b.p95_ms
+  in
+  Ok { start_unix = b.start; activity }
+
+let validate_optional_nonnegative_finite_float obj key =
+  let* value = optional_finite_float obj key in
+  match value with
+  | Some f when f < 0.0 ->
+      Error (Printf.sprintf "field %S must be non-negative" key)
+  | Some _ | None -> Ok ()
+
+let validate_tool_series_summary_scalars data =
+  let* series = required_object_field data "toolSeries" in
+  let* _ = required_finite_float series "generatedAt" in
+  let* total = required_object_field series "total" in
+  let* _ = required_nonnegative_int_field total "callCount" in
+  let* _ = required_nonnegative_int_field total "failureCount" in
+  let* fc = required_object_field total "failureClasses" in
+  let* _ = required_nonnegative_int_field fc "dependencyUnavailable" in
+  let* _ = required_nonnegative_int_field fc "policyRejection" in
+  let* _ = required_nonnegative_int_field fc "runtimeFailure" in
+  let* _ = required_nonnegative_int_field fc "workflowRejection" in
+  let* _ = required_nonnegative_int_field fc "operatorCancelled" in
+  let* _ = required_nonnegative_int_field total "failureUnclassifiedCount" in
+  let* _ = required_nonnegative_int_field total "deferredCount" in
+  let* () = validate_optional_nonnegative_finite_float total "p50Ms" in
+  let* () = validate_optional_nonnegative_finite_float total "p95Ms" in
+  let* buckets = required_list_field series "buckets" in
+  let* _ = decode_list "buckets" validate_tool_series_bucket_scalars buckets in
+  Ok ()
+
+(* The filtered/summary answer of [Query.toolSeries]. Like the bucket chart
+   answer, it carries neither the bucket width, the clock offset, nor the
+   echoed tool filter: the request named the width and optional tool filter,
+   and the server reads at offset 0. *)
+let decode_tool_series_summary_graphql ~bucket_width ?tool_filter json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* () = validate_tool_series_summary_scalars data in
+  let* (root : Tool_series_summary_gql.query_root) =
+    try
+      Ok
+        (Tool_series_summary_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("tool series summary GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("tool series summary GraphQL JSON error: " ^ msg)
+  in
+  let (gql_series : Tool_series_summary_gql.series) = root.tool_series in
+  let* buckets =
+    decode_list "buckets" tool_series_summary_bucket_of_graphql
+      gql_series.buckets
+  in
+  match buckets with
+  | [] -> Error "tool series has no buckets"
+  | _ :: _ ->
+      let (tot : Tool_series_summary_gql.total) = gql_series.total in
+      let (fc : Tool_series_summary_gql.failure_classes) = tot.failure_classes in
+      let classified_sum =
+        fc.dependency_unavailable + fc.policy_rejection + fc.runtime_failure
+        + fc.workflow_rejection + fc.operator_cancelled
+      in
+      if tot.failure_count + tot.deferred_count > tot.call_count then
+        Error "tool series total failures + deferred exceeds call_count"
+      else if classified_sum + tot.failure_unclassified_count > tot.failure_count
+      then Error "tool series total failure breakdown exceeds failure_count"
+      else
+        let series =
+          {
+            generated_at_unix = gql_series.generated_at;
+            bucket_width;
+            utc_offset_min = 0;
+            buckets;
+          }
+        in
+        let failure_classes =
+          {
+            dependency_unavailable = fc.dependency_unavailable;
+            policy_rejection = fc.policy_rejection;
+            runtime_failure = fc.runtime_failure;
+            workflow_rejection = fc.workflow_rejection;
+            operator_cancelled = fc.operator_cancelled;
+            unclassified = tot.failure_unclassified_count;
+          }
+        in
+        Ok
+          {
+            tool_filter = normalized_tool_filter tool_filter;
+            total_calls = tot.call_count;
+            total_failures = tot.failure_count;
+            total_deferred = tot.deferred_count;
+            p50_ms = tot.p50_ms;
+            p95_ms = tot.p95_ms;
+            failure_classes;
+            series;
+          }
 
 type 'a tool_field =
   | Field_reported of 'a

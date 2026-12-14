@@ -135,9 +135,8 @@ val adapter_loop :
     turn without an answer carries none.
 
     When a mid-turn [Tool_approval_requested] arrives, the adapter moves the
-    session to [suspended]. Only when [interactive_tool_approval = true] (which
-    requires an Operator Keeper and an explicitly configured [User_only] Slack
-    operator) does it post an interactive Block Kit Approve/Deny prompt
+    session to [suspended]. Only when [interactive_tool_approval = true] (an
+    Operator Keeper) does it post an interactive Block Kit Approve/Deny prompt
     ({!Slack_tool_approval}) in the thread; otherwise clickable buttons are
     suppressed and approval falls back to the Dashboard or TUI. When
     [Tool_approval_settled] arrives — or when the run ends, errors, restarts,

@@ -1215,8 +1215,9 @@ let tool_approval_late_outcome_label = function
    3. Clicking [user_id] must pass {!Slack_tool_approval.authorize_actor}:
       an Operator Keeper ([operator_keeper_authorized = true], blocking
       Person Keepers), AND a [presser] whose Slack link names a masc person
-      who may change the Keeper, or, where links are not in force, an
-      explicitly configured [User_only] Slack operator. Other Slack users
+      who may change the Keeper, or, where links are not in force (a test
+      with operator access), an explicitly configured [User_only] Slack
+      operator. Other Slack users
       can never self-approve held tool calls; they receive an ephemeral
       refusal while any shared prompt remains untouched. *)
 let handle_tool_approval_action ~app ~ingress ~clock ~base_dir

@@ -1205,7 +1205,7 @@ export function SlackConnectorSection({
               <strong>자동 지원 Agent 기능:</strong> 실시간 스트리밍(<code>chat.startStream</code>) · 도구 실행 계획 카드(<code>plan</code>) ·
               진행 중 Stop 버튼 중단(<code>agent_session_stopped</code>) · 보고 있는 채널 문맥(<code>app_context_changed</code>) ·
               맞춤 추천 프롬프트 4개 · 이미지 입력/파일 업로드(<code>files:read/write</code>) ·
-              2단계 <code>지정한 관리자 1명만 응답</code> 시 Slack 내 도구 승인 버튼.
+              Operator Keeper의 Slack 내 도구 승인 버튼(Slack 계정을 이은 Admin이 누릅니다).
             </p>
           </div>
         </details>

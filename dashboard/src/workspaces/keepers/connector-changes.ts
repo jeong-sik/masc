@@ -1,7 +1,8 @@
+import { githubChangeLink } from './connector-github-identity'
 import { parsePatch } from 'diff'
 import { unifiedDiffStats } from '../../components/common/unified-diff'
 import { asRecord, asString } from '../../lib/json-coerce'
-import { hasError, isCount, operations, serviceLink, type ChangeSet, type FileChange, type Registration, type Row } from './connector-model'
+import { hasError, isCount, operations, type ChangeSet, type FileChange, type Registration, type Row } from './connector-model'
 
 const statuses = new Map([
   ['added', '추가'], ['removed', '삭제'], ['renamed', '이름 변경'], ['copied', '복사'],
@@ -120,11 +121,9 @@ function truncated(row: Row | null) {
   return row?.too_large === true || row?.truncated === true || row?.has_more === true
 }
 
-function changes(files: RecordedFile[] | null, row: Row | null): ChangeSet | null {
+function changes(files: RecordedFile[] | null, row: Row | null, input?: unknown): ChangeSet | null {
   if (!files?.length || hasError(row)) return null
-  const url = serviceLink(asString(row?.display_url) ?? asString(row?.html_url) ?? row?.url, 'github.com')
-  const href = url && /^\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+(?:\/files)?|commit\/[a-f\d]{7,64}|compare\/[^/]+(?:\/[^/]+)*)\/?$/i.test(new URL(url).pathname)
-    ? url : undefined
+  const href = row ? githubChangeLink(row, input) : undefined
   const total = count(row?.changed_files)
   // Anonymous hunks may represent several files, so only compare named paths.
   const missing = total !== undefined && files.every(file => file.filename)
@@ -138,12 +137,12 @@ function changes(files: RecordedFile[] | null, row: Row | null): ChangeSet | nul
 
 // A PR may carry a diff without file names. Keep that as one series of
 // hunks and never guess which file a line belongs to based on its order.
-export function recordedChanges(row: Row): ChangeSet | null {
+export function recordedChanges(row: Row, input?: unknown): ChangeSet | null {
   if (hasError(row)) return null
   const files = namedFiles(row.files)
   if (row.files != null && !files) return null
   const raw = typeof row.diff === 'string' ? diffs(row.diff) : null
-  if (!files?.length || !raw) return changes(raw ?? files, row)
+  if (!files?.length || !raw) return changes(raw ?? files, row, input)
 
   // A duplicated path is ambiguous. Never bind a patch by order or basename.
   const patches = new Map<string, RecordedFile | null>()
@@ -165,23 +164,23 @@ export function recordedChanges(row: Row): ChangeSet | null {
   for (const file of raw) {
     if (file.filename ? !names.has(file.filename) : includeAnonymous) merged.push(file)
   }
-  return changes(merged, row)
+  return changes(merged, row, input)
 }
 
 export const changeTemplates: Registration[] = [
-  ...operations('github', ['get_pr_diff'], '코드 변경', (value, row) => {
+  ['github_get_pr_diff', { service: 'github', operation: '코드 변경', diff: true, decode: (value, row, input) => {
     const text = typeof value === 'string' ? value : row?.diff
-    return typeof text === 'string' ? changes(diffs(text), row) : null
-  }),
-  ...operations('github', ['fetch_pr_patch'], '파일별 변경', (_, row) => changes(namedFiles(row?.patches), row)),
-  ...operations('github', ['fetch_pr_file_patch'], '파일 변경', (_, row) => changes(namedFiles([row?.patch], true), row)),
+    return typeof text === 'string' ? changes(diffs(text), row, input) : null
+  } }],
+  ...operations('github', ['fetch_pr_patch'], '파일별 변경', (_, row, input) => changes(namedFiles(row?.patches), row, input)),
+  ...operations('github', ['fetch_pr_file_patch'], '파일 변경', (_, row, input) => changes(namedFiles([row?.patch], true), row, input)),
   ...operations('github', ['list_pull_request_files', 'get_pull_request_files', 'compare_commits'], '변경 파일',
-    (value, row) => changes(namedFiles(row?.files ?? value), row)),
-  ...operations('github', ['fetch_commit', 'get_commit'], '커밋 변경', (_, row) => {
+    (value, row, input) => changes(namedFiles(row?.files ?? value), row, input)),
+  ...operations('github', ['fetch_commit', 'get_commit'], '커밋 변경', (_, row, input) => {
     const commit = asRecord(row?.commit)
     if (!row || hasError(commit)) return null
     return recordedChanges({ ...row, files: row.files ?? commit?.files, diff: row.diff ?? commit?.diff,
       truncated: truncated(row) || truncated(commit),
-      title: row.title ?? asString(commit?.message)?.split('\n')[0] })
+      title: row.title ?? asString(commit?.message)?.split('\n')[0] }, input)
   }),
 ]

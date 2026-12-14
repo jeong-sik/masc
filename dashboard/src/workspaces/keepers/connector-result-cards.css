@@ -50,6 +50,10 @@
   padding: var(--sp-3);
 }
 
+.cp-replies { grid-column: 1 / -1; min-width: 0; padding-inline-start: var(--sp-3); }
+.cp-replies > summary { color: var(--info-fg); font-size: var(--fs-12); cursor: pointer; }
+.cp-replies[open] > summary { margin-bottom: var(--sp-2); }
+
 .connector-row + .connector-row { border-top: 1px solid var(--line-1); }
 
 .connector-icon {

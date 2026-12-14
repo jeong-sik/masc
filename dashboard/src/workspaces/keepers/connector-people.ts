@@ -22,6 +22,7 @@ export function useResultPhotos(items: readonly ConnectorItem[]) {
     }
     for (const item of items) {
       item.people?.forEach(collect)
+      item.replies?.forEach(reply => reply.people?.forEach(collect))
       item.comments?.forEach(comment => collect(comment.author))
     }
     const hosts = [...new Set(Array.from(remote, url => new URL(url).hostname))]

@@ -1,17 +1,17 @@
 import { pageInfo } from './connector-pagination'
-import { githubArgs, githubRepository } from './connector-github-identity'
+import { githubTemplates } from './connector-github'
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { publicToolOutput } from './connector-mcp'
 import { atlassianTemplates } from './connector-atlassian'
 import {
-  collection, date, hasError, isSheetCell, list, markdownBody, meta, nonnegativeInt, operations, serviceLink, single,
+  collection, date, hasError, isSheetCell, meta, nonnegativeInt, operations, recordedArgs, serviceLink, single,
   type ConnectorItem, type ConnectorPerson, type ConnectorResult, type Row, type SheetResult, type Template,
 } from './connector-model'
 import { mediaTemplates, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
-import { githubDiffText, recordedChanges } from './connector-changes'
-import { githubPerson, repositoryTemplates } from './connector-repository'
+import { githubDiffText } from './connector-changes'
+import { repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
@@ -24,14 +24,7 @@ export type { ConnectorResult } from './connector-model'
 const templates = new Map<string, Template>([
   ...operations('googlesheets', ['get_values'], '범위 조회', sheet),
   ...atlassianTemplates,
-  ...operations('github', ['search_issues'], '이슈 검색', githubSearch(githubIssue)),
-  ...operations('github', ['list_issues'], '이슈 목록', collection('items', githubIssue)),
-  ...operations('github', ['issue_read'], '이슈 조회', single(githubIssue)),
-  ...operations('github', ['fetch_issue'], '이슈 조회', githubFetch('issue')),
-  ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
-  ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
-  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', githubRead),
-  ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
+  ...githubTemplates,
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
@@ -49,6 +42,20 @@ export function connectorTemplate(name: string) {
   return templates.get(name)
 }
 
+// Only recorded methods in the tool's own registry can refine an operation.
+// The same selection drives filtering, search, projection and card labels.
+export function connectorOperation(name: string, input: unknown) {
+  const base = connectorTemplate(name)
+  if (!base) return
+  const method = base.methods && recordedArgs(input)?.method
+  if (method === undefined) return { template: base, key: name, method }
+  if (typeof method !== 'string') return
+  const variant = base.methods?.get(method)
+  if (!variant) return
+  const template: Template = { service: base.service, ...variant }
+  return { template, key: name + ':' + method, method }
+}
+
 function sheet(_: unknown, envelope: Row | null): SheetResult | null {
   const range = asString(envelope?.range)
   const rows = envelope?.values
@@ -56,137 +63,6 @@ function sheet(_: unknown, envelope: Row | null): SheetResult | null {
     || (envelope?.majorDimension !== undefined && envelope.majorDimension !== 'ROWS')
     || !rows.every(row => Array.isArray(row) && row.every(isSheetCell))) return null
   return { kind: 'sheet', range, rows }
-}
-
-function githubSearch(decode: typeof githubIssue): Template['decode'] {
-  return (value, envelope) => {
-    if (envelope?.items != null && envelope.issues != null) return null
-    return list(envelope?.items ?? envelope?.issues ?? value, decode)
-  }
-}
-
-function githubPeople(field: 'reviewer' | 'assignee', entries: unknown) {
-  if (!Array.isArray(entries)) return []
-  return entries.flatMap(entry => githubPerson(field, entry) ?? [])
-}
-
-// Cards and table cells use bylines. Chart groups use the recorded logins,
-// including when a person changed their display name between results.
-function githubLogin(person: ConnectorPerson) {
-  return person.handle ?? person.name
-}
-
-function githubLogins(people: ConnectorPerson[]) {
-  return [...new Set(people.map(githubLogin))].sort().join(', ')
-}
-
-function githubRead(value: unknown, row: Row | null, input?: unknown) {
-  if (Array.isArray(value)) return recordedChanges({ files: value })
-  if (!row) return null
-  const number = row.number ?? row.issue_number ?? row.pr_number
-  if (number == null) return recordedChanges(row)
-  if (!githubNumber(number)) return null
-  const href = githubFetchLink(row, {}, githubArgs(input), 'pull_request')
-  if (asString(row.title) || asString(row.display_title)) {
-    return list([row], item => githubItem(item, 'pull_request', {}, href))
-  }
-  // A compact PR response may contain only its number and the patch.
-  const changes = recordedChanges(row)
-  return changes && { ...changes, title: '#' + number, href: href ?? undefined }
-}
-
-function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
-  return (_, wrapper, input) => {
-    if (!wrapper) return null
-    const args = githubArgs(input)
-    return list([wrapper[field]], row => {
-      const kind = asRecord(row.pull_request) ? 'pull_request' : field
-      return githubItem(row, kind, wrapper, githubFetchLink(row, wrapper, args, field))
-    })
-  }
-}
-
-// In fetch results the nested URL can be an API endpoint. It corroborates
-// the identity but only an observed browser URL can become the destination.
-function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue' | 'pull_request') {
-  const number = row.number ?? row.issue_number ?? row.pr_number ?? wrapper.number ?? wrapper.issue_number ?? wrapper.pr_number
-  const requested = field === 'issue' ? [args?.issue_number] : [args?.pr_number, args?.pullNumber]
-  if ([...requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
-    value != null && value !== number && value !== String(number))) return null
-  const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
-  if (args?.repository_id != null && base?.id != null && args.repository_id !== base.id) return null
-  const repos: string[] = []
-  let href: string | null = null
-  for (const raw of [row.html_url, row.display_url, wrapper.display_url, wrapper.html_url, row.url, wrapper.url]) {
-    const url = serviceLink(raw, 'github.com', 'api.github.com')
-    if (!url) continue
-    const { hostname, pathname } = new URL(url)
-    const browser = hostname === 'github.com'
-    const match = browser ? pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)(\/files)?\/?$/)
-      : pathname.match(/^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/(\d+)\/?$/)
-    if (!match) continue
-    if (match[3] !== String(number) || (match[4] && match[2] !== 'pull')) return null
-    repos.push(match[1]!)
-    const compatible = match[2] === 'issues' ? field === 'issue' : field === 'pull_request' || !!asRecord(row.pull_request)
-    if (browser && compatible) href ??= url
-  }
-  return href && githubRepository(args, [row, wrapper], repos) ? href : null
-}
-
-function githubNumber(value: unknown) {
-  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
-}
-
-function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, verifiedHref?: string | null): ConnectorItem | null {
-  const displayTitle = asString(row.display_title) ?? asString(wrapper?.display_title)
-  const title = asString(row.title) ?? asString(wrapper?.title) ?? displayTitle
-  const number = row.number ?? row.issue_number ?? row.pr_number
-    ?? wrapper?.number ?? wrapper?.issue_number ?? wrapper?.pr_number
-  if (!title || !githubNumber(number)) return null
-  const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
-  const added = nonnegativeInt(row.additions)
-  const deleted = nonnegativeInt(row.deletions)
-  const tags = Array.isArray(row.labels)
-    ? row.labels.map(v => asString(asRecord(v)?.name ?? v)).filter((label): label is string => !!label) : []
-  const author = githubPerson('author', row.user) ?? githubPerson('author', row.author)
-  const reviewers = kind === 'pull_request' ? githubPeople('reviewer', row.requested_reviewers) : []
-  const assignees = githubPeople('assignee', row.assignees ?? [row.assignee])
-  const pull = kind === 'pull_request'
-  const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
-  const status = pull && merged ? 'merged'
-    : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
-  const href = wrapper ? verifiedHref ?? null : githubFetchLink(row, {}, null, kind)
-  const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
-  return {
-    kind, title: '#' + number + ' · ' + title,
-    href, tags,
-    people: [...(author ? [author] : []), ...reviewers, ...assignees],
-    metadata: meta({
-      status, author: author && githubLogin(author), project: repository,
-      reviewer: githubLogins(reviewers), assignee: githubLogins(assignees),
-      updated: date(row.updated_at ?? row.updatedAt), labels: tags.join(', '),
-      comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
-      head: ref(row.head), base: ref(row.base),
-      added: added && '+' + added, deleted: deleted && '−' + deleted,
-    }),
-    bodyFormat: 'markdown', bodyText: markdownBody(row.body),
-    changes: pull ? recordedChanges({
-      diff: row.diff ?? wrapper?.diff, files: row.files ?? wrapper?.files,
-      changed_files: row.changed_files ?? wrapper?.changed_files,
-      display_title: displayTitle, display_url: href,
-      truncated: row.truncated === true || wrapper?.truncated === true,
-      too_large: row.too_large === true || wrapper?.too_large === true,
-      has_more: row.has_more === true || wrapper?.has_more === true,
-    }) ?? undefined : undefined,
-  }
-}
-
-function githubIssue(row: Row) {
-  return githubItem(row, asRecord(row.pull_request) ? 'pull_request' : 'issue')
-}
-
-function githubPull(row: Row) {
-  return githubItem(row, 'pull_request')
 }
 
 function driveFile(row: Row): ConnectorItem | null {
@@ -231,11 +107,10 @@ function driveFile(row: Row): ConnectorItem | null {
 }
 
 export function connectorResult(name: string, content: string | Row, input?: unknown): ConnectorResult | null {
-  const template = connectorTemplate(name)
-  if (!template) return null
-  const read = name === 'github_pull_request_read'
-  const method = read ? githubArgs(input)?.method : undefined
-  const readsDiff = name === 'github_get_pr_diff' || (read && (method === undefined || method === 'get_diff'))
+  const selected = connectorOperation(name, input)
+  if (!selected) return null
+  const { template, method } = selected
+  const readsDiff = template.diff === true
   // Flattened resource bodies no longer carry the audience. Do not
   // reinterpret their contents as a new document or a patch.
   if (typeof content === 'string' && (template.documentSource || readsDiff)
@@ -247,7 +122,7 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   if (!output) return null
   let value = output.value
   const outer = asRecord(value)
-  if (hasError(outer)) return null
+  if (hasError(outer) || (method && outer && Object.hasOwn(outer, 'method') && outer.method !== method)) return null
   // Rovo can wrap the text response in data. Other providers own that key.
   if (template.service === 'atlassian' && outer && Object.hasOwn(outer, 'data')) {
     if (['results', 'issues', 'id', 'key', 'content'].some(key => Object.hasOwn(outer, key))) return null

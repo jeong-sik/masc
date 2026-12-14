@@ -112,6 +112,23 @@ describe('Connected service results in tool details', () => {
     expect(bad.queryByText(/최소/)).toBeNull()
   })
 
+  it('handles Gmail metadata-only pages and reports incomplete GitHub counts as provisional', () => {
+    const omitted = inspect('gmail_search_threads', { nextPageToken: 'p2',
+      omittedContent: { omittedReasonCounts: [{ reason: 'DATA_PROTECTION_POLICY', omittedCount: 3 }] } })
+    expect(omitted.getByText(/최소 3건/)).toBeTruthy()
+    expect(omitted.getByText('다음 페이지가 있습니다.')).toBeTruthy()
+    omitted.unmount()
+    const empty = inspect('gmail_search_threads', {})
+    expect(empty.getByText('검색 결과가 없습니다.')).toBeTruthy()
+    empty.unmount()
+    const partial = inspect('github_search_issues', { items: [], total_count: 57, incomplete_results: true })
+    expect(partial.getByText('현재 페이지 0건 · 확인된 57건')).toBeTruthy()
+    expect(partial.getByText('검색이 완료되지 않았습니다.')).toBeTruthy()
+    partial.unmount()
+    const invalid = inspect('gmail_search_threads', { threads: null, nextPageToken: 'p2' })
+    expect(invalid.container.querySelector('.connector-results')).toBeNull()
+  })
+
   it('shows the Datadog v1 message and the next page together without exposing the cursor', () => {
     const view = inspect('datadog_search_logs', {
       logs: [{ id: 'log-1', content: { message: 'Slow request', service: 'api', attributes: { time: 5 } } }],

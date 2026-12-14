@@ -1,7 +1,7 @@
 import { asRecord, asString } from '../../lib/json-coerce'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import {
-  collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
+  collection, date, hasError, isCount, list, recordedArgs, meta, nonnegativeInt, operations, serviceLink, single,
   type ConnectorFile, type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -212,17 +212,56 @@ function email(service: 'gmail' | 'resend' | 'microsoft') {
 }
 
 const gmail = email('gmail')
-const threadSearch: Template['decode'] = (_, envelope) => {
-  if (!Array.isArray(envelope?.threads)) return null
+const policyLabels = new Map([
+  ['SPAM', '스팸'], ['CONFIDENTIAL', '기밀'], ['ENCRYPTED', '암호화'],
+  ['SUSPICIOUS_SENDER', '발신자 보호 정책'], ['SUSPICIOUS_CONTENT', '콘텐츠 보호 정책'],
+  ['PROMPT_INJECTION_SUSPECTED', '콘텐츠 보호 정책'], ['DATA_PROTECTION_POLICY', '데이터 보호 정책'],
+])
+
+// Gmail counts omitted threads per reason. These are lower bounds, never a
+// continuation or a reason to retry. Keep unrecognized reasons out of the UI.
+function gmailExclusions(row: Row) {
+  const omitted = asRecord(row.omittedContent)
+  if (!omitted) return
+  if (!Array.isArray(omitted.omittedReasonCounts)) return {}
+  let minimum = 0
+  const reasons = new Set<string>()
+  const codes = new Set<string>()
+  for (const entry of omitted.omittedReasonCounts) {
+    const reason = asRecord(entry)
+    const count = reason?.omittedCount
+    const code = reason?.reason
+    if (!isCount(count) || typeof code !== 'string' || codes.has(code) || !isCount(minimum + count)) return {}
+    codes.add(code)
+    minimum += count
+    const label = policyLabels.get(code)
+    if (label && count) reasons.add(label)
+  }
+  return minimum > 0 ? { minimum, reasons: [...reasons] } : {}
+}
+
+const threadSearch: Template['decode'] = (_, envelope, input) => {
+  if (!envelope) return null
+  const excluded = gmailExclusions(envelope)
+  const threads = Object.hasOwn(envelope, 'threads') ? envelope.threads
+    : !Object.keys(envelope).length || excluded || asString(envelope.nextPageToken) ? [] : null
+  if (!Array.isArray(threads)) return null
+  const idsOnly = recordedArgs(input)?.view === 'THREAD_VIEW_IDS_ONLY'
   const items: ConnectorItem[] = []
-  for (const raw of envelope.threads) {
+  for (const raw of threads) {
     const thread = asRecord(raw)
     if (!thread || hasError(thread)) return null
+    if (idsOnly && !Object.hasOwn(thread, 'messages')) {
+      const id = asString(thread.id)
+      if (!id || id === '[REDACTED]' || isSecretJsonValue(id)) return null
+      items.push({ kind: 'reference', title: '대화 ' + id, href: null, metadata: {} })
+      continue
+    }
     const messages = list(thread.messages, gmail, thread)
     if (!messages?.items.length) return null
     for (const message of messages.items) items.push(message)
   }
-  return { kind: 'list', items }
+  return { kind: 'list', items, page: excluded ? { more: false, incomplete: false, excluded } : undefined }
 }
 
 export const mailTemplates: Registration[] = [

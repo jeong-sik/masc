@@ -3,7 +3,7 @@ import { recordedToolOutcome, type RecordedToolOutcome } from '../../lib/recorde
 import { canAccessKeeperPrivateContent } from './keeper-access'
 import type { IdentityConnection } from './keeper-identity-connections'
 import { callScopes, receiptScopes, type ActivityScope } from './connector-timeline-scope'
-import { connectorTemplate } from './connector-results'
+import { connectorOperation, connectorTemplate } from './connector-results'
 import { ACTIVITY_DETAIL_LABELS, providerAliases, providers, type Receipt } from './external-activity'
 import type { KeeperRosterItem, KeeperToolCallEntry } from './types'
 
@@ -33,6 +33,7 @@ export interface TimelineCall {
   readonly entry: KeeperToolCallEntry
   readonly source: TimelineSource
   readonly connection: IdentityConnection
+  readonly operationKey?: string
   readonly operation: string
   readonly outcome: RecordedToolOutcome
   readonly instant: Date | null
@@ -98,7 +99,7 @@ export function rowKeeper(row: TimelineRow): string | null {
 
 function operationKey(row: TimelineRow) {
   switch (row.flow) {
-    case 'tool': return row.entry.tool
+    case 'tool': return row.operationKey ?? row.entry.tool
     case 'in':
     case 'out': return 'receipt:' + row.receipt.kind
     // Patch signals and deliveries use the status picker. They are not
@@ -155,8 +156,10 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     if (!connection) return
     const remote = entry.tool.slice(connection.providerId.length + 1).trim()
     if (!remote) return
-    const template = connectorTemplate(entry.tool)
-    const operation = template?.service === connection.providerId ? template.operation : remote
+    // Do not parse arbitrary strings from a timeline preview into search terms.
+    const selected = connectorOperation(entry.tool, typeof entry.input === 'object' ? entry.input : undefined)
+    const known = selected?.template.service === connection.providerId ? selected : undefined
+    const operation = known?.template.operation ?? remote
     const time = new Date(entry.ts * 1000)
     const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
     const outcome = recordedToolOutcome(entry.disposition === undefined
@@ -165,9 +168,9 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     rows.push({
       flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
-      entry, source, connection, operation, outcome, instant,
+      entry, source, connection, operation, operationKey: known?.key, outcome, instant,
       day: instant ? calendarDay(instant) : '',
-      scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation,
+      scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation, known?.method,
         ...scopes.map(s => s.label)].join(' ')),
     })
   })
@@ -228,6 +231,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
     const matchesService = !services.size || services.has(provider)
     const hour = row.instant?.getHours()
     const matchesTool = !filters.tool || filters.tool === operationId
+      || (row.flow === 'tool' && row.entry.tool === filters.tool)
     const matchesHour = filters.hour === undefined || hour === filters.hour
     if (excludedByKeeper) {
       // A Keeper at a cable endpoint does not own the patch. Offer to clear

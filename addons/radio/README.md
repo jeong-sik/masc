@@ -1034,6 +1034,10 @@ the phase becomes `live` and the ordinary response deadline begins.
 An invitation that failed in transit becomes due again at that moment.
 Preparation failures do not use up the live retry limit. Patchbay keeps
 the same delivery ID. Confirmed deliveries and permanent rejections stay closed.
+After a send with no receipt, the station waits for the original output.
+Reconnect it before the reply deadline to retry the same delivery. An assigned
+`return-<keeper>` output can still reach the guest at airtime if it remains
+connected. The guest can also check `radio_inbox` for the live question.
 A prepared answer can be retracted, and it cannot play after a failed,
 cancelled or skipped question. If a question is skipped or a guest retracts
 an unplayed answer, the station drops queued follow-ups that depended on

@@ -527,7 +527,7 @@ class AirEngine:
                 if not source or source["speaker"] != host or source["channel"] != ch.id:
                     return False
                 if source["status"] == SegmentStatus.QUEUED:
-                    if not payload.get("prepare") or not self.prepare_panel:
+                    if not payload.get("prepare") or not self._preparation_wired(guest):
                         return None
                     if not self.question_preparing(ask, now):
                         return False
@@ -558,8 +558,8 @@ class AirEngine:
             return self._host_binding(host)
         return "requests" if not self.wired_outputs or "requests" in self.wired_outputs else "cue"
 
-    def signal_current(self, sig: dict, payload: dict, now: float) -> bool:
-        """Recheck delayed Patchbay wakes against the current speaker and slot."""
+    def signal_current(self, sig: dict, payload: dict, now: float) -> bool | None:
+        """False retires a stale wake. None waits for its original output."""
         kind = sig["kind"]
         if kind == SignalKind.NEWSROOM_BRIEF:
             if self.store.mode() != PlaybackMode.LIVE:
@@ -624,13 +624,27 @@ class AirEngine:
                 return bool(key and ask["host"] == host and sig["binding"] == self._host_binding(host)
                             and self.store.prepared_panel_decisions(ch.id, host, key, now, ask_id=ask["id"]))
             try:
-                self._check_guest_duty(st, ch, ask, now)
+                source = self._check_guest_duty(st, ch, ask, now)
             except ValueError:
                 return False
             if kind == SignalKind.PANEL_ASK:
-                return (sig["binding"] == self._panel_binding(ask["guest"])
-                        and (self.question_live(ask, now)
-                             or (payload.get("prepare") is True and self.question_preparing(ask, now))))
+                guest = ask["guest"]
+                if payload.get("prepare") is not True:
+                    return sig["binding"] == self._panel_binding(guest) and self.question_live(ask, now)
+                if (not source or ask["state"] != AskState.OPEN or self.store.mode() != PlaybackMode.LIVE
+                        or source["speaker"] != ask["host"] or payload.get("guest") != guest
+                        or sig["binding"] != binding_id("panel", guest)):
+                    return False
+                if source["started_at"] is None:
+                    if not self._preparation_wired(guest):
+                        return None
+                    return self.question_preparing(ask, now)
+                # On air the committed return can still reach this guest even
+                # when a reinstall has removed the original panel output.
+                target = sig.get("return_binding") or sig["binding"]
+                if sig.get("return_binding") and target != binding_id("return", guest):
+                    return False
+                return True if target in self.wired_outputs else None
             # An older booth may have retired a never-aired reply without
             # retiring its notice. Keep both declines and actual appearances.
             if ask["state"] == AskState.ANSWERED and ask["reply_segment_id"]:

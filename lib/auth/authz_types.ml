@@ -126,6 +126,40 @@ end
 
 module Conversation_id = Authz_id.Make ()
 module Integration_id = Authz_id.Make ()
+module Slack_link_id = Authz_id.Make ()
+
+(* An id of Slack's own. Each application makes its own abstract type, so a
+   team id is not taken for a user id. The checks keep the order of
+   [Authz_id]: emptiness, length, then the first byte outside the alphabet. *)
+module Slack_id () = struct
+  module Id = Authz_id.Make ()
+  include Id
+
+  let max_length = 64
+
+  let is_slack_id_byte = function
+    | 'A' .. 'Z' | '0' .. '9' -> true
+    | _ -> false
+  ;;
+
+  let of_string s =
+    if String.equal s ""
+    then Error Authz_id.Empty
+    else if String.length s > max_length
+    then Error Authz_id.Too_long
+    else (
+      match
+        Seq.find_map
+          (fun (index, byte) -> if is_slack_id_byte byte then None else Some index)
+          (String.to_seqi s)
+      with
+      | Some index -> Error (Authz_id.Invalid_byte { index })
+      | None -> Id.of_string s)
+  ;;
+end
+
+module Slack_team_id = Slack_id ()
+module Slack_user_id = Slack_id ()
 
 module Key_generation = struct
   type t = int

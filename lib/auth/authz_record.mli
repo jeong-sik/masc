@@ -123,6 +123,10 @@ module Kind : sig
     | Permission_set_attachment
       (** An Admin attaches a permission set to a person or detaches it (the
           same RFC). The body is that of {!Authz_permission_set_attachment_event}. *)
+    | Slack_link
+      (** A person links a Slack account to themselves, or unlinks it, so a
+          Slack app answers that Slack account as them (user decision
+          2026-12-14). The body is that of {!Authz_slack_link_event}. *)
 
   val all : t list
   val to_string : t -> string
@@ -161,7 +165,10 @@ end
     is a question of the state. A [Permission_set] or
     [Permission_set_attachment] record is written by an authenticated [Human]
     (whose Admin role {!Authz_permission_set_state} checks); a [Service]
-    principal never writes one. *)
+    principal never writes one. A [Slack_link] record is written by an
+    authenticated principal: the person who links or unlinks their own Slack
+    account. That the author is an active human and the owner of the link is
+    a question of the state ({!Authz_slack_link_state}). *)
 val admits : Kind.t -> Author.t -> bool
 
 (** Where the next record goes: its position and the hash it must carry. *)

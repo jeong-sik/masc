@@ -41,6 +41,7 @@ let subjects =
       { owner = get (User_id.of_string "alice")
       ; conversation_id = get (Conversation_id.of_string "conversation-1")
       }
+  ; Subject.Slack_link (get (Slack_link_id.of_string "link-1"))
   ]
 ;;
 
@@ -68,7 +69,13 @@ let bytes_of_a_cancel () =
      ^ {|","subject":{"type":"principal","principal":{"type":"human","id":"alice"}}}|})
     (Authz_body.to_string
        (to_body_exn
-          { C.aborted; subject = Subject.Principal (Principal.Human (get (User_id.of_string "alice"))) }))
+          { C.aborted; subject = Subject.Principal (Principal.Human (get (User_id.of_string "alice"))) }));
+  (* The label is on disk: renaming it orphans every held unlink. *)
+  Alcotest.(check string)
+    "a Slack link"
+    ({|{"aborted":"|} ^ String.make 64 'a' ^ {|","subject":{"type":"slack_link","id":"link-1"}}|})
+    (Authz_body.to_string
+       (to_body_exn { C.aborted; subject = Subject.Slack_link (get (Slack_link_id.of_string "link-1")) }))
 ;;
 
 let subject_bytes subject =

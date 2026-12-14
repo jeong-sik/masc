@@ -48,6 +48,7 @@ let subject_body = function
     let* owner = Authz_body.string (User_id.to_string owner) in
     let* conversation_id = Authz_body.string (Conversation_id.to_string conversation_id) in
     Authz_body.object_ [ "type", label; "owner", owner; "conversation_id", conversation_id ]
+  | Subject.Slack_link id -> id_object "slack_link" (Slack_link_id.to_string id)
 ;;
 
 let to_body { aborted; subject } =
@@ -129,6 +130,7 @@ let subject_of_body body =
     id_of Registration_id.of_string (fun id -> Subject.Registration id) members
   | Some ("policy", members) -> id_of Policy_id.of_string (fun id -> Subject.Policy id) members
   | Some ("keeper_conversation", members) -> keeper_conversation_of members
+  | Some ("slack_link", members) -> id_of Slack_link_id.of_string (fun id -> Subject.Slack_link id) members
   | Some _ | None -> None
 ;;
 

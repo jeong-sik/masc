@@ -275,6 +275,17 @@ type spawn_refusal =
       }
       (** The requested directory could not be opened before spawn. Both
           execution paths preserve the backend's directory error here. *)
+  | Send_buffer_refused of
+      { executable : string
+      ; requested_bytes : int
+      ; error : Unix.error
+      }
+      (** {!spawn_streaming_child} only: the host refused the send buffer it
+          sets on the child's stdin or stdout ([setsockopt SO_SNDBUF];
+          [ENOBUFS] when macOS [kern.ipc.maxsockbuf] is below
+          [requested_bytes]). That is a host setting, not a shortage: every
+          such spawn on the host fails the same way until an operator raises
+          the limit. *)
 
 val spawn_refusal_to_string : spawn_refusal -> string
 
@@ -349,7 +360,8 @@ val spawn_streaming_child :
     {!spawn_child} are one refusal boundary: an end that cannot be made
     ([EMFILE], [ENFILE], [ENOBUFS], [ENOMEM], [EACCES]) is a [Spawn_failed]
     with its errno, so its outlook comes from {!unix_error_spawn_outlook}
-    like a fork failure's. On [Ok] the child's ends are already closed in
+    like a fork failure's; a send buffer the host refuses is
+    [Send_buffer_refused]. On [Ok] the child's ends are already closed in
     the parent; every end belongs to [sw]. *)
 
 type stdio_refusal =

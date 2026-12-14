@@ -53,7 +53,8 @@ let system_runner argv =
   | Error (Process_eio.Empty_argv
           | Process_eio.Spawn_failed _
           | Process_eio.Child_setup_failed _
-          | Process_eio.Cwd_unavailable _) -> Error Command_failed
+          | Process_eio.Cwd_unavailable _
+          | Process_eio.Send_buffer_refused _) -> Error Command_failed
 let state_message = function
   | Service_ready -> "Service responded; image preparation and guest verification are still required."
   | Missing_prerequisite reason | Unsupported_host reason | Unsupported_capability reason

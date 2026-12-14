@@ -453,7 +453,8 @@ let recorder_refusal_message ?device (refusal : Process_eio.spawn_refusal) =
   | (Process_eio.Empty_argv
     | Process_eio.Spawn_failed _
     | Process_eio.Child_setup_failed _
-    | Process_eio.Cwd_unavailable _ as refusal) ->
+    | Process_eio.Cwd_unavailable _
+    | Process_eio.Send_buffer_refused _ as refusal) ->
     Voice_bridge_transport.command_refusal_reason
       ~command:
         (match device with

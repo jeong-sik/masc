@@ -265,6 +265,11 @@ type spawn_refusal =
       { cwd : string
       ; error : cwd_error
       }
+  | Send_buffer_refused of
+      { executable : string
+      ; requested_bytes : int
+      ; error : Unix.error
+      }
 
 let spawn_refusal_to_string = function
   | Empty_argv -> "argv is empty"
@@ -279,6 +284,11 @@ let spawn_refusal_to_string = function
         (match error with
          | Native_cwd_error error -> Unix.error_message error
          | Eio_cwd_error error -> Format.asprintf "%a" Eio.Exn.pp_err error)
+  | Send_buffer_refused { executable; requested_bytes; error } ->
+      Printf.sprintf
+        "the host refused a %d-byte socket send buffer for %S: %s (raise the host's \
+         socket buffer limit, kern.ipc.maxsockbuf on macOS)"
+        requested_bytes executable (Unix.error_message error)
 
 type spawn_outlook =
   | Same_input_fails_again
@@ -320,7 +330,8 @@ let unix_error_spawn_outlook : Unix.error -> spawn_outlook = function
    EAGAIN, ENFILE or ETXTBSY (the binary being replaced), which pass. The text
    is not parsed, so the outlook says the cause is unknown. *)
 let spawn_refusal_outlook = function
-  | Empty_argv | Executable_not_found _ | Cwd_unavailable _ -> Same_input_fails_again
+  | Empty_argv | Executable_not_found _ | Cwd_unavailable _ | Send_buffer_refused _ ->
+    Same_input_fails_again
   | Child_setup_failed _ -> Cause_unknown
   | Spawn_failed { executable = _; error } -> unix_error_spawn_outlook error
 
@@ -384,10 +395,11 @@ let stream_send_buffer_bytes = 1 lsl 20
 (* One socket pair carrying one direction: [writer] sends, [reader]
    receives. [socketpair(2)] can fail with EACCES besides the descriptor and
    memory errnos; eio raises that one as [Fs.Permission_denied]
-   (eio_posix err.ml [wrap]). [setsockopt] is called here, so its errno
-   (ENOBUFS when kern.ipc.maxsockbuf is below the request) arrives raw.
-   Every one refuses the spawn with its errno, like a pipe that cannot be
-   made. *)
+   (eio_posix err.ml [wrap]); each refuses the spawn as a [Spawn_failed]
+   with its errno, like a pipe that cannot be made, and is a shortage the
+   system can release. [setsockopt] failing is a host limit below the
+   request (ENOBUFS when macOS kern.ipc.maxsockbuf is lower; Linux caps the
+   value instead), which no retry releases, so it is [Send_buffer_refused]. *)
 let child_stream ~sw ~executable =
   let refused error = Error (Spawn_failed { executable; error }) in
   let sized writer =
@@ -403,7 +415,10 @@ let child_stream ~sw ~executable =
   | writer, reader ->
     (match sized writer with
      | () -> Ok (writer, reader)
-     | exception Unix.Unix_error (error, _, _) -> refused error)
+     | exception Unix.Unix_error (error, _, _) ->
+       Error
+         (Send_buffer_refused
+            { executable; requested_bytes = stream_send_buffer_bytes; error }))
 
 type stdin_writer = [ Eio.Flow.sink_ty | Eio.Resource.close_ty ] Eio.Resource.t
 

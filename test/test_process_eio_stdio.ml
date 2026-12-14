@@ -106,7 +106,7 @@ let test_refusal_before_spawn () =
   match run [missing] (fun ~input:_ ~output:_ -> fail "absent executable reached callback") with
   | Error (P.Spawn_refused (P.Executable_not_found _
       | P.Spawn_failed _ | P.Child_setup_failed _)) -> ()
-  | Error (P.Spawn_refused (P.Empty_argv | P.Cwd_unavailable _))
+  | Error (P.Spawn_refused (P.Empty_argv | P.Cwd_unavailable _ | P.Send_buffer_refused _))
   | Error (P.Runtime_unavailable _) | Ok _ -> fail "missing executable lost its pre-spawn refusal"
 
 let test_exact_streams_and_real_status () =

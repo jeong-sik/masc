@@ -193,7 +193,7 @@ let check_refusal_names_the_missing_program () =
     check string "the refusal names argv[0] as given" missing_program named
   | Error
       (( Process_eio.Empty_argv | Process_eio.Spawn_failed _ | Process_eio.Child_setup_failed _
-       | Process_eio.Cwd_unavailable _ ) as refusal) ->
+       | Process_eio.Cwd_unavailable _ | Process_eio.Send_buffer_refused _ ) as refusal) ->
     failf "expected Executable_not_found, got %s" (Process_eio.spawn_refusal_to_string refusal)
   | Ok (status, _stdout, stderr) ->
     failf "expected a refusal, got %s with stderr %S" (status_to_string status) stderr
@@ -294,6 +294,13 @@ let test_spawn_refusal_outlook () =
       , Process_eio.Child_setup_failed { executable = "cli"; detail = "execve: Text file busy" }
       , "cause unknown" )
     ; "cwd not a directory", failed Unix.ENOTDIR, "same input fails again"
+    (* #59515: ENOBUFS from creating the socket pair is a shortage, but the
+       same errno from the send buffer request is the host's limit. *)
+    ; "socket buffers short", failed Unix.ENOBUFS, "resources may free"
+    ; ( "send buffer above the host limit"
+      , Process_eio.Send_buffer_refused
+          { executable = "cli"; requested_bytes = 1 lsl 20; error = Unix.ENOBUFS }
+      , "same input fails again" )
     ; "empty argv", Process_eio.Empty_argv, "same input fails again"
     ]
 
@@ -321,7 +328,10 @@ let test_spawn_streaming_child_round_trips () =
    64 KiB (512 bytes per write on macOS when eio writes non-blocking), and a
    socket whose send buffer was left alone about 208 KiB on Linux and 8 KiB
    on macOS; 300 KiB fits only in the 1 MiB send buffer (about 416 KiB on
-   Linux with the default net.core.wmem_max). *)
+   Linux with the default net.core.wmem_max). An unsized socket holds what
+   net.core.wmem_default gives it, so on a Linux kernel where that is
+   300 KiB or more these tests no longer see the sizing lost; they still
+   see a pipe on every kernel. *)
 let unread_message_bytes = 300 * 1024
 let unread_write_deadline_s = 5.0
 

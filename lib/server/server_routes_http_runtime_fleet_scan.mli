@@ -28,6 +28,10 @@ val read_keeper_metas :
     defaults come from [profile_snapshot] when given, otherwise from each
     Keeper's live profile load. *)
 
+val read_boot_fleet : Workspace.config -> keeper_meta_reading
+(** One full projection. Read each declared profile by its boot filename
+    once, including failures. Other names retain live lookups. *)
+
 val running_persisted_count : keeper_meta_reading -> int
 (** Count running Keepers only among the readable persisted entries, using
     the live registry phase of the identity in each metadata record. *)

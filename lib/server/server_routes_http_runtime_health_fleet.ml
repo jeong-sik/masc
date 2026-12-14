@@ -753,7 +753,7 @@ let full_runtime_resolution_fields ~include_reaction_ledger () =
   let observation =
     Option.map
       (fun (scope : Mcp_server.workspace_scope) ->
-         { scope; phases; reading = read_keeper_metas scope.config })
+         { scope; phases; reading = read_boot_fleet scope.config })
       scope
   in
   let fleet_reading =

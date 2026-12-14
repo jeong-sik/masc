@@ -1812,7 +1812,21 @@ let test_full_runtime_resolution_bootable_follows_the_boot_path () =
           (static_paused_health full |> Yojson.Safe.to_string)
           (static_paused_health tools |> Yojson.Safe.to_string);
         Alcotest.(check bool) "full projection retains the reaction ledger" true
-          (full |> member "keeper_reaction_ledger" <> `Null)))
+          (full |> member "keeper_reaction_ledger" <> `Null);
+        let module Scan = Server_routes_http_runtime_fleet_scan in
+        let captured = Scan.read_boot_fleet config in
+        declare "unreadable" autonomous;
+        declare "declared-only"
+          "[keeper]\nactivation_mode = \"manual\"\ninstructions = \"answer\"\n";
+        Alcotest.(check (list string)) "one projection keeps both profile outcomes"
+          boot_path (Scan.boot_path_bootable_names captured);
+        let next = Scan.read_boot_fleet config in
+        Alcotest.(check (list string)) "the next projection sees repair and deactivation"
+          [ "example"; "unreadable" ] (Scan.boot_path_bootable_names next);
+        Alcotest.(check bool) "the earlier scan still admits the original profile"
+          true (List.mem "declared-only" (Scan.keeper_fleet_meta_scan captured).bootable_names);
+        Alcotest.(check bool) "the new scan sees the manual override"
+          false (List.mem "declared-only" (Scan.keeper_fleet_meta_scan next).bootable_names)))
 
 let test_health_json_observes_owner_turn () =
   with_temp_dir "health-keeper-owner-work" (fun dir ->

@@ -148,6 +148,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "prompts", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovalModes", Holds Masc_domain.CanReadState)
   ; ("Query", "boardHearths", Holds Masc_domain.CanReadState)
+  ; ("Query", "boardSubBoards", Holds Masc_domain.CanReadState)
+  ; ("Query", "boardPost", Holds Masc_domain.CanReadState)
+  ; ("Query", "boardPosts", Holds Masc_domain.CanReadState)
   ; ("Query", "asyncRequests", Holds Masc_domain.CanAdmin)
   ; ("Query", "wikiIndex", Holds Masc_domain.CanReadState)
   ; ("Query", "wikiLog", Holds Masc_domain.CanReadState)
@@ -13840,6 +13843,26 @@ let storage_candidate_fields, storage_mutation_fields =
           ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
           })
 
+let board_query_fields =
+  Graphql_board.make_fields ~authorize:(fun ctx ~field ->
+    match authorize_entry ctx ~parent:"Query" ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        if not (Auth_gate.is_human_member live.caller) then
+          Error "member access requires an active workspace member"
+        else
+          match live.board_reader with
+          | None -> Error "Board reader is not configured"
+          | Some reader ->
+              Ok
+                { Graphql_board.base_path = live.workspace_config.base_path
+                ; reader
+                ; actor =
+                    Some
+                      (Auth_gate.actor_of_principal
+                         live.caller.Auth_gate.principal)
+                })
+
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -17041,7 +17064,8 @@ let schema : ctx Schema.schema =
       ; keeper_addon_subscriptions_field
       ; shared_storage_field
       ]
-    @ storage_candidate_fields)
+    @ storage_candidate_fields
+    @ board_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

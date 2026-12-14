@@ -116,7 +116,8 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
       ...calendarSort(field, items),
       ...operationSort(field, items),
       ...((field === 'duration' || field === 'elapsed') && items.some(item => item.durationMs !== undefined) && {
-        sortValue: (item: ConnectorItem) => item.durationMs ?? Number.POSITIVE_INFINITY,
+        sortValue: (item: ConnectorItem) => item.durationMs,
+        sortUndefined: 'last' as const,
       }),
       cell: (item: ConnectorItem) => bylines(item, field) ?? item.metadata[field]
         ?? html`<span className="dtable-absent">${tCommon('empty')}</span>`,

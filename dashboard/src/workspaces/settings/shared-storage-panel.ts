@@ -10,7 +10,11 @@ import {
   type SharedFolder, type StorageAddon,
 } from '../shared-storage'
 import { grantName, StorageGrantEditor, type EditTarget, type SavedGrant } from './storage-grant-editor'
-import { saveGrant, type GrantEdit, type Receipt } from './storage-grants'
+import {
+  registerPresetFolder, removeSharedFolder, saveGrant,
+  type GrantEdit, type PresetRegistrationInput, type Receipt,
+} from './storage-grants'
+import { StorageQuickConnect } from './storage-quick-connect'
 import './shared-storage.css'
 
 const example = 'masc storage set studio "/path/to/synced/Studio" --unassigned'
@@ -19,7 +23,7 @@ function RegistrationGuide({ expanded }: { readonly expanded: boolean }) {
   const [copyResult, setCopyResult] = useState<string | null>(null)
   return html`
     <details className="storage-guide" open=${expanded}>
-      <summary>서버에서 폴더 등록·해제하기</summary>
+      <summary>고급: 임의 경로·CLI로 폴더 등록·해제하기</summary>
       <p>서버에서 Dropbox, Google Drive, iCloud Drive 또는 일반 로컬 폴더의 전용 하위 폴더를 고르세요.
         새 이름과 실제 경로를 넣은 뒤 MASC 서버 계정으로 해당 워크스페이스에서 실행하세요.</p>
       <div className="storage-example">
@@ -44,10 +48,14 @@ interface Controls {
   readonly addons: readonly StorageAddon[]
   readonly fixed?: StorageAddon
   readonly allowed: boolean
+  readonly allowRemove: boolean
   readonly blocked: boolean
   readonly target: EditTarget | null
+  readonly removing: boolean
   readonly busy: boolean
   readonly select: (target: EditTarget | null) => void
+  readonly requestRemove: (open: boolean) => void
+  readonly confirmRemove: () => void
   readonly save: (edit: GrantEdit) => void
 }
 
@@ -68,7 +76,7 @@ function GrantRow({ grant, verified, controls }: {
         : html`<span>${name}</span>`}
       <span className="storage-permission">${accessLabel(grant)}</span>
       ${warning && html`<span className="storage-warning">${warning}</span>`}
-      ${controls.allowed && !controls.target && html`
+      ${controls.allowed && !controls.target && !controls.removing && html`
         <span className="storage-actions">
           ${!warning && verified && html`
             <button type="button" className="btn-ghost" disabled=${controls.blocked}
@@ -92,9 +100,16 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
     <article className="storage-folder" aria-label=${folder.name}>
       <div className="storage-row">
         <h3><${FolderClosed} size=${17} aria-hidden="true" />${folder.name}</h3>
-        ${folder.directoryVerified
-          ? html`<span className="storage-verified">경로 확인됨</span>`
-          : html`<span className="storage-warning">경로 확인 필요</span>`}
+        <span className="storage-actions">
+          ${folder.directoryVerified
+            ? html`<span className="storage-verified">경로 확인됨</span>`
+            : html`<span className="storage-warning">경로 확인 필요</span>`}
+          ${controls.allowRemove && !controls.target && !controls.removing && html`
+            <button type="button" className="btn-ghost" disabled=${controls.blocked}
+              aria-label=${`${folder.name} 연결 해제`}
+              onClick=${() => controls.requestRemove(true)}>연결 해제</button>
+          `}
+        </span>
       </div>
       <code className="storage-path" dir="auto">${folder.path}</code>
       ${!folder.directoryVerified && html`
@@ -103,7 +118,7 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
       ${!fixed && html`
         <div className="storage-row storage-members">
           <strong>${folder.grants.length ? `할당된 Keeper ${folder.grants.length}명` : '할당된 Keeper 없음'}</strong>
-          ${controls.allowed && folder.directoryVerified && !controls.target && html`
+          ${controls.allowed && folder.directoryVerified && !controls.target && !controls.removing && html`
             <button type="button" className="btn-primary" disabled=${controls.blocked}
               onClick=${() => controls.select({ kind: 'add', subject: 'Keeper' })}>Keeper 할당</button>
           `}
@@ -119,7 +134,7 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
       ${(!fixed || !grants.length) && html`<div className="storage-row storage-members">
         ${!fixed ? html`<strong>${grants.length ? `Lane Add-on ${grants.length}개` : '할당된 Lane Add-on 없음'}</strong>`
           : !grants.length && html`<span>연결 안 됨</span>`}
-        ${controls.allowed && folder.directoryVerified && !controls.target && eligible && (!fixed || !grants.length) && html`
+        ${controls.allowed && folder.directoryVerified && !controls.target && !controls.removing && eligible && (!fixed || !grants.length) && html`
           <button type="button" className="btn-ghost" disabled=${controls.blocked}
             aria-label=${fixed ? `${folder.name} 폴더 연결` : undefined}
             onClick=${() => controls.select({ kind: 'add', subject: 'Add-on' })}>
@@ -140,6 +155,19 @@ function FolderCard({ folder, controls }: { readonly folder: SharedFolder; reado
           busy=${controls.busy} blocked=${controls.blocked}
           onCancel=${() => controls.select(null)} onSave=${controls.save} />
       `}
+      ${controls.removing && html`
+        <div className="storage-editor" role="region" aria-label=${`${folder.name} 연결 해제 확인`}>
+          <p><strong>${folder.name}</strong> 폴더의 MASC 등록을 해제합니다. 연결된 Keeper와 Add-on 접근 권한도 함께 해제되며, 호스트 폴더와 원본 파일은 그대로 유지됩니다.</p>
+          <div className="storage-actions">
+            <button type="button" className="btn-ghost" disabled=${controls.busy}
+              onClick=${() => controls.requestRemove(false)}>취소</button>
+            <button type="button" className="btn-danger" disabled=${controls.blocked}
+              onClick=${controls.confirmRemove}>
+              ${controls.busy ? '해제 확인 중…' : '해제 확인'}
+            </button>
+          </div>
+        </div>
+      `}
     </article>
   `
 }
@@ -152,7 +180,8 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const inventory = useSharedStorage(workerState)
   const notice = storageNotice(inventory)
   const observed = inventory.kind === 'value' ? inventory.data.sharedStorage : null
-  const running = inventory.kind === 'value' ? inventory.data.sharedStorageAddons : []
+  const running = inventory.kind === 'value' ? (inventory.data.sharedStorageAddons ?? []) : []
+  const presets = inventory.kind === 'value' ? (inventory.data.sharedStoragePresets ?? []) : []
   const addons = addon ? running.filter(a => a.installationId === addon.installationId
     && a.workerRevision === addon.workerRevision) : running
   const folders = keeper && observed
@@ -161,6 +190,8 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const failed = inventory.kind === 'failed' || inventory.kind === 'absent'
   const allowed = canManageWorkspaceContent(authSession.value)
   const [selection, setSelection] = useState<{ revision: string; target: EditTarget } | null>(null)
+  const [removingTarget, setRemovingTarget] = useState<{ name: string; revision: string } | null>(null)
+  const [connectingId, setConnectingId] = useState<string | null>(null)
   const [receipt, setReceipt] = useState<Receipt | null>(null)
   const [saving, setSaving] = useState(false)
   const pending = useRef(false)
@@ -184,6 +215,40 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
       const updated = await saveGrant(edit)
       setReceipt(updated)
       setSelection(null)
+      setRemovingTarget(null)
+    } finally {
+      pending.current = false
+      setSaving(false)
+    }
+  }
+  const connectPreset = async (input: PresetRegistrationInput): Promise<boolean> => {
+    if (!allowed || blocked || pending.current) return false
+    pending.current = true
+    setSaving(true)
+    setConnectingId(input.presetId)
+    setSelection(null)
+    setRemovingTarget(null)
+    try {
+      const updated = await registerPresetFolder(input)
+      setReceipt(updated)
+      return updated?.saved === true
+    } finally {
+      pending.current = false
+      setSaving(false)
+      setConnectingId(null)
+    }
+  }
+  const removeFolder = async (folder: SharedFolder) => {
+    if (!allowed || blocked || pending.current) return
+    pending.current = true
+    setSaving(true)
+    try {
+      const updated = await removeSharedFolder({
+        storage: folder.name,
+        expectedRevision: folder.revision,
+      })
+      setReceipt(updated)
+      setRemovingTarget(null)
     } finally {
       pending.current = false
       setSaving(false)
@@ -193,13 +258,23 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
     addons,
     fixed: addon,
     allowed,
+    allowRemove: allowed && !addon && !keeper,
     blocked,
     busy: saving,
     target: targetFor(folder),
+    removing: allowed && !addon && !keeper
+      && removingTarget?.name === folder.name && removingTarget?.revision === folder.revision,
     select: target => {
       setReceipt(null)
+      setRemovingTarget(null)
       setSelection(target ? { revision: folder.revision, target } : null)
     },
+    requestRemove: open => {
+      setReceipt(null)
+      setSelection(null)
+      setRemovingTarget(open ? { name: folder.name, revision: folder.revision } : null)
+    },
+    confirmRemove: () => { void removeFolder(folder) },
     save,
   })
   return html`
@@ -213,6 +288,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
             // Candidate identities and profile eligibility change independently
             // of a folder's revision. Start a new selection after refreshing.
             setSelection(null)
+            setRemovingTarget(null)
             return loadSharedStorage('manual')
           }}
         />
@@ -243,6 +319,15 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
           ${receipt.text}
         </p>
       `}
+      ${!addon && !keeper && allowed && presets.length > 0 && html`
+        <${StorageQuickConnect}
+          presets=${presets}
+          busy=${saving}
+          blocked=${blocked}
+          connectingId=${connectingId}
+          onConnect=${connectPreset}
+        />
+      `}
       ${folders?.length === 0 && html`
         <p className="storage-empty">${keeper ? '이 이름으로 등록된 공유 폴더가 없습니다.' : '아직 등록된 공유 폴더가 없습니다.'}</p>
       `}
@@ -250,7 +335,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
       `)}
       <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 클라우드 동기화 상태는 각 앱에서 확인하세요.</p>
-      ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0} />`}
+      ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0 && presets.length === 0} />`}
     </section>
   `
 }

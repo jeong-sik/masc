@@ -30,6 +30,16 @@ const query = graphql`
       installationId
       workerRevision
     }
+    sharedStoragePresets {
+      id
+      provider
+      accountLabel
+      defaultName
+      targetPath
+      directoryExists
+      registeredName
+      defaultNameTaken
+    }
   }
 `
 
@@ -38,6 +48,7 @@ export type SharedFolder = Inventory['sharedStorage'][number]
 export type StorageGrant = SharedFolder['grants'][number]
 export type AddonGrant = SharedFolder['laneGrants'][number]
 export type StorageAddon = Inventory['sharedStorageAddons'][number]
+export type StoragePreset = Inventory['sharedStoragePresets'][number]
 
 const key = 'admin:shared-storage'
 
@@ -106,4 +117,19 @@ export function identityWarning({ identity }: StorageGrant): string | null {
     case 'REPLACED': return '동명 Keeper로 교체됨 · 권한 없음'
     default: return 'Keeper ID 확인 불가'
   }
+}
+
+export function providerLabel(provider: StoragePreset['provider']): string {
+  switch (provider) {
+    case 'ICLOUD': return 'iCloud Drive'
+    case 'DROPBOX': return 'Dropbox'
+    case 'GOOGLE_DRIVE': return 'Google Drive'
+    case 'ONEDRIVE': return 'OneDrive'
+    case 'LOCAL': return '로컬 공용 폴더'
+    default: return '공유 폴더'
+  }
+}
+
+export function isCloudProvider(provider: StoragePreset['provider']): boolean {
+  return provider !== 'LOCAL'
 }

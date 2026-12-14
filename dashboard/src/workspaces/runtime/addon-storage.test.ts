@@ -50,7 +50,7 @@ it('refreshes the selected installation after a start or stop at the same revisi
     rows_count: 0, action_schema: null, binding: { sources: [] }, visibility: { kind: 'operator' },
   }
   const inventory = (active: boolean) => Response.json({ data: {
-    sharedStorage: [folder], sharedStorageAddons: active ? [addon] : [],
+    sharedStorage: [folder], sharedStorageAddons: active ? [addon] : [], sharedStoragePresets: [],
   } })
   let release!: (response: Response) => void
   const oldRead = new Promise<Response>(resolve => { release = resolve })
@@ -111,7 +111,7 @@ it('keeps grants off a fallback selection and lets an operator revoke a stopped 
     })
     if (url.searchParams.get('operationName') === 'SharedStorageQuery') {
       reads++
-      return Response.json({ data: { sharedStorageAddons: [], sharedStorage: [{
+      return Response.json({ data: { sharedStorageAddons: [], sharedStoragePresets: [], sharedStorage: [{
         name: 'audio', path: '/test/audio', revision: 'v2', directoryVerified: true, grants: [],
         laneGrants: ids.map(installationId => ({ installationId, workerRevision: 'rev', access: 'READ' })),
       }] } })

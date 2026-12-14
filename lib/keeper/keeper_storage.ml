@@ -694,14 +694,12 @@ let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
         match find_preset_candidate ?home_dir ~preset_id () with
         | None -> Error Preset_unavailable
         | Some candidate ->
-            let effective_name = Option.value ~default:candidate.default_name name in
-            let* () = validate_name effective_name |> Result.map_error (fun e -> Storage e) in
             (match inspect_preset_target ~root ~root_stat ~config candidate with
              | None -> Error (Storage Folder_unavailable)
-             | Some _ -> Ok effective_name)
+             | Some _ -> Ok ())
     with Unix.Unix_error _ | Sys_error _ -> Error (Storage Registry_unavailable)
   in
-  let* effective_name = precheck in
+  let* () = precheck in
   match
     with_registry ~base_path ~create:true ~absent:(Error Registry_unavailable)
     @@ fun ~root ~registry ~config ->
@@ -711,14 +709,18 @@ let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
          ~on_release_error:(Storage Change_unconfirmed)
          registry
        @@ fun () ->
+       let* candidate =
+         find_preset_candidate ?home_dir ~preset_id ()
+         |> Option.to_result ~none:Preset_unavailable
+       in
+       (* Discovery order can change while waiting for the registry writer.
+          Resolve the default and its collision check from the same account list. *)
+       let effective_name = Option.value ~default:candidate.default_name name in
+       let* () = validate_name effective_name |> Result.map_error (fun e -> Storage e) in
        let* () =
          match Unix.lstat (file registry effective_name) with
          | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
          | _ -> Error Already_registered
-       in
-       let* candidate =
-         find_preset_candidate ?home_dir ~preset_id ()
-         |> Option.to_result ~none:Preset_unavailable
        in
        let* root_stat =
          try Ok (Unix.lstat root)

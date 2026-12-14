@@ -31,7 +31,7 @@ function host(folder: SharedFolder = studio) {
     addons: [] as StorageAddon[],
     writes: [] as GrantEdit[],
     tokens: [] as (string | null)[],
-    inventory: (): Response => reply({ sharedStorageAddons: state.addons, sharedStorage: [state.folder] }),
+    inventory: (): Response => reply({ sharedStorageAddons: state.addons, sharedStoragePresets: [], sharedStorage: [state.folder] }),
     change: (): Response | Promise<Response> => reply({ changeSharedStorageGrant: 'SAVED' }),
   }
   vi.stubGlobal('fetch', async (request: RequestInfo | URL, init?: RequestInit) => {

@@ -10,6 +10,16 @@ import type {
   StorageGrantsChangeMutation$variables,
   SharedStorageGrantOutcome,
 } from '../../__generated__/StorageGrantsChangeMutation.graphql'
+import type {
+  StorageGrantsRegisterPresetMutation,
+  StorageGrantsRegisterPresetMutation$variables,
+  SharedStorageRegistrationOutcome,
+} from '../../__generated__/StorageGrantsRegisterPresetMutation.graphql'
+import type {
+  StorageGrantsRemoveMutation,
+  StorageGrantsRemoveMutation$variables,
+  SharedStorageRemoveOutcome,
+} from '../../__generated__/StorageGrantsRemoveMutation.graphql'
 import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
 import { fetchRelayQuery, getRelayEnvironment } from '../../core/relay-environment'
 import { ok } from '../../lib/result'
@@ -60,7 +70,39 @@ const addonMutation = graphql`
   }
 `
 
+const registerPresetMutation = graphql`
+  mutation StorageGrantsRegisterPresetMutation(
+    $presetId: String!
+    $name: String
+    $subfolder: String
+  ) {
+    registerSharedStoragePreset(
+      presetId: $presetId
+      name: $name
+      subfolder: $subfolder
+    )
+  }
+`
+
+const removeFolderMutation = graphql`
+  mutation StorageGrantsRemoveMutation(
+    $storage: String!
+    $expectedRevision: String!
+  ) {
+    removeSharedStorage(
+      storage: $storage
+      expectedRevision: $expectedRevision
+    )
+  }
+`
+
 export type GrantEdit = StorageGrantsChangeMutation$variables | StorageGrantsAddonMutation$variables
+export type PresetRegistrationInput = StorageGrantsRegisterPresetMutation$variables & {
+  readonly name: string
+  /** The preview is only for comparing the refreshed inventory. */
+  readonly expectedPath: string
+}
+export type FolderRemovalInput = StorageGrantsRemoveMutation$variables
 export type Receipt = { readonly saved: boolean; readonly text: string }
 
 export async function fetchCandidates(signal: AbortSignal) {
@@ -142,5 +184,104 @@ export async function saveGrant(edit: GrantEdit): Promise<Receipt | null> {
     }
     default:
       return failed('저장 결과를 확인할 수 없습니다. 다시 시도하기 전에 최신 목록을 확인하세요.')
+  }
+}
+
+function commitRegisterPreset(
+  variables: StorageGrantsRegisterPresetMutation$variables,
+): Promise<SharedStorageRegistrationOutcome> {
+  return new Promise(resolve => {
+    commitMutation<StorageGrantsRegisterPresetMutation>(getRelayEnvironment(), {
+      mutation: registerPresetMutation,
+      variables,
+      cacheConfig: { metadata: { timeoutMs: DEFAULT_POST_TIMEOUT_MS } },
+      onError() { resolve('UNCONFIRMED') },
+      onCompleted(data, errors) {
+        resolve(errors?.length ? 'UNCONFIRMED' : data.registerSharedStoragePreset)
+      },
+    })
+  })
+}
+
+export async function registerPresetFolder(input: PresetRegistrationInput): Promise<Receipt | null> {
+  if (!canManageWorkspaceContent(authSession.peek())) return null
+  const epoch = currentSessionEpoch()
+  const outcome = await commitRegisterPreset({
+    presetId: input.presetId,
+    name: input.name,
+    subfolder: input.subfolder ?? null,
+  }).catch(() => 'UNCONFIRMED' as const)
+  if (!isEpochCurrent(epoch)) return null
+  const inventory = await loadSharedStorage('manual')
+  if (!isEpochCurrent(epoch)) return null
+  const failed = (text: string) => ({ saved: false, text })
+  switch (outcome) {
+    case 'ALREADY_REGISTERED':
+      return failed(`${input.name} 이름은 이미 등록되어 있습니다. 다른 이름을 지정하거나 기존 폴더를 확인하세요.`)
+    case 'PRESET_UNAVAILABLE':
+      return failed('선택한 연결 위치를 서버에서 확인할 수 없습니다. 목록을 새로고침하세요.')
+    case 'INVALID_NAME':
+      return failed('폴더 이름은 영문 소문자, 숫자, 점(.), 밑줄(_), 하이픈(-)만 사용할 수 있습니다.')
+    case 'INVALID_SUBFOLDER':
+      return failed('하위 폴더 이름은 최대 64바이트이며 점(.)으로 시작하거나 경로 구분자(/, \\, :)를 포함할 수 없습니다.')
+    case 'DIRECTORY_UNAVAILABLE':
+      return failed('폴더를 생성하거나 확인할 수 없습니다. 서버 사용자 소유권과 접근 권한을 확인하세요.')
+    case 'REGISTERED': {
+      if (inventory.kind !== 'value' || inventory.stale) {
+        return failed('서버에 연결했지만 최신 목록을 확인하지 못했습니다. 새로고침하세요.')
+      }
+      const created = inventory.data.sharedStorage.find(f => f.name === input.name)
+      if (!created || created.path.normalize('NFC') !== input.expectedPath.normalize('NFC')) {
+        return failed('연결 후 목록이 달라졌습니다. 최신 목록을 확인하세요.')
+      }
+      return {
+        saved: true,
+        text: `${input.name} 공유 폴더를 연결했습니다. 아래에서 Keeper나 Add-on 권한을 할당하세요.`,
+      }
+    }
+    default:
+      return failed('연결 결과를 확인할 수 없습니다. 다시 시도하기 전에 최신 목록을 확인하세요.')
+  }
+}
+
+function commitRemoveFolder(variables: FolderRemovalInput): Promise<SharedStorageRemoveOutcome> {
+  return new Promise(resolve => {
+    commitMutation<StorageGrantsRemoveMutation>(getRelayEnvironment(), {
+      mutation: removeFolderMutation,
+      variables,
+      cacheConfig: { metadata: { timeoutMs: DEFAULT_POST_TIMEOUT_MS } },
+      onError() { resolve('UNCONFIRMED') },
+      onCompleted(data, errors) {
+        resolve(errors?.length ? 'UNCONFIRMED' : data.removeSharedStorage)
+      },
+    })
+  })
+}
+
+export async function removeSharedFolder(input: FolderRemovalInput): Promise<Receipt | null> {
+  if (!canManageWorkspaceContent(authSession.peek())) return null
+  const epoch = currentSessionEpoch()
+  const outcome = await commitRemoveFolder(input).catch(() => 'UNCONFIRMED' as const)
+  if (!isEpochCurrent(epoch)) return null
+  const inventory = await loadSharedStorage('manual')
+  if (!isEpochCurrent(epoch)) return null
+  const failed = (text: string) => ({ saved: false, text })
+  switch (outcome) {
+    case 'REGISTRATION_CHANGED':
+      return failed('다른 변경이 있어 연결을 해제하지 않았습니다. 최신 목록을 확인한 뒤 다시 시도하세요.')
+    case 'REMOVED': {
+      if (inventory.kind !== 'value' || inventory.stale) {
+        return failed('서버에서 해제했지만 최신 목록을 확인하지 못했습니다. 새로고침하세요.')
+      }
+      if (inventory.data.sharedStorage.some(f => f.name === input.storage)) {
+        return failed('해제 후 목록이 달라졌습니다. 최신 목록을 확인하세요.')
+      }
+      return {
+        saved: true,
+        text: `${input.storage} 공유 폴더 연결을 해제했습니다. 호스트 폴더와 원본 파일은 그대로 남아 있습니다.`,
+      }
+    }
+    default:
+      return failed('해제 결과를 확인할 수 없습니다. 다시 시도하기 전에 최신 목록을 확인하세요.')
   }
 }

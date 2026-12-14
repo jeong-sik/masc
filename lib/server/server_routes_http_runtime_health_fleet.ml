@@ -834,6 +834,12 @@ let scope_matches config scope epoch =
   | None -> false
 ;;
 
+let paired_running_count ~config observation =
+  if scope_matches config (current_scope ()) observation.scope.epoch
+  then Some (running_persisted_count observation.reading)
+  else None
+;;
+
 let paired_light_fields ~config ~profiles ~fleet =
   (* Pin every fallback to the same scope we checked. A standalone light
      view and a failed full section have no fleet, but both still have

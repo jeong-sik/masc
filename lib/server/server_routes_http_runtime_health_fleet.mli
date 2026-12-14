@@ -93,6 +93,10 @@ type shell_profiles
 val read_shell_profiles : Workspace.config -> shell_profiles
 val shell_profile_snapshot : shell_profiles -> Keeper_types_profile.keeper_profile_snapshot
 
+val paired_running_count : config:Workspace.config -> shell_fleet -> int option
+(** [None] on workspace replacement or a different requested workspace.
+    The shell must then count from its own configuration. *)
+
 val paired_light_fields :
   config:Workspace.config ->
   profiles:shell_profiles ->

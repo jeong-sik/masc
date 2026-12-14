@@ -1654,7 +1654,7 @@ let test_shell_fleet_observation () =
           let open Yojson.Safe.Util in
           let runtime = member "runtime_resolution" in
           let views () = Server_dashboard_http_core.dashboard_shell_payloads config in
-          let paired = during "one count and one shared fleet scan" 2. views in
+          let paired = during "one shared read for the running count and both views" 1. views in
           let has_ledger json = List.mem_assoc "keeper_reaction_ledger" (to_assoc (runtime json)) in
           Alcotest.(check bool) "full reads the ledger" true (has_ledger paired.shell);
           Alcotest.(check bool) "light omits the ledger" false (has_ledger paired.shell_light);
@@ -1663,7 +1663,7 @@ let test_shell_fleet_observation () =
           let observed outcome count =
             Keeper_turn_pulse.record ~base_path:config.base_path ~keeper_name
               ~at:(Unix.gettimeofday ()) outcome;
-            let pair = during "the next publication reads again" 2. views in
+            let pair = during "the next publication reads again" 1. views in
             List.iter
               (fun json ->
                  Alcotest.(check bool) "both views observe the new pulse" true
@@ -1672,6 +1672,12 @@ let test_shell_fleet_observation () =
           in
           observed Turn_rested 0;
           observed Turn_ok 1;
+          let sample = make_keeper_meta ~name:keeper_name ~trace_id:"trace-example" () in
+          let keepers json = json |> member "counts" |> member "keepers" |> to_int in
+          with_running_keeper_metas ~owner_inventory:false config [ sample ] (fun () ->
+            let bad = during "registered but undecodable" 1. views in
+            Alcotest.(check int) "full counts only persisted readable Keepers" 0 (keepers bad.shell);
+            Alcotest.(check int) "light counts the registered fiber" 1 (keepers bad.shell_light));
           let module Info = Server_dashboard_http_runtime_info in
           let _, fleet = Info.shell_runtime_resolution config in
           let fleet = Option.get fleet in
@@ -1701,7 +1707,18 @@ let test_shell_fleet_observation () =
           check_scope "a missing full result ignores the old profile" None;
           check_scope "a new full result cannot validate an older profile" replacement;
           write_config_root_keeper_toml config_root "another";
-          ignore (during "a new epoch at identical paths" 1. (light captured) : Yojson.Safe.t))))
+          let fresh = during "a new epoch at identical paths" 1. (light captured) in
+          let targets = fresh |> member "keeper_fleet_safety"
+            |> member "autoboot_enabled_keeper_names" |> to_list |> List.map to_string in
+          Alcotest.(check bool) "the replacement sees its own declarations" true
+            (List.mem "another" targets);
+          write_keeper_meta_exn config sample;
+          with_running_keeper_metas ~owner_inventory:false config [ sample ] (fun () ->
+            let current = views () in
+            Alcotest.(check int) "the next pair counts the newly readable Keeper"
+              1 (keepers current.shell);
+            Alcotest.(check int) "a standalone full request agrees"
+              1 (keepers (Server_dashboard_http_core.dashboard_shell_payload_json config))))))
 ;;
 
 (* The full runtime resolution answers bootable with the boot path's rule.

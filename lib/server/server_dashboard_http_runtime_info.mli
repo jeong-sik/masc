@@ -54,7 +54,7 @@ val runtime_resolution_json : Workspace.config -> Yojson.Safe.t
     Reached unqualified through the
     [Server_dashboard_http_core] runtime consumer. *)
 
-type shell_fleet
+type shell_fleet = Server_routes_http_runtime_health_fleet.shell_fleet
 
 val shell_runtime_resolution : Workspace.config -> Yojson.Safe.t * shell_fleet option
 (** Full runtime projection and the observation for its paired light view.

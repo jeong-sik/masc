@@ -941,9 +941,11 @@ station recordings and check the next host break before a maintenance window.
    the next scheduled segment actually starts. Read a fresh queue revision
    after reattachment. Reconcile an interrupted send before retrying it.
 
-The controller waits up to five seconds for the greeting. The service can
-answer while scanning music or starting HTTP. The greeting confirms the
-link. The first MCP request waits until the station finishes starting.
+The controller allows up to five seconds in total for the socket to become
+available and the greeting to arrive. It retries a missing or refused socket
+until it connects. From the first connection onward it never retries a send.
+The service can answer the greeting while scanning music or starting HTTP.
+The first MCP request waits until the station finishes starting.
 
 The link accepts one controller for the same package, arguments and state.
 If a controller disconnects during a send, the station can finish that send.

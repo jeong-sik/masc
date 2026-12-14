@@ -487,7 +487,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
   seed_attachment base_path provider;
   let identity_dir = Masc.Keeper_identity_tools.identity_dir ~base_path in
   (match
-     Store.save_app ~identity_dir ~provider
+     Store.save_app ~identity_dir ~provider ~account:Keeper_oauth_account.default
        { Store.App.client_id = "someone-elses-app"; client_secret = None; scopes = [] }
    with
    | Ok () -> ()
@@ -967,6 +967,66 @@ let test_a_login_gives_the_seconds_left_to_consent () =
     (member (status (started_at +. window)) "kind" = Some (`String "expired"))
 ;;
 
+(* The app route files an app under the account it names, and a login
+   starts with its account's own app or, without one, the default account's.
+   A Google app made in personal mode signs in only the account that made it,
+   so the second Google account's login must not quietly use the first's. *)
+let test_a_login_starts_with_the_app_filed_for_its_account () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router ~headers ->
+  with_env "MASC_HTTP_BASE_URL" "https://masc.example.org" @@ fun () ->
+  let file fields =
+    dispatch_json ~router ~headers ~path:"/api/v1/keepers/oauth/client"
+      ~body:(Yojson.Safe.to_string (`Assoc ((("provider", `String "linear")) :: fields)))
+      ()
+  in
+  let status, _ = file [ "client_id", `String "default-app" ] in
+  check int "the default app is filed" 200 status;
+  let status, _ = file [ "account", `String "work"; "client_id", `String "work-app" ] in
+  check int "the work app is filed" 200 status;
+  let status, _ = file [ "account", `String "Work!"; "client_id", `String "stray-app" ] in
+  check int "a malformed account is refused, not filed as default" 400 status;
+  let register ~registration_url:_ ~client_name:_ ~redirect_uri:_ =
+    Alcotest.fail "a login with an app on file registered a client"
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send =
+            (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ ->
+              Alcotest.fail "a login start reached the MCP server")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "reached a Remote_ssh endpoint")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "a login start redeemed a token")
+    ; discover = Fake_provider.discover
+    }
+  in
+  let authorizing_client name =
+    let account =
+      match Keeper_oauth_account.of_string name with
+      | Ok account -> account
+      | Error problem -> Alcotest.fail problem
+    in
+    match
+      Server_keeper_oauth.start ~account ~transports ~register ~clock
+        ~config:(workspace_config ()) ~keeper ~provider_id:"linear" ~now:0. ()
+    with
+    | Error message -> Alcotest.failf "%s start failed: %s" name message
+    | Ok answer ->
+      (match member answer "authorize_url" with
+       | Some (`String url) ->
+         (match List.assoc_opt "client_id" (Uri.query (Uri.of_string url)) with
+          | Some [ value ] -> value
+          | Some _ | None -> Alcotest.failf "%s authorize URL has no client_id" name)
+       | _ -> Alcotest.failf "%s answered no authorize_url" name)
+  in
+  check string "the work login uses the work app" "work-app" (authorizing_client "work");
+  check string "an account without its own uses the default app" "default-app"
+    (authorizing_client "home");
+  check string "the default login keeps the default app" "default-app"
+    (authorizing_client "default")
+;;
+
 let () =
   Alcotest.run "server_keeper_oauth_disconnect"
     [ ( "detaching a Keeper from a provider",
@@ -989,6 +1049,8 @@ let () =
             test_a_login_names_the_callback_its_provider_accepts;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
+          Alcotest.test_case "a login starts with the app filed for its account" `Quick
+            test_a_login_starts_with_the_app_filed_for_its_account;
           Alcotest.test_case "disconnecting one account leaves the other" `Quick
             test_disconnecting_one_account_leaves_the_other;
           Alcotest.test_case "a malformed account is refused" `Quick

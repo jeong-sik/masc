@@ -3,6 +3,10 @@
 open Keeper_approval_queue_rules_types
 open Keeper_approval_queue_result
 
+val input_preview_of_json : Yojson.Safe.t -> string
+(** Marker-aware, redacted 200-char preview of a pending approval input JSON,
+    shared by REST/SSE queue rows and GraphQL [Query.dashboardGate]. *)
+
 val pending_entry_json_fields :
   ?include_input:bool -> pending_approval -> (string * Yojson.Safe.t) list
 val record_pending :

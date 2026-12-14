@@ -1,0 +1,803 @@
+(** Contract, authz, sanitization, paging, and warm-cache tests for
+    [Query.dashboardGate] ({!Graphql_dashboard_gate}). *)
+
+open Masc
+
+module Audit = Keeper_approval.Audit
+module Rules = Keeper_approval_queue_rules
+module Rules_types = Keeper_approval_queue_rules_types
+module Registry = Runtime_exact_output_registry
+module Exact = Agent_core.Exact_output
+
+let temp_dir () =
+  let dir = Filename.temp_file "test_graphql_dashboard_gate_" "" in
+  Unix.unlink dir;
+  Unix.mkdir dir 0o755;
+  try Unix.realpath dir with Unix.Unix_error _ -> dir
+;;
+
+let with_workspace f =
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let base_path = temp_dir () in
+  Keeper_approval_queue.For_testing.reset_runtime_state ();
+  Audit.For_testing.reset_store ();
+  Graphql_dashboard_gate.For_testing.clear_caches ();
+  Fun.protect
+    ~finally:(fun () ->
+      Graphql_dashboard_gate.For_testing.clear_caches ();
+      Keeper_approval_queue.For_testing.reset_runtime_state ();
+      Audit.For_testing.reset_store ();
+      Fs_compat.remove_tree base_path)
+    (fun () ->
+      let config = Workspace_utils.default_config base_path in
+      ignore (Workspace.init config ~agent_name:None : string);
+      f ~base_path ~config)
+;;
+
+let worker_caller () : Auth_gate.authenticated =
+  { (Masc_test_deps.operator_caller ()) with Auth_gate.role = Masc_domain.Worker }
+;;
+
+let player_caller () : Auth_gate.authenticated =
+  { (Masc_test_deps.operator_caller ()) with Auth_gate.role = Masc_domain.Player }
+;;
+
+let narrowed_no_read_caller () : Auth_gate.authenticated =
+  let ps_id =
+    match Authz_types.Permission_set_id.of_string "ps-gate-no-read" with
+    | Ok id -> id
+    | Error err -> Alcotest.fail (Authz_id.error_to_string err)
+  in
+  { (worker_caller ()) with
+    Auth_gate.narrowing =
+      Auth.Narrowed_by
+        { permission_set_id = ps_id
+        ; name = "tasks-write-only"
+        ; permissions =
+            Authz_permission_set_event.Permissions.of_list
+              [ Masc_domain.CanAddTask ]
+        }
+  }
+;;
+
+let exec_raw ~config ?(caller = worker_caller ()) query =
+  let response = Graphql_api.handle_query ~config ~caller ~query () in
+  Alcotest.(check bool) "HTTP 200" true (response.Graphql_api.status = `OK);
+  Yojson.Safe.from_string response.Graphql_api.body
+;;
+
+let errors_of json =
+  match Yojson.Safe.Util.member "errors" json with
+  | `List errors -> errors
+  | `Null -> []
+  | _ -> Alcotest.fail "errors field must be a list or null"
+;;
+
+let exec_ok ~config ?(caller = worker_caller ()) query =
+  let json = exec_raw ~config ~caller query in
+  Alcotest.(check int) "no GraphQL errors" 0 (List.length (errors_of json));
+  json
+;;
+
+let contains_substring ~needle text =
+  let nlen = String.length needle in
+  let tlen = String.length text in
+  if nlen = 0
+  then true
+  else if nlen > tlen
+  then false
+  else (
+    let rec loop idx =
+      if idx > tlen - nlen
+      then false
+      else if String.equal (String.sub text idx nlen) needle
+      then true
+      else loop (idx + 1)
+    in
+    loop 0)
+;;
+
+let assert_no_host_path ~base_path label text =
+  Alcotest.(check bool) (label ^ " is non-blank") true (String.trim text <> "");
+  Alcotest.(check bool)
+    (label ^ " hides base_path")
+    false
+    (contains_substring ~needle:base_path text)
+;;
+
+let fixture_catalog =
+  {|[[providers]]
+id = "fixture"
+kind = "openai_compat"
+base_url = "http://127.0.0.1:1"
+request_path = "/v1/chat/completions"
+auth = "none"
+capabilities_base = "openai_chat_extended"
+
+[[models]]
+model_id = "fixture-model"
+provider_name = "fixture"
+max_context_tokens = 8192
+max_output_tokens = 1024
+supports_response_format_json = true
+supports_structured_output = false
+input_per_million = 1.0
+
+[[targets]]
+id = "fixture-http"
+provider_ref = "fixture"
+model_id = "fixture-model"
+|}
+;;
+
+let fixture_lane slot_ids cli_slot_ids : Runtime_schema.exact_output_lane_decl =
+  let owner =
+    match Runtime_schema.exact_lane_owner_of_key Hitl_summary_worker.lane_id with
+    | Some owner -> owner
+    | None -> Alcotest.fail "hitl lane owner missing"
+  in
+  { Runtime_schema.owner
+  ; enabled = true
+  ; slot_ids
+  ; cli_slot_ids
+  ; max_output_tokens = Some 4_096
+  ; thinking = None
+  }
+;;
+
+let publish_fixture_lanes lanes =
+  let snapshot =
+    match
+      Exact.load_resolver_snapshot
+        ~catalog:
+          (Exact.Full_replacement
+             { source = "<graphql-gate-test>"; contents = fixture_catalog })
+        ()
+    with
+    | Ok s -> s
+    | Error _ -> Alcotest.fail "fixture exact catalog failed to load"
+  in
+  match Registry.publish ~required_lane_ids:[] ~lanes snapshot with
+  | Ok _ -> ()
+  | Error err -> Alcotest.fail (Registry.publication_error_to_string err)
+;;
+
+(* 1. RBAC: Worker allowed; Player and narrowed-without-CanReadState denied. *)
+let test_authz_allows_worker_denies_player_and_narrowed () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let q = "{ dashboardGate { generatedAt note } }" in
+  let ok_json = exec_ok ~config ~caller:(worker_caller ()) q in
+  let open Yojson.Safe.Util in
+  let gate = ok_json |> member "data" |> member "dashboardGate" in
+  Alcotest.(check bool)
+    "generatedAt non-empty"
+    true
+    (String.trim (gate |> member "generatedAt" |> to_string) <> "");
+  let denied_player = exec_raw ~config ~caller:(player_caller ()) q in
+  Alcotest.(check bool)
+    "Player denied"
+    true
+    (List.length (errors_of denied_player) >= 1);
+  let denied_narrowed =
+    exec_raw ~config ~caller:(narrowed_no_read_caller ()) q
+  in
+  Alcotest.(check bool)
+    "narrowed Worker without CanReadState denied"
+    true
+    (List.length (errors_of denied_narrowed) >= 1)
+;;
+
+(* 2. Modes, mode file invalidation, invalid mode sanitization, and judge lane. *)
+let test_modes_and_judge_lane () =
+  with_workspace @@ fun ~base_path ~config ->
+  Fun.protect
+    ~finally:(fun () ->
+      ignore (Registry.unpublish () : (unit, Registry.publication_error) result))
+  @@ fun () ->
+  publish_fixture_lanes [ fixture_lane [ "fixture-http" ] [ "codex.primary" ] ];
+  let query =
+    {|{
+      dashboardGate {
+        hitl {
+          gateMode {
+            __typename
+            ... on DashboardGateModeReady { mode configured }
+            ... on DashboardGateModeUnavailable { mode configured readError }
+            ... on DashboardGateModeInvalid { mode configured readError }
+          }
+          externalGateMode {
+            __typename
+            ... on DashboardGateModeReady { mode configured }
+            ... on DashboardGateModeUnavailable { mode configured readError }
+            ... on DashboardGateModeInvalid { mode configured readError }
+          }
+          judgeLane {
+            __typename
+            ... on DashboardGateJudgeLaneAvailable { laneId slots }
+            ... on DashboardGateJudgeLaneUnavailable { laneId reason }
+          }
+        }
+      }
+    }|}
+  in
+  let open Yojson.Safe.Util in
+  let hitl1 = exec_ok ~config query |> member "data" |> member "dashboardGate" |> member "hitl" in
+  Alcotest.(check string)
+    "default external mode typename"
+    "DashboardGateModeReady"
+    (hitl1 |> member "externalGateMode" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "default external mode value"
+    "MANUAL"
+    (hitl1 |> member "externalGateMode" |> member "mode" |> to_string);
+  Alcotest.(check bool)
+    "default external mode unconfigured"
+    false
+    (hitl1 |> member "externalGateMode" |> member "configured" |> to_bool);
+  Alcotest.(check string)
+    "judge lane available"
+    "DashboardGateJudgeLaneAvailable"
+    (hitl1 |> member "judgeLane" |> member "__typename" |> to_string);
+  Alcotest.(check (list string))
+    "judge lane slots order"
+    [ "fixture-http"; "codex.primary" ]
+    (hitl1 |> member "judgeLane" |> member "slots" |> to_list |> List.map to_string);
+  (match Keeper_gate_mode.set config ~actor:"op" Keeper_gate_mode.Manual with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail err);
+  (match
+     Keeper_gate_mode.set_external config ~actor:"op" Keeper_gate_mode.Always_allow
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail err);
+  let hitl2 = exec_ok ~config query |> member "data" |> member "dashboardGate" |> member "hitl" in
+  Alcotest.(check string)
+    "updated workspace mode"
+    "MANUAL"
+    (hitl2 |> member "gateMode" |> member "mode" |> to_string);
+  Alcotest.(check bool)
+    "updated workspace configured"
+    true
+    (hitl2 |> member "gateMode" |> member "configured" |> to_bool);
+  Alcotest.(check string)
+    "updated external mode"
+    "ALWAYS_ALLOW"
+    (hitl2 |> member "externalGateMode" |> member "mode" |> to_string);
+  (* Corrupt workspace mode file -> DashboardGateModeInvalid without host path leak. *)
+  let mode_path = Keeper_gate_path.mode ~base_path in
+  (match Fs_compat.save_file_atomic mode_path "{not-json" with
+   | Ok () -> ()
+   | Error err -> Alcotest.fail err);
+  publish_fixture_lanes [];
+  let hitl3 = exec_ok ~config query |> member "data" |> member "dashboardGate" |> member "hitl" in
+  Alcotest.(check string)
+    "corrupt mode typename"
+    "DashboardGateModeInvalid"
+    (hitl3 |> member "gateMode" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "corrupt mode falls back to MANUAL"
+    "MANUAL"
+    (hitl3 |> member "gateMode" |> member "mode" |> to_string);
+  assert_no_host_path
+    ~base_path
+    "invalid mode readError"
+    (hitl3 |> member "gateMode" |> member "readError" |> to_string);
+  Alcotest.(check string)
+    "unconfigured judge lane unavailable"
+    "DashboardGateJudgeLaneUnavailable"
+    (hitl3 |> member "judgeLane" |> member "__typename" |> to_string)
+;;
+
+(* 3. Pending queue full field projection + unavailable sanitization. *)
+let test_pending_queue_and_unavailable () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match Keeper_approval_queue.install_persistence ~base_path with
+   | Ok _ -> ()
+   | Error err ->
+     Alcotest.fail (Keeper_approval_queue_result.install_error_to_string err));
+  let op_id =
+    match Keeper_operation_id.of_string "op-gate-42" with
+    | Ok id -> id
+    | Error err -> Alcotest.fail err
+  in
+  let turn_ref =
+    match Ids.Turn_ref.of_string "trace-abc#5" with
+    | Some tr -> tr
+    | None -> Alcotest.fail "invalid turn_ref fixture"
+  in
+  let origin = Keeper_approval_origin.direct_operation ~operation_id:op_id ~turn_ref in
+  let continuation_channel =
+    match Keeper_continuation_channel.dashboard ~thread_id:"thread-gate-1" with
+    | Ok ch -> ch
+    | Error err -> Alcotest.fail err
+  in
+  let synthetic_token = "ghp_" ^ String.make 36 'a' in
+  let submitted =
+    match
+      Keeper_approval_queue.submit_pending
+        ~keeper_name:"sangsu"
+        ~tool_name:"masc_git_push"
+        ~input:(`Assoc [ "branch", `String "feat/x"; "token", `String synthetic_token ])
+        ~call_summary:(Some "Push branch feat/x")
+        ~base_path
+        ~turn_id:5
+        ~origin
+        ~task_id:"task-42"
+        ~goal_id:"goal-7"
+        ~continuation_channel
+        ()
+    with
+    | Ok sub -> sub
+    | Error err ->
+      Alcotest.fail (Keeper_approval_queue_result.storage_error_to_string err)
+  in
+  let query =
+    {|{
+      dashboardGate {
+        approvalQueue {
+          __typename
+          ... on DashboardGateApprovalQueueReady {
+            items {
+              approvalId
+              keeperName
+              toolName
+              inputHash
+              sequence
+              requestedAt
+              waitingSec
+              turnId
+              taskId
+              goalId
+              inputJson
+              inputPreview
+              phase
+              origin {
+                turnRef
+                source {
+                  __typename
+                  ... on DashboardGateOriginDirectOperation { operationId }
+                }
+              }
+              continuationChannel {
+                __typename
+                ... on DashboardGateChannelDashboard { dashboardThreadId }
+              }
+              summaryStatus {
+                __typename
+                ... on DashboardGateSummaryNotRequested { notRequested }
+              }
+              exactAttempt {
+                __typename
+                ... on DashboardGateExactAttemptUnbound { unbound }
+              }
+              summaryAttemptDisposition {
+                __typename
+                ... on DashboardGateDispositionReady { ready }
+              }
+            }
+          }
+          ... on DashboardGateApprovalQueueUnavailable {
+            code
+            title
+            operatorDetail
+            severity
+            icon
+          }
+        }
+      }
+    }|}
+  in
+  let open Yojson.Safe.Util in
+  let queue =
+    exec_ok ~config query
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "approvalQueue"
+  in
+  Alcotest.(check string)
+    "queue ready"
+    "DashboardGateApprovalQueueReady"
+    (queue |> member "__typename" |> to_string);
+  let items = queue |> member "items" |> to_list in
+  Alcotest.(check int) "one pending item" 1 (List.length items);
+  let item = List.hd items in
+  Alcotest.(check string)
+    "approvalId"
+    submitted.Keeper_approval_queue_result.approval_id
+    (item |> member "approvalId" |> to_string);
+  Alcotest.(check string) "keeperName" "sangsu" (item |> member "keeperName" |> to_string);
+  Alcotest.(check string) "toolName" "masc_git_push" (item |> member "toolName" |> to_string);
+  Alcotest.(check int) "sequence" 1 (item |> member "sequence" |> to_int);
+  Alcotest.(check int) "turnId" 5 (item |> member "turnId" |> to_int);
+  Alcotest.(check string) "taskId" "task-42" (item |> member "taskId" |> to_string);
+  Alcotest.(check string) "goalId" "goal-7" (item |> member "goalId" |> to_string);
+  Alcotest.(check string) "phase" "QUEUED" (item |> member "phase" |> to_string);
+  Alcotest.(check string)
+    "origin turnRef"
+    "trace-abc#5"
+    (item |> member "origin" |> member "turnRef" |> to_string);
+  Alcotest.(check string)
+    "origin operationId"
+    "op-gate-42"
+    (item |> member "origin" |> member "source" |> member "operationId" |> to_string);
+  Alcotest.(check string)
+    "channel thread"
+    "thread-gate-1"
+    (item |> member "continuationChannel" |> member "dashboardThreadId" |> to_string);
+  Alcotest.(check string)
+    "summaryStatus"
+    "DashboardGateSummaryNotRequested"
+    (item |> member "summaryStatus" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "exactAttempt"
+    "DashboardGateExactAttemptUnbound"
+    (item |> member "exactAttempt" |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "disposition"
+    "DashboardGateDispositionReady"
+    (item |> member "summaryAttemptDisposition" |> member "__typename" |> to_string);
+  Alcotest.(check bool)
+    "inputPreview redacts secret token"
+    false
+    (contains_substring
+       ~needle:synthetic_token
+       (item |> member "inputPreview" |> to_string));
+  (* Unavailable durable queue surfaces sanitized operatorDetail. *)
+  Keeper_approval_queue.For_testing.with_unavailable_workspace ~base_path (fun () ->
+    let unavail =
+      exec_ok ~config query
+      |> member "data"
+      |> member "dashboardGate"
+      |> member "approvalQueue"
+    in
+    Alcotest.(check string)
+      "queue unavailable"
+      "DashboardGateApprovalQueueUnavailable"
+      (unavail |> member "__typename" |> to_string);
+    Alcotest.(check string) "code" "reset_required" (unavail |> member "code" |> to_string);
+    Alcotest.(check string) "severity" "bad" (unavail |> member "severity" |> to_string);
+    Alcotest.(check string) "icon" "!" (unavail |> member "icon" |> to_string);
+    assert_no_host_path
+      ~base_path
+      "queue operatorDetail"
+      (unavail |> member "operatorDetail" |> to_string))
+;;
+
+(* 4. Approval rules ordering and corrupt rules store sanitization. *)
+let test_approval_rules_and_unavailable () =
+  with_workspace @@ fun ~base_path ~config ->
+  (match
+     Rules.upsert_rule
+       ~base_path
+       ~keeper_name:"sangsu"
+       ~tool_name:"tool_a"
+       ~input:(`Assoc [ "k", `String "v1" ])
+       ~created_by:"admin-1"
+       ~source_approval_id:"ap-rule-1"
+       ~resolution_sequence:1
+       ~expires_at:None
+       ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Rules_types.rule_store_error_to_string err));
+  (match
+     Rules.upsert_rule
+       ~base_path
+       ~keeper_name:"sangsu"
+       ~tool_name:"tool_b"
+       ~input:(`Assoc [ "k", `String "v2" ])
+       ~created_by:"admin-2"
+       ~source_approval_id:"ap-rule-2"
+       ~resolution_sequence:2
+       ~expires_at:(Some 4_102_444_800.0)
+       ()
+   with
+   | Ok _ -> ()
+   | Error err -> Alcotest.fail (Rules_types.rule_store_error_to_string err));
+  let query =
+    {|{
+      dashboardGate {
+        approvalRules {
+          __typename
+          ... on DashboardGateApprovalRulesReady {
+            rules {
+              ruleId
+              keeperName
+              toolName
+              requestFingerprint
+              createdAt
+              createdBy
+              sourceApprovalId
+              expiresAt
+            }
+          }
+          ... on DashboardGateApprovalRulesUnavailable {
+            error
+          }
+        }
+      }
+    }|}
+  in
+  let open Yojson.Safe.Util in
+  let rules_res =
+    exec_ok ~config query
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "approvalRules"
+  in
+  Alcotest.(check string)
+    "rules ready"
+    "DashboardGateApprovalRulesReady"
+    (rules_res |> member "__typename" |> to_string);
+  let rules = rules_res |> member "rules" |> to_list in
+  Alcotest.(check int) "two rules" 2 (List.length rules);
+  let tools = List.map (fun r -> r |> member "toolName" |> to_string) rules in
+  Alcotest.(check bool) "contains tool_a" true (List.mem "tool_a" tools);
+  Alcotest.(check bool) "contains tool_b" true (List.mem "tool_b" tools);
+  (* Corrupt always_allowed.json -> DashboardGateApprovalRulesUnavailable without base_path leak. *)
+  let rules_path = Keeper_gate_path.always_allowed ~base_path in
+  (match Fs_compat.save_file_atomic rules_path "{corrupt" with
+   | Ok () -> ()
+   | Error err -> Alcotest.fail err);
+  let unavail =
+    exec_ok ~config query
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "approvalRules"
+  in
+  Alcotest.(check string)
+    "rules unavailable"
+    "DashboardGateApprovalRulesUnavailable"
+    (unavail |> member "__typename" |> to_string);
+  assert_no_host_path
+    ~base_path
+    "rules error"
+    (unavail |> member "error" |> to_string)
+;;
+
+(* 5. Recent resolved pagination, bounds clamping, and corrupt audit sanitization. *)
+let test_recent_resolved_paging_and_clamping () =
+  with_workspace @@ fun ~base_path ~config ->
+  let now = Unix.gettimeofday () in
+  let write_resolved ~id ~offset ~decision =
+    ignore
+      (Audit.record_resolved
+         ~base_path
+         ~attempt:Audit.First_resolved_append
+         ~resolved_at:(now -. offset)
+         ~id
+         ~keeper_name:"sangsu"
+         ~tool_name:"masc_deploy"
+         ~turn_id:10
+         ~task_id:"task-9"
+         ~goal_id:"goal-2"
+         ~actor:"operator-1"
+         ~decision_source:Rules_types.Human_operator
+         ~decision
+         ~summary_status:Rules_types.Summary_not_requested
+         ~exact_attempt:Rules_types.Exact_unbound
+         ~extra_fields:[]
+         ()
+       : Audit.resolved_receipt)
+  in
+  write_resolved ~id:"ap-old" ~offset:30.0 ~decision:Rules_types.Decision.Approve;
+  write_resolved ~id:"ap-mid" ~offset:20.0 ~decision:(Rules_types.Decision.Reject "needs review");
+  write_resolved ~id:"ap-new" ~offset:10.0 ~decision:Rules_types.Decision.Approve;
+  let query_for ~limit ~window =
+    Printf.sprintf
+      {|{
+        dashboardGate(limit: %d, windowMinutes: %d) {
+          recentResolved {
+            __typename
+            ... on DashboardGateRecentResolvedReady {
+              items {
+                approvalId
+                event
+                keeperName
+                toolName
+                decision
+                decisionKind
+                decisionReason
+                resolvedAt
+                turnId
+                taskId
+                goalId
+                actor
+                decisionSource
+                summaryStatus { __typename }
+                exactAttempt { __typename }
+              }
+              page {
+                returned
+                matched
+                limit
+                windowMinutes
+                truncated
+                scanExhausted
+              }
+            }
+            ... on DashboardGateRecentResolvedUnavailable {
+              stage
+              error
+            }
+          }
+        }
+      }|}
+      limit
+      window
+  in
+  let open Yojson.Safe.Util in
+  let res =
+    exec_ok ~config (query_for ~limit:2 ~window:60)
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+  in
+  Alcotest.(check string)
+    "resolved ready"
+    "DashboardGateRecentResolvedReady"
+    (res |> member "__typename" |> to_string);
+  let items = res |> member "items" |> to_list in
+  Alcotest.(check (list string))
+    "newest-first limited to 2"
+    [ "ap-new"; "ap-mid" ]
+    (List.map (fun r -> r |> member "approvalId" |> to_string) items);
+  let second = List.nth items 1 in
+  Alcotest.(check string) "decisionKind REJECT" "REJECT" (second |> member "decisionKind" |> to_string);
+  Alcotest.(check string) "decisionReason" "needs review" (second |> member "decisionReason" |> to_string);
+  Alcotest.(check string) "decisionSource" "HUMAN_OPERATOR" (second |> member "decisionSource" |> to_string);
+  let page = res |> member "page" in
+  Alcotest.(check int) "page.returned" 2 (page |> member "returned" |> to_int);
+  Alcotest.(check int) "page.matched" 3 (page |> member "matched" |> to_int);
+  Alcotest.(check int) "page.limit" 2 (page |> member "limit" |> to_int);
+  Alcotest.(check int) "page.windowMinutes" 60 (page |> member "windowMinutes" |> to_int);
+  Alcotest.(check bool) "page.truncated" true (page |> member "truncated" |> to_bool);
+  Alcotest.(check bool) "page.scanExhausted" false (page |> member "scanExhausted" |> to_bool);
+  (* Out-of-bounds clamping matches REST bounds [1..200] and [5..10080]. *)
+  let low_page =
+    exec_ok ~config (query_for ~limit:0 ~window:1)
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+    |> member "page"
+  in
+  Alcotest.(check int) "min limit clamped to 1" 1 (low_page |> member "limit" |> to_int);
+  Alcotest.(check int) "min window clamped to 5" 5 (low_page |> member "windowMinutes" |> to_int);
+  let high_page =
+    exec_ok ~config (query_for ~limit:9999 ~window:99999)
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+    |> member "page"
+  in
+  Alcotest.(check int) "max limit clamped to 200" 200 (high_page |> member "limit" |> to_int);
+  Alcotest.(check int) "max window clamped to 10080" 10080 (high_page |> member "windowMinutes" |> to_int);
+  (* Malformed audit line -> DashboardGateRecentResolvedUnavailable without host path leak. *)
+  let location =
+    Dated_jsonl.Store.(at (root_of_base_path ~base_path) Root.Audit_approvals)
+  in
+  let today_path =
+    (Dated_jsonl.Store.dated_path location ~ts:now).Dated_jsonl.Store.path
+  in
+  Fs_compat.mkdir_p (Filename.dirname today_path);
+  let oc = open_out_gen [ Open_append; Open_creat; Open_text ] 0o644 today_path in
+  Fun.protect
+    ~finally:(fun () -> close_out_noerr oc)
+    (fun () -> output_string oc "{malformed-jsonl\n");
+  let corrupt =
+    exec_ok ~config (query_for ~limit:5 ~window:60)
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+  in
+  Alcotest.(check string)
+    "corrupt audit typename"
+    "DashboardGateRecentResolvedUnavailable"
+    (corrupt |> member "__typename" |> to_string);
+  Alcotest.(check string)
+    "corrupt audit stage"
+    "LIST_RECENT_RESOLVED"
+    (corrupt |> member "stage" |> to_string);
+  assert_no_host_path
+    ~base_path
+    "corrupt audit error"
+    (corrupt |> member "error" |> to_string)
+;;
+
+(* 6. Warm cache hit, force bypass, and Audit.subscribe_written invalidation. *)
+let test_warm_cache_hit_force_and_invalidation () =
+  with_workspace @@ fun ~base_path ~config ->
+  Graphql_dashboard_gate.For_testing.clear_caches ();
+  let q_cached =
+    "{ dashboardGate(limit: 10, windowMinutes: 60) { recentResolved { __typename ... on DashboardGateRecentResolvedReady { items { approvalId } } } } }"
+  in
+  let q_force =
+    "{ dashboardGate(force: true, limit: 10, windowMinutes: 60) { recentResolved { __typename ... on DashboardGateRecentResolvedReady { items { approvalId } } } } }"
+  in
+  ignore (exec_ok ~config q_cached : Yojson.Safe.t);
+  Alcotest.(check int)
+    "cold read is 1 miss"
+    1
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
+  ignore (exec_ok ~config q_cached : Yojson.Safe.t);
+  Alcotest.(check int)
+    "warm repeat hits cache (still 1 miss)"
+    1
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
+  ignore (exec_ok ~config q_force : Yojson.Safe.t);
+  Alcotest.(check int)
+    "force:true bypasses cache (2 misses)"
+    2
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
+  ignore (exec_ok ~config q_cached : Yojson.Safe.t);
+  Alcotest.(check int)
+    "post-force repeat hits cache (still 2 misses)"
+    2
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
+  let now = Unix.gettimeofday () in
+  ignore
+    (Audit.record_resolved
+       ~base_path
+       ~attempt:Audit.First_resolved_append
+       ~resolved_at:now
+       ~id:"ap-live-write"
+       ~keeper_name:"sangsu"
+       ~tool_name:"masc_write"
+       ~decision_source:Rules_types.Human_operator
+       ~decision:Rules_types.Decision.Approve
+       ~summary_status:Rules_types.Summary_not_requested
+       ~exact_attempt:Rules_types.Exact_unbound
+       ~extra_fields:[]
+       ()
+     : Audit.resolved_receipt);
+  let open Yojson.Safe.Util in
+  let after =
+    exec_ok ~config q_cached
+    |> member "data"
+    |> member "dashboardGate"
+    |> member "recentResolved"
+    |> member "items"
+    |> to_list
+  in
+  Alcotest.(check int)
+    "audit write invalidates cache immediately (3 misses)"
+    3
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
+  Alcotest.(check (list string))
+    "newly written resolved row visible immediately"
+    [ "ap-live-write" ]
+    (List.map (fun r -> r |> member "approvalId" |> to_string) after)
+;;
+
+let () =
+  Alcotest.run
+    "Graphql_dashboard_gate"
+    [ ( "dashboardGate"
+      , [ Alcotest.test_case
+            "authz allows Worker, denies Player and narrowed without CanReadState"
+            `Quick
+            test_authz_allows_worker_denies_player_and_narrowed
+        ; Alcotest.test_case
+            "modes, invalidation, invalid mode sanitization, and judge lane"
+            `Quick
+            test_modes_and_judge_lane
+        ; Alcotest.test_case
+            "pending queue full projection and unavailable sanitization"
+            `Quick
+            test_pending_queue_and_unavailable
+        ; Alcotest.test_case
+            "approval rules sorting and corrupt rules sanitization"
+            `Quick
+            test_approval_rules_and_unavailable
+        ; Alcotest.test_case
+            "recent resolved paging, bounds clamping, and corrupt audit sanitization"
+            `Quick
+            test_recent_resolved_paging_and_clamping
+        ; Alcotest.test_case
+            "warm cache hit, force bypass, and Audit.subscribe_written invalidation"
+            `Quick
+            test_warm_cache_hit_force_and_invalidation
+        ] )
+    ]
+;;

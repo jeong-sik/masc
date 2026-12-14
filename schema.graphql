@@ -449,6 +449,357 @@ type DashboardCacheStats {
   entriesConnection(after: String, before: String, first: Int, last: Int): DashboardCacheEntryConnection!
 }
 
+type DashboardGate {
+  generatedAt: String!
+  note: String!
+  approvalQueue: DashboardGateApprovalQueueResult!
+  recentResolved: DashboardGateRecentResolvedResult!
+  approvalRules: DashboardGateApprovalRulesResult!
+  hitl: DashboardGateHitlStatus!
+}
+
+enum DashboardGateAdvisoryJudgment {
+  APPROVE
+  DENY
+  REQUIRE_HUMAN
+}
+
+type DashboardGateApprovalOrigin {
+  source: DashboardGateOriginSource!
+  turnRef: String
+}
+
+enum DashboardGateApprovalQueuePhase {
+  QUEUED
+  JUDGING
+  HUMAN_REQUIRED
+  BLOCKED
+}
+
+type DashboardGateApprovalQueueReady {
+  items: [DashboardGatePendingApproval!]!
+}
+
+union DashboardGateApprovalQueueResult = DashboardGateApprovalQueueReady | DashboardGateApprovalQueueUnavailable
+
+type DashboardGateApprovalQueueUnavailable {
+  code: String!
+  title: String!
+  operatorDetail: String!
+  severity: String!
+  icon: String!
+}
+
+type DashboardGateApprovalRule {
+  ruleId: String!
+  keeperName: String!
+  toolName: String!
+  requestFingerprint: String!
+  createdAt: Float!
+  createdBy: String
+  sourceApprovalId: String
+  expiresAt: Float
+}
+
+type DashboardGateApprovalRulesReady {
+  rules: [DashboardGateApprovalRule!]!
+}
+
+union DashboardGateApprovalRulesResult = DashboardGateApprovalRulesReady | DashboardGateApprovalRulesUnavailable
+
+type DashboardGateApprovalRulesUnavailable {
+  error: String!
+}
+
+enum DashboardGateAuditReadStage {
+  READ_RECENT
+  LIST_RECENT_RESOLVED
+}
+
+type DashboardGateChannelDashboard {
+  dashboardThreadId: String!
+}
+
+type DashboardGateChannelDiscord {
+  guildId: String
+  channelId: String!
+  parentChannelId: String
+  threadId: String
+  replyToMessageId: String
+  userId: String!
+}
+
+type DashboardGateChannelGate {
+  channel: String!
+  workspaceId: String
+  conversationId: String
+  userId: String!
+}
+
+type DashboardGateChannelImessage {
+  chatIdentifier: String!
+  chatGuid: String
+  userId: String!
+}
+
+type DashboardGateChannelKeeper {
+  keeperName: String!
+}
+
+type DashboardGateChannelSlack {
+  teamId: String
+  channelId: String!
+  threadTs: String
+  userId: String!
+  senderTeamId: String
+  directMessagesTeamId: String
+}
+
+type DashboardGateChannelTelegram {
+  botUserId: String!
+  chatId: String!
+  directMessagesTopicId: String
+  messageThreadId: Int
+  telegramReplyToMessageId: Int
+  userId: String!
+}
+
+type DashboardGateChannelUnrouted {
+  reason: String!
+}
+
+type DashboardGateContextSummary {
+  summaryVersion: Int!
+  generatedAt: Float!
+  modelRunId: String!
+  contextSummary: String!
+  keyQuestions: [String!]!
+  judgment: DashboardGateAdvisoryJudgment!
+  rationale: String!
+}
+
+union DashboardGateContinuationChannel = DashboardGateChannelDashboard | DashboardGateChannelDiscord | DashboardGateChannelGate | DashboardGateChannelImessage | DashboardGateChannelKeeper | DashboardGateChannelSlack | DashboardGateChannelTelegram | DashboardGateChannelUnrouted
+
+enum DashboardGateDecisionKind {
+  APPROVE
+  REJECT
+}
+
+enum DashboardGateDecisionSource {
+  ALWAYS_ALLOWED
+  AUTO_JUDGE
+  HUMAN_OPERATOR
+}
+
+type DashboardGateDispositionIdentityUnbound {
+  operatorDetail: String!
+}
+
+type DashboardGateDispositionInFlight {
+  inFlight: Boolean!
+}
+
+type DashboardGateDispositionPersistenceUncertain {
+  operatorDetail: String!
+}
+
+type DashboardGateDispositionPreWorkerUnavailable {
+  reasonCode: DashboardGatePreWorkerUnavailableCode!
+  operatorDetail: String!
+}
+
+type DashboardGateDispositionReady {
+  ready: Boolean!
+}
+
+type DashboardGateDispositionSettled {
+  settled: Boolean!
+}
+
+union DashboardGateExactAttempt = DashboardGateExactAttemptBound | DashboardGateExactAttemptUnbound
+
+type DashboardGateExactAttemptBound {
+  approvalId: String!
+  inputHash: String!
+  sequence: Int!
+  slotId: String!
+  callId: String!
+  planFingerprint: String!
+  requestBodySha256: String!
+  status: DashboardGateExactAttemptStatus!
+  quarantineCause: DashboardGateExactAttemptQuarantineCause
+}
+
+enum DashboardGateExactAttemptQuarantineCause {
+  FLOW_EXECUTION_FAILED
+  CANCELLATION
+  ATTEMPT_REPLAY
+  DOMAIN_INVALID_OUTPUT
+  TERMINAL_PERSISTENCE_FAILURE
+}
+
+enum DashboardGateExactAttemptStatus {
+  DISPATCH_UNCERTAIN
+  RELEASED_BEFORE_DISPATCH
+  RELEASED_RECOVERY_REQUIRED
+  QUARANTINED
+  RESTART_QUARANTINED
+  COMPLETED
+}
+
+type DashboardGateExactAttemptUnbound {
+  unbound: Boolean!
+}
+
+type DashboardGateHitlStatus {
+  gateMode: DashboardGateModeStatus!
+  externalGateMode: DashboardGateModeStatus!
+  judgeLane: DashboardGateJudgeLane!
+}
+
+union DashboardGateJudgeLane = DashboardGateJudgeLaneAvailable | DashboardGateJudgeLaneUnavailable
+
+type DashboardGateJudgeLaneAvailable {
+  laneId: String!
+  slots: [String!]!
+}
+
+type DashboardGateJudgeLaneUnavailable {
+  laneId: String!
+  reason: String!
+}
+
+enum DashboardGateMode {
+  MANUAL
+  AUTO_JUDGE
+  ALWAYS_ALLOW
+}
+
+type DashboardGateModeInvalid {
+  mode: DashboardGateMode!
+  configured: Boolean!
+  readError: String!
+}
+
+type DashboardGateModeReady {
+  mode: DashboardGateMode!
+  configured: Boolean!
+}
+
+union DashboardGateModeStatus = DashboardGateModeInvalid | DashboardGateModeReady | DashboardGateModeUnavailable
+
+type DashboardGateModeUnavailable {
+  mode: DashboardGateMode!
+  configured: Boolean!
+  readError: String!
+}
+
+type DashboardGateOriginAdmittedSource {
+  snapshotRef: String!
+  admittedRevision: String!
+  boardPostId: String
+}
+
+type DashboardGateOriginAdmittedSources {
+  sources: [DashboardGateOriginAdmittedSource!]!
+}
+
+type DashboardGateOriginDirectOperation {
+  operationId: String!
+}
+
+type DashboardGateOriginNoAdmittedSource {
+  noAdmittedSource: Boolean!
+}
+
+union DashboardGateOriginSource = DashboardGateOriginAdmittedSources | DashboardGateOriginDirectOperation | DashboardGateOriginNoAdmittedSource
+
+type DashboardGatePendingApproval {
+  approvalId: String!
+  keeperName: String!
+  toolName: String!
+  inputHash: String!
+  sequence: Int!
+  requestedAt: Float!
+  waitingSec: Float!
+  turnId: Int
+  taskId: String
+  goalId: String
+  origin: DashboardGateApprovalOrigin!
+  continuationChannel: DashboardGateContinuationChannel!
+  inputJson: String!
+  inputPreview: String!
+  summaryStatus: DashboardGateSummaryStatus!
+  exactAttempt: DashboardGateExactAttempt!
+  summaryAttemptDisposition: DashboardGateSummaryAttemptDisposition!
+  phase: DashboardGateApprovalQueuePhase!
+}
+
+enum DashboardGatePreWorkerUnavailableCode {
+  AUTO_JUDGE_UNAVAILABLE
+  MODE_STATE_INVALID
+  START_RESERVED
+}
+
+type DashboardGateRecentResolvedReady {
+  items: [DashboardGateResolvedApproval!]!
+  page: DashboardGateResolvedPage!
+}
+
+union DashboardGateRecentResolvedResult = DashboardGateRecentResolvedReady | DashboardGateRecentResolvedUnavailable
+
+type DashboardGateRecentResolvedUnavailable {
+  stage: DashboardGateAuditReadStage!
+  error: String!
+}
+
+type DashboardGateResolvedApproval {
+  approvalId: String!
+  event: String!
+  keeperName: String!
+  toolName: String!
+  decision: String!
+  decisionKind: DashboardGateDecisionKind!
+  decisionReason: String
+  resolvedAt: Float!
+  turnId: Int
+  taskId: String
+  goalId: String
+  actor: String
+  decisionSource: DashboardGateDecisionSource!
+  summaryStatus: DashboardGateSummaryStatus!
+  exactAttempt: DashboardGateExactAttempt!
+}
+
+type DashboardGateResolvedPage {
+  returned: Int!
+  matched: Int!
+  limit: Int!
+  windowMinutes: Int!
+  truncated: Boolean!
+  scanExhausted: Boolean!
+}
+
+union DashboardGateSummaryAttemptDisposition = DashboardGateDispositionIdentityUnbound | DashboardGateDispositionInFlight | DashboardGateDispositionPersistenceUncertain | DashboardGateDispositionPreWorkerUnavailable | DashboardGateDispositionReady | DashboardGateDispositionSettled
+
+type DashboardGateSummaryAvailable {
+  summary: DashboardGateContextSummary!
+}
+
+type DashboardGateSummaryFailed {
+  reason: String!
+}
+
+type DashboardGateSummaryNotRequested {
+  notRequested: Boolean!
+}
+
+type DashboardGateSummaryPending {
+  pending: Boolean!
+}
+
+union DashboardGateSummaryStatus = DashboardGateSummaryAvailable | DashboardGateSummaryFailed | DashboardGateSummaryNotRequested | DashboardGateSummaryPending
+
 type DashboardShell {
   generatedAt: String!
   light: Boolean!
@@ -3150,6 +3501,7 @@ type Query {
   scheduledAutomation(activeOnly: Boolean, cursor: String, payloadTarget: String, scheduleId: String): ScheduledAutomationResult!
   publishedArtifacts: PublishedArtifactsResult!
   publishedArtifact(artifactId: String!, expectedBasePath: String, expectedMascRoot: String, revision: Int): PublishedArtifactResult!
+  dashboardGate(force: Boolean, limit: Int, windowMinutes: Int): DashboardGate!
 }
 
 type Repository {

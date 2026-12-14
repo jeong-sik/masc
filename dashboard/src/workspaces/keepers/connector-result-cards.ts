@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { ConnectorChangeView } from './connector-change-view'
 import { ConnectorSheet } from './connector-sheet'
 import './connector-result-cards.css'
 import './connector-service-views.css'
@@ -328,6 +329,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
         ${result.title && html`<strong dir="auto">${result.title}</strong>`}
         <${AttachmentGallery} attachments=${[...(attachments ?? []), ...result.attachments]} compact=${!showLabel} />
       `}
+      ${result.kind === 'changes' && html`<${ConnectorChangeView} changes=${result} />`}
       ${result.kind === 'metrics' && html`<${ConnectorMetrics} result=${result} />`}
       ${result.kind === 'sheet' && html`<${ConnectorSheet} sheet=${result} />`}
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}

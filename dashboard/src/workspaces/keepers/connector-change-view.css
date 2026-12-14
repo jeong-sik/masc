@@ -1,0 +1,59 @@
+.cc-review {
+  container: change-view / inline-size;
+  border: 1px solid var(--line-1);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  color: var(--fg-1);
+  background: var(--bg-1);
+}
+.cc-review > header, .cc-path, .cc-files label, .cc-files button, .cc-review > header a, .cc-count {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.cc-review > header, .cc-path {
+  flex-wrap: wrap;
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--line-1);
+  overflow-wrap: anywhere;
+  background: var(--bg-2);
+}
+.cc-review > header a { color: var(--info-fg); }
+.cc-review svg, .cc-count { flex: none; }
+.cc-count { margin-inline-start: auto; font-size: var(--fs-12); }
+.cc-count span:first-child:not(:only-child) { color: var(--ok-fg); }
+.cc-count span:last-child:not(:only-child) { color: var(--err-fg); }
+.cc-layout { display: grid; grid-template-columns: minmax(0, 1fr); }
+.cc-layout > [role="status"], .cc-patch > p { padding: var(--sp-3); margin: 0; color: var(--fg-2); }
+.cc-files { min-width: 0; padding: var(--sp-2); border-block-end: 1px solid var(--line-1); }
+.cc-files > div { overflow: auto; max-height: 8rem; }
+.cc-files label { color: var(--fg-2); margin-bottom: var(--sp-2); padding-inline: var(--sp-2); }
+.cc-files input { min-width: 0; width: 100%; color: var(--fg-1); font: inherit; padding: var(--sp-1); }
+.cc-files button {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  text-align: start;
+  font-size: var(--fs-12);
+  line-height: 1.5;
+  color: var(--fg-1);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.cc-files button:is(:hover, [aria-pressed="true"]) { background: var(--info-soft); color: var(--info-fg); }
+.cc-files button[aria-pressed="true"] { box-shadow: inset 3px 0 var(--info-fg); }
+.cc-files button:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.cc-patch { min-width: 0; }
+.cc-path { font-size: var(--fs-12); font-weight: 600; background: var(--bg-1); }
+.cc-path small { font-weight: 500; color: var(--fg-2); }
+.cc-patch .udiff-shell { border: none; border-radius: 0; }
+.cc-patch .udiff-pre { max-height: min(55dvh, 32rem); }
+.cc-patch .udiff-toolbar { background: var(--bg-1); }
+@container change-view (min-width: 46rem) {
+  .cc-layout:has(> .cc-files) { grid-template-columns: minmax(14rem, 27%) minmax(0, 1fr); }
+  .cc-files { border-block-end: 0; border-inline-end: 1px solid var(--line-1); }
+  .cc-files > div { max-height: min(55dvh, 32rem); }
+}

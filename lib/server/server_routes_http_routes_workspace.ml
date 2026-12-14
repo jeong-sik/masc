@@ -885,6 +885,44 @@ let sandbox_listing_max_bytes = max_tree_node_limit * (255 + 3)
 let sandbox_read_timeout_sec () =
   Env_config_sandbox.Shell_timeout.timeout_sec ~bucket:Env_config_sandbox.Shell_timeout.Read ()
 
+(* Interactive directory browsing caps its wait below the general shell read
+   timeout so a stopped or wedged microVM guest fails fast with 503 instead of
+   stalling the Keeper Files tab for 15-30 seconds. *)
+let sandbox_tree_read_timeout_sec () =
+  Float.min (sandbox_read_timeout_sec ()) 6.0
+
+(* Short-TTL success-only cache for sandbox directory listings. Failures and
+   offline-guest answers are never cached so a stopped guest is never memoized
+   as empty or stale-failing. *)
+let sandbox_level_cache_ttl_s = 10.0
+let sandbox_level_cache_max_entries = 256
+let sandbox_level_cache_mu = Stdlib.Mutex.create ()
+let sandbox_level_cache : (string, float * Yojson.Safe.t list) Hashtbl.t = Hashtbl.create 32
+
+let sandbox_level_cache_get key =
+  let now = Time_compat.now () in
+  Stdlib.Mutex.protect sandbox_level_cache_mu (fun () ->
+    match Hashtbl.find_opt sandbox_level_cache key with
+    | Some (expires_at, nodes) when expires_at > now -> Some nodes
+    | Some _ ->
+      Hashtbl.remove sandbox_level_cache key;
+      None
+    | None -> None)
+
+let sandbox_level_cache_put key nodes =
+  let now = Time_compat.now () in
+  Stdlib.Mutex.protect sandbox_level_cache_mu (fun () ->
+    if Hashtbl.length sandbox_level_cache >= sandbox_level_cache_max_entries then (
+      let expired =
+        Hashtbl.fold
+          (fun k (exp, _) acc -> if exp <= now then k :: acc else acc)
+          sandbox_level_cache []
+      in
+      List.iter (Hashtbl.remove sandbox_level_cache) expired;
+      if Hashtbl.length sandbox_level_cache >= sandbox_level_cache_max_entries then
+        Hashtbl.clear sandbox_level_cache);
+    Hashtbl.replace sandbox_level_cache key (now +. sandbox_level_cache_ttl_s, nodes))
+
 (* A sandbox read that failed answers a fixed sentence. Its reason can name
    the guest, the endpoint or a path there, so it goes to the server log
    only, as a host read failure's does (#48500). *)
@@ -932,7 +970,7 @@ let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
   let module R = Keeper_sandbox_tree_read in
   match
     R.list ~config ~meta ~host_path:dir
-      ~max_bytes:sandbox_listing_max_bytes ~timeout_sec:(sandbox_read_timeout_sec ()) ()
+      ~max_bytes:sandbox_listing_max_bytes ~timeout_sec:(sandbox_tree_read_timeout_sec ()) ()
   with
   | Error (R.Refused (R.Directory_missing | R.Not_a_directory)) -> Ok []
   | Error (R.Refused R.Outside_root) -> Error `Invalid_path
@@ -942,24 +980,38 @@ let sandbox_children ~config ~meta ~base ~depth ~max_nodes dir =
   | Ok listing when not (sandbox_place_shown listing.entered) -> Error `Invalid_path
   | Ok listing -> Ok (nodes_of_listing ~base ~depth ~max_nodes ~dir listing)
 
-(* The tree and the children of a sandbox Keeper: one level read now, not
-   cached, so a level the guest could not serve is not kept as empty. *)
+(* The tree and the children of a sandbox Keeper: successful reads reuse a
+   short TTL cache so revisiting tabs does not re-exec in the guest, while
+   failures stay uncached so an offline guest is never kept as empty. *)
 let respond_sandbox_level ~state ~name ~base ~source ~depth ~max_nodes ~dir request reqd =
   match sandbox_keeper ~state name with
   | None ->
     json_response ~status:`Not_found request reqd
       (json_error "The selected workspace is unavailable")
   | Some (config, meta) ->
-    (match sandbox_children ~config ~meta ~base ~depth ~max_nodes dir with
-     | Ok nodes ->
-       Http.Response.json_value ~status:`OK
-         ~extra_headers:(("X-Workspace-Base-Path", sanitize_header_value base)
-                         :: source_header source)
-         ~request (`List nodes) reqd
-     | Error `Invalid_path ->
-       json_response ~status:`Bad_request request reqd (json_error "Invalid path")
-     | Error (`Unreadable detail) ->
-       respond_sandbox_unreadable ~site:"sandbox_children" ~path:dir request reqd detail)
+    let uid_key = Option.fold ~none:"" ~some:Keeper_id.Uid.to_string meta.keeper_id in
+    let profile_key = Keeper_types_profile.sandbox_profile_to_string meta.sandbox_profile in
+    let cache_key =
+      Printf.sprintf "%s\000%s\000%s\000%s\000%s\000%s\000%d\000%d"
+        config.Workspace.base_path base name uid_key profile_key dir depth max_nodes
+    in
+    let reply_ok nodes =
+      Http.Response.json_value ~status:`OK
+        ~extra_headers:(("X-Workspace-Base-Path", sanitize_header_value base)
+                        :: source_header source)
+        ~request (`List nodes) reqd
+    in
+    (match sandbox_level_cache_get cache_key with
+     | Some nodes -> reply_ok nodes
+     | None ->
+       (match sandbox_children ~config ~meta ~base ~depth ~max_nodes dir with
+        | Ok nodes ->
+          sandbox_level_cache_put cache_key nodes;
+          reply_ok nodes
+        | Error `Invalid_path ->
+          json_response ~status:`Bad_request request reqd (json_error "Invalid path")
+        | Error (`Unreadable detail) ->
+          respond_sandbox_unreadable ~site:"sandbox_children" ~path:dir request reqd detail))
 
 (* A file of a sandbox Keeper, read where its tree is. One byte past the
    limit is read so a file at the limit is told from a larger one. The file

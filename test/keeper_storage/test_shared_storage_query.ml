@@ -866,6 +866,179 @@ let test_audit_logging ~base_path (_query : query) =
   Alcotest.(check bool) "lane add-on write is audited under lane actor" true lane_write
 ;;
 
+let test_shared_storage_browse ~base_path (_query : query) =
+  let module Audit = Masc.Audit_log in
+  let module S3_client = Masc.Keeper_s3_client in
+  let config = Masc.Workspace.default_config base_path in
+  let host_dir = Filename.concat base_path "BrowseFolder" in
+  let sub_dir = Filename.concat host_dir "reports" in
+  Fs_compat.mkdir_p sub_dir;
+  let note_body = "# Sprint Notes\nHello shared storage\n" in
+  let bin_body = "PNG\000\255\001\002" in
+  Fs_compat.save_file (Filename.concat host_dir "README.md") note_body;
+  Fs_compat.save_file (Filename.concat sub_dir "summary.txt") "nested text\n";
+  Fs_compat.save_file (Filename.concat sub_dir "sample.bin") bin_body;
+  let alice = grant "browse-alice" Read in
+  let bob = grant "browse-bob" Read in
+  persist ~base_path alice;
+  persist ~base_path bob;
+  Result.get_ok (Storage.set ~base_path ~name:"shared-docs" ~path:host_dir ~grants:[ alice ]);
+  let worker = { (Masc_test_deps.operator_caller ()) with role = Masc_domain.Worker } in
+  let denied label response =
+    Alcotest.(check bool) label true
+      (Json.member "data" response = `Null && Json.to_list (Json.member "errors" response) <> [])
+  in
+  let list_entries ?caller ?reads_keeper ?(directory = []) keeper storage =
+    let variables_json =
+      `Assoc
+        [ "keeper", `String keeper
+        ; "storage", `String storage
+        ; "directory", `List (List.map (fun s -> `String s) directory)
+        ]
+    in
+    run ~base_path ?caller ?reads_keeper ~variables_json
+      {|query Browse($keeper: String!, $storage: String!, $directory: [String!]) {
+          sharedStorageEntries(keeperName: $keeper, storage: $storage, directory: $directory) {
+            storage directory directories files { name bytes } unavailable
+          }
+        }|}
+  in
+  let read_file ?caller ?reads_keeper ?(directory = []) keeper storage name =
+    let variables_json =
+      `Assoc
+        [ "keeper", `String keeper
+        ; "storage", `String storage
+        ; "directory", `List (List.map (fun s -> `String s) directory)
+        ; "name", `String name
+        ]
+    in
+    run ~base_path ?caller ?reads_keeper ~variables_json
+      {|query Read($keeper: String!, $storage: String!, $directory: [String!], $name: String!) {
+          sharedStorageFile(keeperName: $keeper, storage: $storage, directory: $directory, name: $name) {
+            storage directory name bytes sha256 binary content
+          }
+        }|}
+  in
+  denied "worker cannot browse shared storage" (list_entries ~caller:worker "browse-alice" "shared-docs");
+  denied "worker cannot read shared storage file" (read_file ~caller:worker "browse-alice" "shared-docs" "README.md");
+  denied "unreadable keeper is refused" (list_entries ~reads_keeper:(Fun.const false) "browse-alice" "shared-docs");
+  denied "ungranted keeper bob is refused" (list_entries "browse-bob" "shared-docs");
+  denied "path traversal directory is refused" (list_entries ~directory:[ ".." ] "browse-alice" "shared-docs");
+  denied "path traversal file name is refused" (read_file "browse-alice" "shared-docs" "../secret.txt");
+
+  let root =
+    list_entries "browse-alice" "shared-docs"
+    |> Json.member "data" |> Json.member "sharedStorageEntries"
+  in
+  Alcotest.(check (list string)) "root directories sorted" [ "reports" ]
+    (Json.member "directories" root |> Json.to_list |> List.map Json.to_string);
+  Alcotest.(check (list (pair string int))) "root files with byte counts"
+    [ "README.md", String.length note_body ]
+    (Json.member "files" root |> Json.to_list
+     |> List.map (fun f -> Json.member "name" f |> Json.to_string, Json.member "bytes" f |> Json.to_int));
+
+  let nested =
+    list_entries ~directory:[ "reports" ] "browse-alice" "shared-docs"
+    |> Json.member "data" |> Json.member "sharedStorageEntries"
+  in
+  Alcotest.(check (list string)) "nested files sorted" [ "sample.bin"; "summary.txt" ]
+    (Json.member "files" nested |> Json.to_list
+     |> List.map (fun f -> Json.member "name" f |> Json.to_string));
+
+  let text_file =
+    read_file "browse-alice" "shared-docs" "README.md"
+    |> Json.member "data" |> Json.member "sharedStorageFile"
+  in
+  Alcotest.(check bool) "UTF-8 text file returns content with binary=false" true
+    (Json.member "binary" text_file = `Bool false
+     && Json.member "content" text_file = `String note_body
+     && Json.member "bytes" text_file = `Int (String.length note_body));
+
+  let bin_file =
+    read_file ~directory:[ "reports" ] "browse-alice" "shared-docs" "sample.bin"
+    |> Json.member "data" |> Json.member "sharedStorageFile"
+  in
+  Alcotest.(check bool) "binary file returns binary=true and content=null" true
+    (Json.member "binary" bin_file = `Bool true
+     && Json.member "content" bin_file = `Null
+     && Json.member "bytes" bin_file = `Int (String.length bin_body));
+
+  (* Verify operator preview is audited without leaking file body *)
+  let preview_entries =
+    Audit.read_entries_matching
+      ~keep:(fun e ->
+        e.action = Audit.Custom "shared_storage_transfer"
+        && Json.member "direction" e.details = `String "operator_preview")
+      config
+  in
+  Alcotest.(check bool) "operator preview reads are audited" true (List.length preview_entries >= 2);
+  let serialized =
+    preview_entries
+    |> List.map (fun e -> Yojson.Safe.to_string (Audit.audit_event_json e))
+    |> String.concat "\n"
+  in
+  Alcotest.(check bool) "operator preview audit never leaks file content" false
+    (contains_substring ~needle:"Hello shared storage" serialized);
+
+  (* S3 / R2 bucket browsing works through the exact same GraphQL queries *)
+  let fixed_now = Option.get (Ptime.of_date_time ((2026, 12, 14), ((7, 0, 0), 0))) in
+  let transport : S3_client.transport =
+    { resolve = (fun _ -> Ok [ Eio.Net.Ipaddr.of_raw "\001\001\001\001" ])
+    ; now = (fun () -> Some fixed_now)
+    ; send =
+        (fun ~resolved_addresses:_ ~max_body_bytes:_ req ->
+          if String.contains req.S3_sigv4.url '?' then
+            Ok
+              { status = 200; headers = []
+              ; body =
+                  "<ListBucketResult><IsTruncated>false</IsTruncated>\
+                   <CommonPrefixes><Prefix>team/assets/</Prefix></CommonPrefixes>\
+                   <Contents><Key>team/hello.md</Key><Size>11</Size></Contents>\
+                   </ListBucketResult>"
+              }
+          else
+            Ok { status = 200; headers = []; body = "s3 hi there" })
+    }
+  in
+  S3_client.with_transport transport (fun () ->
+    Result.get_ok
+      (Storage.set_s3 ~base_path ~name:"r2-browse" ~provider:S3_sigv4.Cloudflare_r2
+         ~endpoint:"https://acct555.r2.cloudflarestorage.com" ~region:"auto"
+         ~bucket:"browse-bucket" ~prefix:"team" ~addressing:S3_sigv4.Path_style
+         ~access_key_id:"TESTKEYBROWSE000001" ~secret_access_key:"test-browse-secret-0001" ());
+    let rev =
+      rows (run ~base_path "{ sharedStorage { name revision } }")
+      |> List.find (fun r -> Json.member "name" r = `String "r2-browse")
+      |> Json.member "revision" |> Json.to_string
+    in
+    let alice_rev = List.assoc "browse-alice" (candidates ~base_path ()) in
+    Result.get_ok
+      (Storage.change_grant ~base_path ~name:"r2-browse" ~expected_revision:rev
+         ~reads_keeper:(Fun.const true) ~keeper:alice.keeper
+         (Grant { access = Read; keeper_revision = alice_rev }));
+    let s3_root =
+      list_entries "browse-alice" "r2-browse"
+      |> Json.member "data" |> Json.member "sharedStorageEntries"
+    in
+    Alcotest.(check (list string)) "S3 bucket lists common prefixes as directories" [ "assets" ]
+      (Json.member "directories" s3_root |> Json.to_list |> List.map Json.to_string);
+    Alcotest.(check (list (pair string int))) "S3 bucket lists objects as files" [ "hello.md", 11 ]
+      (Json.member "files" s3_root |> Json.to_list
+       |> List.map (fun f -> Json.member "name" f |> Json.to_string, Json.member "bytes" f |> Json.to_int));
+    let s3_file =
+      read_file "browse-alice" "r2-browse" "hello.md"
+      |> Json.member "data" |> Json.member "sharedStorageFile"
+    in
+    Alcotest.(check bool) "S3 file preview reads object body" true
+      (Json.member "binary" s3_file = `Bool false
+       && Json.member "content" s3_file = `String "s3 hi there"));
+
+  (* Revoking the grant immediately blocks subsequent browsing *)
+  Result.get_ok (Storage.set ~base_path ~name:"shared-docs" ~path:host_dir ~grants:[]);
+  denied "revoked grant immediately denies sharedStorageEntries"
+    (list_entries "browse-alice" "shared-docs")
+;;
+
 let () =
   Alcotest.run "Shared storage"
     [ "query",
@@ -884,6 +1057,8 @@ let () =
           (with_workspace test_s3_graphql_lifecycle)
       ; Alcotest.test_case "audit control-plane mutations and keeper/lane transfers without leaking secrets" `Quick
           (with_workspace test_audit_logging)
+      ; Alcotest.test_case "browse granted local and S3 shared storage trees and preview files" `Quick
+          (with_workspace test_shared_storage_browse)
       ]
     ]
 ;;

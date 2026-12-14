@@ -373,7 +373,7 @@ let grant_outcome_audit = function
   | Ok Addon_changed -> "addon_changed", Audit_log.Failure "addon_changed"
   | Ok Directory_unavailable -> "directory_unavailable", Audit_log.Failure "directory_unavailable"
   | Ok Unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure msg
+  | Error msg -> "error", Audit_log.Failure (audit_text msg)
 ;;
 
 let registration_outcome_audit = function
@@ -385,7 +385,7 @@ let registration_outcome_audit = function
   | Ok Register_directory_unavailable ->
       "directory_unavailable", Audit_log.Failure "directory_unavailable"
   | Ok Register_unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure msg
+  | Error msg -> "error", Audit_log.Failure (audit_text msg)
 ;;
 
 let remove_outcome_audit = function
@@ -393,7 +393,7 @@ let remove_outcome_audit = function
   | Ok Remove_registration_changed ->
       "registration_changed", Audit_log.Failure "registration_changed"
   | Ok Remove_unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure msg
+  | Error msg -> "error", Audit_log.Failure (audit_text msg)
 ;;
 
 let s3_connect_outcome_audit = function
@@ -414,7 +414,7 @@ let s3_connect_outcome_audit = function
       "connection_failed", Audit_log.Failure "connection_failed"
   | Ok { connect_outcome = S3_outcome_unconfirmed; _ } ->
       "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure msg
+  | Error msg -> "error", Audit_log.Failure (audit_text msg)
 ;;
 
 let s3_probe_outcome_audit = function
@@ -431,7 +431,121 @@ let s3_probe_outcome_audit = function
       "bucket_not_found", Audit_log.Failure "bucket_not_found"
   | Ok { probe_outcome = S3_probe_connection_failed; _ } ->
       "connection_failed", Audit_log.Failure "connection_failed"
-  | Error msg -> "error", Audit_log.Failure msg
+  | Error msg -> "error", Audit_log.Failure (audit_text msg)
+;;
+
+(* Short-TTL cache for [sharedStoragePresets] so repeated Settings -> Storage
+   opens do not repeatedly stat iCloud / CloudStorage / external mount trees.
+   Keyed by [(base_path, HOME, XDG_DATA_HOME)] and invalidated immediately by
+   registration/removal mutations. Only [Ok] snapshots are cached. *)
+let presets_cache_ttl_s = 10.0
+let presets_cache_max_entries = 32
+let presets_cache_mu = Stdlib.Mutex.create ()
+let presets_cache_gen = ref 0
+let presets_cache :
+  (string * string option * string option * string option, float * Storage.preset list) Hashtbl.t =
+  Hashtbl.create 8
+
+let presets_cache_key ~base_path =
+  ( base_path
+  , Sys.getenv_opt "HOME"
+  , Sys.getenv_opt "XDG_DATA_HOME"
+  , Sys.getenv_opt "MASC_CONFIG_DIR" )
+;;
+
+let cached_presets ~base_path =
+  let key = presets_cache_key ~base_path in
+  let now = Time_compat.now () in
+  let hit, gen =
+    Stdlib.Mutex.protect presets_cache_mu (fun () ->
+      let current_gen = !presets_cache_gen in
+      let found =
+        match Hashtbl.find_opt presets_cache key with
+        | Some (expires_at, items) when expires_at > now -> Some items
+        | Some _ ->
+            Hashtbl.remove presets_cache key;
+            None
+        | None -> None
+      in
+      found, current_gen)
+  in
+  match hit with
+  | Some items -> Ok items
+  | None ->
+      (match Storage.presets ~base_path () with
+       | Error _ as err -> err
+       | Ok items ->
+           let now_after = Time_compat.now () in
+           Stdlib.Mutex.protect presets_cache_mu (fun () ->
+             if !presets_cache_gen = gen then (
+               if Hashtbl.length presets_cache >= presets_cache_max_entries then
+                 Hashtbl.clear presets_cache;
+               Hashtbl.replace presets_cache key (now_after +. presets_cache_ttl_s, items)));
+           Ok items)
+;;
+
+let invalidate_presets_cache ~base_path =
+  Stdlib.Mutex.protect presets_cache_mu (fun () ->
+    incr presets_cache_gen;
+    let matching =
+      Hashtbl.fold
+        (fun ((bp, _, _, _) as k) _ acc -> if String.equal bp base_path then k :: acc else acc)
+        presets_cache []
+    in
+    List.iter (Hashtbl.remove presets_cache) matching)
+;;
+
+type directory_listing_reply =
+  { listing_storage : string
+  ; listing_directory : string list
+  ; listing_directories : string list
+  ; listing_files : (string * int) list
+  ; listing_unavailable : string list
+  }
+
+type file_read_reply =
+  { file_storage : string
+  ; file_directory : string list
+  ; file_name : string
+  ; file_bytes : int
+  ; file_sha256 : string
+  ; file_binary : bool
+  ; file_content : string option
+  }
+
+let max_inline_preview_bytes = 524_288
+
+let validate_directory = function
+  | None -> Ok []
+  | Some segments ->
+      if List.length segments > 32 then Error "Shared storage directory nesting is too deep."
+      else if List.for_all Keeper_host_exchange.valid_component segments then Ok segments
+      else Error "Invalid shared storage directory component."
+;;
+
+let exchange_error_code = function
+  | Keeper_host_exchange.Storage_error Storage.Denied -> "not_allowed"
+  | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                  | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
+  | Unavailable | Unsupported_file -> "unavailable"
+  | Invalid_name -> "invalid_name"
+  | Too_large -> "too_large"
+  | Different_file -> "different_file"
+  | Publication_incomplete -> "publication_incomplete"
+  | Publication_uncertain -> "publication_uncertain"
+;;
+
+let browse_error_message ~preview_limit = function
+  | Keeper_host_exchange.Storage_error Storage.Denied ->
+      "Keeper does not hold current read access to this shared storage."
+  | Keeper_host_exchange.Too_large ->
+      Printf.sprintf "File is too large for inline preview (limit %d bytes)." preview_limit
+  | (Keeper_host_exchange.Invalid_name | Unavailable | Unsupported_file | Different_file
+    | Publication_incomplete | Publication_uncertain
+    | Storage_error (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                    | Change_unconfirmed | Registration_changed | Keeper_changed
+                    | Folder_unavailable)) as err ->
+      Keeper_host_exchange.error_message err
 ;;
 
 let make_grant_fields ~authorize =
@@ -517,8 +631,185 @@ let make_grant_fields ~authorize =
       ~typ:(Schema.non_null (Schema.list (Schema.non_null preset))) ~args:[]
       ~resolve:(fun info () ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field in
-        Storage.presets ~base_path:auth.config.Workspace.base_path ()
+        cached_presets ~base_path:auth.config.Workspace.base_path
         |> Result.map_error Storage.error_message)
+  in
+  let file_entry =
+    Schema.obj "SharedStorageFileEntry"
+      ~fields:
+        [ Schema.field "name" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (name, _) -> name)
+        ; Schema.field "bytes" ~typ:(Schema.non_null Schema.int) ~args:[]
+            ~resolve:(fun _ (_, bytes) -> bytes)
+        ]
+  in
+  let directory_listing =
+    Schema.obj "SharedStorageDirectoryListing"
+      ~fields:
+        [ Schema.field "storage" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (r : directory_listing_reply) -> r.listing_storage)
+        ; Schema.field "directory"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:[]
+            ~resolve:(fun _ (r : directory_listing_reply) -> r.listing_directory)
+        ; Schema.field "directories"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:[]
+            ~resolve:(fun _ (r : directory_listing_reply) -> r.listing_directories)
+        ; Schema.field "files"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null file_entry))) ~args:[]
+            ~resolve:(fun _ (r : directory_listing_reply) -> r.listing_files)
+        ; Schema.field "unavailable"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:[]
+            ~resolve:(fun _ (r : directory_listing_reply) -> r.listing_unavailable)
+        ]
+  in
+  let file_read_obj =
+    Schema.obj "SharedStorageFileRead"
+      ~fields:
+        [ Schema.field "storage" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_storage)
+        ; Schema.field "directory"
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string))) ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_directory)
+        ; Schema.field "name" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_name)
+        ; Schema.field "bytes" ~typ:(Schema.non_null Schema.int) ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_bytes)
+        ; Schema.field "sha256" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_sha256)
+        ; Schema.field "binary" ~typ:(Schema.non_null Schema.bool) ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_binary)
+        ; Schema.field "content" ~typ:Schema.string ~args:[]
+            ~resolve:(fun _ (r : file_read_reply) -> r.file_content)
+        ]
+  in
+  let entries_field =
+    let field = "sharedStorageEntries" in
+    Schema.io_field field
+      ~doc:"List files and subdirectories of one shared storage currently granted to a readable Keeper."
+      ~typ:(Schema.non_null directory_listing)
+      ~args:Arg.[ arg "directory" ~typ:(list (non_null string))
+                ; arg "keeperName" ~typ:(non_null string)
+                ; arg "storage" ~typ:(non_null string) ]
+      ~resolve:(fun info () raw_directory keeper_name storage ->
+        let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
+        let* keeper = Name.of_string keeper_name in
+        let* () =
+          if reads_keeper keeper_name then Ok ()
+          else Error "Keeper is not readable by this caller."
+        in
+        let* () = Storage.validate_name storage |> Result.map_error Storage.error_message in
+        let* directory = validate_directory raw_directory in
+        let base_path = config.Workspace.base_path in
+        let uid = Storage.current_uid ~base_path keeper in
+        let max_bytes = Env_config_keeper.KeeperPeerArtifact.max_bytes () in
+        let result =
+          let* folder =
+            Keeper_host_exchange.select ~base_path ~keeper:keeper_name ~uid
+              ~access:Storage.Read (Keeper_host_exchange.Shared { storage; directory })
+          in
+          Keeper_host_exchange.incoming folder ~max_bytes
+        in
+        match result with
+        | Error err ->
+            (match err with
+             | Keeper_host_exchange.Storage_error Storage.Denied ->
+                 record_audit ~config ~actor ~action:"shared_storage_transfer"
+                   ~details:(`Assoc
+                     [ "storage", `String (audit_text storage)
+                     ; "directory", `String (audit_text (String.concat "/" directory))
+                     ; "direction", `String "operator_list"
+                     ; "keeper_name", `String (audit_text keeper_name)
+                     ])
+                   ~outcome:(Audit_log.Failure "not_allowed")
+             | Keeper_host_exchange.Storage_error
+                 (Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable
+                 | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
+             | Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file
+             | Publication_incomplete | Publication_uncertain -> ());
+            Error (browse_error_message ~preview_limit:max_bytes err)
+        | Ok listing ->
+            Ok
+              { listing_storage = storage
+              ; listing_directory = directory
+              ; listing_directories = List.sort String.compare listing.directories
+              ; listing_files =
+                  List.sort (fun (a, _) (b, _) -> String.compare a b) listing.files
+              ; listing_unavailable = List.sort String.compare listing.unavailable
+              })
+  in
+  let file_field =
+    let field = "sharedStorageFile" in
+    Schema.io_field field
+      ~doc:"Read a bounded inline preview of one file inside a shared storage currently granted to a readable Keeper."
+      ~typ:(Schema.non_null file_read_obj)
+      ~args:Arg.[ arg "directory" ~typ:(list (non_null string))
+                ; arg "keeperName" ~typ:(non_null string)
+                ; arg "name" ~typ:(non_null string)
+                ; arg "storage" ~typ:(non_null string) ]
+      ~resolve:(fun info () raw_directory keeper_name name storage ->
+        let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
+        let* keeper = Name.of_string keeper_name in
+        let* () =
+          if reads_keeper keeper_name then Ok ()
+          else Error "Keeper is not readable by this caller."
+        in
+        let* () = Storage.validate_name storage |> Result.map_error Storage.error_message in
+        let* directory = validate_directory raw_directory in
+        let* () =
+          if Keeper_host_exchange.valid_leaf name then Ok ()
+          else Error "Invalid shared storage file name."
+        in
+        let base_path = config.Workspace.base_path in
+        let uid = Storage.current_uid ~base_path keeper in
+        let preview_limit =
+          Int.min (Env_config_keeper.KeeperPeerArtifact.max_bytes ()) max_inline_preview_bytes
+        in
+        let dir_label = audit_text (String.concat "/" directory) in
+        let result =
+          let* folder =
+            Keeper_host_exchange.select ~base_path ~keeper:keeper_name ~uid
+              ~access:Storage.Read (Keeper_host_exchange.Shared { storage; directory })
+          in
+          Keeper_host_exchange.receive folder ~name ~max_bytes:preview_limit
+        in
+        match result with
+        | Error err ->
+            let code = exchange_error_code err in
+            record_audit ~config ~actor ~action:"shared_storage_transfer"
+              ~details:(`Assoc
+                [ "storage", `String (audit_text storage)
+                ; "directory", `String dir_label
+                ; "direction", `String "operator_preview"
+                ; "keeper_name", `String (audit_text keeper_name)
+                ; "name", `String (audit_text name)
+                ])
+              ~outcome:(Audit_log.Failure code);
+            Error (browse_error_message ~preview_limit err)
+        | Ok content ->
+            let bytes = String.length content in
+            let sha256 = Agent_core_sha256.(to_hex (digest_string content)) in
+            let binary = String.contains content '\000' || not (String.is_valid_utf_8 content) in
+            record_audit ~config ~actor ~action:"shared_storage_transfer"
+              ~details:(`Assoc
+                [ "storage", `String (audit_text storage)
+                ; "directory", `String dir_label
+                ; "direction", `String "operator_preview"
+                ; "keeper_name", `String (audit_text keeper_name)
+                ; "name", `String (audit_text name)
+                ; "bytes", `Int bytes
+                ; "sha256", `String sha256
+                ; "binary", `Bool binary
+                ])
+              ~outcome:Audit_log.Success;
+            Ok
+              { file_storage = storage
+              ; file_directory = directory
+              ; file_name = name
+              ; file_bytes = bytes
+              ; file_sha256 = sha256
+              ; file_binary = binary
+              ; file_content = if binary then None else Some content
+              })
   in
   let action =
     Arg.enum "SharedStorageGrantAction"
@@ -645,6 +936,7 @@ let make_grant_fields ~authorize =
             ~base_path:auth.config.Workspace.base_path ~preset_id ()
           |> registration_outcome
         in
+        invalidate_presets_cache ~base_path:auth.config.Workspace.base_path;
         let result_str, audit_outcome = registration_outcome_audit reply in
         let storage_label =
           match name, reply with
@@ -694,6 +986,7 @@ let make_grant_fields ~authorize =
             ~name ~expected_revision
           |> remove_outcome
         in
+        invalidate_presets_cache ~base_path:auth.config.Workspace.base_path;
         let result_str, audit_outcome = remove_outcome_audit reply in
         record_audit ~config:auth.config ~actor:auth.actor ~action:"shared_storage_remove"
           ~details:(`Assoc [ "storage", `String (audit_text name); "result", `String result_str ])
@@ -780,6 +1073,7 @@ let make_grant_fields ~authorize =
             ~access_key_id ~secret_access_key ()
           |> s3_connect_reply
         in
+        invalidate_presets_cache ~base_path:auth.config.Workspace.base_path;
         let result_str, audit_outcome = s3_connect_outcome_audit reply in
         let access_key_hint = S3_sigv4.access_key_hint (String.trim access_key_id) in
         let config_validated =
@@ -835,5 +1129,5 @@ let make_grant_fields ~authorize =
           ~outcome:audit_outcome;
         reply)
   in
-  [candidates; addons; presets], [change; change_addon; register_preset; remove_folder; register_s3; test_s3]
+  [candidates; addons; presets; entries_field; file_field], [change; change_addon; register_preset; remove_folder; register_s3; test_s3]
 ;;

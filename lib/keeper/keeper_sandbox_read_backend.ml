@@ -355,9 +355,10 @@ let run_command_with_capture ?read_authority ?turn_sandbox_factory
        with
        | Ok _ as ok -> ok
        | Error message ->
+         let absence_timeout_sec = Float.min timeout_sec 3.0 in
          (match
             Keeper_turn_sandbox_runtime.microvm_guest_absence_reason
-              ~timeout_sec ~config ~meta ()
+              ~timeout_sec:absence_timeout_sec ~config ~meta ()
           with
           | Some reason -> Error reason
           | None -> Error message))

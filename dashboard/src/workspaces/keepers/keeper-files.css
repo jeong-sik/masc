@@ -32,11 +32,26 @@
 }
 
 .kp-shared-folders {
-  padding: var(--sp-2);
+  padding: var(--sp-2) 0 var(--sp-1);
   border-bottom: 1px solid var(--line-1);
   overflow-wrap: anywhere;
   font-size: var(--fs-12);
   color: var(--fg-2);
+}
+
+.kp-shared-head {
+  padding: 0 var(--sp-2) var(--sp-1);
+}
+
+.kp-shared-status,
+.kp-shared-warning {
+  padding: 2px var(--sp-2);
+  color: var(--fg-3);
+}
+
+.kp-shared-note {
+  margin: var(--sp-1) var(--sp-2);
+  font-size: var(--fs-12);
 }
 
 .kp-shared-folders a {
@@ -48,7 +63,40 @@
 .kp-shared-folders ul {
   list-style: none;
   padding: 0;
-  margin: var(--sp-1) 0 0;
+  margin: 0;
+}
+
+.kp-shared-root-node,
+.kp-shared-file-node {
+  grid-template-columns: 1rem minmax(0, 1fr) auto;
+  align-items: baseline;
+}
+
+.kp-shared-meta {
+  font-size: var(--fs-11, var(--fs-12));
+  color: var(--fg-3);
+  white-space: nowrap;
+}
+
+.kp-shared-file-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+.kp-shared-badge {
+  font-size: var(--fs-11, var(--fs-12));
+  padding: 1px 6px;
+  border: 1px solid var(--line-1);
+  border-radius: 4px;
+  color: var(--fg-2);
+}
+
+.kp-shared-binary {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-1);
 }
 
 .kp-files-node {

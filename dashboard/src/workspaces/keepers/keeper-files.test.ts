@@ -4,6 +4,8 @@ import { cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { html } from '../../lib/html'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache, type ApiError } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { loadKeeperSharedStorageSummary } from '../shared-storage'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import {
   FILE_ABSENT_TEXT,
@@ -176,6 +178,7 @@ describe('KeeperFilesTab', () => {
 
   afterEach(() => {
     cleanup()
+    resetRelayEnvironmentForTest()
     globalThis.fetch = originalFetch
   })
 
@@ -290,5 +293,138 @@ describe('KeeperFilesTab', () => {
     await waitFor(() => expect(view.getByTestId('files-ask').textContent).toContain('운영자 세션에서만'))
     expect(view.container.querySelector('[data-question]')).toBeNull()
     expect(asked.some((url) => url.startsWith('/api/v1/lsp/'))).toBe(false)
+  })
+
+  it('uses lightweight shared-storage summary without presets and browses granted shared files inline', async () => {
+    let granted = true
+    const gqlOps: string[] = []
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      asked.push(url)
+      if (url.startsWith('/graphql')) {
+        const parsed = typeof init?.body === 'string'
+          ? JSON.parse(init.body) as { operationName?: string; variables?: Record<string, unknown> }
+          : {}
+        const op = new URL(url, 'http://localhost').searchParams.get('operationName') ?? parsed.operationName ?? ''
+        const vars = parsed.variables
+          ?? (() => {
+            const raw = new URL(url, 'http://localhost').searchParams.get('variables')
+            return raw ? JSON.parse(raw) as Record<string, unknown> : {}
+          })()
+        gqlOps.push(op)
+        if (op === 'KeeperSharedStorageSummaryQuery') {
+          return new Response(JSON.stringify({
+            data: {
+              sharedStorage: [
+                {
+                  name: 'r2-assets',
+                  backend: 'S3',
+                  directoryVerified: true,
+                  grants: granted
+                    ? [{ keeperName: 'ocaml-dev', access: 'READ_WRITE', identity: 'CURRENT' }]
+                    : [],
+                },
+                {
+                  name: 'offline-drive',
+                  backend: 'LOCAL',
+                  directoryVerified: false,
+                  grants: [{ keeperName: 'ocaml-dev', access: 'READ', identity: 'CURRENT' }],
+                },
+              ],
+            },
+          }), { status: 200, headers: { 'content-type': 'application/json' } })
+        }
+        if (op === 'SharedStorageEntriesQuery') {
+          const dir = (vars['directory'] as string[] | undefined) ?? []
+          const payload = dir.length === 0
+            ? {
+                storage: 'r2-assets',
+                directory: [],
+                directories: ['docs'],
+                files: [{ name: 'README.md', bytes: 24 }],
+                unavailable: [],
+              }
+            : {
+                storage: 'r2-assets',
+                directory: ['docs'],
+                directories: [],
+                files: [{ name: 'audio.wav', bytes: 4096 }],
+                unavailable: [],
+              }
+          return new Response(JSON.stringify({ data: { sharedStorageEntries: payload } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+        if (op === 'SharedStorageFileQuery') {
+          const name = String(vars['name'] ?? '')
+          const payload = name === 'README.md'
+            ? {
+                storage: 'r2-assets',
+                directory: [],
+                name: 'README.md',
+                bytes: 24,
+                sha256: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+                binary: false,
+                content: '# Hello shared storage\n',
+              }
+            : {
+                storage: 'r2-assets',
+                directory: ['docs'],
+                name: 'audio.wav',
+                bytes: 4096,
+                sha256: 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+                binary: true,
+                content: null,
+              }
+          return new Response(JSON.stringify({ data: { sharedStorageFile: payload } }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          })
+        }
+      }
+      const { status, body } = workspace(url)
+      return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+    }) as typeof fetch
+
+    const view = render(html`<${KeeperFilesTab} keeperName="ocaml-dev" />`)
+    const rootBtn = await waitFor(() => {
+      const el = view.container.querySelector<HTMLButtonElement>('[data-shared-root="r2-assets"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    expect(gqlOps).toContain('KeeperSharedStorageSummaryQuery')
+    expect(gqlOps).not.toContain('SharedStorageQuery')
+    expect(rootBtn.textContent).toContain('S3 · 읽기 · 추가')
+    expect(view.container.querySelector('[data-shared-root="offline-drive"]')).toBeNull()
+    expect(view.container.textContent).toContain('offline-drive · 경로 확인 필요')
+
+    fireEvent.click(rootBtn)
+    const readmeBtn = await waitFor(() => {
+      const el = view.container.querySelector<HTMLButtonElement>('[data-shared-file="r2-assets/README.md"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(readmeBtn)
+    await waitFor(() => expect(view.getByTestId('files-code')).toBeTruthy())
+    expect(view.getByTestId('files-open-path').textContent).toContain('r2-assets/README.md')
+    expect(view.getByTestId('files-outline-shared')).toBeTruthy()
+    expect(asked.some((url) => url.startsWith('/api/v1/lsp/'))).toBe(false)
+
+    fireEvent.click(view.container.querySelector('[data-shared-dir="r2-assets/docs"]')!)
+    const binBtn = await waitFor(() => {
+      const el = view.container.querySelector<HTMLButtonElement>('[data-shared-file="r2-assets/docs/audio.wav"]')
+      expect(el).not.toBeNull()
+      return el!
+    })
+    fireEvent.click(binBtn)
+    await waitFor(() => expect(view.getByTestId('files-shared-binary')).toBeTruthy())
+    expect(view.getByTestId('files-shared-binary').textContent).toContain('4.0 KB')
+
+    // Revoking the grant removes stale file preview immediately once summary refreshes
+    granted = false
+    await loadKeeperSharedStorageSummary('manual')
+    await waitFor(() => expect(view.getByTestId('files-shared-revoked')).toBeTruthy())
+    expect(view.queryByTestId('files-shared-binary')).toBeNull()
   })
 })

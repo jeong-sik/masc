@@ -1031,6 +1031,32 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.voice.calls)
         self.assertIsNone(self.store.get_newsroom_item(item_id)["source"]["verified_at"])
 
+    async def test_revised_feed_withdraws_a_reviewed_reading_behind_a_song(self):
+        from email.utils import formatdate
+        from news_wire import refresh_news
+        item_id = self.wire_story()
+        article = self.store.get_newsroom_item(item_id)["source"]
+        await self.call("host-a", "radio_play", track_id=self.track["id"])
+        before = self.store.current_segment("main")
+        draft = await self.call("producer", "radio_newsroom", action="resolve", item_id=item_id,
+                                consent=True, air_now=True, verified_source=True, spoken_text="오늘 저녁입니다.")
+        await self.review(EDITOR, script_id=draft["script_id"], revision=1, decision="approve")
+        line, = self.store.queued_segments("main")
+
+        async def corrected(_):
+            stamp = formatdate(article["published_at"], usegmt=True)
+            return (f"<rss><channel><item><link>{article['url']}</link><pubDate>{stamp}</pubDate>"
+                    "<title>공연 취소</title></item></channel></rss>").encode()
+
+        await refresh_news(self.air, self.root, corrected)
+        self.assertEqual(self.store.current_segment("main")["id"], before["id"])
+        self.assertEqual(self.store.get_segment(line["id"])["status"], "cancelled")
+        self.assertFalse(self.air.scripts.newsroom_reserved(item_id))
+        self.now += 181
+        await self.air.tick()
+        self.assertIsNone(self.store.get_segment(line["id"])["started_at"])
+        self.assertIsNone(self.store.bulletin_source(line["id"]))
+
     async def test_bulletin_copy_returns_to_its_speaker_and_airs_only_at_the_front(self):
         self.enable_newsroom()
         await self.call("host-a", "radio_play", track_id=self.track["id"])

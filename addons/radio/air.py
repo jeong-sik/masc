@@ -302,6 +302,7 @@ class AirEngine:
         self.calendar_mode: PlaybackMode | None = None
         self.publisher_previews = PublisherPreviews()
         self.news_updates: dict[str, dict] = {}
+        self.news_refresh_generation = 0
         self.news_feeds: dict[str, tuple[str, ...]] | None = None
         self.news_config_error = False
         self._programme_keys: dict[str, str] = {}

@@ -16,7 +16,7 @@ from store import RadioStore
 from worker import RadioWorker
 
 
-class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
+class NewsDeskCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory()
         self.addCleanup(work.cleanup)
@@ -36,6 +36,7 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         search = TrackSearcher(self.store, allow_youtube=False, allow_live_network=False)
         self.worker = RadioWorker(self.store, self.cfg, search, self.air)
         self.item = self.add_lead(1)
+        self.published = self.store.get_newsroom_item(self.item)["source"]["published_at"]
         self.recommend = {"action": "resolve", "item_id": self.item, "status": "approved",
                           "verified_source": True}
 
@@ -56,6 +57,29 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(response.get("isError"), response)
         return response["structuredContent"]["channel"]["news"]
 
+    def cross_post(self):
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["seoul", "seoul-culture"]}}))
+        item = self.store.get_newsroom_item(self.item)
+        self.store.accept_lead("main", {
+            **item["source"], "title": item["title"], "expires_at": self.clock() + 900,
+            "publisher": "Seoul culture", "source_id": "seoul-culture",
+        }, self.clock())
+
+    async def queue_behind_presenter(self):
+        self.assertFalse((await self.call())["isError"])
+        self.assertFalse((await self.call("host-a", "radio_speak", {
+            "text": "Here is the morning programme.", "channel": "main", "consent": True,
+        }))["isError"])
+        sent = await self.call("host-a", args={
+            "action": "resolve", "item_id": self.item, "air_now": True, "verified_source": True,
+            "consent": True, "spoken_text": "Today Seoul announced a concert.",
+        })
+        self.assertFalse(sent.get("isError"), sent)
+        queued, = self.store.queued_segments("main")
+        return queued
+
+
+class NewsHandoffTests(NewsDeskCase):
     async def test_desk_recommendation_is_separate_from_headlines_and_airing(self):
         for i in range(2, 6):
             self.add_lead(i)
@@ -124,14 +148,6 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
         result = await self.call(args={**self.recommend, "recommend_until": int(self.clock()) + 1})
         self.assertTrue(result["isError"])
         self.assertEqual((await self.news())["editor_pick"], before)
-
-    def cross_post(self):
-        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["seoul", "seoul-culture"]}}))
-        item = self.store.get_newsroom_item(self.item)
-        self.store.accept_lead("main", {
-            **item["source"], "title": item["title"], "expires_at": self.clock() + 900,
-            "publisher": "Seoul culture", "source_id": "seoul-culture",
-        }, self.clock())
 
     async def test_no_early_retirement_when_the_remaining_feed_has_a_later_known_deadline(self):
         self.cross_post()
@@ -386,19 +402,6 @@ class NewsHandoffTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(sent["isError"])
         self.assertFalse(self.voice.calls)
         self.assertIsNone((await self.news())["editor_pick"])
-
-    async def queue_behind_presenter(self):
-        self.assertFalse((await self.call())["isError"])
-        self.assertFalse((await self.call("host-a", "radio_speak", {
-            "text": "Here is the morning programme.", "channel": "main", "consent": True,
-        }))["isError"])
-        sent = await self.call("host-a", args={
-            "action": "resolve", "item_id": self.item, "air_now": True, "verified_source": True,
-            "consent": True, "spoken_text": "Today Seoul announced a concert.",
-        })
-        self.assertFalse(sent.get("isError"), sent)
-        queued, = self.store.queued_segments("main")
-        return queued
 
     async def test_unreadable_configuration_preserves_the_verified_queue(self):
         queued = await self.queue_behind_presenter()

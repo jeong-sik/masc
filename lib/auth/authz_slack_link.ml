@@ -58,3 +58,37 @@ let unlink zone ~person link_id =
     (fun (_ : Authz_zone.committed) -> ())
     (commit zone ~person (Authz_slack_link_event.Unlinked { link_id }))
 ;;
+
+type owner_refusal =
+  | Not_linked
+  | Link_revocation_pending
+  | Principal_inactive of User_id.t
+  | Principal_revocation_pending of User_id.t
+
+let owner_refusal_to_string = function
+  | Not_linked -> "no live link names the Slack account"
+  | Link_revocation_pending ->
+    "an unlink of the link of the Slack account was given up before it reached the log"
+  | Principal_inactive user_id ->
+    Printf.sprintf "the person %s of the Slack account is disabled" (User_id.to_string user_id)
+  | Principal_revocation_pending user_id ->
+    Printf.sprintf
+      "a revocation of the person %s of the Slack account was given up before it reached the log"
+      (User_id.to_string user_id)
+;;
+
+let owner (trusted : Authz_zone.trusted) ~team_id ~slack_user_id =
+  let state = (trusted :> Authz_zone.snapshot).state in
+  match Authz_slack_link_state.link_of_account state.slack_links ~team_id ~slack_user_id with
+  | None -> Error Not_linked
+  | Some (link_id, user_id) ->
+    (match Authz_state.revocation state (Subject.Slack_link link_id) with
+     | Revocation_state.Pending -> Error Link_revocation_pending
+     | Revocation_state.Not_pending ->
+       if not (Authz_principal_state.is_active state.principals user_id)
+       then Error (Principal_inactive user_id)
+       else (
+         match Authz_state.revocation state (Subject.Principal (Principal.Human user_id)) with
+         | Revocation_state.Pending -> Error (Principal_revocation_pending user_id)
+         | Revocation_state.Not_pending -> Ok user_id))
+;;

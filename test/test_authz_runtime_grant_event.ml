@@ -122,6 +122,16 @@ let test_revocation_round_trip_and_rejects () =
     "canonical subject JSON"
     (Yojson.Safe.to_string expected_json)
     (Yojson.Safe.to_string (Authz_body.to_yojson body));
+  (* A Slack link reads back, and its label is on disk. *)
+  let slack_link = { Re.subject = Subject.Slack_link (ok_or_fail (Slack_link_id.of_string "link-1")) } in
+  let slack_link_body = ok_or_fail (Re.to_body slack_link) in
+  Alcotest.(check string)
+    "the Slack link subject JSON"
+    {|{"subject":{"type":"slack_link","id":"link-1"}}|}
+    (Authz_body.to_string slack_link_body);
+  (match Re.of_body slack_link_body with
+   | Ok back -> Alcotest.(check bool) "round trip Slack link subject" true (Re.equal slack_link back)
+   | Error err -> Alcotest.failf "round trip failed: %s" (Re.error_to_string err));
   (match Re.of_body (body_of (`String "x")) with
    | Error Re.Not_an_object -> ()
    | Ok _ | Error (Re.Wrong_members | Re.Invalid_subject) -> Alcotest.fail "expected Not_an_object");

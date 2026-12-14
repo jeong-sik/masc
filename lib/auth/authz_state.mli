@@ -149,19 +149,11 @@ val provider_account_status
   -> Authz_types.Provider_account_id.t
   -> Authz_records.Resource_status.t option
 
-(** The person a Slack account acts as: the owner of its live link, while
-    that owner is active and neither the link nor the owner is held by a
-    reduction that the store gave up (design 8.3). These are the checks a
-    browser session passes ({!Authz_browser_session.authenticate}). [None]
-    for a Slack account that no live link names. *)
-val slack_link_owner
-  :  t
-  -> team_id:Authz_types.Slack_team_id.t
-  -> slack_user_id:Authz_types.Slack_user_id.t
-  -> Authz_types.User_id.t option
-
 (** The live Slack links of a person, in the order of their ids, whether or
-    not a reduction holds them. *)
+    not a reduction holds them: what the person's own account page shows. No
+    gate reads it. The person a Slack account acts as is
+    {!Authz_slack_link.owner}, which reads a snapshot the zone could be
+    trusted for and checks the reductions. *)
 val slack_links_of
   :  t
   -> Authz_types.User_id.t

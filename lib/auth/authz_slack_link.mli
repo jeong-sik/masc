@@ -16,7 +16,10 @@
     (design 8.2).
 
     A link id is drawn here, and drawn again while the snapshot names it, at
-    most {!attempts} times. *)
+    most {!attempts} times.
+
+    {!owner} is the one read a Slack gate rests on: the person a Slack
+    account acts as, in a snapshot the zone could be trusted for. *)
 
 type error =
   | Id_not_drawn of Authz_id.error  (** [draw] gave a value that is not an id. *)
@@ -49,3 +52,32 @@ val unlink
   -> person:Authz_types.User_id.t
   -> Authz_types.Slack_link_id.t
   -> (unit, error) result
+
+(** Why a Slack account acts as nobody. [Not_linked] asks the person to link
+    their account; the others refuse. *)
+type owner_refusal =
+  | Not_linked  (** No live link names the Slack account. *)
+  | Link_revocation_pending
+      (** An unlink of the link was given up before it reached the log
+          (design 8.3). *)
+  | Principal_inactive of Authz_types.User_id.t
+      (** The owner of the link is disabled. A deleted owner has no live link
+          and is [Not_linked]. *)
+  | Principal_revocation_pending of Authz_types.User_id.t
+      (** A revocation of the owner was given up before it reached the log
+          (design 8.3): the owner is still active in the state, and a sign-in
+          refuses them for the same block ({!Authz_login.Blocked}). *)
+
+val owner_refusal_to_string : owner_refusal -> string
+
+(** The person the Slack account acts as, in the state of one snapshot that
+    the zone could be trusted for ({!Authz_zone.read}), with the checks of a
+    browser session ({!Authz_browser_session.authenticate}): the link is live
+    and not held, and its owner is active and not held. A zone whose files
+    stopped or disagree gives no such snapshot, so no Slack account acts on
+    one. *)
+val owner
+  :  Authz_zone.trusted
+  -> team_id:Authz_types.Slack_team_id.t
+  -> slack_user_id:Authz_types.Slack_user_id.t
+  -> (Authz_types.User_id.t, owner_refusal) result

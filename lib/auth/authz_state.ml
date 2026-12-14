@@ -127,19 +127,6 @@ let key_to_replace state ~user_id provider_account_id =
     provider_account_id
 ;;
 
-(* The checks of a browser session ({!Authz_browser_session.authenticate}):
-   the link is live and not held, and its owner is active and not held. *)
-let slack_link_owner state ~team_id ~slack_user_id =
-  match Authz_slack_link_state.link_of_account state.slack_links ~team_id ~slack_user_id with
-  | None -> None
-  | Some (link_id, owner) ->
-    if is_pending state (Authz_records.Subject.Slack_link link_id)
-       || (not (Authz_principal_state.is_active state.principals owner))
-       || is_pending state (Authz_records.Subject.Principal (Authz_types.Principal.Human owner))
-    then None
-    else Some owner
-;;
-
 let slack_links_of state user_id = Authz_slack_link_state.links_of state.slack_links user_id
 
 let hold_revocations state helds =

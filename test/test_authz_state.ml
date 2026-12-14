@@ -1464,23 +1464,27 @@ let slack_linked =
 
 let slack_unlinked = Sl.Unlinked { link_id = first_link }
 
-let slack_owner state =
-  match S.slack_link_owner state ~team_id:slack_team ~slack_user_id:slack_user with
+(* The live link of the Slack account, as the fold leaves it. Whether the
+   account acts as its owner is {!Authz_slack_link.owner}, on a trusted
+   snapshot (test_authz_slack_link). *)
+let slack_account state =
+  match Authz_slack_link_state.link_of_account state.S.slack_links ~team_id:slack_team ~slack_user_id:slack_user with
   | None -> "nobody"
-  | Some owner -> Authz_types.User_id.to_string owner
+  | Some (link_id, owner) ->
+    Printf.sprintf "%s of %s" (Authz_types.Slack_link_id.to_string link_id) (Authz_types.User_id.to_string owner)
 ;;
 
-(* A link takes no intent, and the Slack account acts as its owner while the
-   owner is active. An unlink is a Revoke intent on the link (design 8.2), so
-   a log restored from before it does not bring the link back. A link whose
-   unlink was given up acts as nobody while it is blocked, no Admin cancels
-   the block, and its owner closes it by unlinking again. *)
+(* A link takes no intent. An unlink is a Revoke intent on the link (design
+   8.2), so a log restored from before it does not bring the link back. A
+   disable keeps the link, as it keeps sessions. An unlink that was given up
+   holds the link, no Admin cancels the block, and its owner closes it by
+   unlinking again. *)
 let test_slack_links_and_their_intents () =
   let linked = applied_change "a link" (two_admins ()) (slack_link_record ~by:user slack_linked) None in
-  Alcotest.(check string) "the Slack account acts as its owner" "user-1" (slack_owner linked);
+  Alcotest.(check string) "the live link" "link-1 of user-1" (slack_account linked);
   Alcotest.(check int) "the links of the owner" 1 (List.length (S.slack_links_of linked user));
   let disabled = step_ok linked (principal_record ~by:bob (Pe.Disabled { user_id = user })) in
-  Alcotest.(check string) "a disabled owner" "nobody" (slack_owner disabled);
+  Alcotest.(check string) "a disable keeps the link" "link-1 of user-1" (slack_account disabled);
   let unlinked =
     applied_change
       "an unlink"
@@ -1488,20 +1492,49 @@ let test_slack_links_and_their_intents () =
       (slack_link_record ~by:user slack_unlinked)
       (Some "revoke of slack_link:link-1")
   in
-  Alcotest.(check string) "after the unlink" "nobody" (slack_owner unlinked);
+  Alcotest.(check string) "after the unlink" "nobody" (slack_account unlinked);
+  Alcotest.(check int) "no link of the owner" 0 (List.length (S.slack_links_of unlinked user));
   let subject = Authz_records.Subject.Slack_link first_link in
   let blocked = held subject in
   let state = S.hold_revocations linked [ blocked ] in
-  Alcotest.(check string) "a blocked link" "nobody" (slack_owner state);
+  Alcotest.(check string) "a blocked link" "pending" (revocation_word state subject);
   Alcotest.(check string)
     "an Admin does not cancel it"
     (S.refusal_to_string (S.Cancel_owner_unknown subject))
     (cancel_word state (cancel_record blocked));
   let out = step_ok state (slack_link_record ~closes:[ blocked ] ~by:user slack_unlinked) in
   Alcotest.(check string) "an unlink again closes it" "clear" (revocation_word out subject);
-  Alcotest.(check string) "and ends the link" "nobody" (slack_owner out);
-  let owner_held = S.hold_revocations linked [ held (principal_subject user) ] in
-  Alcotest.(check string) "an owner whose revocation was given up" "nobody" (slack_owner owner_held)
+  Alcotest.(check string) "and ends the link" "nobody" (slack_account out)
+;;
+
+(* A deleted principal writes no unlink, so the deletion record ends its
+   links: the Slack account is free for another person, and the id of the
+   ended link stays used. *)
+let test_a_deleted_owner_frees_the_slack_account () =
+  let linked = step_ok (two_admins ()) (slack_link_record ~by:user slack_linked) in
+  let deleted =
+    step_ok linked (principal_record ~by:bob (Pe.Deleted { user_id = user; identity = alice_identity }))
+  in
+  Alcotest.(check int) "no link of the deleted person" 0 (List.length (S.slack_links_of deleted user));
+  Alcotest.(check string) "the Slack account" "nobody" (slack_account deleted);
+  let second_link = id_of_string Authz_types.Slack_link_id.of_string "link-2" in
+  let relinked =
+    step_ok
+      deleted
+      (slack_link_record
+         ~by:bob
+         (Sl.Linked { link_id = second_link; user_id = bob; team_id = slack_team; slack_user_id = slack_user }))
+  in
+  Alcotest.(check string) "linked by another person" "link-2 of user-2" (slack_account relinked);
+  match
+    step
+      deleted
+      (slack_link_record
+         ~by:bob
+         (Sl.Linked { link_id = first_link; user_id = bob; team_id = slack_team; slack_user_id = slack_user }))
+  with
+  | Error (S.Slack_link (Authz_slack_link_state.Link_id_used _)) -> ()
+  | other -> Alcotest.failf "the id of the ended link: %s" (step_label other)
 ;;
 
 let test_a_slack_link_record_by_mode () =
@@ -3155,6 +3188,7 @@ let () =
         ] )
     ; ( "slack links"
       , [ Alcotest.test_case "and their intents" `Quick test_slack_links_and_their_intents
+        ; Alcotest.test_case "a deleted owner" `Quick test_a_deleted_owner_frees_the_slack_account
         ; Alcotest.test_case "by mode" `Quick test_a_slack_link_record_by_mode
         ] )
     ; ( "credentials"

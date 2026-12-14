@@ -4,6 +4,7 @@
 open Masc_tui_core
 
 val dashboard_shell_path : string
+(** [GET /graphql] path of [Query.dashboardShell]. *)
 val dashboard_keepers_path : string
 val keepers_turns_path : string
 val fleet_stream_path : string
@@ -619,8 +620,9 @@ val decode_daily_scorecard :
 
 val decode_dashboard_shell :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (dashboard_shell, string) result
-(** Decode [GET /api/v1/dashboard/shell] ([counts], [scorecard_24h], [groups],
-    [status]). *)
+(** Decode a GraphQL [Query.dashboardShell] response ([counts], [scorecard24h],
+    [groups], [status]) via {!Planning_graphql_normalize} and
+    {!Dashboard_shell_graphql_j}. *)
 
 (** {1 Fleet SSE Stream Events ([/api/v1/stream/fleet])} *)
 

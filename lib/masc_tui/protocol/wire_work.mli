@@ -13,7 +13,10 @@ val verification_requests_path :
   view:[ `Pending | `All ] -> limit:int -> offset:int -> string
 val verification_verdict_path : string
 val schedules_path : ?cursor:string -> unit -> string
+(** [GET /graphql] path of [Query.scheduledAutomation(activeOnly: true, cursor:)]. *)
+
 val keeper_asks_path : ?keeper:string -> ?include_resolved:bool -> unit -> string
+(** [GET /graphql] path of [Query.keeperAsks(keeper:, includeResolved:)]. *)
 val keeper_ask_answer_path : string
 val keeper_tool_approvals_path : string
 val keeper_tool_approval_path : string
@@ -407,7 +410,7 @@ val encode_verification_verdict :
   Yojson.Safe.t
 (** Encode strict allowlist request body for [POST /api/v1/verification/verdict]. *)
 
-(** {1 Schedules ([GET /api/v1/dashboard/scheduled-automation])} *)
+(** {1 Schedules ([Query.scheduledAutomation])} *)
 
 type schedule_status =
   | Sched_scheduled
@@ -544,18 +547,25 @@ type schedule_history = {
 
 
 val schedule_page_path : schedule_page_query -> string
+(** [GET /graphql] path of [Query.scheduledAutomation] page reads. *)
+
 val schedule_history_path : schedule_history_query -> string
+(** [GET /graphql] path of [Query.scheduledAutomation(scheduleId:)] detail reads. *)
 
 val decode_schedule_page : Yojson.Safe.t -> (schedule_page, string) result
+(** Decode a GraphQL [Query.scheduledAutomation] page response via
+    {!Planning_graphql_normalize} and {!Scheduled_automation_page_graphql_j}. *)
+
 val decode_schedule_history :
   schedule_history_query -> Yojson.Safe.t -> (schedule_history, string) result
-(** The exact lookup and every returned run must belong to the selected
+(** Decode a GraphQL [Query.scheduledAutomation(scheduleId:)] detail response.
+    The exact lookup and every returned run must belong to the selected
     schedule instance. *)
 
 val decode_schedules_snapshot :
   Yojson.Safe.t -> (schedule_row list * string option, string) result
-(** Decode [GET /api/v1/dashboard/scheduled-automation] ([requests] array +
-    [next_cursor]). *)
+(** Decode a GraphQL [Query.scheduledAutomation] page response ([requests] array
+    + [nextCursor]). *)
 
 type schedule_repeat =
   | Repeat_once
@@ -642,6 +652,8 @@ type gate_pending = {
 }
 
 val decode_asks_snapshot : Yojson.Safe.t -> (ask_row list, string) result
+(** Decode a GraphQL [Query.keeperAsks] response via
+    {!Planning_graphql_normalize} and {!Keeper_asks_graphql_j}. *)
 val decode_ask_question : Yojson.Safe.t -> (ask_question, string) result
 val decode_ask_resolution : Yojson.Safe.t -> (ask_resolution, string) result
 val decode_ask_answers : Yojson.Safe.t -> ((string * ask_response) list, string) result

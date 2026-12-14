@@ -1,0 +1,233 @@
+(* TUI read model for GraphQL [Query.scheduledAutomation] page reads.
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [scheduled_automation_page_graphql_query.ml] and
+   [scheduled_automation_page_graphql_query.mli].
+
+   [query_variables] carry [activeOnly] (required) plus nullable [payloadTarget]
+   and [cursor] arguments omitted from the variables JSON when [None].
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type schedule_status = [
+  | Sched_scheduled <json name="SCHEDULED">
+  | Sched_due <json name="DUE">
+  | Sched_running <json name="RUNNING">
+  | Sched_succeeded <json name="SUCCEEDED">
+  | Sched_failed <json name="FAILED">
+  | Sched_cancelled <json name="CANCELLED">
+  | Sched_expired <json name="EXPIRED">
+] <ocaml repr="classic">
+
+type schedule_source = [
+  | Src_operator_request <json name="OPERATOR_REQUEST">
+  | Src_automated_request <json name="AUTOMATED_REQUEST">
+  | Src_system_request <json name="SYSTEM_REQUEST">
+] <ocaml repr="classic">
+
+type schedule_payload_support = [
+  | Support_supported <json name="SUPPORTED">
+  | Support_unsupported <json name="UNSUPPORTED">
+  | Support_unknown <json name="UNKNOWN">
+] <ocaml repr="classic">
+
+type schedule_wake_status = [
+  | Wake_running <json name="RUNNING">
+  | Wake_succeeded <json name="SUCCEEDED">
+  | Wake_failed <json name="FAILED">
+] <ocaml repr="classic">
+
+type schedule_turn_disposition = [
+  | Turn_completed <json name="COMPLETED">
+  | Turn_checkpointed <json name="CHECKPOINTED">
+  | Turn_input_required <json name="INPUT_REQUIRED">
+  | Turn_cancelled <json name="CANCELLED">
+  | Turn_skipped <json name="SKIPPED">
+  | Turn_failed <json name="FAILED">
+  | Turn_rested <json name="RESTED">
+] <ocaml repr="classic">
+
+type schedule_reaction_status = [
+  | Rx_conflicting_terminal_evidence <json name="CONFLICTING_TERMINAL_EVIDENCE">
+  | Rx_matched_terminal_cancelled <json name="MATCHED_TERMINAL_CANCELLED">
+  | Rx_matched_consumed_ack <json name="MATCHED_CONSUMED_ACK">
+  | Rx_matched_turn_finished <json name="MATCHED_TURN_FINISHED">
+  | Rx_matched_turn_started <json name="MATCHED_TURN_STARTED">
+  | Rx_matched_stimulus <json name="MATCHED_STIMULUS">
+  | Rx_not_found <json name="NOT_FOUND">
+  | Rx_quarantined <json name="QUARANTINED">
+  | Rx_read_error <json name="READ_ERROR">
+  | Rx_missing_stimulus_id <json name="MISSING_STIMULUS_ID">
+  | Rx_invalid_stimulus_id <json name="INVALID_STIMULUS_ID">
+  | Rx_unrecognized_receipt <json name="UNRECOGNIZED_RECEIPT">
+] <ocaml repr="classic">
+
+type schedule_queue_status = [
+  | Q_matched_pending <json name="MATCHED_PENDING">
+  | Q_retained_terminal_wake <json name="RETAINED_TERMINAL_WAKE">
+  | Q_withdrawn_at_cancel <json name="WITHDRAWN_AT_CANCEL">
+  | Q_not_found <json name="NOT_FOUND">
+  | Q_matched_terminal_completed <json name="MATCHED_TERMINAL_COMPLETED">
+  | Q_matched_terminal_cancelled <json name="MATCHED_TERMINAL_CANCELLED">
+  | Q_terminal_projection_pending <json name="TERMINAL_PROJECTION_PENDING">
+  | Q_transfer_projection_pending <json name="TRANSFER_PROJECTION_PENDING">
+  | Q_evidence_invalid <json name="EVIDENCE_INVALID">
+  | Q_read_error <json name="READ_ERROR">
+  | Q_unrecognized_receipt <json name="UNRECOGNIZED_RECEIPT">
+] <ocaml repr="classic">
+
+type schedule_actor = {
+  actor_id <json name="actorId"> : string;
+}
+
+type schedule_keeper_wake_definition = {
+  message : string;
+}
+
+type schedule_lane_act_definition = {
+  action_json <json name="actionJson"> : string;
+}
+
+type schedule_opaque_payload_definition = {
+  kind : string nullable;
+}
+
+type schedule_payload_definition = [
+  | ScheduleKeeperWakeDefinition <json name="ScheduleKeeperWakeDefinition"> of schedule_keeper_wake_definition
+  | ScheduleLaneActDefinition <json name="ScheduleLaneActDefinition"> of schedule_lane_act_definition
+  | ScheduleOpaquePayloadDefinition <json name="ScheduleOpaquePayloadDefinition"> of schedule_opaque_payload_definition
+] <ocaml repr="classic">
+
+type schedule_reaction_evidence = {
+  status : schedule_reaction_status;
+  turn_finished_disposition <json name="turnFinishedDisposition"> : schedule_turn_disposition nullable;
+  turn_started_recorded_at <json name="turnStartedRecordedAt"> : float nullable;
+  turn_finished_recorded_at <json name="turnFinishedRecordedAt"> : float nullable;
+  event_queue_ack_recorded_at <json name="eventQueueAckRecordedAt"> : float nullable;
+  event_queue_cancelled_recorded_at <json name="eventQueueCancelledRecordedAt"> : float nullable;
+  reason : string nullable;
+}
+
+type schedule_wake = {
+  due_at <json name="dueAt"> : float;
+  started_at <json name="startedAt"> : float;
+  finished_at <json name="finishedAt"> : float nullable;
+  status : schedule_wake_status;
+  error : string nullable;
+  keeper_reaction_evidence <json name="keeperReactionEvidence"> : schedule_reaction_evidence nullable;
+}
+
+type schedule_queue_evidence = {
+  status : schedule_queue_status;
+}
+
+type schedule_hold_previous_occurrence_unconsumed = {
+  previous_occurrence_unconsumed <json name="previousOccurrenceUnconsumed"> : bool;
+}
+
+type schedule_hold_target_intake_fenced = {
+  target : string;
+}
+
+type schedule_hold_waiting_until = {
+  until : float;
+}
+
+type schedule_hold_reason = [
+  | ScheduleHoldPreviousOccurrenceUnconsumed <json name="ScheduleHoldPreviousOccurrenceUnconsumed"> of schedule_hold_previous_occurrence_unconsumed
+  | ScheduleHoldTargetIntakeFenced <json name="ScheduleHoldTargetIntakeFenced"> of schedule_hold_target_intake_fenced
+  | ScheduleHoldWaitingUntil <json name="ScheduleHoldWaitingUntil"> of schedule_hold_waiting_until
+] <ocaml repr="classic">
+
+type schedule_runner_hold = {
+  reason : schedule_hold_reason;
+}
+
+type schedule_request = {
+  schedule_instance_id <json name="scheduleInstanceId"> : string;
+  schedule_id <json name="scheduleId"> : string;
+  status : schedule_status;
+  source : schedule_source;
+  scheduled_by <json name="scheduledBy"> : schedule_actor;
+  requested_at <json name="requestedAt"> : float;
+  created_at <json name="createdAt"> : float nullable;
+  edited_at <json name="editedAt"> : float nullable;
+  due_at <json name="dueAt"> : float;
+  next_due_at <json name="nextDueAt"> : float nullable;
+  recurrence_kind <json name="recurrenceKind"> : string;
+  recurrence_summary <json name="recurrenceSummary"> : string;
+  payload_kind <json name="payloadKind"> : string nullable;
+  payload_support <json name="payloadSupport"> : schedule_payload_support;
+  payload_target <json name="payloadTarget"> : string nullable;
+  payload_keeper_name <json name="payloadKeeperName"> : string nullable;
+  payload_summary <json name="payloadSummary"> : string nullable;
+  definition : schedule_payload_definition;
+  last_wake <json name="lastWake"> : schedule_wake nullable;
+  keeper_queue_evidence <json name="keeperQueueEvidence"> : schedule_queue_evidence nullable;
+  runner_hold <json name="runnerHold"> : schedule_runner_hold nullable;
+}
+
+type schedule_status_counts = {
+  due : int;
+}
+
+type schedule_wake_counts = {
+  succeeded : int;
+  failed : int;
+}
+
+type schedule_fsm = {
+  active_count <json name="activeCount"> : int;
+}
+
+type scheduled_automation_page = {
+  request_count <json name="requestCount"> : int;
+  next_cursor <json name="nextCursor"> : string nullable;
+  counts : schedule_status_counts;
+  wake_counts <json name="wakeCounts"> : schedule_wake_counts;
+  fsm : schedule_fsm;
+  requests : schedule_request list;
+}
+
+type scheduled_automation_detail_stub = {
+  schedule_id <json name="scheduleId"> : string;
+}
+
+type scheduled_automation_invalid_cursor = {
+  detail : string;
+}
+
+type scheduled_automation_invalid_id = {
+  detail : string;
+}
+
+type scheduled_automation_not_found = {
+  schedule_id <json name="scheduleId"> : string;
+}
+
+type scheduled_automation_unavailable = {
+  detail : string;
+}
+
+type scheduled_automation_result = [
+  | ScheduledAutomationPage <json name="ScheduledAutomationPage"> of scheduled_automation_page
+  | ScheduledAutomationDetail <json name="ScheduledAutomationDetail"> of scheduled_automation_detail_stub
+  | ScheduledAutomationInvalidCursor <json name="ScheduledAutomationInvalidCursor"> of scheduled_automation_invalid_cursor
+  | ScheduledAutomationInvalidId <json name="ScheduledAutomationInvalidId"> of scheduled_automation_invalid_id
+  | ScheduledAutomationNotFound <json name="ScheduledAutomationNotFound"> of scheduled_automation_not_found
+  | ScheduledAutomationUnavailable <json name="ScheduledAutomationUnavailable"> of scheduled_automation_unavailable
+] <ocaml repr="classic">
+
+type query_variables = {
+  active_only <json name="activeOnly"> : bool;
+  payload_target <json name="payloadTarget"> : string nullable;
+  cursor : string nullable;
+}
+
+type query_root = {
+  scheduled_automation <json name="scheduledAutomation"> : scheduled_automation_result;
+}

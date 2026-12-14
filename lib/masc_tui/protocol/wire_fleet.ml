@@ -4,7 +4,7 @@ open Wire_common
 
 let ( let* ) = Result.bind
 
-let dashboard_shell_path = "/api/v1/dashboard/shell"
+let dashboard_shell_path = Dashboard_shell_graphql_query.get_path
 let dashboard_keepers_path = "/api/v1/gate/keepers?detailed=true&fresh=true"
 let keepers_turns_path = "/api/v1/keepers/turns"
 let fleet_stream_path = "/api/v1/stream/fleet"
@@ -2149,70 +2149,121 @@ let decode_daily_scorecard ~observed_at json =
       cost_24h_usd;
     }
 
-let decode_shell_group json =
-  let* group = required_nullable_nonblank_string_field json "group" in
-  let* keeper_count = required_nonnegative_int_field json "keeper_count" in
-  let* keepers = required_string_list json "keepers" in
-  Ok { group; keeper_count; keepers }
+let shell_nonneg_int ~field value =
+  if value < 0 then
+    Error (Printf.sprintf "field %S must be >= 0, got %d" field value)
+  else Ok value
 
-let decode_dashboard_shell ~observed_at json =
-  let* meta, body = unwrap_v2_or_raw json in
-  let* generated_at_unix =
-    match meta with
-    | Some (m : envelope_meta) -> Ok (Some m.generated_at_unix)
-    | None -> (
-        match decode_optional_timestamp_unix body "generated_at" with
-        | Ok (Some _ as ts) -> Ok ts
-        | Ok None -> decode_optional_timestamp_unix body "generated_at_unix"
-        | Error _ as err -> err)
+let shell_opt_nonblank = function
+  | None -> None
+  | Some raw ->
+      let trimmed = String.trim raw in
+      if String.equal trimmed "" then None else Some trimmed
+
+let shell_opt_observed_int ~observed_at = function
+  | None -> Observed.absent
+  | Some n -> Observed.known ~observed_at n
+
+let shell_opt_observed_float ~observed_at ~field = function
+  | None -> Ok Observed.absent
+  | Some f when Float.is_finite f -> Ok (Observed.known ~observed_at f)
+  | Some _ -> Error (Printf.sprintf "field %S must be a finite number" field)
+
+let decode_dashboard_shell_scorecard ~observed_at
+    (sc : Dashboard_shell_graphql_t.dashboard_shell_scorecard) =
+  let* cost_24h_usd =
+    shell_opt_observed_float ~observed_at
+      ~field:"dashboardShell.scorecard24h.cost24hUsd" sc.cost_24h_usd
   in
-  let* status_obj = optional_object_field body "status" in
-  let* project =
-    match status_obj with
-    | Some st -> optional_nonblank_string st "project"
-    | None -> Ok None
-  in
-  let* version =
-    match status_obj with
-    | Some st -> optional_nonblank_string st "version"
-    | None -> Ok None
-  in
-  let* counts_obj = required_object_field body "counts" in
-  let* agents = required_nonnegative_int_field counts_obj "agents" in
-  let* tasks = required_nonnegative_int_field counts_obj "tasks" in
-  let* tasks_done_24h_obs =
-    observed_int ~observed_at counts_obj "tasks_done_24h"
-  in
-  let* tasks_done_24h =
-    match tasks_done_24h_obs with
-    | Observed.Value { data; _ } when data < 0 ->
-        Error
-          (Printf.sprintf "field \"tasks_done_24h\" must be >= 0, got %d" data)
-    | Observed.Value { data; _ } -> Ok data
-    | Observed.Absent | Observed.Unreported | Observed.Loading _ | Observed.Failed _ ->
-        Ok 0
-  in
-  let* keepers = required_nonnegative_int_field counts_obj "keepers" in
-  let* persisted_keepers =
-    observed_int ~observed_at counts_obj "persisted_keepers"
-  in
-  let* configured_keepers =
-    observed_int ~observed_at body "configured_keepers"
-  in
-  let* total_runtimes =
-    required_nonnegative_int_field counts_obj "total_runtimes"
-  in
-  let* scorecard_24h =
-    match optional_object_field body "scorecard_24h" with
-    | Ok (Some sc_json) -> decode_daily_scorecard ~observed_at sc_json
-    | Ok None -> Ok empty_scorecard
-    | Error _ as err -> err
-  in
-  let* group_items = optional_list_field body "groups" in
-  let* groups = decode_list "groups" decode_shell_group group_items in
   Ok
     {
-      generated_at_unix;
+      tasks_done_24h = Observed.known ~observed_at sc.tasks_done_24h;
+      tasks_done_total = Observed.known ~observed_at sc.tasks_done_total;
+      tasks_in_progress = Observed.known ~observed_at sc.tasks_in_progress;
+      tasks_claimed = Observed.known ~observed_at sc.tasks_claimed;
+      tasks_awaiting_verification =
+        Observed.known ~observed_at sc.tasks_awaiting_verification;
+      tasks_todo = Observed.known ~observed_at sc.tasks_todo;
+      tasks_cancelled = Observed.known ~observed_at sc.tasks_cancelled;
+      goals_completed_24h =
+        shell_opt_observed_int ~observed_at sc.goals_completed_24h;
+      verifications_passed_24h =
+        shell_opt_observed_int ~observed_at sc.verifications_passed_24h;
+      verifications_rejected_24h =
+        shell_opt_observed_int ~observed_at sc.verifications_rejected_24h;
+      board_posts_24h = shell_opt_observed_int ~observed_at sc.board_posts_24h;
+      turns_24h = shell_opt_observed_int ~observed_at sc.turns_24h;
+      cost_24h_usd;
+    }
+
+let decode_dashboard_shell_group
+    (g : Dashboard_shell_graphql_t.dashboard_shell_group) =
+  let* group =
+    match g.group with
+    | None -> Ok None
+    | Some raw ->
+        let trimmed = String.trim raw in
+        if String.equal trimmed "" then
+          Error "field \"dashboardShell.groups[].group\" must not be blank"
+        else Ok (Some trimmed)
+  in
+  let* keeper_count =
+    shell_nonneg_int ~field:"dashboardShell.groups[].keeperCount" g.keeper_count
+  in
+  Ok { group; keeper_count; keepers = g.keepers }
+
+let decode_dashboard_shell ~observed_at json =
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Dashboard_shell_graphql_t.query_root) =
+    try
+      Ok
+        (Dashboard_shell_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("dashboardShell GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("dashboardShell GraphQL JSON error: " ^ msg)
+  in
+  let shell = root.Dashboard_shell_graphql_t.dashboard_shell in
+  let* generated_at_ts = parse_rfc3339_unix shell.generated_at in
+  let project = shell_opt_nonblank (Some shell.status.project) in
+  let version = shell_opt_nonblank shell.status.version in
+  let counts = shell.counts in
+  let* agents =
+    shell_nonneg_int ~field:"dashboardShell.counts.agents" counts.agents
+  in
+  let* tasks =
+    shell_nonneg_int ~field:"dashboardShell.counts.tasks" counts.tasks
+  in
+  let* tasks_done_24h =
+    shell_nonneg_int ~field:"dashboardShell.counts.tasksDone24h"
+      counts.tasks_done_24h
+  in
+  let* keepers =
+    shell_nonneg_int ~field:"dashboardShell.counts.keepers" counts.keepers
+  in
+  let* total_runtimes =
+    shell_nonneg_int ~field:"dashboardShell.counts.totalRuntimes"
+      counts.total_runtimes
+  in
+  let persisted_keepers =
+    shell_opt_observed_int ~observed_at counts.persisted_keepers
+  in
+  let configured_keepers =
+    Observed.known ~observed_at counts.configured_keepers
+  in
+  let* scorecard_24h =
+    match shell.scorecard_24h with
+    | None -> Ok empty_scorecard
+    | Some sc -> decode_dashboard_shell_scorecard ~observed_at sc
+  in
+  let* groups =
+    decode_list "dashboardShell.groups" decode_dashboard_shell_group shell.groups
+  in
+  Ok
+    {
+      generated_at_unix = Some generated_at_ts;
       project;
       version;
       counts =

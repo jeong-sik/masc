@@ -58,8 +58,30 @@ let with_workspace f =
       in
       f config expected_workspace)
 
-(* GET /api/v1/dashboard/scheduled-automation: a keeper wake stores its
-   enqueue receipt object in [detail]; a failed wake carries [error]. *)
+(* Query.scheduledAutomation: a GraphQL ScheduleWake carries status, timestamps,
+   and optional error; a failed wake decodes as Wake_failed with its reason. *)
+let gql_enum word = String.uppercase_ascii word
+
+let graphql_schedule_page ?(due_count = 0) rows =
+  `Assoc
+    [
+      ( "data",
+        `Assoc
+          [
+            ( "scheduledAutomation",
+              `Assoc
+                [
+                  ("__typename", `String "ScheduledAutomationPage");
+                  ("requestCount", `Int (List.length rows));
+                  ("nextCursor", `Null);
+                  ("counts", `Assoc [ ("due", `Int due_count) ]);
+                  ("wakeCounts", `Assoc [ ("succeeded", `Int 0); ("failed", `Int 0) ]);
+                  ("fsm", `Assoc [ ("activeCount", `Int (List.length rows)) ]);
+                  ("requests", `List rows);
+                ] );
+          ] );
+    ]
+
 let test_schedule_wake_roundtrip () =
   let wake : Schedule_domain.wake_record =
     {
@@ -82,29 +104,55 @@ let test_schedule_wake_roundtrip () =
       error = Some "provider timeout";
     }
   in
+  let wake_status_gql =
+    match wake.status with
+    | Schedule_domain.Wake_running -> "RUNNING"
+    | Schedule_domain.Wake_succeeded -> "SUCCEEDED"
+    | Schedule_domain.Wake_failed -> "FAILED"
+  in
   let row =
     `Assoc
       [
-        ("schedule_instance_id", `String "si-1");
-        ("schedule_id", `String "sched-daily");
-        ("status", `String "scheduled");
-        ("source", `String "operator");
-        ("due_at", `Float 1795260000.0);
-        ("next_due_at", `Float 1795260000.0);
-        ("recurrence_kind", `String "cron");
-        ("recurrence_summary", `String "0 9 * * *");
-        ("payload_kind", `String "keeper_wake");
-        ("payload_support", `String "supported");
-        ("payload_target", `String "wkbl-growth");
-        ("payload_keeper_name", `String "wkbl-growth");
-        ("payload_summary", `String "Daily standup");
-        ("last_wake", Schedule_domain.wake_record_to_yojson wake);
+        ("scheduleInstanceId", `String wake.schedule_instance_id);
+        ("scheduleId", `String wake.schedule_id);
+        ("status", `String "SCHEDULED");
+        ("source", `String "OPERATOR_REQUEST");
+        ("scheduledBy", `Assoc [ ("actorId", `String "op-1") ]);
+        ("requestedAt", `Float 1795173500.0);
+        ("createdAt", `Float 1795173500.0);
+        ("editedAt", `Null);
+        ("dueAt", `Float 1795260000.0);
+        ("nextDueAt", `Float 1795260000.0);
+        ("recurrenceKind", `String "cron");
+        ("recurrenceSummary", `String "0 9 * * *");
+        ("payloadKind", `String "keeper_wake");
+        ("payloadSupport", `String "SUPPORTED");
+        ("payloadTarget", `String "wkbl-growth");
+        ("payloadKeeperName", `String "wkbl-growth");
+        ("payloadSummary", `String "Daily standup");
+        ( "definition",
+          `Assoc
+            [
+              ("__typename", `String "ScheduleOpaquePayloadDefinition");
+              ("kind", `String "keeper_wake");
+            ] );
+        ( "lastWake",
+          `Assoc
+            [
+              ("dueAt", `Float wake.due_at);
+              ("startedAt", `Float wake.started_at);
+              ( "finishedAt",
+                match wake.finished_at with Some ts -> `Float ts | None -> `Null );
+              ("status", `String wake_status_gql);
+              ( "error",
+                match wake.error with Some e -> `String e | None -> `Null );
+              ("keeperReactionEvidence", `Null);
+            ] );
+        ("keeperQueueEvidence", `Null);
+        ("runnerHold", `Null);
       ]
   in
-  match
-    Wire_work.decode_schedules_snapshot
-      (`Assoc [ ("status", `String "ok"); ("requests", `List [ row ]) ])
-  with
+  match Wire_work.decode_schedules_snapshot (graphql_schedule_page [ row ]) with
   | Error e -> Alcotest.fail ("schedules decode failed: " ^ e)
   | Ok ([ (r : Wire_work.schedule_row) ], _) -> (
       Alcotest.(check (option (float 0.001)))
@@ -118,55 +166,78 @@ let test_schedule_wake_roundtrip () =
           Alcotest.fail "a failed wake decodes as Wake_failed")
   | Ok (_, _) -> Alcotest.fail "expected exactly one schedule row"
 
-(* The schedule list's [keeper_reaction_evidence] and [keeper_queue_evidence]
-   carry [projection_status] words that the server writes from
-   [Schedule_contract_values]. The TUI reads them with the same table, so a
-   word the table does not know is a refused read, never a successful
-   dispatch. *)
+(* The GraphQL schedule page's [keeperReactionEvidence] and [keeperQueueEvidence]
+   carry uppercase enum values derived 1:1 from [Schedule_contract_values]. The
+   TUI ATD decoder accepts only closed enum names, so any unknown or miscased
+   value is a refused read, never a successful dispatch. *)
 module Schedule_view_model = Masc_tui_store.Schedule_view_model
 
 let reaction_word = Schedule_contract_values.reaction_projection_status_to_string
 let queue_word = Schedule_contract_values.queue_projection_status_to_string
 
-let evidence_with_status word =
-  `Assoc [ ("projection_status", `String word) ]
-
-(* A schedule row whose last wake was accepted. [reaction] and [queue] are the
-   raw values of the two evidence fields; [None] leaves the field out.
-   [status], [wake_status] and [wake_error] override the row's words. *)
-let succeeded_schedule_row
-    ?reaction ?queue ?(status = "scheduled") ?(wake_status = "succeeded")
-    ?wake_error () =
-  let field name = function None -> [] | Some value -> [ (name, value) ] in
+let reaction_evidence_with_status ?(disposition = `Null) word =
   `Assoc
-    ([
-       ("schedule_instance_id", `String "si-1");
-       ("schedule_id", `String "sched-daily");
-       ("status", `String status);
-       ("source", `String "operator");
-       ("due_at", `Float 1795260000.0);
-       ("recurrence_kind", `String "cron");
-       ("recurrence_summary", `String "0 9 * * *");
-       ("payload_kind", `String "keeper_wake");
-       ("payload_support", `String "supported");
-       ( "last_wake",
-         `Assoc
-           ([
-              ("status", `String wake_status);
-              ("due_at", `Float 1795173600.0);
-              ("started_at", `Float 1795173600.0);
-              ("finished_at", `Float 1795173605.0);
-            ]
-           @ field "error" (Option.map (fun e -> `String e) wake_error)) );
-     ]
-    @ field "keeper_reaction_evidence" reaction
-    @ field "keeper_queue_evidence" queue)
+    [
+      ("status", `String word);
+      ("turnFinishedDisposition", disposition);
+      ("turnStartedRecordedAt", `Null);
+      ("turnFinishedRecordedAt", `Null);
+      ("eventQueueAckRecordedAt", `Null);
+      ("eventQueueCancelledRecordedAt", `Null);
+      ("reason", `Null);
+    ]
+
+let queue_evidence_with_status word =
+  `Assoc [ ("status", `String word) ]
+
+(* A GraphQL schedule row whose last wake was accepted. [reaction] goes into
+   [lastWake.keeperReactionEvidence] and [queue] goes into
+   [keeperQueueEvidence]; [None] sets the nullable GraphQL field to [null].
+   [status], [wake_status] and [wake_error] override the row's enum values. *)
+let succeeded_schedule_row
+    ?reaction ?queue ?(status = "SCHEDULED") ?(wake_status = "SUCCEEDED")
+    ?wake_error () =
+  `Assoc
+    [
+      ("scheduleInstanceId", `String "si-1");
+      ("scheduleId", `String "sched-daily");
+      ("status", `String status);
+      ("source", `String "OPERATOR_REQUEST");
+      ("scheduledBy", `Assoc [ ("actorId", `String "op-1") ]);
+      ("requestedAt", `Float 1795173500.0);
+      ("createdAt", `Null);
+      ("editedAt", `Null);
+      ("dueAt", `Float 1795260000.0);
+      ("nextDueAt", `Null);
+      ("recurrenceKind", `String "cron");
+      ("recurrenceSummary", `String "0 9 * * *");
+      ("payloadKind", `String "keeper_wake");
+      ("payloadSupport", `String "SUPPORTED");
+      ("payloadTarget", `Null);
+      ("payloadKeeperName", `Null);
+      ("payloadSummary", `Null);
+      ( "definition",
+        `Assoc
+          [
+            ("__typename", `String "ScheduleOpaquePayloadDefinition");
+            ("kind", `String "keeper_wake");
+          ] );
+      ( "lastWake",
+        `Assoc
+          [
+            ("dueAt", `Float 1795173600.0);
+            ("startedAt", `Float 1795173600.0);
+            ("finishedAt", `Float 1795173605.0);
+            ("status", `String wake_status);
+            ("error", match wake_error with Some e -> `String e | None -> `Null);
+            ("keeperReactionEvidence", Option.value ~default:`Null reaction);
+          ] );
+      ("keeperQueueEvidence", Option.value ~default:`Null queue);
+      ("runnerHold", `Null);
+    ]
 
 let decode_schedule_row_json row =
-  match
-    Wire_work.decode_schedules_snapshot
-      (`Assoc [ ("status", `String "ok"); ("requests", `List [ row ]) ])
-  with
+  match Wire_work.decode_schedules_snapshot (graphql_schedule_page [ row ]) with
   | Ok ([ (r : Wire_work.schedule_row) ], _) -> Ok r
   | Ok (_, _) -> Alcotest.fail "expected exactly one schedule row"
   | Error e -> Error e
@@ -209,7 +280,9 @@ let test_schedule_reaction_words_roundtrip () =
     (fun word ->
       match
         decoded_stage
-          (succeeded_schedule_row ~reaction:(evidence_with_status word) ())
+          (succeeded_schedule_row
+             ~reaction:(reaction_evidence_with_status (gql_enum word))
+             ())
       with
       | Some got ->
           Alcotest.(check string) ("reaction word " ^ word) word
@@ -221,7 +294,10 @@ let test_schedule_queue_words_roundtrip () =
   List.iter
     (fun word ->
       match
-        decoded_queue (succeeded_schedule_row ~queue:(evidence_with_status word) ())
+        decoded_queue
+          (succeeded_schedule_row
+             ~queue:(queue_evidence_with_status (gql_enum word))
+             ())
       with
       | Some got ->
           Alcotest.(check string) ("queue word " ^ word) word (queue_word got)
@@ -229,41 +305,43 @@ let test_schedule_queue_words_roundtrip () =
     Schedule_contract_values.queue_projection_status_strings
 
 let test_schedule_projection_words_are_refused () =
-  let unknown = "no_such_projection_word" in
+  let unknown = "NO_SUCH_PROJECTION_WORD" in
   check_refused ~what:"an unknown reaction word"
-    (succeeded_schedule_row ~reaction:(evidence_with_status unknown) ());
+    (succeeded_schedule_row
+       ~reaction:(reaction_evidence_with_status unknown)
+       ());
   check_refused ~what:"an unknown queue word"
-    (succeeded_schedule_row ~queue:(evidence_with_status unknown) ());
-  (* Each field accepts only its own table: a word of the other table is
+    (succeeded_schedule_row ~queue:(queue_evidence_with_status unknown) ());
+  (* Each field accepts only its own enum: a word of the other enum is
      unknown here. *)
   check_refused ~what:"a queue word in the reaction field"
     (succeeded_schedule_row
-       ~reaction:(evidence_with_status (queue_word Queue_matched_pending))
+       ~reaction:
+         (reaction_evidence_with_status
+            (gql_enum (queue_word Queue_matched_pending)))
        ());
   check_refused ~what:"a reaction word in the queue field"
     (succeeded_schedule_row
-       ~queue:(evidence_with_status (reaction_word Reaction_matched_stimulus))
+       ~queue:
+         (queue_evidence_with_status
+            (gql_enum (reaction_word Reaction_matched_stimulus)))
        ());
-  check_refused ~what:"reaction evidence without projection_status"
+  check_refused ~what:"reaction evidence without status"
     (succeeded_schedule_row ~reaction:(`Assoc [ ("reason", `String "x") ]) ());
-  check_refused ~what:"queue evidence without projection_status"
+  check_refused ~what:"queue evidence without status"
     (succeeded_schedule_row ~queue:(`Assoc [ ("reason", `String "x") ]) ());
   check_refused ~what:"queue evidence that is not an object"
-    (succeeded_schedule_row ~queue:(`String "matched_pending") ());
-  (* The refusal names the table's own complaint. *)
-  let expected =
-    match Schedule_contract_values.queue_projection_status_of_string unknown with
-    | Error e -> Schedule_contract_values.decode_error_to_string e
-    | Ok _ -> Alcotest.fail "the unknown word must not be in the queue table"
-  in
+    (succeeded_schedule_row ~queue:(`String "MATCHED_PENDING") ());
+  (* The refusal reports the ATD GraphQL decode failure. *)
   match
     decode_schedule_row_json
-      (succeeded_schedule_row ~queue:(evidence_with_status unknown) ())
+      (succeeded_schedule_row ~queue:(queue_evidence_with_status unknown) ())
   with
   | Error got ->
       Alcotest.(check bool)
-        "the error carries the table's decode_error text" true
-        (contains_substring ~affix:expected got)
+        "the error names the scheduledAutomation GraphQL decode failure" true
+        (contains_substring ~affix:"scheduledAutomation GraphQL decode failed"
+           got)
   | Ok _ -> Alcotest.fail "an unknown queue word must fail the read"
 
 let test_schedule_null_queue_evidence_is_none () =
@@ -309,15 +387,12 @@ let expected_schedule_status :
   | Schedule_contract_values.Expired -> Wire_work.Sched_expired
 
 (* Reaction evidence of a finished turn. [disposition] is the raw value of
-   [turn_finished_disposition]; [None] leaves the field out. *)
+   [turnFinishedDisposition]; [None] sets it to [null]. *)
 let finished_turn_evidence ?disposition () =
-  `Assoc
-    (("projection_status",
-      `String
-        (reaction_word Schedule_contract_values.Reaction_matched_turn_finished))
-     :: (match disposition with
-        | None -> []
-        | Some value -> [ ("turn_finished_disposition", value) ]))
+  reaction_evidence_with_status
+    ?disposition
+    (gql_enum
+       (reaction_word Schedule_contract_values.Reaction_matched_turn_finished))
 
 let decoded_outcome row =
   match (decoded_schedule_row row).observation with
@@ -338,7 +413,9 @@ let test_schedule_turn_dispositions_roundtrip () =
         let got =
           decoded_outcome
             (succeeded_schedule_row
-               ~reaction:(finished_turn_evidence ~disposition:(`String word) ())
+               ~reaction:
+                 (finished_turn_evidence ~disposition:(`String (gql_enum word))
+                    ())
                ())
         in
         Alcotest.(check bool)
@@ -359,7 +436,8 @@ let test_schedule_wake_status_words_roundtrip () =
         (fun error ->
           let r =
             decoded_schedule_row
-              (succeeded_schedule_row ~wake_status:word ?wake_error:error ())
+              (succeeded_schedule_row ~wake_status:(gql_enum word)
+                 ?wake_error:error ())
           in
           Alcotest.(check bool)
             ("wake status " ^ word) true
@@ -374,7 +452,8 @@ let test_schedule_wake_status_words_roundtrip () =
             (decoded_schedule_row
                (succeeded_schedule_row
                   ~wake_status:
-                    (Schedule_contract_values.wake_status_to_string status)
+                    (gql_enum
+                       (Schedule_contract_values.wake_status_to_string status))
                   ()))
               .last_disposition)
           Schedule_contract_values.wake_statuses))
@@ -384,7 +463,10 @@ let test_schedule_status_words_roundtrip () =
     List.map
       (fun status ->
         let word = Schedule_contract_values.schedule_status_to_string status in
-        let r = decoded_schedule_row (succeeded_schedule_row ~status:word ()) in
+        let r =
+          decoded_schedule_row
+            (succeeded_schedule_row ~status:(gql_enum word) ())
+        in
         Alcotest.(check bool)
           ("schedule status " ^ word) true
           (r.status = expected_schedule_status status);
@@ -395,8 +477,7 @@ let test_schedule_status_words_roundtrip () =
     (List.length Schedule_contract_values.schedule_statuses)
     (distinct_count decoded)
 
-(* The page's [counts] object is written with the status words, so [due] is
-   read under the word of [Due] and no other. *)
+(* The GraphQL page's [counts.due] carries the [Due] status count directly. *)
 let test_schedule_due_count_uses_the_status_word () =
   let counts =
     List.mapi
@@ -407,23 +488,22 @@ let test_schedule_due_count_uses_the_status_word () =
   let due_word =
     Schedule_contract_values.schedule_status_to_string Schedule_contract_values.Due
   in
+  let expected_due =
+    match List.assoc_opt due_word counts with
+    | Some n -> n
+    | None -> Alcotest.fail "Due missing from schedule_statuses"
+  in
   let body =
-    `Assoc
-      [
-        ("status", `String "ok");
-        ("requests", `List [ succeeded_schedule_row () ]);
-        ( "counts",
-          `Assoc (List.map (fun (word, n) -> (word, `Int n)) counts) );
-      ]
+    graphql_schedule_page ~due_count:expected_due [ succeeded_schedule_row () ]
   in
   match Wire_work.decode_schedule_page body with
   | Error e -> Alcotest.fail ("schedule page decode failed: " ^ e)
   | Ok page ->
-      Alcotest.(check (option int)) "due is the count under the Due word"
-        (List.assoc_opt due_word counts) page.due
+      Alcotest.(check (option int)) "due matches counts.due"
+        (Some expected_due) page.due
 
 let test_schedule_words_outside_the_tables_are_refused () =
-  let unknown = "no_such_word" in
+  let unknown = "NO_SUCH_WORD" in
   check_refused ~what:"an unknown turn disposition"
     (succeeded_schedule_row
        ~reaction:(finished_turn_evidence ~disposition:(`String unknown) ())
@@ -432,55 +512,53 @@ let test_schedule_words_outside_the_tables_are_refused () =
     (succeeded_schedule_row ~wake_status:unknown ());
   check_refused ~what:"an unknown schedule status"
     (succeeded_schedule_row ~status:unknown ());
-  (* The folding of case is gone: only the word the server writes is read. *)
+  (* Case folding is absent: only the exact uppercase GraphQL enum is read. *)
   List.iter
     (fun status ->
       let word = Schedule_contract_values.schedule_status_to_string status in
       check_refused
-        ~what:("the upper-cased schedule status " ^ word)
-        (succeeded_schedule_row ~status:(String.uppercase_ascii word) ()))
+        ~what:("the lower-cased schedule status " ^ word)
+        (succeeded_schedule_row ~status:word ()))
     Schedule_contract_values.schedule_statuses;
   List.iter
     (fun status ->
       let word = Schedule_contract_values.wake_status_to_string status in
       check_refused
-        ~what:("the upper-cased wake status " ^ word)
-        (succeeded_schedule_row ~wake_status:(String.uppercase_ascii word) ()))
+        ~what:("the lower-cased wake status " ^ word)
+        (succeeded_schedule_row ~wake_status:word ()))
     Schedule_contract_values.wake_statuses;
   check_refused ~what:"a blank wake status"
     (succeeded_schedule_row ~wake_status:" " ());
-  (* The refusal names the table's own complaint. *)
-  let expected =
-    match Schedule_contract_values.wake_status_of_string unknown with
-    | Error e -> Schedule_contract_values.decode_error_to_string e
-    | Ok _ -> Alcotest.fail "the unknown word must not be a wake status"
-  in
+  (* The refusal reports the ATD GraphQL decode failure. *)
   match
     decode_schedule_row_json (succeeded_schedule_row ~wake_status:unknown ())
   with
   | Error got ->
       Alcotest.(check bool)
-        "the error carries the table's decode_error text" true
-        (contains_substring ~affix:expected got)
+        "the error names the scheduledAutomation GraphQL decode failure" true
+        (contains_substring ~affix:"scheduledAutomation GraphQL decode failed"
+           got)
   | Ok _ -> Alcotest.fail "an unknown wake status must fail the read"
 
-(* A turn that has not finished has no disposition: absent, null and blank
-   are "no outcome", not a refused read. Blank follows the shared optional
-   field reader, which reads a blank string as an absent one. *)
+(* A turn that has not finished has [turnFinishedDisposition: null]. Blank
+   strings are rejected by the closed GraphQL enum decoder. *)
 let test_schedule_absent_turn_disposition_is_none () =
-  Alcotest.(check bool) "absent disposition" true
+  Alcotest.(check bool) "null disposition (default)" true
     (decoded_outcome (succeeded_schedule_row ~reaction:(finished_turn_evidence ()) ())
+     = None);
+  Alcotest.(check bool) "explicit null disposition" true
+    (decoded_outcome
+       (succeeded_schedule_row
+          ~reaction:(finished_turn_evidence ~disposition:`Null ())
+          ())
      = None);
   List.iter
     (fun (what, value) ->
-      Alcotest.(check bool) what true
-        (decoded_outcome
-           (succeeded_schedule_row
-              ~reaction:(finished_turn_evidence ~disposition:value ())
-              ())
-         = None))
-    [ ("null disposition", `Null);
-      ("empty disposition", `String "");
+      check_refused ~what
+        (succeeded_schedule_row
+           ~reaction:(finished_turn_evidence ~disposition:value ())
+           ()))
+    [ ("empty disposition", `String "");
       ("blank disposition", `String "  ") ]
 
 let label_en row =
@@ -505,8 +583,13 @@ let test_schedule_reaction_problem_is_not_a_dispatch_label () =
   let queues =
     [
       ("no queue evidence", None);
-      ("not_found", Some (evidence_with_status (queue_word Queue_not_found)));
-      ("read_error", Some (evidence_with_status (queue_word Queue_read_error)));
+      ( "not_found",
+        Some (queue_evidence_with_status (gql_enum (queue_word Queue_not_found)))
+      );
+      ( "read_error",
+        Some
+          (queue_evidence_with_status (gql_enum (queue_word Queue_read_error)))
+      );
     ]
   in
   List.iter
@@ -516,7 +599,9 @@ let test_schedule_reaction_problem_is_not_a_dispatch_label () =
           let row =
             decoded_schedule_row
               (succeeded_schedule_row
-                 ~reaction:(evidence_with_status (reaction_word stage))
+                 ~reaction:
+                   (reaction_evidence_with_status
+                      (gql_enum (reaction_word stage)))
                  ?queue ())
           in
           let what = reaction_word stage ^ " with " ^ queue_name in
@@ -536,8 +621,9 @@ let test_schedule_queue_result_shows_before_an_untraced_reaction () =
     label_en
       (decoded_schedule_row
          (succeeded_schedule_row
-            ~reaction:(evidence_with_status (reaction_word reaction))
-            ~queue:(evidence_with_status (queue_word queue))
+            ~reaction:
+              (reaction_evidence_with_status (gql_enum (reaction_word reaction)))
+            ~queue:(queue_evidence_with_status (gql_enum (queue_word queue)))
             ()))
   in
   (* A receipt older than stimulus_id: the server writes these two together. *)
@@ -578,9 +664,13 @@ let test_schedule_queue_value_labels_the_run () =
     [
       ("no reaction", None);
       ( "matched_stimulus",
-        Some (evidence_with_status (reaction_word Reaction_matched_stimulus)) );
+        Some
+          (reaction_evidence_with_status
+             (gql_enum (reaction_word Reaction_matched_stimulus))) );
       ( "not_found",
-        Some (evidence_with_status (reaction_word Reaction_not_found)) );
+        Some
+          (reaction_evidence_with_status
+             (gql_enum (reaction_word Reaction_not_found))) );
     ]
   in
   List.iter
@@ -589,7 +679,9 @@ let test_schedule_queue_value_labels_the_run () =
         (fun (reaction_name, reaction) ->
           let row =
             decoded_schedule_row
-              (succeeded_schedule_row ?reaction ~queue:(evidence_with_status word) ())
+              (succeeded_schedule_row ?reaction
+                 ~queue:(queue_evidence_with_status (gql_enum word))
+                 ())
           in
           let label, theme =
             match row.observation with

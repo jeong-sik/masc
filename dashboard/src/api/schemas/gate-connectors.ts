@@ -73,7 +73,10 @@ const ConnectorRowSchema = object({
   connected: boolean(),
   error: string(),
   binding_store_read_ok: boolean(),
-  enabled: optional(boolean()),
+  // Every connector's `[<connector_id>] enabled` switch: Slack and Discord
+  // send it with their gateway block (the status JSON is flat), Telegram and
+  // iMessage beside their other details.
+  enabled: boolean(),
   bot_token_present: optional(boolean()),
   credential_source: optional(ConnectorCredentialSourceSchema),
   imessage_config: optional(ImessageConfigSchema),

@@ -1393,7 +1393,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           connectors: [{
             connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-            status: 'connected', connected: true, error: '', binding_store_read_ok: true,
+            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
             configured_bindings: [{ channel_id: '900000000000000002', keeper_name: 'lane_a' }],
           }],
         })
@@ -1446,7 +1446,7 @@ describe('workspaces/runtime', () => {
         return jsonResponse({
           connectors: [{
             connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-            status: 'connected', connected: true, error: '', binding_store_read_ok: true,
+            status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
             configured_bindings: [], configured_targets: [],
           }],
         })
@@ -1523,7 +1523,7 @@ describe('workspaces/runtime', () => {
       }
       if (url.pathname === '/api/v1/gate/connectors') {
         return jsonResponse({ connectors: [{ connector_id: 'discord', display_name: 'Discord', channel: 'discord',
-          status: 'connected', connected: true, error: '', binding_store_read_ok: true,
+          status: 'connected', connected: true, error: '', binding_store_read_ok: true, enabled: true,
           configured_bindings: [], configured_targets: [] }] })
       }
       return jsonResponse({})

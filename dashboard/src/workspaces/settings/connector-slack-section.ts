@@ -34,6 +34,7 @@ import { slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
 import {
   useConnectorAudit,
   useConnectorNameDirectory,
+  visibleConnectorRowError,
   type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
@@ -126,8 +127,6 @@ function slackAppPhaseView(app: SlackAppRow): PhaseView {
   return SLACK_APP_PHASE_VIEW[app.phase]
 }
 
-const SLACK_DISABLED_LEGACY_ERROR = '[slack] enabled=false'
-
 export function isSlackDisabled(row: GateConnectorRow): boolean {
   return row.gateway?.config_state.state === 'disabled'
 }
@@ -179,17 +178,6 @@ function isSharedTokenConfigured(row: GateConnectorRow): boolean {
   if (row.credential_source === 'env') return !isPartialEnvSharedToken(row)
   if (row.credential_source === 'none') return false
   return Boolean(row.gateway?.app_token_present && row.gateway?.bot_token_present)
-}
-
-function visibleSlackRowError(error: string, slackDisabled: boolean): string {
-  const trimmed = error.trim()
-  if (!trimmed) return ''
-  if (!slackDisabled) return trimmed
-  return trimmed
-    .split(';')
-    .map((part) => part.trim())
-    .filter((part) => part !== '' && !part.includes(SLACK_DISABLED_LEGACY_ERROR))
-    .join('; ')
 }
 
 function slackConnectionSummary(
@@ -1054,7 +1042,7 @@ export function SlackConnectorSection({
   const showChannelPicker = bindKind === 'channel' && channelDirectory.mappings.length > 0 && !manualChannelInput
   const canSubmitApp = !connectorUnavailable && !appBusy && effectiveAppKeeper.trim() !== '' && appToken.trim() !== '' && botToken.trim() !== ''
   const canSubmitSharedBind = !sharedBusy && bindTargetId.trim() !== '' && effectiveBindKeeper.trim() !== ''
-  const rawRowErrorText = visibleSlackRowError(row.error, slackDisabled)
+  const rawRowErrorText = visibleConnectorRowError(row, slackDisabled)
   const extraRowErrorText =
     configInvalidReason !== null && rawRowErrorText === configInvalidReason ? '' : rawRowErrorText
 

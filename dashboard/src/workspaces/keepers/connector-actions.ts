@@ -19,10 +19,11 @@ function timing(row: Row) {
   const start = instant(row.started_at ?? row.run_started_at)
   // updated_at is not an end timestamp. The MCP projection may omit both.
   const end = instant(row.completed_at)
-  if (!start || !end || Date.parse(end) < Date.parse(start)) return { start, end }
-  const seconds = (Date.parse(end) - Date.parse(start)) / 1000
+  const durationMs = start && end ? Date.parse(end) - Date.parse(start) : undefined
+  if (durationMs === undefined || durationMs < 0) return { start, end }
+  const seconds = durationMs / 1000
   const elapsed = (seconds >= 60 ? Math.floor(seconds / 60) + '분 ' : '') + Number((seconds % 60).toFixed(3)) + '초'
-  return { start, end, elapsed }
+  return { start, end, elapsed, durationMs }
 }
 
 function outcome(row: Row) {
@@ -58,12 +59,13 @@ function workflow(row: Row, args: Row | null): ConnectorItem | null {
   if (!title || !digits(row.id) || !status) return null
   const actor = githubPerson('actor', row.triggering_actor ?? row.actor)
   const display = asString(row.display_title)
+  const { durationMs, ...times } = timing(row)
   return {
     kind: 'deployment', title, href: actionLink(row, false, args), people: actor ? [actor] : [],
-    metadata: meta({
+    durationMs, metadata: meta({
       status, branch: row.head_branch, runNumber: digits(row.run_number), project: asRecord(row.repository)?.full_name,
       actor: actor?.handle ?? actor?.name, event: row.event, attempt: digits(row.run_attempt), commit: commit(row),
-      ...timing(row), updated: instant(row.updated_at),
+      ...times, updated: instant(row.updated_at),
     }),
     excerpt: display !== title ? display : undefined,
   }
@@ -90,20 +92,22 @@ function job(row: Row, args: Row | null): ConnectorItem | null {
     if (!item) return null
     steps.push(item)
   }
+  const { durationMs, ...times } = timing(row)
   return {
     kind: 'deployment', title, href: actionLink(row, true, args), steps,
-    metadata: meta({
+    durationMs, metadata: meta({
       status, branch: row.head_branch, commit: commit(row), attempt: digits(row.run_attempt),
-      ...timing(row), host: row.runner_name,
+      ...times, host: row.runner_name,
     }),
   }
 }
 
 function standalone(row: Row): ConnectorItem | null {
   const item = step(row)
+  const { durationMs, ...times } = timing(row)
   return item ? {
     kind: 'test', title: item.name, href: null,
-    metadata: meta({ status: item.status, step: item.number, ...timing(row) }),
+    durationMs, metadata: meta({ status: item.status, step: item.number, ...times }),
   } : null
 }
 

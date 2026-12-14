@@ -77,6 +77,51 @@ describe('Recorded workflow results', () => {
     expect(connectorResult('github_fetch_workflow_run_jobs', JSON.stringify({ jobs: [{ ...job, steps: [null] }] }))).toBeNull()
   })
 
+  it('sorts elapsed time numerically and offset timestamps chronologically while keeping the recorded values', () => {
+    const view = read('github_list_workflow_runs', { workflow_runs: [
+      { ...run, name: 'Long', run_started_at: '2026-12-14T10:00:00+09:00', completed_at: '2026-12-14T10:01:04+09:00',
+        updated_at: '2026-12-14T10:02:00+09:00' },
+      { ...run, id: 124, name: 'Short', run_started_at: '2026-12-14T02:00:00Z', completed_at: '2026-12-14T02:00:59Z',
+        updated_at: '2026-12-14T02:02:00Z' },
+    ] })
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const table = within(view.getByRole('table'))
+    const sorted = (label: string) => {
+      const button = table.getByText(label).closest('button')!
+      fireEvent.click(button)
+      if (button.closest('th')?.getAttribute('aria-sort') === 'descending') fireEvent.click(button)
+      return table.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]?.textContent)
+    }
+    expect.soft(sorted('소요 시간')).toEqual(['Short', 'Long'])
+    for (const field of ['시작', '종료', '날짜']) expect.soft(sorted(field)).toEqual(['Long', 'Short'])
+    expect(table.getByText('1분 4초')).toBeTruthy()
+    expect(table.getByText('2026-12-14T10:02:00+09:00')).toBeTruthy()
+  })
+
+  it('keeps Sentry users and teams with the same name distinct across cards, assignee groups and filtered rows', () => {
+    const issue = (id: string, type: string, owner: string) =>
+      ({ id, title: 'Delay', assignedTo: { type, name: 'Studio', id: owner } })
+    const view = read('sentry_search_issues', { issues: [
+      issue('A', 'team', 'internal-a'), issue('B', 'user', 'internal-a'),
+      issue('C', 'user', 'internal-b'), issue('D', 'user', 'internal-a'),
+    ] })
+    fireEvent.click(view.getByRole('button', { name: /나머지 .*건 보기/ }))
+    expect(view.getByText('Studio · 팀')).toBeTruthy()
+    expect(view.getAllByText('Studio · 개인 1')).toHaveLength(2)
+    expect(view.getByText('Studio · 개인 2')).toBeTruthy()
+    expect(view.container.innerHTML).not.toContain('internal-')
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.change(view.getByRole('combobox'), { target: { value: 'assignee' } })
+    const groups = within(view.getByRole('group', { name: '담당자별 건수' }))
+    expect(groups.getAllByRole('button')).toHaveLength(3)
+    fireEvent.click(groups.getByRole('button', { name: /Studio · 개인 1.*2건/ }))
+    const table = within(view.getByRole('table'))
+    expect(table.getAllByText('Studio · 개인 1')).toHaveLength(2)
+    expect(table.getByText('B · Delay')).toBeTruthy()
+    expect(table.getByText('D · Delay')).toBeTruthy()
+    expect(view.container.innerHTML).not.toContain('internal-')
+  })
+
   it('moves through Sentry samples without conflating a zero point with a lifetime or affected user count', () => {
     const view = read('sentry_get_issue_details', {
       id: 'e', title: 'Slow', assignedTo: { name: 'Studio', type: 'team' }, count: '78', userCount: 21,

@@ -140,13 +140,41 @@ function occurrences(raw: unknown): ConnectorItem['preview'] {
   return { kind: 'occurrences', period, buckets }
 }
 
-function alert(row: Row): ConnectorItem | null {
+// Keep Sentry's opaque IDs local to this response. Qualify a display name
+// only when it would otherwise merge distinct assignees in the chart.
+function issues(rows: unknown) {
+  if (!Array.isArray(rows)) return null
+  const roles = new Map<string, Set<string>>()
+  const peers = new Map<string, Map<string | undefined, number>>()
+  const owners = rows.map(raw => {
+    const owner = asRecord(asRecord(raw)?.assignedTo)
+    const name = asString(owner?.name)
+    if (!owner || hasError(owner) || !name || name === '[REDACTED]') return
+    const role = owner.type === 'team' ? '팀' : owner.type === 'user' ? '개인' : '유형 미상'
+    const label = name + ' · ' + role
+    const kinds = roles.get(name) ?? new Set<string>()
+    roles.set(name, kinds.add(role))
+    const ids = peers.get(label) ?? new Map<string | undefined, number>()
+    const rawId = asString(owner.id) ?? count(owner.id)
+    const id = rawId === '[REDACTED]' ? undefined : rawId
+    if (!ids.has(id)) ids.set(id, ids.size + 1)
+    peers.set(label, ids)
+    return { name, label, kinds, ids, id }
+  })
+  return list(rows, (row, _, index) => {
+    const owner = owners[index]
+    if (!owner) return alert(row)
+    const { name, label, kinds, ids, id } = owner
+    if (ids.size > 1) return alert(row, label + ' ' + (id ? ids.get(id) : '(식별 정보 없음)'))
+    return alert(row, kinds.size > 1 ? label : name)
+  })
+}
+
+function alert(row: Row, assignee?: string): ConnectorItem | null {
   const title = asString(row.title)
   const key = asString(row.shortId) ?? asString(row.id)
   if (!title || !key) return null
   const owner = asRecord(row.assignedTo)
-  const name = !hasError(owner) ? asString(owner?.name) : undefined
-  const assignee = name === '[REDACTED]' ? undefined : name
   const avatar = assignee && owner?.type === 'user' ? resultImage(owner.avatarUrl, 'sentry.io', '.sentry.io') : undefined
   const details = asRecord(row.metadata)
   const detail = hasError(details) ? null : details
@@ -201,8 +229,9 @@ export const operationsTemplates: Registration[] = [
   ...operations('aws', ['describe_instances', 'ec2_describe_instances'], 'EC2', ec2),
   ...operations('aws', ['list_buckets', 's3_list_buckets'], 'S3', collection('Buckets', bucket)),
   ...operations('supabase', ['list_tables'], '테이블', collection('tables', table)),
-  ...operations('sentry', ['search_issues', 'list_issues'], '이슈', collection('issues', alert)),
-  ...operations('sentry', ['get_issue_details', 'get_issue'], '이슈 상세', single(alert)),
+  ...operations('sentry', ['search_issues', 'list_issues'], '이슈',
+    (value, env) => issues(Array.isArray(value) ? value : env?.issues)),
+  ...operations('sentry', ['get_issue_details', 'get_issue'], '이슈 상세', value => issues([value])),
   ...operations('datadog', ['search_datadog_logs', 'search_logs', 'list_logs'], '로그',
     (value, env) => list(env?.data ?? env?.logs ?? value, log, env)),
 ]

@@ -809,17 +809,24 @@ class SignalTriggersTests(unittest.TestCase):
         t_knock = threading.Thread(target=knock.serve, args=(stop,), daemon=True)
         t_knock.start()
         try:
+            # The listener records a TCP knock on EOF or after tcp_inspect_sec
+            # (0.15s). Pausing after each connect keeps the next knock from
+            # reaching the listener before this one is recorded, so the
+            # observed order is the order the test connects.
+            knock_interval = 0.25
+
             # Wrong sequence does not fire.
             for port in (p2, p1, p3):
                 with socket.create_connection(("127.0.0.1", port), timeout=2.0):
                     pass
-            time.sleep(0.15)
+                time.sleep(knock_interval)
             self.assertEqual(len(ingress.received), 0)
 
             # Exact sequence p1 -> p2 -> p3 with zero bytes sent triggers immediately.
             for port in (p1, p2, p3):
                 with socket.create_connection(("127.0.0.1", port), timeout=2.0):
                     pass
+                time.sleep(knock_interval)
             self.assertTrue(ingress.event.wait(timeout=3.0))
             payload = ingress.received[0]["payload"]
             self.assertEqual(payload["trigger_kind"], "port_knock")

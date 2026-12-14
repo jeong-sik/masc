@@ -338,6 +338,19 @@ val has_ephemeral_pin : t -> keeper:string -> sha256:string -> bool
 (** [true] iff [keeper] currently holds an owned regular ephemeral pin for
     the validated 64-hex [sha256] under [ephemeral/<keeper>/<sha256>]. *)
 
+val check_ephemeral_pin : t -> keeper:string -> sha256:string -> (bool, string) result
+(** Tri-state read of [keeper]'s ephemeral pin for the validated 64-hex
+    [sha256]: [Ok true] when the pin file is present, [Ok false] when it is
+    absent, [Error _] when the check itself failed, so callers can tell "no
+    pin" from "cannot tell". {!has_ephemeral_pin} folds [Error _] into
+    [false]. *)
+
+val evicted_marker_exists : t -> sha256:string -> bool
+(** Whether an ephemeral LRU eviction marker survives for the validated
+    64-hex [sha256]. The prune writes the marker after deleting an evicted
+    attachment's pin, metadata and bytes, so [true] names eviction; a purge
+    via {!delete_unreferenced} removes the marker with everything else. *)
+
 val can_keeper_read :
   t -> keeper:string -> id_or_sha256:string -> (bool, get_error) result
 (** [Ok true] iff the attachment exists and is either [Durable] or currently

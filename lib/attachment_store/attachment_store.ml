@@ -831,6 +831,13 @@ let thumb_path t ~sha256 ~variant_key ~ext =
   Filename.concat (thumb_dir t sha256) (Printf.sprintf "%s_%s%s" sha256 variant_key ext)
 ;;
 
+(* Eviction trace: the ephemeral LRU prune writes this small marker next to the
+   deleted metadata after it removes an attachment's pin, metadata and bytes,
+   so a later lookup can tell "evicted" from "never stored". A purge via
+   [delete_unreferenced] removes the marker with everything else. *)
+let evicted_marker_path t sha256 = meta_path t sha256 ^ ".evicted"
+;;
+
 let ensure_owned_dir t dir =
   let inspect () =
     match Fs_compat.inspect_owned_directory_chain ~ownership_root:t.base_path dir with
@@ -1147,6 +1154,7 @@ let delete_unreferenced_unlocked t ~sha256 =
       remove_renditions_for_sha256 t sha256;
       remove_file_if_exists mpath;
       remove_file_if_exists bpath;
+      remove_file_if_exists (evicted_marker_path t sha256);
       Ok existed
     with
     | Unix.Unix_error (code, fn, arg) ->
@@ -1156,6 +1164,31 @@ let delete_unreferenced_unlocked t ~sha256 =
 
 let delete_unreferenced t ~sha256 =
   with_store_lock (fun () -> delete_unreferenced_unlocked t ~sha256)
+;;
+
+let evicted_marker_exists t ~sha256 =
+  if not (is_valid_sha256 sha256)
+  then false
+  else
+    with_store_lock (fun () ->
+      match
+        Fs_compat.load_owned_regular_file ~ownership_root:t.base_path (evicted_marker_path t sha256)
+      with
+      | Ok (Some _) -> true
+      | Ok None | Error _ -> false)
+;;
+
+let mark_ephemeral_evicted_unlocked t sha256 =
+  let payload =
+    Yojson.Safe.to_string
+      (`Assoc
+        [ ("evicted_at_unix", `Float (Unix.gettimeofday ()))
+        ; ("reason", `String "ephemeral-lru-prune") ])
+  in
+  let path = evicted_marker_path t sha256 in
+  match ensure_owned_dir t (Filename.dirname path) with
+  | Error _ as err -> err
+  | Ok () -> Fs_compat.save_file_atomic_strict path payload
 ;;
 
 let is_safe_path_segment s =
@@ -1319,6 +1352,10 @@ let has_ephemeral_pin t ~keeper ~sha256 =
   with_store_lock (fun () -> has_ephemeral_pin_unlocked t ~keeper ~sha256)
 ;;
 
+let check_ephemeral_pin t ~keeper ~sha256 =
+  with_store_lock (fun () -> check_ephemeral_pin_unlocked t ~keeper ~sha256)
+;;
+
 let can_keeper_read t ~keeper ~id_or_sha256 =
   match parse_id_or_sha256 id_or_sha256 with
   | Error _ -> Error (Invalid_id id_or_sha256)
@@ -1449,7 +1486,16 @@ let prune_ephemeral_keeper_unlocked
            if safe_to_delete
            then (
              match delete_unreferenced_unlocked t ~sha256 with
-             | Ok _ -> ()
+             | Ok _ ->
+               (* Metadata and bytes are gone; leave the one trace of the
+                  eviction behind so an absent lookup can name it. *)
+               (match mark_ephemeral_evicted_unlocked t sha256 with
+                | Ok () -> ()
+                | Error detail ->
+                  Printf.eprintf
+                    "masc.attachment_store: could not write eviction marker for %s: %s\n%!"
+                    sha256
+                    detail)
              | Error detail ->
                Printf.eprintf
                  "masc.attachment_store: failed deleting unreferenced ephemeral blob %s: %s\n%!"
@@ -1616,6 +1662,10 @@ let persist_verified
           ~just_pinned_sha256:sha256;
         Ok ()
     in
+    (* A fresh store of these bytes makes an older eviction marker stale: the
+       attachment is present again, so it must not report evicted. *)
+    (try remove_file_if_exists (evicted_marker_path t sha256) with
+     | Unix.Unix_error _ -> ());
     Ok final_meta)
 ;;
 

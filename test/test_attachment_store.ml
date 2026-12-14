@@ -551,11 +551,26 @@ let test_ephemeral_lru_and_promotion () =
      | Ok None -> ()
      | Ok (Some _) -> Alcotest.fail "evicted ephemeral blob should be deleted"
      | Error err -> Alcotest.fail (A.get_error_to_string err));
-    match A.list_ephemeral store ~keeper:"alpha" with
-    | Ok listed ->
-      let ids = List.map (fun (m : A.meta) -> m.id) listed in
-      Alcotest.(check (list string)) "newest 2 ephemeral pins remain" [ m4.id; m3.id ] ids
-    | Error err -> Alcotest.fail err);
+    Alcotest.(check bool) "eviction marker remains" true
+      (A.evicted_marker_exists store ~sha256:m2.sha256);
+    Alcotest.(check bool) "no marker for the survivor" false
+      (A.evicted_marker_exists store ~sha256:m3.sha256);
+    (match A.list_ephemeral store ~keeper:"alpha" with
+     | Ok listed ->
+       let ids = List.map (fun (m : A.meta) -> m.id) listed in
+       Alcotest.(check (list string)) "newest 2 ephemeral pins remain" [ m4.id; m3.id ] ids
+     | Error err -> Alcotest.fail err);
+    (* Storing the same bytes again makes the older marker stale. *)
+    let m2_again = put_eph ~now:500.0 p2 in
+    Alcotest.(check bool) "re-stored bytes clear the marker" false
+      (A.evicted_marker_exists store ~sha256:m2.sha256);
+    Alcotest.(check bool) "the re-store evicted the oldest pin" true
+      (A.evicted_marker_exists store ~sha256:m3.sha256);
+    Alcotest.(check (option string)) "re-stored blob readable" (Some p2)
+      (Result.to_option (A.get_bytes store ~id:m2_again.id) |> Option.join);
+    ignore (A.delete_unreferenced store ~sha256:m2_again.sha256);
+    Alcotest.(check bool) "purge removes the marker" false
+      (A.evicted_marker_exists store ~sha256:m2_again.sha256));
   (* Multi-keeper identical ephemeral capture: both keepers pin same bytes;
      even after first keeper's pin is evicted, second keeper can still read. *)
   with_temp_base_path (fun base_path ->
@@ -587,6 +602,14 @@ let test_ephemeral_lru_and_promotion () =
     Alcotest.(check bool) "alpha has pin" true (A.has_ephemeral_pin store ~keeper:"alpha" ~sha256:ma.sha256);
     Alcotest.(check bool) "beta has pin" true (A.has_ephemeral_pin store ~keeper:"beta" ~sha256:ma.sha256);
     Alcotest.(check bool) "gamma has no pin" false (A.has_ephemeral_pin store ~keeper:"gamma" ~sha256:ma.sha256);
+    (match A.check_ephemeral_pin store ~keeper:"beta" ~sha256:ma.sha256 with
+     | Ok true -> ()
+     | Ok false -> Alcotest.fail "beta pin present must not fold into absent"
+     | Error detail -> Alcotest.fail ("beta pin check failed: " ^ detail));
+    (match A.check_ephemeral_pin store ~keeper:"gamma" ~sha256:ma.sha256 with
+     | Ok false -> ()
+     | Ok true -> Alcotest.fail "gamma pin tri-state said present"
+     | Error detail -> Alcotest.fail ("gamma pin check failed: " ^ detail));
     Alcotest.(check bool) "alpha can read" true (A.can_keeper_read store ~keeper:"alpha" ~id_or_sha256:ma.id |> Result.get_ok);
     Alcotest.(check bool) "beta can read" true (A.can_keeper_read store ~keeper:"beta" ~id_or_sha256:ma.id |> Result.get_ok);
     Alcotest.(check bool) "gamma cannot read" false (A.can_keeper_read store ~keeper:"gamma" ~id_or_sha256:ma.id |> Result.get_ok);

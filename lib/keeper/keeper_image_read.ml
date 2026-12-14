@@ -15,6 +15,71 @@ let source_of_args = function
 let load_error (kind, code) detail =
   Keeper_blob_lookup_failure.failure_class kind, code, detail
 
+(* Why an attachment handle this Keeper cannot read is missing, told apart by
+   what the store still holds: an eviction marker with no metadata (the LRU
+   prune removed pin, metadata and bytes), metadata whose ephemeral pin is
+   gone (eviction for its owner), metadata reserved for another Keeper (a
+   retention boundary, not eviction), or nothing at all (most likely never
+   stored, though a purge leaves no trace either). These used to collapse into
+   one "not found" answer that claimed "never stored". *)
+type absent_cause =
+  | Never_stored
+  | Ephemeral_evicted
+  | Ephemeral_pin_evicted
+  | Ephemeral_owned_by_other of string
+  | Cause_unreadable
+
+let absent_cause ~config ~(meta : Keeper_meta_contract.keeper_meta) sha256 =
+  let store = Attachment_store.create ~base_path:config.Workspace.base_path in
+  match Attachment_store.get_meta_by_sha256 store ~sha256 with
+  | Ok None ->
+    if Attachment_store.evicted_marker_exists store ~sha256
+    then Ephemeral_evicted
+    else Never_stored
+  | Ok (Some { retention = Attachment_store.Durable; _ }) -> Cause_unreadable
+  | Ok (Some { retention = Attachment_store.Ephemeral { keeper = owner }; _ }) ->
+    (match Attachment_store.check_ephemeral_pin store ~keeper:meta.name ~sha256 with
+     | Ok true -> Cause_unreadable
+     | Ok false when String.equal owner meta.name -> Ephemeral_pin_evicted
+     | Ok false -> Ephemeral_owned_by_other owner
+     | Error _ -> Cause_unreadable)
+  | Error _ -> Cause_unreadable
+
+let absent_cause_note = function
+  | Never_stored ->
+    "cause: the attachment store holds neither metadata nor an eviction \
+     marker for this sha256, so the bytes were most likely never stored in \
+     the attachment store this lookup reads (or a purge removed every trace; \
+     this lookup cannot fully prove never-stored)."
+  | Ephemeral_evicted ->
+    "cause: this sha256's ephemeral attachment was evicted by the store's \
+     LRU prune, which removed its pin and, with no pin left, its metadata \
+     and bytes as well (the eviction marker remains). The bytes are no \
+     longer readable: re-run the tool that originally produced the image \
+     instead of retrying this handle - a successful fresh read is re-stored \
+     durably and will not rotate away mid-conversation."
+  | Ephemeral_pin_evicted ->
+    "cause: the attachment store still holds metadata for this sha256 as this \
+     Keeper's ephemeral attachment, but this Keeper's ephemeral pin for it is \
+     gone - the LRU prune evicted it (the pin read succeeded and found it \
+     absent, so this is not a read failure). If no other Keeper still pins \
+     the bytes they were deleted with the pin; either way this Keeper cannot \
+     read them. Re-run the tool that originally produced the image instead \
+     of retrying this handle - a successful fresh read is re-stored durably \
+     and will not rotate away mid-conversation."
+  | Ephemeral_owned_by_other owner ->
+    Printf.sprintf
+      "cause: the attachment store still holds this sha256 as an ephemeral \
+       attachment reserved for Keeper %s, and this Keeper holds no ephemeral \
+       pin on it, so this Keeper cannot read the bytes. That is a retention \
+       boundary, not eviction: ask Keeper %s to read the image once (which \
+       re-stores it durably) or obtain the bytes from the source that named \
+       this handle."
+      owner owner
+  | Cause_unreadable ->
+    "cause: not determined from the attachment store (it holds metadata this \
+     Keeper could still read, or reading it failed)."
+
 (* An artifact handle names an attachment of this Keeper first. A handle the
    attachment store does not hold for this Keeper is then looked up in the
    Agent Core media store, where the history keeps its images: an image handle
@@ -50,15 +115,17 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
         with
         | Ok (Some bytes) -> Ok bytes
         | Ok None ->
+          let cause = absent_cause ~config ~meta sha256 in
           Error
             (load_error (Keeper_blob_lookup_failure.Absent, "artifact_not_found")
                (Printf.sprintf
-                  "%s; the history media store holds no blob %s. If this \
+                  "%s; the history media store holds no blob %s (%s). If this \
                    sha256 is a lane observation's receipt.output_sha256, it \
                    digests the whole observation, not its image: pass the \
                    attachment_id that a screen tool result named as stored \
                    media instead."
-                  (Store.load_error_to_string missing) sha256))
+                  (Store.load_error_to_string missing) sha256
+                  (absent_cause_note cause)))
         | Error (Tool_blob_store.Too_large _ as error) ->
           Error
             ( Tool_result.Policy_rejection

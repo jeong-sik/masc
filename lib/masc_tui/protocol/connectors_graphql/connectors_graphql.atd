@@ -56,10 +56,22 @@ type directory = {
   errors : string list;
 }
 
+type config_phase = [
+  | Config_enabled <json name="ENABLED">
+  | Config_disabled <json name="DISABLED">
+  | Config_invalid <json name="INVALID">
+] <ocaml repr="classic">
+
+type config_state = {
+  state : config_phase;
+  reason : string nullable;
+}
+
 type gateway = {
   state : gateway_state;
   bot_token_present <json name="botTokenPresent"> : bool;
   app_token_present <json name="appTokenPresent"> : bool nullable;
+  config_state <json name="configState"> : config_state nullable;
   trigger_policy <json name="triggerPolicy"> : string;
   last_ready_at <json name="lastReadyAt"> : string nullable;
   directory : directory nullable;

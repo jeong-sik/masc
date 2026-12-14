@@ -83,11 +83,24 @@ type slack_apps_status = {
   folder_error : string option;
 }
 
+(** Whether a gateway connector's runtime configuration admits a gateway.
+    Distinct from [enabled : bool]: a switched-off connector and a broken
+    configuration both keep the gateway down, but only [Config_disabled] is
+    the operator's choice. [Config_invalid] carries the operator-facing
+    reason (invalid [runtime.toml] section, rejected trigger policy, or
+    gateway bootstrap failure). *)
+type config_state =
+  | Config_enabled
+  | Config_disabled
+  | Config_invalid of string
+
 (** A connector with a gateway socket. [app_token_present] is [None] for a
     connector that has no app token. [enabled] is [Some true] / [Some false]
     when the connector has an operator-configured enable toggle (Slack's
     [[slack] enabled] and Discord's [[discord] enabled]), and [None] for
-    connectors without one.
+    connectors without one. [config_state] keeps [Disabled] apart from
+    [Invalid_configuration] and gateway startup rejections so UIs do not
+    guess from [enabled] and [phase].
     [last_ready_at] is [None] until the transport has been ready once, and
     keeps its value across reconnects. [trigger_policy] is the connector's own
     spelling of its policy. *)
@@ -96,6 +109,7 @@ type gateway = {
   bot_token_present : bool;
   app_token_present : bool option;
   enabled : bool option;
+  config_state : config_state option;
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;

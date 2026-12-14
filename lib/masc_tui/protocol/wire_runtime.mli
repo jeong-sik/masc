@@ -949,11 +949,20 @@ type server_directory = {
 }
 (** What the Discord connector knows about its servers. *)
 
+type connector_config_state =
+  | Config_enabled
+  | Config_disabled
+  | Config_invalid of string
+(** Whether a gateway connector's runtime configuration admits a gateway:
+    distinct from [error], which also carries binding-store, DM-file, and
+    Keeper-app faults. *)
+
 type connector_gateway = {
   gateway_state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
       (** Slack only: its Socket Mode connection also needs an app token. *)
+  config_state : connector_config_state option;
   trigger_policy : string;  (** As configured, e.g. [mention_only]. *)
   last_ready_at : string option;
   server_directory : server_directory option;  (** Discord only. *)

@@ -53,9 +53,17 @@ const DISCORD_CONNECTOR_ID = 'discord'
 const DISCORD_DISABLED_LEGACY_ERROR = '[discord] enabled=false'
 
 export function isDiscordDisabled(row: GateConnectorRow): boolean {
+  if (row.gateway?.config_state !== undefined) {
+    return row.gateway.config_state.state === 'disabled'
+  }
   if (row.enabled === false || row.gateway?.enabled === false) return true
   if (row.enabled === true || row.gateway?.enabled === true) return false
   return row.status === 'offline' && row.error.includes(DISCORD_DISABLED_LEGACY_ERROR)
+}
+
+export function discordConfigInvalidReason(row: GateConnectorRow): string | null {
+  const cs = row.gateway?.config_state
+  return cs?.state === 'invalid' ? cs.reason : null
 }
 
 function visibleDiscordRowError(error: string, discordDisabled: boolean): string {
@@ -168,6 +176,7 @@ function parseTriggerChoice(raw: string): TriggerChoice | null {
 
 function gatewayBadgeOf(
   discordDisabled: boolean,
+  configInvalidReason: string | null,
   gatewayState: GatewayState | null,
   botTokenPresent: boolean,
   botUserName: string,
@@ -175,6 +184,9 @@ function gatewayBadgeOf(
 ): StatusBadge {
   if (discordDisabled) {
     return { label: '꺼짐 (설정에서 비활성화됨)', tone: 'warn' }
+  }
+  if (configInvalidReason !== null) {
+    return { label: '설정 오류', tone: 'warn' }
   }
   if (gatewayState === null) {
     return rowConnected ? { label: '연결됨', tone: 'ok' } : { label: '미설정', tone: 'warn' }
@@ -357,6 +369,8 @@ export function DiscordConnectorSection({
   const [mutationError, setMutationError] = useState<string | null>(null)
 
   const discordDisabled = isDiscordDisabled(row)
+  const configInvalidReason = discordConfigInvalidReason(row)
+  const configDisabledFlag = row.enabled === false || row.gateway?.enabled === false
 
   useEffect(() => {
     mountedRef.current = true
@@ -497,15 +511,18 @@ export function DiscordConnectorSection({
   const credentialBadge = discordCredentialBadgeOf(row)
   const gatewayBadge = gatewayBadgeOf(
     discordDisabled,
+    configInvalidReason,
     gateway?.gateway_state ?? null,
     tokenPresent,
     directory?.bot_user_name ?? '',
     row.connected,
   )
-  const directoryBadge = !discordDisabled && directory
+  const directoryBadge = !discordDisabled && configInvalidReason === null && directory
     ? directoryBadgeOf(directory.guild_count, directory.directory_state)
     : null
   const visibleRowError = visibleDiscordRowError(row.error, discordDisabled)
+  const extraRowError =
+    configInvalidReason !== null && visibleRowError === configInvalidReason ? '' : visibleRowError
   const tokenBusy = tokenSaving || tokenDeleting
   let discordSourceDesc = '설정된 Discord 봇 토큰을 사용 중입니다.'
   if (credentialSource === 'file') {
@@ -857,7 +874,7 @@ export function DiscordConnectorSection({
               </span>
             `}
           </div>
-          ${!discordDisabled && canAdmin && html`
+          ${!discordDisabled && !configDisabledFlag && canAdmin && html`
             <div className="conn-row-actions">
               <button
                 type="button"
@@ -876,7 +893,7 @@ export function DiscordConnectorSection({
           `}
         </div>
 
-        ${!discordDisabled && canAdmin && confirmDisableDiscord && html`
+        ${!discordDisabled && !configDisabledFlag && canAdmin && confirmDisableDiscord && html`
           <div className="conn-confirm-bar" role="region" aria-label="Discord 끄기 확인" data-testid="discord-disable-confirm-bar">
             <span className="conn-confirm-text">
               Discord 커넥터를 끄면 연결된 Discord 봇이 즉시 중단됩니다.
@@ -937,6 +954,28 @@ export function DiscordConnectorSection({
           </div>
         `}
 
+        ${configInvalidReason !== null && html`
+          <div className="conn-disabled-callout" role="alert" data-testid="discord-config-invalid-callout">
+            <div className="conn-disabled-callout-body">
+              <strong className="conn-disabled-callout-title">Discord 커넥터 설정 오류</strong>
+              <p className="conn-disabled-callout-desc">${configInvalidReason}</p>
+            </div>
+            ${canAdmin && configDisabledFlag && html`
+              <div className="conn-row-actions">
+                <button
+                  type="button"
+                  className="btn-primary btn-sm"
+                  data-testid="discord-enable-btn"
+                  disabled=${toggleBusy}
+                  onClick=${() => void handleSetDiscordEnabled(true)}
+                >
+                  ${toggleBusy ? '켜는 중…' : 'Discord 커넥터 켜기 (즉시 적용)'}
+                </button>
+              </div>
+            `}
+          </div>
+        `}
+
         ${toggleError !== null && html`
           <div role="alert" className="ap-error" data-testid="discord-toggle-error">
             ${toggleError}
@@ -947,9 +986,9 @@ export function DiscordConnectorSection({
           Discord 봇이 초대된 서버와 채널 목록을 자동으로 읽어옵니다. 긴 숫자 ID를 외우지 않고 이름으로 검색해 Keeper를 연결할 수 있어요.
         </p>
 
-        ${visibleRowError !== '' && html`
+        ${extraRowError !== '' && html`
           <div role="alert" className="ap-error" data-testid="discord-status-error">
-            ${visibleRowError}
+            ${extraRowError}
           </div>
         `}
 

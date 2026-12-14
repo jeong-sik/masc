@@ -280,6 +280,17 @@ type GateConnectorBindingsUnreadable {
   reason: String!
 }
 
+enum GateConnectorConfigPhase {
+  ENABLED
+  DISABLED
+  INVALID
+}
+
+type GateConnectorConfigState {
+  state: GateConnectorConfigPhase!
+  reason: String
+}
+
 enum GateConnectorConnection {
   CONNECTED
   CONNECTED_UNAVAILABLE
@@ -308,6 +319,7 @@ type GateConnectorGateway {
   state: GateConnectorGatewayState!
   botTokenPresent: Boolean!
   appTokenPresent: Boolean
+  configState: GateConnectorConfigState
   triggerPolicy: String!
   lastReadyAt: String
   directory: GateConnectorDirectory

@@ -927,6 +927,23 @@ describe('SlackConnectorSection', () => {
     expect(isSlackDisabled(disabledRow)).toBe(true)
     expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: true } })).toBe(false)
     expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: undefined } })).toBe(true)
+    expect(
+      isSlackDisabled({
+        ...disabledRow,
+        gateway: { ...disabledRow.gateway!, config_state: { state: 'disabled' } },
+      }),
+    ).toBe(true)
+    expect(
+      isSlackDisabled({
+        ...disabledRow,
+        enabled: false,
+        gateway: {
+          ...disabledRow.gateway!,
+          enabled: false,
+          config_state: { state: 'invalid', reason: 'slack.enabled must be a boolean' },
+        },
+      }),
+    ).toBe(false)
 
     const onMutated = vi.fn()
     const view = render(
@@ -989,6 +1006,66 @@ describe('SlackConnectorSection', () => {
       `,
     )
     expect(view.getByTestId('slack-connector-error').textContent).toContain('invalid [slack] table in runtime.toml')
+
+    // Invalid configuration (real server wire shape: enabled=false, config_state=invalid, tokens=false, closed shared row)
+    // shows "설정 오류" + reason, blocks dedicated bot submit, and keeps 1-click enable when enabled=false.
+    const invalidReason = 'slack.enabled must be a boolean'
+    const invalidConfigRow: GateConnectorRow = {
+      ...base,
+      status: 'offline',
+      connected: false,
+      enabled: false,
+      credential_source: 'env',
+      error: invalidReason,
+      gateway: {
+        ...base.gateway!,
+        enabled: false,
+        config_state: { state: 'invalid', reason: invalidReason },
+        gateway_state: 'disconnected',
+        bot_token_present: false,
+        app_token_present: false,
+        last_ready_at: '',
+        slackApps: {
+          apps: [
+            {
+              kind: 'shared',
+              keeper_name: null,
+              phase: 'closed',
+              connected: false,
+              gateway_state: 'disconnected',
+              bot_user_id: null,
+              workspace_id: null,
+              error: invalidReason,
+              remaining_channels: [],
+              remaining_direct_messages: [],
+            },
+          ],
+          stray_files: [],
+          folder_error: null,
+        },
+      },
+    }
+    view.rerender(
+      html`
+        <${SlackConnectorSection}
+          row=${invalidConfigRow}
+          canAdmin=${true}
+          keeperNames=${['alpha']}
+          refreshNonce=${0}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+    expect(view.getByTestId('slack-status-pill').textContent?.trim()).toBe('설정 오류')
+    expect(view.getByTestId('slack-status-pill').getAttribute('data-tone')).toBe('warn')
+    expect(view.queryByTestId('slack-disabled-callout')).toBeNull()
+    expect(view.queryByTestId('slack-disable-btn')).toBeNull()
+    const invalidCallout = view.getByTestId('slack-config-invalid-callout')
+    expect(invalidCallout.textContent).toContain('Slack 커넥터 설정 오류')
+    expect(invalidCallout.textContent).toContain(invalidReason)
+    expect(view.getByTestId('slack-enable-btn').textContent?.trim()).toBe('Slack 커넥터 켜기 (즉시 적용)')
+    expect(view.getByTestId('slack-app-config-invalid-note').textContent).toContain('설정 오류')
+    expect((view.getByTestId('slack-app-upsert-submit') as HTMLButtonElement).disabled).toBe(true)
 
     view.rerender(
       html`

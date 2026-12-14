@@ -3628,10 +3628,16 @@ type server_directory = {
   directory_errors : string list;
 }
 
+type connector_config_state =
+  | Config_enabled
+  | Config_disabled
+  | Config_invalid of string
+
 type connector_gateway = {
   gateway_state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
+  config_state : connector_config_state option;
   trigger_policy : string;
   last_ready_at : string option;
   server_directory : server_directory option;
@@ -3837,13 +3843,34 @@ let decode_connector_directory (d : Connectors_graphql_t.directory) =
     directory_errors = d.errors;
   }
 
+let decode_connector_config_state (c : Connectors_graphql_t.config_state) =
+  match c.state with
+  | Connectors_graphql_t.Config_enabled -> Ok Config_enabled
+  | Connectors_graphql_t.Config_disabled -> Ok Config_disabled
+  | Connectors_graphql_t.Config_invalid ->
+      let* reason =
+        match c.reason with
+        | Some reason ->
+            required_text ~what:"gateConnectors configState reason" reason
+        | None -> Error "gateConnectors configState INVALID requires a reason"
+      in
+      Ok (Config_invalid reason)
+
 let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
   let* trigger_policy = required_text ~what:"gateConnectors triggerPolicy" g.trigger_policy in
+  let* config_state =
+    match g.config_state with
+    | None -> Ok None
+    | Some c ->
+        let* decoded = decode_connector_config_state c in
+        Ok (Some decoded)
+  in
   Ok
     {
       gateway_state = gateway_state_of_wire g.state;
       bot_token_present = g.bot_token_present;
       app_token_present = g.app_token_present;
+      config_state;
       trigger_policy;
       last_ready_at = non_blank_opt g.last_ready_at;
       server_directory = Option.map decode_connector_directory g.directory;

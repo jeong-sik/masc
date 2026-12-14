@@ -2628,8 +2628,20 @@ let ensure_ingress (host : host_runtime) =
 
 let start_supervisor_for_host (host : host_runtime) =
   let shared_app_token = Env_config_slack.app_token_opt () in
-  if Option.is_none shared_app_token then
-    Log.Server.warn "SLACK_APP_TOKEN is unset; the shared Slack app is not started";
+  (* The log judges the same app token the supervisor starts from below. A
+     switched-off connector is logged where the gateway is enabled, and a
+     missing bot token where the shared identity is resolved. *)
+  (match
+     State.credentials_of_tokens ~app_token:shared_app_token
+       ~bot_token:(Env_config_slack.bot_token_opt ())
+   with
+   | State.Shared_app_unused ->
+     Log.Server.info "No shared Slack app tokens are set; only Keeper apps start"
+   | State.Credential_error State.Missing_app_token ->
+     Log.Server.warn
+       "SLACK_BOT_TOKEN is set but SLACK_APP_TOKEN is unset; the shared Slack app is not started"
+   | State.Credentials_ready
+   | State.Credential_error (State.Missing_bot_token | State.Connector_unavailable _) -> ());
   Slack_apps.begin_keeper_app_load ();
   let keeper_apps =
     try load_keeper_apps ~state:host.state with

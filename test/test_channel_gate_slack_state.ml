@@ -93,13 +93,30 @@ let test_missing_bot_token_is_not_available () =
            scan 0))))
 ;;
 
-let test_missing_app_token_names_the_app_token () =
+(* A server that sets neither shared token does not use the shared app; a
+   Keeper-apps-only server, or one without Slack, reports nothing wrong. *)
+let test_unused_shared_app_reports_no_error () =
   without_env "SLACK_APP_TOKEN" (fun () ->
     without_env "SLACK_BOT_TOKEN" (fun () ->
       status_of (fun status ->
         check bool "not available" false (bool_field status "available");
-        (* App token first: without it the gateway never starts at all, so it
-           is the actionable one. *)
+        check string "no error" "" (string_field status "error");
+        let shared_row =
+          status |> U.member "slack_apps" |> U.member "apps" |> U.to_list |> List.hd
+        in
+        check string "shared row not configured" "not_configured"
+          (shared_row |> U.member "phase" |> U.to_string);
+        check bool "shared row reports no error" true
+          (U.member "error" shared_row = `Null))))
+;;
+
+(* One token set means the operator started configuring the shared app, so
+   the missing one is named. *)
+let test_bot_token_without_app_token_names_the_app_token () =
+  without_env "SLACK_APP_TOKEN" (fun () ->
+    with_env "SLACK_BOT_TOKEN" "xoxb-test" (fun () ->
+      status_of (fun status ->
+        check bool "not available" false (bool_field status "available");
         check string "error names the app token" "SLACK_APP_TOKEN is unset or empty"
           (string_field status "error"))))
 ;;
@@ -254,6 +271,8 @@ let test_keeper_app_only_server_is_available_and_lists_app_rows () =
                (shared_row |> U.member "kind" |> U.to_string);
              check string "shared phase" "not_configured"
                (shared_row |> U.member "phase" |> U.to_string);
+             check bool "an unused shared app row reports no error" true
+               (U.member "error" shared_row = `Null);
              let luna_row = List.nth apps 1 in
              check string "luna phase" "rows_remain"
                (luna_row |> U.member "phase" |> U.to_string);
@@ -480,24 +499,82 @@ let test_write_and_delete_keeper_app_file_0600_and_redaction () =
 
 let test_gateway_enabled_tracks_connector_state () =
   let previous = Env_config_slack.connector_state () in
-  Fun.protect
-    ~finally:(fun () -> Env_config_slack.configure_connector previous)
-    (fun () ->
-       status_of (fun _ ->
-         Env_config_slack.configure_connector Env_config_slack.Enabled;
-         check bool "status_json emits enabled=true when Enabled" true
-           (bool_field (State.status_json ()) "enabled");
-         check bool "connector_json emits enabled=true when Enabled" true
-           (bool_field (State.connector_json ()) "enabled");
-         Env_config_slack.configure_connector Env_config_slack.Disabled;
-         check bool "status_json emits enabled=false when Disabled" false
-           (bool_field (State.status_json ()) "enabled");
-         check bool "connector_json emits enabled=false when Disabled" false
-           (bool_field (State.connector_json ()) "enabled");
-         Env_config_slack.configure_connector
-           (Env_config_slack.Invalid_configuration "slack.enabled must be a boolean");
-         check bool "status_json emits enabled=false when Invalid_configuration" false
-           (bool_field (State.status_json ()) "enabled")))
+  let check_config_state label json ~expected_state ~expected_reason =
+    let cs = json |> U.member "config_state" in
+    check string (label ^ " config_state.state") expected_state
+      (cs |> U.member "state" |> U.to_string);
+    match expected_reason with
+    | None ->
+      check bool (label ^ " config_state has no reason") true
+        (U.member "reason" cs = `Null)
+    | Some expected ->
+      check string (label ^ " config_state.reason") expected
+        (cs |> U.member "reason" |> U.to_string)
+  in
+  without_env "SLACK_APP_TOKEN" (fun () ->
+    without_env "SLACK_BOT_TOKEN" (fun () ->
+      Fun.protect
+        ~finally:(fun () ->
+          Env_config_slack.configure_connector previous;
+          State.clear_startup_error ())
+        (fun () ->
+           status_of (fun _ ->
+             Env_config_slack.configure_connector Env_config_slack.Enabled;
+             let status = State.status_json () in
+             let connector = State.connector_json () in
+             check bool "status_json emits enabled=true when Enabled" true
+               (bool_field status "enabled");
+             check bool "connector_json emits enabled=true when Enabled" true
+               (bool_field connector "enabled");
+             check_config_state "status Enabled" status
+               ~expected_state:"enabled" ~expected_reason:None;
+             check_config_state "connector Enabled" connector
+               ~expected_state:"enabled" ~expected_reason:None;
+             Env_config_slack.configure_connector Env_config_slack.Disabled;
+             let status = State.status_json () in
+             let connector = State.connector_json () in
+             check bool "status_json emits enabled=false when Disabled" false
+               (bool_field status "enabled");
+             check bool "connector_json emits enabled=false when Disabled" false
+               (bool_field connector "enabled");
+             check_config_state "status Disabled" status
+               ~expected_state:"disabled" ~expected_reason:None;
+             check_config_state "connector Disabled" connector
+               ~expected_state:"disabled" ~expected_reason:None;
+             (* Stdio path: Invalid_configuration without a recorded startup error. *)
+             Env_config_slack.configure_connector
+               (Env_config_slack.Invalid_configuration "slack.enabled must be a boolean");
+             let status = State.status_json () in
+             let connector = State.connector_json () in
+             check bool "status_json emits enabled=false when Invalid_configuration" false
+               (bool_field status "enabled");
+             check_config_state "status Invalid_configuration (stdio)" status
+               ~expected_state:"invalid"
+               ~expected_reason:(Some "slack.enabled must be a boolean");
+             check_config_state "connector Invalid_configuration (stdio)" connector
+               ~expected_state:"invalid"
+               ~expected_reason:(Some "slack.enabled must be a boolean");
+             (* Startup path: Invalid_configuration also records startup_error,
+                closing the shared app row while config_state stays invalid. *)
+             State.record_startup_error "slack.enabled must be a boolean";
+             let status = State.status_json () in
+             let shared_row =
+               status |> U.member "slack_apps" |> U.member "apps" |> U.to_list |> List.hd
+             in
+             check string "startup Invalid_configuration closes shared row" "closed"
+               (shared_row |> U.member "phase" |> U.to_string);
+             check_config_state "status Invalid_configuration (startup)" status
+               ~expected_state:"invalid"
+               ~expected_reason:(Some "slack.enabled must be a boolean");
+             (* Trigger-policy rejection with Enabled config and no shared tokens. *)
+             Env_config_slack.configure_connector Env_config_slack.Enabled;
+             State.record_startup_error "invalid Slack trigger policy";
+             let status = State.status_json () in
+             check bool "trigger-policy rejection keeps enabled=true" true
+               (bool_field status "enabled");
+             check_config_state "status trigger-policy rejection" status
+               ~expected_state:"invalid"
+               ~expected_reason:(Some "invalid Slack trigger policy")))))
 ;;
 
 let test_connector_credentials_store_0600_redaction_and_precedence () =
@@ -694,8 +771,10 @@ let () =
     [ ( "availability"
       , [ test_case "missing bot token => offline with reason" `Quick
             test_missing_bot_token_is_not_available
-        ; test_case "missing app token => named first" `Quick
-            test_missing_app_token_names_the_app_token
+        ; test_case "neither shared token => no error" `Quick
+            test_unused_shared_app_reports_no_error
+        ; test_case "bot token without app token => app token named" `Quick
+            test_bot_token_without_app_token_names_the_app_token
         ; test_case "both credentials => available" `Quick
             test_both_tokens_present_is_available
         ; test_case "startup error => offline, error preserved" `Quick

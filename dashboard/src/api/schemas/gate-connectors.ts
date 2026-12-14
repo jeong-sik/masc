@@ -12,6 +12,7 @@ import {
   array,
   boolean,
   integer,
+  literal,
   minValue,
   nonEmpty,
   nullable,
@@ -24,6 +25,7 @@ import {
   string,
   trim,
   unknown,
+  variant,
   type BaseIssue,
   type InferOutput,
 } from 'valibot'
@@ -95,10 +97,19 @@ const GatewayStateSchema = picklist([
   'failed',
 ])
 
+const ConnectorConfigStateSchema = variant('state', [
+  object({ state: literal('enabled') }),
+  object({ state: literal('disabled') }),
+  object({ state: literal('invalid'), reason: NonBlankString }),
+])
+
 const GatewaySchema = object({
   // Whether `[<connector>] enabled` is active in runtime config (Slack, Discord).
   // Omitted by older servers.
   enabled: optional(boolean()),
+  // Closed sum separating operator-disabled from invalid configuration / startup
+  // rejection, both of which report `enabled: false` or `phase: 'closed'`.
+  config_state: optional(ConnectorConfigStateSchema),
   gateway_state: GatewayStateSchema,
   bot_token_present: boolean(),
   // Slack only: its Socket Mode connection also needs an app token.
@@ -156,6 +167,7 @@ export type GateConnectorBinding = InferOutput<typeof ConnectorBindingSchema>
 export type GateConnectorTarget = InferOutput<typeof ConnectorTargetSchema>
 export type GateConnectorDirectMessagesRow = InferOutput<typeof DirectMessagesRowSchema>
 export type GatewayState = InferOutput<typeof GatewaySchema>['gateway_state']
+export type ConnectorConfigState = InferOutput<typeof ConnectorConfigStateSchema>
 export type ServerDirectory = InferOutput<typeof ServerDirectorySchema>
 export type DirectoryState = ServerDirectory['directory_state']
 export type SlackAppRow = InferOutput<typeof SlackAppRowSchema>

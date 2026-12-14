@@ -1,7 +1,7 @@
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseWorkspaceRasterMime } from '../../lib/keeper-media'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
-import { hasError, type InlineImage, type Row } from './connector-model'
+import { hasError, type InlineImage, type Row, type Template } from './connector-model'
 import type { EmbeddedText } from './connector-text-documents'
 import { inlineImages, userAudience } from './connector-media'
 
@@ -13,6 +13,7 @@ function keeperSummary(line: string) {
 }
 
 type ProjectionOptions = {
+  readonly visibleText?: Template['visibleText']
   readonly providerContent?: (row: Row) => boolean
   readonly plainText?: (text: string) => Row | undefined
 }
@@ -103,6 +104,7 @@ export function publicToolOutput(source: string | Row, options: ProjectionOption
   let value: unknown = structured ? result.structuredContent : undefined
   const blocks: Row[] = []
   const documents: EmbeddedText[] = []
+  const texts: string[] = []
   const addImage = (block: Row, data: string, mime: unknown) => {
     const mimeType = parseWorkspaceRasterMime(mime)
     if (mimeType) blocks.push({ type: 'image', name: publicName(block), data, mimeType })
@@ -118,6 +120,7 @@ export function publicToolOutput(source: string | Row, options: ProjectionOption
       case 'text': {
         if (typeof block.text !== 'string') return null
         if (structured) break
+        if (options.visibleText && typeof source !== 'string') texts.push(block.text)
         // Only a block on the original object retains its audience.
         // A flattened string can itself contain SDK-shaped JSON.
         const plain = options.plainText?.(block.text)
@@ -165,6 +168,15 @@ export function publicToolOutput(source: string | Row, options: ProjectionOption
     }
   }
 
+  if (texts.length && options.visibleText) {
+    const decoded = options.visibleText(texts)
+    if (decoded) {
+      // A provider may own a compound typed response, such as Figma
+      // code plus one JSON map of referenced assets.
+      if (documents.length) return null
+      value = decoded
+    }
+  }
   // Validate all supported image blocks together under one byte limit.
   const images = blocks.length ? inlineImages(blocks)?.images : undefined
   if (value === undefined && documents.length) return { value, images, documents }

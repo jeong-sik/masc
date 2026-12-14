@@ -3,7 +3,7 @@ import { githubTemplates } from './connector-github'
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord } from '../../lib/json-coerce'
 import { publicToolOutput } from './connector-mcp'
-import { atlassianTemplates } from './connector-atlassian'
+import { atlassianArgs, atlassianTemplates, rovoData } from './connector-atlassian'
 import { hasError, recordedArgs, type ConnectorResult, type Row, type Template } from './connector-model'
 import { mediaTemplates } from './connector-media'
 import { driveTemplates } from './connector-drive'
@@ -43,13 +43,24 @@ export function connectorTemplate(name: string) {
 export function connectorOperation(name: string, input: unknown) {
   const base = connectorTemplate(name)
   if (!base) return
+  if (base.resolve) {
+    const call = base.resolve(input)
+    const template = call && connectorTemplate(call.name)
+    if (!call || !template || template.service !== base.service || template.resolve) return
+    return { template, key: call.name, input: call.args, method: undefined }
+  }
+  if (base.service === 'atlassian') {
+    const args = atlassianArgs(input)
+    if (!args && recordedArgs(input)) return
+    return { template: base, key: name, input: args, method: undefined }
+  }
   const method = base.methods && recordedArgs(input)?.method
-  if (method === undefined) return { template: base, key: name, method }
+  if (method === undefined) return { template: base, key: name, method, input }
   if (typeof method !== 'string') return
   const variant = base.methods?.get(method)
   if (!variant) return
   const template: Template = { service: base.service, ...variant }
-  return { template, key: name + ':' + method, method }
+  return { template, key: name + ':' + method, method, input }
 }
 
 export function connectorResult(name: string, content: string | Row, input?: unknown): ConnectorResult | null {
@@ -59,10 +70,11 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   const readsDiff = template.diff === true
   // Flattened resource bodies no longer carry the audience. Do not
   // reinterpret their contents as a new document or a patch.
-  if (typeof content === 'string' && (template.documentSource || readsDiff)
+  if (typeof content === 'string' && (template.documentSource || template.visibleText || readsDiff)
     && /^[ \t]*MCP resource reference: /m.test(content)) return null
   const output = publicToolOutput(content, {
     providerContent: name === 'googledrive_fetch' ? driveFetchProjection : undefined,
+    visibleText: template.visibleText,
     plainText: readsDiff ? githubDiffText : undefined,
   })
   if (!output) return null
@@ -71,10 +83,7 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   if (hasError(outer) || (method && outer && Object.hasOwn(outer, 'method') && outer.method !== method)) return null
   // Rovo can wrap the text response in data. Other providers own that key.
   if (template.service === 'atlassian' && outer && Object.hasOwn(outer, 'data')) {
-    if (['results', 'issues', 'id', 'key', 'content'].some(key => Object.hasOwn(outer, key))) return null
-    const data = asRecord(outer.data)
-    if (outer._links != null && (!data || data._links != null)) return null
-    value = data && outer._links != null ? { ...data, _links: outer._links } : outer.data
+    value = rovoData(outer, selected.key)
   }
   const envelope = asRecord(value)
   if (hasError(envelope)) return null
@@ -88,13 +97,13 @@ export function connectorResult(name: string, content: string | Row, input?: unk
   }
   const view = template.documentSource === 'embedded' && output.documents
     ? embeddedDocument(output.documents)
-    : template.decode(masked, asRecord(masked), input, output.images)
+    : template.decode(masked, asRecord(masked), selected.input, output.images)
   if (!view) return null
   // Rovo can return the continuation beside data. Prefer the nested page's
   // fields when present, without copying the wrapper into the card.
   const pageSource = outer && outer !== envelope ? { ...outer, ...envelope } : envelope
   const page = view.kind === 'list' && pageInfo(template.service, pageSource, view.items.length,
-    !view.items.length && !view.emptyLabel ? input : undefined, view.page)
+    !view.items.length && !view.emptyLabel ? selected.input : undefined, view.page)
   const supplementary = view.kind !== 'images' && output.images
   return { service: template.service, operation: template.operation, ...view, ...(page && { page }),
     ...(supplementary && { supplementalImages: supplementary }) }

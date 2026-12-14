@@ -164,13 +164,14 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
     const instant = entry.ts > 0 && Number.isFinite(time.getTime()) ? time : null
     const outcome = recordedToolOutcome(entry.disposition === undefined
       ? { wire_outcome: entry.wire_outcome } : { disposition: entry.disposition })
-    const scopes = callScopes(connection.providerId, entry)
+    const args = known ? known.input : connectorTemplate(entry.tool) ? null : entry.input
+    const scopes = callScopes(connection.providerId, entry, args)
     rows.push({
       flow: 'tool',
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
       entry, source, connection, operation, operationKey: known?.key, outcome, instant,
       day: instant ? calendarDay(instant) : '',
-      scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation, known?.method,
+      scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation, known?.key, known?.method,
         ...scopes.map(s => s.label)].join(' ')),
     })
   })

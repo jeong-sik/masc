@@ -335,7 +335,9 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         catalog = json.dumps([a, b])
         self.catalog.write_text(catalog)
         await self.air.tick()
-        first = (await self.on_air())["station_music"]["audio_url"]
+        slot = MusicSlot("main", self.seg["id"], self.now, self.now + 190,
+                         self.live.station.tz(), self.store.interval_rotation("main"))
+        first = station_interval(self.root, slot).public()["audio_url"]
         original = listening._verified
         for withdrawal in ("approval", "file"):
             def withdraw(path, digest, stamp):
@@ -404,14 +406,43 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(await part.read(), b"local")
                     release.set()
                     await asyncio.wait_for(ready.wait(), 5)
+                    # A second full scan would miss the on-air deadline again.
+                    release.clear()
+                    for url in urls:
+                        self.assertEqual((await read(url))["station_music"]["audio_url"], self.url)
             finally:
                 release.set()
-            for url in urls:
-                self.assertEqual((await read(url))["station_music"]["audio_url"], self.url)
             self.assertEqual(notices, ["main"])
             self.catalog.write_text("[]")
             for url in urls:
                 self.assertNotIn("station_music", await read(url))
+
+    async def test_ready_channel_can_stream_during_another_channels_cold_scan(self):
+        import listening
+        import threading
+
+        self.now = _kst_ts(16, 10)
+        self.store.start_segment(self.seg["id"], self.now)
+        movie = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, track_id=SONG,
+                                           duration=190, now=self.now)
+        self.store.start_segment(movie["id"], self.now)
+        data = await (await self.client.get("/on-air?ch=cinema")).json()
+        self.assertEqual(data["playing"]["station_music"]["audio_url"], self.url)
+        release = threading.Event()
+
+        def cold(folder, slot):
+            if slot.channel == "main" and not release.wait(timeout=5):
+                raise TimeoutError("catalog blocked the ready channel")
+            return station_interval(folder, slot)
+
+        try:
+            with patch.object(listening, "station_interval", side_effect=cold):
+                self.assertNotIn("station_music", await self.on_air())
+                part = await self.client.get(self.url, headers={"Range": "bytes=0-4"})
+                self.assertEqual(part.status, 206)
+                self.assertEqual(await part.read(), self.body[:5])
+        finally:
+            release.set()
 
     async def test_one_cancelled_listener_cannot_cancel_another_listeners_verification(self):
         import listening

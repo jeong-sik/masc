@@ -948,7 +948,11 @@ def build_app(
         digest = request.match_info["digest"]
         if not HEX64_RE.fullmatch(digest) or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
-        for window, _, _ in list(active_music()):
+        # A different channel's cold catalog must not block an advertised
+        # recording. Revalidate the chosen file and slot in either order.
+        windows = [window for window, _, _ in active_music()]
+        windows.sort(key=lambda slot: not checks.matches(config.data_dir, slot, digest))
+        for window in windows:
             interval = await selected_interval(window)
             if not interval or interval.digest != digest:
                 continue

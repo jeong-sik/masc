@@ -188,15 +188,32 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
 
 
 class IntervalChecks:
-    """Share only in-flight reads between the public and local receivers."""
+    """Share active scans and pin a verified choice for each live song."""
 
     def __init__(self):
         self._lock = asyncio.Lock()
         self._pending = {}
         self._refresh = {}
-        self._announced = {}
+        self._choices: dict[str, tuple[Path, MusicSlot, Interval]] = {}
+
+    def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
+        current = self._choices.get(slot.channel)
+        return current[2] if current and current[:2] == (folder, slot) else None
+
+    def matches(self, folder: Path | None, slot: MusicSlot, digest: str) -> bool:
+        """Scheduling hint only. A stream still needs a fresh check."""
+        choice = self._choice(folder, slot)
+        return choice is not None and choice.digest == digest
 
     async def _scan(self, folder: Path, slot: MusicSlot):
+        # Repeating an expensive full scan on the ready cue could miss
+        # every subsequent snapshot too. Validate just this choice first.
+        choice = self._choice(folder, slot)
+        if choice is not None:
+            if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
+                return choice
+            if self._choice(folder, slot) is choice:
+                del self._choices[slot.channel]
         # Both channels may need the same cold master. Leave the voice and
         # Range read budget free even when verifying a large catalog.
         async with self._lock:
@@ -206,12 +223,14 @@ class IntervalChecks:
         if self._pending.get(key) is task:
             del self._pending[key]
         notify = self._refresh.pop(task, None)
-        if task.cancelled() or task.exception() is not None or notify is None:
+        if task.cancelled() or task.exception() is not None:
             return
-        _, slot = key
-        if task.result() and self._announced.get(slot.channel) != slot:
-            self._announced[slot.channel] = slot
-            notify()
+        folder, slot = key
+        item = task.result()
+        if item is not None and self._choice(folder, slot) is not item:
+            self._choices[slot.channel] = folder, slot, item
+            if notify is not None:
+                notify()
 
     async def select(self, folder: Path, slot: MusicSlot, *, refresh=None) -> Interval | None:
         key = folder, slot
@@ -234,6 +253,7 @@ class IntervalChecks:
         for task in pending:
             task.cancel()
         await asyncio.gather(*pending, return_exceptions=True)
+        self._choices.clear()
 
 
 @dataclass

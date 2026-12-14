@@ -3315,6 +3315,7 @@ const page = {
   goto: async () => { seen.push("goto"); },
   waitForEvent: (name, options) => {
     seen.push("wait " + name + " " + options.timeout);
+    if (name !== "download") return new Promise(() => {});
     return new Promise((resolve, reject) => waiting.push({resolve, reject}));
   },
 };

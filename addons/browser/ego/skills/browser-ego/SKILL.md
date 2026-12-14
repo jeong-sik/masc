@@ -67,6 +67,14 @@ their row contains a finalized artifact; invoke its returned
 does not prove that bytes were retained. Pending or failed downloads are not
 completed artifacts; worker paths are not file-read grants.
 
+A tab's download list also holds files that a popup it opened started after
+the popup appeared, even when the popup has closed since; the popup's own
+`tabId` lists them too while it stays open. A popup whose first address is
+the file itself, such as a download button that opens a new window, closes
+as the download begins, and ego gives that file to no tab. Do not click it
+again. Move a managed tab to the file's address with BrowserGoto, then read
+that tab's downloads.
+
 An Ego workflow `fetch` step can set `options.saveAs` to an artifact filename
 such as `report.pdf`, without a directory or control characters. Ego performs
 the browser-context fetch and binary save to a fresh private path. The step

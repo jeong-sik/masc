@@ -33,9 +33,9 @@ function fixture({fail,dialog,snapshot='native result'}={}) {
 }
 const request=steps=>({inputReceiptContract:{declaredMembers:['popups','dialog'],popupMembers:['label','targetId'],requiredPopupStringMembers:['label','targetId']},expectedUrl:initial,steps,snapshotScope:'viewport',maxChars:100,cursor:'MASC · fixture · workflow'});
 const downloadId='60c7683f-f552-4c01-a5cb-2d487bb62e5e';
-function cancelFixture({state='pending',source:provenance='native_download',rowLabel='p1',handleLabel='p1',cancel}={}) {
+function cancelFixture({state='pending',source:provenance='native_download',rowLabel='p1',openers=[],handleLabel='p1',cancel}={}) {
  const f=fixture();let cancellations=0;
- const row={id:downloadId,label:rowLabel,source:provenance,state,path:null,reason:null};
+ const row={id:downloadId,label:rowLabel,openers,source:provenance,state,path:null,reason:null};
  const context={mascDownloads:{rows:[row],handles:new Map([[downloadId,{label:handleLabel,
   download:{async cancel(){cancellations++;if(cancel)await cancel(row);}}}]])}};
  const invoke=vm.runInNewContext(nativeErrorSource+'\n'+pageEvents+'\n('+source+')',Object.assign(context,{URL}));
@@ -62,6 +62,14 @@ test('cancel refuses unknown, finished, Fetch and foreign Page handles before an
    assert.equal(f.calls.some(call=>call[0]==='click'||call[0]==='snapshot'),false);
   }
  }
+});
+test('the opener cancels a download its popup started, as its download list shows it',async()=>{
+ const f=cancelFixture({rowLabel:'p2',openers:['p1'],handleLabel:'p2'});
+ const result=await f.invoke([{method:'download.cancel',downloadId}]);
+ assert.equal(f.cancellations(),1);assert.equal(result.failure,null);
+ const foreign=cancelFixture({rowLabel:'p2',openers:['p3'],handleLabel:'p2'});
+ assert.equal((await foreign.invoke([{method:'download.cancel',downloadId}])).failure.method,'downloadPreflight');
+ assert.equal(foreign.cancellations(),0);
 });
 test('a natural completion winning native cancellation remains completed',async()=>{
  const f=cancelFixture({cancel:async row=>{row.state='completed';}});

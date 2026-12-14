@@ -90,7 +90,9 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             if req.path == "/on-air":
                 result = web.json_response({"channel": {"id": ch}, "mode": self.mode, "state": "live",
                                           "now": self.now, "playing": {"kind": "voice", "id": "spoken",
-                                          "text": "one live sentence", "ends_at": self.now + 35}})
+                                          "text": "one live sentence", "ends_at": self.start + 35,
+                                          "elapsed": self.now - self.start,
+                                          "remaining": self.start + 35 - self.now}})
                 if "delay" in req.query:
                     self.pending.set()
                     await self.release.wait()
@@ -194,6 +196,22 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             self.release.set()
         self.assertEqual((await slow).status, 503)
 
+    async def test_same_live_content_reaches_both_listeners_in_reverse_order(self):
+        for _ in range(2):
+            self.pending.clear()
+            self.release.clear()
+            slow = asyncio.create_task(self.get("/on-air?delay=late"))
+            try:
+                await asyncio.wait_for(self.pending.wait(), 2)
+                self.now += .1
+                quick = await self.get()
+                self.assertEqual(quick.status, 200)
+            finally:
+                self.release.set()
+            earlier = await slow
+            self.assertEqual(earlier.status, 200)
+            self.assertEqual((await earlier.json())["playing"]["id"], "spoken")
+
     async def test_live_reply_in_flight_is_not_forwarded_after_stop(self):
         slow = asyncio.create_task(self.get("/on-air?delay=late"))
         try:
@@ -248,14 +266,46 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 "track": {"source": "youtube"}}
         live = {"state": "live", "mode": "live", "playing": song, "channel": {"id": "main"}}
         old.observe_air(live, 3)
-        old.observe_air({**live, "channel": {"id": "cinema"}}, 5)
-        old.observe_station({**info, "station": {**info["station"], "mode": "off"}}, 4)
+        old.observe_air({**live, "channel": {"id": "cinema"}, "now": self.now}, 5)
+        old.observe_air({"channel": {"id": "cinema"}, "mode": "off", "now": self.now - 1}, 4)
         self.assertIsNone(old.air_view("main", self.now)["playing"])
         self.assertEqual(old.air_view("cinema", self.now)["playing"]["id"], "external")
         old.observe_air(live, 8)
         old.withdraw(7)
         self.assertEqual(old.air_view("main", self.now)["playing"]["id"], "external")
         self.assertNotIn("cinema", old.channels)
+
+    async def test_retired_music_cannot_follow_a_restored_continuous_channel(self):
+        info = await (await self.get("/station?ch=cinema")).json()
+        info["channels"][0]["schedule_mode"] = "continuous"
+        old = Continuity()
+        old.observe_station(info, 1)
+        old.observe_station({**info, "channels": info["channels"][1:]}, 3)
+        old.observe_station(info, 4)
+        song = {"id": "earlier", "kind": "track", "started_at": self.now - 4, "ends_at": self.now + 25,
+                "track": {"source": "youtube"}}
+        live = {"channel": {"id": "main"}, "mode": "live", "state": "live", "playing": song}
+        self.assertFalse(old.observe_air(live, 2))
+        self.assertIsNone(old.air_view("main", self.now)["playing"])
+        self.assertTrue(old.observe_air(live, 5))
+        self.assertFalse(old.observe_air(live, 2))
+
+    async def test_early_signoff_replaces_cached_window_but_preserves_next_show(self):
+        info = await (await self.get("/station")).json()
+        info["schedule"].append({"start": self.now + 150, "end": self.now + 300})
+        old = Continuity()
+        old.replace(Reserve.load(self.home))
+        old.observe_station(info, 1)
+        earlier = old.air_view("main", self.now)["playing"]
+        channel = {"id": "main", "on_schedule": False, "schedule_mode": "scheduled"}
+        stopped = {"channel": channel, "mode": "live", "state": "off_schedule", "now": self.now}
+        old.observe_air(stopped, 3)
+        old.observe_station(info, 2)
+        self.assertIsNone(old.audio_for(earlier["audio_url"], self.now))
+        self.assertEqual(old.air_view("main", self.now)["state"], "off_schedule")
+        self.assertIsNotNone(old.air_view("main", self.now + 150)["playing"])
+        old.observe_air({**stopped, "channel": {**channel, "schedule_mode": "on_demand"}}, 4)
+        self.assertIsNone(old.air_view("main", self.now + 150)["playing"])
 
     async def test_origin_timestamp_cannot_move_back_across_an_observed_stop(self):
         info = await (await self.get("/station")).json()

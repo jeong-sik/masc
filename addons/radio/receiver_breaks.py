@@ -84,7 +84,9 @@ class Continuity:
         # Requests from the probe and listeners can finish out of order.
         self.mode_at = self.roster_at = self.revoked_at = -1
         self.schedule_at = {}
+        self.retired_at = {}
         self.air_at = {}
+        self.last_content = {}
         self.sampled_at = {}
         self.stopped_at = float("-inf")
         self.station = {}
@@ -104,10 +106,11 @@ class Continuity:
             # An earlier stop still invalidates pre-stop music on OTHER channels,
             # even when a subsequent live observation was delivered first.
             self.revoked_at = seq
-            for cid in set(self.playing) | set(self.tracks):
+            for cid in set(self.playing) | set(self.tracks) | set(self.last_content):
                 if self.air_at.get(cid, -1) <= seq:
                     self.playing.pop(cid, None)
                     self.tracks.pop(cid, None)
+                    self.last_content.pop(cid, None)
         if seq > self.mode_at:
             self.mode_at = seq
             self.station["mode"] = mode
@@ -115,10 +118,12 @@ class Continuity:
     def _retire(self, cid, seq):
         # Keep a watermark across removal and re-addition.
         self.schedule_at[cid] = seq
+        self.retired_at[cid] = seq
         self.schedule.pop(cid, None)
         self.playing.pop(cid, None)
         self.tracks.pop(cid, None)
-        self.air_at.pop(cid, None)
+        self.air_at[cid] = max(seq, self.air_at.get(cid, -1))
+        self.last_content.pop(cid, None)
         self.sampled_at.pop(cid, None)
 
     def withdraw(self, seq):
@@ -148,17 +153,25 @@ class Continuity:
             self.label = "방송 연결 중" if station.get("language", "ko") == "ko" else "Station break"
             for key in set(self.channels) - set(channels):
                 self._retire(key, seq)
+            for key, channel in channels.items():
+                if key in self.channels and self.schedule_at.get(key, -1) > seq:
+                    channel = {**channel, "schedule_mode": self.channels[key]["schedule_mode"]}
+                    channels[key] = channel
             self.channels = channels
         # Each response carries all channel names, but only ONE schedule.
-        if cid not in self.channels or seq <= self.schedule_at.get(cid, -1):
+        if cid not in self.channels:
             return False
-        self.schedule_at[cid] = seq
         windows = data["schedule"]
+        if seq <= self.schedule_at.get(cid, -1):
+            return (station == self.station and channels == self.channels
+                    and windows == self.schedule.get(cid))
+        self.schedule_at[cid] = seq
         if windows != self.schedule.get(cid):
             self.schedule[cid] = windows
             self.playing.pop(cid, None)
             if seq >= self.air_at.get(cid, -1):
                 self.air_at[cid] = seq
+                self.last_content.pop(cid, None)
                 self.tracks.pop(cid, None)
         return self.station["mode"] == station["mode"]
 
@@ -170,15 +183,27 @@ class Continuity:
         cid = data["channel"]["id"]
         mode = data["mode"]
         sampled = data.get("now")
+        if mode != "live":
+            self._mode(mode, seq)
         if sampled is not None:
             if mode != "live":
                 self.stopped_at = max(self.stopped_at, sampled)
             elif sampled < self.stopped_at:
                 return False
-            if sampled < self.sampled_at.get(cid, float("-inf")):
-                return False
-        self._mode(mode, seq)
-        if seq < self.revoked_at or seq <= self.air_at.get(cid, -1) or self.station["mode"] != mode:
+        if seq < self.revoked_at or seq <= self.retired_at.get(cid, -1):
+            return False
+        # Two listeners can finish identical requests in either order. Compare
+        # the full public content except advancing clocks, retaining only a digest.
+        item = data.get("playing") or {}
+        digest = identity({k: v for k, v in data.items() if k not in ("now", "playing")},
+                          {k: v for k, v in item.items() if k not in ("elapsed", "remaining")})
+        if (seq <= self.air_at.get(cid, -1)
+                or (sampled is not None and sampled < self.sampled_at.get(cid, float("-inf")))):
+            return (self.station.get("mode") == mode and cid in self.channels and cid not in self.playing
+                    and self.last_content.get(cid) == digest)
+        if mode == "live":
+            self._mode(mode, seq)
+        if self.station["mode"] != mode:
             return False
         if cid not in self.channels:
             # A live origin can add a channel before the next schedule refresh.
@@ -186,13 +211,32 @@ class Continuity:
         if sampled is not None:
             self.sampled_at[cid] = sampled
         self.air_at[cid] = seq
+        self.last_content[cid] = digest
         self.playing.pop(cid, None)
         self.tracks.pop(cid, None)
         if not self.live:
             return True
+        channel = data["channel"]
+        if channel.get("enabled") is False:
+            self._retire(cid, seq)
+            del self.channels[cid]
+            return True
+        # /on-air can observe an early signoff before the next schedule
+        # refresh. Invalidate the cancelled window, not tomorrow's programmes.
+        current_mode = self.channels[cid]["schedule_mode"]
+        incoming = channel.get("schedule_mode", current_mode)
+        ended = channel.get("on_schedule") is False or data.get("state") in ("off_schedule", "off")
+        if seq >= self.schedule_at.get(cid, -1) and (incoming != current_mode or ended):
+            self.schedule_at[cid] = seq
+            if ended and incoming == "continuous":
+                incoming = "on_demand"
+            self.channels[cid] = {**self.channels[cid], "schedule_mode": incoming}
+            self.schedule[cid] = [s for s in self.schedule.get(cid, ())
+                                  if incoming == "scheduled" and sampled is not None and s["start"] > sampled]
+        if ended or incoming == "on_demand":
+            return True
         # A connected provider can finish the current song on its own clock.
         # Never cache or replay speech, a listener request, or an upcoming cue.
-        item = data.get("playing") or {}
         track = item.get("track") or {}
         if (data.get("state") == "live" and item.get("kind") == "track" and not item.get("audio_url")
                 and track.get("source") in ("youtube", "apple_music", "spotify", "soundcloud")

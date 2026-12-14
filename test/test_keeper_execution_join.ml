@@ -734,6 +734,19 @@ let test_authorization_errors_have_typed_projection () =
        (Llm_provider.Error.AuthorizationError
           { provider = "provider"; detail = "permission refused" }))
 
+let test_retry_after_projection () =
+  List.iter
+    (fun (hint, expected) ->
+       let retry_after = Some hint in
+       let projection =
+         Error_json.agent_failed_error_projection
+           (Agent_core.Error.Api
+              (Agent_core.Retry.PaymentRequired { status = 402; retry_after; message = "limit" }))
+       in
+       check bool "only a valid retry delay is serialized" true
+         (member "retry_after_s" projection.error_detail = Some expected))
+    [ Float.nan, `Null; Float.infinity, `Null; -1., `Null; 0., `Float 0.; 60., `Float 60. ]
+
 let test_provider_request_body_refusal_projection_preserves_status () =
   let projection =
     Error_json.agent_failed_error_projection
@@ -1053,6 +1066,7 @@ let () =
             test_terminal_agent_failure_projection_redacts_detail
         ; test_case "authorization errors have typed projection" `Quick
             test_authorization_errors_have_typed_projection
+        ; test_case "retry delay is finite and non-negative" `Quick test_retry_after_projection
         ; test_case "provider request body refusal preserves status" `Quick
             test_provider_request_body_refusal_projection_preserves_status
         ; test_case "input capacity preserves typed evidence" `Quick

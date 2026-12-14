@@ -550,14 +550,17 @@ let test_retryable_context_overflow () =
 ;;
 
 let test_roundtrip_api_payment_required () =
-  let orig = Error.Api (Retry.PaymentRequired { message = "Insufficient Balance" }) in
+  let orig =
+    Error.Api (Retry.PaymentRequired { status = 402; retry_after = Some 23.; message = "Insufficient Balance" })
+  in
   let poly = Error_domain.of_core_error orig in
   (match poly with
-   | `Payment_required "Insufficient Balance" -> ()
+   | `Payment_required (402, Some 23., "Insufficient Balance") -> ()
    | _ -> Alcotest.fail "expected Payment_required");
   let back = Error_domain.to_core_error poly in
   match back with
-  | Error.Api (Retry.PaymentRequired { message = "Insufficient Balance" }) -> ()
+  | Error.Api (Retry.PaymentRequired
+      { status = 402; retry_after = Some 23.; message = "Insufficient Balance" }) -> ()
   | _ -> Alcotest.fail "roundtrip mismatch for PaymentRequired"
 ;;
 
@@ -565,7 +568,7 @@ let test_retryable_payment_required () =
   Alcotest.(check bool)
     "payment_required not retryable"
     false
-    (Error_domain.is_retryable (`Payment_required "Insufficient Balance"))
+    (Error_domain.is_retryable (`Payment_required (402, Some 23., "Insufficient Balance")))
 ;;
 
 let test_roundtrip_agent_unrecognized_stop () =

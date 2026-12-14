@@ -123,7 +123,8 @@ let api_cases : (string * Llm_provider.Retry.api_error) list =
   ; "server_error", Llm_provider.Retry.ServerError { status = 500; message = "" }
   ; "auth_error", Llm_provider.Retry.AuthError { message = "" }
   ; "authorization_error", Llm_provider.Retry.AuthorizationError { message = "" }
-  ; "payment_required", Llm_provider.Retry.PaymentRequired { message = "" }
+  ; "payment_required", Llm_provider.Retry.PaymentRequired
+      { status = 402; retry_after = None; message = "" }
   ; "not_found", Llm_provider.Retry.NotFound { message = "" }
   ; "context_overflow", Llm_provider.Retry.ContextOverflow { message = ""; limit = None }
   ; ( "input_capacity"

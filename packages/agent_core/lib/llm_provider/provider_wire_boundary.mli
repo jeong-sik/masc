@@ -47,9 +47,9 @@ val parse_protobuf_duration_seconds : string -> float option
        and strict protobuf duration [retryDelay]. *)
 val retry_after_of_json : Yojson.Safe.t -> float option
 
-(** Merge body and header retry_after hints: the JSON body wins when
-    {!retry_after_of_json} extracts a usable delay; the transport's parsed
-    [Retry-After] response header is the fallback. *)
+(** Prefer a positive body delay, then a positive [Retry-After] header.
+    Keep zero if neither states a positive delay. Both hints must be finite
+    and non-negative to count. *)
 val resolve_retry_after : body:string -> header:float option -> float option
 
 (** Extract an explicit HTTP refusal status code ([400..599]) from structured

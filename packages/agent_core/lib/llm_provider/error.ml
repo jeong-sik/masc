@@ -259,8 +259,7 @@ let of_retry_api_error ?provider err =
   | Retry.AuthError r -> AuthError { provider; detail = r.message }
   | Retry.AuthorizationError r -> AuthorizationError { provider; detail = r.message }
   | Retry.PaymentRequired r ->
-    (* HTTP 402 is a typed payment boundary by status code alone. *)
-    HardQuota { provider; retry_after = None; detail = r.message }
+    HardQuota { provider; retry_after = r.retry_after; detail = r.message }
   | Retry.InvalidRequest r -> InvalidRequest { provider; reason = r.message }
   | Retry.NotFound r -> NotFound { provider; detail = r.message }
   | Retry.ContextOverflow r ->

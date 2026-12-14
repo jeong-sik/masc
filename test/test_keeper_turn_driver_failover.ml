@@ -3498,7 +3498,7 @@ let test_attempt_loop_moves_past_payment_required () =
             (Error
                (Agent_core.Error.Api
                   (Llm_provider.Retry.PaymentRequired
-                     { message = "Insufficient Balance" })))
+                     { status = 402; retry_after = None; message = "Insufficient Balance" })))
             None
         | "live.vision_model" -> attempt_without_effect (Ok runtime_id) None
         | other -> Alcotest.failf "unexpected candidate %s" other)
@@ -5510,7 +5510,8 @@ let test_a_payment_refusal_reads_no_usage () =
         Ok (zai_spent_five_hour_body ~resets_at:glm_resets_at)
       in
       walk
-        ~refusal:(Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "pay" }))
+        ~refusal:(Agent_core.Error.Api (Agent_core.Retry.PaymentRequired
+            { status = 402; retry_after = None; message = "pay" }))
         ~read:(read_usage_with ~fetch)
         ();
       Alcotest.(check int) "a 402 reads no usage" 0 !fetched;
@@ -5858,7 +5859,8 @@ let test_payment_required_still_exhausts_the_quota_scope () =
       let id = "other.test_model" in
       let (_ : (unit, Agent_core.Error.t) result) =
         walk_once
-          (fun _ -> Error (Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "pay" })))
+          (fun _ -> Error (Agent_core.Error.Api (Agent_core.Retry.PaymentRequired
+              { status = 402; retry_after = None; message = "pay" })))
           [ id ]
       in
       Alcotest.(check bool) "the quota scope is exhausted" true
@@ -5927,7 +5929,9 @@ let refused_without_reason_error =
     (Agent_core.Retry.InvalidRequest
        { message = "refused"; reason = Agent_core.Retry.Unknown_invalid_request })
 
-let payment_error = Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "pay" })
+let payment_error =
+  Agent_core.Error.Api (Agent_core.Retry.PaymentRequired
+      { status = 402; retry_after = None; message = "pay" })
 
 let with_probe_scope f =
   with_runtime_config runtime_toml_quota_lane (fun () ->
@@ -8766,7 +8770,8 @@ let test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback () =
         ~scope:other_scope;
       let payment_err =
         Agent_core.Error.Api
-          (Agent_core.Retry.PaymentRequired { message = "billing_api_budget_exhausted" })
+          (Agent_core.Retry.PaymentRequired
+              { status = 402; retry_after = None; message = "billing_api_budget_exhausted" })
       in
       let attempts, result =
         recorded_walk

@@ -59,7 +59,13 @@ type api_error =
   | AuthError of { message : string } (** Authentication failed (HTTP 401). *)
   | AuthorizationError of { message : string }
   (** Authorization was refused (HTTP 403). *)
-  | PaymentRequired of { message : string }
+  | PaymentRequired of
+      { status : int
+      ; retry_after : float option
+      ; message : string
+      }
+      (** The original status distinguishes HTTP 402 from a structured account
+          refusal on 400, 403 or 422. Keep the provider's wait in seconds. *)
   | InvalidRequest of
       { message : string
       ; reason : invalid_request_reason
@@ -103,6 +109,9 @@ type server_status_class =
 val is_retryable : api_error -> bool
 val error_message : api_error -> string
 
+val retry_after_of_api_error : api_error -> float option
+(** The wait in seconds given by the provider, resolved at classification. *)
+
 val server_status_class_of_code : int -> server_status_class option
 (** Single status-only source used by refusal classification and durable-evidence
     validation. Exact flow consumes the classified refusal. *)
@@ -132,12 +141,9 @@ val verdict_of_empty_completion
   -> message:string
   -> empty_completion_verdict
 
-(** Merge a provider's structured [retry_after] evidence: the JSON body wins
-    when {!retry_after_of_json} extracts a finite, non-negative delay
-    ([retry_after], [retryAfter], Google [google.rpc.RetryInfo], or nested
-    [metadata.raw]); the transport's parsed [Retry-After] response header
-    ([Http_retry_after.parse_seconds]) is the fallback. [None] when
-    neither is present or parseable. *)
+(** Prefer a positive delay from {!retry_after_of_json}, then a positive
+    [Retry-After] header. Keep zero when neither states a positive delay.
+    Ignore negative and non-finite hints from either source. *)
 val resolve_retry_after : body:string -> header:float option -> float option
 
 (** Structured machine-readable classification extracted strictly from provider

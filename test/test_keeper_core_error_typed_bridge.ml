@@ -89,7 +89,7 @@ let api_cases : (string * CoreError.api_error * string) list =
     , Retry.AuthorizationError { message = "permission refused" }
     , "api_error_authorization" )
   ; ( "PaymentRequired"
-    , Retry.PaymentRequired { message = "billing required" }
+    , Retry.PaymentRequired { status = 402; retry_after = None; message = "billing required" }
     , "api_error_payment_required" )
   ; ( "InvalidRequest"
     , unknown_invalid_request "bad"
@@ -495,7 +495,9 @@ let test_quota_prose_does_not_override_typed_rate_limit () =
 ;;
 
 let test_payment_required_is_hard_quota () =
-  let err = CoreError.Api (Retry.PaymentRequired { message = "Insufficient Balance" }) in
+  let err =
+    CoreError.Api (Retry.PaymentRequired { status = 402; retry_after = None; message = "Insufficient Balance" })
+  in
   Alcotest.(check bool)
     "payment required is hard quota"
     true

@@ -202,7 +202,8 @@ let test_provider_refusals_name_their_cause () =
     (List.map
        code_of
        [ api (Llm_provider.Retry.RateLimited { retry_after = Some 30.; message = "slow down" })
-       ; api (Llm_provider.Retry.PaymentRequired { message = "balance" })
+       ; api (Llm_provider.Retry.PaymentRequired
+           { status = 402; retry_after = None; message = "balance" })
        ; api (Llm_provider.Retry.Overloaded { message = "busy" })
        ; api (Llm_provider.Retry.AuthError { message = "bad key" })
        ; api (Llm_provider.Retry.AuthorizationError { message = "no access" })

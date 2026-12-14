@@ -497,7 +497,8 @@ let empty_turn_fence
    metered tail of a cascade read the same as one from the head. *)
 let test_a_provider_error_names_the_runtime_that_returned_it () =
   let err =
-    Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "Insufficient Balance" })
+    Agent_core.Error.Api (Agent_core.Retry.PaymentRequired
+        { status = 402; retry_after = None; message = "Insufficient Balance" })
   in
   let raw_error = Agent_core.Error.to_string err in
   let terminal = Keeper_turn_terminal.of_failure ~raw_error err in
@@ -895,7 +896,8 @@ let test_turn_failures_summary_names_the_newest_failed_receipt () =
       let module Evidence = Keeper_runtime_walk_evidence in
       let first_error = Agent_core.Error.Internal "first candidate refused" in
       let payment =
-        Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message = "budget exhausted" })
+        Agent_core.Error.Api (Agent_core.Retry.PaymentRequired
+            { status = 402; retry_after = None; message = "budget exhausted" })
       in
       let stated_until = 1796628184. in
       let walked =

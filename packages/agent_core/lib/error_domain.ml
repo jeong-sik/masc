@@ -29,7 +29,7 @@ type provider_error =
       * Http_client.provider_wire_error_kind
       * string
   | `Provider_reported_error of string * string option * string
-  | `Payment_required of string
+  | `Payment_required of int * float option * string
   ]
 
 type tool_error =
@@ -110,7 +110,7 @@ let of_api_error (err : Retry.api_error) : provider_error =
   | Retry.NotFound r -> `Not_found r.message
   | Retry.ContextOverflow r -> `Context_overflow (r.message, r.limit)
   | Retry.InputCapacity r -> `Input_capacity (r.reason, r.constraint_, r.message)
-  | Retry.PaymentRequired r -> `Payment_required r.message
+  | Retry.PaymentRequired r -> `Payment_required (r.status, r.retry_after, r.message)
 ;;
 
 let of_provider_error (err : Llm_provider.Error.provider_error) : provider_error =
@@ -249,7 +249,8 @@ let provider_to_error : provider_error -> Error.t = function
   | `Provider_reported_error (provider, error_type, detail) ->
     Error.Provider
       (Llm_provider.Error.ProviderReportedError { provider; error_type; detail })
-  | `Payment_required msg -> Error.Api (Retry.PaymentRequired { message = msg })
+  | `Payment_required (status, retry_after, message) ->
+    Error.Api (Retry.PaymentRequired { status; retry_after; message })
 ;;
 
 let to_core_error (err : core_error_poly) : Error.t =

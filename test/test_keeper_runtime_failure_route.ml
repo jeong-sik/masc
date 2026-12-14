@@ -43,7 +43,18 @@ let test_api_quota_message_does_not_override_rate_limit () =
     "PaymentRequired is the typed API hard-quota signal"
     (KFR.Retry_after_observed { retry_class = (KFR.Hard_quota KFR.Payment_refused); retry_after = None })
     (Agent_core.Error.Api
-       (Llm_provider.Retry.PaymentRequired { message = "billing required" }))
+       (Llm_provider.Retry.PaymentRequired
+           { status = 402; retry_after = None; message = "billing required" }))
+
+let test_payment_reset_survives_http_classification () =
+  let api =
+    Llm_provider.Retry.classify_error ~retry_after_header:(Some 60.) ~status:402
+      ~body:{|{"error":{"retry_after":7}}|}
+  in
+  check_route "HTTP 402 keeps the reset from the body"
+    (KFR.Retry_after_observed
+       { retry_class = KFR.Hard_quota KFR.Payment_refused; retry_after = Some 7. })
+    (Agent_core.Error.Api api)
 
 let test_api_overloaded_is_provider_capacity () =
   check_route
@@ -799,7 +810,7 @@ let test_candidate_fault_route_agreement () =
       , Llm_provider.Retry.AuthorizationError { message = "403" }
       , rotate KFR.Authorization_refused )
     ; ( "PaymentRequired"
-      , Llm_provider.Retry.PaymentRequired { message = "402" }
+      , Llm_provider.Retry.PaymentRequired { status = 402; retry_after = None; message = "402" }
       , retry (KFR.Hard_quota KFR.Payment_refused) )
     ; "NotFound", Llm_provider.Retry.NotFound { message = "404" }, rotate KFR.Model_unavailable
     ; ( "RateLimited with hint"
@@ -915,7 +926,7 @@ let test_route_factors_through_candidate_fault () =
   let errors =
     [ Llm_provider.Retry.AuthError { message = "401" }
     ; Llm_provider.Retry.AuthorizationError { message = "403" }
-    ; Llm_provider.Retry.PaymentRequired { message = "402" }
+    ; Llm_provider.Retry.PaymentRequired { status = 402; retry_after = None; message = "402" }
     ; Llm_provider.Retry.NotFound { message = "404" }
     ; Llm_provider.Retry.RateLimited { retry_after = Some 30.0; message = "slow down" }
     ; Llm_provider.Retry.RateLimited { retry_after = None; message = "slow down" }
@@ -1035,7 +1046,8 @@ let test_model_absent_classifier () =
           (Llm_provider.Retry.RateLimited { retry_after = None; message = "slow down" })));
   Alcotest.(check bool) "hard quota is not model absence" false
     (KFR.core_error_is_model_absent
-       (Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired { message = "402" })))
+       (Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired
+           { status = 402; retry_after = None; message = "402" })))
 
 (* P0-4: Official_client_recovery_required rotates to backup candidates when
    the lane has them, and exhausts visible-alive only on the last candidate. *)
@@ -1148,6 +1160,7 @@ let () =
         ] )
     ; ( "api"
       , [ Alcotest.test_case "rate limited hint" `Quick test_api_rate_limited_threads_hint
+        ; Alcotest.test_case "payment reset" `Quick test_payment_reset_survives_http_classification
         ; Alcotest.test_case
             "quota prose stays rate limited"
             `Quick

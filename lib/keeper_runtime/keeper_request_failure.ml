@@ -206,8 +206,8 @@ let cause_of_core_error (error : Agent_core.Error.t) =
     Provider_connect_failed { provider = None; kind; detail = message }
   | Agent_core.Error.Api (Agent_core.Retry.RateLimited { message; retry_after }) ->
     Provider_rate_limited { provider = None; retry_after; detail = message }
-  | Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message }) ->
-    Provider_quota_exhausted { provider = None; retry_after = None; detail = message }
+  | Agent_core.Error.Api (Agent_core.Retry.PaymentRequired { message; retry_after; _ }) ->
+    Provider_quota_exhausted { provider = None; retry_after; detail = message }
   | Agent_core.Error.Api (Agent_core.Retry.AuthError { message })
   | Agent_core.Error.Api (Agent_core.Retry.AuthorizationError { message }) ->
     Provider_auth_required { provider = None; detail = message }

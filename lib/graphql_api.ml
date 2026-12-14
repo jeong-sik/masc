@@ -173,6 +173,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "worldMemory", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperAsks", Holds Masc_domain.CanReadState)
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)
+  ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
+  ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
   ; ("Node", "Task", Holds Masc_domain.CanReadState)
@@ -14011,6 +14013,16 @@ let gate_query_fields =
           { Graphql_gate.config = live.workspace_config
           ; reads_keeper = live.reads_keeper
           })
+
+let published_artifacts_query_fields =
+  Graphql_published_artifacts.make_fields ~authorize:(fun ctx ~parent ~field ->
+    match authorize_entry ctx ~parent ~field with
+    | Error msg -> Error msg
+    | Ok live ->
+        Ok
+          { Graphql_published_artifacts.config = live.workspace_config
+          ; caller = live.caller
+          })
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
     { is_available; generate } f
@@ -17351,7 +17363,8 @@ let schema : ctx Schema.schema =
       ]
     @ storage_candidate_fields
     @ board_query_fields
-    @ gate_query_fields)
+    @ gate_query_fields
+    @ published_artifacts_query_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

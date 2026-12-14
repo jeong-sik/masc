@@ -333,6 +333,8 @@ let test_enum_exhaustiveness () =
       , [ "GATE"; "SWITCH"; "FUSION_INPUT"; "FUSION_PANEL"; "FUSION_JUDGE"; "FUSION_FINAL"; "FUSION_OUTPUT" ] )
     ; ( "PatchbayWakeMode"
       , [ "STEER"; "NOW"; "AT_TICK"; "CARRY" ] )
+    ; ( "PublishedArtifactFormat"
+      , [ "MARKDOWN"; "HTML" ] )
     ; ( "RuntimeAssignmentSource"
       , [ "EXPLICIT"; "DEFAULT" ] )
     ; ( "RuntimeAttemptFailure"
@@ -901,6 +903,8 @@ let test_permission_set_narrowing_denies_reads () =
     ; "worldMemory"
     ; "keeperAsks"
     ; "scheduledAutomation"
+    ; "publishedArtifacts"
+    ; "publishedArtifact"
     ; "tuiPreferences"
     ; "node"
     ];

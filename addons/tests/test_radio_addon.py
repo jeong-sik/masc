@@ -3379,6 +3379,168 @@ models = ["runtime", "eleven_flash_v2_5"]
             delivery.assert_awaited_once()
             self.assertFalse(self.store.signal_pending(sig["id"]))
 
+    async def test_open_channel_cannot_credit_a_listener_for_one_second_of_music(self):
+        self.now = _kst_ts(18, 0) - 1
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        sent = await self._call_keeper("host-b", "radio_play", {
+            "channel": "cinema", "track_id": self.track["id"], "request_id": request["id"],
+        })
+        self.assertEqual(sent["structuredContent"].get("code"), "no_airtime", sent)
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        self.assertIsNone(self.store.current_segment("cinema"))
+
+    async def test_retired_row_does_not_hide_the_last_live_signoff(self):
+        self.now = _kst_ts(18, 0) - 4
+        self.store.enqueue_segment(
+            channel="cinema", speaker="host-b", kind=SegmentKind.TRACK, duration=185,
+            track_id=self.track["id"], title="Yesterday", programme_key="expired", now=self.now,
+        )
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        sent = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "track_id": self.track["id"], "request_id": request["id"],
+            "text": "Goodnight", "consent": True,
+        })
+        self.assertFalse(sent["isError"], sent)
+        voice = sent["structuredContent"]["voice_segment"]
+        self.assertEqual(self.store.current_segment("cinema")["id"], voice["id"])
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+
+    async def test_a_queued_goodbye_cannot_hide_another_signoff_between_ticks(self):
+        end = _kst_ts(18, 0)
+        self.now = end - self.track["seconds"] - 5
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        first = await self.air.speak(actor="host-b", channel="cinema", text="Goodnight", consent=True)
+        self.now = end - 5
+        self.assertEqual(self.store.current_segment("cinema")["ends_at"], self.now)
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        sent = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "A listener's song", "consent": True,
+            "track_id": self.track["id"], "request_id": request["id"],
+        })
+        self.assertEqual(sent["structuredContent"].get("code"), "no_airtime")
+        self.assertIsNone(self.store.get_listener_request(request["id"])["reply_segment_id"])
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("cinema")["id"], first["voice_segment"]["id"])
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def test_late_start_keeps_an_exact_fit_request_available_for_another_show(self):
+        self.now = _kst_ts(18, 0) - 2 * self.track["seconds"]
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        booked = await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"],
+                                           request_id=request["id"])
+        self.now = self.store.current_segment("cinema")["ends_at"] + 0.2
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_segment(booked["track_segment"]["id"])["status"], "cancelled")
+        pending = self.store.check_listener_request(request["id"], "cinema", self.track["id"])
+        self.assertEqual(pending["status"], "pending")
+
+    async def test_unplayable_request_does_not_block_a_shorter_one_between_ticks(self):
+        end = _kst_ts(18, 0)
+        self.now = end - 2 * self.track["seconds"]
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        long = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        first = await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"],
+                                          request_id=long["id"])
+        self.now = self.store.current_segment("cinema")["ends_at"] + 0.2
+        short = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,
+                                        artist="저녁", title="밖으로", seconds=120)
+        next_request = self.store.add_listener_request(
+            channel="cinema", listener_name="M", query_text="OST", track_id=short["id"], now=self.now,
+        )
+        result = await self._call_keeper("host-b", "radio_play", {
+            "channel": "cinema", "track_id": short["id"], "request_id": next_request["id"],
+        })
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(self.store.get_segment(first["track_segment"]["id"])["status"], "cancelled")
+        self.assertEqual(self.store.get_listener_request(long["id"])["status"], "pending")
+        self.assertEqual(self.store.get_listener_request(next_request["id"])["status"], "played")
+        self.assertEqual(self.store.current_segment("cinema")["track_id"], short["id"])
+
+    async def test_listener_song_that_cannot_follow_the_last_track_stays_pending(self):
+        self.now = _kst_ts(18, 0) - 5
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        current = self.store.current_segment("cinema")
+        self.assertEqual(current["ends_at"], _kst_ts(18, 0))
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        for tool, payload in (("radio_play", {}), ("radio_speak", {"text": "For our listener", "consent": True})):
+            sent = await self._call_keeper("host-b", tool, {
+                "channel": "cinema", "track_id": self.track["id"], "request_id": request["id"], **payload,
+            })
+            self.assertEqual(sent["structuredContent"].get("code"), "no_airtime", sent)
+            self.assertFalse(self.store.queued_segments("cinema"))
+            self.assertEqual(self.store.current_segment("cinema")["id"], current["id"])
+            unchanged = self.store.get_listener_request(request["id"])
+            self.assertEqual(unchanged["status"], "pending")
+            self.assertIsNone(unchanged["reply_segment_id"])
+
+    async def test_requested_song_can_finish_exactly_at_handover_after_live_music(self):
+        self.now = _kst_ts(18, 0) - 2 * self.track["seconds"] - 6
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        sent = await self._call_keeper("host-b", "radio_play", {
+            "channel": "cinema", "track_id": self.track["id"], "request_id": request["id"],
+            "intro": "A listener's choice", "consent": True,
+        })
+        self.assertFalse(sent["isError"], sent)
+        for _ in range(2):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+        song = self.store.current_segment("cinema")
+        self.assertEqual(song["ends_at"], _kst_ts(18, 0))
+        self.assertEqual(song["ends_at"] - song["started_at"], self.track["seconds"])
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "played")
+
+    async def test_one_available_second_does_not_mark_a_listener_song_as_played(self):
+        self.now = _kst_ts(18, 0) - self.track["seconds"] - 1
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        current = self.store.current_segment("cinema")
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        sent = await self._call_keeper("host-b", "radio_play", {
+            "channel": "cinema", "track_id": self.track["id"], "request_id": request["id"],
+        })
+        self.now = current["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        self.assertEqual(sent["structuredContent"].get("code"), "no_airtime", sent)
+
+    async def test_listener_song_counts_only_current_programme_reservations(self):
+        self.now = _kst_ts(18, 0) - 2 * self.track["seconds"]
+        await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        older = await self.air.play_track(actor="host-b", channel="cinema", track_id=self.track["id"])
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        args = {"channel": "cinema", "request_id": request["id"], "track_id": self.track["id"]}
+        blocked = await self._call_keeper("host-b", "radio_play", args)
+        self.assertEqual(blocked["structuredContent"].get("code"), "no_airtime", blocked)
+        self.assertIsNone(self.store.get_listener_request(request["id"])["reply_segment_id"])
+        self.store.finish_segment(older["track_segment"]["id"], SegmentStatus.CANCELLED, self.now)
+        self.store.enqueue_segment(channel="cinema", speaker="host-b", duration=185,
+                                   track_id=self.track["id"], kind=SegmentKind.TRACK,
+                                   title="Prior programme", programme_key="retired", now=self.now)
+        accepted = await self._call_keeper("host-b", "radio_play", args)
+        self.assertFalse(accepted["isError"], accepted)
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.get_listener_request(request["id"])["status"], "played")
+
     def _add_breaks(self):
         clips = [
             StationClip("Station notice", "Station notice begins", "station-notice.mp3", 8, None),
@@ -4053,6 +4215,18 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.queued_segments("cinema"))
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
         self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
+
+    async def test_delayed_live_intro_does_not_announce_a_song_too_long_for_the_slot(self):
+        rid, result = await self._request_after_break(6 + self.track["seconds"])
+        self.assertFalse(result["isError"], result)
+        intro, song = self.store.queued_segments("cinema")
+        self.now = self.store.current_segment("cinema")["ends_at"] + 0.2
+        await self.air.tick(self.now)
+        for segment in (intro, song):
+            saved = self.store.get_segment(segment["id"])
+            self.assertEqual(saved["status"], "cancelled")
+            self.assertIsNone(saved["started_at"])
+        self.assertEqual(self.store.check_listener_request(rid, "cinema", self.track["id"])["status"], "pending")
 
     async def test_station_fill_allows_a_requested_song_ending_at_signoff(self):
         rid, result = await self._request_after_break(6 + self.track["seconds"])

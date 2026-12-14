@@ -1416,6 +1416,18 @@ class RadioStore:
     def attach_intro(self, track_segment_id: str, intro_segment_id: str):
         self.db.execute("INSERT INTO track_intros VALUES (?,?)", (track_segment_id, intro_segment_id))
 
+    def requested_song_after(self, channel: str, intro_id: str) -> tuple[str, float] | None:
+        """Look only at queued songs paired with this introduction on this channel."""
+        row = self.db.execute(
+            """SELECT s.id, s.duration FROM segments s
+               JOIN track_intros t ON t.track_segment_id=s.id
+               JOIN listener_requests r ON r.reply_segment_id=s.id AND r.channel=s.channel
+               WHERE s.channel=? AND s.status=? AND t.intro_segment_id=? AND r.status=?
+               LIMIT 1""",
+            (channel, SegmentStatus.QUEUED.value, intro_id, RequestStatus.PENDING.value),
+        ).fetchone()
+        return (row["id"], row["duration"]) if row else None
+
     def missing_intro(self, track_segment_id: str) -> bool:
         # Existing independent songs and the operator's direct cue have no pair.
         row = self.db.execute(

@@ -1526,6 +1526,31 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
             wire[:12], wire[12:], f"main/{sid}".encode()), b"ID3station-music.mp3")
 
     @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_restarted_clock_prepares_music_after_the_current_station_notice(self):
+        self.air.breaks = self._station_reel()
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.now += 2
+        restarted = AirEngine(self.store, self.config, self.voice, clock=lambda: self.now)
+        self.addAsyncCleanup(restarted.shutdown)
+        restarted.breaks = self._station_reel()
+        restarted.reconcile_on_boot()
+        await restarted.tick()
+        preview = voice_buffer.VoiceBuffer(restarted)
+        hint = restarted.public_on_air("main", self.now)
+        preview.describe("main", hint)
+        self.assertEqual(hint["playing"]["id"], current["id"])
+        self.assertIsNotNone(await preview.read("main", hint["next_voice_id"]))
+        self.now = current["ends_at"]
+        await restarted.tick()
+        live = self.store.current_segment("main")
+        self.assertEqual(live["title"], "Our music")
+        self.assertEqual(live["id"], hint["next_voice_id"])
+        status = restarted.public_on_air("main", self.now)
+        preview.describe("main", status)
+        self.assertIn("buffer_key", status["playing"])
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
     async def test_late_dj_supersedes_a_buffered_station_original(self):
         self.air.breaks = self._station_reel()
         await self.air.tick()

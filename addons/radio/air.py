@@ -2011,13 +2011,16 @@ class AirEngine:
         plan = reel.upcoming.get(ch.id)
         if plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key):
             return
-        clip = self._select_station_break(reel, ch, st, boundary, slot_end, queued=None)
+        after_notice = (self._spot_streak[ch.id] > 0 if ch.id in self._spot_streak else
+                        self.store.follows_station_notice(ch.id, key, playing_id=current["id"]))
+        clip = self._select_station_break(reel, ch, st, boundary, slot_end, queued=None, after_notice=after_notice)
         if clip:
             reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip)
 
     def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
                               now: float, slot_end: int, queued: dict | None, *,
-                              timed_only: bool = False, preferred: StationClip | None = None) -> StationClip | None:
+                              after_notice: bool, timed_only: bool = False,
+                              preferred: StationClip | None = None) -> StationClip | None:
         left = slot_end - now if ch.shows else None
         tz = st.tz()
         if (not self.store.count_open_panel_asks(ch.id)
@@ -2030,7 +2033,6 @@ class AirEngine:
             if timed:
                 return timed
         if not timed_only:
-            after_notice = self._spot_streak.get(ch.id, 0) > 0
             for music in (after_notice, not after_notice):
                 clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred)
                 if clip:
@@ -2069,6 +2071,7 @@ class AirEngine:
             return None
         # Recheck the actual time, programme and rotation rules at the boundary.
         clip = self._select_station_break(reel, ch, st, now, slot_end, queued, timed_only=timed_only,
+                                          after_notice=self._spot_streak.get(ch.id, 0) > 0,
                                           preferred=plan.clip if plan else None)
         if clip is None:
             return None

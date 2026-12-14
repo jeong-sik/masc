@@ -1367,16 +1367,20 @@ class RadioStore:
                  WHERE i.segment_id=? AND i.music_at>=s.ends_at""", (segment_id,),
         ).fetchone() is not None
 
-    def follows_station_notice(self, channel: str, programme_key: str) -> bool:
+    def follows_station_notice(self, channel: str, programme_key: str, *, playing_id: str | None = None) -> bool:
         # Consult the very last start, even when it was a presenter or a song.
         row = self.db.execute(
-            """SELECT s.programme_key,s.status,p.category FROM segments s
+            """SELECT s.id,s.programme_key,s.status,p.category FROM segments s
                 LEFT JOIN station_plays p ON p.segment_id=s.id
                 WHERE s.channel=? AND s.started_at IS NOT NULL
                 ORDER BY s.started_at DESC, s.rowid DESC LIMIT 1""", (channel,),
         ).fetchone()
-        return bool(row and row["programme_key"] == programme_key and row["status"] == SegmentStatus.FINISHED
-                    and row["category"] in ("bumper", "promo", "ad", "campaign"))
+        if not row or row["programme_key"] != programme_key or row["category"] not in ("bumper", "promo", "ad", "campaign"):
+            return False
+        # A preview may project the natural end of exactly the current notice.
+        if playing_id is not None:
+            return row["status"] == SegmentStatus.PLAYING and row["id"] == playing_id
+        return row["status"] == SegmentStatus.FINISHED
 
     def last_station_slot(self, channel: str) -> float | None:
         return self.db.execute(

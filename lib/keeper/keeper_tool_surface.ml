@@ -359,7 +359,7 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
             | Runtime_account_access.Test_operator_access
             | Runtime_account_access.Multi_account_zone _ ->
               (match effective_caller with
-               | Keeper_access.Unresolved_turn ->
+               | Keeper_access.Unresolved_turn | Keeper_access.Slack_linked_person _ ->
                  Error "caller is not authorized for this Keeper"
                | Keeper_access.Caller _
                | Keeper_access.Person_keeper_turn _

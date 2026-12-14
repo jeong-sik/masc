@@ -13,12 +13,14 @@
        the socket callback returns. The socket sends its envelope ACK only after a typed durable receipt;
        the Keeper-scoped connector lane projects the threaded status notice; the Keeper Owner operation owns the
        eventual turn and connector reply.
+       Before it keeps anything, the writer passes the sender gate once the
+       Keeper is known ({!Server_slack_sender_gate}).
 
     Ambient parity with the Discord gateway: a human message that
     fails the trigger policy is persisted as durable external attention plus a
     single chat-store user line, committed as a durable [Connector_attention]
-    stimulus, and followed by a best-effort wake hint for the bound keeper.
-    Reactions are record-only observability signal on both connectors; a
+    stimulus, and followed by a best-effort wake hint for the bound keeper,
+    once its writer passes the same sender gate. Reactions are record-only observability signal on both connectors; a
     reaction never starts a turn.
 
     Off by default: if [SLACK_APP_TOKEN] is unset the shared app logs a

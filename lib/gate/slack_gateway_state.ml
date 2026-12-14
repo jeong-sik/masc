@@ -83,6 +83,7 @@ type slack_event =
       ; files : inbound_file list
       ; conversation : conversation_kind option
       ; team_id : string option
+      ; sender_team_id : string option
       ; context_entities : app_context_entity list
       }
   | App_mention of
@@ -92,6 +93,7 @@ type slack_event =
       ; text : string
       ; ts : string
       ; files : inbound_file list
+      ; sender_team_id : string option
       }
   | Reaction_added of
       { channel_id : string
@@ -120,6 +122,7 @@ type slack_event =
       ; approval_id : string
       ; decision : Slack_tool_approval.decision
       ; team_id : string option
+      ; user_team_id : string option
       }
   | App_home_opened of
       { channel_id : string
@@ -184,6 +187,9 @@ type ignored_reason =
   | Keeper_has_own_app
       (** A shared-app row names a Keeper whose own app receives instead
           (RFC a-keeper-has-its-own-slack-app §3.4). *)
+  | Sender_not_linked
+  | Sender_not_allowed
+  | Sender_unjudged
 
 type ingress_receipt = Durable_accepted | Intentionally_ignored of ignored_reason
 type ingress_refusal = Retryable_refusal of string
@@ -621,6 +627,18 @@ let decode_context_entities payload =
   | Some _ | None -> []
 ;;
 
+let non_empty_opt = function
+  | Some s when not (String.equal (String.trim s) "") -> Some s
+  | Some _ | None -> None
+;;
+
+(* See the interface for the Slack documents this rests on. *)
+let sender_team_id payload =
+  match non_empty_opt (string_field_opt "user_team" payload) with
+  | Some _ as team -> team
+  | None -> non_empty_opt (string_field_opt "team" payload)
+;;
+
 let decode_event ~bot_user_id ~team_id ~event_type ~payload =
   match event_type with
   | "message" -> (
@@ -665,6 +683,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
              ; files
              ; conversation
              ; team_id
+             ; sender_team_id = sender_team_id payload
              ; context_entities
              }))
   | "app_mention" ->
@@ -684,6 +703,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; text
            ; ts
            ; files = decode_inbound_files payload
+           ; sender_team_id = sender_team_id payload
            })
   | "reaction_added" ->
     let user_id = string_field "user" payload in
@@ -782,10 +802,6 @@ let decode_events_api_payload ~bot_user_id payload =
    [container] names. Any other action or malformed payload becomes
    [Ignored_event] so the gateway ACKs it cleanly. *)
 let decode_interactive payload =
-  let non_empty_opt = function
-    | Some s when not (String.equal (String.trim s) "") -> Some s
-    | Some _ | None -> None
-  in
   match string_field "type" payload with
   | "block_actions" ->
     let actions =
@@ -834,6 +850,7 @@ let decode_interactive payload =
              let channel_id = string_field "channel_id" container in
              let message_ts = string_field "message_ts" container in
              let user_id = string_field "id" user in
+             let user_team_id = non_empty_opt (string_field_opt "team_id" user) in
              let thread_ts =
                match non_empty_opt (string_field_opt "thread_ts" container) with
                | Some _ as ts -> ts
@@ -871,6 +888,7 @@ let decode_interactive payload =
                     ; approval_id
                     ; decision
                     ; team_id
+                    ; user_team_id
                     }))))
   | "" -> Ignored_event "interactive payload missing {type}"
   | other -> Ignored_event ("interactive." ^ other)

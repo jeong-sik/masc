@@ -2588,8 +2588,7 @@ let adapter_loop_with_transport
         (* The task cards took these above. *)
         loop ()
     (* Move the agent session to [suspended] on [Tool_approval_requested].
-       Only when [post_approval] is enabled (Operator Keeper + configured
-       [User_only] Slack operator) post an interactive Approve/Deny Block Kit
+       Only when [post_approval] is enabled (an Operator Keeper) post an interactive Approve/Deny Block Kit
        prompt into the thread; otherwise approval falls back to Dashboard/TUI.
        Replace the buttons via [chat.update] once settled unless the Slack
        gateway already claimed the single settlement update. *)

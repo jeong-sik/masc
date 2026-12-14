@@ -332,31 +332,49 @@ let settled_fallback_text ~tool_call_name ~outcome_label ~actor =
 
 (* ---- Authorization guard ---- *)
 
+type refusal =
+  | Not_an_operator_keeper
+  | No_clicking_user
+  | Presser_not_allowed of string
+  | No_user_only_operator
+  | Blank_user_only_operator
+  | Not_the_user_only_operator of { clicking : string; operator_id : string }
+
 type authorization =
   | Authorized
-  | Unauthorized of string
+  | Unauthorized of refusal
 
-let authorize_actor ~only_user_id ~operator_keeper_authorized ~clicking_user_id =
-  if not operator_keeper_authorized then
-    Unauthorized "Slack tool approval is restricted to Operator Keepers"
+let refusal_to_string = function
+  | Not_an_operator_keeper -> "Slack tool approval is restricted to Operator Keepers"
+  | No_clicking_user -> "missing clicking Slack user id"
+  | Presser_not_allowed code -> "the presser's Slack link does not allow it: " ^ code
+  | No_user_only_operator ->
+    "Slack tool approval requires [slack] trigger_policy = user_only:<USER_ID>"
+  | Blank_user_only_operator -> "configured user_only operator id is empty"
+  | Not_the_user_only_operator { clicking; operator_id } ->
+    Printf.sprintf "clicking user %s is not the configured user_only operator %s" clicking
+      operator_id
+
+type presser =
+  | Links_not_in_force
+  | Linked_and_allowed
+  | Not_allowed of string
+
+let authorize_actor ~presser ~only_user_id ~operator_keeper_authorized ~clicking_user_id =
+  if not operator_keeper_authorized then Unauthorized Not_an_operator_keeper
   else
     let clicking = String.trim clicking_user_id in
-    if String.equal clicking "" then Unauthorized "missing clicking Slack user id"
+    if String.equal clicking "" then Unauthorized No_clicking_user
     else
-      match only_user_id with
-      | None ->
-        Unauthorized
-          "Slack tool approval requires [slack] trigger_policy = user_only:<USER_ID>"
-      | Some operator_id ->
+      match presser, only_user_id with
+      | Linked_and_allowed, (Some _ | None) -> Authorized
+      | Not_allowed code, (Some _ | None) -> Unauthorized (Presser_not_allowed code)
+      | Links_not_in_force, None -> Unauthorized No_user_only_operator
+      | Links_not_in_force, Some operator_id ->
         let operator_id = String.trim operator_id in
-        if String.equal operator_id "" then
-          Unauthorized "configured user_only operator id is empty"
+        if String.equal operator_id "" then Unauthorized Blank_user_only_operator
         else if String.equal clicking operator_id then Authorized
-        else
-          Unauthorized
-            (Printf.sprintf
-               "clicking user %s is not the configured user_only operator %s"
-               clicking operator_id)
+        else Unauthorized (Not_the_user_only_operator { clicking; operator_id })
 
 (* ---- Active prompt registry ---- *)
 

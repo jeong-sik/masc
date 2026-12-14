@@ -1,0 +1,240 @@
+(* The Slack gateway against a real zone, for the sender gate cases. The
+   channel [channel] is bound to the Operator Keeper [keeper] and
+   [other_channel] to [other_keeper], which is no Operator Keeper. The
+   Admin's and a member's Slack accounts are linked through ID tokens signed
+   with the shared fixture key. No network: no bot token is set, and every
+   ephemeral, suggested prompt and [users.info] lookup is caught. *)
+
+open Alcotest
+open Masc
+module F = Masc_test_rbac_fixture
+module G = Server_slack_in_process_gateway
+module Gw = Slack_gateway_state
+module State = Channel_gate_slack_state
+
+let keeper = "luna"
+let channel = "C123"
+let other_keeper = "sol"
+let other_channel = "C456"
+let team = "T0TEAM1"
+let host_team = "T0HOST"
+let base_url = "https://masc.example"
+
+(* ---- the Slack side, as test_slack_sender_access plays it ---- *)
+
+let client_id = "fixture-client.slack"
+let nonce = "nonce-of-this-link"
+let token_now_s = 1_797_206_400
+
+let proof account =
+  let claims =
+    [ "iss", `String Oidc_slack.issuer
+    ; "aud", `String client_id
+    ; "nonce", `String nonce
+    ; "iat", `Int token_now_s
+    ; "exp", `Int (token_now_s + 3600)
+    ; "https://slack.com/team_id", `String team
+    ; "https://slack.com/user_id", `String account
+    ]
+  in
+  match Ptime.of_float_s (Float.of_int token_now_s) with
+  | None -> fail "the clock left the range of Ptime"
+  | Some now ->
+    (match
+       Oidc_slack.verify ~jwks:(Slack_id_token_fixture.jwks ()) ~now ~client_id ~nonce
+         (Slack_id_token_fixture.sign claims)
+     with
+     | Ok identity -> identity
+     | Error error -> failf "the fixture token was refused: %s" (Oidc_slack.error_to_string error))
+;;
+
+let link (f : F.t) ~person ~account =
+  Authz_slack_link.link f.zone ~person
+    ~draw:(fun () -> "link-" ^ String.lowercase_ascii account)
+    (proof account)
+;;
+
+(* ---- the gateway, with what it would send caught ---- *)
+
+type receipt = (Gw.ingress_receipt, Gw.ingress_refusal) result
+
+type t =
+  { fixture : F.t
+  ; submit : Gw.slack_event -> receipt
+  ; ambient : Gw.slack_event -> receipt
+  ; open_home : user_id:string -> receipt
+      (** The Messages tab of [keeper]'s own app, opened in [team]. *)
+  ; turns : int ref
+  ; ephemerals : string list ref  (** Newest first. *)
+  ; looked_up : string list ref  (** Slack ids [users.info] was asked for. *)
+  ; prompts_sent : int ref
+  ; context_cache : Slack_context_cache.t
+  ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
+  ; kept : unit -> int * int  (** Attention rows and queued stimuli of [keeper]. *)
+  ; remembered : string -> string option  (** The name kept on disk for a Slack id. *)
+  }
+
+let display_name user_id = "name of " ^ user_id
+
+let with_temp_base f =
+  let base =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "masc-slack-sender-gate-%d-%d" (Unix.getpid ()) (Random.bits ()))
+  in
+  Masc_test_deps.with_process_env Env_config_core.base_path_env_key (Some base) (fun () ->
+    Fun.protect ~finally:(fun () -> ignore (Sys.command ("rm -rf " ^ Filename.quote base))) f)
+;;
+
+let bind ~channel_id ~keeper_name =
+  match State.bind ~channel_id ~keeper_name ~actor_name:"test" with
+  | Ok _ -> ()
+  | Error detail -> fail detail
+;;
+
+let with_rig f =
+  with_temp_base @@ fun () ->
+  Masc_test_deps.with_process_env "MASC_HTTP_BASE_URL" (Some base_url) @@ fun () ->
+  Masc_test_deps.with_process_env "SLACK_BOT_TOKEN" (Some "") @@ fun () ->
+  bind ~channel_id:channel ~keeper_name:keeper;
+  bind ~channel_id:other_channel ~keeper_name:other_keeper;
+  Eio_main.run @@ fun env ->
+  Eio.Switch.run @@ fun sw ->
+  F.with_fixture ~operator_keepers:[ keeper ] @@ fun fixture ->
+  List.iter
+    (fun (person, account) ->
+      match link fixture ~person ~account with
+      | Ok (_ : Authz_types.Slack_link_id.t) -> ()
+      | Error error -> failf "no link was written: %s" (Authz_slack_link.error_to_string error))
+    [ fixture.admin_user_id, "U0ADMIN1"; fixture.worker_user_id, "U0MEMBER1" ];
+  let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
+  let clock = Eio.Stdenv.clock env in
+  let base_dir = Env_config_core.base_path () in
+  let turns = ref 0 in
+  let dispatch ~channel ~channel_user_id:_ ~channel_user_name:_ ~channel_workspace_id:_
+      ~keeper_name ~idempotency_key ~metadata:_ ~content:_ =
+    incr turns;
+    Gate_protocol.Reply
+      { content = "queued"; structured = None; stats = None
+      ; message_request =
+          Some
+            { Gate_protocol.request_id = idempotency_key; destination_type = "keeper"
+            ; destination_id = keeper_name; channel; actor_id = None
+            ; status = Gate_protocol.Queued; modalities = [ "text" ]; transport = Some channel
+            ; metadata = [] } }
+  in
+  let dispatch_for_delivery _ = dispatch in
+  let ephemerals = ref [] in
+  let post_ephemeral ~channel_id:_ ~user_id:_ ?thread_ts:_ ~text () =
+    ephemerals := text :: !ephemerals;
+    Ok ()
+  in
+  let looked_up = ref [] in
+  let user_directory =
+    Slack_user_directory.create
+      ~fetch:(fun ~user_id ->
+        looked_up := user_id :: !looked_up;
+        Ok
+          { Slack_rest_client.user_id; name = None; real_name = None
+          ; display_name = Some (display_name user_id) })
+      ~now:(fun () -> 0.0) ()
+  in
+  let prompts_sent = ref 0 in
+  let context_cache = Slack_context_cache.create () in
+  let open_home ~user_id =
+    G.For_testing.submit_event
+      ~app:(G.Keeper_gateway { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" })
+      ~context_cache
+      ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
+        incr prompts_sent;
+        Ok ())
+      ingress ~dispatch_for_delivery ~clock ~base_dir
+      (Gw.App_home_opened
+         { channel_id = "D777"; user_id; tab = "messages"
+         ; context_entities = [ Gw.Channel_context { channel_id = channel; team_id = Some team } ]
+         ; team_id = Some team })
+  in
+  let drain_lane keeper_name =
+    let done_p, done_r = Eio.Promise.create () in
+    match
+      Connector_ingress_lane.submit ingress ~lane:(Connector_ingress_lane.Keeper_lane keeper_name)
+        ~event_id:{ Connector_ingress_lane.source = "test_barrier"; opaque_id = "drain" }
+        (fun () -> Eio.Promise.resolve done_r ())
+    with
+    | Ok () -> Eio.Promise.await done_p
+    | Error error -> fail (Connector_ingress_lane.submit_error_to_string error)
+  in
+  let kept () =
+    let queue =
+      match Keeper_registry_event_queue.snapshot_result ~base_path:base_dir keeper with
+      | Ok queue -> List.length (Keeper_event_queue.to_list queue)
+      | Error detail -> fail detail
+    in
+    List.length (Keeper_external_attention.load_events ~base_path:base_dir ~keeper_name:keeper), queue
+  in
+  f
+    { fixture
+    ; submit =
+        G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:host_team ~deliver:ignore
+          ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~dispatch_for_delivery ~clock ~base_dir
+    ; ambient =
+        G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:host_team
+          ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
+    ; open_home
+    ; turns
+    ; ephemerals
+    ; looked_up
+    ; prompts_sent
+    ; context_cache
+    ; drain = (fun () -> List.iter drain_lane [ keeper; other_keeper ])
+    ; kept
+    ; remembered =
+        (fun id ->
+          Keeper_connector_names.recall ~base_dir ~connector:State.channel
+            ~scope:Keeper_connector_names.Person ~id)
+    }
+;;
+
+(* A link appended while the log is read-only stops the log, and the zone no
+   longer trusts its state until the process starts again. The superuser
+   writes whatever the mode is, so a case using this skips under it. *)
+let stop_the_log (rig : t) =
+  if Unix.geteuid () = 0 then skip ();
+  Unix.chmod rig.fixture.log_path 0o400;
+  Fun.protect
+    ~finally:(fun () -> Unix.chmod rig.fixture.log_path 0o600)
+    (fun () ->
+      match link rig.fixture ~person:rig.fixture.player_user_id ~account:"U0PLAYER1" with
+      | Ok (_ : Authz_types.Slack_link_id.t) -> fail "the read-only log took the link"
+      | Error (_ : Authz_slack_link.error) -> ());
+  match Authz_zone.read rig.fixture.zone with
+  | Error (_ : Authz_zone.uncertain) -> ()
+  | Ok (_ : Authz_zone.trusted) -> fail "the zone still trusts its state with the log stopped"
+;;
+
+let message ?(channel_id = channel) ?(sender_team_id = Some team) ?(mentions_bot = true) ~user_id
+    ~ts () =
+  Gw.Message_create
+    { channel_id; thread_ts = Some "1710000000.000001"; user_id; user_name = None
+    ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
+    ; mentions_bot; bot_id = None; files = []; conversation = None; team_id = Some host_team
+    ; sender_team_id; context_entities = [] }
+;;
+
+let ignored_label = function
+  | Gw.Sender_not_linked -> "sender_not_linked"
+  | Gw.Sender_not_allowed -> "sender_not_allowed"
+  | Gw.Sender_unjudged -> "sender_unjudged"
+  | Gw.Observational_event -> "observational"
+  | Gw.Unbound_channel -> "unbound_channel"
+  | Gw.Bot_echo -> "bot_echo"
+  | Gw.Empty_message -> "empty_message"
+  | Gw.Oversized_message -> "oversized_message"
+  | Gw.Keeper_has_own_app -> "keeper_has_own_app"
+;;
+
+let receipt_label = function
+  | Ok Gw.Durable_accepted -> "durable"
+  | Ok (Gw.Intentionally_ignored reason) -> ignored_label reason
+  | Error (Gw.Retryable_refusal (_ : string)) -> "retryable"
+;;

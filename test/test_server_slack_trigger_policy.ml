@@ -291,7 +291,7 @@ let slack_message ?(user_name = Some "operator") ~ts () =
     ; mentioned_user_ids = []
     ; mentions_bot = true
     ; bot_id = None
-    ; files = []; conversation = None; team_id = None; context_entities = []
+    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = []
     }
 ;;
 
@@ -1003,7 +1003,7 @@ let test_a_keeper_app_event_reaches_its_keeper_without_rows () =
          { channel_id; thread_ts = None; user_id = "U123"; user_name = Some "operator"
          ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
          ; mentions_bot = true; bot_id = None; files = []; conversation = Some conversation
-         ; team_id = Some "TAPP"; context_entities = [] })
+         ; team_id = Some "TAPP"; sender_team_id = None; context_entities = [] })
     |> expect_ingress
   in
   submit ~channel_id:"C900" ~conversation:Slack_gateway_state.Public_channel ~ts:"1710000900.000001";
@@ -1301,7 +1301,7 @@ let thread_reply ?parent_user_id ~thread_ts ts : Gw.slack_event =
   Gw.Message_create { channel_id = "C123"; thread_ts = Some thread_ts; user_id = "U123"
     ; user_name = Some "operator"; text = "이어서 볼게요"; ts; parent_user_id
     ; mentioned_user_ids = []; mentions_bot = false; bot_id = None
-    ; files = []; conversation = None; team_id = None; context_entities = [] }
+    ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] }
 
 let thread_lanes env sw base ~dispatched =
   let ingress = Connector_ingress_lane.create ~sw ~on_failure:(fun _ -> ()) () in
@@ -1351,7 +1351,7 @@ let test_a_reply_to_another_apps_bot_is_ambient () =
     Gw.Message_create { channel_id = "C123"; thread_ts = Some "1710000700.000001"; user_id = "U123"
       ; user_name = Some "operator"; text = "<@USANGSU> 봐 주세요"; ts = "1710000700.000002"
       ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "USANGSU" ]; mentions_bot = false
-      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
   expect_ingress (reply to_other);
   check int "a reply to the other app's bot starts no turn here" 0 !dispatched;
@@ -1372,7 +1372,7 @@ let test_a_dropped_mention_still_joins_its_thread () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text = String.make 64 'x'; ts = "1710000601.000001"
       ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]; mentions_bot = true
-      ; bot_id = None; files = []; conversation = None; team_id = None
+      ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
   (match with_env "MASC_CHANNEL_GATE_MAX_CONTENT_LENGTH" "32" (fun () -> mention long_mention) with
    | Ok (Gw.Intentionally_ignored Gw.Oversized_message) -> ()
@@ -1465,11 +1465,11 @@ let test_own_bot_mention_reads_as_the_bound_keeper () =
     Gw.Message_create { channel_id = "C123"; thread_ts = None; user_id = "U123"
       ; user_name = Some "operator"; text; ts; parent_user_id = None
       ; mentioned_user_ids = [ "UBOT"; "U999" ]; mentions_bot = true; bot_id = None
-      ; files = []; conversation = None; team_id = None; context_entities = [] } in
+      ; files = []; conversation = None; team_id = None; sender_team_id = None; context_entities = [] } in
   triggered ~bot_user_id:"UBOT" (message "1710000010.000001");
   triggered ~bot_user_id:"UBOT"
     (Gw.App_mention { channel_id = "C123"; thread_ts = None; user_id = "U123"; text
-      ; ts = "1710000010.000002"; files = [] });
+      ; ts = "1710000010.000002"; files = []; sender_team_id = None });
   triggered (message "1710000010.000003");
   check (list string) "the Keeper reads its own mention as itself"
     [ "@luna 듄 @luna @Vincent"; "@luna 듄 @luna @Vincent"
@@ -1505,7 +1505,7 @@ let direct_message ?(conversation = Gw.Direct_message) ~team_id ~channel_id ~ts 
     ; parent_user_id = None; mentioned_user_ids = []
     ; mentions_bot = false; bot_id = None; files = []
     ; conversation = Some conversation
-    ; team_id = Some team_id; context_entities = [] }
+    ; team_id = Some team_id; sender_team_id = None; context_entities = [] }
 
 let recording_dispatch () =
   let dispatched = ref [] in
@@ -1756,7 +1756,7 @@ let test_viewing_context_metadata_and_observational_agent_events () =
       ; user_name = Some "operator"; text = "이 채널 봐줘"; ts = "1710000033.000001"
       ; parent_user_id = None; mentioned_user_ids = []
       ; mentions_bot = false; bot_id = None; files = []
-      ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+      ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id = None
       ; context_entities =
           [ Gw.Channel_context { channel_id = "C999"; team_id = Some "T123" } ]
       }
@@ -1839,7 +1839,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
             ; user_name = Some "operator"; text = "확인해줘"; ts
             ; parent_user_id = None; mentioned_user_ids = []
             ; mentions_bot = false; bot_id = None; files = []
-            ; conversation = Some Gw.Direct_message; team_id = Some "T123"
+            ; conversation = Some Gw.Direct_message; team_id = Some "T123"; sender_team_id = None
             ; context_entities
             }));
     match !latest_metadata with
@@ -1882,7 +1882,7 @@ let test_viewing_context_cache_populated_and_consulted_on_inbound () =
           ; user_name = Some "operator"; text = "공개 채널 질문"; ts = "1710000040.000026"
           ; parent_user_id = None; mentioned_user_ids = [ "UBOT" ]
           ; mentions_bot = true; bot_id = None; files = []
-          ; conversation = Some Gw.Public_channel; team_id = Some "T123"
+          ; conversation = Some Gw.Public_channel; team_id = Some "T123"; sender_team_id = None
           ; context_entities = []
           }));
   let pub_meta =
@@ -2299,7 +2299,7 @@ let test_inbound_slack_image_download_and_fallback () =
             }
           ]
       ; conversation = Some Gw.Public_channel
-      ; team_id = Some "T123"
+      ; team_id = Some "T123"; sender_team_id = None
       ; context_entities = []
       }
   in
@@ -2436,7 +2436,7 @@ let test_tool_approval_authorized_approve_and_deny () =
            G.For_testing.submit_event ~app:G.Shared_gateway
              ~deliver:(fun () -> fail "tool approval delivers no reply")
              ~approval_registry:registry ~approval_late_store:late
-             ~approval_trigger_policy:(Gw.User_only "U_OP")
+             ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
              ~approval_operator_keeper_authorized:true
              ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
                edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2450,11 +2450,11 @@ let test_tool_approval_authorized_approve_and_deny () =
                 { channel_id = "C123"
                 ; message_ts = "1765400020.000100"
                 ; thread_ts = Some "1765400000.000001"
-                ; user_id = "U_OP"
+                ; user_id = "U0OPERATOR"
                 ; keeper_name = "luna"
                 ; approval_id
                 ; decision
-                ; team_id = Some "T123"
+                ; team_id = Some "T123"; user_team_id = None
                 })
          in
          expect_ingress (click ());
@@ -2477,7 +2477,7 @@ let test_tool_approval_authorized_approve_and_deny () =
            check bool "outcome label rendered" true
              (contains_substring wire expected_label);
            check bool "operator actor mention rendered" true
-             (contains_substring wire "<@U_OP>")
+             (contains_substring wire "<@U0OPERATOR>")
          | _ -> fail "expected exactly one chat.update after settlement")
   in
   run_case Slack_tool_approval.Approve
@@ -2536,7 +2536,7 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        (* External requester under Mention_or_thread MUST NOT self-approve. *)
@@ -2548,15 +2548,15 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
         | Ok _ | Error _ -> fail "external user self-approval must fail closed");
        (* Bystander under User_only MUST NOT settle. *)
        (match
-          click ~policy:(Gw.User_only "U_OP") ~operator_keeper_authorized:true
+          click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:true
             ~user_id:"U_BYSTANDER" Slack_tool_approval.Approve
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "bystander click must be ignored");
        (* Global User_only operator MUST NOT settle a Person Keeper. *)
        (match
-          click ~policy:(Gw.User_only "U_OP") ~operator_keeper_authorized:false
-            ~user_id:"U_OP" Slack_tool_approval.Approve
+          click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:false
+            ~user_id:"U0OPERATOR" Slack_tool_approval.Approve
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "Person Keeper must deny global User_only approval");
@@ -2569,8 +2569,8 @@ let test_tool_approval_bystander_refused_and_requester_still_settles () =
          (List.length !ephemerals);
        (* Configured User_only operator on Operator Keeper settles the wait. *)
        expect_ingress
-         (click ~policy:(Gw.User_only "U_OP") ~operator_keeper_authorized:true
-            ~user_id:"U_OP" Slack_tool_approval.Approve);
+         (click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:true
+            ~user_id:"U0OPERATOR" Slack_tool_approval.Approve);
        check bool "configured operator settles the wait" true
          (Eio.Promise.await outcome_p
           = Keeper_tool_approval_registry.Answered
@@ -2600,7 +2600,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
     Eio.Promise.resolve outcome_r outcome);
   Eio.Promise.await registered_p;
   (* Fail-closed under Mention_or_thread/Mention_only/All and for Person Keepers;
-     authorized ONLY for U_OP under User_only "U_OP" on an Operator Keeper. *)
+     authorized ONLY for U0OPERATOR under User_only "U0OPERATOR" on an Operator Keeper. *)
   Slack_tool_approval.register_prompt ~approval_id ~tool_call_id:"tc-u"
     ~keeper_name:"luna" ~tool_call_name:"keeper_shell" ~channel_id:"C123"
     ~message_ts:"1765400020.000300" ();
@@ -2629,7 +2629,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
               ; keeper_name = "luna"
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        (match click ~policy:Gw.Mention_or_thread ~user_id:"U_ANY" () with
@@ -2638,12 +2638,12 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
        (match click ~policy:Gw.All ~user_id:"U_ANY" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "All must fail closed");
-       (match click ~policy:(Gw.User_only "U_OP") ~user_id:"U_OTHER" () with
+       (match click ~policy:(Gw.User_only "U0OPERATOR") ~user_id:"U_OTHER" () with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "non-operator must fail under User_only");
        (match
-          click ~policy:(Gw.User_only "U_OP") ~operator_keeper_authorized:false
-            ~user_id:"U_OP" ()
+          click ~policy:(Gw.User_only "U0OPERATOR") ~operator_keeper_authorized:false
+            ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "Person Keeper must fail closed");
@@ -2653,7 +2653,7 @@ let test_tool_approval_user_only_and_fail_closed_unattributed () =
        check int "no chat.update while unauthorized" 0 (List.length !edits);
        check int "ephemeral refusal sent for every unauthorized click" 4
          (List.length !ephemerals);
-       expect_ingress (click ~policy:(Gw.User_only "U_OP") ~user_id:"U_OP" ());
+       expect_ingress (click ~policy:(Gw.User_only "U0OPERATOR") ~user_id:"U0OPERATOR" ());
        check bool "configured User_only operator settles the wait" true
          (Eio.Promise.await outcome_p
           = Keeper_tool_approval_registry.Answered
@@ -2694,7 +2694,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
            ~approval_id ~user_id () =
          G.For_testing.submit_event ~app ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
-           ~approval_trigger_policy:(Gw.User_only "U_OP")
+           ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
            ~approval_operator_keeper_authorized:true
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2712,27 +2712,27 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
               ; keeper_name
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        (* Wrong channel bound to luna naming sol -> rejected. *)
        (match
           send ~channel_id:"C123" ~message_ts:"1765400020.000400"
-            ~keeper_name:"sol" ~approval_id ~user_id:"U_OP" ()
+            ~keeper_name:"sol" ~approval_id ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "cross-keeper click on another channel must be ignored");
        (* Forged message_ts in the right channel -> rejected. *)
        (match
           send ~channel_id:"D777" ~message_ts:"1765400099.999999"
-            ~keeper_name:"sol" ~approval_id ~user_id:"U_OP" ()
+            ~keeper_name:"sol" ~approval_id ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "forged message_ts must be ignored");
        (* Unknown approval_id -> ephemeral notice, never calls edit_message. *)
        (match
           send ~channel_id:"D777" ~message_ts:"1765400020.000400"
-            ~keeper_name:"sol" ~approval_id:"ap-unknown" ~user_id:"U_OP" ()
+            ~keeper_name:"sol" ~approval_id:"ap-unknown" ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "unknown approval_id must be ignored");
@@ -2748,7 +2748,7 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
        (match
           send ~app:G.Shared_gateway ~channel_id:"D777"
             ~message_ts:"1765400020.000400" ~keeper_name:"sol" ~approval_id
-            ~user_id:"U_OP" ()
+            ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Keeper_has_own_app) -> ()
         | Ok _ | Error _ -> fail "shared app must not settle an Own_app keeper");
@@ -2759,13 +2759,13 @@ let test_tool_approval_app_channel_keeper_and_spoof_guards () =
        (match
           send ~app:sol_app ~channel_id:"D777"
             ~message_ts:"1765400020.000400" ~keeper_name:"luna" ~approval_id
-            ~user_id:"U_OP" ()
+            ~user_id:"U0OPERATOR" ()
         with
         | Ok (Gw.Intentionally_ignored Gw.Observational_event) -> ()
         | Ok _ | Error _ -> fail "dedicated app must reject another keeper name");
        expect_ingress
          (send ~app:sol_app ~channel_id:"D777" ~message_ts:"1765400020.000400"
-            ~keeper_name:"sol" ~approval_id ~user_id:"U_OP" ());
+            ~keeper_name:"sol" ~approval_id ~user_id:"U0OPERATOR" ());
        check bool "dedicated app settles its own keeper's wait" true
          (Eio.Promise.await outcome_p
           = Keeper_tool_approval_registry.Answered
@@ -2801,7 +2801,7 @@ let test_tool_approval_late_answer_remembered () =
          G.For_testing.submit_event ~app:G.Shared_gateway
            ~deliver:(fun () -> fail "no reply")
            ~approval_registry:registry ~approval_late_store:late
-           ~approval_trigger_policy:(Gw.User_only "U_OP")
+           ~approval_trigger_policy:(Gw.User_only "U0OPERATOR")
            ~approval_operator_keeper_authorized:true
            ~edit_message:(fun ~channel_id ~ts ~text ~blocks ->
              edits := (channel_id, ts, text, blocks) :: !edits;
@@ -2814,11 +2814,11 @@ let test_tool_approval_late_answer_remembered () =
               { channel_id = "C123"
               ; message_ts = "1765400020.000500"
               ; thread_ts = None
-              ; user_id = "U_OP"
+              ; user_id = "U0OPERATOR"
               ; keeper_name = "luna"
               ; approval_id
               ; decision = Slack_tool_approval.Approve
-              ; team_id = Some "T123"
+              ; team_id = Some "T123"; user_team_id = None
               })
        in
        expect_ingress (send_click ());

@@ -29,8 +29,8 @@ const SLACK_POLICY_META: Readonly<Record<TriggerPolicyMode, PolicyScenarioMeta>>
     foot: '채널에 사람이 올리는 모든 메시지에 @멘션 없이 바로 답장합니다. 전용 1:1/업무 채널에 추천합니다.',
   },
   user_only: {
-    tag: '미리보기 · 관리자 1명 + 버튼 승인',
-    foot: '지정한 관리자의 메시지만 응답하며, 위험한 도구 실행 전 Slack 채팅창에 [승인] [거절] 버튼이 뜹니다.',
+    tag: '미리보기 · 관리자 1명',
+    foot: '지정한 관리자의 메시지에 응답합니다. Operator Keeper는 응답 조건과 상관없이 위험한 도구 실행 전 [승인] [거절] 버튼을 띄웁니다.',
   },
 }
 

@@ -144,11 +144,13 @@ type need =
   | Own_provider
   | Own_keeper
 
-let tool_need tool_name =
+let tool_permission tool_name =
   match Tool_catalog.registered_metadata tool_name with
-  | Some { Tool_catalog.required_permission; _ } -> Ok (Holds required_permission)
+  | Some { Tool_catalog.required_permission; _ } -> Ok required_permission
   | None -> Error (Unregistered_tool tool_name)
 ;;
+
+let tool_need tool_name = Result.map (fun permission -> Holds permission) (tool_permission tool_name)
 
 (* A read is [CanReadState]: every role that may read holds it. *)
 let need_of : Route_access.t -> (need, reason) result = function
@@ -295,21 +297,27 @@ let is_human_member (who : authenticated) =
   | Authz_types.Principal.Service (_ : Authz_types.Service_id.t),
     (Masc_domain.Admin | Masc_domain.Worker | Masc_domain.Player) -> false
 
-let holds (who : authenticated) permission =
-  match Auth.check_permission ~role:who.role ~narrowing:who.narrowing ~permission with
+let permits ~role ~narrowing ~pat_binding permission =
+  match Auth.check_permission ~role ~narrowing ~permission with
   | Auth.Permission_outside_role -> Error (Permission_denied permission)
   | Auth.Permission_outside_set { name } ->
     Error (Permission_set_lacks { permission; permission_set_name = name })
   | Auth.Permission_allowed ->
-    (match who.pat_binding with
-     | Pat_binding.Not_pat -> Ok (Authenticated who)
+    (match pat_binding with
+     | Pat_binding.Not_pat -> Ok ()
      | Pat_binding.Pat { Pat_scope.scope; expires_at = _ } ->
        (match pat_effect permission with
         | None -> Error (Pat_admin_permission permission)
         | Some effect_ ->
           if Effect_scope.mem effect_ scope.Authorization_scope.allowed_effects
-          then Ok (Authenticated who)
+          then Ok ()
           else Error (Pat_scope_lacks { permission; effect_ })))
+;;
+
+let holds (who : authenticated) permission =
+  Result.map
+    (fun () -> Authenticated who)
+    (permits ~role:who.role ~narrowing:who.narrowing ~pat_binding:who.pat_binding permission)
 ;;
 
 (* Every active person manages what is their own, whatever their role: the

@@ -459,7 +459,8 @@ let judge_operator_only_visibility ~access ~caller ~scope =
   | Keeper_access.Operator_keeper_turn when can_read access Operator_only -> Ok ()
   | Keeper_access.Operator_keeper_turn
   | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
-  | Keeper_access.Unresolved_turn ->
+  | Keeper_access.Unresolved_turn
+  | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
     Error (Policy_rejected "caller is not authorized for this Keeper")
   | Keeper_access.Caller authenticated ->
     let operates =

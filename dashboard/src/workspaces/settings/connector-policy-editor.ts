@@ -59,8 +59,8 @@ const SLACK_COPY: ConnectorPolicyCopy = {
     },
     {
       mode: 'user_only',
-      title: '지정한 관리자 1명만 응답 (+ Slack 버튼 승인)',
-      description: '지정한 1명의 메시지만 받고, 위험한 도구 전 Slack에 [승인] [거절] 버튼이 뜹니다.',
+      title: '지정한 관리자 1명만 응답',
+      description: '지정한 1명이 쓴 메시지와 @봇을 부른 메시지에만 응답합니다.',
     },
   ],
 }

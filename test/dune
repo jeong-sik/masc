@@ -107,6 +107,8 @@
 (include stanzas/test_oidc_login_transaction.inc)
 (include stanzas/test_oidc_slack.inc)
 (include stanzas/test_slack_link_routes.inc)
+(include stanzas/test_slack_sender_access.inc)
+(include stanzas/test_server_slack_sender_gate.inc)
 (include stanzas/test_authz_login.inc)
 (include stanzas/test_auth_config_login_clients.inc)
 (include stanzas/test_login_flow.inc)

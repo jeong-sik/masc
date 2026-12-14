@@ -95,10 +95,12 @@ let submitted_move ?notes ?duration_ms ~agent_name ~task_id () =
       authority = None;
     }
 
-(* Commits [observation] as the task tools do: the backlog write and the
-   record of the move under the backlog lock, the observation once the lock
-   is released. A routing pass removing a row then never writes the backlog
-   between this read and this write. *)
+(* Writes the outbox row of [observation] and records the move under the
+   backlog lock, as a task tool's commit does, and the move is observed once
+   the lock is released. The Task itself is left as it is: a test that
+   publishes a move by another agent keeps the owner it set up. A routing
+   pass removing a row never writes the backlog between this read and this
+   write. *)
 let publish_committed_move config observation () =
   match
     Workspace_task_observation.with_backlog_lock config (fun ~record ->

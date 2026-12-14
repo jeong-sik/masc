@@ -369,4 +369,41 @@ describe('One-touch shared storage presets and removal', () => {
     }])
     expect(quick.getByText('연결됨 · external')).toBeTruthy()
   })
+
+  it.each([false, true])('checks an unverified external registration even when directoryExists is %s', async exists => {
+    const drive: StoragePreset = {
+      id: 'external-0123456789ab', provider: 'EXTERNAL_DRIVE', accountLabel: 'Studio SSD',
+      defaultName: 'external', targetPath: '/Volumes/Studio SSD/MASC',
+      directoryExists: false, registeredName: null, defaultNameTaken: false,
+    }
+    const server = setupHost([], [drive])
+    server.registerReply = () => {
+      server.folders = [{
+        name: 'external', path: drive.targetPath, revision: 'rev-offline',
+        directoryVerified: false, grants: [], laneGrants: [],
+      }]
+      server.presets = [{ ...drive, directoryExists: exists, registeredName: 'external', defaultNameTaken: true }]
+      return reply({ registerSharedStoragePreset: 'REGISTERED' })
+    }
+    const view = render(html`<${SharedStoragePanel} />`)
+    const quick = within(await view.findByRole('region', { name: '원터치 폴더 연결' }))
+    fireEvent.click(quick.getByRole('button', { name: '외장 드라이브 (Studio SSD) 바로 연결' }))
+    const folder = within(await view.findByRole('article', { name: 'external' }))
+    expect(folder.getByText('경로 확인 필요')).toBeTruthy()
+    expect(folder.getByRole('button', { name: 'external 연결 해제' })).toBeTruthy()
+    expect(quick.queryByRole('button', { name: '하위 폴더 추가' })).toBeNull()
+    expect(quick.queryByText('연결됨 · external')).toBeNull()
+    expect(quick.getByText('경로 확인 필요 · external')).toBeTruthy()
+    expect(view.queryByText(/external 공유 폴더를 연결했습니다/)).toBeNull()
+    expect((await view.findByRole('alert')).textContent).toContain('경로')
+    expect(server.writes).toHaveLength(1)
+
+    server.folders = [{ ...server.folders[0]!, directoryVerified: true }]
+    server.presets = [{ ...server.presets[0]!, directoryExists: true }]
+    fireEvent.click(view.getByRole('button', { name: '새로고침' }))
+    expect(await quick.findByText('연결됨 · external')).toBeTruthy()
+    expect(view.queryByRole('alert')).toBeNull()
+    expect(quick.getByRole('button', { name: '하위 폴더 추가' })).toBeTruthy()
+    expect(server.writes).toHaveLength(1)
+  })
 })

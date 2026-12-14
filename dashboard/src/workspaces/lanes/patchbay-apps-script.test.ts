@@ -35,7 +35,7 @@ function account(code: string) {
       }),
     },
     GmailApp: {
-      search: () => threads.map(thread => ({
+      search: (_query: string, offset: number, limit: number) => threads.slice(offset, offset + limit).map(thread => ({
         getPermalink: () => thread.link,
         getMessages: () => thread.messages.map(m => ({
           getId: () => m.id,
@@ -71,7 +71,7 @@ return { MASC_URL, MASC_TOKEN, onCalendarChanged, checkNewMail, installTriggers 
     installTriggers: () => void
   }
   const bodies = () => sent.map(s => JSON.parse(s.payload) as { id: string; account: string; kind: string; detail: Record<string, unknown> })
-  return { script, sent, bodies, threads, triggers, deleted, trigger }
+  return { script, sent, bodies, threads, triggers, deleted, trigger, properties, gmail: services.GmailApp }
 }
 
 describe('the Apps Script a Google account pastes', () => {
@@ -128,6 +128,44 @@ describe('the Apps Script a Google account pastes', () => {
     vi.setSystemTime(start + 25 * MINUTE)
     script.checkNewMail()
     expect(sent).toHaveLength(before)
+  })
+
+  it('retries the original interval even if the very first poll fails', () => {
+    const { script, threads, bodies, properties, gmail } = account(buildAppsScriptExample(URL_))
+    threads.push({ link: 'thread', messages: [{ id: 'first', at: start - 9 * MINUTE, inbox: true }] })
+    const original = gmail.search
+    gmail.search = () => { throw new Error('Temporary search failure') }
+    expect(() => script.checkNewMail()).toThrow('Temporary search failure')
+    expect(properties.has('masc_mail_checked_at')).toBe(false)
+
+    gmail.search = original
+    vi.setSystemTime(start + 5 * MINUTE)
+    script.checkNewMail()
+    expect(bodies().map(b => b.id)).toEqual([`gmail:${ACCOUNT}:first`])
+    expect(properties.get('masc_mail_checked_at')).toBe(String(start + 5 * MINUTE))
+  })
+
+  it('reads every page before advancing the last successful check', () => {
+    const { script, threads, bodies, properties, gmail } = account(buildAppsScriptExample(URL_))
+    script.checkNewMail()
+    vi.setSystemTime(start + 5 * MINUTE)
+    for (let i = 0; i < 41; i++) {
+      threads.push({ link: 'thread-' + i, messages: [{ id: String(i), at: start - 4 * MINUTE, inbox: true }] })
+    }
+    const original = gmail.search
+    gmail.search = (query, offset, limit) => {
+      if (offset > 0) throw new Error('Temporary search failure')
+      return original(query, offset, limit)
+    }
+    expect(() => script.checkNewMail()).toThrow('Temporary search failure')
+    expect(properties.get('masc_mail_checked_at')).toBe(String(start))
+
+    gmail.search = original
+    vi.setSystemTime(start + 10 * MINUTE)
+    const before = bodies().length
+    script.checkNewMail()
+    expect(bodies().slice(before).map(b => b.id)).toEqual(threads.map((_, i) => `gmail:${ACCOUNT}:${i}`))
+    expect(properties.get('masc_mail_checked_at')).toBe(String(start + 10 * MINUTE))
   })
 
   it('gives every calendar change its own id, because two changes say the same thing', () => {

@@ -54,6 +54,10 @@ let probe_request (config : Llm_provider.Provider_config.t) =
   ( { config with
       system_prompt = None
     ; system_prompt_cache_prefix = None
+    ; cache_system_prompt = false
+    ; cache_extended_ttl = false
+    ; prompt_cache_retention = None
+    ; store = Some false
     ; explicit_context_cache_ttl_s = None
     ; cache_session_key = None
     ; tool_choice = None

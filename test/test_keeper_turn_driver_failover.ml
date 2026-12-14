@@ -3931,13 +3931,20 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
 let test_preparation_marker_requires_no_prior_dispatch () =
   let module Internal = Keeper_internal_error in
   let error = Internal.guidance_preparation_unavailable ~field:"managed.guidance" "missing asset" in
-  let run first =
+  let run ?(probe = false) first =
     Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"preparation" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+      ~composed_request_of:(fun ~attempt ->
+        if probe && attempt = 0 then Driver.Scope_probe_only else Driver.Not_composed)
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
         if String.equal runtime_id "entered" then
-          attempt_without_effect (Error (retryable_network_error "unknown transport result")) None
+          let cause =
+            if probe then Agent_core.Error.Api
+              (Llm_provider.Retry.RateLimited { retry_after = Some 60.; message = "probe" })
+            else retryable_network_error "unknown transport result"
+          in
+          attempt_without_effect (Error cause) None
         else attempt_rejected_before_dispatch error)
       (if first then ["entered";"preparation"] else ["preparation"]) in
   let failure = function Error error -> error | Ok _ -> Alcotest.fail "expected preparation failure" in
@@ -3945,6 +3952,8 @@ let test_preparation_marker_requires_no_prior_dispatch () =
     (Option.is_some (Internal.guidance_preparation_failure (failure (run false))));
   Alcotest.(check bool) "prior entered/unknown transport removes retry authority" true
     (Option.is_none (Internal.guidance_preparation_failure (failure (run true))));
+  Alcotest.(check bool) "a probe did not send the turn before the next preparation failure" true
+    (Option.is_some (Internal.guidance_preparation_failure (failure (run ~probe:true true))));
   let module Attempt = Masc.Keeper_official_client_attempt in
   let enter error =
     Eio_main.run (fun _ ->
@@ -6026,6 +6035,10 @@ let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
     ; system_prompt_cache_prefix = Some "a long"
     ; explicit_context_cache_ttl_s = Some 60
     ; cache_session_key = Some "a real turn"
+    ; store = Some true
+    ; cache_system_prompt = true
+    ; cache_extended_ttl = true
+    ; prompt_cache_retention = Some Llm_provider.Provider_config.Prompt_cache_24h
     ; max_tokens = Some 32_000
     ; enable_thinking = Some true
     ; response_format = Llm_provider.Types.JsonMode
@@ -6043,6 +6056,10 @@ let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
   Alcotest.(check (option string)) "no prefix" None sent.system_prompt_cache_prefix;
   Alcotest.(check (option int)) "no explicit cache" None sent.explicit_context_cache_ttl_s;
   Alcotest.(check (option string)) "no turn routing key" None sent.cache_session_key;
+  Alcotest.(check (option bool)) "do not store the probe" (Some false) sent.store;
+  Alcotest.(check bool) "no prefix caching" false sent.cache_system_prompt;
+  Alcotest.(check bool) "no cache extension" false sent.cache_extended_ttl;
+  Alcotest.(check bool) "no turn retention" true (Option.is_none sent.prompt_cache_retention);
   Alcotest.(check bool) "no output format" true (sent.response_format = Llm_provider.Types.Off);
   Alcotest.(check bool) "no tool choice" true (Option.is_none sent.tool_choice);
   Alcotest.(check bool) "no output media" true (Option.is_none sent.output_media);

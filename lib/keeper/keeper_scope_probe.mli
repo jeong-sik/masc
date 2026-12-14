@@ -51,8 +51,9 @@ val probe_request :
   Llm_provider.Provider_config.t * Llm_provider.Types.message list
 (** The smallest request on [config]'s binding and credential: one user
     sentence, no system prompt, no tools, no tool choice, no output format or
-    media, no turn cache key or explicit cache creation and no earlier
-    response to continue. The rest is the binding's
+    media, no turn cache key, cache retention or explicit cache creation
+    and no earlier response to continue. The probe opts out of response
+    storage even when the binding stores the real turn. The rest is the binding's
     provider config as given: its output bound stays, and the turn's own
     thinking control is not applied. *)
 

@@ -1127,10 +1127,6 @@ let attempt_runtime_candidates
     let clear_answered_candidate_evidence () =
       observe_standing (Runtime_candidate_standing.Answered { started_at = Some started_at })
     in
-    let _, _, _, dispatch = attempt in
-    (match dispatch with
-     | Keeper_attempt_dispatch.Dispatched -> dispatched_seen := true
-     | Rejected_before_dispatch -> ());
     (match attempt with
      | Ok value, _checkpoint_after, _effect_disposition, _dispatch ->
        emit_runtime_manifest
@@ -1144,6 +1140,14 @@ let attempt_runtime_candidates
        then clear_answered_candidate_evidence ();
        Ok value
      | Error error, checkpoint_after, effect_disposition, dispatch ->
+       let last_composed_request = composed_request_of ~attempt:idx in
+       (* The provider received a scope check, but no turn input. Keep
+          the next candidate's preparation failure eligible for recovery. *)
+       (match dispatch, last_composed_request with
+        | Keeper_attempt_dispatch.Dispatched, (Composed _ | Not_composed) ->
+          dispatched_seen := true
+        | Keeper_attempt_dispatch.Dispatched, Scope_probe_only
+        | Rejected_before_dispatch, _ -> ());
        emit_runtime_manifest
          ~status:"failed"
          ~decision:(runtime_failed_decision ~idx ~runtime_id:attempt_runtime_id error)
@@ -1401,7 +1405,6 @@ let attempt_runtime_candidates
           the rest recorded before the read, and then ends as cancelled. In
           a fiber the report runs shielded from that cancellation, so a report
           that suspends cannot raise a new [Cancelled] over the original. *)
-       let last_composed_request = composed_request_of ~attempt:idx in
        (* Capture the time before reporting. The callback may outlive a
           short wait. A release already past makes a retry claimable now,
           without discarding its checkpoint or starting the wait again. *)
@@ -3092,13 +3095,9 @@ let run_named
       let eager_request_images = match native_runtime, goal_blocks with
         | None, Some blocks -> blocks
         | None, None | Some _, (Some _ | None) -> [] in
-      (* Shadows the caller's inputs with this candidate's dispatch view; the
-         originals stay bound above for the next candidate's own projection. *)
-      let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
-          ; attempt_initial_messages = initial_messages
-          ; attempt_agent_core_checkpoint = agent_core_checkpoint
-          ; attempt_replay_prefix_projection = replay_prefix_projection
-          } =
+      (* Official clients admit their own view at entry. An API attempt
+         must first learn whether it will send the full turn at all. *)
+      let admit_input () =
         match native_runtime with
         | Some _ ->
           Keeper_turn_media.canonical ~goal_blocks ~initial_messages ~agent_core_checkpoint
@@ -3274,22 +3273,21 @@ let run_named
           ~fallback_enable_thinking:enable_thinking
           ()
       in
-      let official_argument_source =
-        match runtime.Runtime_instance.execution with
-        | Runtime_execution.Agent_core _ -> None
-        | Codex_app_server _ | Claude_code _ | Acp _ ->
+      let official_input () =
+        let input = admit_input () in
+        let argument_source =
           Keeper_official_client_host.create_argument_source
             ~base_path ~keeper_name ~seed:argument_demotion_seed
-            ~replay_prefix:replay_prefix_projection
+            ~replay_prefix:input.attempt_replay_prefix_projection
             ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
+        in
+        Log.Keeper.info ~keeper_name
+          "model input references runtime=%s context_owner=official_client argument_source_available=%b"
+          attempt_runtime_id
+          (Option.is_some argument_source);
+        input.attempt_goal_blocks, input.attempt_initial_messages,
+        input.attempt_agent_core_checkpoint, argument_source
       in
-      (match runtime.Runtime_instance.execution with
-       | Runtime_execution.Agent_core _ -> ()
-       | Codex_app_server _ | Claude_code _ | Acp _ ->
-         Log.Keeper.info ~keeper_name
-           "model input references runtime=%s context_owner=official_client argument_source_available=%b"
-           attempt_runtime_id
-           (Option.is_some official_argument_source));
       let guidance_entry = ref false in
       let on_guidance_prepared () =
         let open Result.Syntax in
@@ -3301,6 +3299,9 @@ let run_named
         else result in
       match runtime.Runtime_instance.execution with
       | Runtime_execution.Codex_app_server config ->
+        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
+          official_input ()
+        in
         let ( reset_model_input_observation
             , on_model_input_window_observation
             , record_transmitted_model_input
@@ -3489,6 +3490,9 @@ let run_named
         , fence_if_streamed_user_text codex_attempt.outcome.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence codex_attempt.outcome ~finalized:codex_result )
       | Runtime_execution.Acp config ->
+        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
+          official_input ()
+        in
         let pending_history = ref None in
         let ( reset_model_input_observation
             , on_model_input_window_observation
@@ -3631,6 +3635,9 @@ let run_named
         , fence_if_streamed_user_text acp_attempt.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence acp_attempt ~finalized:acp_result )
       | Runtime_execution.Claude_code config ->
+        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
+          official_input ()
+        in
         let ( reset_model_input_observation
             , on_model_input_window_observation
             , record_transmitted_model_input
@@ -3800,7 +3807,6 @@ let run_named
         , fence_if_streamed_user_text claude_attempt.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence claude_attempt ~finalized:claude_result )
       | Runtime_execution.Agent_core sealed ->
-       let request_input = Eio.Lazy.force continuity in
        Keeper_turn_account.with_call_slot
          ~has_remaining_candidates:!current_has_remaining_candidates
          ~runtime
@@ -3957,6 +3963,51 @@ let run_named
               }
             | (None, _, _ | Some _, Some _, _ | Some _, None, Tool_verdict) -> None
           in
+          (* Check an unexplained refusal or an observed 402 without a reset
+             before assembling this turn. Respect a provider wait learned
+             during the check (RFC-provider-path-rest §6.1 K1). *)
+          Keeper_scope_probe.around_attempt
+            ~now:Unix.gettimeofday
+            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+            ~candidate:runtime.candidate_backpressure
+            ~waiting_error:(fun ~release_at ->
+              Keeper_internal_error.core_error_of_masc_internal_error
+                (Provider_paths_waiting { runtime_id = attempt_runtime_id; release_at }))
+            ~probe:(fun () ->
+              let outcome =
+                Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
+              in
+              emit_runtime_manifest ~status:"probed"
+                ~decision:
+                  (`Assoc
+                    [ "routing_action", `String "smallest_request_sent"
+                    ; "runtime_id", `String attempt_runtime_id
+                    ; "routing_reason", `String (Keeper_scope_probe.outcome_label outcome)
+                    ])
+                Keeper_runtime_manifest.Runtime_routed;
+              outcome)
+            ~error_of:(fun (result, _, _, _) ->
+              match result with
+              | Ok (_ : named_run_result) -> None
+              | Error error -> Some error)
+            ~skipped:(fun error ->
+              Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
+              (* The provider saw the probe. The native turn never began,
+                 so it has no execution journal to read. *)
+              Hashtbl.replace composition_by_attempt idx Scope_probe_only;
+              Option.iter (fun observe -> observe Request_observation.Not_dispatched)
+                on_request_evidence;
+              ( Error error
+              , None
+              , Keeper_provider_attempt_effect.No_effect_observed
+              , Keeper_attempt_dispatch.Dispatched ))
+            ~send:(fun () ->
+          let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
+              ; attempt_initial_messages = initial_messages
+              ; attempt_agent_core_checkpoint = agent_core_checkpoint
+              ; attempt_replay_prefix_projection = replay_prefix_projection
+              } = admit_input () in
+          let request_input = Eio.Lazy.force continuity in
           let try_provider_ctx : Keeper_turn_driver_try_provider.try_provider_ctx =
             { runtime_id = attempt_runtime_id
             ; request_runtime_id = active_id
@@ -4122,45 +4173,6 @@ let run_named
             ; seq_ref
             }
           in
-          (* Check an unexplained refusal or an observed 402 without a reset
-             before assembling this turn. Respect a provider wait learned
-             during the check (RFC-provider-path-rest §6.1 K1). *)
-          Keeper_scope_probe.around_attempt
-            ~now:Unix.gettimeofday
-            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
-            ~candidate:runtime.candidate_backpressure
-            ~waiting_error:(fun ~release_at ->
-              Keeper_internal_error.core_error_of_masc_internal_error
-                (Provider_paths_waiting { runtime_id = attempt_runtime_id; release_at }))
-            ~probe:(fun () ->
-              let outcome =
-                Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
-              in
-              emit_runtime_manifest ~status:"probed"
-                ~decision:
-                  (`Assoc
-                    [ "routing_action", `String "smallest_request_sent"
-                    ; "runtime_id", `String attempt_runtime_id
-                    ; "routing_reason", `String (Keeper_scope_probe.outcome_label outcome)
-                    ])
-                Keeper_runtime_manifest.Runtime_routed;
-              outcome)
-            ~error_of:(fun (result, _, _, _) ->
-              match result with
-              | Ok (_ : named_run_result) -> None
-              | Error error -> Some error)
-            ~skipped:(fun error ->
-              Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-              (* The provider saw the probe. The native turn never began,
-                 so it has no execution journal to read. *)
-              Hashtbl.replace composition_by_attempt idx Scope_probe_only;
-              Option.iter (fun observe -> observe Request_observation.Not_dispatched)
-                on_request_evidence;
-              ( Error error
-              , None
-              , Keeper_provider_attempt_effect.No_effect_observed
-              , Keeper_attempt_dispatch.Dispatched ))
-            ~send:(fun () ->
           (match on_guidance_prepared () with
            | Error error -> Error error, None, Keeper_provider_attempt_effect.No_effect_observed,
                Keeper_attempt_dispatch.Rejected_before_dispatch

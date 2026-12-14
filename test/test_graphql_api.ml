@@ -233,6 +233,35 @@ let test_enum_exhaustiveness () =
       , [ "SYSTEM_LLM_AGENT"; "HUMAN_OPERATOR" ] )
     ; ( "DashboardCacheReadyState"
       , [ "FRESH"; "STALE"; "EXPIRED" ] )
+    ; ( "DashboardGateAdvisoryJudgment"
+      , [ "APPROVE"; "DENY"; "REQUIRE_HUMAN" ] )
+    ; ( "DashboardGateApprovalQueuePhase"
+      , [ "QUEUED"; "JUDGING"; "HUMAN_REQUIRED"; "BLOCKED" ] )
+    ; ( "DashboardGateAuditReadStage"
+      , [ "READ_RECENT"; "LIST_RECENT_RESOLVED" ] )
+    ; ( "DashboardGateDecisionKind"
+      , [ "APPROVE"; "REJECT" ] )
+    ; ( "DashboardGateDecisionSource"
+      , [ "ALWAYS_ALLOWED"; "AUTO_JUDGE"; "HUMAN_OPERATOR" ] )
+    ; ( "DashboardGateExactAttemptQuarantineCause"
+      , [ "FLOW_EXECUTION_FAILED"
+        ; "CANCELLATION"
+        ; "ATTEMPT_REPLAY"
+        ; "DOMAIN_INVALID_OUTPUT"
+        ; "TERMINAL_PERSISTENCE_FAILURE"
+        ] )
+    ; ( "DashboardGateExactAttemptStatus"
+      , [ "DISPATCH_UNCERTAIN"
+        ; "RELEASED_BEFORE_DISPATCH"
+        ; "RELEASED_RECOVERY_REQUIRED"
+        ; "QUARANTINED"
+        ; "RESTART_QUARANTINED"
+        ; "COMPLETED"
+        ] )
+    ; ( "DashboardGateMode"
+      , [ "MANUAL"; "AUTO_JUDGE"; "ALWAYS_ALLOW" ] )
+    ; ( "DashboardGatePreWorkerUnavailableCode"
+      , [ "AUTO_JUDGE_UNAVAILABLE"; "MODE_STATE_INVALID"; "START_RESERVED" ] )
     ; ( "DashboardShellConfigSource"
       , [ "ENV"; "LOCAL_MASC"; "INVALID_ENV"; "MISSING" ] )
     ; ( "DashboardShellConfigStatus"
@@ -783,6 +812,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
+    ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("workspaceMemoryLedger", "{ workspaceMemoryLedger { status } }")
     ; ("workspaceMemoryContext", "{ workspaceMemoryContext { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
@@ -4138,6 +4168,7 @@ let test_runtime_defaults_query () =
     ; ("wikiPage", "{ wikiPage(slug: \"ops\") { slug } }")
     ; ("wikiSearch", "{ wikiSearch(query: \"ops\") { query } }")
     ; ("worldMemory", "{ worldMemory { state } }")
+    ; ("dashboardGate", "{ dashboardGate { generatedAt } }")
     ; ("runtimeDefaults", "{ runtimeDefaults { generatedAt } }")
     ; ("runtimeResolved", "{ runtimeResolved { generatedAt } }")
     ; ("presets", "{ presets { presets { name } } }")

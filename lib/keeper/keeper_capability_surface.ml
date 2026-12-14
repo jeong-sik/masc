@@ -359,6 +359,20 @@ let tool_row_availability_for_name surface name =
        else None)
     surface.tool_capabilities
 ;;
+
+(* The Skill counterpart of tool_row_availability_for_name. A carried list
+   holds only what this turn can execute, so it cannot tell a Skill outside
+   the [skills] names selection from a name no source holds; this row can. *)
+let skill_row_for_name surface name =
+  List.find_map
+    (fun (capability : skill_capability) ->
+       match capability.identity with
+       | Exact_skill item when inventory_item_has_name name item -> Some capability
+       | Missing_configured_skill_name missing when String.equal missing name ->
+         Some capability
+       | Exact_skill _ | Missing_configured_skill_name _ -> None)
+    surface.skill_capabilities
+;;
 let skill_projection surface = surface.skill_projection
 let skill_catalog surface = surface.skill_projection.catalog
 let tool_capabilities surface = surface.tool_capabilities

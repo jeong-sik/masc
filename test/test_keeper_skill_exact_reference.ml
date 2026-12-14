@@ -1202,6 +1202,139 @@ let test_preparation_manifest_retains_original_turn_and_private_boundaries () =
       member "document_body" payload = `Null && member "tool_input" (payload |> member "samples" |> to_list |> List.hd) = `Null)
 ;;
 
+(* A name no carried Skill holds reads nothing, and the refusal says why. The
+   carried list alone cannot: it holds only what this turn can execute. The
+   row comes from the frozen capability surface, which tells a Skill outside
+   this keeper's [skills] names selection from a name no source holds. The
+   checks read words without quotes, so they hold whether a refusal reaches the
+   caller as text or inside a JSON string. *)
+let test_keeper_skill_refusal_names_why_the_skill_is_not_carried () =
+  ignore (Masc_test_deps.init_unified_tool_registry ());
+  let descriptors = Masc.Keeper_tool_descriptor.all_descriptors () in
+  let single_config = config (source_row ~id:"only" ~path:"skills") in
+  let single_snapshot =
+    snapshot
+      single_config
+      [ [ "guide", document ~name:"guide" ~description:"guide" "GUIDE"
+        ; "review", document ~name:"review" ~description:"review" "REVIEW"
+        ] ]
+  in
+  let catalog, _ = Masc.Keeper_skill_catalog.of_snapshot ~descriptors single_snapshot in
+  let inventory = Masc.Keeper_skill_inventory.of_snapshot ~descriptors single_snapshot in
+  let surface ~skill_names ~catalog ~inventory () =
+    Masc.Keeper_capability_surface.create_with_descriptors
+      ~tool_descriptors:descriptors
+      ~tool_deny:[]
+      ~sandbox_profile:Masc.Keeper_types_profile.Docker
+      ~skill_names
+      ~global_skill_catalog:catalog
+      ~skill_inventory:inventory
+  in
+  let outside = surface ~skill_names:(Some [ "guide" ]) ~catalog ~inventory () in
+  let whole = surface ~skill_names:None ~catalog ~inventory () in
+  let carried surface =
+    Masc.Keeper_instruction_skill.instruction_skills_of_catalog
+      (Masc.Keeper_capability_surface.skill_catalog surface)
+  in
+  let tool surface =
+    Masc.Keeper_instruction_skill.make_instruction_skill_tool
+      ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+      ~available_list
+      ~instruction_skills:(carried surface)
+      ~skill_row_for_name:(Masc.Keeper_capability_surface.skill_row_for_name surface)
+      ()
+    |> Result.get_ok
+  in
+  let call tool name =
+    run_skill_tool tool (`Assoc [ "identity", `Assoc [ "name", `String name ] ])
+  in
+  let has = String_util.contains_substring in
+  (* An explicit [skills] names selection that leaves a catalog Skill out. *)
+  let outside_review = call (tool outside) "review" in
+  check bool "a Skill outside the selection is not read" false (has outside_review "REVIEW");
+  check bool "the refusal names the selection it is outside of" true
+    (has outside_review "outside this keeper");
+  check bool "and does not say no Skill has that name" false
+    (has outside_review "no Skill of the catalog is named");
+  (* A name no source holds. *)
+  let absent = call (tool outside) "missing" in
+  check bool "the refusal says no Skill has that name" true
+    (has absent "no Skill of the catalog is named");
+  check bool "and names no selection" false (has absent "names selection");
+  check bool "and still lists what is carried" true (has absent "this keeper carries:");
+  (* No [skills] names key: the whole catalog is carried. *)
+  check bool "with no selection every catalog Skill is carried" true
+    (has (call (tool whole) "review") "REVIEW");
+  let whole_absent = call (tool whole) "missing" in
+  check bool "the absent name is still reported as absent" true
+    (has whole_absent "no Skill of the catalog is named");
+  check bool "and no selection is named" false (has whole_absent "names selection");
+  (* An explicit [] selects nothing where an absent key selects everything: the
+     same Skill is Active under the one and Outside_skill_surface under the
+     other. *)
+  let none = surface ~skill_names:(Some []) ~catalog ~inventory () in
+  let grade surface name =
+    match Masc.Keeper_capability_surface.skill_row_for_name surface name with
+    | None -> None
+    | Some row -> Some row.availability
+  in
+  check bool "an absent [skills] names key keeps the whole catalog" true
+    (grade whole "review" = Some Masc.Keeper_capability_surface.Active);
+  check bool "an explicit [] selects nothing" true
+    (grade none "review" = Some Masc.Keeper_capability_surface.Outside_skill_surface);
+  let none_review = call (tool none) "review" in
+  check bool "under an explicit [] the refusal blames the selection" true
+    (has none_review "outside this keeper");
+  check bool "and lists nothing carried" true (has none_review "this keeper carries: (none)");
+  (* Two sources hold a Skill of one name. The catalog keeps the first and the
+     second stays in the inventory as a row this turn cannot execute. A call
+     still reads the first by that name, so this row reaches the refusal only
+     through the lookup; the test hands it a name nothing carries. *)
+  let double_config =
+    config (source_row ~id:"first" ~path:"first" ^ source_row ~id:"second" ~path:"second")
+  in
+  let double_snapshot =
+    snapshot
+      double_config
+      [ [ "review", document ~name:"review" ~description:"first" "FIRST" ]
+      ; [ "review", document ~name:"review" ~description:"second" "SECOND" ]
+      ]
+  in
+  let preparation =
+    Masc.Keeper_skill_catalog.prepare_snapshot ~descriptors double_snapshot
+  in
+  let shadowed_catalog, _ = Masc.Keeper_skill_catalog.prepared_catalog preparation in
+  let shadowed =
+    surface
+      ~skill_names:None
+      ~catalog:shadowed_catalog
+      ~inventory:(Masc.Keeper_skill_inventory.of_prepared preparation)
+      ()
+  in
+  let not_executable_row =
+    Masc.Keeper_capability_surface.skill_capabilities shadowed
+    |> List.find (fun (capability : Masc.Keeper_capability_surface.skill_capability) ->
+           capability.availability = Masc.Keeper_capability_surface.Not_model_invocable)
+  in
+  let ghost =
+    Masc.Keeper_instruction_skill.make_instruction_skill_tool
+      ~config:(Masc.Workspace.default_config (Sys.getcwd ()))
+      ~available_list
+      ~instruction_skills:(carried whole)
+      ~skill_row_for_name:(fun name ->
+         if String.equal name "ghost" then Some not_executable_row else None)
+      ()
+    |> Result.get_ok
+  in
+  let not_executable = call ghost "ghost" in
+  check bool "a row this turn cannot execute says so" true
+    (has not_executable "cannot execute it");
+  check bool "and does not blame a selection" false
+    (has not_executable "outside this keeper");
+  check bool "and does not say no Skill has that name" false
+    (has not_executable "no Skill of the catalog is named")
+;;
+
 let () =
   run
     "Keeper Skill exact references and turn preparation"
@@ -1224,6 +1357,8 @@ let () =
             test_exact_reference_consumer_rejects_name_fallback
         ; test_case "instruction tool reads by name and refuses a written mismatch" `Quick
             test_instruction_tool_reads_by_name_and_refuses_a_written_mismatch
+        ; test_case "keeper_skill refusal names why a Skill is not carried" `Quick
+            test_keeper_skill_refusal_names_why_the_skill_is_not_carried
         ; test_case "resource read is exact and deferred" `Quick
             test_resource_is_read_only_when_exact_file_is_requested
         ; test_case "resource over the inline boundary returns a handle" `Quick

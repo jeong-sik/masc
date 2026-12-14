@@ -2747,19 +2747,23 @@
         && (VOICE_PATH_RE.test(seg.audio_url) || MEDIA_PATH_RE.test(seg.audio_url))
       );
       const position = pausedInterval || intervalPosition();
-      pausedInterval = null;
+      const announced = position && position.id === seg?.id && position.channel === activeChannelId ? position : null;
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
       if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
+      const keepStation = seg?.station_music_pending && (signalTones.length ||
+        (directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended));
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
-        announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
-        playingRoute: sameSong && playing && !force ? activeRoute : null,
+        announced,
+        playingRoute: sameSong && ((playing && !force) || keepStation) ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });
+      // Only an approved matching URL and notice can consume a resume point.
+      pausedInterval = route?.checking ? announced : null;
       // Keep legacy tracks without a selector match, but never revive an
       // already failed original just because its substitute no longer fits.
       const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;
@@ -2777,7 +2781,7 @@
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || appleUnavailable(apId)));
       const segHasAudio = Boolean(
-        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal
+        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal || route?.checking
       );
       const segHasEmbed = Boolean(segHasYouTube || spId || apId || scUrl);
       const stageAudioUrl = (!seg && stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url))
@@ -2918,7 +2922,7 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      if ((!force || continuing || paused) && (!directAnnounced || directAnnounced.channel === activeChannelId)
+      if ((!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;

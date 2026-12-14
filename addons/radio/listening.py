@@ -196,7 +196,7 @@ class IntervalChecks:
         self._refresh = {}
         self._is_current = {}
         self._revalidated = set()
-        self._choices: dict[str, tuple[Path, MusicSlot, Interval]] = {}
+        self._choices: dict[str, tuple[Path, MusicSlot, Interval | None]] = {}
 
     def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
         current = self._choices.get(slot.channel)
@@ -213,6 +213,12 @@ class IntervalChecks:
         choice = self._choice(folder, slot)
         return choice is not None and choice.digest == digest
 
+    def checking(self, folder: Path, slot: MusicSlot) -> bool:
+        """Only the first, undecided scan can defer a provider."""
+        key = folder, slot
+        existing = self._choices.get(slot.channel)
+        return key in self._pending and (existing is None or existing[:2] != key)
+
     async def _scan(self, folder: Path, slot: MusicSlot):
         # Repeating an expensive full scan on the ready cue could miss
         # every subsequent snapshot too. Validate just this choice first.
@@ -222,7 +228,9 @@ class IntervalChecks:
                 self._revalidated.add(asyncio.current_task())
                 return choice
             if self._choice(folder, slot) is choice:
-                del self._choices[slot.channel]
+                # The current file lost approval. Stop using it even if the
+                # replacement scan needs longer than a receiver tick.
+                self._choices[slot.channel] = folder, slot, None
         # Both channels may need the same cold master. Leave the voice and
         # Range read budget free even when verifying a large catalog.
         async with self._lock:
@@ -239,17 +247,19 @@ class IntervalChecks:
             return
         folder, slot = key
         item = task.result()
-        if item is None or self._choice(folder, slot) is item:
+        existing = self._choices.get(slot.channel)
+        if existing is not None and existing[:2] == key and existing[2] is item:
             return
         # Never let a finished revalidation or stale slot evict a newer active pin.
         if revalidated or (is_current is not None and not is_current()):
             return
-        existing = self._choices.get(slot.channel)
         # A stage cue may resume after a later-started song ends. Compare
         # slot order only when the caller cannot check the live schedule.
         if (is_current is None and existing is not None and existing[0] == folder
                 and self._is_older_slot(existing[1], slot)):
             return
+        # A completed miss releases waiting receivers. _scan still checks the
+        # catalog on the next request, so a new approval can take effect.
         self._choices[slot.channel] = folder, slot, item
         if notify is not None:
             notify()

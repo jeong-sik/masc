@@ -697,16 +697,25 @@ def build_app(
             interval = await selected_interval(window, snapshot=True)
             # The slot or its authority can change during the disk read.
             payload, current = await snapshot(cid)
+            if current and (replacement := music_slot(cid, current)) != window:
+                # A different receiver can already have pinned this song.
+                # Give the replacement its own check and readiness cue.
+                window = replacement
+                interval = await selected_interval(window, snapshot=True)
+                payload, current = await snapshot(cid)
             if current:
                 track = current["track"]
                 alternatives = [public_track(candidate) for candidate, _ in other_recordings(track)]
                 if alternatives:
                     track["alternatives"] = alternatives
-                if (interval and window == music_slot(cid, current)
-                        and config.station.station_music and not config.last_error):
-                    # Older receivers seek into station_music at the live song offset.
-                    key = "announced_interval" if interval.music_after is not None else "station_music"
-                    current[key] = interval.public()
+                if config.station.station_music and config.data_dir and not config.last_error:
+                    live_slot = music_slot(cid, current)
+                    if interval and live_slot == window:
+                        # Older receivers seek into station_music at the live song offset.
+                        key = "announced_interval" if interval.music_after is not None else "station_music"
+                        current[key] = interval.public()
+                    elif checks.checking(config.data_dir, live_slot):
+                        current["station_music_pending"] = True
         voice_buffer.describe(cid, payload)
         return web.json_response(payload)
 

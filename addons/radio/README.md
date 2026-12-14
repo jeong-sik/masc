@@ -296,8 +296,10 @@ whenever the plan changes. The normal station breaks use the shorter excerpts.
   Actual listening remains private. A missing or revoked file can shorten the rotation.
   Standalone stage cues retain their own per-cue selection.
 - Public and local receivers share an in-progress catalog check. If it
-  takes longer than one clock tick, the receiver shows the scheduled song
-  first. A cue refreshes the current song once the alternative is ready.
+  takes longer than one clock tick, `station_music_pending` marks the
+  first unresolved lookup. Station audio waits before opening an external
+  player. Automatic mode still uses connected players immediately. The
+  first result triggers a refresh, including when no recording is available.
   Subsequent reads of the same slot verify the selected file and approval
   list again. Removal or modification invalidates that choice.
 - The receiver reads `announced_interval` and starts at zero if there is time

@@ -326,11 +326,11 @@ Keeper_turn_history.t =
 - writer 의 `sink` 는 Agent Core 의 메시지 목록을 그대로 넘긴다. Agent Core 는 `initial_messages` 뒤에 붙이기만 하므로, Tail 이면 그 목록은 꼬리와 이번 턴 메시지다. base 앞 메시지는 메모리에 없어 다시 쓰이지 않는다. S3f 는 `initial_messages` 가 꼬리이고 `sink` 값이 그 꼬리로 시작하는지 시험으로 고정한다(#58533 리뷰).
 - 앞 판은 Full 에 출처(`Loaded_for_save`, `Rewritten`, `Fresh`), Tail 에 증명과 head 를 더 붙였다. 읽는 곳이 생기는 단계에서 붙인다. 증명은 S3d3 의 턴 자기 증명, 출처는 S3d5 에서 `Full_required` 이유를 셀 때다.
 - `exact_reference` 는 Tail 이면 턴 자기 증명으로 만든다. 전역 증명 표에 기대지 않는다. 기대면 증명이 없을 때 꼬리만의 digest 가 조용히 나온다(`keeper_checkpoint_store_exact_snapshot.ml:53`).
-- `full_view` 는 필요한 곳에서만 전체를 읽는다.
-  - 읽기 전용 로드(`load_agent_core`)라 증명을 남기지 않는다. 그래서 턴의 for-save 증명을 바꾸지 않는다.
+- 전체 목록(`Keeper_turn_history.whole`)은 필요한 곳에서만 읽는다.
+  - 저장소의 `load_agent_core_before_base` 가 head 전체를 decode 하고 앞 `base_messages` 개를 돌려준다. 그 읽기의 증명은 남기지 않는다. 그래서 턴의 for-save 증명을 바꾸지 않는다.
   - 읽은 head 의 `base_messages` 지점 chain 이 꼬리의 `base_chain` 과 다르면 `Base_moved` 다. 다른 쓰는 쪽이 끼어든 경우다.
   - 결과는 디스크의 앞 `base_messages` 개와 메모리의 지금 꼬리를 잇는다. 읽고 버린다. 이 결과는 턴의 history 가 되지 않고 저장에도 가지 않는다. 꼬리 저장에 전체 목록을 넘기면 `plan_after_base` 가 앞부분을 두 번 쓴다.
-  - 그래서 `full_view` 는 compaction 생산자처럼 읽고 끝나는 곳만 부른다.
+  - 그래서 compaction 생산자처럼 읽고 끝나는 곳만 부른다. Full 이면 아무것도 읽지 않고 받은 목록을 그대로 돌려준다.
 - 턴 시작에 꼬리로 풀 수 없는 소비자(bridge, hydrate, 턴 안 forecast)는 typed `Full_required` 를 낸다. 셋 다 `Whole_history_required` 로 낸다. 처리는 `prepare_run_context` 한 곳이다. 거기서 턴을 지금처럼 for-save 전체 로드로 다시 읽고 `Full{Loaded_for_save}` 로 돈다. 이유를 센다. 아직 아무것도 저장하지 않았으니 증명을 바꿔도 된다.
 
 | 소비자 | 언제 | 꼬리 설계 | 꼬리에 없으면 |
@@ -349,7 +349,7 @@ Keeper_turn_history.t =
 | Session `message_count`, memory 상태 | 매 턴 | working context 의 `first_message + 길이` | — |
 | post-turn 개수 | 매 턴 | 바이트 수처럼 디스크 head 에서 센다(`canonical_message_count`). 꼬리 저장의 결과 checkpoint 는 꼬리뿐이다 | — |
 | 모델 교체 이미지 판단, media, identity tool 이어 들기 | 매 턴 | 꼬리만 훑는다. 꼬리는 보내는 범위를 포함한다 | — |
-| compaction 생산자: Agent Core `keeper_turn_driver_try_provider.ml:1092, 1129`, Codex, Claude Code, ACP `History_*` | 크기 거절·overflow·cold-seed 실패 넘김 | `full_view` 와 메시지 번호 eviction 을 받는다. 먼저 꼬리에서 마지막 coverage 가 eviction 까지 닿았는지 보고, 닿았으면 전체를 읽지 않는다 | 읽기 실패·`Base_moved` 면 commit 을 건너뛰고 남긴다 |
+| compaction 생산자: Agent Core `keeper_turn_driver_try_provider.ml:1116, 1196`, Codex, Claude Code, ACP `History_*` | 크기 거절·overflow·cold-seed 실패 넘김 | 턴 history 의 front 를 받는다. 꼬리면 commit 하기 전에 전체 목록을 읽고, 자기 목록에서 정한 atom eviction 을 메시지 번호로 전체 목록에 옮긴다(`Keeper_turn_history.whole_for_eviction`). 꼬리만으로 coverage 를 먼저 보지 않는다(아래) | 읽기 실패·`Base_moved` 면 commit 을 건너뛰고 남긴다 |
 | ACP `canonical_source_sha256` `keeper_acp_runtime.ml:2678-2716` | ACP 매 턴 | v2 해시: head 의 메시지 chain 과 저장 전 메시지로 만든다. base 와 상관없다 | — |
 | approval admission, direct continuation, `keeper_input_history_cut.ml` | Gate 해결·재개·native 입력 | 지금처럼 Full 로 읽는다. 그 턴의 history 는 `Full{Rewritten}` 이다. direct continuation 과 입력 대기 응답은 원본과 지금 exact snapshot 을 통째로 읽고 decode 한 뒤 값으로 견준다. chain 으로 견줘도 읽기와 decode 는 그대로라 값 비교를 둔다 | — |
 | `persist_pre_tool_rejects` `keeper_official_client_host.ml:2423-2492` | 거절이 있는 실패 턴 | 닫힌 끝부터의 꼬리 for-save 로드와 꼬리 저장으로 붙인다 | — |
@@ -370,7 +370,10 @@ Keeper_turn_history.t =
   - S3f 로더는 base 를 열린 묶음 뒤에 두지 않는다. 방법은 S3d5 에서 정한다.
     - 하나: 저장할 때 bundle 마다 그 끝에서 도구 묶음이 열려 있는지 적는다. 앞 bundle 에서 열린 묶음이 이어지는 경우도 포함한다. CAS 저장도 `plan_save` 로 계획하므로 같이 적는다. 로더는 열려 있는 끝을 base 로 쓰지 않는다.
     - 다른 하나: 모든 쓰는 쪽이 열린 묶음을 남기지 않음을 보인다.
-- cold-seed 실패 넘김(`keeper_turn_driver_try_provider.ml:3095-3129`)은 요청에 working state 가 없으면 provider 시도마다 compaction 생산자를 부를 수 있다. 그래서 생산자는 꼬리에서 먼저 coverage 를 본다.
+- cold-seed 실패 넘김(`keeper_turn_driver_try_provider.ml:3133-3170`)은 요청에 working state 가 없으면 provider 시도마다 compaction 생산자를 부를 수 있다. 앞 판은 그래서 생산자가 꼬리에서 먼저 coverage 를 본다고 적었다. S3d6 은 그 검사를 두지 않았다.
+  - 생산자가 불리는 일은 드물다. 운영 로그(2026-12-13 하루)에서 Agent Core 생산자가 epoch 을 쓴 것은 58번, 준비한 것은 73번이다. 같은 날 턴의 `checkpoint_load` 는 7,135번이다. 아무것도 쓰지 않은 호출은 로그에 남지 않는다. cold-seed 길은 working state 없이 턴 경계에서 여는 요청마다 앞 턴을 새로 덮으므로, 그 길의 호출은 대개 epoch 을 쓴다.
+  - 꼬리에서 coverage 를 읽는 것은 위 물러남 규칙과 turn ID 가 끊겼다가 다시 나오지 않는다는 데 기댄다. S3c3 측정에서 꼬리 시작 5,860곳 중 1곳이 달랐다. 생산자가 꼬리에서 덮였다고 잘못 읽고 건너뛰면, 덮지 않은 atom 이 보관되지 않은 채 남는다. 드문 호출의 전체 읽기를 아끼려고 그 위험을 지지 않는다. S3f 측정에서 전체 읽기가 잦으면 다시 본다.
+  - 꼬리 턴은 base 앞 메시지도 요청에서 빠진다. 그래서 cold-seed 길은 꼬리에서 빠진 atom 이 없어도 base 가 0 보다 크면 생산자를 부른다. 같은 요청이 전체 이력에서도 base 앞 atom 을 빠뜨리기 때문이다. 같은 까닭으로 working state 가 없을 때 anchor 를 싣는 판단(`anchor_rides`)과 commit 뒤 다시 짜는 판단(`leaves_out_past_working_state`)도 base 가 0 보다 크면 빠진 것이 있다고 본다.
 
 사용자 결정(2026-12-12).
 
@@ -402,7 +405,7 @@ S3d 는 여덟 단계로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8
 | S3d3 | 두 PR 이다. S3d3a: 저장 결과가 head 바이트와 전체 이력의 digest 를 각각 든다(꼬리 저장도 같다). `saved_tool_boundary_is_current` 는 잠금 아래 head 바이트가 그대로면 메시지 디코드를 건너뛴다. 배치가 바뀌면 이력을 검증한 뒤 content digest 가 같을 때만 허용한다. S3d3b: `exact_reference` 와 꼬리 retain 은 턴 자기 증명으로만 만든다 |
 | S3d4 | agent_core `chain_at`·`head_chain`. 증명이 head 의 history 를 들어 base 앞 위치도 segment 와 bundle 하나로 chain 을 낸다. 입력 producer 는 retained head 만 읽고(`load_retained_head`) 턴 history 의 저장 chain 이 그 chain 으로 시작하는지 본다(`Keeper_turn_history.shows_prefix`). 보이지 않으면 retained 를 decode 해 값으로 견준다. 지금 걸리는 매 턴 전체 decode 가 여기서 사라진다 |
 | S3d5 | 세 PR 이다. 소비자마다 꼬리 입구를 두고, 같은 체크포인트에서 꼬리와 전체가 같은 답을 내거나 전체를 요구함을 시험으로 보인다. 부르는 곳은 S3f 다. S3d5a: bridge 가 pending turn 마다 `Closed` mark 를 들고 꼬리 입구가 `Whole_history_required` 를 낸다. S3d5b: hydrate 꼬리 입구가 가장 새 표시 행에서 이어 맞추거나 `Whole_history_required` 를 낸다. S3d5c: 턴 안 forecast 꼬리 입구가 read end, turn log 끝, ledger, seed 중 base 앞에 있는 것을 `Whole_history_required` 로 낸다. 입력 producer 는 꼬리의 저장 chain 이 retained head 를 보이지 못하면 같은 값을 낸다. 꼬리 첫 atom 부터 여는 range 도 preamble 을 붙인다. base 앞 열린 묶음을 막는 방법은 S3f 전에 정한다 |
-| S3d6 | `full_view`. compaction 생산자가 그것과 메시지 번호 eviction 을 받는다 |
+| S3d6 | 두 PR 이다. S3d6a: 저장소가 base 앞 메시지를 읽고(`load_agent_core_before_base`) `Keeper_turn_history.whole` 이 꼬리와 잇는다. atom eviction 은 메시지 번호로 전체 목록에 옮긴다(`Keeper_compaction_atom.eviction_in_whole`). Agent Core 생산자(cold-seed, 크기 한도, 거절 단계)가 driver 의 `history_front` 로 그 위에서 commit 한다. S3d6b: Codex, Claude Code, ACP 생산자 |
 | S3d7 | `persist_pre_tool_rejects` 꼬리 저장. 이미지 판단, identity tool, memory 검색이 history 를 받는다 |
 | S3d8 | ACP 해시 v2 |
 
@@ -421,7 +424,7 @@ S3d 는 여덟 단계로 나눈다. 턴이 전체를 읽는 동안 S3d4 와 S3d8
 | S3c3 | 운영 anchor 를 꼬리와 전체로 풀어 견준다. 코드 없음: 생산자의 `Full` 은 S3d, 꼬리 읽기는 S3f | 측정 통과(위) |
 | S3d | 턴 경로 밖의 소비자가 꼬리를 받거나 `Full` 을 명시한다. 여덟 단계(S3d1~S3d8, 위). 먼저 턴 로드 시간을 운영에서 잰다 | #58475(측정), S3d1 #58533, S3d2 #58549, S3d3a #58578, S3d3b #58617, S3d4 #58663, S3d5a #58737, S3d5b #59113, S3d5c #59313 |
 | S3e | pinned 메시지 저장을 거절하고 v1 anchor 읽기를 지운다 | |
-| S3f | 턴 경로가 꼬리를 읽는다. `prepare_run_context` 가 `Full_required` 를 받으면 for-save 전체 로드로 다시 읽고 이유를 센다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수, 턴 경로가 읽는 메시지 번호 이하이고, 열린 도구 묶음 뒤에 두지 않는다. 입력 producer 는 `prepare_run_context` 뒤 `Keeper_turn_checkpoint.create`(`keeper_agent_run.ml:1810`)에서 돈다. 그래서 그 `Whole_history_required` 는 위 처리기를 못 탄다. `prepare` 는 Owner 명령(`begin_input_checkpoint`)을 먼저 보내므로, S3f 는 견주기만 떼어 전체를 읽고 다시 견준다. 꼬리의 atom 0 을 이력의 처음으로 읽는 곳이 남아 있다. 앞에 뺀 atom 이 없으면 anchor 를 싣지 않는다(`anchor_rides`, `leaves_out_past_working_state`, `keeper_turn_driver_try_provider.ml:1880, 1959`). 응답 기록은 `From_first_atom` 으로 적혀 seed 를 남기지 않는다(`runtime_model_input_tail_window.ml:103`, `keeper_turn_driver_try_provider.ml:3910`, `keeper_carried_front.ml:76-82`). 끝난 turn 이 없으면 인자 참조를 끈다(`keeper_turn_driver_try_provider.ml:2755`). lane 자르기가 없다고 본다(`keeper_official_client_host.ml:469`). Codex·Claude Code 는 rollover anchor 를 싣지 않는다(`keeper_codex_runtime.ml:165, 175`, `keeper_claude_code_runtime.ml:113, 123`). S3f 는 이것들을 `first_message` 로 고친다. 경계 anchor 커밋(`keeper_turn_driver_try_provider.ml:3107`)은 base 앞 메시지를 읽어야 하니, 꼬리에서 어떻게 할지 S3f 전에 정한다. ACP 세션 시작은 턴 중간이라 그 처리기를 못 탄다. 그 hydrate 가 `Whole_history_required` 를 받으면 그 자리에서 디스크의 base 앞 메시지를 읽어 전체로 hydrate 한다(사용자 결정 2026-12-14, 드물고 답이 정확하다. 다시 hydrate 하지 않으면 턴 중간에 저장된 행을 놓치고, hydrate 없이 시작하면 턴이 빠진다). 로드 시간 줄(#58475)로 전후를 잰다 | |
+| S3f | 턴 경로가 꼬리를 읽는다. `prepare_run_context` 가 `Full_required` 를 받으면 for-save 전체 로드로 다시 읽고 이유를 센다. base 를 고르는 로더가 anchor 이름이 꼬리에서 맞지 않으면 물러난다(위 규칙). base 는 마지막 닫힌 turn 의 시작과 pending bridged turn 의 닫힌 개수, 턴 경로가 읽는 메시지 번호 이하이고, 열린 도구 묶음 뒤에 두지 않는다. 입력 producer 는 `prepare_run_context` 뒤 `Keeper_turn_checkpoint.create`(`keeper_agent_run.ml:1810`)에서 돈다. 그래서 그 `Whole_history_required` 는 위 처리기를 못 탄다. `prepare` 는 Owner 명령(`begin_input_checkpoint`)을 먼저 보내므로, S3f 는 견주기만 떼어 전체를 읽고 다시 견준다. 꼬리의 atom 0 을 이력의 처음으로 읽는 곳이 남아 있다(working state 가 없을 때의 `anchor_rides` 와 `leaves_out_past_working_state` 는 S3d6a 에서 고쳤다). 응답 기록은 `From_first_atom` 으로 적혀 seed 를 남기지 않는다(`runtime_model_input_tail_window.ml:103`, `keeper_turn_driver_try_provider.ml:3910`, `keeper_carried_front.ml:76-82`). 끝난 turn 이 없으면 인자 참조를 끈다(`keeper_turn_driver_try_provider.ml:2755`). lane 자르기가 없다고 본다(`keeper_official_client_host.ml:469`). Codex·Claude Code 는 rollover anchor 를 싣지 않는다(`keeper_codex_runtime.ml:165, 175`, `keeper_claude_code_runtime.ml:113, 123`). S3f 는 이것들을 `first_message` 로 고친다. 경계 anchor 커밋(`keeper_turn_driver_try_provider.ml:3107`)은 base 앞 메시지를 읽어야 하니, 꼬리에서 어떻게 할지 S3f 전에 정한다. ACP 세션 시작은 턴 중간이라 그 처리기를 못 탄다. 그 hydrate 가 `Whole_history_required` 를 받으면 그 자리에서 디스크의 base 앞 메시지를 읽어 전체로 hydrate 한다(사용자 결정 2026-12-14, 드물고 답이 정확하다. 다시 hydrate 하지 않으면 턴 중간에 저장된 행을 놓치고, hydrate 없이 시작하면 턴이 빠진다). 로드 시간 줄(#58475)로 전후를 잰다 | |
 
 - S3c1 의 turn 기록 창은 이렇게 바뀐다.
   - `Model_input_front` 의 증인이 메시지 번호를 같이 든다. `At_atom` 과 `After_history` 는 `{message; digest}` 다.

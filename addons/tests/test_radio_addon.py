@@ -2577,6 +2577,62 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(original["id"]))
         self.assertEqual(await self._pump_invitations(), [])
 
+    async def _attempt_prepared_wake(self, exit_code):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        pending, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                    if s["kind"] == SignalKind.PANEL_ASK]
+
+        class NoResponse:
+            returncode = exit_code
+
+            async def communicate(self, _config):
+                return b"\n000", b""
+
+        with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
+              patch.object(patchbay_signal.shutil, "which", return_value="curl"),
+              patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=NoResponse())):
+            await deliver_signal(self.air, self.root, 8935, "radio", pending)
+        return pending["id"]
+
+    async def test_prepared_wake_can_switch_after_connection_refused(self):
+        await self._question_during_music()
+        await self._attempt_prepared_wake(7)
+        self.now += 2
+        await self._attempt_prepared_wake(7)
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+
+    async def test_prepared_wake_connection_refused_cannot_erase_an_earlier_timeout(self):
+        await self._question_during_music()
+        original = await self._attempt_prepared_wake(28)
+        self.now += 2
+        self.assertEqual(await self._attempt_prepared_wake(7), original)
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        await self._restart_for_panel(connected=True)
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args[3:5], ("panel-guest-c", original))
+
+    async def test_prepared_wake_missing_local_key_does_not_pin_an_unsent_invitation(self):
+        import patchbay_signal
+        from worker import pump_signals_once
+
+        await self._question_during_music()
+        with patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+
     async def test_prepared_wake_handoff_rolls_back_with_playout(self):
         await self._question_during_music()
         self.air.wired_outputs.remove("panel-guest-c")
@@ -6043,11 +6099,10 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertTrue(wd["isError"])
         self.assertEqual(wd["_meta"]["io.github.jeong-sik/masc.lane.failure"]["effect"], "proven_pre_effect")
 
-        # Patchbay signal: transient OSError and 401/403/404 must be retryable (terminal=False); 400/409 terminal=True
-        with patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError("not yet")):
-            receipt, terminal = await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d1", "radio_panel_ask")
-        self.assertIsNone(receipt)
-        self.assertFalse(terminal)
+        # A local failure is retryable and proves no request left this process.
+        with (patch.object(patchbay_signal, "signing_key", side_effect=FileNotFoundError("not yet")),
+              self.assertRaises(patchbay_signal.NotSent)):
+            await patchbay_signal.deliver(self.root, 8080, "radio", "mic-host-a", "d1", "radio_panel_ask")
 
         class FakeCurl:
             def __init__(self, code: bytes):

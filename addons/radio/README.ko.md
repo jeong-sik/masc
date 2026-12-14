@@ -124,6 +124,30 @@ FFmpeg가 설치된 방송국에서 `--prepare-panel`과 `--dialogue-model`을 �
 로컬 모니터는 별도 음성으로 맞장구를 재생합니다. 재시작하면 임시 맞장구는 복구하지 않습니다.
 `radio_panel_withdraw`로 출연을 철회하면 아직 남은 맞장구와 답변이 함께 취소됩니다.
 
+### 화자마다 말투와 음성 모델 고르기
+
+운영자는 `--dialogue-model`로 기본 음성 모델을 선택하고, 외부 `station.toml`에서 원하는 화자만 따로 설정할 수 있습니다.
+아래 예시는 진행자에게 워크스페이스 음성을, 음악 패널에게 부산 말투와 전용 목소리를 지정합니다.
+
+```toml
+[participants.speech.radio-dj]
+direction = "방금 들은 대목 하나에 기대어 짧게 묻고, 답에서 새로 나온 단어로 다음 질문을 여세요."
+models = ["runtime", "supertonic"]
+supertonic_voice = "F2"
+
+[participants.speech.music-sensei]
+dialect = "부산·경남. 평소 대화처럼 가볍게."
+direction = "살짝 건방진 음반 수집가. 상대의 한마디를 받아치고, 다시 들으면 찾을 소리 하나를 짚으세요."
+models = ["eleven_flash_v2_5", "supertonic"]
+supertonic_voice = "M2"
+```
+
+- `radio_status.my_speech`와 본인의 `radio_inbox`에만 말투 지침이 보입니다. Keeper가 자기 말로 쓰고 동의한 대사만 합성합니다.
+- `models`에 적은 순서대로 시도하고 성공하면 멈춥니다. 목록 밖의 macOS 시스템 음성으로 바뀌지 않습니다. `runtime`의 실제 음성은 워크스페이스 설정을 따릅니다.
+- ElevenLabs를 쓸 때는 `voices.json`에 해당 화자의 음성 ID를 직접 등록하세요. 전용 음성이 없으면 다음 모델로 넘어갑니다. 화자별로 한국어 발음과 억양을 먼저 들어보세요.
+- `supertonic`에는 `--voice-python`, `--voice-model-dir`, FFmpeg와 설치한 모델의 프리셋이 필요합니다. 대담 외 일반 진행 멘트도 당사자의 모델 목록을 사용합니다. 광고와 방송국 공지는 기존 설정을 유지합니다.
+- 지역 이름은 대본 지침입니다. 음성의 실제 억양은 녹음과 모델에 달려 있습니다. 한 문장에 여러 지역 표현을 섞지 말고 지역 화자의 검토를 거쳐 방송하세요.
+
 ## 운영자가 처음 한 번 설정할 것
 
 MASC를 재시작하는 동안에도 공개 주소를 유지하려면

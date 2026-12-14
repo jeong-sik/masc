@@ -2228,6 +2228,24 @@ id = "cinema" """))
         self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "skipped")
         self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
 
+    async def test_only_the_speaker_gets_their_private_dialect_and_editorial_direction(self):
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+dialect = "부산"
+direction = "리듬의 구체적인 차이 한 가지를 짚어주세요."
+models = ["supertonic"]
+supertonic_voice = "M2"
+""", encoding="utf-8")
+        self.config.reload_strict()
+        await self._question_during_music()
+        guest = await self._call_keeper("guest-c", "radio_inbox", {})
+        profile = guest["structuredContent"]["questions"][0]["my_speech"]
+        self.assertEqual(profile, {"dialect": "부산", "direction": "리듬의 구체적인 차이 한 가지를 짚어주세요."})
+        for who in ("host-a", "guest-c"):
+            status = (await self._call_keeper(who, "radio_status", {"channel": "main"}))["structuredContent"]
+            self.assertEqual(status["my_speech"], profile if who == "guest-c" else {})
+        self.assertNotIn("부산", json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+
     async def test_host_can_pick_up_an_accepted_turn_without_the_music_lead(self):
         self.air.dialogue_voice = self.voice
         turn = await self._question_during_music()

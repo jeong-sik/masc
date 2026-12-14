@@ -80,7 +80,7 @@ from spotify_bridge import Soloist, SpotifySync
 from stage import CUE_MODES
 from station_breaks import load_breaks
 from store import LIVE_ONLY_SIGNALS, MAX_SEED_BYTES, RadioStore
-from voice import DialogueChime, DialogueModel, VoiceSynthesizer
+from voice import DialogueChime, DialogueModel, DialogueVoices, VoiceSynthesizer
 
 LOG = logging.getLogger("radio.worker")
 
@@ -869,6 +869,7 @@ class RadioWorker:
             },
             "now": int(now),
             "my_active_shift": my_active_shift,
+            "my_speech": st.speech[actor].directions() if actor in st.speech else {},
             "channels": channels_summary,
             "channel": {
                 "id": ch.id,
@@ -998,6 +999,7 @@ class RadioWorker:
                 "guest": ask["guest"],
                 "question": ask["prompt"],
                 "phase": "preparing" if preparing else "live",
+                "my_speech": st.speech[actor].directions() if actor in st.speech else {},
                 "show": show_info,
                 "co_panelists": co_panelists,
                 "thread_participants": participants,
@@ -2584,9 +2586,7 @@ async def run_station(args, sock):
         )
         voice = VoiceSynthesizer(**voice_options)
         dialogue_model = getattr(args, "dialogue_model", None)
-        dialogue_voice = (
-            VoiceSynthesizer(**voice_options, dialogue_model=dialogue_model) if dialogue_model else None
-        )
+        dialogue_voice = DialogueVoices(config, dialogue_model, **voice_options) if dialogue_model else None
         dialogue_chime = None
         if getattr(args, "dialogue_chime", False):
             dialogue_chime = await asyncio.to_thread(DialogueChime.prepare, voice.ffmpeg)
@@ -2709,7 +2709,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--prepare-panel", action="store_true",
                         help="Invite the named panel Keeper when a question is ready in the live queue")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),
-                        help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
+                        help="Enable voice profiles with a default workspace, Supertonic or ElevenLabs dialogue model")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS installed")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic ONNX model directory")

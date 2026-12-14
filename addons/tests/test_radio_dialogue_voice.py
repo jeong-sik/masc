@@ -16,7 +16,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "radio"))
 
 import voice
-from voice import DialogueModel, VoiceSynthesizer
+from models import LiveConfig, SpeechProfile
+from voice import DialogueModel, DialogueVoices, VoiceSynthesizer
 
 try:
     import aiohttp
@@ -119,6 +120,93 @@ class RuntimeMasteringTests(unittest.TestCase):
             self.assertFalse(synth._synth_runtime_tts_sync("guest", LINE, dest))
             master.assert_not_called()
             self.assertFalse(dest.exists())
+
+
+class SpeakerRouteTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.path = self.root / "station.toml"
+        self.path.write_text("""
+[participants]
+hosts = ["host-a"]
+panelists = ["guest-c"]
+[participants.speech.host-a]
+models = ["supertonic"]
+supertonic_voice = "F2"
+[participants.speech.guest-c]
+models = ["eleven_flash_v2_5", "runtime", "supertonic"]
+supertonic_voice = "M2"
+dialect = "경남"
+""", encoding="utf-8")
+        self.path.chmod(0o600)
+        self.config = LiveConfig(self.root)
+        self.voices = DialogueVoices(self.config, "runtime", audio_dir=self.root)
+
+    async def test_configured_order_preserves_voice_and_does_not_fall_through_to_system_speech(self):
+        attempts = []
+
+        def renderer(client, speaker, words, target, *args, **kwargs):
+            attempts.append((client.dialogue_model, client.supertonic_voice, speaker, words))
+            return False
+
+        with (
+            patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", renderer),
+            patch.object(VoiceSynthesizer, "_synth_supertonic_sync", renderer),
+            patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", renderer),
+            patch.object(VoiceSynthesizer, "_synth_macos_say_sync") as system,
+        ):
+            self.assertIsNone((await self.voices.synthesize("guest-c", LINE))[0])
+            self.assertEqual(attempts, [
+                ("eleven_flash_v2_5", None, "guest-c", LINE),
+                ("runtime", None, "guest-c", LINE),
+                ("supertonic", "M2", "guest-c", LINE),
+            ])
+            attempts.clear()
+            await self.voices.synthesize("host-a", LINE)
+            self.assertEqual(attempts, [("supertonic", "F2", "host-a", LINE)])
+            system.assert_not_called()
+
+    async def test_explicit_flash_voice_uses_only_its_own_id_and_never_reads_directions_on_air(self):
+        path = self.root / "voices.json"
+        path.write_text(json.dumps({"station": "stationVoice02"}))
+        path.chmod(0o600)
+        client = DialogueVoices(self.config, "runtime", audio_dir=self.root, voices_path=path)
+        with (
+            patch.object(VoiceSynthesizer, "_elevenlabs_key", return_value="fixture"),
+            patch("voice.urllib.request.urlopen", return_value=response()) as post,
+            patch.object(VoiceSynthesizer, "_master_audio_bytes", return_value=MP3),
+        ):
+            self.assertIsNone((await client.synthesize("guest-c", LINE))[0])
+            post.assert_not_called()
+            path.write_text(json.dumps({"guest-c": VOICE}))
+            self.assertTrue((await client.synthesize("guest-c", LINE))[0])
+            post.assert_called_once()
+            self.assertEqual(json.loads(post.call_args.args[0].data)["text"], LINE)
+
+    async def test_presets_are_isolated_across_config_reload_and_cache_hits(self):
+        calls = []
+
+        def render(client, speaker, words, dest, *args, **kwargs):
+            calls.append(client.supertonic_voice)
+            dest.write_bytes(MP3)
+            return True
+
+        with patch.object(VoiceSynthesizer, "_synth_supertonic_sync", render):
+            first, _ = await self.voices.synthesize("host-a", LINE)
+            self.path.write_text(self.path.read_text().replace('"F2"', '"F4"'))
+            self.config.reload_strict()
+            second, _ = await self.voices.synthesize("host-a", LINE)
+            self.assertNotEqual(first, second)
+            self.assertEqual(calls, ["F2", "F4"])
+
+    def test_invalid_profiles_never_turn_into_an_unrequested_model_or_executable(self):
+        for item in ({"models": []}, {"models": ["runtime", "runtime"]}, {"models": ["unknown"]},
+                     {"models": ["supertonic"], "supertonic_voice": "../voice"},
+                     {"models": ["runtime"], "supertonic_voice": "M2"}, {"direction": "[stage]"}):
+            with self.subTest(profile=item), self.assertRaises(ValueError):
+                SpeechProfile.parse(item)
 
 
 class DialogueTests(unittest.IsolatedAsyncioTestCase):

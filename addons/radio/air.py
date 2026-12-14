@@ -68,7 +68,7 @@ from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
-from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
+from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
@@ -266,7 +266,7 @@ class AirEngine:
         config: LiveConfig,
         voice: VoiceSynthesizer,
         *,
-        dialogue_voice: VoiceSynthesizer | None = None,
+        dialogue_voice: DialogueVoices | VoiceSynthesizer | None = None,
         dialogue_chime: DialogueChime | None = None,
         prepare_panel: bool = False,
         local_playback: LocalPlayback | None = None,
@@ -2441,10 +2441,12 @@ class AirEngine:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
-        if self.dialogue_voice and effective_thread_id is not None:
+        profile = st.speech.get(speaker)
+        if self.dialogue_voice and (effective_thread_id is not None or (profile and profile.models)):
+            timing = (self._host_timing(ch, effective_thread_id, clean_guest, ts)
+                      if effective_thread_id is not None else SpeechTiming.NORMAL)
             audio_file, dur = await self.dialogue_voice.synthesize(
-                speaker, words, key=audio_key, language=st.language,
-                timing=self._host_timing(ch, effective_thread_id, clean_guest, ts),
+                speaker, words, key=audio_key, language=st.language, timing=timing,
             )
         else:
             audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)

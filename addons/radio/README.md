@@ -945,6 +945,7 @@ spots retain their existing profiles.
 | --- | --- |
 | `--dialogue-model runtime` | Use `masc voice-render --agent <speaker>` first. The [workspace TTS configuration](../../docs/VOICE-RUNBOOK.md) selects the voice for each Keeper, including OpenAI-compatible endpoints. The worker needs `masc` on its PATH and access to the workspace server. |
 | `--dialogue-model eleven_flash_v2_5` | Use the [ElevenLabs streaming TTS endpoint](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) and the station language. |
+| `--dialogue-model supertonic` | Use local Supertonic only. Supply `--voice-python`, `--voice-model-dir` and FFmpeg. The helper uses two CPU threads for inference and no automatic downloads. |
 | `--dialogue-model eleven_v4_turbo` | Use the [ElevenLabs dialogue WebSocket](https://elevenlabs.io/docs/eleven-api/guides/how-to/websockets/realtime-tdd). Install `aiohttp` in the worker's Python environment. |
 
 Both ElevenLabs options use the existing key and speaker mappings in
@@ -958,6 +959,17 @@ WebSocket clip is queued. A failed render leaves the turn uncommitted
 and an open invitation available for retry. Rehearsal cannot publish a
 reply to a live invitation. Use `--runtime-tts` to include the workspace
 fallback for direct ElevenLabs calls.
+
+With a dialogue model enabled, `[participants.speech.<handle>]` in the
+external station TOML can set a private `dialect` and `direction` and an
+ordered `models` list of dialogue model IDs. The list is exhaustive for that
+speaker's own introductions and dialogue. Each listed ElevenLabs model
+requires a direct speaker mapping in `voices.json`. The local model accepts
+`supertonic_voice` such as `F2`. The workspace controls routing within
+`runtime`. Profiles without a model list keep the installed defaults.
+Only the speaker sees the wording guidance via `my_speech`. The renderer
+receives the actual line. Audition each voice for the intended accent.
+See the [Korean station example](README.ko.md#화자마다-말투와-음성-모델-고르기).
 
 Add `--prepare-panel` to the installer or worker to send the named guest
 a single Patchbay cue when a live question has been rendered and queued,

@@ -85,11 +85,18 @@ let write_whole path contents =
 
 (* An object whose keys are all in [allowed]. A key outside it is a refusal:
    a hand-edited "clientSecret" read past would make a confidential client a
-   public one. *)
+   public one. Only a path that does not exist is no file. One that cannot be
+   reached -- a directory on the way that is a file, or that this user may
+   not enter -- is an error: reading it as no app would log an account in
+   with the default account's app. *)
 let read_json ~allowed path =
   match In_channel.with_open_bin path In_channel.input_all with
-  | exception Sys_error _ when not (Sys.file_exists path) -> Ok None
-  | exception Sys_error message -> Error message
+  | exception Sys_error message ->
+    (match Unix.stat path with
+     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok None
+     | exception Unix.Unix_error (err, _, _) ->
+       Error (Printf.sprintf "%s: %s" path (Unix.error_message err))
+     | (_ : Unix.stats) -> Error message)
   | contents ->
     (match Yojson.Safe.from_string contents with
      | exception Yojson.Json_error detail -> Error (Printf.sprintf "%s: %s" path detail)
@@ -208,8 +215,9 @@ let save_app ~identity_dir ~provider ~account (app : App.t) =
 let kind_app = "operator_app"
 let kind_registered = "registered"
 
-(* The default account's app is written without [app_account], so a record
-   made before apps were filed per account reads as what it was. *)
+(* A record of the default account's app has no [app_account]; any other
+   account's names it. One spelling each, so the reader refuses an explicit
+   "default". *)
 let binding_to_json = function
   | Bound_to_app { client_id; app_account } ->
     `Assoc
@@ -246,9 +254,13 @@ let load_binding ~path =
          match List.assoc_opt "app_account" fields with
          | None -> Ok Keeper_oauth_account.default
          | Some (`String name) ->
-           Result.map_error
-             (Printf.sprintf "%s: app_account: %s" path)
-             (Keeper_oauth_account.of_string name)
+           (match Keeper_oauth_account.of_string name with
+            | Error problem -> Error (Printf.sprintf "%s: app_account: %s" path problem)
+            | Ok account when Keeper_oauth_account.is_default account ->
+              Error
+                (Printf.sprintf "%s: app_account is written only for an account other than default"
+                   path)
+            | Ok account -> Ok account)
          | Some _ -> Error (Printf.sprintf "%s: app_account must be a string" path)
        in
        Ok (Some (Bound_to_app { client_id; app_account }))

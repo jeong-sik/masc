@@ -8,10 +8,11 @@
     the same authorization server share it, so one Google app answers for all
     eight of its resources. An account name files an app apart because some
     apps sign in only one account -- a Google app made in personal mode
-    authorizes only the Google account that made it. It is kept under
-    [identity/apps/], the default account's where it always was. The account
-    name is the install's, not a Keeper's: two Keepers that both name an
-    account [work] use the same [work] app.
+    authorizes only the Google account that made it. The default account's
+    app is [identity/apps/<group>.json] and any other account's
+    [identity/apps/<account>/<group>.json]. The account name is the
+    install's, not a Keeper's: two Keepers that both name an account [work]
+    use the same [work] app.
 
     A client this install registered (RFC 7591) belongs to the login that
     registered it. Every login that has no app to use registers a fresh one,
@@ -127,8 +128,8 @@ type binding =
       (** The login used the operator's app filed under [app_account]. Its
           secret is read from that app when it is needed, so an operator who
           rotates the secret of the same app does not strand the Keepers that
-          logged in with it. Written without [app_account] for the default
-          account. *)
+          logged in with it. The record of the default account's app has no
+          [app_account]; a record naming ["default"] is refused. *)
   | Bound_to_registered of Registered.t
       (** The login registered this client for itself. *)
 

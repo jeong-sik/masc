@@ -2403,10 +2403,10 @@ let test_a_binding_that_says_something_else_is_refused () =
     ; {|{"kind":"registered","client_id":"  "}|}
     ; {|{"kind":"operator_app","client_id":"x","app_account":"Work"}|}
     ; {|{"kind":"operator_app","client_id":"x","app_account":7}|}
+    ; {|{"kind":"operator_app","client_id":"x","app_account":"default"}|}
     ]
 
-(* A record written before apps were filed per account names no account and
-   is the default app's; the default app's record is still written that way. *)
+(* The record of the default account's app has no app_account. *)
 let test_the_default_apps_record_names_no_account () =
   let path = Filename.concat (temp_dir ()) "binding.json" in
   Out_channel.with_open_bin path (fun oc ->
@@ -2473,6 +2473,14 @@ let test_an_unreadable_account_app_stops_the_login () =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc {|{"client_id":"  "}|});
   check Alcotest.bool "the damaged file is the answer" true
     (match Store.app_for_login ~identity_dir ~provider ~account:work with
+     | Error _ -> true
+     | Ok _ -> false);
+  (* A path that cannot be reached is not a path with nothing at it. *)
+  let home = account_or_fail "home" in
+  let home_dir = Filename.dirname (Store.app_path ~identity_dir ~provider ~account:home) in
+  Out_channel.with_open_bin home_dir (fun oc -> Out_channel.output_string oc "not a directory");
+  check Alcotest.bool "an account directory that is a file is not no app" true
+    (match Store.app_for_login ~identity_dir ~provider ~account:home with
      | Error _ -> true
      | Ok _ -> false)
 

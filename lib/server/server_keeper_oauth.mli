@@ -40,8 +40,9 @@ val declarations_json :
     ["on_file"], ["none"], or ["problem"]. The last also carries the store's
     [problem]. It also carries [apps: [{account, app_state}]], the default
     account first and then every account name with an app filed for this
-    provider's group; an account not listed logs in with the default
-    account's app. A provider declaring [client_setup] carries it as
+    provider's group. An account not listed logs in with the default
+    account's app, and with no default app either it registers a client
+    for its login where the provider allows that. A provider declaring [client_setup] carries it as
     [{url, steps, limits}], each step tagged by [look] the way
     {!Keeper_oauth_provider.setup_step} is, so a screen can show how to make
     the app before any Keeper is picked. A declaration nobody can read is

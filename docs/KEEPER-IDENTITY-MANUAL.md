@@ -72,6 +72,8 @@ the Keeper uses for that account:
 `{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
 
 - An account with no app of its own logs in with the `default` account's.
+  With no `default` app either, each login registers a client of its own;
+  Google takes no registration, so a Google login stops there.
 - A login records the app it used, and renewal and revocation use that app.
   Entering a `work` app later does not cut off a `work` login made with the
   `default` app; log in as `work` again to move it to the `work` app.

@@ -386,6 +386,37 @@ let test_compact_witness () =
       Alcotest.(check bool) "witness binds the producer" true (Result.is_error (send base_path changed))
     | _ -> Alcotest.fail "expected approval")
 
+let test_turn_compact_replay () =
+  with_workspace (fun base_path ->
+    check Verdict_pending (send base_path (approved "old"));
+    let selection = List.hd (pending base_path) in
+    complete base_path;
+    ok (project base_path);
+    let receipt = Option.get (S.last_transition (load base_path)) in
+    check Verdict_pending (send base_path (approved "recent"));
+    complete base_path;
+    ok (P.project_transition_outbox_result ~base_path ~keeper_name
+      ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true));
+    let state = load base_path in
+    let replay = S.terminalize_pending_turn_completed ~applied_at:8. ~selection in
+    (match ok (replay state) with
+     | same, Transition_already_applied prior ->
+       Alcotest.(check bool) "original receipt and timestamp" true
+         (same = state && prior = receipt && S.transition_receipt_is_projected receipt state)
+     | _ -> Alcotest.fail "old turn was applied again");
+    let rec damage = function
+      | `Assoc fields when List.mem_assoc "transition_ref" fields ->
+        `Assoc (List.map (function "source_arrived_at", _ -> "source_arrived_at", `Float 8.
+                                 | field -> field) fields)
+      | `Assoc fields -> `Assoc (List.map (fun (k, v) -> k, damage v) fields)
+      | `List items -> `List (List.map damage items)
+      | value -> value in
+    let altered = ok (S.of_yojson (damage (S.to_yojson state))) in
+    Alcotest.(check bool) "changed arrival cannot retire the original WAL" false
+      (S.transition_receipt_is_projected receipt altered);
+    Alcotest.(check bool) "changed arrival cannot confirm the turn" true
+      (Result.is_error (replay altered)))
+
 let prepare_transfer base_path =
   let source = approved "task-outgoing" in
   check Verdict_pending (send base_path source);
@@ -865,6 +896,7 @@ let () =
       ; Alcotest.test_case "unrelated write cannot discard transition WAL" `Quick test_competing_write
       ; Alcotest.test_case "out-of-order projection requires complete checkpoint" `Quick test_out_of_order_projection
       ; Alcotest.test_case "read-time WAL retirement requires sync" `Quick test_read_time_retirement
+      ; Alcotest.test_case "turn and WAL require the entire witness" `Quick test_turn_compact_replay
       ; Alcotest.test_case "retained compact witness" `Quick test_compact_witness
       ; Alcotest.test_case "pending, terminal and displaced" `Quick test_delivery_stages
       ; Alcotest.test_case "failed receipt keeps the transition" `Quick test_receipt_failure_preserves_outbox

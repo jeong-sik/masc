@@ -322,11 +322,10 @@ let execute_cancellation ~base_path ~keeper_name prepared =
     |> transition_outcome cancellation.source)
 ;;
 
-let target_projection_failure_json source_result detail =
-  let receipt = transition_receipt source_result in
+let target_projection_failure_json transition_id detail =
   `Assoc
     [ "status", `String "committed_followup_failed"
-    ; "transition_id", `String receipt.transition_id
+    ; "transition_id", `String transition_id
     ; "stage", `String "target_projection"
     ; "detail", `String detail
     ]
@@ -334,9 +333,59 @@ let target_projection_failure_json source_result detail =
 
 let target_projection_failure source source_result detail =
   { audit_source = Some (audit_source_of_stimulus source)
-  ; response = target_projection_failure_json source_result detail
+  ; response = target_projection_failure_json (transition_receipt source_result).transition_id detail
   ; completion = Committed_followup_failed
   }
+;;
+
+let with_transfer_fences ~config ~base_path ~keeper_name ~target_keeper execute_fenced =
+  match
+    Keeper_shutdown_intake_fence.run_transfer_intake_if_open
+      ~base_path
+      ~from_keeper:keeper_name
+      ~to_keeper:target_keeper
+      (fun ~source_intake_token ~target_intake_token ->
+         Schedule_store.with_ledger_lock config (fun () ->
+           execute_fenced ~source_intake_token ~target_intake_token))
+  with
+  | Keeper_shutdown_intake_fence.Transfer_intake_committed result -> result
+  | Keeper_shutdown_intake_fence.Transfer_intake_source_shutdown_reserved operation_id ->
+    Error
+      (Keeper_registry_event_queue.transfer_pending_error_to_string
+         (Keeper_registry_event_queue.Transfer_pending_shutdown_reserved operation_id))
+  | Keeper_shutdown_intake_fence.Transfer_intake_target_shutdown_reserved operation_id ->
+    Error
+      (Printf.sprintf
+         "target Keeper shutdown owns durable intake operation=%s"
+         (Keeper_shutdown_types.Operation_id.to_string operation_id))
+;;
+
+let place_transfer ~base_path ~target_intake_token (transfer : Keeper_registry_event_queue.accepted_transfer) =
+  match
+    Keeper_registry_event_queue.project_accepted_transfer_durable_result
+      ~intake_token:target_intake_token
+      ~base_path
+      transfer.to_keeper
+      ~transfer
+  with
+  | Keeper_registry_event_queue.Transfer_projection_committed
+  | Keeper_registry_event_queue.Transfer_projection_already_committed ->
+    ignore
+      (Keeper_registry.wakeup_running
+         ~intent:Keeper_registry.Broadcast_signal
+         ~base_path
+         transfer.to_keeper :
+         Keeper_registry.wakeup_outcome);
+    Ok ()
+  | Keeper_registry_event_queue.Transfer_projection_storage_error detail ->
+    Error detail
+  | Keeper_registry_event_queue.Transfer_projection_target_unavailable error ->
+    Error (Keeper_registry_event_queue.transfer_target_error_to_string error)
+  | Keeper_registry_event_queue.Transfer_projection_shutdown_reserved operation_id ->
+    Error
+      (Printf.sprintf
+         "target Keeper shutdown owns durable intake operation=%s"
+         (Keeper_shutdown_types.Operation_id.to_string operation_id))
 ;;
 
 let execute_transfer ~config ~base_path ~keeper_name prepared =
@@ -384,31 +433,7 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
             when accepted = transfer && Float.equal applied_at (transition_receipt source_result).applied_at ->
             Ok ()
           | Some _ -> Error "paused-work receipt conflicts with the source transfer" in
-        match
-          Keeper_registry_event_queue.project_accepted_transfer_durable_result
-            ~intake_token:target_intake_token
-            ~base_path
-            transfer.to_keeper
-            ~transfer
-        with
-        | Keeper_registry_event_queue.Transfer_projection_committed
-        | Keeper_registry_event_queue.Transfer_projection_already_committed ->
-          ignore
-            (Keeper_registry.wakeup_running
-               ~intent:Keeper_registry.Broadcast_signal
-               ~base_path
-               transfer.to_keeper :
-               Keeper_registry.wakeup_outcome);
-          Ok ()
-        | Keeper_registry_event_queue.Transfer_projection_storage_error detail ->
-          Error detail
-        | Keeper_registry_event_queue.Transfer_projection_target_unavailable error ->
-          Error (Keeper_registry_event_queue.transfer_target_error_to_string error)
-        | Keeper_registry_event_queue.Transfer_projection_shutdown_reserved operation_id ->
-          Error
-            (Printf.sprintf
-               "target Keeper shutdown owns durable intake operation=%s"
-               (Keeper_shutdown_types.Operation_id.to_string operation_id))
+        place_transfer ~base_path ~target_intake_token transfer
       in
       let project () =
         match project_transition_result ~base_path ~keeper_name source_result with
@@ -424,25 +449,69 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
        | Source_pending ((), result) | Complete ((), result) ->
          Ok (transition_outcome transfer.source result))
   in
-  match
-    Keeper_shutdown_intake_fence.run_transfer_intake_if_open
-      ~base_path
-      ~from_keeper:keeper_name
-      ~to_keeper:transfer.to_keeper
-      (fun ~source_intake_token ~target_intake_token ->
-         Schedule_store.with_ledger_lock config (fun () ->
-           execute_fenced ~source_intake_token ~target_intake_token))
-  with
-  | Keeper_shutdown_intake_fence.Transfer_intake_committed result -> result
-  | Keeper_shutdown_intake_fence.Transfer_intake_source_shutdown_reserved operation_id ->
-    Error
-      (Keeper_registry_event_queue.transfer_pending_error_to_string
-         (Keeper_registry_event_queue.Transfer_pending_shutdown_reserved operation_id))
-  | Keeper_shutdown_intake_fence.Transfer_intake_target_shutdown_reserved operation_id ->
-    Error
-      (Printf.sprintf
-         "target Keeper shutdown owns durable intake operation=%s"
-         (Keeper_shutdown_types.Operation_id.to_string operation_id))
+  with_transfer_fences ~config ~base_path ~keeper_name
+    ~target_keeper:transfer.to_keeper execute_fenced
+;;
+
+(* An older sender could compact the source receipt before installing
+   the target. A witness alone cannot reconstruct the original payload.
+   A matching paused-work intent can. Otherwise confirm an existing binding
+   without granting permission to insert a new destination entry. *)
+let replay_projected_transfer ~config ~base_path ~keeper_name ~target_keeper
+      (witness : Keeper_event_queue_state.projected_disposition_witness) =
+  let module S = Keeper_event_queue_state in
+  let module P = Keeper_event_queue_persistence in
+  let operator_operation_id = witness.operator_operation_id in
+  let restore ~source_intake_token:_ ~target_intake_token =
+    let* source = P.validate_existing_state_read_only_result ~base_path ~keeper_name in
+    let* () =
+      if S.prior_disposition_by_operation_id operator_operation_id source
+         = Some (S.Projected_witness witness)
+      then Ok ()
+      else Error "source transfer evidence changed before confirmation"
+    in
+    let* intent =
+      Keeper_paused_work_transfer_transaction.confirmed_transfer_result
+        config ~from_keeper:keeper_name ~operator_operation_id
+    in
+    let* bindings =
+      match intent with
+      | Some _ -> Ok []
+      | None ->
+        let* target =
+          P.validate_existing_state_read_only_result ~base_path ~keeper_name:target_keeper
+        in
+        Ok (S.accepted_transfer_projections target
+            |> List.filter_map (fun (transfer : P.accepted_transfer) ->
+              if String.equal transfer.from_keeper keeper_name
+                 && String.equal transfer.operator_operation_id operator_operation_id
+              then Some (transfer, witness.applied_at)
+              else None))
+    in
+    let matches (transfer, applied_at) =
+      let receipt : S.transition_receipt =
+        { transition_id = witness.transition_id
+        ; event_id = witness.event_id
+        ; applied_at
+        ; transition = Transfer_accepted transfer
+        }
+      in
+      S.durable_of_projected_receipt receipt = S.Projected_witness witness
+    in
+    match Keeper_event_queue_transition_laws.Restoration.decide matches intent bindings with
+    | Install (transfer, _) -> place_transfer ~base_path ~target_intake_token transfer
+    | Confirm (transfer, _) ->
+      Keeper_registry_event_queue.confirm_bound_transfer_result
+        ~intake_token:target_intake_token ~base_path ~transfer
+    | Incomplete -> Error "compact source transfer lacks matching delivery evidence"
+  in
+  match with_transfer_fences ~config ~base_path ~keeper_name ~target_keeper restore with
+  | Ok () -> projected_outcome witness
+  | Error detail ->
+    { audit_source = Some (audit_source_of_witness witness)
+    ; response = target_projection_failure_json witness.transition_id detail
+    ; completion = Committed_followup_failed
+    }
 ;;
 
 let execute_reprioritization
@@ -542,7 +611,7 @@ let replay_committed_request ~config ~base_path ~keeper_name request =
     (match prepared with
      | None -> Ok None
      | Some (Transfer_projected witness) ->
-       Ok (Some (projected_outcome witness))
+       Ok (Some (replay_projected_transfer ~config ~base_path ~keeper_name ~target_keeper witness))
      | Some (Transfer_current prepared) ->
        execute_transfer ~config ~base_path ~keeper_name prepared
        |> Result.map Option.some)
@@ -626,7 +695,7 @@ let run_admitted_request
       in
       (match prepared with
        | Transfer_projected witness ->
-         Ok (projected_outcome witness)
+         Ok (replay_projected_transfer ~config ~base_path ~keeper_name ~target_keeper witness)
        | Transfer_current prepared ->
          execute_transfer ~config ~base_path ~keeper_name prepared)
   | Reprioritize { source_ref; source_incarnation; urgency } ->

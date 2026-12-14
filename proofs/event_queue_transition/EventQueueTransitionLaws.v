@@ -1418,3 +1418,63 @@ Theorem first_delivery fresh eligible :
 Proof. destruct fresh, eligible; reflexivity. Qed.
 
 End TransferAdmission.
+
+(** Older versions could retire the source before the destination was
+    confirmed. The compact source proves a past submission. Only a
+    matching full intent can still authorize installation. A matching
+    destination copy, even one already consumed, permits confirmation. *)
+Module Restoration.
+Inductive decision (A : Type) :=
+  | Install (intent : A) | Confirm (binding : A) | Incomplete.
+Arguments Install {A} _.
+Arguments Confirm {A} _.
+Arguments Incomplete {A}.
+
+Section Witness.
+Context {A : Type}.
+Variable matches : A -> bool.
+
+Definition decide (intent : option A) (bindings : list A) :=
+  match intent with
+  | Some i => if matches i then Install i else Incomplete
+  | None =>
+    match find matches bindings with
+    | Some b => Confirm b
+    | None => Incomplete
+    end
+  end.
+
+Theorem install_iff intent bindings i :
+  decide intent bindings = Install i <-> intent = Some i /\ matches i = true.
+Proof.
+  split.
+  - unfold decide. destruct intent as [j|].
+    + destruct (matches j) eqn:E; [|discriminate]. intro H. inversion H; subst. auto.
+    + destruct (find matches bindings); discriminate.
+  - intros [-> Match]. unfold decide. now rewrite Match.
+Qed.
+
+Theorem confirm_iff intent bindings b :
+  decide intent bindings = Confirm b <->
+  intent = None /\ find matches bindings = Some b.
+Proof.
+  split.
+  - unfold decide. destruct intent as [i|].
+    + destruct (matches i); discriminate.
+    + destruct (find matches bindings); intuition congruence.
+  - intros [-> Found]. unfold decide. now rewrite Found.
+Qed.
+
+Theorem confirm_has_evidence intent bindings b :
+  decide intent bindings = Confirm b -> In b bindings /\ matches b = true.
+Proof. rewrite confirm_iff. intros [_ Found]. now apply find_some. Qed.
+
+Theorem intent_mismatch i bindings :
+  matches i = false -> decide (Some i) bindings = Incomplete.
+Proof. intro E. unfold decide. now rewrite E. Qed.
+
+Theorem compact_alone : decide None [] = Incomplete.
+Proof. reflexivity. Qed.
+
+End Witness.
+End Restoration.

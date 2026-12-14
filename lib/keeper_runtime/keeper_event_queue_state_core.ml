@@ -412,15 +412,18 @@ let durable_operation_id = function
 ;;
 
 let witness_receipt_for_exact_transition witness transition =
-  if String.equal witness.transition_ref (transition_ref transition)
-  then
-    Ok
-      { transition_id = witness.transition_id
-      ; event_id = witness.event_id
-      ; applied_at = witness.applied_at
-      ; transition
-      }
-  else Error "projected disposition transition fingerprint conflicts"
+  (* The digest does not cover the denormalized fields alongside it.
+     Reconstruct those from the supplied transition before using them. *)
+  let receipt =
+    { transition_id = witness.transition_id
+    ; event_id = witness.event_id
+    ; applied_at = witness.applied_at
+    ; transition
+    }
+  in
+  if witness_of_receipt receipt = witness
+  then Ok receipt
+  else Error "projected disposition conflicts with reconstructed receipt"
 ;;
 
 let durable_matches_receipt disposition (receipt : transition_receipt) =
@@ -432,9 +435,7 @@ let durable_matches_receipt disposition (receipt : transition_receipt) =
     && current.transition = receipt.transition
   | Projected_witness witness ->
     String.equal witness.transition_id receipt.transition_id
-    && String.equal witness.event_id receipt.event_id
-    && Float.equal witness.applied_at receipt.applied_at
-    && String.equal witness.transition_ref (transition_ref receipt.transition)
+    && witness_of_receipt receipt = witness
 ;;
 
 let transition_receipt_is_projected receipt state =
@@ -1286,6 +1287,9 @@ let transfer_pending_accepted
 ;;
 
 let accepted_pending_source_terminal_ack_replay source_terminal state =
+  (* The fingerprint encodes only the terminal kind. Its typed receipt
+     must also agree with the full payload supplied on replay. *)
+  let* () = validate_accepted_source_terminal source_terminal in
   accepted_pending_replay
     ~kind:Keeper_event_queue_transition_laws.TK_Ack_terminal
     ~requested:(Ack_source_terminal source_terminal)
@@ -1343,7 +1347,6 @@ let ack_pending_source_terminal
   | Error _ as error -> error
   | Ok (Some receipt) -> Ok (state, Transition_already_applied receipt)
   | Ok None ->
-    let* () = validate_accepted_source_terminal source_terminal in
     let* () =
       (* Identity and admission revision, not full structural equality:
          a live entry can carry checkpoint retentions the receipt cannot
@@ -1399,53 +1402,9 @@ let terminalize_pending_turn_completed
     ; source_receipt = Turn_completed
     }
   in
-  let completed_receipt = function
-    | Turn_completed -> true
-    | Fusion_terminal _ | Hitl_terminal _ -> false
-  in
-  let completed_witness = function
-    | Projected_turn_completed -> true
-    | Projected_cancel _
-    | Projected_transfer _
-    | Projected_fusion_terminal
-    | Projected_hitl_terminal -> false
-  in
-  match prior_disposition_by_operation_id operator_operation_id state with
-  | Some
-      (Current_receipt
-        ({ transition =
-             Ack_source_terminal
-               { source = prior_source
-               ; source_receipt = prior_receipt
-               ; _
-               }
-         ; _
-         } as receipt))
-    when prior_source = source && completed_receipt prior_receipt ->
-    Ok (state, Transition_already_applied receipt)
-  | Some (Projected_witness witness)
-    when completed_witness witness.kind
-         && String.equal witness.source_ref (source_snapshot_ref source)
-         && Int64.equal witness.source_incarnation admitted_revision ->
-    let receipt =
-      { transition_id = witness.transition_id
-      ; event_id = witness.event_id
-      ; applied_at = witness.applied_at
-      ; transition = Ack_source_terminal source_terminal
-      }
-    in
-    Ok (state, Transition_already_applied receipt)
-  | Some
-      (Current_receipt
-         { transition =
-             Cancel_accepted _ | Transfer_accepted _ | Ack_source_terminal _
-         ; _
-         }
-      | Projected_witness _) ->
-    Error
-      (Printf.sprintf
-         "turn terminal operation conflict: %s"
-         operator_operation_id)
+  let* prior = accepted_pending_source_terminal_ack_replay source_terminal state in
+  match prior with
+  | Some receipt -> Ok (state, Transition_already_applied receipt)
   | None ->
     let* () = validate_pending_selection ~selection state in
     ack_pending_source_terminal

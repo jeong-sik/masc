@@ -269,3 +269,13 @@ module TransferAdmission :
     bool -> bool -> VerdictArchive.history -> Verdict.evidence ->
     Verdict.evidence -> action
  end
+
+module Restoration :
+ sig
+  type 'a decision =
+  | Install of 'a
+  | Confirm of 'a
+  | Incomplete
+
+  val decide : ('a1 -> bool) -> 'a1 option -> 'a1 list -> 'a1 decision
+ end

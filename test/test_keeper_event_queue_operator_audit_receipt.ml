@@ -237,6 +237,80 @@ let test_replay failure () =
   ignore (replay "already_applied");
   check bool "consumed target never resurrects" true (target () = [])
 
+(* Reproduce the pre-upgrade order, including a second projection that
+   displaces the last full receipt. No target has been installed yet. *)
+let compact evidence () =
+  with_transfer @@ fun ~base_path ~state ~sw:_ ~config ~set_target ~request
+       (transfer : P.accepted_transfer) ->
+  let from_keeper, to_keeper = transfer.from_keeper, transfer.to_keeper in
+  let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+  let project () =
+    ok (P.project_transition_outbox_result ~base_path ~keeper_name:from_keeper
+          ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true)) in
+  let first =
+    match ok (P.transfer_pending_accepted_result
+                ~base_path ~keeper_name:from_keeper ~applied_at:2. ~transfer ()) with
+    | Transition_applied receipt -> receipt
+    | _ -> fail "expected a new transfer" in
+  project ();
+  let next = {transfer.source with post_id = "next-post"; arrived_at = 3.} in
+  ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name:from_keeper next));
+  let selection = List.hd (S.pending_selections (load from_keeper)) in
+  ignore (ok (P.terminalize_pending_turn_completed_result ~base_path
+                ~keeper_name:from_keeper ~applied_at:4. ~selection ()));
+  project ();
+  P.For_testing.reset_snapshot_cache_for_testing ();
+  let source = load from_keeper in
+  check bool "displaced into witness" true
+    (S.prior_disposition_by_operation_id transfer.operator_operation_id source
+     = Some (S.durable_of_projected_receipt first));
+  let replay status =
+    let result = post state from_keeper request in
+    check string "original transition" first.transition_id
+      (member "transition_id" result |> Yojson.Safe.Util.to_string);
+    check string "compact replay" status (member "status" result |> Yojson.Safe.Util.to_string);
+    check bool "no further source transition" true (source = load from_keeper);
+    if status = "committed_followup_failed" then
+      check string "target still unresolved" "target_projection"
+        (member "stage" result |> Yojson.Safe.Util.to_string)
+  in
+  let install transfer =
+    match Masc.Keeper_registry_event_queue.project_accepted_transfer_durable_result
+            ~base_path to_keeper ~transfer with
+    | Transfer_projection_committed -> ()
+    | _ -> fail "could not install original destination" in
+  let pending () = S.pending_selections (load to_keeper) in
+  match evidence with
+  | `Restore ->
+    replay "committed_followup_failed";
+    check bool "no invented target" true (pending () = []);
+    save_intent config ~at:2. transfer;
+    ignore (set_target "different-trace");
+    replay "committed_followup_failed";
+    check bool "new owner unaffected" true (pending () = []);
+    ignore (set_target "bound-trace");
+    replay "already_applied";
+    replay "already_applied";
+    check bool "installed once" true
+      (List.map (fun (s : S.pending_selection) -> s.source) (pending ()) = [transfer.source]
+       && S.accepted_transfer_projections (load to_keeper) = [transfer])
+  | `Existing ->
+    install transfer;
+    let selection = List.hd (pending ()) in
+    ok (P.ack_pending_result ~base_path ~keeper_name:to_keeper ~selection ());
+    ignore (set_target "different-trace");
+    replay "already_applied";
+    check bool "consumed binding stays consumed" true (pending () = [])
+  | (`Wrong_time | `Wrong_payload | `Wrong_binding) as mismatch ->
+    let other = {transfer with source = {transfer.source with post_id = "different"}} in
+    (match mismatch with
+     | `Wrong_time -> save_intent config ~at:3. transfer
+     | `Wrong_payload -> save_intent config ~at:2. other
+     | `Wrong_binding -> install other);
+    let before = load to_keeper in
+    replay "committed_followup_failed";
+    check bool "conflicting evidence cannot install" true (before = load to_keeper)
+
 let () =
   run "Keeper event queue operator audit receipt"
     [ "recording",
@@ -249,6 +323,11 @@ let () =
       [ test_case "new move commits both owners" `Quick (fresh `Ready)
       ; test_case "conflicting target id keeps the source" `Quick (fresh `Conflicting_id)
       ; test_case "HTTP cannot take over an unacknowledged paused intent" `Quick (fresh `Paused)
+      ; test_case "restore a compact transfer from the exact intent" `Quick (compact `Restore)
+      ; test_case "confirm a compact consumed binding" `Quick (compact `Existing)
+      ; test_case "compact intent has another time" `Quick (compact `Wrong_time)
+      ; test_case "compact intent has another payload" `Quick (compact `Wrong_payload)
+      ; test_case "compact binding has another payload" `Quick (compact `Wrong_binding)
       ; test_case "target changed before acceptance" `Quick (test_replay `Target)
       ; test_case "source ledger unavailable after acceptance" `Quick (test_replay `Ledger)
       ]

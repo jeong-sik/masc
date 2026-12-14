@@ -129,3 +129,14 @@ module Retained :
   val lookup :
     ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 evidence option -> bool -> result
  end
+
+module Publication :
+ sig
+  type action =
+  | Keep
+  | Refresh
+  | Reconfirm
+  | Write
+
+  val plan : bool -> bool -> bool -> action
+ end

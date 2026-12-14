@@ -278,7 +278,11 @@ let accept_with_recorded_stimulus
 ;;
 
 type resolved_occurrence_disposition =
-  | Pending_at of string * Keeper_event_queue_state.schedule_occurrence_source
+  | Pending_at of
+      { owner : string
+      ; source : Keeper_event_queue.stimulus
+      ; source_incarnation : int64
+      }
   | Transfer_projecting_at of string * string * Keeper_event_queue_state.schedule_occurrence_source
   | Terminal_completed_at of
       string
@@ -413,7 +417,7 @@ let rec resolve_durable_occurrence
         (* A cached target snapshot may predate the transfer commit. *)
         cache := String_map.remove target !cache;
         resolve_target ()
-      | (Pending_at (_, _) | Transfer_projecting_at (_, _, _) | Terminal_completed_at (_, _, _) | Terminal_cancelled_at (_, _, _, _) | Absent_at _) as disposition -> Ok disposition
+      | (Pending_at _ | Transfer_projecting_at (_, _, _) | Terminal_completed_at (_, _, _) | Terminal_cancelled_at (_, _, _, _) | Absent_at _) as disposition -> Ok disposition
     in
     let disposition_of_occurrence
           (occurrence : Keeper_event_queue_state.schedule_occurrence)
@@ -421,7 +425,12 @@ let rec resolve_durable_occurrence
       let source = occurrence.occurrence_source in
       match occurrence.occurrence_state with
       | Keeper_event_queue_state.Occurrence_pending ->
-        Ok (Pending_at (keeper_name, source))
+        (match source with
+         | Full_source source ->
+           Ok (Pending_at { owner = keeper_name; source;
+                            source_incarnation = occurrence.occurrence_incarnation })
+         | Compact_source _ ->
+           Error ("pending schedule occurrence lacks a full queue source: " ^ occurrence_id))
       | Keeper_event_queue_state.Occurrence_completed evidence ->
         Ok (Terminal_completed_at (keeper_name, source, evidence))
       | Keeper_event_queue_state.Occurrence_cancelled (reason, evidence) ->
@@ -456,7 +465,7 @@ let rec resolve_durable_occurrence
 ;;
 
 let resolved_occurrence_owner = function
-  | Pending_at (owner, _)
+  | Pending_at { owner; _ }
   | Terminal_completed_at (owner, _, _)
   | Terminal_cancelled_at (owner, _, _, _)
   | Absent_at owner -> owner
@@ -562,16 +571,22 @@ let accept_keeper_wake_occurrence
          "scheduled keeper wake transfer projection pending source=%s target=%s"
          source
          target)
-  | Ok (Pending_at (owner, durable_stimulus)) ->
-    (* A prior attempt may have committed the queue entry and then failed the
-       independent reaction-ledger append. Verify the exact stimulus identity
-       and repair only an absent row before reporting durable acceptance. *)
-    let* durable_stimulus = exact_stimulus_for_source durable_stimulus in
+  | Ok (Pending_at { owner; source; source_incarnation }) ->
+    (* A visible rename can predate the directory sync and cell publication.
+       Revalidate under the same owner before repairing the ledger. Retrying
+       admission here could resurrect an occurrence consumed in the gap. *)
+    let* () =
+      Keeper_registry_event_queue.confirm_pending_stimulus_result
+        ?intake_token ~base_path owner ~source_incarnation source
+      |> Result.map_error (fun detail ->
+          Schedule_runner.Retryable_dispatch_failure
+            ("scheduled keeper wake pending confirmation failed: " ^ detail))
+    in
     accept_with_recorded_stimulus
       ~base_path
       ~keeper_name:owner
       ~stimulus_id
-      durable_stimulus
+      source
       (Already_pending owner)
   | Ok (Terminal_completed_at (owner, durable_stimulus, evidence)) ->
     accept_terminal ~owner ~durable_stimulus ~evidence Already_acked

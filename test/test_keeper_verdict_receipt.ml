@@ -218,6 +218,44 @@ let test_first_directory_sync () =
     Alcotest.(check bool) "reconfirmed before publication" true !publication;
     Alcotest.(check bool) "first admission preserved" true (visible = pending base_path))
 
+let test_reconfirm_pending () =
+  with_workspace (fun base_path ->
+    let source = approved "task-confirm" in
+    let target = directory base_path in
+    fail_sync base_path target (`Strict source);
+    let selection = List.hd (pending base_path) in
+    let source_incarnation = selection.admitted_revision in
+    let commits = ref [] and refreshes = ref [] in
+    let after_commit queue = commits := Q.to_list queue :: !commits in
+    let refresh queue = refreshes := Q.to_list queue :: !refreshes in
+    let sync path =
+      if String.equal path target then Error "still unconfirmed"
+      else Fs_compat.sync_file_and_parent_strict path in
+    let attempt () = P.For_testing.checkpoint_with_sync
+        ~after_commit ~sync ~base_path ~keeper_name (`Confirm selection) in
+    let retry source = P.confirm_pending_result
+        ~after_commit ~refresh ~base_path ~keeper_name ~source_incarnation source in
+    Alcotest.(check bool) "another failed sync withholds publication" true
+      (Result.is_error (attempt ()));
+    Alcotest.(check bool) "changed arrival is rejected" true
+      (Result.is_error (retry {source with arrived_at = source.arrived_at +. 1.}));
+    Alcotest.(check bool) "no speculative callbacks" true (!commits = [] && !refreshes = []);
+    ok (retry source);
+    Alcotest.(check bool) "reconfirmed entry published" true (!commits = [[source]]);
+    ok (retry source);
+    Alcotest.(check bool) "same generation refreshes without another commit" true
+      (!commits = [[source]] && !refreshes = [[source]]);
+    Alcotest.(check bool) "original selection unchanged" true (pending base_path = [selection]);
+    ok (P.ack_pending_result ~base_path ~keeper_name ~selection ());
+    Alcotest.(check bool) "withdrawn entry cannot be revived" true
+      (Result.is_error (retry source) && pending base_path = []);
+    check Verdict_pending (send base_path source);
+    let later = pending base_path in
+    Alcotest.(check bool) "new admission of identical bytes is a different entry" true
+      (later <> [selection] && Result.is_error (retry source));
+    Alcotest.(check bool) "no publication of a replacement" true
+      (later = pending base_path && !commits = [[source]] && !refreshes = [[source]]))
+
 let unrelated : Q.stimulus =
   {post_id = "other"; payload = Q.Bootstrap; urgency = Normal; arrived_at = 2.}
 
@@ -317,7 +355,8 @@ let test_compact_witness () =
 let () =
   Alcotest.run "Task verdict receipts"
     [ "replay",
-      [ Alcotest.test_case "first owner directory creation" `Quick test_first_directory_sync
+      [ Alcotest.test_case "confirm only the pending incarnation" `Quick test_reconfirm_pending
+      ; Alcotest.test_case "first owner directory creation" `Quick test_first_directory_sync
       ; Alcotest.test_case "unrelated write cannot discard transition WAL" `Quick test_competing_write
       ; Alcotest.test_case "out-of-order projection requires complete checkpoint" `Quick test_out_of_order_projection
       ; Alcotest.test_case "read-time WAL retirement requires sync" `Quick test_read_time_retirement

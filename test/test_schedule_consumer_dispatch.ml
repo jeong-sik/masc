@@ -2299,10 +2299,13 @@ let test_dashboard_resolver_refreshes_target_observed_before_transfer () =
       ~read_state ~base_path [target_name, occurrence_id; keeper_name, occurrence_id] in
   (match observed with
    | [ (_, _, Ok (Server_schedule_consumers.Absent_at initially_absent));
-       (_, _, Ok (Server_schedule_consumers.Pending_at (owner, Full_source source))) ] ->
+       (_, _, Ok (Server_schedule_consumers.Pending_at { owner; source; source_incarnation })) ] ->
      check string "target really was observed empty before transfer" target_name initially_absent;
      check string "source follows committed transfer to fresh target" target_name owner;
-     check bool "transfer preserves complete exact source" true (source = selection.source)
+     check bool "transfer preserves complete exact source" true (source = selection.source);
+     let target = pending_selection_exn ~base_path ~keeper_name:target_name in
+     check int64 "retry carries the target's own incarnation"
+       target.admitted_revision source_incarnation
    | _ -> fail "stale target absence escaped transfer refresh");
   check int "cached target absence triggers a second fresh observation" 2 !target_reads;
   (* A cancelled read must stop before following the committed transfer. *)
@@ -3413,6 +3416,61 @@ let test_shutdown_join_waits_for_inflight_schedule_intake () =
                    (Option.is_none (Eio.Promise.peek join_completed));
                  Eio.Promise.resolve release_intake_u ();
                  Eio.Promise.await join_completed)))
+;;
+
+let test_keeper_wake_reconfirms_unpublished_pending ~workspace_directory () =
+  with_workspace @@ fun config ->
+  let keeper_name = "schedule-keeper" in
+  let base_path = config.Workspace_utils.base_path in
+  let entry = register_keeper config keeper_name in
+  Fun.protect
+    ~finally:(fun () -> Keeper_registry.For_testing.unregister ~base_path keeper_name)
+    (fun () ->
+      let live () = Atomic.get entry.Keeper_registry_types.event_queue |> Keeper_event_queue.to_list in
+      ignore (create_keeper_wake_schedule config : Schedule_domain.schedule_request);
+      let attempted = ref false in
+      let owner = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+      let target =
+        if workspace_directory then Filename.dirname (Filename.dirname owner) else owner in
+      let sync path =
+        if String.equal path target then (
+          attempted := true;
+          Error "fixture: directory not synchronized")
+        else Fs_compat.sync_file_and_parent_strict path in
+      let dispatch _ ~now (signal : Schedule_runner.wake_signal)
+            (request : Schedule_domain.schedule_request) ~commit_acceptance:_ =
+        let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
+        let source = match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
+              ~request ~occurrence_id ~due_at:request.due_at ~arrived_at:now with
+          | Ok (_, source) -> source
+          | Error detail -> fail detail in
+        match Keeper_event_queue_persistence.For_testing.checkpoint_with_sync
+                ~sync ~base_path ~keeper_name (`Strict source) with
+        | Ok () -> fail "initial dispatch did not fail at the directory boundary"
+        | Error detail -> Error (Schedule_runner.Retryable_dispatch_failure detail)
+      in
+      let consumer = { Server_schedule_consumers.consumer with Schedule_runner.dispatch } in
+      let first = tick_ok ~consumer config ~now:201. in
+      let id = single_occurrence_id first in
+      check bool "rename was visible at a failed directory sync" true !attempted;
+      check bool "the first dispatch was not accepted" true
+        ((List.hd first.dispatches).status = Schedule_runner.Dispatch_failed);
+      let exact = pending_selection_exn ~base_path ~keeper_name in
+      check string "renamed occurrence on disk" id exact.source.post_id;
+      check int "no early publication" 0 (List.length (live ()));
+      let retry = tick_ok config ~now:202. in
+      check bool "the next tick durably accepts the occurrence" true
+        ((List.hd retry.dispatches).status = Schedule_runner.Dispatch_succeeded);
+      check int "no new occurrence" 0 (List.length retry.emitted);
+      check bool "same selection and original delivery destination" true
+        (pending_selection_exn ~base_path ~keeper_name = exact);
+      check bool "registered Keeper sees exactly the original occurrence" true
+        (live () = [exact.source]);
+      match Keeper_reaction_ledger.event_queue_reaction_evidence_result
+              ~base_path ~keeper_name ~stimulus_id:id with
+      | Ok (Keeper_reaction_ledger.Evidence_complete evidence) ->
+        check int "one repaired stimulus row" 1 evidence.matched_record_count
+      | _ -> fail "expected one recorded scheduled wake")
 ;;
 
 let test_keeper_wake_durable_state_failure_retries_same_occurrence () =
@@ -6072,6 +6130,10 @@ let () =
             test_transferred_retry_uses_resolved_owner_shutdown_fence
         ; test_case "shutdown join waits for in-flight schedule intake" `Quick
             test_shutdown_join_waits_for_inflight_schedule_intake
+        ; test_case "recover visible Keeper directory rename in registered queue" `Quick
+            (test_keeper_wake_reconfirms_unpublished_pending ~workspace_directory:false)
+        ; test_case "recover visible workspace directory rename in registered queue" `Quick
+            (test_keeper_wake_reconfirms_unpublished_pending ~workspace_directory:true)
         ; test_case "keeper wake durable state failure retries same occurrence" `Quick
             test_keeper_wake_durable_state_failure_retries_same_occurrence
         ; test_case "cancelled occurrence recovery does not enqueue again"

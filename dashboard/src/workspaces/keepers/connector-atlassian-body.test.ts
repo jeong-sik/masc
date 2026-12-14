@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import * as clipboard from '../../components/common/copyable-code'
 import * as sanitizer from '../../lib/dompurify'
 import { html } from '../../lib/html'
 import { AtlassianBody } from './connector-atlassian-body'
@@ -27,6 +28,14 @@ afterEach(() => {
 })
 
 describe('Atlassian body', () => {
+  it('copies an HTML patch with line breaks and the final newline intact', () => {
+    const copy = vi.spyOn(clipboard, 'copyToClipboard').mockResolvedValue(false)
+    const body = { format: 'html', text: '<pre><code class="language-diff">@@ -1 +1 @@<br>-a<br>+b\n</code></pre>' }
+    const view = render(html`<${AtlassianBody} body=${body} href=${null} />`)
+    fireEvent.click(view.getByTestId('udiff-copy-btn'))
+    expect(copy).toHaveBeenCalledWith('@@ -1 +1 @@\n-a\n+b\n')
+  })
+
   it('preserves Jira code whitespace and shows both sides of an ADF patch', () => {
     const view = showIssue({ type: 'doc', content: [
       { type: 'codeBlock', attrs: { language: 'ts' }, content: [

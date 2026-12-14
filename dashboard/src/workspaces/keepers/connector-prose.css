@@ -25,6 +25,7 @@
   overflow: visible;
   -webkit-line-clamp: unset;
 }
+.connector-results .cp-prose p.cp-plain { white-space: pre-wrap; }
 .cp-prose :is(a, a:visited) { color: var(--info-fg); text-decoration: underline; text-underline-offset: .15em; }
 :is(.connector-results, .source-payload) .cp-prose :is(ul, ol) {
   margin: .35em 0;

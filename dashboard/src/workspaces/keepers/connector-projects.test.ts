@@ -32,6 +32,29 @@ describe('Project fields from recorded responses', () => {
     expect(view.container.querySelector('img')).toBeNull()
   })
 
+  it('fills Asana section paths only from unambiguous project IDs, in membership order', () => {
+    const view = show('asana_get_task', { data: {
+      gid: 't', name: 'Show',
+      projects: [{ gid: 'a', name: 'Audio' }, { gid: 'p', name: 'Venue' },
+        { gid: 'b', name: 'East' }, { gid: 'b', name: 'West' }],
+      memberships: [
+        { project: { gid: 'p' }, section: { name: 'Stage' } },
+        { project: { gid: 'a' }, section: { name: 'Mix' } },
+        { project: { gid: 'b' }, section: { name: 'Unknown' } },
+        { project: { gid: 'c' }, section: { name: 'Missing' } },
+      ],
+    } })
+    expect(view.getByText('Venue / Stage, Audio / Mix, East, West')).toBeTruthy()
+  })
+
+  it.each(['<body></body>', '<img src="https://example.org/missing">', '[REDACTED]'])(
+    'keeps Asana notes readable if the formatted alternative is empty (%s)', html_notes => {
+      const view = show('asana_get_task', { gid: 't', name: 'Set', notes: 'Prepare the hall', html_notes })
+      fireEvent.click(view.getByRole('button', { name: /여기서 보기/ }))
+      expect(view.getByText('Prepare the hall')).toBeTruthy()
+      expect(view.container.querySelector('img')).toBeNull()
+    })
+
   it('keeps the workflow status chart accessible when there are subtask counts', () => {
     const view = show('asana_get_tasks', { data: [
       { gid: 'a', name: 'Door', completed: false, num_subtasks: 0 },
@@ -57,13 +80,25 @@ describe('Project fields from recorded responses', () => {
     const view = show('notion_notion-search', { results: [
       { id: 'a', properties }, { id: 'b', title: 'Other' },
     ] })
-    for (const text of ['My page', 'Live', 'Cost', '0', 'Signed', '선택 안 함', 'Guests', 'Mina',
+    for (const text of ['My page', 'Flow · Live', 'Cost', '0', 'Signed', '선택 안 함', 'Guests', 'Mina',
       '2026-05-02 – 2026-05-03', 'Tone', 'Tempo']) expect(view.getByText(text)).toBeTruthy()
     expect(view.container.textContent).not.toMatch(/unavailable|private|기한|담당자/)
     fireEvent.click(view.getByRole('radio', { name: '표' }))
     const table = within(view.getByRole('table'))
     expect(table.getByText(/Cost · 0.*Signed · 선택 안 함/)).toBeTruthy()
-    expect(table.getByText('Live')).toBeTruthy()
+    expect(table.getByText('Flow · Live')).toBeTruthy()
+  })
+
+  it('separates equal Notion values from different status properties in the chart', () => {
+    const results = ['결제 상태', '검수 상태'].map((name, index) => ({
+      id: String(index), title: 'Page ' + index, properties: { [name]: { type: 'status', status: { name: '완료' } } },
+    }))
+    const view = show('notion_notion-search', { results })
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    expect(view.getByRole('button', { name: /검수 상태 · 완료.*1건 표로 보기/ })).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: /결제 상태 · 완료.*1건 표로 보기/ }))
+    expect(within(view.getByRole('table')).getByText('Page 0')).toBeTruthy()
+    expect(view.queryByText('Page 1')).toBeNull()
   })
 
   it('keeps available blocks and indicates missing content without exposing page handles', () => {

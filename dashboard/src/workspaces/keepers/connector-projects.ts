@@ -25,17 +25,27 @@ function field(name: string, value: unknown): ProjectField[] {
 }
 
 function projects(row: Row) {
+  const listed = entries(row.projects)
+  const members = entries(row.memberships)
+  const names = new Map<string, string | null>()
+  for (const project of [...listed, ...members.map(member => asRecord(member.project))]) {
+    const id = asString(project?.gid)
+    const name = nameOf(project)
+    if (!id || id === '[REDACTED]' || !name) continue
+    names.set(id, names.has(id) && names.get(id) !== name ? null : name)
+  }
   const paths = new Set<string>()
   const included = new Set<string>()
-  for (const member of entries(row.memberships)) {
-    const name = nameOf(member.project)
+  for (const member of members) {
+    const project = asRecord(member.project)
+    const id = asString(project?.gid)
+    const name = nameOf(project) ?? (id && project?.name == null && !hasError(project) ? names.get(id) : undefined)
     const section = nameOf(member.section)
     if (!name) continue
-    const id = asString(asRecord(member.project)?.gid)
-    if (id) included.add(id)
+    if (id && names.get(id) === name) included.add(id)
     paths.add(section ? name + ' / ' + section : name)
   }
-  for (const project of entries(row.projects)) {
+  for (const project of listed) {
     const name = nameOf(project)
     if (name && !included.has(asString(project.gid) ?? '')) paths.add(name)
   }
@@ -63,7 +73,7 @@ function task(row: Row): ConnectorItem | null {
     return label ? field(label, asString(option.display_value) ?? option.number_value ?? option.text_value) : []
   })
   const notes = asString(row.notes)
-  const rich = asString(row.html_notes)
+  const rich = markdownBody(row.html_notes)
   const type = row.resource_subtype
   return {
     kind: 'task', title, href: serviceLink(row.permalink_url, 'app.asana.com'),
@@ -128,7 +138,9 @@ function notionPage(row: Row): ConnectorItem | null {
   const title = richText(row.title ?? values.find(({ prop }) => prop.type === 'title')?.prop.title)
     ?? (isMarkdown ? 'Notion 문서' : undefined)
   const statuses = values.filter(({ prop }) => prop.type === 'status')
-  const status = statuses.length === 1 ? nameOf(statuses[0]!.prop.status) : undefined
+  const singleStatus = statuses.length === 1 ? statuses[0] : undefined
+  const value = nameOf(singleStatus?.prop.status)
+  const status = singleStatus && value ? singleStatus.name + ' · ' + value : undefined
   const properties = values.flatMap(({ name, prop }) =>
     prop.type === 'status' && status ? [] : property(name, prop))
   const href = serviceLink(row.url, 'notion.so', '.notion.so', '.notion.site')

@@ -291,7 +291,8 @@ function ResultRow({ item, service, index }: {
             ${(item.excerpt || (!item.bodyFormat && item.bodyText)) && html`
               ${item.textLabel && html`<small>${item.textLabel}</small>`}
               ${item.bodyFormat && item.bodyText
-                ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href} />`
+                ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href}
+                    fallback=${item.excerpt} />`
                 : html`<p dir="auto">${item.bodyText ?? item.excerpt}</p>`}
             `}
             <dl>

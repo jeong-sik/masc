@@ -4,7 +4,7 @@ import { sanitizeHtml } from '../../lib/dompurify'
 import { html } from '../../lib/html'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
-import { codeElement, ConnectorCode } from './connector-prose'
+import { codeElement, ConnectorCode, markdownCode } from './connector-prose'
 import { atlassianLink } from './connector-atlassian'
 import type { ConnectorBody } from './connector-model'
 
@@ -18,7 +18,7 @@ const allowed = [
 const taskMark = (checked: boolean) => checked ? '☑ ' : '☐ '
 const markdown = new Marked({
   async: false, gfm: true,
-  renderer: { checkbox: ({ checked }) => taskMark(checked) },
+  renderer: { code: markdownCode, checkbox: ({ checked }) => taskMark(checked) },
 })
 
 function integer(raw: unknown) {

@@ -419,20 +419,26 @@ let fail t claim failure =
 type closed =
   | Put_back
   | Closed_after_acting
+  | Already_answering
 
 (* RFC §3.2 step 4 and the exit rule before [answering]: without an [acting]
-   row the claim goes back; with one the message is closed. After
-   [answering] the matrix refuses the [released] row. *)
+   row the claim goes back; with one the message is closed. A message the
+   table has as [answering] gets no row here: its [answering] append
+   reported a failure, yet the row landed, and only [failed] closes it. *)
 let close_before_answer t claim cause =
   let event_id = Table.Claim.event_id claim in
-  held t claim (fun (entry : Table.entry) ->
+  write t (fun table ->
+    let* entry = Table.holding table claim |> Result.map_error (fun stale -> Stale_claim stale) in
+    let closing line answer =
+      let* table = apply_all table [ line ] in
+      Ok { lines = [ line ]; table; answer; claim_row = None }
+    in
     match entry.state with
+    | Table.Answering (_ : claim) -> Ok (unwritten table Already_answering)
     | Table.Acting (_ : claim) ->
-      Line.Failed { event_id; reason = Line.After_acting cause }, Closed_after_acting
-    | Table.Claimed (_ : claim)
-    | Table.Answering (_ : claim)
-    | Table.Received | Table.Released _ | Table.Answered | Table.Failed ->
-      Line.Released { event_id; reason = cause }, Put_back)
+      closing (Line.Failed { event_id; reason = Line.After_acting cause }) Closed_after_acting
+    | Table.Claimed (_ : claim) | Table.Received | Table.Released _ | Table.Answered | Table.Failed ->
+      closing (Line.Released { event_id; reason = cause }) Put_back)
 ;;
 
 type restart_plan =

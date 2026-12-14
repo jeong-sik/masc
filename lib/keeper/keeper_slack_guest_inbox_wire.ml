@@ -24,6 +24,7 @@ let failed_reason_to_string = function
   | Executor Executor_failure.Size_refused -> "size_refused"
   | Executor Executor_failure.Send_failed -> "send_failed"
   | Executor Executor_failure.Exit_after_answering -> "exit_after_answering"
+  | Executor Executor_failure.Executor_raised -> "executor_raised"
   | After_acting Before_answer_cause.Account_busy -> "account_busy_after_acting"
   | After_acting Before_answer_cause.Zone_uncertain -> "zone_uncertain_after_acting"
   | After_acting Before_answer_cause.Exit_without_state -> "exit_without_state_after_acting"
@@ -38,6 +39,7 @@ let failed_reason_of_string = function
   | "size_refused" -> Some (Executor Executor_failure.Size_refused)
   | "send_failed" -> Some (Executor Executor_failure.Send_failed)
   | "exit_after_answering" -> Some (Executor Executor_failure.Exit_after_answering)
+  | "executor_raised" -> Some (Executor Executor_failure.Executor_raised)
   | "account_busy_after_acting" -> Some (After_acting Before_answer_cause.Account_busy)
   | "zone_uncertain_after_acting" -> Some (After_acting Before_answer_cause.Zone_uncertain)
   | "exit_without_state_after_acting" -> Some (After_acting Before_answer_cause.Exit_without_state)

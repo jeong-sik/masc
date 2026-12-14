@@ -99,6 +99,10 @@ module Executor_failure : sig
     | Exit_after_answering
         (** The executor left after [answering] without writing a row; the
             answer may have gone out. *)
+    | Executor_raised
+        (** The executor raised before [answering]. Released, the message
+            would raise again ahead of each newer message of the Keeper, so
+            it is closed and the guest is told the Keeper cannot answer. *)
 end
 
 type failed_reason =

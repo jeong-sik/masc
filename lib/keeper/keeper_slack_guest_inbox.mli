@@ -112,7 +112,7 @@ val answering : t -> claim -> text:string -> (unit, error) result
 val answered : t -> claim -> reply_ts:Line.Ts.t -> (unit, error) result
 val fail : t -> claim -> Line.Executor_failure.t -> (unit, error) result
 
-(** How {!close_before_answer} closed the message. *)
+(** What {!close_before_answer} found and wrote. *)
 type closed =
   | Put_back
       (** [released]: the Keeper's next guest message or the next start
@@ -120,11 +120,15 @@ type closed =
   | Closed_after_acting
       (** [failed]: the walk acted, so the message never runs again. The
           caller tells the guest the Keeper cannot answer now. *)
+  | Already_answering
+      (** Nothing written: the message is [answering]. A caller that never
+          got to send learns here that its [answering] append reported a
+          failure, yet the row landed. Only {!fail} closes it now. *)
 
 (** Stops a claimed message before [answering] (§3.2 step 4 and the exit
     rule): [released] with [cause] when the message has no [acting] row,
-    [failed] with [After_acting cause] when it has one. The choice is made
-    under the lock from the table. After [answering] it is {!Refused}. *)
+    [failed] with [After_acting cause] when it has one, nothing when it is
+    [answering]. The choice is made under the lock from the table. *)
 val close_before_answer
   :  t
   -> claim

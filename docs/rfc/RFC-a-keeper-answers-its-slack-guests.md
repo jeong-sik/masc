@@ -3,7 +3,7 @@ rfc: "a-keeper-answers-its-slack-guests"
 title: "Keeper 가 Slack 손님에게 답한다"
 status: Draft
 created: 2026-12-14
-updated: 2026-12-14
+updated: 2026-12-15
 author: claude
 related: ["a-keeper-has-its-own-slack-app", "a-slack-app-is-one-keepers-agent", "a-persons-keeper-runs-on-the-engine"]
 ---
@@ -148,6 +148,10 @@ type decision =
 ### 3.2 손님 받은편지함
 
 - `Guest _` 면 게이트웨이는 Keeper 주의 기록과 채팅 작업 큐 대신 손님 받은편지함에 적는다. 적은 뒤에 Slack 에 ack 한다.
+- ack 한 뒤 게이트웨이는 실행기를 깨운다.
+  - 실행기가 돌지 않으면(시작하다 실패했거나 멈췄으면) 그래도 적고 ack 한다. 손님에게는 그 줄을 처음 적을 때 한 번 「지금은 답할 수 없습니다」를 보낸다. 줄은 다음에 실행기가 켜질 때 가져간다.
+  - 거절해서 Slack 이 다시 보내게 두지 않는다. Slack 은 몇 번만 다시 보내고, 시작하다 실패한 실행기는 서버를 다시 켤 때까지 돌지 않는다.
+- 손님이 읽는 글은 모두 손님 안내 모듈(`server_slack_guest_notice`)에서 나온다. 게이트의 거절 안내도 게이트 판정에서만 받아 쓴다.
 - 자리: `<base>/.masc/keepers/<keeper>/slack-guests/inbox.jsonl`.
 - 한 손님 말의 기록은 사건 id 로 묶인 줄들이다.
   - `received`: 사건 id, 받은 앱(Keeper 앱 이름 또는 공유 앱), 대화 키, 보낸 사람, 글, ts.
@@ -193,11 +197,17 @@ type decision =
 - 실패:
   - walk 가 답을 내기 전에 실패하면 손님에게 「지금은 답할 수 없습니다」를 한 번 보내고 `failed` 를 적는다.
   - 크기 거절(세션 기록이 없는 입력이라 줄이지 않는다, §3.3)이면 `failed` 를 적고 손님에게 「이 스레드는 대화가 길어 더 이어 답할 수 없습니다. 새 스레드에서 다시 불러 주세요」를 보낸다. 같은 기록으로 다시 돌려도 같은 거절이 나기 때문이다.
+    - DM 이면 「대화가 길어 더 이어 답할 수 없습니다」만 보낸다. DM 은 채널 하나가 대화 하나라, 새 스레드를 열어도 같은 대화로 이어진다.
   - 답 보내기가 실패하면 `failed` 만 적는다. 실패 응답이어도 Slack 에 이미 닿았을 수 있어서, 안내를 더 보내지 않는다.
   - 계정 자리가 차 있으면(`Account_busy`, §3.4) `acting` 이 없을 때 `released` 를 적는다. 그 Keeper 의 다음 손님 말이 들어오거나 서버가 켜질 때 다시 가져간다. 시간이 지났다는 이유로 손님 말을 버리지 않는다.
 - 실행기가 어떤 길로 빠지든(예외, 취소, 7·8단계 쓰기 실패) 그 말의 상태 줄을 남기고 나간다. 그렇지 않으면 그 대화는 재시작까지 멈춘다.
-  - `answering` 전: `acting` 이 없으면 `released`, 있으면 `failed`. 둘 중 무엇을 적을지는 받은편지함이 잠금 안에서 표를 보고 고른다(`close_before_answer`). 실행기는 까닭만 넘긴다.
+  - `answering` 전에 취소되거나 줄 없이 빠지면: `acting` 이 없으면 `released`, 있으면 `failed`. 둘 중 무엇을 적을지는 받은편지함이 잠금 안에서 표를 보고 고른다(`close_before_answer`). 실행기는 까닭만 넘긴다.
+    - 취소된 실행기가 낸 예외도 취소로 다룬다. Eio 는 취소 대신 fiber 가 낸 예외를 남기므로, 서버가 멈출 때 walk 가 다른 예외를 낼 수 있다. 그 말을 `failed`(executor_raised)로 닫으면 다시 돌지 못한다.
+    - 취소된 실행기는 손님에게 아무것도 보내지 않는다.
+  - `answering` 전에 예외가 나면: `failed`(executor_raised)를 적고 「지금은 답할 수 없습니다」를 보낸다. `released` 로 두면 늘 예외를 내는 말이 그 Keeper 의 새 손님 말마다 먼저 다시 돌아 또 예외를 낸다.
   - `answering` 뒤: `failed`. 답이 이미 나갔을 수 있다.
+  - `answering` 쓰기가 실패를 알렸는데 줄은 파일에 들어갔으면, `close_before_answer` 가 아무것도 쓰지 않고 `answering` 중이라고 알린다. 실행기는 `failed`(exit_after_answering)로 닫는다. 그 줄에서 닫을 수 있는 길은 이것뿐이다. 실행기는 보내기 전이었으니 답이 나가지 않은 것이 확실하다. 그래서 「지금은 답할 수 없습니다」를 보낸다.
+  - 한 말이 예외를 내도 실행기는 다음 말을 계속 가져간다. 같은 대화의 다음 말은 앞 말이 닫힌 뒤에야 가져갈 수 있어서, 실행기가 여기서 멈추면 그 말은 다음 깨우기까지 기다린다.
 - 서버가 켜지면 지난 실행의 `claimed` 는 모두 끊긴 것이다.
   - 가져가기 조건을 맞는 말은 다시 가져간다. 묶음 A 의 walk 는 답 말고 효과가 없어서 다시 돌려도 된다.
   - `acting` 줄이 있고 끝나지 않은 말은 다시 돌리지 않는다. `failed` 를 적고 손님에게 「지금은 답할 수 없습니다」를 보낸다.
@@ -309,6 +319,11 @@ end
 
 - walk 의 마지막 답을 그 스레드에 한 번 보낸다. 게이트웨이의 `send_reply ~app ~clock ~channel_id ~thread_ts ~text`(:909-915)를 내보내서 쓴다. `app` 은 받은편지함 `received` 줄에 적힌 받은 앱이다.
 - 한 번에 도는 손님 walk 수는 `[slack_guests] max_concurrent_walks` 다. `Eio.Semaphore` 로 묶는다. 완료 검토의 `shared_review_slots` 와 같은 모양이다.
+- 안내(거절, 「지금은 답할 수 없습니다」, 크기 거절)는 그 손님에게만 하는 말이다.
+  - 채널 스레드에서는 게이트처럼 그 사람에게만 보이게(ephemeral) 보낸다. 거절 안내에는 연결 페이지 주소가 들어 있다.
+  - 게이트웨이의 `send_ephemeral` 을 내보내서 쓴다. 토큰은 `send_reply` 처럼 받은 앱의 것만 쓴다.
+  - 스레드를 연 말이면 채널에, 아니면 그 스레드에 보낸다. Slack 은 답글이 있는 스레드에서만 ephemeral 을 보여 주기 때문이다.
+  - DM 은 손님과 Keeper 둘만의 대화라 답처럼 보낸다.
 
 ### 3.7 손님 설정: 도구와 기억
 
@@ -375,19 +390,20 @@ end
 **묶음 A — 대화만 하는 손님**
 
 1. **손님 walk 의 뼈대**: `Guest_walk` walk owner, `Sessionless` 입력 종류 묶기와 `Slack_guest`, 도구 없는 Claude Code 의 strict MCP 인자(개인 Keeper 턴에도 있는 문제라 단독 PR 로 먼저 낸다), 설정 폴더의 작업 폴더 지우기, `Guest_walk` 권한 요청과 `Runtime_lent`(§3.3, §3.4). 시험은 가짜 런타임으로 Keeper 저장소 파일이 그대로인지, 빌린 런타임과 Codex 가 거절되는지 본다.
-2. **손님 대화와 walk 실행기**: `Guest_conversation`, 대화 append·읽기, `[slack_guests]` 설정, 손님 안내 프롬프트, 임시 base 자리와 시작 때 남은 것 지우기, 받은편지함 한 줄을 받아 walk 를 돌리는 실행기와 그 출구 줄(§3.2, §3.3, §3.5).
-3. **게이트와 받은편지함, 답 보내기**: 게이트 결정과 `person_of_slack_route`(§3.1), 받은편지함 쓰기, 시작 때 만드는 받은편지함 표, 다시 켜기(§3.2), 손님 스레드 답글, `send_reply` 내보내기와 동시 실행 수(§3.6). 여기서 손님 길이 켜진다. 모든 손님이 대화만 한다.
+2. **손님 대화와 walk 하나**: `Guest_conversation`, 대화 append·읽기, `[slack_guests]` 설정, 손님 안내 프롬프트, 임시 base 자리와 남은 것 지우기, walk 하나를 돌리고 치우기(§3.3, §3.5).
+3. **받은편지함과 게이트**: 받은편지함 줄과 표, 다시 켜기(§3.2), 게이트 결정과 `person_of_slack_route`(§3.1), 받은편지함 쓰기, 손님 스레드 답글, `send_reply` 내보내기(§3.6).
+4. **받은편지함 실행기**: 가져가기부터 `answered` 까지와 출구 줄(§3.2), 동시 실행 수와 `send_ephemeral` 내보내기(§3.6), 서버가 켜질 때 남은 walk 지우기와 다시 켜기. 여기서 손님 길이 켜진다. 모든 손님이 대화만 한다.
 
 **묶음 B — 운영 Keeper 손님의 기억과 도구**
 
-4. **손님 설정 기록**: `settings_set` 사건, 본문 해석 넓히기, `Slack_guest_settings` revoke intent 와 보류, `forget_guests_of`, 경로(§3.7).
-5. **기억 켜기**: 손님 walk 가 설정과 보류를 읽어 Keeper 기억을 읽기 전용으로 붙인다(§3.7).
-6. **도구**: 도구 출처 합, 도구 목록 행마다 「Keeper 사적 기록을 읽는가」 칸, 이름으로 좁힌 도구 묶음, 손님 작업 맥락, 손님 도구 호출 기록, `Ask` 거절, 첫 도구 효과 전의 `acting`(§3.2, §3.7).
-7. **대시보드 설정 칸**: 도구 고르기, 위험 표시, 기억 경고, 보류 표시(§3.8).
+5. **손님 설정 기록**: `settings_set` 사건, 본문 해석 넓히기, `Slack_guest_settings` revoke intent 와 보류, `forget_guests_of`, 경로(§3.7).
+6. **기억 켜기**: 손님 walk 가 설정과 보류를 읽어 Keeper 기억을 읽기 전용으로 붙인다(§3.7).
+7. **도구**: 도구 출처 합, 도구 목록 행마다 「Keeper 사적 기록을 읽는가」 칸, 이름으로 좁힌 도구 묶음, 손님 작업 맥락, 손님 도구 호출 기록, `Ask` 거절, 첫 도구 효과 전의 `acting`(§3.2, §3.7).
+8. **대시보드 설정 칸**: 도구 고르기, 위험 표시, 기억 경고, 보류 표시(§3.8).
 
 **따로**
 
-8. **안내서**: `docs/guides/slack-keeper-app.ko.md` 에 손님 절을 더한다.
+9. **안내서**: `docs/guides/slack-keeper-app.ko.md` 에 손님 절을 더한다.
 
 ## 6. 잴 것
 

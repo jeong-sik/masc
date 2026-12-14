@@ -130,8 +130,37 @@ let a_guest_s_message_without_text_is_not_written () =
   rig.drain ();
   check (list string) "no row" [] (rows rig);
   check (list string) "nobody woken" [] !(rig.woken);
-  check int "told once" 1 (List.length !(rig.ephemerals));
-  check bool "not told to link" false (List.mem (Rig.told Access.Not_linked) !(rig.ephemerals))
+  check (list string) "told once, to write"
+    [ Server_slack_guest_notice.text Server_slack_guest_notice.No_text ]
+    !(rig.ephemerals)
+;;
+
+(* With no runner running, a guest's message is still written and ACKed:
+   the row waits for the next runner start. The guest is told, once per
+   row, that the Keeper cannot answer now. A running runner is woken
+   instead, and nobody is told. *)
+let a_guest_s_message_with_no_runner_running_is_kept_and_told () =
+  Rig.with_rig @@ fun rig ->
+  let (_ : string) = Rig.grant_guest rig guest_subject in
+  let mention ~ts = Rig.message ~thread_ts:None ~user_id:guest ~ts () in
+  let running = Atomic.get G.guest_runner in
+  Atomic.set G.guest_runner G.Not_running;
+  let first = mention ~ts:"1710000000.001101" in
+  check string "acknowledged once written" "durable" (Rig.receipt_label (rig.submit first));
+  check string "its second event" "durable" (Rig.receipt_label (rig.submit first));
+  rig.drain ();
+  check int "written" 1 (List.length (rig.guest_rows ()));
+  check (list string) "nobody woken" [] !(rig.woken);
+  check (list string) "told once that the Keeper cannot answer now"
+    [ Server_slack_guest_notice.text Server_slack_guest_notice.Cannot_answer ]
+    !(rig.ephemerals);
+  Atomic.set G.guest_runner running;
+  check string "with a runner running" "durable"
+    (Rig.receipt_label (rig.submit (mention ~ts:"1710000000.001102")));
+  rig.drain ();
+  check int "written too" 2 (List.length (rig.guest_rows ()));
+  check (list string) "the runner is woken" [ Rig.keeper ] !(rig.woken);
+  check int "nobody told again" 1 (List.length !(rig.ephemerals))
 ;;
 
 (* A guest's message longer than a connector message may be is dropped as
@@ -397,6 +426,7 @@ let cases =
   [ test_case "a direct message" `Quick a_guest_s_direct_message_lands_in_the_guest_inbox
   ; test_case "the Messages tab" `Quick the_messages_tab_is_one_conversation
   ; test_case "no text" `Quick a_guest_s_message_without_text_is_not_written
+  ; test_case "no runner running" `Quick a_guest_s_message_with_no_runner_running_is_kept_and_told
   ; test_case "over the limit" `Quick a_guest_s_message_over_the_limit_is_not_written
   ; test_case "written once" `Quick a_guest_s_message_is_written_once
   ; test_case "one conversation per mention" `Quick both_events_of_a_mention_name_one_conversation

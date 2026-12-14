@@ -81,3 +81,11 @@ Print Assumptions Handoff.repair_iff.
 Print Assumptions Handoff.complete_iff.
 Print Assumptions Handoff.target_failure_independent_of_cleanup.
 Print Assumptions Handoff.retry_after_confirmation.
+Print Assumptions Destination.same_key_iff.
+Print Assumptions Destination.independent_senders.
+Print Assumptions Destination.receive_iff.
+Print Assumptions Destination.attach_iff.
+Print Assumptions Destination.replay_iff.
+Print Assumptions Destination.binding_conflict.
+Print Assumptions Destination.after_acceptance.
+Print Assumptions Destination.no_pending_return.

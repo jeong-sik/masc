@@ -5,6 +5,10 @@ val negb : bool -> bool
 
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
+val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list
+
+val find : ('a1 -> bool) -> 'a1 list -> 'a1 option
+
 type transition_kind =
 | TK_Cancel
 | TK_Transfer
@@ -185,4 +189,21 @@ module Handoff :
   val deliver :
     (unit -> ('a1, 'a3) result) -> (unit -> ('a2, 'a4) result) -> ('a1, 'a2,
     'a3, 'a4) delivery
+ end
+
+module Destination :
+ sig
+  val same_key : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> 'a1 -> bool
+
+  type action =
+  | Replay
+  | Operation_conflict
+  | Receive
+  | Attach
+  | Source_conflict
+  | Ambiguous
+
+  val decide :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a2 -> bool) -> ('a2 -> bool) -> 'a1
+    list -> 'a2 list -> action
  end

@@ -666,18 +666,20 @@ let to_yojson state =
   `Assoc fields
 ;;
 
-module String_set = Set.Make (String)
-
-let duplicate_by key values =
+let duplicate_by (type k) (key : _ -> k) values =
+  let module Seen = Set.Make (struct
+    type t = k
+    let compare = Stdlib.compare
+  end) in
   let rec loop seen = function
     | [] -> None
     | value :: rest ->
       let key = key value in
-      if String_set.mem key seen
+      if Seen.mem key seen
       then Some key
-      else loop (String_set.add key seen) rest
+      else loop (Seen.add key seen) rest
   in
-  loop String_set.empty values
+  loop Seen.empty values
 ;;
 
 let pending_identity_is_duplicated (entries : pending_selection list) =
@@ -770,16 +772,18 @@ let validate_state state =
     in
     let* () =
       match
+        (* schema-compat: existing rows carry both fields. Each sender
+           allocates ids in its own queue and its own receipt directory. *)
         duplicate_by
           (fun (transfer : accepted_transfer) ->
-             transfer.operator_operation_id)
+             transfer.from_keeper, transfer.operator_operation_id)
           state.accepted_transfer_projections
       with
-      | Some operation_id ->
+      | Some (sender, operation_id) ->
         Error
           (Printf.sprintf
-             "duplicate target transfer projection operation id: %s"
-             operation_id)
+             "duplicate target transfer projection for sender=%s operation=%s"
+             sender operation_id)
       | None -> Ok ()
     in
     let* () =

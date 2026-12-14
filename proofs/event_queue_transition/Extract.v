@@ -27,4 +27,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Receipt.route
   Occurrence.select Occurrence.restore
   TransferOwner.accepts
-  Handoff.authorize Handoff.deliver.
+  Handoff.authorize Handoff.deliver
+  Destination.same_key Destination.decide.

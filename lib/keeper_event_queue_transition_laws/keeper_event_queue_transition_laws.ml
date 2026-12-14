@@ -15,6 +15,22 @@ let forallb f =
   | a :: l0 -> (&&) (f a) (forallb0 l0)
   in forallb0
 
+(** val filter : ('a1 -> bool) -> 'a1 list -> 'a1 list **)
+
+let filter f =
+  let rec filter0 = function
+  | [] -> []
+  | x :: l0 -> if f x then x :: (filter0 l0) else filter0 l0
+  in filter0
+
+(** val find : ('a1 -> bool) -> 'a1 list -> 'a1 option **)
+
+let find f =
+  let rec find0 = function
+  | [] -> None
+  | x :: tl -> if f x then Some x else find0 tl
+  in find0
+
 type transition_kind =
 | TK_Cancel
 | TK_Transfer
@@ -365,4 +381,36 @@ module Handoff =
        | Ok source -> Complete (target, source)
        | Error reason -> Source_pending (target, reason))
     | Error reason -> Target_pending reason
+ end
+
+module Destination =
+ struct
+  (** val same_key :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> 'a1 -> bool **)
+
+  let same_key eqb sender operation0 owner prior =
+    (&&) (eqb sender owner) (eqb operation0 prior)
+
+  type action =
+  | Replay
+  | Operation_conflict
+  | Receive
+  | Attach
+  | Source_conflict
+  | Ambiguous
+
+  (** val decide :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a2 -> bool) -> ('a2 -> bool) -> 'a1
+      list -> 'a2 list -> action **)
+
+  let decide bound exact matches identical bindings pending =
+    match find bound bindings with
+    | Some b -> if exact b then Replay else Operation_conflict
+    | None ->
+      (match filter matches pending with
+       | [] -> Receive
+       | p :: l ->
+         (match l with
+          | [] -> if identical p then Attach else Source_conflict
+          | _ :: _ -> Ambiguous))
  end

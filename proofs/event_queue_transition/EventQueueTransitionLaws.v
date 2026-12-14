@@ -1023,3 +1023,110 @@ Theorem retry_after_confirmation T S TE SE (target : T) (source : S)
 Proof. intros. apply complete_iff. auto. Qed.
 
 End Handoff.
+
+(** A sender chooses an operation id. A destination persists that pair
+    even after consumption. Only a pending entry can absorb a fresh
+    delivery. In particular, an outgoing notification about the same
+    stimulus is not a pending entry, even during a round trip. *)
+Module Destination.
+
+Section Operation.
+Context {A : Type} (eqb : A -> A -> bool).
+Definition same_key sender operation owner prior :=
+  eqb sender owner && eqb operation prior.
+
+Hypothesis reflects : forall a b, eqb a b = true <-> a = b.
+
+Theorem same_key_iff sender operation owner prior :
+  same_key sender operation owner prior = true <->
+  sender = owner /\ operation = prior.
+Proof. unfold same_key. rewrite andb_true_iff, !reflects. tauto. Qed.
+
+Theorem independent_senders sender owner operation :
+  sender <> owner -> same_key sender operation owner operation = false.
+Proof.
+  intro H. destruct (same_key sender operation owner operation) eqn:E; [|reflexivity].
+  apply same_key_iff in E. tauto.
+Qed.
+End Operation.
+
+Inductive action :=
+  | Replay | Operation_conflict | Receive | Attach | Source_conflict | Ambiguous.
+
+Section Admission.
+Context {B P : Type}.
+Variable bound exact : B -> bool.
+Variable matches identical : P -> bool.
+
+Definition decide (bindings : list B) (pending : list P) :=
+  match find bound bindings with
+  | Some b => if exact b then Replay else Operation_conflict
+  | None =>
+    match filter matches pending with
+    | [] => Receive
+    | [p] => if identical p then Attach else Source_conflict
+    | _ :: _ :: _ => Ambiguous
+    end
+  end.
+
+Theorem receive_iff bindings pending :
+  decide bindings pending = Receive <->
+  find bound bindings = None /\ filter matches pending = [].
+Proof.
+  unfold decide. destruct (find bound bindings) as [b|].
+  - destruct (exact b); intuition discriminate.
+  - destruct (filter matches pending) as [|p [|p' rest]]; try destruct (identical p);
+      intuition congruence.
+Qed.
+
+Theorem attach_iff bindings pending :
+  decide bindings pending = Attach <->
+  find bound bindings = None /\
+  exists p, filter matches pending = [p] /\ identical p = true.
+Proof.
+  unfold decide. destruct (find bound bindings) as [b|].
+  - destruct (exact b); intuition discriminate.
+  - destruct (filter matches pending) as [|p [|p' rest]].
+    + split; [discriminate|intros [_ [? [E _]]]; discriminate].
+    + split.
+      * destruct (identical p) eqn:E; [|discriminate].
+        intro. split; [reflexivity|exists p; auto].
+      * intros [_ [x [Ex Hx]]]. inversion Ex; subst. rewrite Hx. reflexivity.
+    + split; [discriminate|intros [_ [? [E _]]]; discriminate].
+Qed.
+
+Theorem replay_iff bindings pending :
+  decide bindings pending = Replay <->
+  exists b, find bound bindings = Some b /\ exact b = true.
+Proof.
+  unfold decide. destruct (find bound bindings) as [b|].
+  - split.
+    + destruct (exact b) eqn:E; [|discriminate]. intro. exists b; auto.
+    + intros [x [Ex Hx]]. inversion Ex; subst. rewrite Hx. reflexivity.
+  - split.
+    + destruct (filter matches pending) as [|p [|p' rest]]; try destruct (identical p);
+        discriminate.
+    + intros [? [E _]]. discriminate.
+Qed.
+
+Theorem binding_conflict bindings b pending :
+  find bound bindings = Some b -> exact b = false ->
+  decide bindings pending = Operation_conflict.
+Proof. intros Found Other. unfold decide. rewrite Found, Other. reflexivity. Qed.
+
+Theorem after_acceptance bindings b later :
+  find bound bindings = None -> bound b = true -> exact b = true ->
+  decide (bindings ++ [b]) later = Replay.
+Proof.
+  intros Fresh Key Exact. apply replay_iff. exists b. split; [|assumption].
+  induction bindings as [|x rest IH].
+  - simpl. rewrite Key. reflexivity.
+  - simpl in *. destruct (bound x); [discriminate|]. now apply IH.
+Qed.
+
+Theorem no_pending_return bindings :
+  find bound bindings = None -> decide bindings [] = Receive.
+Proof. intros H. apply receive_iff. auto. Qed.
+End Admission.
+
+End Destination.

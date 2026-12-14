@@ -183,15 +183,19 @@ let test_templates_are_read_in_place () =
   Alcotest.(check bool)
     "the directory is not seeded" false
     (Common.seeds_into_fresh_config_root Common.patch_templates_dirname);
+  let under =
+    List.filter
+      (String.starts_with ~prefix:(Common.patch_templates_dirname ^ "/"))
+      Embedded_config.file_list
+  in
+  Alcotest.(check bool) "a group file is shipped" true
+    (List.exists (fun rel -> Filename.basename (Filename.dirname rel) = "groups") under);
   List.iter
-    (fun (template : Patchbay_toml.patch_doc) ->
-      let rel =
-        Printf.sprintf "%s/%s.toml" Common.patch_templates_dirname template.id
-      in
+    (fun rel ->
       Alcotest.(check bool)
         (rel ^ " is not seeded") false
         (Common.seeds_into_fresh_config_root rel))
-    shipped_patches
+    under
 
 let test_scan_reports_what_it_cannot_offer () =
   let cable_a target =
@@ -322,6 +326,17 @@ let test_scan_reads_folder_templates () =
       ("patch-templates/missing/groups/writers.toml", group "Writers");
       ("patch-templates/desk/notes.md", "stray");
       ("patch-templates/desk/groups/Bad.toml", group "Bad");
+      ("patch-templates/desk/groups/writers-b.toml", group "Writers B");
+      (* A bay pin and a gate name a group no cable end names. *)
+      ( "patch-templates/pinned/patch.toml",
+        patch_to "writers"
+        ^ "\n[[bays]]\nid = \"desk\"\ntitle = \"desk\"\nmodules = [\"group:editors\"]\n" );
+      ("patch-templates/pinned/groups/writers.toml", group "Writers");
+      ( "patch-templates/gated/patch.toml",
+        "[patch]\nname = \"gated\"\n\n[[cables]]\nid = \"a\"\n\
+         from = \"domain:tasks.out.task_submitted\"\n\
+         to = \"keeper:coordinator.in.inbox\"\nwake = \"now\"\nwhen = \"any\"\n\
+         gate = \"group_has_idle:editors\"\nexclude_actor = false\n" );
     ]
   in
   let scan =
@@ -333,7 +348,11 @@ let test_scan_reads_folder_templates () =
   | [ desk ] ->
       Alcotest.(check (list (pair string (list string))))
         "carried groups, sorted by id, with their tables"
-        [ ("spare", [ "cloudflare" ]); ("writers", [ "cloudflare" ]) ]
+        [
+          ("spare", [ "cloudflare" ]);
+          ("writers", [ "cloudflare" ]);
+          ("writers-b", [ "cloudflare" ]);
+        ]
         (List.map
            (fun (g : Keeper_group_config.t) ->
              (FC.slug_to_string g.id, g.required_identities))
@@ -346,8 +365,10 @@ let test_scan_reads_folder_templates () =
       "group writers of broken-group";
       "file patch-templates/desk/groups/Bad.toml";
       "file patch-templates/desk/notes.md";
+      "not carried editors of gated";
       "unreadable headless";
       "not carried editors of missing";
+      "not carried editors of pinned";
     ]
     (List.map refusal_key scan.refused);
   Alcotest.(check (list (pair string string)))
@@ -357,8 +378,10 @@ let test_scan_reads_folder_templates () =
       ("broken-group", "invalid_schema");
       ("patch-templates/desk/groups/Bad.toml", "invalid_filename");
       ("patch-templates/desk/notes.md", "invalid_filename");
+      ("gated", "invalid_graph");
       ("headless", "io_error");
       ("missing", "invalid_graph");
+      ("pinned", "invalid_graph");
     ]
     (List.map
        (fun refusal ->
@@ -500,7 +523,8 @@ let test_query_offers_the_shipped_templates () =
           ~caller:(Masc_test_deps.operator_caller ())
           ~query:
             "{ patchbay { templates { templateId patch { id cables { id } } \
-             groups { id } } refusedTemplates { idOrFile } } }"
+             groups { id name description instructions goals \
+             requiredIdentities } } refusedTemplates { idOrFile } } }"
           ()
       in
       let unexpected what =
@@ -534,20 +558,29 @@ let test_query_offers_the_shipped_templates () =
              (d.id, d.id, List.map (fun (c : S.cable) -> c.id) d.cables))
            shipped_patches)
         offered;
-      Alcotest.(check (list (pair string (list string))))
+      let texts value = value |> items |> List.map text in
+      Alcotest.(check (list (pair string (list (list string)))))
         "groups"
         (List.map
            (fun (t : Patchbay_templates.template) ->
              ( t.patch.id,
                List.map
-                 (fun (g : Keeper_group_config.t) -> FC.slug_to_string g.id)
+                 (fun (g : Keeper_group_config.t) ->
+                   [ FC.slug_to_string g.id; g.name; g.description; g.instructions ]
+                   @ ("goals" :: g.goals)
+                   @ ("requires" :: g.required_identities))
                  t.groups ))
            shipped.templates)
         (patchbay |> field "templates" |> items
         |> List.map (fun row ->
                ( text (field "templateId" row),
                  field "groups" row |> items
-                 |> List.map (fun group -> text (field "id" group)) )));
+                 |> List.map (fun group ->
+                        List.map
+                          (fun key -> text (field key group))
+                          [ "id"; "name"; "description"; "instructions" ]
+                        @ ("goals" :: texts (field "goals" group))
+                        @ ("requires" :: texts (field "requiredIdentities" group))) )));
       Alcotest.(check int)
         "refusedTemplates" 0
         (List.length (patchbay |> field "refusedTemplates" |> items)))

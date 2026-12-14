@@ -56,3 +56,8 @@ val reseat :
 (** The patch with [occupant] wherever it named [seat]. A module that ends up
     named twice in [mounted], or twice in one bay, is kept once. The patch is
     returned as it is when [seat] and [occupant] are the same module. *)
+
+val named_groups : Patchbay_toml.patch_doc -> Patchbay_first_class.slug list
+(** Every group the patch names, in the places {!reseat} rewrites: cable ends,
+    [[patch].mounted], bay pins, and the [group_has_idle] gates of cables and
+    gate utilities. Sorted, each once. *)

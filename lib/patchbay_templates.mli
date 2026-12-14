@@ -19,8 +19,8 @@ type template = {
   patch : Patchbay_toml.patch_doc;
   groups : Keeper_group_config.t list;
       (** Sorted by id. [[]] for a [<id>.toml] template. A folder template
-          carries every group its cable ends and [[patch].mounted] name, and
-          may carry more. *)
+          carries every group its patch names ({!Patchbay_reseat.named_groups})
+          and may carry more. *)
 }
 
 (** Why a file under {!Common.patch_templates_dirname} is not offered. A
@@ -60,14 +60,16 @@ type refusal = private
       template_id : Patchbay_first_class.slug;
       group_id : Patchbay_first_class.slug;
     }
-      (** A folder template's patch names [group:<group_id>] at a cable end or
-          in [[patch].mounted] and carries no [groups/<group_id>.toml]. *)
+      (** A folder template's patch names a group
+          ({!Patchbay_reseat.named_groups}) and carries no
+          [groups/<group_id>.toml]. *)
 
 type scan_result = {
   templates : template list;  (** Sorted by id. *)
   refused : refusal list;
-      (** One per refused template, then one per stray file, in path order.
-          A broken template is reported here, never dropped. *)
+      (** One per refused template and one per stray file, together in path
+          order: a template stands at its [<id>.toml] or its [<id>/] folder. A
+          broken template is reported here, never dropped. *)
 }
 
 val scan : files:string list -> read:(string -> string option) -> scan_result

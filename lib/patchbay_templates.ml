@@ -99,24 +99,6 @@ let read_patch ~read ~template_id rel =
       | Ok doc -> Ok doc
       | Error error -> Error (Unparsable { template_id; error }))
 
-(* The groups a patch names where a module stands: cable ends and
-   [[patch].mounted]. A gate or a filter names a group by a bare slug, the
-   same group a cable end names. *)
-let named_groups (doc : Patchbay_toml.patch_doc) =
-  let group : Patchbay_first_class.module_addr -> _ = function
-    | Mod_group id -> Some id
-    | Mod_keeper _ | Mod_goal _ | Mod_tasks | Mod_verifier | Mod_fusion _
-    | Mod_board _ | Mod_schedule _ | Mod_addon _ | Mod_tool _ | Mod_utility _ ->
-        None
-  in
-  List.concat_map
-    (fun (cable : Patchbay_signal.cable) ->
-      [ cable.from_jack.owner; cable.to_jack.target ])
-    doc.cables
-  @ doc.mounted
-  |> List.filter_map group
-  |> List.sort_uniq Patchbay_first_class.compare_slug
-
 let ( let* ) = Result.bind
 
 let read_groups ~read ~template_id groups =
@@ -149,13 +131,21 @@ let read_folder ~read ~template_id ~patch ~groups =
     | Some rel -> read_patch ~read ~template_id rel
   in
   let* carried = read_groups ~read ~template_id groups in
+  let carried =
+    List.sort
+      (fun (a : Keeper_group_config.t) (b : Keeper_group_config.t) ->
+        Patchbay_first_class.compare_slug a.id b.id)
+      carried
+  in
   let carries id =
     List.exists
       (fun (group : Keeper_group_config.t) ->
         Patchbay_first_class.equal_slug group.id id)
       carried
   in
-  match List.find_opt (fun id -> not (carries id)) (named_groups doc) with
+  match
+    List.find_opt (fun id -> not (carries id)) (Patchbay_reseat.named_groups doc)
+  with
   | Some group_id -> Error (Group_not_carried { template_id; group_id })
   | None -> Ok { patch = doc; groups = carried }
 

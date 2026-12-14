@@ -66,10 +66,11 @@ again. This does not mark the Task done and does not write a verdict.
 1. If the stop came from a failure the walk now moves past (a Claude Code
    start-up step that timed out, #59302), deploy that fix first. Otherwise the
    new attempt can stop on the same slot again.
-2. Read the Task's assignee and `verification_id`, and the backlog version.
-   A stale version is refused as `Version mismatch (expected N, got M)`, where
+2. Read the Task's assignee and `verification_id`, and `backlog_version`, with
+   `masc_operator_snapshot`. A stale version is refused as `Version mismatch (expected N, got M)`, where
    `M` is the current one.
-3. Call `masc_operator_task_recovery_resolve` once per Task:
+3. Call `masc_operator_task_recovery_resolve` once per Task. It takes effect at
+   once; there is no `masc_operator_confirm` step.
 
    ```json
    {
@@ -83,10 +84,12 @@ again. This does not mark the Task done and does not write a verdict.
 
 4. Read the result. `review_scheduled=true` means a new attempt is queued.
 
-The call refuses, and changes nothing, when the backlog version, assignee or
-verification id moved, when the review is still running, when it already holds a
-judgment, or when an automatic retry applies. A refused call therefore also
-tells you the Task is waiting on something else.
+A refused call changes nothing. It refuses, for example, when the backlog
+version, assignee or verification id moved, when the backlog could not be read,
+when the review is still running, when it already holds a judgment, or when an
+automatic retry applies. Read the error before drawing a conclusion: a version
+mismatch can come from a change to another Task, so read the version again and
+retry.
 
 ## Intervention Policy
 

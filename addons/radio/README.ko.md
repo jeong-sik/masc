@@ -377,7 +377,9 @@ python3 scripts/prepare-radio-breaks.py --data-dir "$RADIO_HOME" \
 기본값은 `ad_lib`이며 즉흥 멘트에는 `delivery="ad_lib"`을 지정할 수 있습니다.
 
 검수 요청이 멈췄다면 `radio_scripts(script_id=...)`의 `delivery`와 패치베이의 **전체 전달 대기**를 확인하세요.
-`retained`는 호스트가 요청을 받았다는 뜻입니다. 전송 중인 요청은 같은 ID로 재시도합니다.
+`retained`는 호스트가 요청을 받았다는 뜻입니다. 전송에 실패하면 같은 ID로 재시도하는
+동안에도 진행자를 호출할 수 있습니다. 방송국 음악이 이미 시작됐어도 해당 곡을 기준으로
+호출하며, 전달이 끝난 호출은 재시작해도 중복 발송하지 않습니다.
 담당자가 바뀌었거나 연결을 고친 뒤 새 검수 요청이 필요하면 작성자나 운영자가
 `radio_script_redispatch`에 현재 원고의 `script_id`, `revision`, `delivery.delivery_id`를
 보냅니다. 접수됐거나 전송이 실패한 선두 원고만 대상입니다. 원고와 선곡은 유지하고

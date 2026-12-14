@@ -399,6 +399,71 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.store.mark_signal_delivered(request["id"], event, self.now)
         return event, request["id"]
 
+    async def pending_during_station_music(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+
+        clip = StationClip("Music", "Original", "station-original.mp3", 37, 6)
+        notice = StationClip("Notice", "ID", "station-id.mp3", 5, None, Rotation("promo", channels=("other",)))
+        for item in (notice, clip):
+            (self.store.audio_dir / item.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [notice, clip])
+        ref = await self.draft()
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+        playing = self.store.current_segment("main")
+        self.assertEqual(playing["audio_file"], clip.filename)
+        self.now += 1
+        return ref, playing["id"]
+
+    def host_call(self):
+        wake, = [s for s in self.store.due_signals(self.now, limit=50)
+                 if s["kind"] == SignalKind.BREAK_DUE and json.loads(s["payload_json"])["channel"] == "main"]
+        return wake
+
+    async def test_receipt_mid_fill_recovers_one_host_call_across_restart(self):
+        ref, clip = await self.pending_during_station_music()
+        self.retain_review(ref)
+        await self.air.tick()
+        wake = self.host_call()
+        payload = json.loads(wake["payload_json"])
+        self.assertEqual((payload["reason"], payload["segment_id"]), ("station_fill", clip))
+        self.store.mark_signal_delivered(wake["id"], "received", self.now)
+        breaks = self.air.breaks
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.breaks = breaks
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], clip)
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_transport_failure_restores_only_undelivered_host_call_during_same_fill(self):
+        ref, clip = await self.pending_during_station_music()
+        _, delivery = self.retain_review(ref)
+        await self.air.tick()
+        wake = self.host_call()
+        retry = await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=delivery)
+        self.assertEqual(self.main_wakes(), [])
+        self.store.fail_signal(retry["delivery"]["delivery_id"], self.now, terminal="rejected_or_unconfigured")
+        await self.air.tick()
+        self.assertEqual(self.host_call()["id"], wake["id"])
+        self.store.mark_signal_delivered(wake["id"], "received", self.now)
+        next_request = await self.call(None, "radio_script_redispatch", **ref,
+                                       delivery_id=retry["delivery"]["delivery_id"])
+        self.store.fail_signal(next_request["delivery"]["delivery_id"], self.now, terminal="unavailable")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], clip)
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_a_retry_releases_coverage_without_reassigning_the_invitation(self):
+        ref, clip = await self.pending_during_station_music()
+        invitation, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.store.fail_signal(invitation["id"], self.now)
+        await self.air.tick()
+        self.assertEqual(json.loads(self.host_call()["payload_json"])["segment_id"], clip)
+        self.assertTrue(self.store.signal_pending(invitation["id"]))
+        await self.call(None, "radio_script_redispatch", **ref, delivery_id=invitation["id"], rejected=True)
+
     async def test_waiting_for_transport_survives_restart_and_failed_delivery_releases_host(self):
         ref = await self.draft()
         initial = self.event(ref)

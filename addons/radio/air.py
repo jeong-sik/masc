@@ -74,11 +74,6 @@ from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer,
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
-STANDBY_REPLY_HINT = (
-    "For one live line, use this inbox entry's id as offer_id in radio_standby_reply with "
-    "decision='accept', consent=true and your own text. A song and search are optional. "
-    "To pass, send just offer_id and decision='decline'."
-)
 
 
 def _safe_unlink(path: Path):
@@ -2061,18 +2056,21 @@ class AirEngine:
                 and ch.id not in self._host_silent_since and cur and self._idle_notice(cur)
                 and self.store.count_pending_requests(ch.id)):
             self._host_silent_since[ch.id] = (active_host, key, now)
-        needs_host = started_fill and ch.id not in self._host_silent_since
+        # A review receipt can arrive while the station clip is still playing,
+        # including across a worker restart. Keep its on-air identity.
+        in_fill = started_fill or (cur is not None and self._idle_notice(cur))
+        needs_host = in_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
             if active_host and not has_open_panel and not panel_just_closed:
-                reason = "station_fill" if started_fill else "idle"
-                episode = cur["id"] if started_fill else int(now // 60)
+                reason = "station_fill" if in_fill else "idle"
+                episode = cur["id"] if in_fill else int(now // 60)
                 ikey = f"{reason}:{ch.id}:{active_host}:{slot_start}:{episode}"
                 if self._last_idle_key.get(ch.id) != ikey:
                     self._last_idle_key[ch.id] = ikey
                     self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                     _, _, called_at = self._host_silent_since.setdefault(ch.id, (active_host, key, now))
-                    if not started_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
+                    if not in_fill and now - max(idle_start, called_at) >= st.idle_spot_delay_seconds:
                         self.store.record_shift_miss(ch.id, slot_start, now)
                     self.store.enqueue_signal(
                         binding=self._host_binding(active_host),
@@ -2080,11 +2078,11 @@ class AirEngine:
                         payload={
                             **break_context,
                             "reason": reason,
-                            **({"segment_id": cur["id"]} if started_fill else {}),
+                            **({"segment_id": cur["id"]} if in_fill else {}),
                             "tools": ["radio_status", "radio_search", "radio_speak"],
                         },
                         dedup_key=self.scripts.host_call_key(ch.id, active_host, ikey),
-                        coalesce_key=None if started_fill else f"idle:{ch.id}:{active_host}",
+                        coalesce_key=None if in_fill else f"idle:{ch.id}:{active_host}",
                         now=now,
                     )
 
@@ -2137,7 +2135,6 @@ class AirEngine:
                             "scope": "one_break_relief_only",
                             "expires_at": offer["expires_at"],
                             "tools": ["radio_inbox", "radio_standby_reply", "radio_search"],
-                            "action_hint": "Check radio_inbox({}) for a current offer. " + STANDBY_REPLY_HINT,
                         },
                         dedup_key=f"standby:{offer['id']}",
                         coalesce_key=f"standby:{ch.id}:{relief}",
@@ -2740,7 +2737,6 @@ class AirEngine:
                 "channel": ask["channel"], "ask_id": ask["id"], "thread_id": ask["thread_id"],
                 "host": ask["host"], "guest": ask["guest"],
                 "tools": ["radio_inbox", "radio_panel_reply"],
-                "action_hint": "Read radio_inbox and use radio_panel_reply with this ask_id.",
                 **({"prepare": True} if prepare else {}),
             },
             dedup_key=dedup_key, now=now,
@@ -3053,16 +3049,10 @@ class AirEngine:
                 if origin and origin["status"] == SegmentStatus.QUEUED:
                     reply_payload["prepared"] = True
                 if clean_callout is not None:
-                    callout_credit = st_post.participant_credit(clean_callout)
                     reply_payload.update({
                         "called_by": speaker,
                         "callout_guest": clean_callout,
-                        "callout_credit": callout_credit,
-                        "action_hint": (
-                            f"{speaker_name} passed the mic to {callout_credit} ({clean_callout}). "
-                            f"React and call radio_speak(channel='{ch_id}', thread_id='{ask['thread_id']}', "
-                            f"ask_guest='{clean_callout}', question=..., consent=true)."
-                        ),
+                        "callout_credit": st_post.participant_credit(clean_callout),
                     })
                 self.store.enqueue_signal(
                     binding=self._host_binding(ask["host"]),

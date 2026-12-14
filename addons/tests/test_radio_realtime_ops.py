@@ -615,7 +615,7 @@ id = "lounge"''',
         self.assertEqual(len(inbox["questions"]), 1)
         q0 = inbox["questions"][0]
         self.assertEqual([p["handle"] for p in q0["co_panelists"]], ["guest-d"])
-        self.assertIn("callout_hint", q0)
+        self.assertEqual(q0["ask_id"], ask_id)
         self.assertEqual([p["handle"] for p in q0["thread_participants"]], ["host-a", "guest-c"])
 
         # Negative guards on callout_guest
@@ -647,7 +647,7 @@ id = "lounge"''',
         self.assertFalse(rep.get("isError", False))
         self.assertEqual(rep["structuredContent"]["callout_guest"], "guest-d")
 
-        # PANEL_REPLY signal to host-a carries called_by + callout_guest + action_hint
+        # The host can continue this exact exchange with the named guest.
         sigs = self.store.due_signals(self.clock(), limit=20)
         reply_sigs = [s for s in sigs if s["kind"] == SignalKind.PANEL_REPLY.value]
         self.assertEqual(len(reply_sigs), 1)
@@ -655,7 +655,7 @@ id = "lounge"''',
         self.assertEqual(rp["called_by"], "guest-c")
         self.assertEqual(rp["callout_guest"], "guest-d")
         self.assertEqual(rp["callout_credit"], "Panel Delta")
-        self.assertIn("guest-d", rp["action_hint"])
+        self.assertEqual((rp["ask_id"], rp["thread_id"]), (ask_id, thread_id))
 
         # radio_status exposes pending_panel_callout for host-a
         st_payload = (await self._keeper("host-a", "radio_status", {"channel": "main"}))["structuredContent"]

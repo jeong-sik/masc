@@ -161,6 +161,9 @@ class ScriptDesk:
         delivery = self._delivery(front)
         if delivery is None or delivery["status"] in (DeliveryState.FAILED, DeliveryState.WITHDRAWN):
             return None
+        # fail_signal records unsuccessful sends even while the outbox can retry.
+        if delivery["status"] == DeliveryState.PENDING and delivery["attempts"]:
+            return None
         if delivery["status"] == DeliveryState.RETAINED:
             ch = self.air.config.station.channel(row["channel"])
             current = self.air.current_air(ch, now)
@@ -189,9 +192,10 @@ class ScriptDesk:
                 (event_id(self.installation, binding, delivery), row["script_id"], row["revision"]),
             )
 
-    def _retire_calls(self, row: dict | Row | None, now: float):
+    def _retire_calls(self, row: dict | Row | None, now: float) -> str | None:
         if host := self._waiting_host(row, now):
             self.store.retire_host_calls(row["channel"], host, now)
+        return host
 
     def _wake_next(self, programme: str, now: float):
         first = self._first(programme)
@@ -245,8 +249,11 @@ class ScriptDesk:
                     or row["review_event_id"] != event_id(self.installation, "script_review", delivery_id)):
                 raise ValueError("This review delivery is pending or has changed. Read radio_scripts again.")
             self._signal(row, SignalKind.SCRIPT_REVIEW, now, replaces=delivery_id)
-            self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now)
-            return self._summary(row)
+            waiting = self._retire_calls(self._first_host_copy(row["channel"], programme=row["programme"]), now)
+            result = self._summary(row)
+        if waiting:
+            self.air._clear_host_deadlines(row["channel"])
+        return result
 
     def _summary(self, row: dict) -> dict:
         out = {key: row[key] for key in (

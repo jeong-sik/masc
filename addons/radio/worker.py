@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
-from air import STANDBY_REPLY_HINT, AirEngine, LocalPlayback
+from air import AirEngine, LocalPlayback
 from editorial import awaiting_refresh, desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
@@ -997,18 +997,12 @@ class RadioWorker:
                 "thread_participants": participants,
                 "created_at": ask["created_at"],
             }
-            if co_panelists:
-                entry["callout_hint"] = (
-                    "Co-panelists are on shift with you. To toss the mic to one of them for 3-way banter, "
-                    "pass callout_guest='<handle>' in radio_panel_reply."
-                )
             if self.air.panel_mix.available(ask) and actor == ask["guest"]:
                 source = self.store.get_segment(ask["ask_segment_id"])
                 if source and (preparing or (source["ends_at"] or 0) > now):
                     entry["backchannel"] = {
                         "question_ms": int(source["duration"] * 1000),
                         "elapsed_ms": 0 if preparing else int((now - source["started_at"]) * 1000),
-                        "hint": "Optional. Supply your own short reaction and at_ms from the start of this question.",
                     }
             if include_history:
                 history = self.air.inbox_history(ask, now, preparing=preparing)
@@ -1025,7 +1019,6 @@ class RadioWorker:
                 "show_title": show.title if show else ch.name,
                 "topic": show.topic if show else "",
                 "remaining_seconds": int(offer["expires_at"] - now),
-                "action_hint": STANDBY_REPLY_HINT,
             })
         return {
             "guest": actor,

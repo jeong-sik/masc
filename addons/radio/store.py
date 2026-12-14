@@ -3609,13 +3609,18 @@ class RadioStore:
         ts = time.time() if now is None else now
         sig_id = self._signal_id(binding, kind, dedup_key)
         prio = _signal_priority(kind)
+        # The same host call may become due again after review dispatch
+        # fails. Preserve its wire and payload, including on a late receipt.
+        restore_reason = "superseded" if restore_superseded else None
+        if kind in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
+            restore_reason = "primary_returned"
         inserted = False
         with self.transaction():
             existing = self.db.execute(
                 "SELECT delivered_at, terminal_error FROM signals WHERE id = ?", (sig_id,)
             ).fetchone()
-            if existing and not (restore_superseded and existing["delivered_at"] is None
-                                 and existing["terminal_error"] == "superseded"):
+            if existing and (restore_reason is None or existing["delivered_at"] is not None
+                             or existing["terminal_error"] != restore_reason):
                 return sig_id
             if coalesce_key:
                 self.db.execute(
@@ -3632,15 +3637,16 @@ class RadioStore:
                     created_at, attempts, next_attempt_at
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?)
                 ON CONFLICT(id) DO UPDATE SET terminal_error=NULL, next_attempt_at=excluded.next_attempt_at
-                WHERE delivered_at IS NULL AND terminal_error='superseded'
+                WHERE delivered_at IS NULL AND terminal_error=?
                 """,
-                (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False), ts, ts),
+                (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False),
+                 ts, ts, restore_reason),
             )
             inserted = cur.rowcount == 1
             # Signal identity always includes the original role. Save the wire
             # in this transaction once, even if a future installer toggles steer.
             target = self._return_outputs.get(binding)
-            if inserted and target and (
+            if inserted and not existing and target and (
                 kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
                          SignalKind.PANEL_REPLY, SignalKind.BREAK_REMINDER)
                 or (kind == SignalKind.BREAK_DUE and payload.get("reason") in

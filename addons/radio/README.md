@@ -1216,7 +1216,8 @@ authorize a review. No editor name or group membership belongs in station data.
    programme is assigned, so a later approval cannot overtake a rewrite.
    A pending introduction reserves its track against Auto DJ and direct plays.
    A bulletin ahead of the host draft keeps its place. A request for changes
-   returns the turn to the writer. A transport failure releases host calls.
+   returns the turn to the writer. A failed send releases host calls even
+   if transport is still retrying the same event.
    After Patchbay retains the request, a gap or station fill can call the
    host for coverage while the assigned editor still has the original draft.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
@@ -1240,6 +1241,11 @@ authority, including during audio rendering. Concurrent decisions and
 redispatches recheck the current invitation in the playout transaction.
 Pending transport retries keep the same ID. Time passing never reassigns
 a draft. An unsent review invitation waits for live mode.
+
+Panel invitations, replies and standby offers identify the participants,
+question or offer, and applicable tools. Use those fields and the thread
+history in the inbox. The former free-text action and callout hints have
+been removed.
 
 ## Keep the public address available during a restart
 

@@ -3816,6 +3816,15 @@ class RadioStore:
             reserved = row["kind"] == SignalKind.PANEL_ASK and unsent_attempt == row["attempts"]
             attempts = row["attempts"] + 1
             failures = attempts - (row["live_retry_base"] or 0)
+            if reserved and terminal is None:
+                # The guest may have closed the invitation while we were connecting.
+                decision = self.db.execute(
+                    """SELECT a.state FROM signals s JOIN panel_asks a
+                       ON a.id=json_extract(s.payload_json, '$.ask_id')
+                       WHERE s.id=? AND a.state<>'open'""", (signal_id,),
+                ).fetchone()
+                if decision is not None:
+                    terminal = f"panel_{decision['state']}"
             if terminal is not None:
                 self.db.execute(
                     "UPDATE signals SET attempts = ?, terminal_error = ? WHERE id = ?",

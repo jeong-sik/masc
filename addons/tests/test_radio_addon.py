@@ -2608,18 +2608,38 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(shared.args[3], "cue")
         self.assertEqual(shared.kwargs["context"], {"channel": "main"})
 
-    async def _exhaust_local_panel_attempts(self):
+    async def _try_local_panel_attempts(self, count=MAX_SIGNAL_ATTEMPTS):
         self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
         turn = await self._question_during_music()
-        for _ in range(MAX_SIGNAL_ATTEMPTS):
+        for _ in range(count):
             sid = await self._attempt_prepared_wake(7)
             self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?", (sid,)).fetchone()[0]
-        self.assertFalse(self.store.signal_pending(sid))
         self.assertLess(self.now, self.store.current_segment("main")["ends_at"])
         return turn["panel_ask"]["ask_id"], sid
 
+    async def test_prepared_wake_withdrawal_during_the_last_connection_attempt(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        aid, sid = await self._try_local_panel_attempts(MAX_SIGNAL_ATTEMPTS - 1)
+        last, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                 if s["kind"] == SignalKind.PANEL_ASK]
+
+        async def refuse(*args, **options):
+            await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+            raise patchbay_signal.NotSent()
+
+        with patch("worker.deliver", refuse):
+            await deliver_signal(self.air, self.root, 8935, "radio", last)
+        reason, = self.store.db.execute("SELECT terminal_error FROM signals WHERE id=?", (sid,)).fetchone()
+        self.assertEqual(reason, "panel_withdrawn")
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+
     async def test_prepared_wake_withdrawal_retires_an_exhausted_local_reservation(self):
-        aid, sid = await self._exhaust_local_panel_attempts()
+        aid, sid = await self._try_local_panel_attempts()
+        self.assertFalse(self.store.signal_pending(sid))
         await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
         reason, = self.store.db.execute("SELECT terminal_error FROM signals WHERE id=?", (sid,)).fetchone()
         self.assertEqual(reason, "panel_withdrawn")
@@ -2628,7 +2648,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(await self._pump_invitations(), [])
 
     async def test_prepared_wake_repeated_local_failures_can_still_switch_at_airtime(self):
-        await self._exhaust_local_panel_attempts()
+        await self._try_local_panel_attempts()
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         await self.finish_current()

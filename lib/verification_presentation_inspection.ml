@@ -154,7 +154,8 @@ let inspect ~base_path ~max_image_bytes ~bytes =
         | Error (Process_eio.Executable_not_found missing) -> Error (Dependency_unavailable [missing])
         | Error
             (( Process_eio.Empty_argv | Process_eio.Spawn_failed _
-             | Process_eio.Child_setup_failed _ | Process_eio.Cwd_unavailable _ )
+             | Process_eio.Child_setup_failed _ | Process_eio.Cwd_unavailable _
+             | Process_eio.Send_buffer_refused _ )
              as refusal) -> Error (Storage_failed (Process_eio.spawn_refusal_to_string refusal))
         | Ok (status,stdout,stderr) ->
           let detail = String.trim (stdout ^ "\n" ^ stderr) in

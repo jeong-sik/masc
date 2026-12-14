@@ -1070,8 +1070,8 @@ let control_phase_label = function
    30 seconds. Past that it runs the turn without MASC tools and records
    TOOLS_LIST_FAILED only in its own transcript (#59455). One line per handshake
    step carries two wall-clock milliseconds: read_at_ms, once the request line
-   has been read and parsed, and answered_at_ms, once the answer has been
-   written to the client's stdin pipe. Laid next to the client transcript's
+   has been read and parsed, and answered_at_ms, once the kernel holds the
+   whole answer in the client's stdin, not once the client has read it. Laid next to the client transcript's
    enqueue and dequeue times, a late read_at_ms puts the wait before MASC
    reached the request, and a large handler_ms puts it inside the answer. Tool
    calls are not handshake steps. The handshake runs after the prompt, so
@@ -3401,7 +3401,7 @@ let drain_stderr flow tail =
 let terminate_spawned_process ~sw ~clock proc stdin_w =
   let owning_switch_cancelled = Eio.Fiber.is_cancelled () in
   Eio.Cancel.protect (fun () ->
-    (try Eio.Flow.close stdin_w with
+    (try Process_eio.close_stdin stdin_w with
      | exn -> (* cancel-guard-ok: the whole process-termination body runs under Eio.Cancel.protect, so the ambient cancellation cannot fire inside it even where Eio.Process.await suspends. *)
        Log.Runtime_agent.debug
          "Claude Code stdin close failed: %s"
@@ -3562,7 +3562,7 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
     Eio.Switch.run (fun sw ->
     let stderr_tail = Stderr.create ~limit:stderr_tail_bytes in
     let { Process_eio.process = proc; to_stdin = stdin_w; from_stdout = stdout_r; from_stderr = stderr_r } =
-      match Process_eio.spawn_piped_child ~sw mgr ~cwd ~env:environment argv with
+      match Process_eio.spawn_streaming_child ~sw mgr ~cwd ~env:environment argv with
       | Ok child -> child
       | Error refusal -> raise (Runtime_error (Spawn_refused refusal))
     in
@@ -3581,8 +3581,7 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
     in
     let send json =
       with_optional_idle_timeout clock (current_window ()) (fun () ->
-        Eio.Flow.copy_string (Yojson.Safe.to_string json) stdin_w;
-        Eio.Flow.copy_string "\n" stdin_w)
+        Process_eio.write_line stdin_w (Yojson.Safe.to_string json))
     in
     (* Encoding shares the write's window and runs off the scheduler
        domain: a message with images is megabytes of base64. *)
@@ -3592,8 +3591,7 @@ let run_spawned ?on_spawned ~mgr ~clock ~cwd ~account config ~dynamic_tools
           Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
             Yojson.Safe.to_string json)
         in
-        Eio.Flow.copy_string payload stdin_w;
-        Eio.Flow.copy_string "\n" stdin_w)
+        Process_eio.write_line stdin_w payload)
     in
     let receive () =
       let window = current_window () in

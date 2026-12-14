@@ -377,7 +377,7 @@ let check_executable_not_found label (a : Vd.attempt) =
     check string (label ^ ": the refusal names the absent program") missing_program program
   | Vd.Spawn_refused
       (( Process_eio.Empty_argv | Process_eio.Spawn_failed _ | Process_eio.Child_setup_failed _
-       | Process_eio.Cwd_unavailable _ ) as refusal) ->
+       | Process_eio.Cwd_unavailable _ | Process_eio.Send_buffer_refused _ ) as refusal) ->
     failf "%s: expected Executable_not_found, got %s" label
       (Process_eio.spawn_refusal_to_string refusal)
   | Vd.Exited_nonzero _

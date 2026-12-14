@@ -87,7 +87,8 @@ let command_refusal_reason ~command (refusal : Process_eio.spawn_refusal) =
   | ( Process_eio.Empty_argv
     | Process_eio.Spawn_failed _
     | Process_eio.Child_setup_failed _
-    | Process_eio.Cwd_unavailable _ ) as refusal ->
+    | Process_eio.Cwd_unavailable _
+    | Process_eio.Send_buffer_refused _ ) as refusal ->
     Printf.sprintf "%s could not start: %s" command
       (Process_eio.spawn_refusal_to_string refusal)
 ;;

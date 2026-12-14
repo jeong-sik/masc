@@ -1,5 +1,65 @@
 ## [Unreleased]
 
+## [0.83.66] - 2026-12-14
+
+### Added
+
+- The TUI Identity tab lists each account of a service on a row under the service's row when the service holds an account besides `default` or one whose tool list does not read; `r` and `U` act on the selected account, `l` on the `default` row logs it in, and refresh and disconnect results name the account (#59502).
+- A group file may carry a `[requires]` table whose `identity` list names the services a member should be connected to (`config/identity/<id>.toml` ids). `saveKeeperGroup` takes `requiredIdentities` (omit keeps what the file holds, `[]` clears it), the group settings form edits it, and `PatchbayGroup.requiredIdentities` reads it. A write that sets an undeclared service is refused, while a list it keeps is not re-checked; nothing refuses a member for lacking one (RFC #59499 D2, #59511). (#59511)
+- Radio: `radio_status` gives the host `channel.panel_thread`, the latest ten
+  turns of the latest panel conversation that played to the end or are on
+  air, which songs and spots no longer push out of view. A continuous
+  programme keeps the previous hour's conversation while the host can still
+  continue it (#59512).
+- The Lanes rack shows, beside each member of a group that names required services, 「자격 모자람 · <id>…」 when the Keeper is not attached to one or has it switched off, and 「자격 읽지 못함」 when its attachments could not be read; the add-member picker lists Keepers that hold every service first and appends the same note to the others. Nothing is refused, and a rack whose groups name no service does not read attachments (RFC #59499 D2, #59520). (#59520)
+- `masc restart --accept-store-quarantine` accepts a store refusal made only of files the new build cannot decode. It asks the running server to stop, lists those files and starts the replacement with the same flag, whose boot moves them aside. The refusal of a plain `masc restart` now names this command. A store that cannot be read at all refuses with the flag too and leaves the server running. When the replacement exits before it is ready, restart says which process holds the workspace and how to run it again (#59522).
+- Extend the GraphQL schema for metrics and cost reads: add token, cache, and latency fields to `KeeperCostRow`, `bucketMinutes`/`attributedReadings`/`readingCount` to `RuntimeMetricsReady` and `RuntimeMetricsRuntime`, and `utcOffsetMin`/`toolName` arguments plus failure-class counts, window totals, and `topByTime` fields to `Query.toolSeries` (#59532).
+
+### Changed
+
+- A shared link to an HTML artifact (`/shared/artifacts/<id>`) is served with the same foundation stylesheet as the Dashboard preview, spliced after the doctype without changing the stored bytes: documents with `<html data-masc-foundation="on">` get the theme colours in the reader's light or dark scheme, other documents get the fonts and `.masc-*` components and keep their own colours, and `"off"` documents are served as stored; `data-masc-chart` tables are not drawn as charts there (#59504).
+- Downloading an HTML artifact from the Dashboard saves the previewed document, with the foundation styles, synthesized charts and loaded images; copying the body still copies the stored source (#59504).
+- The Slack and Discord gateway status always carries `enabled` and `config_state`, and GraphQL `GateConnectorGateway.configState` is non-null. The dashboard and the TUI read both directly and no longer guess a missing config state from the switch, from the row `enabled`, or from the `[slack] enabled=false` text in the connector error (#59505).
+- The foundation stylesheet that HTML artifacts get in the Dashboard preview, the download and shared links reads better for long text: themed documents use 15px text with 1.7 line height, `.masc-doc` is 860px wide with a divider between adjacent sections, and `h2` and hero titles are slightly larger (#59509).
+- Radio: a guest's `thread_history` leaves out a turn cut off on air or whose
+  audio never played, as `panel_thread` does, because listeners may not have
+  heard it (#59512).
+- A shared link to a Markdown artifact (`/shared/artifacts/<id>`) is served with the same foundation stylesheet as an HTML artifact that declares `data-masc-foundation="on"`: theme colours in the reader's light or dark scheme, the 860px reading column and section spacing, and the artifact's title in the browser tab. Raw HTML stays escaped (#59525).
+- A table inside `<div role="region">`, as Markdown tables are rendered, keeps its cell words whole and scrolls sideways within the region instead of splitting short words to fit the column; the HTML artifact design skill tells authors to wrap wide tables that way (#59525).
+- Dashboard Runtime and Host Config read views (prompts, presets, model metrics, keeper efficiency, skills catalog, tool quality, setup inventory, quotas keeper costs, runtime probe, raw runtime config, and runtime parameters) now fetch over Relay `GET /graphql` queries with generated types, exhaustive union/enum decoders, and weak-ETag revalidation (#59534).
+
+### Fixed
+
+- Inside an HTML artifact's callouts, cards and sections, inline elements such as `code`, `em` and `a` no longer break onto a line of their own (#59494).
+- The Patchbay trigger wizard no longer waits on its first step, `1/4 트리거 모듈 준비 중...`, while the server asks the container engine about every installed Add-on image. `GET /api/v1/lane-addons/package-catalog` with no parameter now lists packages without asking the engine, and its rows carry no `image` field. `images=check` asks as before, and the Runtime Add-ons tab uses it to keep a package whose image the engine lacks apart and Attach off for it (#59498).
+- The TUI Identity tab no longer reads a service whose account folders could not be listed as holding `default` alone: its row says the accounts are unlisted and acts on `default` (#59502).
+- The add-account form in a Keeper's settings offers first the names that have an app filed and no login yet, says before the login which app a typed name uses and whether that name is already held, and when the accounts could not be listed says it cannot tell; a chip's refresh or detach failure names its account (#59502).
+- A Claude Code run that masc gives no tool now passes an empty MCP server set with `--strict-mcp-config`, so the servers and claude.ai connectors registered on the account no longer load into a person's Keeper turn (#59506).
+- The TUI Identity tab keeps its selection on the row it names, not on a row number, as account rows come and go: an account's row that goes leaves the selection on its service's row, a service that goes leaves nothing selected so no key acts on a row the operator did not pick, and the scroll moves with it (#59507).
+- On the TUI Identity tab a service held without `default` says `no default`, `r` on a service's row that has account rows says refresh happens on an account row, and an unreadable account's full reason shows in the detail lines (#59507).
+- A completion review no longer stops for operator reconciliation when a Claude Code slot fails, for example by a start-up time-out, before the turn was written; it moves to the next `verifier_exact` slot. The operator steps for reviews already stopped are in `docs/SUPERVISOR-MODE.md` (#59508).
+- Collapsed `<details>` in themed artifacts now show their open/close triangle, and `::before`/`::after` boxes use `border-box`; both rules had a pseudo-element inside `:where()` and matched nothing (#59509).
+- The TUI Identity tab shows `default`'s unreadable reason once, first and wrapped whole, instead of twice; and the first key after the selected row went scrolls back to the top with the selection, so that key never leaves the selection above the view (#59510).
+- A completion review also moves to the next `verifier_exact` slot when a Codex slot times out before `turn/start` was written, or a Claude Code slot refuses to start (#59514).
+- Claude Code, Codex app-server and ACP clients now get stdin and stdout through stream socket pairs whose sending end asks for a 1 MiB send buffer (Linux caps it at twice `net.core.wmem_max`), and masc hands each protocol line to one `Eio.Flow.write`. On macOS a pipe written non-blocking took 512 bytes at a time and `Eio.Flow.copy_string` yielded before every 4 KiB, so a 551 KB MCP `tools/list` answer could wait past Claude Code's 30 s limit and leave a Keeper turn without masc tools; on macOS that answer now goes out in one write (#59515, #59455).
+- A host whose socket buffer limit is below that request (macOS `kern.ipc.maxsockbuf`) refuses those spawns as `Send_buffer_refused`, which asks an operator to act instead of retrying as a passing shortage (#59515).
+- When `keeper_artifact_read` cannot find a stored result, a call that passed a lane observation's `receipt.output_sha256` is now told that the hash covers the whole observation and that the media is read with `keeper_image_read` (#59516).
+- A boot or `masc restart` store refusal names the store audit as an installation has it, `masc-deployment-preflight-helper validate-stores`. It named the build target `deployment_preflight_helper`, which is not on the PATH of an installed or released MASC (#59522).
+
+### Performance
+
+- Parallelized dashboard auth bootstrap probes, scoped SSE notification feed refreshes by observer topic, and isolated per-source HITL refreshes with trailing coalescing so high-RTT connections avoid serial waterfalls and abort-and-restart storms (#59519).
+- Stripped unused `body._blob.preview` payloads from `/api/v1/published-artifacts` listings, added credential-scoped `Cache-Control` and `Vary: Cookie, Authorization` headers on unbound Keeper portraits, and cached unchanged `runtime.toml` parses in `Fusion_config_loader` and `Server_repository_pulls` (#59519).
+- Reused cached `Dated_jsonl.recent_view` timestamps, added fast-top cutoff pruning for execution receipts and mtime-ordered early cutoff for trajectory files, and pre-encoded `/api/v1/dashboard/telemetry` cache entries (#59521).
+- Added compact `/api/v1/dashboard/execution?light=true&view=tasks_summary` for shell notification task diffs (>90% smaller payload), cached settled full-store verification sorting by snapshot identity, and offloaded `/api/v1/verification/requests` JSON serialization to the CPU pool (#59521).
+- Cache validated GraphQL documents and workspace-memory snapshots, offload GraphQL goal/planning/task reads and HTTP response serialization/compression to the read and CPU domain pools, expand the read domain pool from 2 to 4 on 12+ core hosts, and deduplicate `GoalsTabGoalsQuery` with `@inline` Relay fragments so it fits within the `GET /graphql` ETag/304 URL budget (#59529).
+- Add bounded strict full-stat (`File_version_cache.Strict`) backing-file caches for TUI preferences, wiki pages/log/lint/index, goal/verification/measurement/link stores, keeper metadata, channel gate bindings/audit, and prompt presets so warm GraphQL and dashboard reads skip redundant disk reads and parses while invalidating immediately on writes, renames, deletes, or permission changes (#59530).
+- Cap pooled outbound Piaf HTTP clients to HTTP/1.1, avoid O(N*K) main-domain checkpoint list appends and unshed run-registry JSONL disk rescans, remove per-byte string-scan allocations in secret redaction and tool patching, drop duplicate decoded-message retention and copy churn in checkpoint objects/JSON/SHA-256 paths, and cache SHA-256-verified lane-addon canonical and routing metadata to reduce live server heap retention and event-loop stalls (#59531).
+
+### Internal
+
+- Align `?tool_series` on `Graphql_api.handle_query_http` and `Graphql_api.handle_request_http` in `lib/graphql_api.mli` with `handle_query`, `handle_request`, and `Server_routes_http_pages` after #59529 and #59532 (#59541).
+
 ## [0.83.65] - 2026-12-14
 
 ### Upgrade notes

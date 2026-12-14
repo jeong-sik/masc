@@ -65,12 +65,12 @@ let note_cause ~resolved ~slot_id (cause : Exact.execution_error_cause) =
   match cause with
   | Exact.Provider_response_refused { refusal = Exact.Rate_limited; retry_after_s; _ } ->
     observe_slot ~resolved ~slot_id (Standing.Rate_limited {retry_after=retry_after_s})
-  | Exact.Provider_response_refused {refusal=Exact.Payment_required; retry_after_s; _} ->
+  | Exact.Provider_response_refused {refusal=Exact.Payment_required; retry_after_s; http_status} ->
     (* NDT-OK: convert the provider's relative reset at observation ingress. *)
     let resets_at = Option.map (fun seconds -> Unix.gettimeofday () +. seconds)
       (Keeper_runtime_failure_route.usable_retry_after retry_after_s) in
-    observe_slot ~resolved ~slot_id
-      (Standing.Hard_quota {source=Runtime_quota_window.Payment_refused; resets_at})
+    let source = Keeper_runtime_failure_route.http_quota_source ~status:http_status in
+    observe_slot ~resolved ~slot_id (Standing.Hard_quota {source; resets_at})
   | Exact.Completion_failed {error; dispatch=Exact.Generation_dispatch_started}
   | Exact.Provider_context_overflow
       {error; http_status=None; dispatch=Exact.Generation_dispatch_started} ->

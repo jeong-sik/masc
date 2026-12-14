@@ -344,6 +344,9 @@ let test_http_payment_records_account_and_provider_reset env () =
           (Runtime_quota_window.scope_equal scope (runtime_scope secondary));
         check bool "HTTP 402 records the shared account fact" true
           (Runtime_quota_window.is_exhausted ~scope:(runtime_scope secondary) ~now:after);
+        (match Runtime_quota_window.spent ~scope ~now:after with
+         | Some { cause = Refused Payment_refused; _ } -> ()
+         | _ -> fail "HTTP 402 lost its payment source");
         (match retry_after,Runtime_quota_window.active_until ~scope ~now:after with
          | None,None -> ()
          | Some seconds,Some reset ->
@@ -364,6 +367,20 @@ let test_http_payment_records_account_and_provider_reset env () =
            check (list string) "and walks neither" [] (walked ordered));
         check int "one actual HTTP generation refusal" 1 (Atomic.get server.posts)))
     [None;Some 3600.0]
+
+let test_http_structured_403_records_quota env () =
+  let body = {|{"error":{"code":"key_limit_exceeded","message":"402"}}|} in
+  with_http_observation_fixture env
+    (Exact_output_fixture.Reply_with (fun _ _ -> `Forbidden, body))
+    (fun ~server resolved ->
+      let result = execute_first_slot env resolved
+        ~validate:(fun _ -> Agent_core.Exact_output.Accept ()) in
+      Lane.observe ~resolved result;
+      let scope = runtime_scope secondary in
+      (match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+       | Some { cause = Refused Provider_quota_refused; rest = Observed_until _ } -> ()
+       | _ -> fail "a structured 403 should record provider quota");
+      check int "one HTTP refusal" 1 (Atomic.get server.posts))
 
 let test_http_answer_clears_undated_account_before_semantic_validation env () =
   List.iter (fun (reject,stated_reset) ->
@@ -483,6 +500,8 @@ let () =
       "HTTP account observations", [
         test_case "actual payment refusal records account and provider reset" `Quick
           (test_http_payment_records_account_and_provider_reset env);
+        test_case "structured HTTP 403 records provider quota" `Quick
+          (test_http_structured_403_records_quota env);
         test_case "actual answer clears undated quota before semantic validation" `Quick
           (test_http_answer_clears_undated_account_before_semantic_validation env);
         test_case "typed quota port respects actual generation dispatch receipts" `Quick

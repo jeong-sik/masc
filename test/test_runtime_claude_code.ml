@@ -343,6 +343,27 @@ let test_prompt_notations_follow_the_turn () =
        turn_with ~native:Runtime_native_tools.Native_none [ mentions_off; commands_off ])
 ;;
 
+(* The client gives the masc SDK server the admission window in place of its
+   own 30 s start-up default: [MCP_TIMEOUT] carries it in milliseconds
+   (#59455). The check skips [auth status], which loads no MCP server. *)
+let test_client_waits_for_masc_server_the_admission_window () =
+  with_fixture [ Emit assistant; Emit result ] (fun fixture ->
+    let wrapper = Filename.temp_file "masc-claude-mcp-timeout-" ".sh" in
+    Fun.protect ~finally:(fun () -> Sys.remove wrapper) (fun () ->
+      let output = open_out_bin wrapper in
+      output_string output "#!/bin/sh\nset -eu\n";
+      output_string
+        output
+        ("case \" $* \" in *\" auth \"*) exec " ^ shell_quote fixture ^ " \"$@\" ;; esac\n");
+      output_string output "[ \"${MCP_TIMEOUT-}\" = 2500 ] || exit 77\n";
+      output_string output ("exec " ^ shell_quote fixture ^ " \"$@\"\n");
+      close_out output;
+      Unix.chmod wrapper 0o700;
+      match run_fixture ~admission_timeout_s:2.5 wrapper with
+      | Ok _ -> ()
+      | Error error -> fail (Runtime_claude_code.error_to_string error)))
+;;
+
 let test_relative_inherited_home_keeps_auth_environment () =
   Masc_test_deps.with_process_env "CLAUDE_CONFIG_DIR" (Some "relative-claude-account") (fun () ->
     Masc_test_deps.with_process_env "ANTHROPIC_API_KEY" (Some "fixture-inherited-key") (fun () ->
@@ -5412,6 +5433,8 @@ let () =
             test_selected_account_home_reaches_claude_child
         ; test_case "prompt notations follow the turn" `Quick
             test_prompt_notations_follow_the_turn
+        ; test_case "client waits for the masc server the admission window" `Quick
+            test_client_waits_for_masc_server_the_admission_window
         ; test_case "relative inherited home keeps authentication environment" `Quick
             test_relative_inherited_home_keeps_auth_environment
         ; test_case "Keeper names the git author of the turn" `Quick

@@ -158,7 +158,9 @@ sidebar. Look for the clock icon when the sidebar is collapsed. On mobile, open
 **More → 커넥터 타임라인**. You can also press **⌘K** or **Ctrl+K** and search
 for `connector timeline`, or bookmark `#/keepers?view=connectors`.
 
-Open **연결 추가** and search for a service or a device. For example, use
+Open **연결 추가** and search for a service or a device. From any screen,
+press **⌘K** or **Ctrl+K** and search for `add connection` to reach the same
+dialog. Its address is `#/keepers?view=connectors&setup=add`. For example, use
 **메신저** to talk with a Keeper in Slack, **외부 도구** to let an operator
 Keeper search messages, or **Webhook** to receive events or send results.
 Choose the Keeper before opening tool settings. Read-only sessions cannot add
@@ -227,6 +229,12 @@ Use **도구 호출** to return to just the tool result cards.
   show the original wiring when recorded, at the delivery plan's reference
   time. These observations do not establish receipt or completion. Refresh
   replaces this snapshot, so a settled pending item will disappear.
+- In messenger settings the service's activity link opens its history, limited
+  to the selected Keeper if one was specified. Choose **도구 호출 기록** in
+  Keeper settings to follow one Keeper's tool calls across services.
+- From a Webhook binding, **활동 보기** shows records matching both its
+  installation and binding ID. Use **이전 수발신 더 보기** to load older pages
+  or **필터 초기화** to return to all activity.
 - As an admin, follow **Webhook 설정** on a receipt to the installation's
   current declaration. You can also select an installation under **Lanes → Add-ons**
   before it has any activity. **Webhook 설정** shows the saved inbound and

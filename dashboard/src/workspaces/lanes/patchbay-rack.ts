@@ -1362,7 +1362,7 @@ export function PatchbayRack(input: PatchbayRackProps) {
       if (!mountedRef.current || canvasPokeGenRef.current !== gen || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
         if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
-        pushShellToast(`찌르기 실패 (${binding.id}): ${res.error.message}`, 'error')
+        pushShellToast(`${binding.id} 테스트 신호 전송 실패 · ${res.error.message}`, 'error')
         return
       }
       pushShellToast(`${decl.installationId}/${binding.id} (out.${binding.port}) · ${pokeReceiptLabel(res.value)} · ${res.value.eventId}`, 'success')
@@ -4206,14 +4206,14 @@ export function PatchbayRack(input: PatchbayRackProps) {
                       className="pb-wh-card-btn pb-wh-card-btn--poke"
                       data-testid=${`pb-canvas-poke-${webhookDecl.installationId}-${readyBinding.id}`}
                       disabled=${canvasPokeBusyKey !== null}
-                      title=${`${readyBinding.id} (out.${readyBinding.port}) 즉시 신호 전송`}
+                      title=${`${readyBinding.id} (out.${readyBinding.port}) 테스트 · 활성 패치에서 실제 작업이 시작될 수 있습니다`}
                       onClick=${(e: ReactMouseEvent<HTMLButtonElement>) => {
                         e.stopPropagation()
                         void handleCanvasPoke(webhookDecl, readyBinding)
                       }}
                     >
                       <${Zap} size=${11} aria-hidden="true" />
-                      ${isPoking ? '전송 중...' : arr.length === 1 ? '지금 찌르기' : `${readyBinding.id} 찌르기`}
+                      ${isPoking ? '전송 중...' : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
                     </button>
                   `
                 })}

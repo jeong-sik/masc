@@ -22,7 +22,7 @@ export function scopeName(scope: ActivityScope, services: ReadonlyMap<string, st
 }
 
 export const scopeIcons = {
-  tenant: Layers3, project: FolderGit2, installation: Webhook, task: ListTodo, patch: Cable,
+  tenant: Layers3, project: FolderGit2, installation: Webhook, binding: Webhook, task: ListTodo, patch: Cable,
 } satisfies Record<ActivityScope['group'], typeof Layers3>
 
 interface ScopePickerProps {
@@ -75,6 +75,32 @@ export function hourLabel(hour: number) {
   return two + ':00–' + two + ':59'
 }
 
+export const displayZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
+
+export function HourSummary({ counts, selected, open, panelId, toggle }: {
+  readonly counts: readonly number[]
+  readonly selected?: number
+  readonly open: boolean
+  readonly panelId: string
+  readonly toggle: (button: HTMLButtonElement) => void
+}) {
+  const peak = Math.max(...counts)
+  if (!peak) return null
+  const title = `${displayZone} · 시간대별 활동 · 막대를 펼쳐 시간대를 고르세요`
+  return html`
+    <button className="ct-hour-summary" type="button" aria-label="시간대별 활동 열기"
+      aria-expanded=${open} aria-controls=${open ? panelId : undefined} title=${title}
+      onClick=${(event: { currentTarget: HTMLButtonElement }) => toggle(event.currentTarget)}>
+      <small>00</small>
+      <span className="ct-mini-hours" aria-hidden="true">
+        ${counts.map((count, hour) => html`<i key=${hour} title=${hourLabel(hour) + ' · ' + count.toLocaleString() + '건'}
+          data-selected=${selected === hour} data-empty=${!count}
+          style=${{ height: count / peak * 100 + '%' }} />`)}
+      </span>
+      <small>23시</small>
+    </button>`
+}
+
 export function HourPicker({ counts, selected, choose }: {
   readonly counts: readonly number[]
   readonly selected?: number
@@ -84,7 +110,7 @@ export function HourPicker({ counts, selected, choose }: {
   if (!peak && selected === undefined) return null
   return html`
     <div className="ct-hours" role="group" aria-label="시간대별 활동">
-      <div><${Clock3} size=${14} aria-hidden="true" /> 현지 시간 · ${Intl.DateTimeFormat().resolvedOptions().timeZone}
+      <div><${Clock3} size=${14} aria-hidden="true" /> 현지 시간 · ${displayZone}
         ${selected !== undefined && html`<button type="button" onClick=${() => choose(undefined)}>모든 시간</button>`}
       </div>
       <div className="ct-hour-bars">

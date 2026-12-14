@@ -11,8 +11,8 @@ import { html } from '../../lib/html'
 import { useCallback, useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { Webhook } from 'lucide-react'
 import { RefreshButton } from '../../components/primitives/refresh-button'
-import { authSession, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
-import { patchbayTriggersPath } from '../../routes/paths'
+import { authSession, canAccessAdmin, canManageWorkspaceContent, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
+import { addonSettingsPath, connectorTimelinePath, patchbayTriggersPath } from '../../routes/paths'
 import { pushShellToast } from '../../shell/shell-state'
 import {
   fetchKeeperWebhooks,
@@ -355,8 +355,11 @@ export function KeeperWebhooksCard(props: KeeperWebhooksCardProps) {
                     `}
                     <a
                       className="btn-ghost"
-                      href=${`#/lanes/addons/${encodeURIComponent(conn.installationId)}?view=settings`}
+                      href=${'#' + addonSettingsPath(conn.installationId)}
                     >선언 보기</a>
+                    ${canAccessAdmin(authSession.value) && html`<a className="btn-ghost"
+                      href=${'#' + connectorTimelinePath({ kind: 'webhook', installation: conn.installationId, binding: conn.bindingId })}
+                      aria-label=${conn.installationId + ' / ' + conn.bindingId + ' 활동'}>활동 보기</a>`}
                   </div>
 
                   ${isOpen && canApproveNow && html`

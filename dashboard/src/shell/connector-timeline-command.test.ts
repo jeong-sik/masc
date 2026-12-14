@@ -32,6 +32,29 @@ describe('Connector timeline destination', () => {
     expect(resolveRoute('#' + address)).toEqual(currentRoute.peek())
   })
 
+  it('opens Add connection from command search and retains an existing timeline target', () => {
+    const admin = makeSignedInSession({ role: 'admin' })
+    authSession.value = admin
+    const setup = address + '&setup=add'
+    const commands = buildPaletteCommands(admin)
+    const search = createCommandSearcher(commands)
+    for (const term of ['연결 추가', 'add connection']) {
+      const match = search.search(term).find(match => match.item.destination === setup)
+      expect(match?.item.locked).toBe(false)
+      match!.item.run()
+      expect(routeAddress(currentRoute.peek())).toBe(setup)
+    }
+    resetRouterForTests(address + '&service=slack&keeper=studio')
+    commands.find(c => c.destination === setup)!.run()
+    expect(routeAddress(currentRoute.peek())).toBe(address + '&service=slack&keeper=studio&setup=add')
+    for (const session of [
+      makeSignedInSession({ role: 'worker' }),
+      makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' }),
+    ]) {
+      expect(buildPaletteCommands(session).some(c => c.destination === setup && !c.locked)).toBe(false)
+    }
+  })
+
   it('guards direct loads without taking over a Keeper named connectors or a personal scope', () => {
     const worker = makeSignedInSession({ role: 'worker' })
     expect(evaluateRouteAccess(resolveRoute(address).access, worker)).toEqual({ allowed: false, reason: 'admin_only' })

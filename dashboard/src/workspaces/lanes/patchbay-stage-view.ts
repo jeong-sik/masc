@@ -503,10 +503,10 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
                       className="pb-stage-link"
                       data-testid=${`pb-stage-poke-${webhookDecl.installationId}-${readyBinding.id}`}
                       disabled=${drawn?.behind || props.pokingWebhookKey != null}
-                      title=${`${readyBinding.id} (out.${readyBinding.port}) 즉시 신호 전송`}
+                      title=${`${readyBinding.id} (out.${readyBinding.port}) 테스트 · 활성 패치에서 실제 작업이 시작될 수 있습니다`}
                       onClick=${() => void props.onPokeWebhook?.(webhookDecl, readyBinding)}
                     >
-                      <${Zap} size=${11} aria-hidden="true" /> ${isPoking ? '전송 중…' : arr.length === 1 ? '지금 찌르기' : `${readyBinding.id} 찌르기`}
+                      <${Zap} size=${11} aria-hidden="true" /> ${isPoking ? '전송 중…' : arr.length === 1 ? '테스트 신호 보내기' : `${readyBinding.id} 테스트`}
                     </button>
                   `
                 })}

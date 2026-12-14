@@ -68,52 +68,23 @@
   line-height: 1.45;
 }
 
-/* ── Visual Flow Compare (대화용 vs 도구용) ── */
-.flow-compare {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--sp-2);
-}
-
-.flow-box {
+.conn-shortcuts {
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-1);
-  padding: var(--sp-2) var(--sp-3);
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line-1);
-  background: var(--bg-2);
-  font-size: var(--fs-12);
-  min-width: 0;
-}
-
-.flow-box.is-here {
-  border-color: var(--selection-border);
-  background: var(--selection-bg);
-}
-
-.flow-diagram {
-  display: flex;
-  align-items: center;
-  gap: var(--sp-1);
   flex-wrap: wrap;
-  font-size: var(--fs-11);
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+  color: var(--fg-2);
+  font-size: var(--fs-13);
+  line-height: 1.5;
 }
-
-.flow-node {
-  padding: var(--sp-0) var(--sp-2);
-  border-radius: var(--radius-xs);
-  border: 1px solid var(--line-2);
-  background: var(--bg-1);
-  color: var(--fg-1);
-  font-weight: 600;
+.conn-shortcuts span { margin-inline-end: auto; }
+.conn-shortcuts a {
+  color: var(--info-fg);
+  font-weight: 550;
+  padding-block: var(--sp-1);
+  text-decoration: none;
 }
-
-.flow-arrow {
-  color: var(--fg-3);
-  font-family: var(--font-mono);
-  font-size: var(--fs-10);
-}
+.conn-shortcuts a:is(:hover, :focus-visible) { text-decoration: underline; }
 
 /* ── Connector Selector Strip ── */
 .conn-strip {
@@ -214,6 +185,14 @@
   flex-wrap: wrap;
 }
 
+.conn-block-title .ap-seg { flex-wrap: wrap; }
+.conn-block-title .ap-seg-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 34px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .conn-block-title h3 {
   margin: 0;
   font-size: var(--fs-13);
@@ -731,14 +710,13 @@
 }
 
 @media (max-width: 1080px) {
-  .policy-split,
-  .flow-compare {
+  .policy-split {
     grid-template-columns: minmax(0, 1fr);
   }
 }
 
 @media (max-width: 900px) {
-  .conn-strip,
+  .conn-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .conn-form-grid,
   .conn-kv-grid {
     grid-template-columns: minmax(0, 1fr);

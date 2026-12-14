@@ -186,6 +186,7 @@ describe('KeeperMessengerCard', () => {
     expect(within(card).getByRole('group', { name: 'Discord' })).toBeTruthy()
     expect(within(card).queryByRole('group', { name: 'Slack' })).toBeNull()
     expect(within(card).queryByRole('link', { name: '관리 →' })).toBeNull()
+    expect(within(card).queryByRole('link', { name: 'Discord 활동 보기' })).toBeNull()
     expect(within(card).getByRole('link', { name: '상태 보기 →' }).getAttribute('href'))
       .toBe('#/settings/connectors?connector=discord&keeper=luna')
 
@@ -362,7 +363,10 @@ describe('KeeperMessengerCard', () => {
 
     // Exact heading name preserved for focus recovery tests in keeper-config-tab.test.ts.
     expect(within(oauthCard).getByRole('heading', { name: 'OAuth 연결' })).toBeTruthy()
-    expect(within(oauthCard).getByText('외부 도구 호출용')).toBeTruthy()
+    expect(within(oauthCard).getByRole('link', { name: '도구 호출 기록' }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&tools=sangsu')
+    expect(within(messengerCard).getByRole('link', { name: 'Slack 활동 보기' }).getAttribute('href'))
+      .toBe('#/keepers?view=connectors&service=slack&keeper=sangsu')
     expect(oauthCard.textContent)
       .toContain('sangsu가 작업 중 GitHub·Slack 등 외부 서비스를 도구로 호출할 때 쓰는 계정 연결입니다.')
     expect(within(messengerCard).getByRole('link', { name: '관리 →' }).getAttribute('href'))

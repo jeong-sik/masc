@@ -39,6 +39,7 @@ import {
   type ConfigSchemaData,
 } from '../../api/config-schema'
 import { currentRoute } from '../../routes/router'
+import { connectorTimelinePath } from '../../routes/paths'
 import { reloadScopeNotice } from '../settings/types'
 import { useConfigActionFocus } from '../settings/use-config-action-focus'
 import { pushShellToast } from '../../shell/shell-state'
@@ -530,7 +531,8 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
           <div className="kp-card-head">
             <h3 ref=${oauthFocus.heading} tabIndex=${-1}>OAuth 연결</h3>
             <div className="kp-pill-row">
-              <span className="kp-pill">외부 도구 호출용</span>
+              ${!adminLocked && html`<a className="btn-ghost btn-sm"
+                href=${'#' + connectorTimelinePath({ kind: 'tools', keeper: keeperName })}>도구 호출 기록</a>`}
               ${canReadOAuth && providers && html`
                 <span className="kp-pill">연결됨 ${providers.filter(p => p.attached).length}</span>
               `}

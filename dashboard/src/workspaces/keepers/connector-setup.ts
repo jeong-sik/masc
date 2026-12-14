@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState, type ChangeEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ChangeEvent, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { ArrowRight, ChevronRight, MessagesSquare, Radio, Search, Webhook, Wrench, X } from 'lucide-react'
 import { DialogOverlay } from '../../components/common/dialog'
 import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
 import { keeperToolsPath, patchbayTriggerSetupPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { navigate } from '../../routes/router'
 import { filterWizardTriggers, type WizardTriggerChoice } from '../lanes/patchbay-trigger-wizard'
 import { providerAliases, providers } from './external-activity'
 import { fetchKeeperOAuthAttachedToolsApi } from './keepers-api'
@@ -100,6 +101,18 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
   const activeKeeper = operators.includes(keeper) ? keeper : operators.length === 1 ? operators[0] : undefined
   const empty = !choices.length && !chats.length && !tools
 
+  // Leave the underlying timeline in history so Back from a setup screen
+  // returns to the selected activity. New tabs keep the picker open here.
+  const choose = (event: MouseEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || event.button !== 0
+      || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>('a[href^="#/"]') : null
+    if (!link || link.target) return
+    event.preventDefault()
+    onClose()
+    navigate(link.hash.slice(1))
+  }
+
   return createPortal(html`
     <${DialogOverlay} labelledBy=${title} initialFocusRef=${search} onClose=${onClose}
       overlayClass="cs-overlay" panelClass="cs-panel">
@@ -120,7 +133,7 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
           `)}
         </div>
       </header>
-      <div className="cs-results" ref=${results}>
+      <div className="cs-results" ref=${results} onClick=${choose}>
         ${empty && html`<div className="cs-empty">
           <span role="status">조건에 맞는 연결이 없습니다.</span>
           <button type="button" onClick=${() => { setGroup('all'); setQuery(''); search.current?.focus() }}>전체 보기</button>
@@ -157,7 +170,7 @@ export function ConnectorSetup({ operators, onClose }: SetupProps) {
                   </a>`
                 : html`<button type="button" disabled>도구 설정 <${ArrowRight} size=${14} aria-hidden="true" /></button>`}
             </div>
-            ${activeKeeper && (group === 'tools' || tokens.length > 0) && html`
+            ${activeKeeper && (keeper !== '' || group === 'tools' || tokens.length > 0) && html`
               <${ToolChoices} key=${activeKeeper} keeper=${activeKeeper} tokens=${tokens} />
             `}
           </section>

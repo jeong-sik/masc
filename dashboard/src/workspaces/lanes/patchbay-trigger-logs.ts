@@ -10,6 +10,7 @@
  */
 
 import { html } from '../../lib/html'
+import { connectorTimelinePath } from '../../routes/paths'
 import { useCallback, useEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react'
 import { Copy, FileJson, Sparkles } from 'lucide-react'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
@@ -228,7 +229,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
         if (!res.ok) {
           if (res.error.kind === 'aborted' || res.error.kind === 'epoch_stale') return
           if (pagesFetched === 0) {
-            setError(res.error.message || '실시간 수발신 기록을 불러오지 못했습니다.')
+            setError(res.error.message || '수발신 기록을 불러오지 못했습니다.')
             return
           }
           scanError = res.error.message || '이전 기록을 불러오지 못했습니다.'
@@ -430,6 +431,10 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
             <option value="">전체 모듈</option>
             ${availableInstalls.map((id) => html`<option key=${id} value=${id}>${id}</option>`)}
           </select>
+          <a className="pb-btn pb-btn--sm pb-btn--quiet"
+            href=${'#' + connectorTimelinePath(effectiveInstallFilter
+              ? { kind: 'webhook', installation: effectiveInstallFilter }
+              : { kind: 'service', service: 'webhook' })}>타임라인 열기</a>
         </div>
       </div>
 
@@ -439,14 +444,14 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
 
       ${loading && visibleRows.length === 0 && error === null && html`
         <div className="pb-wh-empty" role="status" data-testid="pb-log-loading">
-          실시간 수발신 기록을 불러오는 중입니다...
+          수발신 기록을 불러오는 중입니다...
         </div>
       `}
 
       ${!loading && !loadingMore && visibleRows.length === 0 && error === null && html`
         <div className="pb-wh-empty" data-testid="pb-log-empty">
           ${rows.length === 0 && nextCursor === null
-            ? '아직 기록된 Webhook · 시그널 트리거 수발신 내역이 없습니다. 빠른 연결 마법사에서 트리거를 연결한 뒤 "⚡ 지금 바로 찔러서 깨우기"를 눌러 바로 확인해 보세요.'
+            ? '기록된 수발신이 없습니다. 빠른 연결에서 신호를 설정한 뒤 전송 결과를 여기서 확인하세요.'
             : rows.length === 0 && nextCursor !== null
               ? `최근 외부 활동 ${scannedRawCount}건 중 Webhook · 트리거 기록이 없습니다. 아래 "이전 기록 더 보기"로 과거 기록을 더 확인할 수 있습니다.`
               : '선택한 필터 조건에 맞는 수발신 기록이 없습니다.'}
@@ -457,7 +462,7 @@ export function PatchbayTriggerLogsPanel(props: PatchbayTriggerLogsPanelProps) {
                 className="pb-btn pb-btn--sm pb-btn--primary"
                 onClick=${onOpenWizard}
               >
-                <${Sparkles} size=${14} aria-hidden="true" /> 빠른 연결 마법사로 이동
+                <${Sparkles} size=${14} aria-hidden="true" /> 빠른 연결 열기
               </button>
             </div>
           `}

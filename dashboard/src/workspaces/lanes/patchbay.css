@@ -3814,6 +3814,7 @@ form.pb-wiz > .pb-wiz-foot .pb-btn { min-height: 36px; font-size: var(--fs-13); 
 @media (max-height: 30rem) {
   form.pb-wiz > .pb-wiz-foot { position: static; }
 }
+.pb-wiz-history { align-self: flex-start; color: var(--info-fg); font-size: var(--fs-13); }
 .pb-wiz-done-banner {
   display: flex;
   flex-wrap: wrap;

@@ -34,6 +34,7 @@ type t = {
   id : string;
   client_group : string;
   label : string;
+  keywords : string list;
   mcp_url : string;
   access_token_env : string;
   expires_at_env : string;
@@ -114,6 +115,25 @@ let string_table_field pairs key =
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlTableArray _ ) ->
     Error (Wrong_type { field = key; expected = "a table of strings" })
 
+(* An optional array of non-empty strings, absent meaning none. *)
+let string_list_field pairs key =
+  match find pairs key with
+  | None -> Ok []
+  | Some (S_array items) ->
+    let rec collect acc = function
+      | [] -> Ok (List.rev acc)
+      | item :: rest ->
+        (match classify item with
+         | S_string text ->
+           let* text = non_empty ~key text in
+           collect (text :: acc) rest
+         | S_int _ | S_array _ | S_other _ ->
+           Error (Wrong_type { field = key; expected = "an array of strings" }))
+    in
+    collect [] items
+  | Some (S_string _ | S_int _ | S_other _) ->
+    Error (Wrong_type { field = key; expected = "an array of strings" })
+
 (* A plaintext MCP server would carry the bearer token in the clear, and its
    discovery answer could be replaced on the way. A declaration that names
    one is a configuration error rather than a provider this supports. *)
@@ -163,6 +183,7 @@ let load ~file_name ~contents =
         Error (Wrong_type { field = "client_group"; expected = "one path component" })
     in
     let* label = string_field pairs "label" in
+    let* keywords = string_list_field pairs "keywords" in
     let* mcp_url = https_field pairs "mcp_url" in
     let* authorize_params = string_table_field pairs "authorize_params" in
     (* Absent is this server's own callback; any spelling other than
@@ -207,6 +228,7 @@ let load ~file_name ~contents =
         { id
         ; client_group
         ; label
+        ; keywords
         ; mcp_url
         ; access_token_env
         ; expires_at_env

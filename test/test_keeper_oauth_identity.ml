@@ -115,6 +115,22 @@ let test_github_cli_source_with_a_host_is_accepted () =
     (credential_source_to_string
        provider.Keeper_oauth_provider.credential_source)
 
+(* Keywords are what a person types for a service besides its English name.
+   Absent is no words. A number or an empty string among them is a typo, and
+   reading it as a word would leave the service unfindable by it. *)
+let test_keywords_are_read_and_a_non_word_is_rejected () =
+  check (Alcotest.list str) "absent is no words" []
+    (load_or_fail atlassian_toml).Keeper_oauth_provider.keywords;
+  check (Alcotest.list str) "the words, in order" [ "지라"; "위키" ]
+    (load_or_fail (with_top_level_keys [ {|keywords = ["지라", "위키"]|} ]))
+      .Keeper_oauth_provider.keywords;
+  expect_rejected ~why:"gives a number as a keyword"
+    (with_top_level_keys [ {|keywords = ["지라", 3]|} ]);
+  expect_rejected ~why:"gives an empty keyword"
+    (with_top_level_keys [ {|keywords = [""]|} ]);
+  expect_rejected ~why:"gives one string instead of a list"
+    (with_top_level_keys [ {|keywords = "지라"|} ])
+
 let test_reads_the_shipped_declaration () =
   let provider = load_or_fail (shipped_atlassian ()) in
   check str "label" "Atlassian" provider.Keeper_oauth_provider.label;
@@ -2283,6 +2299,8 @@ let () =
             `Quick test_github_cli_source_requires_a_host;
           Alcotest.test_case "github_cli source with a host is accepted"
             `Quick test_github_cli_source_with_a_host_is_accepted;
+          Alcotest.test_case "keywords are read and a non-word is rejected"
+            `Quick test_keywords_are_read_and_a_non_word_is_rejected;
           Alcotest.test_case "reads the shipped Atlassian file" `Quick
             test_reads_the_shipped_declaration;
           Alcotest.test_case "refuses a renamed file" `Quick

@@ -3653,6 +3653,9 @@ function decodeKeeperAttachedProviders(raw: unknown): readonly KeeperAttachedPro
     return {
       provider: asStr(p.provider) ?? '',
       provider_label: asStr(p.provider_label) ?? asStr(p.provider) ?? '',
+      keywords: Array.isArray(p.keywords)
+        ? p.keywords.filter((x): x is string => typeof x === 'string')
+        : undefined,
       attached: p.attached === true,
       enabled: typeof p.enabled === 'boolean' ? p.enabled : undefined,
       tools: Array.isArray(p.tools)

@@ -67,7 +67,7 @@ function ToolChoices({ keeper, tokens }: { keeper: string; tokens: readonly stri
   if (catalog === 'error') return html`<p role="alert">목록을 읽지 못했습니다. 도구 설정에서 다시 확인하세요.</p>`
   const matches = catalog.filter(c => {
     const alias = messengers.find(id => id === c.provider)
-    const label = `${c.provider} ${c.provider_label} ${alias ? providerAliases[alias] : ''} 외부 도구 OAuth Keeper 검색`.toLowerCase()
+    const label = `${c.provider} ${c.provider_label} ${(c.keywords ?? []).join(' ')} ${alias ? providerAliases[alias] : ''} 외부 도구 OAuth Keeper 검색`.toLowerCase()
     return tokens.every(t => label.includes(t))
   })
   if (!matches.length) return html`<p role="status">이 Keeper의 서비스 목록에서 찾지 못했습니다.</p>`

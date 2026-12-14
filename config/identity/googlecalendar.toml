@@ -16,6 +16,7 @@
 id = "googlecalendar"
 client_group = "google"
 label = "Google Calendar"
+keywords = ["구글", "캘린더", "일정", "달력", "ical", "schedule"]
 mcp_url = "https://calendarmcp.googleapis.com/mcp/v1"
 
 access_token_env = "GOOGLE_CALENDAR_ACCESS_TOKEN"

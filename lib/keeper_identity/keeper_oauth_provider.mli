@@ -70,6 +70,11 @@ type t = private {
           same client id and secret eight times, and send the secret over
           the wire eight times to say one thing. *)
   label : string;  (** what a screen calls this provider *)
+  keywords : string list;
+      (** Other words a person types when looking for this provider: its
+          name in another language, or what it holds ("캘린더" for Google
+          Calendar). A search screen matches them as well as [id] and
+          {!label}. Absent is the empty list. *)
   mcp_url : string;
       (** The only endpoint declared. Everything else about the exchange --
           where to authorize, where to redeem, what scopes exist, whether a

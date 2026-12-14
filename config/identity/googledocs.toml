@@ -16,6 +16,7 @@
 id = "googledocs"
 client_group = "google"
 label = "Google Docs"
+keywords = ["구글", "문서", "document"]
 mcp_url = "https://docsmcp.googleapis.com/mcp/v1"
 
 access_token_env = "GOOGLE_DOCS_ACCESS_TOKEN"

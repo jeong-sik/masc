@@ -16,6 +16,7 @@
 id = "googlechat"
 client_group = "google"
 label = "Google Chat"
+keywords = ["구글", "채팅", "메신저", "messenger"]
 mcp_url = "https://chatmcp.googleapis.com/mcp/v1"
 
 access_token_env = "GOOGLE_CHAT_ACCESS_TOKEN"

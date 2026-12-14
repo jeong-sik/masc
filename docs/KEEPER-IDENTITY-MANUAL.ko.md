@@ -433,6 +433,7 @@ admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본
 |---|---|
 | `id` | 경로 한 칸. 파일 이름과 같아야 함 |
 | `label` | 화면에 뜨는 이름 |
+| `keywords` | 검색할 때 같이 찾을 말. 예: Google Calendar 의 `["캘린더", "일정"]`. 없으면 `id` 와 `label` 로만 찾습니다 |
 | `mcp_url` | MCP 종단점. https 만 |
 | `access_token_env` / `expires_at_env` | 토큰이 들어갈 환경 항목 이름 |
 | `refresh_token_file` | refresh token 이 들어갈 컨테이너 절대 경로 |

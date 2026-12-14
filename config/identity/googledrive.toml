@@ -16,6 +16,7 @@
 id = "googledrive"
 client_group = "google"
 label = "Google Drive"
+keywords = ["구글", "드라이브", "파일", "files"]
 mcp_url = "https://drivemcp.googleapis.com/mcp/v1"
 
 access_token_env = "GOOGLE_DRIVE_ACCESS_TOKEN"

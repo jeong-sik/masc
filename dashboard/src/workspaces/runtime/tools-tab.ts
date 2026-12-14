@@ -389,6 +389,7 @@ interface SkillsApiPayload {
 interface KeeperOAuthProviderRow {
   readonly provider: string
   readonly provider_label?: string
+  readonly keywords?: readonly string[]
   readonly attached?: boolean
   readonly tools?: readonly string[]
   readonly enabled?: boolean

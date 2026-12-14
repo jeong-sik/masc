@@ -16,6 +16,7 @@
 id = "googleslides"
 client_group = "google"
 label = "Google Slides"
+keywords = ["구글", "슬라이드", "프레젠테이션", "presentation"]
 mcp_url = "https://slidesmcp.googleapis.com/mcp/v1"
 
 access_token_env = "GOOGLE_SLIDES_ACCESS_TOKEN"

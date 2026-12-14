@@ -119,6 +119,13 @@ class ScriptDesk:
                ORDER BY s.rowid LIMIT 1""", (channel, State.REVIEW, State.CHANGES, programme, programme, host, host),
         ).fetchone()
 
+    def pending_host_script(self, channel: str, host: str, now: float) -> dict | None:
+        """Only the presenter's own current draft, separate from playable audio."""
+        row = self._first_host_copy(channel, host=host)
+        if row is None or self._stale_reason(row, json.loads(row["copy_json"]), now):
+            return None
+        return self._summary(dict(row))
+
     def host_call_key(self, channel: str, host: str, key: str) -> str:
         """A submission can end a host call before the editor receives it."""
         row = self._first_host_copy(channel, host=host) or self.db.execute(

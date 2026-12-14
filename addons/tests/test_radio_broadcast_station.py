@@ -2998,12 +2998,11 @@ frequency = "FM 98.5"
         self.assertIsNotNone(slot0["shift_id"])
         self.assertIsNotNone(listed["structuredContent"]["my_active_shift"])
 
-        # SHIFT_START signal emitted with duty="stay_at_booth_for_full_shift"
         due = self.store.due_signals(self.now + 1)
         start_sigs = [s for s in due if s["kind"] == SignalKind.SHIFT_START.value and s["binding"] == "mic-host-a"]
         self.assertEqual(len(start_sigs), 1)
         start_payload = json.loads(start_sigs[0]["payload_json"])
-        self.assertEqual(start_payload["duty"], "stay_at_booth_for_full_shift")
+        self.assertEqual(start_payload["shift_id"], slot0["shift_id"])
         self.assertEqual(start_payload["duration_minutes"], 120)
 
         # 2. Host speaks & queues track -> breaks_delivered increments, radio_status & radio_inbox expose active shift
@@ -3023,7 +3022,7 @@ frequency = "FM 98.5"
         st_body = st_res["structuredContent"]
         self.assertEqual(st_body["my_active_shift"]["id"], slot0["shift_id"])
         self.assertGreaterEqual(st_body["channel"]["active_shift"]["breaks_delivered"], 1)
-        self.assertIn("2-hour", st_body["channel"]["active_shift"]["duty_rule"])
+        self.assertEqual(st_body["channel"]["active_shift"]["slot_end"], start_payload["slot_end"])
 
         inbox_res = await self._keeper("host-a", "radio_inbox", {})
         self.assertFalse(inbox_res.get("isError"))
@@ -3057,7 +3056,7 @@ frequency = "FM 98.5"
         due_close = self.store.due_signals(self.now + 1)
         close_sigs = [s for s in due_close if s["kind"] == SignalKind.SHIFT_CLOSING.value]
         self.assertEqual(len(close_sigs), 1)
-        self.assertEqual(json.loads(close_sigs[0]["payload_json"])["duty"], "wrap_up_and_handover")
+        self.assertEqual(json.loads(close_sigs[0]["payload_json"])["shift_id"], slot0["shift_id"])
 
         # 5. Cross-host invite -> accept -> cross-channel overlap refusal -> upcoming release -> decline
         inv = await self._keeper("host-a", "radio_shifts", {

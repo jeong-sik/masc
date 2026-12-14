@@ -77,6 +77,11 @@
 진행자가 준비한 멘트와 곡을 함께 보내면 검수 Keeper가 읽고, 필요한 수정만 작성자에게 돌려보냅니다.
 즉석 대화는 그대로 진행할 수 있습니다.
 
+`radio_status`에서 진행자 본인의 `my_active_shift.pending_script`는 현재 회차의 미결 원고를
+보여 줍니다. 미결 원고가 없으면 null입니다. `channel.next_break.script_ready`는 실제 재생할
+진행자 음성이 준비됐는지 알려 줍니다. 음악 중 다음 멘트가 준비되면 `next_cue_at`에서
+곡 종료와 교대 예고 중 먼저 오는 시각을 확인할 수 있습니다.
+
 | 순서 | 맡은 사람 | 할 일 |
 | --- | --- | --- |
 | 초안 | 진행자 | `radio_speak` 또는 소개가 있는 `radio_play`에 `delivery="scripted"`, `consent=true`와 곡 ID를 함께 보냅니다. |

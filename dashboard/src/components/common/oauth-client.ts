@@ -1,7 +1,7 @@
 import { useCallback, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
-import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
+import type { OAuthClientSetup, OAuthSetupStep } from '../../lib/oauth-client-setup'
 import { copyToClipboard } from './copyable-code'
 import './oauth-client.css'
 
@@ -57,21 +57,104 @@ export function useOAuthFocus(providers: readonly unknown[] | null, client: OAut
   return { heading, opener, input, capture, restoreOnClose, restoreAfterSave }
 }
 
-/** The steps a provider declares for making its app, in the order they are followed. */
-export function OAuthClientSetupGuide({ providerLabel, setup }: {
+/** Whether a guide draws the callback address itself, so its form need not show it again. */
+export function setupShowsCallback(setup: OAuthClientSetup | null): boolean {
+  return setup?.steps.some(step => step.look === 'type_in' && step.entry.kind === 'callback_url') ?? false
+}
+
+interface SetupGuideProps {
   readonly providerLabel: string
   readonly setup: OAuthClientSetup
+  readonly callbackUrl: string | null
+}
+
+// Each step carries a small drawing of the control the provider's page shows
+// for it, labelled as that page labels it, so the operator can match the two
+// by eye. The drawing is text, not an image: it stays right when the address
+// changes and a screen reader reads it.
+function StepShot({ step, callbackUrl, onCopy }: {
+  readonly step: OAuthSetupStep
+  readonly callbackUrl: string | null
+  readonly onCopy: (url: string) => void
 }) {
+  switch (step.look) {
+    case 'type_in': {
+      const value = step.entry.kind === 'text' ? step.entry.text : callbackUrl
+      return html`
+        <div className="ap-oauth-shot">
+          ${step.button && html`<span className="ap-oauth-shot-button">${step.button}</span>`}
+          <span className="ap-oauth-shot-label">${step.field}</span>
+          <span className="ap-oauth-shot-row">
+            <span className="ap-oauth-shot-input" dir="auto">
+              ${value ?? 'Callback URL을 아직 알 수 없습니다.'}
+            </span>
+            ${step.entry.kind === 'callback_url' && callbackUrl && html`
+              <button type="button" className="btn-ghost" onClick=${() => onCopy(callbackUrl)}>복사</button>
+            `}
+          </span>
+        </div>
+      `
+    }
+    case 'tick':
+      return html`
+        <div className="ap-oauth-shot ap-oauth-shot-inline">
+          <span className="ap-oauth-shot-check" aria-hidden="true">✓</span>
+          <span>${step.field}</span>
+        </div>
+      `
+    case 'press':
+      return html`
+        <div className="ap-oauth-shot ap-oauth-shot-inline">
+          <span className="ap-oauth-shot-button ap-oauth-shot-primary">${step.field}</span>
+        </div>
+      `
+    case 'copy_back':
+      return html`
+        <div className="ap-oauth-shot">
+          ${step.fields.map(field => html`
+            <span key=${field} className="ap-oauth-shot-row">
+              <span className="ap-oauth-shot-label">${field}</span>
+              <span className="ap-oauth-shot-input ap-oauth-shot-muted">복사 ↓</span>
+            </span>
+          `)}
+        </div>
+      `
+  }
+}
+
+/** The steps a provider declares for making its app, each drawn the way the provider's page shows it. */
+export function OAuthClientSetupGuide({ providerLabel, setup, callbackUrl }: SetupGuideProps) {
+  const [copyResult, setCopyResult] = useState('')
+  const copy = async (url: string) => {
+    setCopyResult(await copyToClipboard(url) ? 'Callback URL을 복사했습니다.' : 'Callback URL을 복사할 수 없습니다. 직접 선택해 복사하세요.')
+  }
+  const pastesBack = setup.steps.some(step => step.look === 'copy_back')
   return html`
-    <ol className="ap-oauth-guide" aria-label=${`${providerLabel} 앱 만드는 순서`}>
-      <li>
-        <a href=${setup.url} target="_blank" rel="noopener noreferrer">
-          ${providerLabel} 앱 만들기 페이지 열기 ↗
-        </a>
-      </li>
-      ${setup.notes.map((note, index) => html`<li key=${index}>${note}</li>`)}
-      <li>만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</li>
-    </ol>
+    <div className="ap-oauth-setup">
+      <ol className="ap-oauth-guide" aria-label=${`${providerLabel} 앱 만드는 순서`}>
+        <li>
+          <span className="ap-oauth-say">
+            <a href=${setup.url} target="_blank" rel="noopener noreferrer">
+              ${providerLabel} 앱 만들기 페이지 열기 ↗
+            </a>
+          </span>
+        </li>
+        ${setup.steps.map((step, index) => html`
+          <li key=${index}>
+            <span className="ap-oauth-say">${step.say}</span>
+            <${StepShot} step=${step} callbackUrl=${callbackUrl} onCopy=${(url: string) => void copy(url)} />
+          </li>
+        `)}
+        ${!pastesBack && html`<li><span className="ap-oauth-say">만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</span></li>`}
+      </ol>
+      <span role="status" className="ap-oauth-copy-result">${copyResult}</span>
+      ${setup.limits.length > 0 && html`
+        <div className="ap-oauth-limits" role="note" aria-label="이렇게 만든 앱의 한계">
+          <strong>알아 둘 것</strong>
+          <ul>${setup.limits.map((limit, index) => html`<li key=${index}>${limit}</li>`)}</ul>
+        </div>
+      `}
+    </div>
   `
 }
 
@@ -116,7 +199,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         Client Secret을 비워 저장하면 기존 값이 삭제됩니다.
         Scopes를 비우면 다음 인증에서 서비스가 공개한 권한 전체를 요청할 수 있습니다.
       </p>
-      ${draft.callbackUrl && html`
+      ${draft.callbackUrl && !setupShowsCallback(draft.setup) && html`
         <div className="ap-service-actions">
           <span>Callback URL</span>
           <code>${draft.callbackUrl}</code>
@@ -132,7 +215,9 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       ${!draft.callbackUrl && draft.callbackProblem && html`
         <div className="ap-error" role="alert">${draft.callbackProblem}</div>
       `}
-      ${draft.setup && html`<${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} />`}
+      ${draft.setup && html`
+        <${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} callbackUrl=${draft.callbackUrl} />
+      `}
       <label className="ap-field">
         <span>OAuth Client ID</span>
         <input className="ap-input mono" ref=${focus.input} required readOnly=${busy}

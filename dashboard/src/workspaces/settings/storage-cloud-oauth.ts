@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Cloud, ExternalLink, KeyRound, Link2 } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
-import { OAuthClientSetupGuide } from '../../components/common/oauth-client'
+import { OAuthClientSetupGuide, setupShowsCallback } from '../../components/common/oauth-client'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import {
   apiGet,
@@ -21,6 +21,7 @@ import {
 import { html } from '../../lib/html'
 import { decodeOAuthClientSetup, type OAuthClientSetup } from '../../lib/oauth-client-setup'
 import { isRecord } from '../../lib/type-guards'
+import { GoogleDriveRoutes, type GoogleDriveFolder } from './storage-google-drive-routes'
 
 const CLOUD_DRIVE_ORDER = ['googledrive', 'dropbox', 'box'] as const
 type CloudDriveProviderId = (typeof CLOUD_DRIVE_ORDER)[number]
@@ -31,7 +32,7 @@ const CLOUD_DRIVE_META: Readonly<Record<CloudDriveProviderId, {
 }>> = {
   googledrive: {
     requiresApp: true,
-    hint: 'Google은 처음 한 번 내 Google Cloud에 OAuth 앱을 만들어야 합니다. 그 뒤로는 버튼으로 로그인합니다. 같은 앱으로 Gmail·Calendar·Docs 등 Google 서비스 8개가 함께 연결됩니다.',
+    hint: 'Google Drive MCP 도구입니다. 같은 OAuth 앱을 Google 서비스 8개가 같이 쓰고, 로그인은 서비스마다 따로 합니다.',
   },
   dropbox: {
     requiresApp: false,
@@ -181,22 +182,6 @@ function canEditApp(row: CloudOAuthRow): boolean {
 interface CloudOAuthNotice {
   readonly ok: boolean
   readonly text: string
-}
-
-/** Whether the server found a Google Drive desktop folder; null until its presets are read. */
-export type GoogleDriveFolder = 'found' | 'missing' | null
-
-// Drive for desktop gives a Keeper files without any app. Say so next to the
-// app route, so the harder route is not taken for a job the easier one does.
-function googleDriveFolderNote(folder: GoogleDriveFolder): string | null {
-  switch (folder) {
-    case 'found':
-      return '이 서버에 Google Drive 데스크톱 폴더가 있습니다. 파일만 주고받는다면 위 「원터치 폴더 연결」에서 앱 등록 없이 연결하세요.'
-    case 'missing':
-      return '파일만 주고받는다면 앱 등록이 필요 없습니다. 서버 기기에 Google Drive 데스크톱 앱(macOS·Windows)을 설치해 로그인하세요. 이 화면을 새로 고치면 위 「원터치 폴더 연결」에 나타납니다.'
-    case null:
-      return null
-  }
 }
 
 export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveFolder: GoogleDriveFolder }) {
@@ -563,9 +548,33 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
           const isEditingApp = appEditorId === row.id && editableApp
           const isConfirmingDisconnect = confirmDisconnectId === row.id && row.attached && keeperValid
           const canConnectNow = keeperValid && editableApp && !needsApp && !row.callbackProblem
+          // Google Drive shows two routes; its OAuth buttons sit inside the OAuth route.
+          const showsDriveRoutes = row.id === 'googledrive' && !row.attached
+          const oauthActions = html`
+            <span className="storage-actions">
+              ${editableApp && !isEditingApp && html`
+                <button type="button" className=${needsApp ? 'btn-primary' : 'btn-ghost'}
+                  disabled=${busy}
+                  aria-label=${`${row.label} OAuth 앱 설정`}
+                  onClick=${() => openAppEditor(row)}>
+                  <${KeyRound} size=${14} aria-hidden="true" />
+                  ${row.appState.kind === 'on_file' ? '앱 설정 변경' : 'OAuth 앱 설정'}
+                </button>
+              `}
+              ${canConnectNow && html`
+                <button type="button" className="btn-primary" disabled=${busy}
+                  aria-label=${`${row.label} OAuth로 바로 연결`}
+                  onClick=${() => startOAuth(row)}>
+                  <${Link2} size=${14} aria-hidden="true" />
+                  OAuth로 바로 연결
+                </button>
+              `}
+            </span>
+          `
 
           return html`
-            <div key=${row.id} className="storage-preset-card" data-oauth-provider=${row.id}>
+            <div key=${row.id} className=${row.id === 'googledrive' ? 'storage-preset-card storage-oauth-wide' : 'storage-preset-card'}
+              data-oauth-provider=${row.id}>
               <div className="storage-preset-head">
                 <span className="storage-preset-title">
                   <${Cloud} size=${16} aria-hidden="true" />
@@ -592,10 +601,9 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                             : html`<span className="storage-warning">상태 확인 필요</span>`}
               </div>
 
-              <p className="storage-note">${meta.hint}</p>
-              ${row.id === 'googledrive' && !row.attached && googleDriveFolderNote(googleDriveFolder) && html`
-                <p className="storage-note">${googleDriveFolderNote(googleDriveFolder)}</p>
-              `}
+              ${showsDriveRoutes
+                ? html`<${GoogleDriveRoutes} folder=${googleDriveFolder} actions=${oauthActions} />`
+                : html`<p className="storage-note">${meta.hint}</p>`}
 
               ${row.alsoOn.length > 0 && html`
                 <p className="storage-note">다른 연결 Keeper: <code>${row.alsoOn.join(', ')}</code></p>
@@ -605,7 +613,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                 <p className="storage-warning">${row.problem ?? appProblem ?? row.switchProblem ?? row.callbackProblem}</p>
               `}
 
-              <div className="storage-preset-foot">
+              ${!showsDriveRoutes && html`<div className="storage-preset-foot">
                 ${row.attached ? html`
                   <span className="storage-actions">
                     <button type="button" className="btn-ghost"
@@ -624,28 +632,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                         }}>해제</button>
                     `}
                   </span>
-                ` : html`
-                  <span className="storage-actions">
-                    ${editableApp && !isEditingApp && html`
-                      <button type="button" className=${needsApp ? 'btn-primary' : 'btn-ghost'}
-                        disabled=${busy}
-                        aria-label=${`${row.label} OAuth 앱 설정`}
-                        onClick=${() => openAppEditor(row)}>
-                        <${KeyRound} size=${14} aria-hidden="true" />
-                        ${row.appState.kind === 'on_file' ? '앱 설정 변경' : 'OAuth 앱 설정'}
-                      </button>
-                    `}
-                    ${canConnectNow && html`
-                      <button type="button" className="btn-primary" disabled=${busy}
-                        aria-label=${`${row.label} OAuth로 바로 연결`}
-                        onClick=${() => startOAuth(row)}>
-                        <${Link2} size=${14} aria-hidden="true" />
-                        OAuth로 바로 연결
-                      </button>
-                    `}
-                  </span>
-                `}
-              </div>
+                ` : oauthActions}
+              </div>`}
 
               ${isConfirmingDisconnect && html`
                 <div className="storage-editor" role="region" aria-label=${`${row.label} OAuth 해제 확인`}>
@@ -665,7 +653,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                 <form className="storage-editor" aria-label=${`${row.label} OAuth 앱 설정`}
                   onSubmit=${(e: FormEvent<HTMLFormElement>) => void submitApp(e, row)}>
                   <strong>${row.label} OAuth 앱 등록 (최초 1회)</strong>
-                  ${row.callbackUrl ? html`
+                  ${row.callbackUrl ? !setupShowsCallback(row.clientSetup) && html`
                     <div className="storage-example">
                       <span>Callback URL</span>
                       <code dir="auto">${row.callbackUrl}</code>
@@ -677,7 +665,9 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                     <p className="storage-warning">${row.callbackProblem}</p>
                   `}
                   ${copyFeedback && html`<span role="status" className="storage-note">${copyFeedback}</span>`}
-                  ${row.clientSetup && html`<${OAuthClientSetupGuide} providerLabel=${row.label} setup=${row.clientSetup} />`}
+                  ${row.clientSetup && html`
+                    <${OAuthClientSetupGuide} providerLabel=${row.label} setup=${row.clientSetup} callbackUrl=${row.callbackUrl} />
+                  `}
                   <label className="storage-field">
                     <span>Client ID</span>
                     <input type="text" className="ap-input" aria-label="Client ID"

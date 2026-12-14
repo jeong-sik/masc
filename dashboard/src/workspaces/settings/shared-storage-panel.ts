@@ -16,7 +16,8 @@ import {
   registerPresetFolder, registerS3Bucket, removeSharedFolder, saveGrant, testS3Bucket,
   type GrantEdit, type PresetRegistrationInput, type Receipt, type S3RegistrationInput,
 } from './storage-grants'
-import { StorageCloudOAuth, type GoogleDriveFolder } from './storage-cloud-oauth'
+import { StorageCloudOAuth } from './storage-cloud-oauth'
+import type { GoogleDriveFolder } from './storage-google-drive-routes'
 import { StorageQuickConnect } from './storage-quick-connect'
 import { StorageS3Connect } from './storage-s3-connect'
 import { VolumeMeter } from './storage-volume-meter'
@@ -216,9 +217,12 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
   const observed = inventory.kind === 'value' ? inventory.data.sharedStorage : null
   const running = inventory.kind === 'value' ? (inventory.data.sharedStorageAddons ?? []) : []
   const presets = inventory.kind === 'value' ? (inventory.data.sharedStoragePresets ?? []) : []
+  const drivePreset = presets.find(preset => preset.provider === 'GOOGLE_DRIVE')
   const googleDriveFolder: GoogleDriveFolder = inventory.kind !== 'value'
     ? null
-    : presets.some(preset => preset.provider === 'GOOGLE_DRIVE') ? 'found' : 'missing'
+    : drivePreset?.registeredName
+      ? { kind: 'connected', name: drivePreset.registeredName }
+      : drivePreset ? { kind: 'found' } : { kind: 'missing' }
   const addons = addon ? running.filter(a => a.installationId === addon.installationId
     && a.workerRevision === addon.workerRevision) : running
   const folders = keeper && observed

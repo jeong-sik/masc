@@ -37,8 +37,11 @@ val declarations_json :
     also carries [callback: {kind: "loopback" | "https", url | problem}]. A
     readable declaration carries a tagged [app_state] object whose
     [kind] says whether an operator app is on file: ["on_file"], ["none"], or
-    ["problem"]. The last also carries the store's [problem]. A declaration
-    nobody can read is
+    ["problem"]. The last also carries the store's [problem]. A provider
+    declaring [client_setup] carries it as [{url, steps, limits}], each step
+    tagged by [look] the way {!Keeper_oauth_provider.setup_step} is, so a
+    screen can show how to make the app before any Keeper is picked. A
+    declaration nobody can read is
     itself [{id, problem}],
     because the alternative is a shorter list with no reason the provider is
     missing. No client id or secret is returned. *)

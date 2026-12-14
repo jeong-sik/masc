@@ -1630,14 +1630,22 @@ candidates = ["safe.model"]
               provider: 'googlecalendar',
               provider_label: 'Google Calendar',
               attached: false,
-              client_setup: { url: setupPage, notes: ['Test users 에 계정을 넣으세요.'] },
+              client_setup: {
+                url: setupPage,
+                steps: [{ look: 'tick', field: 'Use this client for an AI-powered agent', say: '꼭 체크하세요.' }],
+                limits: [],
+              },
             },
             { provider: 'linear', provider_label: 'Linear', attached: false },
             {
               provider: 'plain',
               provider_label: 'Plain',
               attached: false,
-              client_setup: { url: 'http://console.example/app', notes: ['보이면 안 됩니다.'] },
+              client_setup: {
+                url: 'http://console.example/app',
+                steps: [{ look: 'press', field: 'Continue', say: '보이면 안 됩니다.' }],
+                limits: [],
+              },
             },
           ],
         })
@@ -1663,7 +1671,8 @@ candidates = ["safe.model"]
         if (label === 'Google Calendar') {
           expect(within(guide!).getByRole('link').getAttribute('href')).toBe(setupPage)
           expect(within(guide!).getByRole('link').getAttribute('target')).toBe('_blank')
-          expect(guide!.textContent).toContain('Test users 에 계정을 넣으세요.')
+          expect(guide!.textContent).toContain('꼭 체크하세요.')
+          expect(guide!.textContent).toContain('Use this client for an AI-powered agent')
         } else {
           expect(guide).toBeNull()
         }

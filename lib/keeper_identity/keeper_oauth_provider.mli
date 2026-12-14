@@ -54,13 +54,33 @@ type callback =
           public host or [MASC_HTTP_BASE_URL] when that is [https://] (with
           a local [Https] request authority as last resort). *)
 
+(** What goes into a field of the provider's page. *)
+type entry =
+  | Text of string  (** Written as is. *)
+  | Callback_url
+      (** This masc's callback address, which only the server knows. Declared
+          as [value_from = "callback_url"]. *)
+
+(** One thing the operator does on the provider's page, in the shape the
+    page shows it, so a screen can draw that shape. [field] is the page's
+    own label, spelled as the page spells it; [say] is the instruction in
+    the operator's words. Declared as [look = "type_in"], ["tick"],
+    ["press"] or ["copy_back"]. *)
+type setup_step =
+  | Type_in of { field : string; button : string option; entry : entry; say : string }
+      (** A text field, reached by [button] when the page adds one per click. *)
+  | Tick of { field : string; say : string }  (** A checkbox. *)
+  | Press of { field : string; say : string }  (** A button. *)
+  | Copy_back of { fields : string list; say : string }
+      (** Values the page shows that the operator copies into masc. *)
+
 type client_setup = {
   url : string;
       (** Where the operator makes the app, an https:// page of the
           provider's console. *)
-  notes : string list;
-      (** What that page will not say on its own and the login fails
-          without, in the order the operator meets it. *)
+  steps : setup_step list;  (** In the order the operator meets them on that page. *)
+  limits : string list;
+      (** What an app made this way cannot do, which no step reveals. *)
 }
 (** How to make the app a provider with no registration endpoint needs.
     Declared, like everything else here, because the screen that asks for

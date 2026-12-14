@@ -235,14 +235,38 @@ let app_state_to_json = function
     `Assoc [ "kind", `String "problem"; "problem", `String problem ]
 ;;
 
+let setup_step_json = function
+  | Provider.Type_in { field; button; entry; say } ->
+    `Assoc
+      ([ "look", `String "type_in"; "field", `String field; "say", `String say ]
+       @ (match button with
+          | Some button -> [ "button", `String button ]
+          | None -> [])
+       @
+       match entry with
+       | Provider.Text text -> [ "value", `String text ]
+       | Provider.Callback_url -> [ "value_from", `String "callback_url" ])
+  | Provider.Tick { field; say } ->
+    `Assoc [ "look", `String "tick"; "field", `String field; "say", `String say ]
+  | Provider.Press { field; say } ->
+    `Assoc [ "look", `String "press"; "field", `String field; "say", `String say ]
+  | Provider.Copy_back { fields; say } ->
+    `Assoc
+      [ "look", `String "copy_back"
+      ; "fields", `List (List.map (fun field -> `String field) fields)
+      ; "say", `String say
+      ]
+;;
+
 let client_setup_fields (provider : Provider.t) =
   match provider.Provider.client_setup with
   | None -> []
-  | Some { Provider.url; notes } ->
+  | Some { Provider.url; steps; limits } ->
     [ ( "client_setup"
       , `Assoc
           [ "url", `String url
-          ; "notes", `List (List.map (fun note -> `String note) notes)
+          ; "steps", `List (List.map setup_step_json steps)
+          ; "limits", `List (List.map (fun limit -> `String limit) limits)
           ] )
     ]
 ;;

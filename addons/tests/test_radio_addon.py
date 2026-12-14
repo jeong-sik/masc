@@ -1955,6 +1955,9 @@ id = "cinema" """))
         for _ in range(4):
             current = self.store.current_segment("main")
             self.now = current["ends_at"]
+            boundary = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+            self.assertIsNone(boundary["structuredContent"]["channel"]["now_playing"])
+            self.assertEqual(boundary["structuredContent"]["queue_revision"], revision)
             await self.air.tick(self.now)
             self.assertNotEqual(self.store.current_segment("main")["id"], current["id"])
             self.assertEqual(self.air.queue_revision("host-a", "main", self.now), revision)
@@ -2018,6 +2021,26 @@ id = "cinema" """))
         self.now = self.store.current_segment("main")["ends_at"]
         await self.air.tick(self.now)
         self.assertNotIn(self.air.queue_revision("host-a", "main", self.now), (revision, campaign))
+
+    async def test_empty_opening_ends_when_a_final_notice_fills_the_slot(self):
+        self.now = _kst_ts(18, 0) - 13
+        self._add_breaks()
+        await self.air.tick(self.now)
+        revision = self.air.queue_revision("host-b", "cinema", self.now)
+        synthesize = self.voice.synthesize
+
+        async def across_final_notice(*args, **kwargs):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+            self.assertEqual(self.store.current_segment("cinema")["ends_at"], _kst_ts(18, 0))
+            return await synthesize(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", across_final_notice):
+            sent = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "Final line", "consent": True, "queue_revision": revision,
+            })
+        self.assertEqual(sent["structuredContent"]["code"], "queue_changed")
+        self.assertFalse(self.store.queued_segments("cinema"))
 
     def test_calendar_fences_month_campaign_and_channel_until_the_last_sample(self):
         tz = ZoneInfo("Asia/Seoul")

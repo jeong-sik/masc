@@ -834,6 +834,16 @@ class AirEngine:
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
+        # At the boundary the public player must hide expired audio, even
+        # before the clock has retired it. Keep the same empty opening for
+        # a decision made in this interval, only for the actual station reel.
+        if (not current and key and len(entries) == 1 and self.store.mode() == PlaybackMode.LIVE
+                and entries[0][1] == SegmentStatus.PLAYING):
+            item = self.store.last_station_fill(channel, entries[0][0], SegmentStatus.PLAYING)
+            if (item and item["programme_key"] == key and item["started_at"] is not None
+                    and item["ends_at"] is not None and item["started_at"] < item["ends_at"] <= now
+                    and self._audio_ready(item) and self._matches_programme(item, ch, key, now)):
+                current = item
         current_id = current["id"] if current else None
         run = self._station_runs.get(channel)
         if run and run[0] == current_id and len(entries) == 1 and entries[0][0] == current_id:
@@ -2119,7 +2129,8 @@ class AirEngine:
                 return None
             anchor = None
             if (ended and ended["kind"] == SegmentKind.SPOT and ended["programme_key"] == key
-                    and clip.rotation.minute is None and self.store.last_insertion_was_fill(ch.id, ended["id"])):
+                    and clip.rotation.minute is None
+                    and self.store.last_station_fill(ch.id, ended["id"], SegmentStatus.FINISHED)):
                 previous = self._station_runs.get(ch.id)
                 anchor = (previous[1] if previous and previous[0] == ended["id"] else
                           (ended["id"], SegmentStatus.PLAYING.value, ended["started_at"], ended["ends_at"]))
@@ -2137,7 +2148,7 @@ class AirEngine:
                                            clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
-        if anchor:
+        if anchor and (not ch.shows or started["ends_at"] < slot_end):
             self._station_runs[ch.id] = (started["id"], anchor)
         else:
             self._station_runs.pop(ch.id, None)

@@ -1694,14 +1694,14 @@ id = "cinema" """))
         await self.air.tick(self.now)
         self.assertEqual(self.store.get_segment(legacy["id"])["status"], "cancelled")
 
-    async def test_one_committed_line_opens_a_short_work_window_only_during_music(self):
+    async def test_queued_audio_and_next_cue_are_separate_from_pending_copy(self):
         async def status():
             return (await self._call_keeper("host-a", "radio_status", {}))["structuredContent"]
         await self.air.speak(actor="host-a", text="First track", consent=True, track_id=self.track["id"])
-        self.assertFalse((await status())["channel"]["next_break"]["other_work_allowed"])
+        self.assertIsNone((await status())["channel"]["next_break"]["next_cue_at"])
         self.now += 6
         await self.air.tick(self.now)
-        self.assertEqual((await status())["channel"]["next_break"]["state"], "needs_script")
+        self.assertEqual((await status())["channel"]["next_break"]["state"], "uncovered")
         playing = self.store.current_segment("main")
         await self.air.tick(self.now + 1)
         wake, = [s for s in self.store.due_signals(self.now + 2)
@@ -1713,21 +1713,21 @@ id = "cinema" """))
         self.assertEqual(data["my_active_shift"]["next_break"], ready)
         self.assertEqual(line["next_break"], ready)
         self.assertEqual(ready["voice_segment_id"], line["voice_segment"]["id"])
-        self.assertTrue(ready["script_ready"] and ready["other_work_allowed"])
-        self.assertEqual(ready["other_work_until"], playing["ends_at"])
+        self.assertTrue(ready["script_ready"])
+        self.assertEqual(ready["next_cue_at"], playing["ends_at"])
         self.assertNotIn(words, str(ready))
         self.assertFalse(self.air.signal_current(wake, json.loads(wake["payload_json"]), self.now))
         self.now = playing["ends_at"]
-        self.assertFalse((await status())["channel"]["next_break"]["other_work_allowed"])
+        self.assertIsNone((await status())["channel"]["next_break"]["next_cue_at"])
         await self.air.tick(self.now)
         self.assertEqual(self.store.current_segment("main")["text"], words)
         self.assertFalse((await status())["channel"]["next_break"]["script_ready"])
 
-    async def test_a_new_request_returns_only_the_on_duty_presenter_to_the_mic(self):
+    async def test_listener_request_changes_the_cue_without_removing_queued_audio(self):
         await self.air.play_track(actor="host-b", track_id=self.track["id"])
         await self.air.speak(actor="host-b", text="Looking at that scene", consent=True)
         ch = self.config.station.channel("cinema")
-        self.assertTrue(self.air.next_break(ch, self.now)["other_work_allowed"])
+        self.assertIsNotNone(self.air.next_break(ch, self.now)["next_cue_at"])
         req = self.store.add_listener_request(
             channel="cinema", listener_name="L", query_text="Private listener message", now=self.now,
         )
@@ -1737,7 +1737,7 @@ id = "cinema" """))
         state = self.air.next_break(ch, self.now)
         self.assertEqual(state["state"], "listener_request")
         self.assertTrue(state["script_ready"])
-        self.assertFalse(state["other_work_allowed"])
+        self.assertIsNone(state["next_cue_at"])
 
     async def test_music_alone_or_missing_audio_does_not_count_as_another_script(self):
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
@@ -1748,7 +1748,7 @@ id = "cinema" """))
         await self.air.speak(actor="host-a", text="My next line", consent=True)
         line, = self.store.queued_segments("main")
         (self.store.audio_dir / line["audio_file"]).unlink()
-        self.assertFalse(self.air.next_break(ch, self.now)["other_work_allowed"])
+        self.assertIsNone(self.air.next_break(ch, self.now)["next_cue_at"])
 
     async def test_deferred_cues_cannot_awaken_a_former_presenter_or_spent_invitation(self):
         import worker
@@ -1830,8 +1830,8 @@ id = "cinema" """))
         line = await self.air.speak(actor="host-a", text="Our next theme", consent=True)
         ready = self.air.next_break(ch, self.now)
         self.assertEqual(ready["voice_segment_id"], line["voice_segment"]["id"])
-        self.assertTrue(ready["script_ready"] and ready["other_work_allowed"])
-        self.assertEqual(ready["other_work_until"], self.store.current_segment("main")["ends_at"])
+        self.assertTrue(ready["script_ready"])
+        self.assertEqual(ready["next_cue_at"], self.store.current_segment("main")["ends_at"])
         self.assertFalse(self.air.signal_current(cue, json.loads(cue["payload_json"]), self.now))
         self.now += 70
         await self.air.tick(self.now)
@@ -1899,7 +1899,7 @@ id = "cinema" """))
         (self.store.audio_dir / line["audio_file"]).unlink()
         self.now += 70
         await self.air.tick(self.now)
-        self.assertEqual(self.air.next_break(self.config.station.channel("main"), self.now)["state"], "needs_script")
+        self.assertEqual(self.air.next_break(self.config.station.channel("main"), self.now)["state"], "uncovered")
         self.assertIn("pre_break", self._music_wakes("main"))
 
     async def test_a_track_clipped_at_handover_does_not_request_an_impossible_script(self):
@@ -3220,7 +3220,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now += 170
         await self.air.tick(self.now)
         self.assertEqual(self.store.get_panel_ask(aid)["state"], "open")
-        self.assertTrue(self.air.next_break(self.config.station.channel("main"), self.now)["other_work_allowed"])
+        self.assertIsNotNone(self.air.next_break(self.config.station.channel("main"), self.now)["next_cue_at"])
         self.assertFalse((await self._call_keeper("guest-c", "radio_inbox", {}))["structuredContent"]["questions"])
         self.assertFalse(any(s["kind"] == SignalKind.PANEL_ASK for s in self.store.due_signals(self.now)))
         self.now += 15

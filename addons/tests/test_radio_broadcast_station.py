@@ -58,7 +58,7 @@ from models import (
     load_spotify_toml,
     soundcloud_track_url,
 )
-from search import TrackSearcher, YOUTUBE_CACHE_TTL
+from search import TrackSearcher
 from spotify_bridge import Soloist, SpotifySync
 from store import RadioStore
 from voice import VoiceSynthesizer
@@ -2998,12 +2998,11 @@ frequency = "FM 98.5"
         self.assertIsNotNone(slot0["shift_id"])
         self.assertIsNotNone(listed["structuredContent"]["my_active_shift"])
 
-        # SHIFT_START signal emitted with duty="stay_at_booth_for_full_shift"
         due = self.store.due_signals(self.now + 1)
         start_sigs = [s for s in due if s["kind"] == SignalKind.SHIFT_START.value and s["binding"] == "mic-host-a"]
         self.assertEqual(len(start_sigs), 1)
         start_payload = json.loads(start_sigs[0]["payload_json"])
-        self.assertEqual(start_payload["duty"], "stay_at_booth_for_full_shift")
+        self.assertEqual(start_payload["shift_id"], slot0["shift_id"])
         self.assertEqual(start_payload["duration_minutes"], 120)
 
         # 2. Host speaks & queues track -> breaks_delivered increments, radio_status & radio_inbox expose active shift
@@ -3023,7 +3022,7 @@ frequency = "FM 98.5"
         st_body = st_res["structuredContent"]
         self.assertEqual(st_body["my_active_shift"]["id"], slot0["shift_id"])
         self.assertGreaterEqual(st_body["channel"]["active_shift"]["breaks_delivered"], 1)
-        self.assertIn("2-hour", st_body["channel"]["active_shift"]["duty_rule"])
+        self.assertEqual(st_body["channel"]["active_shift"]["slot_end"], start_payload["slot_end"])
 
         inbox_res = await self._keeper("host-a", "radio_inbox", {})
         self.assertFalse(inbox_res.get("isError"))
@@ -3057,7 +3056,7 @@ frequency = "FM 98.5"
         due_close = self.store.due_signals(self.now + 1)
         close_sigs = [s for s in due_close if s["kind"] == SignalKind.SHIFT_CLOSING.value]
         self.assertEqual(len(close_sigs), 1)
-        self.assertEqual(json.loads(close_sigs[0]["payload_json"])["duty"], "wrap_up_and_handover")
+        self.assertEqual(json.loads(close_sigs[0]["payload_json"])["shift_id"], slot0["shift_id"])
 
         # 5. Cross-host invite -> accept -> cross-channel overlap refusal -> upcoming release -> decline
         inv = await self._keeper("host-a", "radio_shifts", {
@@ -3145,7 +3144,7 @@ frequency = "FM 98.5"
         self.assertEqual(pub["show"]["credit"], "DJ Alpha")
 
     async def test_panel_ask_timeout_unblocks_booth_and_notifies_host(self):
-        # 1. Host invites guest-c -> PANEL_ASK payload carries explicit tool hints so guests never guess legacy tools
+        # The invited guest can match the signal to the pending question.
         res = await self._keeper("host-a", "radio_speak", {
             "channel": "main",
             "text": "찰리 게스트, 오늘 밤 영화 한 편 추천해 주시죠!",
@@ -3159,7 +3158,7 @@ frequency = "FM 98.5"
         self.assertEqual(len(ask_sigs), 1)
         ask_payload = json.loads(ask_sigs[0]["payload_json"])
         self.assertEqual(ask_payload["tools"], ["radio_inbox", "radio_panel_reply"])
-        self.assertIn("radio_panel_reply", ask_payload["action_hint"])
+        self.assertEqual((ask_payload["guest"], ask_payload["ask_id"]), ("guest-c", ask_id))
 
         # Advance past voice segment (6s) while ask is still fresh (< 120s): open panel holds back idle BREAK_DUE
         self.now += 15.0
@@ -3340,82 +3339,20 @@ vm.runInNewContext(PLAYER_JS, sandbox);
             )
             self.assertEqual(proc.returncode, 0, msg=f"Async resume test failed:\n{proc.stdout}\n{proc.stderr}")
 
-    def _fallback_track(self):
-        return self.store.upsert_track(
-            track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
-            artist="Daylight", title="Original Song", seconds=800,
-        )
+    async def test_youtube_keeps_provider_order_when_names_claim_official_status(self):
+        search = TrackSearcher(self.store, yt_dlp="yt-dlp", allow_live_network=False)
+        uploads = [
+            {"id": "firstSong01", "title": "Singer - Same Song", "channel": "Singer", "duration": 301},
+            {"id": "otherSong02", "title": "Singer - Same Song", "channel": "Official Music", "duration": 240},
+        ]
+        with patch("search.asyncio.create_subprocess_exec") as spawn:
+            spawn.return_value.returncode = 0
+            spawn.return_value.communicate.return_value = ("\n".join(map(json.dumps, uploads)).encode(), b"")
+            hits = await search.search("Singer - Same Song", source="youtube", limit=2)
+        self.assertEqual([t["id"] for t in hits], [row["id"] for row in uploads])
 
-    async def test_fallback_never_blocks_broadcast_or_outlives_its_last_channel(self):
-        track = self._fallback_track()
-        self.air.search = self.search
-        started, cancelled = asyncio.Event(), asyncio.Event()
-
-        async def pending(item):
-            started.set()
-            try:
-                await asyncio.Event().wait()
-            finally:
-                cancelled.set()
-
-        with patch.object(self.search, "resolve_fallback_video", side_effect=pending) as lookup:
-            try:
-                with patch.object(self.voice, "synthesize", side_effect=ValueError("no speech")):
-                    with self.assertRaisesRegex(ValueError, "no speech"):
-                        await self.air.speak(actor="host-a", text="Failed", consent=True, track_id=track["id"])
-                await asyncio.sleep(0)
-                lookup.assert_not_called()
-
-                await asyncio.wait_for(self.air.speak(
-                    actor="host-a", text="First song", consent=True, track_id=track["id"],
-                ), timeout=2)
-                await asyncio.wait_for(started.wait(), timeout=2)
-                self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.VOICE)
-                await asyncio.wait_for(self.air.play_track(
-                    actor="host-b", channel="cinema", track_id=track["id"],
-                ), timeout=2)
-                self.assertEqual(self.store.current_segment("cinema")["track_id"], track["id"])
-                await self.air.control(actor=None, channel="main", command=ControlCommand.STOP)
-                await self.air.tick()
-                await asyncio.sleep(0)
-                self.assertFalse(cancelled.is_set())
-                lookup.assert_awaited_once()
-                await self.air.close_channel_runtime("cinema")
-                await asyncio.wait_for(cancelled.wait(), timeout=2)
-            finally:
-                await self.air.shutdown()
-
-    async def test_failed_fallback_can_retry_on_air_after_expiry(self):
-        track = self._fallback_track()
-        self.air.search = self.search
-        failed, retried = asyncio.Event(), asyncio.Event()
-
-        async def resolve(item):
-            if not failed.is_set():
-                failed.set()
-                raise TimeoutError("search failed")
-            self.store.set_track_fallback_video(item["id"], "22222222222")
-            retried.set()
-            return "22222222222"
-
-        with patch.object(self.search, "resolve_fallback_video", side_effect=resolve) as lookup:
-            try:
-                await self.air.play_track(actor="host-a", track_id=track["id"])
-                await asyncio.wait_for(failed.wait(), timeout=2)
-                await self.air.tick()
-                await asyncio.sleep(0)
-                lookup.assert_awaited_once()
-                self.now += YOUTUBE_CACHE_TTL + 1
-                await self.air.tick()
-                await asyncio.wait_for(retried.wait(), timeout=2)
-                self.assertEqual(self.air.public_on_air("main")["playing"]["track"]["fallback_video"],
-                                 "22222222222")
-            finally:
-                await self.air.shutdown()
-
-    async def test_fallback_subprocess_is_reaped_on_timeout_and_shutdown(self):
-        track = self._fallback_track()
-        self.air.search = TrackSearcher(self.store, yt_dlp="unused")
+    async def test_search_subprocess_is_reaped_on_timeout_and_cancellation(self):
+        search = TrackSearcher(self.store, yt_dlp="unused")
         spawn = asyncio.create_subprocess_exec
         children = []
         started = asyncio.Event()
@@ -3429,234 +3366,30 @@ vm.runInNewContext(PLAYER_JS, sandbox);
         with patch.object(asyncio, "create_subprocess_exec", side_effect=local_child):
             try:
                 with patch("search.YOUTUBE_QUERY_TIMEOUT", 0.05):
-                    hits = await self.air.search._fetch_youtube_candidates("fixture", 1)
+                    hits = await search._fetch_youtube_candidates("fixture", 1)
                 self.assertEqual(hits, [])
                 self.assertIsNotNone(children[0].returncode)
                 started.clear()
-                await self.air.play_track(actor="host-a", track_id=track["id"])
+                pending = asyncio.create_task(search._fetch_youtube_candidates("fixture", 1))
                 await asyncio.wait_for(started.wait(), timeout=2)
-                await asyncio.wait_for(self.air.shutdown(), timeout=2)
-                self.assertEqual(len(children), 2)
+                pending.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await pending
                 self.assertIsNotNone(children[1].returncode)
-                self.assertIsNone(self.store.get_track(track["id"])["fallback_video"])
             finally:
                 for proc in children:
                     if proc.returncode is None:
                         proc.kill()
                         await proc.wait()
 
-    async def test_fallback_does_not_persist_a_different_recording(self):
-        original = self.store.upsert_track(
-            track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
-            artist="Daylight", title="Original Song", seconds=200,
-        )
-        searcher = TrackSearcher(self.store, yt_dlp="unused", allow_youtube=True, allow_live_network=True)
-        rejected = [
-            ("Daylight", "Other Song", 198),
-            ("Daylight", "Original Song", 895),
-            ("Other", "Original Song (cover)", 200),
-            ("Daylight", "Original Song (cover)", 200),
-            ("Daylight", "Original Song Part Two", 202),
-        ]
-        candidates = []
-        for index, (artist, title, seconds) in enumerate(rejected, 1):
-            candidate = {"id": str(index) * 11, "artist": artist, "title": title, "seconds": seconds}
-            candidates.append(candidate)
-            with self.subTest(candidate=candidate):
-                self.assertIsNone(TrackSearcher._pick_fallback_candidate(
-                    [candidate], original["artist"], original["title"], original["seconds"],
-                ))
-        # Neither a catalog match on a prefix nor the best of several wrong
-        # search hits should change what future listeners will hear.
-        self.store.upsert_track(
-            track_id="55555555555", source=TrackSource.YOUTUBE, artist="Daylight",
-            title="Original Song Part Two", seconds=202,
-        )
-        with patch.object(searcher, "_fetch_youtube_candidates", return_value=candidates):
-            self.assertIsNone(await searcher.resolve_fallback_video(original))
-        self.assertIsNone(self.store.get_track(original["id"])["fallback_video"])
-        self.assertIsNone(original.get("fallback_video"))
-        candidates.append({"id": "66666666666", "artist": "Daylight",
-                           "title": "Original Song (Official Audio)", "seconds": 203})
-        self.assertEqual(TrackSearcher._pick_fallback_candidate(
-            candidates, original["artist"], original["title"], original["seconds"],
-        ), "66666666666")
+    async def test_auto_dj_starts_the_local_monitor_with_the_selected_song(self):
+        song = self.store.upsert_track(track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
+                                       artist="Daylight", title="Original Song", seconds=180)
+        self.air._buffer("main").at_boundary = True
+        action = await self.air._tick_channel(self.config.station.channel("main"), self.config.station, self.now)
+        self.assertEqual((action[0], action[1]["track_id"]), ("play", song["id"]))
 
-    async def test_revised_recording_does_not_reuse_a_previous_video_or_in_flight_lookup(self):
-        search = TrackSearcher(self.store, yt_dlp="unused", allow_live_network=True)
-
-        def select(title, *, video=None):
-            return self.store.upsert_track(
-                track_id="apple:1234000011", source=TrackSource.APPLE_MUSIC,
-                artist="Daylight", title=title, seconds=203, fallback_video=video,
-            )
-
-        studio = select("Lights")
-        with patch.object(search, "_find_fallback_video", return_value="11111111111"):
-            self.assertEqual(await search.resolve_fallback_video(studio), "11111111111")
-        self.assertEqual(select("Lights")["fallback_video"], "11111111111")
-        live = select("Lights (Live)")
-        self.assertIsNone(live["fallback_video"])
-        self.assertIsNone(await search.resolve_fallback_video(studio))
-
-        async def slow_live(*_):
-            select("Lights (Acoustic)")
-            return "22222222222"
-
-        with patch.object(search, "_find_fallback_video", side_effect=slow_live) as lookup:
-            self.assertIsNone(await search.resolve_fallback_video(live))
-            lookup.assert_awaited_once()
-        acoustic = self.store.get_track(live["id"])
-        self.assertIsNone(acoustic["fallback_video"])
-        self.assertIsNone(live["fallback_video"])
-
-        async def publish_during_lookup(*_):
-            select("Lights (Acoustic)", video="33333333333")
-            return "44444444444"
-
-        with patch.object(search, "_find_fallback_video", side_effect=publish_during_lookup):
-            self.assertEqual(await search.resolve_fallback_video(acoustic), "33333333333")
-        self.assertEqual(acoustic["fallback_video"], "33333333333")
-        self.assertEqual(self.store.get_track(live["id"])["fallback_video"], "33333333333")
-
-    async def test_fallback_video_migration_resolution_and_air_integration(self):
-        import sqlite3
-        from models import public_track
-        # 1. Schema migration: an older DB without `fallback_video` column migrates idempotently on boot
-        legacy_dir = self.root / "legacy_state"
-        legacy_dir.mkdir(mode=0o700)
-        legacy_db = legacy_dir / "radio.sqlite3"
-        conn = sqlite3.connect(str(legacy_db))
-        conn.execute("""
-            CREATE TABLE tracks (
-                id TEXT PRIMARY KEY, source TEXT NOT NULL, artist TEXT NOT NULL,
-                title TEXT NOT NULL, seconds INTEGER NOT NULL, channel TEXT NOT NULL DEFAULT '',
-                url TEXT NOT NULL DEFAULT '', local_path TEXT, tags_json TEXT NOT NULL DEFAULT '[]',
-                added_by TEXT, added_at REAL NOT NULL
-            )
-        """)
-        conn.execute(
-            "INSERT INTO tracks(id, source, artist, title, seconds, url, added_at) VALUES(?, ?, ?, ?, ?, ?, ?)",
-            ("apple:1820264341", "apple_music", "MeloMance", "Love, Maybe", 186, "https://music.apple.com/us/song/1820264341", self.now),
-        )
-        conn.commit()
-        conn.close()
-
-        migrated = RadioStore(legacy_dir)
-        try:
-            self.assertTrue(migrated.set_track_fallback_video("apple:1820264341", "dQw4w9WgXcQ"))
-            tr = migrated.get_track("apple:1820264341")
-            assert tr is not None
-            self.assertEqual(tr["fallback_video"], "dQw4w9WgXcQ")
-            # Subsequent upsert without fallback_video preserves existing fallback_video
-            migrated.upsert_track(
-                track_id="apple:1820264341",
-                source=TrackSource.APPLE_MUSIC,
-                artist="MeloMance",
-                title="Love, Maybe",
-                seconds=186,
-            )
-            tr2 = migrated.get_track("apple:1820264341")
-            assert tr2 is not None
-            self.assertEqual(tr2["fallback_video"], "dQw4w9WgXcQ")
-            proj = public_track(tr2)
-            assert proj is not None
-            self.assertIsNone(proj["video"])
-            self.assertEqual(proj["apple_song"], "1820264341")
-            self.assertEqual(proj["fallback_video"], "dQw4w9WgXcQ")
-        finally:
-            migrated.close()
-
-        # 2. TrackSearcher.resolve_fallback_video reuses local YT match first, then filters yt-dlp candidates
-        self.store.upsert_track(
-            track_id="AbCdEfGhIjK",
-            source=TrackSource.YOUTUBE,
-            artist="Kim Dong Ryul",
-            title="Should I Say I Love You Again",
-            seconds=288,
-        )
-        ap_local = self.store.upsert_track(
-            track_id="apple:1563046470",
-            source=TrackSource.APPLE_MUSIC,
-            artist="Kim Dong Ryul",
-            title="Should I Say I Love You Again",
-            seconds=288,
-        )
-        searcher = TrackSearcher(self.store, yt_dlp="/usr/bin/true", allow_youtube=True, allow_live_network=True)
-        resolved_local = await searcher.resolve_fallback_video(ap_local)
-        self.assertEqual(resolved_local, "AbCdEfGhIjK")
-
-        ap_remote = self.store.upsert_track(
-            track_id="apple:1118228631",
-            source=TrackSource.APPLE_MUSIC,
-            artist="Urban Zakapa",
-            title="I Don't Love You",
-            seconds=255,
-        )
-        fake_cands = [
-            {"id": "11111111111", "artist": "Random Fan", "title": "Urban Zakapa I Don't Love You Piano Cover", "seconds": 250, "channel": "PianoFan", "channel_is_verified": False},
-            {"id": "22222222222", "artist": "Urban Zakapa", "title": "I Don't Love You", "seconds": 256, "channel": "Urban Zakapa - Topic", "channel_is_verified": True},
-            {"id": "33333333333", "artist": "React Guy", "title": "Urban Zakapa I Don't Love You Reaction", "seconds": 600, "channel": "ReactChannel", "channel_is_verified": False},
-        ]
-        with patch.object(searcher, "_fetch_youtube_candidates", return_value=fake_cands):
-            resolved_remote = await searcher.resolve_fallback_video(ap_remote)
-        self.assertEqual(resolved_remote, "22222222222")
-        self.assertEqual(self.store.get_track("apple:1118228631")["fallback_video"], "22222222222")
-
-        # Stale caller dict (missing fallback_video) must read canonical SQLite SSOT without calling yt-dlp
-        stale_dict = {**ap_remote, "fallback_video": None}
-        searcher._fallback_cache.clear()
-        with patch.object(searcher, "_fetch_youtube_candidates", side_effect=AssertionError("must not call yt-dlp")):
-            self.assertEqual(await searcher.resolve_fallback_video(stale_dict), "22222222222")
-            self.assertEqual(stale_dict["fallback_video"], "22222222222")
-
-        # 3. The clock starts the voice first, then resolves the queued song for public_on_air.
-        sp_track = self.store.upsert_track(
-            track_id="spotify:track:4cOdK2wGLETKBW3PvgPWqT",
-            source=TrackSource.SPOTIFY,
-            artist="Rick Astley",
-            title="Never Gonna Give You Up",
-            seconds=213,
-        )
-        air_with_search = AirEngine(
-            self.store, self.config, self.voice,
-            local_playback=LocalPlayback(enabled=False),
-            search=searcher,
-            clock=lambda: self.now,
-        )
-        with patch.object(searcher, "_fetch_youtube_candidates", return_value=[
-            {"id": "dQw4w9WgXcQ", "artist": "Rick Astley", "title": "Never Gonna Give You Up", "seconds": 213, "channel": "Rick Astley - Topic", "channel_is_verified": True},
-        ]):
-            await air_with_search.speak(
-                actor="host-a",
-                channel="main",
-                text="Here is our next song.",
-                consent=True,
-                track_id=sp_track["id"],
-            )
-            await asyncio.gather(*air_with_search._fallback_tasks.values())
-        self.assertEqual(self.store.get_track(sp_track["id"])["fallback_video"], "dQw4w9WgXcQ")
-        # Advance past voice to track and verify public_on_air contains fallback_video
-        cur = self.store.current_segment("main")
-        assert cur is not None
-        await air_with_search.tick(cur["ends_at"] + 0.1)
-        on_air = air_with_search.public_on_air("main", now=cur["ends_at"] + 0.5)
-        self.assertEqual(on_air["playing"]["track"]["source"], "spotify")
-        self.assertEqual(on_air["playing"]["track"]["fallback_video"], "dQw4w9WgXcQ")
-
-        # 4. Auto-DJ local action returns "play" (not "start") so LocalPlayback actually starts audio
-        self.store.cancel_queued("main")
-        cur2 = self.store.current_segment("main")
-        if cur2 is not None:
-            self.store.finish_segment(cur2["id"], SegmentStatus.FINISHED, self.now + 500)
-        air_with_search._buffer("main").spot_streak = 1
-        air_with_search._idle_since["main"] = self.now + 500 - 120
-        action = await air_with_search._tick_channel(self.config.station.channel("main"), self.config.station, self.now + 500)
-        self.assertIsNotNone(action)
-        self.assertEqual(action[0], "play")
-        await air_with_search.shutdown()
-
-    def test_player_fallback_video_voice_cache_catchup_and_tail_handover(self):
+    def test_player_declared_video_voice_cache_catchup_and_tail_handover(self):
         node = shutil.which("node")
         if not node:
             self.skipTest("node not installed")
@@ -3826,7 +3559,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     `fresh Tune In at 4.5s must catch up from speech onset ~0.92s, got ${startedVoices[0].offset}`);
 
   // 2. Tail-safe handover: advance fakeClock so ~2.0s of DJ speech remains, then /on-air flips to an Apple Music track
-  //    with fallback_video -> shouldDefer() reports true so UI stays on DJ card, voice is NOT cut off,
+  //    with a declared video -> shouldDefer() reports true so UI stays on DJ card, voice is NOT cut off,
   //    and onended flushes BOTH UI callback (onPendingFlushed) and YouTube fallback playback in lockstep!
   const flushedUi = [];
   P.setOnPendingFlushed((onAirPayload, extraDrift) => { flushedUi.push({ id: onAirPayload.playing.id, extraDrift }); });
@@ -3838,7 +3571,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     channel: { id: "main" },
     playing: {
       id: "seg-am-1", kind: "track", duration: 180, elapsed: 0.2, remaining: 179.8,
-      track: { source: "apple_music", apple_song: "1820264341", fallback_video: "dQw4w9WgXcQ" },
+      track: { source: "apple_music", apple_song: "1820264341", alternatives: [{ source: "youtube", video: "dQw4w9WgXcQ" }] },
     },
   };
   assert.strictEqual(P.shouldDefer(amPayload), true, "shouldDefer must report true while DJ tail finishes");
@@ -3856,7 +3589,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   assert.strictEqual(flushedUi.length, 1, "onPendingFlushed must fire once when DJ voice ends");
   assert.strictEqual(flushedUi[0].id, "seg-am-1");
   assert.ok(flushedUi[0].extraDrift >= 1.9 && flushedUi[0].extraDrift <= 2.1);
-  assert.strictEqual(ytLoads.length, ytLoadsBefore + 1, "Apple Music track with fallback_video must play via YT.Player");
+  assert.strictEqual(ytLoads.length, ytLoadsBefore + 1, "Apple Music track with a declared video must play via YT.Player");
   assert.strictEqual(ytLoads[ytLoads.length - 1].videoId, "dQw4w9WgXcQ");
   assert.ok(ytPlayers[0].playCalls >= 1, "playYouTube must call playVideo()");
   assert.strictEqual(els["embed-stage"].hidden, true, "blocked Apple embed iframe must stay hidden when fallback plays");
@@ -3871,20 +3604,20 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     channel: { id: "main" },
     playing: {
       id: "seg-am-1", kind: "track", elapsed: 5.0,
-      track: { source: "apple_music", apple_song: "1820264341", fallback_video: "dQw4w9WgXcQ" },
+      track: { source: "apple_music", apple_song: "1820264341", alternatives: [{ source: "youtube", video: "dQw4w9WgXcQ" }] },
     },
   }, 0);
   await new Promise((r) => setTimeout(r, 20));
   assert.strictEqual(ytLoads.length, loadsBeforeErr, "failed fallback video must not retry in an infinite loop");
 
-  // 4. Spotify track with fallback_video plays via YT.Player on public web,
+  // 4. Spotify track with a declared video plays via YT.Player on public web,
   //    but STILL uses Spotify Soloist 2.0 on local host channel!
   P.sync({
     state: "live",
     channel: { id: "main" },
     playing: {
       id: "seg-sp-pub", kind: "track", elapsed: 10,
-      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", fallback_video: "AbCdEfGhIjK" },
+      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", alternatives: [{ source: "youtube", video: "AbCdEfGhIjK" }] },
     },
   }, 0);
   await new Promise((r) => setTimeout(r, 20));
@@ -3896,7 +3629,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
     channel: { id: "main" },
     playing: {
       id: "seg-sp-local", kind: "track", elapsed: 12,
-      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", fallback_video: "AbCdEfGhIjK" },
+      track: { source: "spotify", spotify_id: "4cOdK2wGLETKBW3PvgPWqT", spotify_uri: "spotify:track:4cOdK2wGLETKBW3PvgPWqT", alternatives: [{ source: "youtube", video: "AbCdEfGhIjK" }] },
     },
   }, 0);
   await new Promise((r) => setTimeout(r, 20));
@@ -3905,7 +3638,7 @@ vm.runInNewContext(PLAYER_JS, sandbox);
   const apple = (id, remaining = 180) => ({
     state: "live", channel: { id: "main" },
     playing: { id, kind: "track", duration: 180, elapsed: 180 - remaining, remaining,
-               track: { source: "apple_music", apple_song: id, fallback_video: id.repeat(11) } },
+               track: { source: "apple_music", apple_song: id, alternatives: [{ source: "youtube", video: id.repeat(11) }] } },
   });
   const currentEvents = () => ytPlayers.at(-1).opts.events;
   const settle = () => new Promise(resolve => setImmediate(resolve));

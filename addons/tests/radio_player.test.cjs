@@ -1072,6 +1072,7 @@ test("a short adjacent reply retries its own fetch even when the previous voice 
 const track = (id, details) => ({
   state: "live", playing: { id, kind: "track", elapsed: 2, duration: 120, track: details },
 });
+const declaredVideo = video => [{ source: "youtube", id: video, video }];
 const spotify = id => track(id, { spotify_id: id.repeat(22) });
 const apple = id => track(id, { apple_song: id });
 
@@ -1471,7 +1472,7 @@ test("a Music mute keeps the matched YouTube route through autoplay and startup 
       setTimeout(fn) { timers.add(fn); return fn; },
       clearTimeout(fn) { timers.delete(fn); },
     } });
-    const matched = id => withOriginal(track(id, { apple_song: "111", fallback_video: "A".repeat(11) }));
+    const matched = id => withOriginal(track(id, { apple_song: "111", alternatives: declaredVideo("A".repeat(11)) }));
     r.mixer.toggleMute("music");
     r.radio.sync(matched("first"));
     await flush();
@@ -1516,7 +1517,7 @@ test("Music mute defers an unbacked YouTube retry but still honors an embedding 
   await flush();
   assert.deepEqual(r.loads, [2, 5]);
   r.mixer.toggleMute("music");
-  r.radio.sync(withOriginal(track("next", { apple_song: "111", fallback_video: "B".repeat(11) })));
+  r.radio.sync(withOriginal(track("next", { apple_song: "111", alternatives: declaredVideo("B".repeat(11)) })));
   await flush();
   r.failed(150);
   assert.deepEqual(r.audio.plays, [2]);
@@ -2014,7 +2015,7 @@ test("an expired fallback is retired even if Hear is pressed before the next pol
       stopVideo() {}
     } },
   });
-  const snapshot = track("short", { apple_song: "123", fallback_video: "a".repeat(11) });
+  const snapshot = track("short", { apple_song: "123", alternatives: declaredVideo("a".repeat(11)) });
   snapshot.playing.remaining = 0.25;
   radio.sync(snapshot);
   await flush();
@@ -2575,7 +2576,7 @@ async function appleWithVideo(overrides = {}, browser = {}) {
     } },
   });
   state.radio.setCapabilities({ apple_music: true });
-  state.radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+  state.radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
   await flush();
   await flush();
   assert.deepEqual(events, ["a".repeat(11)]);
@@ -2600,7 +2601,7 @@ test("restoring Apple access cannot start a paused fallback until the listener c
     await flush();
     assert.deepEqual(events, ["a".repeat(11)], action);
     radio.onVisible();
-    radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+    radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
     await flush();
     assert.deepEqual(events, ["a".repeat(11)], action);
     if (action === "connect") await radio.connectAppleMusic();
@@ -2623,7 +2624,7 @@ test("the last player choice or pause before a fresh station response wins", asy
     if (!pauseLast) listening.select("apple_music");
     grant(true);
     await flush();
-    radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+    radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
     await flush();
     assert.deepEqual(events.slice(1), pauseLast ? [] : ["stop video", "111", "play", 2]);
     radio.stop();
@@ -2654,7 +2655,7 @@ test("a pending Apple grant cannot replace the listener's explicit video choice"
   listening.select("youtube");
   grant(true);
   await flush();
-  radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+  radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
   await flush();
   assert.equal(events.includes("111"), false);
   assert.equal(events.at(-1), "a".repeat(11));
@@ -2693,7 +2694,7 @@ test("unmuting restores an Apple grant with the newest broadcast position", asyn
   for (const restore of [r => r.toggleMute(), r => r.unmuteNow()]) {
     const { radio, grant, events, advance } = await appleWithVideo();
     radio.toggleMute();
-    const latest = track("intro", { apple_song: "111", fallback_video: "a".repeat(11) });
+    const latest = track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) });
     latest.playing.elapsed = 39;
     radio.sync(latest);
     grant(true);
@@ -2721,7 +2722,7 @@ test("a fallback error after airtime retains the sealed next intro for its sched
       stopVideo() {}
     } },
   }, { onDecode: decoded });
-  const snapshot = track("short", { apple_song: "123", fallback_video: "a".repeat(11) });
+  const snapshot = track("short", { apple_song: "123", alternatives: declaredVideo("a".repeat(11)) });
   snapshot.playing.remaining = 0.25;
   radio.sync({ ...beforeVoice(), ...snapshot, up_next: [{ id: nextId, kind: "voice" }] });
   await flush();
@@ -2752,7 +2753,7 @@ test("Connect completing after video failure only restores the same Apple handof
     if (retune) {
       radio.toggleTune();
       radio.toggleTune();
-      radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+      radio.sync(track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) }));
     }
     advance(3);
     approve();
@@ -2801,6 +2802,27 @@ test("an Apple playback timeout restores video and never stops a newer Apple son
   }
 });
 
+test("explicit Apple playback can retry after authorization arrives during a failed first play", async () => {
+  let calls = 0;
+  const { radio, events, grant, listening } = await appleWithVideo({
+    async play() { if (++calls === 1) throw Error("unavailable"); },
+  });
+  listening.select("apple_music");
+  grant(true);
+  await flush();
+  await flush();
+  const current = track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) });
+  radio.sync(current);
+  await flush();
+  assert.equal(calls, 1);
+  assert.equal(events.at(-1), "a".repeat(11));
+  assert.equal(await radio.connectAppleMusic(), true);
+  await flush();
+  assert.equal(calls, 2);
+  assert.equal(events.at(-1), 2);
+  radio.stop();
+});
+
 test("an unavailable authorized Apple recording resumes its video once, then allows Connect to retry", async () => {
   for (const method of ["setQueue", "play", "seekToTime"]) {
     let calls = 0;
@@ -2812,7 +2834,7 @@ test("an unavailable authorized Apple recording resumes its video once, then all
     });
     grant(true);
     await flush();
-    const current = track("intro", { apple_song: "111", fallback_video: "a".repeat(11) });
+    const current = track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) });
     radio.sync(current);
     radio.sync(current);
     await flush();
@@ -4032,7 +4054,7 @@ const withOriginal = snap => ({
   ...snap, playing: { ...snap.playing, station_music: original, remaining: 118 },
 });
 
-test("a late video match follows the selected player and a failed match stays retired", async () => {
+test("a newly declared video follows the selected player and a failed one stays retired", async () => {
   let events;
   const loads = [];
   const { audio, radio, listening, embed, advance } = receiver({
@@ -4050,7 +4072,7 @@ test("a late video match follows the selected player and a failed match stays re
   assert.equal(audio.src, original.audio_url);
   listening.select("apple_music");
   const video = "y".repeat(11);
-  const matched = withOriginal(track("123", { apple_song: "123", fallback_video: video }));
+  const matched = withOriginal(track("123", { apple_song: "123", alternatives: declaredVideo(video) }));
   radio.sync(matched);
   await flush();
   assert.match(embed.children[0].src, /apple/);
@@ -4071,11 +4093,64 @@ test("a late video match follows the selected player and a failed match stays re
   radio.stop();
 });
 
-test("a resolved video participates in selection without overriding an explicit choice", () => {
+test("a cached guess cannot select a video before a declaration or after its withdrawal", () => {
+  for (const song of [apple("123"), spotify("A")]) {
+    const { radio, listening } = receiver();
+    const { playing } = withOriginal(song);
+    const ready = { soloist: false, apple: false };
+    playing.track.fallback_video = "x".repeat(11);
+    assert.equal(listening.choose(playing, ready).provider, "station");
+    playing.track.alternatives = declaredVideo("y".repeat(11));
+    assert.equal(listening.choose(playing, ready).track.video, "y".repeat(11));
+    delete playing.track.alternatives;
+    assert.equal(listening.choose(playing, ready).provider, "station");
+    radio.stop();
+  }
+});
+
+test("a failed alternate advances only to another declared source for the same recording", () => {
+  const { radio, listening } = receiver();
+  const { playing } = withOriginal(apple("123"));
+  const first = "a".repeat(11);
+  const second = "b".repeat(11);
+  playing.track.alternatives = [...declaredVideo(first), ...declaredVideo(second)];
+  const ready = { apple: false };
+  assert.equal(listening.choose(playing, ready).track.video, first);
+  assert.equal(listening.failed(), true);
+  assert.equal(listening.choose(playing, ready).track.video, second);
+  assert.equal(listening.failed(), true);
+  assert.equal(listening.choose(playing, ready).provider, "station");
+  radio.stop();
+});
+
+test("a failed declared video can play after explicit selection, retuning, or a new segment", async t => {
+  for (const action of ["select", "retune", "next"]) await t.test(action, async () => {
+    const { radio, events, grant, video, listening } = await appleWithVideo();
+    grant(false);
+    await flush();
+    video.onError({ data: 150 });
+    await flush();
+    const current = track("intro", { apple_song: "111", alternatives: declaredVideo("a".repeat(11)) });
+    radio.sync(current);
+    await flush();
+    const plays = () => events.filter(event => event === "a".repeat(11)).length;
+    assert.equal(plays(), 1);
+    if (action === "select") listening.select("youtube");
+    if (action === "retune") { radio.toggleTune(); radio.toggleTune(); }
+    if (action === "next") current.playing.id = "another";
+    radio.sync(current);
+    await flush();
+    await flush();
+    assert.equal(plays(), 2);
+    radio.stop();
+  });
+});
+
+test("a declared video participates in selection without overriding an explicit choice", () => {
   for (const [provider, song] of [["apple_music", apple("123")], ["spotify", spotify("A")]]) {
     const { radio, listening } = receiver();
     const { playing } = withOriginal(song);
-    playing.track.fallback_video = "z".repeat(11);
+    playing.track.alternatives = declaredVideo("z".repeat(11));
     const ready = { soloist: false, apple: false };
     assert.equal(listening.choose(playing, ready).provider, "youtube");
     assert.equal(listening.failed(), true);

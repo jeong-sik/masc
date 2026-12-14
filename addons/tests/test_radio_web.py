@@ -518,6 +518,15 @@ class InstallerAndCliTests(unittest.TestCase):
             self.ctl.main()
         return json.loads(output.call_args.args[0])
 
+    def test_redispatch_targets_the_observed_script_revision_and_delivery(self):
+        server = Mock()
+        server.invoke.return_value = {"state": "in_review"}
+        self._run_ctl(server, "redispatch-script", "--script-id", "copy", "--revision", "2",
+                      "--delivery-id", "outgoing")
+        server.invoke.assert_called_once_with("radio_script_redispatch", {
+            "script_id": "copy", "revision": 2, "delivery_id": "outgoing",
+        })
+
     def test_editorial_reads_keep_channels_and_private_work_separate(self):
         server = Mock()
         overview = {

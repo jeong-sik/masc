@@ -33,7 +33,7 @@ participating Keepers through Patchbay cables.
   Hosts discover, verify, and seamlessly mix tracks across **6 playable sources**:
   - **Spotify**: Zero-auth live URL/URI verification via Spotify oEmbed, live keyword search via Spotify Web API (`<data-dir>/spotify.toml` or `--spotify-toml`), browser playback via official Spotify Embed / IFrame API, and automatic host-side loopback sync when `--spotify-soloist` is enabled.
   - **Apple Music**: Zero-auth live URL verification and keyword search via iTunes Lookup/Search API, full synced MusicKit JS v3 playback when `--apple-music-token-file` is configured (`Connect Apple Music`), and zero-auth official Apple Music Embed fallback.
-  - **YouTube**: Live official-channel search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
+  - **YouTube**: Live search via `yt-dlp` and oEmbed with synchronized YouTube IFrame playback.
   - **SoundCloud**: Zero-auth live URL verification via SoundCloud oEmbed and official SoundCloud Widget playback.
   - **Local Audio (`--music-dir`)**: Streamed to web listeners via active-playing RFC 7233 range-capable `GET /track/{track_id}` routed through the Web Audio live VU meter, plus local `afplay` on host speakers.
   - **Generated / Uploaded Vault Audio (`vault:<sha256>`)**: Auto-generated FFmpeg/external music and registered vault audio are mirrored into the track catalog, playable via `radio_play` / `radio_speak`, streamed via `GET /media/{asset_id}`, and metered on the live VU display.
@@ -47,7 +47,7 @@ participating Keepers through Patchbay cables.
   After **Tune In**, the receiver waits for the selected Spotify or SoundCloud
   player to become ready, then seeks to the current broadcast position. MusicKit
   reuses a listener's existing grant when the station has configured Apple Music.
-  When a matching video is available, it can play while the receiver checks for
+  When a station-declared video is available, it can play while the receiver checks for
   that grant. If MusicKit cannot start this recording, the receiver returns to
   the video for this segment. Only **Connect Apple Music** asks for authorization.
   An embed can still require a click or a subscription. If a provider SDK
@@ -210,13 +210,20 @@ IDs from `radio_search` for the **same master and running time**.
 tracks = ["apple:123456789", "ABCDEFGHIJK"]
 ```
 
+Search results, similar labels, running time alone and legacy
+`fallback_video` values cannot authorize a switch. Review the actual
+recordings before adding their IDs. If the configuration cannot be read or
+the original duration is unknown, the receiver omits the alternatives.
+Removing a group withdraws its alternatives on the next live update.
+
 Local and vault IDs are also supported. For a local file, point `--music-dir`
 at the approved directory when installing the worker. For each local ID add
 `[recordings.local_sha256]` immediately below that group, with each quoted
 local ID as a key and the SHA-256 of the audio file as its value. This binds
 the approval to its contents even when a new file replaces the same path.
 The receiver skips catalog alternatives whose duration in whole seconds
-differs from the slot's original duration. A standalone provider stage cue
+differs from the scheduled recording, even if a handover cuts the slot short.
+A standalone provider stage cue
 uses the same selection until a segment takes precedence.
 The active slot opens only its own alternatives. A similar title alone never
 grants access to local files. The operator approves the audio they serve. The station
@@ -367,12 +374,16 @@ A repeated hour keeps one booking from its first occurrence. After a
 timetable reload, a booking for a removed programme stops affecting the
 preview even before the next broadcast tick updates the ledger.
 
-During music, prepare one live host line with `radio_speak`. Check
-`radio_status.channel.next_break` before another task. The line must belong to
-the current host, have playable audio and fit before handover.
-`other_work_until` is an exclusive Unix timestamp. An incoming request,
-a live panel question, the start of the next item or a shift change can end
-that window sooner. Return to the live clock after every wake.
+In `radio_status`, the presenter's own `my_active_shift.pending_script` is
+the first outstanding host draft for the current programme, or null. It
+includes the revision, review state and recording ID. Only the author sees
+this summary in their shift. A request for changes stays attached to that draft.
+
+`channel.next_break.script_ready` reports whether a playable host line fits
+before handover. A pending draft can coexist with an uncovered microphone.
+During music with a ready line, `next_cue_at` is the earlier of track end
+and the handover cue, in Unix seconds. Otherwise it is null. A listener
+request, guest question or change of programme can change this snapshot.
 
 During the final four minutes, a presenter who has spoken on air can
 leave an approved station break running through the cut. The station holds
@@ -1191,6 +1202,13 @@ authorize a review. No editor name or group membership belongs in station data.
    Without that setting the default is `ad_lib`. Live improvisation
    can explicitly use `delivery="ad_lib"`. A music-only play and a live
    panel reply remain separate operations.
+   For a scripted song introduction, put the verified performer, title and
+   distinguishing version in spoken form in the first draft. Keep the original
+   `track_id` in that call. Use `radio_speak(text=..., track_id=..., listen_for=...)`
+   to include a listening cue. `radio_play(intro=...)` takes no separate cue.
+   Use `{song}` in place of
+   the spoken name only when the catalog label reads well. The editor can
+   compare the words with `history[0].copy.recording` before approval.
 4. On a review wake, pass the receipt's `webhook_event_id` to `radio_scripts`.
    Check the programme, language, recording and actual copy. Call
    `radio_script_review` with that ID, `script_id`, `revision`, and either
@@ -1204,27 +1222,39 @@ authorize a review. No editor name or group membership belongs in station data.
    when the track starts. Only the first pending script in a
    programme is assigned, so a later approval cannot overtake a rewrite.
    A pending introduction reserves its track against Auto DJ and direct plays.
-   When the active host submits the first script for review, station fill
-   continues without idle or pre-break reminders, missed breaks or standby
-   offers. A bulletin ahead of the script keeps its place in the review
-   queue. A bulletin alone never counts as a host response.
-   This grace period runs from the revision's submission for the longer of
-   `pre_break_seconds` and `standby_failover_seconds`. A restart or another
-   queued draft does not extend it. A request for changes returns the turn
-   to the author. If review stalls, normal host reminders and failover resume
-   while the script remains available for review or withdrawal.
-   A disconnected patch leaves work pending. After rewiring, withdraw an
-   undelivered script and resubmit to issue a fresh event. A channel stop
-   cancels outstanding copy. Old-show decisions cannot air in another show.
+   A bulletin ahead of the host draft keeps its place. A request for changes
+   returns the turn to the writer. A failed send releases host calls even
+   if transport is still retrying the same event.
+   After Patchbay retains the request, a gap or station fill can call the
+   host for coverage while the assigned editor still has the original draft.
+   The clock records automatic music and notices at playout. On upgrade,
+   an older song without that record keeps playing as a programmed choice.
+   A channel stop cancels outstanding copy. Old-show decisions cannot air
+   in another show.
 
 Use `radio_scripts(script_id=...)` to see the submission, feedback, reviewer,
 revisions and separate voice and track states. The latest `delivery` includes
-its kind, pending/retained/failed/withdrawn status, attempts and any failure
+its `delivery_id`, kind, pending/retained/failed/withdrawn status, attempts and any failure
 reason. A retained webhook may still have no editor. Request earlier versions
 with `before_revision`, or inspect past work with `include_closed=true`
 and `before`. The signed wake contains references only. The public player
 receives no unapproved copy. A stored receipt, a decision, a queue entry,
 on-air state and audio heard at a receiver are separate observations.
+
+If a desk change or repaired cable requires a new assignment, the author or
+operator can use `radio_script_redispatch(script_id, revision, delivery_id)`
+on the first outstanding revision. Use the current retained or failed
+delivery ID. The station replaces that invitation on the current route
+without changing the copy, recording or consent. The old receipt loses
+authority, including during audio rendering. Concurrent decisions and
+redispatches recheck the current invitation in the playout transaction.
+Pending transport retries keep the same ID. Time passing never reassigns
+a draft. An unsent review invitation waits for live mode.
+
+Panel invitations, replies and standby offers identify the participants,
+question or offer, and applicable tools. Use those fields and the thread
+history in the inbox. The former free-text action and callout hints have
+been removed.
 
 ## Keep the public address available during a restart
 
@@ -1284,6 +1314,7 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 reload
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --channel main --include-closed
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 scripts --script-id <id>
+python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 redispatch-script --script-id <id> --revision <revision> --delivery-id <delivery-id>
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-requests --status pending
 python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935 human-reply \
   --ticket <ticket> --decision approve --message "Approved for prime time"

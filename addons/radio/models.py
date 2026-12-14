@@ -61,10 +61,25 @@ class Delivery(StrEnum):
     AD_LIB = "ad_lib"
 
 
+class BreakState(StrEnum):
+    OFF_DUTY = "off_duty"
+    AWAITING_PANEL = "awaiting_panel"
+    LISTENER_REQUEST = "listener_request"
+    HANDOVER = "handover"
+    AT_MIC = "at_mic"
+    UNCOVERED = "uncovered"
+    READY = "ready"
+
+
 class SegmentKind(StrEnum):
     VOICE = "voice"
     TRACK = "track"
     SPOT = "spot"
+
+
+class FillSource(StrEnum):
+    STATION = "station"
+    STANDBY = "standby"
 
 
 class SegmentStatus(StrEnum):
@@ -455,10 +470,6 @@ def public_track(track: dict | None) -> dict | None:
         if KEY_RE.fullmatch(asset_id):
             out["audio_url"] = f"/media/{asset_id}"
             out["vault_asset"] = asset_id
-    if track.get("source") in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
-        fv = video_id(track.get("fallback_video") or "")
-        if fv:
-            out["fallback_video"] = fv
     for extra in ("provider", "store", "ref"):
         if extra in track and track[extra] is not None:
             out[extra] = track[extra]

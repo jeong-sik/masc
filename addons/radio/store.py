@@ -32,6 +32,7 @@ from models import (
     APPLE_SONG_RE,
     KEY_RE,
     AskState,
+    FillSource,
     NewsroomKind,
     NewsroomStatus,
     PlaybackMode,
@@ -65,6 +66,7 @@ MAX_SEED_BYTES = 4 * 1024 * 1024
 MAX_SIGNAL_ATTEMPTS = 20
 DEFAULT_MAX_PENDING_REQUESTS = 200
 LIVE_ONLY_SIGNALS = (
+    SignalKind.SCRIPT_REVIEW,
     SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER,
     SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING,
     SignalKind.PANEL_ASK, SignalKind.PANEL_REPLY, SignalKind.LISTENER_REQUEST, SignalKind.NEWSROOM_BRIEF,
@@ -124,7 +126,6 @@ CREATE TABLE IF NOT EXISTS tracks (
     channel TEXT NOT NULL DEFAULT '',
     url TEXT NOT NULL DEFAULT '',
     local_path TEXT,
-    fallback_video TEXT,
     tags_json TEXT NOT NULL DEFAULT '[]',
     added_by TEXT,
     added_at REAL NOT NULL
@@ -148,6 +149,7 @@ CREATE TABLE IF NOT EXISTS segments (
     duration REAL NOT NULL,
     programme_key TEXT,
     station_fill INTEGER NOT NULL DEFAULT 0,
+    standby_fill INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     started_at REAL,
     ends_at REAL
@@ -516,6 +518,10 @@ class RadioStore:
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
+            if "standby_fill" not in segment_columns:
+                # No evidence identifies Auto DJ on older rows. A station
+                # credit alone can also belong to a deliberate insertion.
+                self.db.execute("ALTER TABLE segments ADD COLUMN standby_fill INTEGER NOT NULL DEFAULT 0")
             if "station_fill" not in segment_columns:
                 self.db.execute("ALTER TABLE segments ADD COLUMN station_fill INTEGER NOT NULL DEFAULT 0")
                 # Older releases only recorded the reel. Do not infer automatic
@@ -577,10 +583,6 @@ class RadioStore:
         self._return_outputs: dict[str, str] = {}
 
     def _migrate_schema(self):
-        cols = {row["name"] for row in self.db.execute("PRAGMA table_info(tracks)").fetchall()}
-        if "fallback_video" not in cols:
-            self.db.execute("ALTER TABLE tracks ADD COLUMN fallback_video TEXT")
-
         signals = {r["name"] for r in self.db.execute("PRAGMA table_info(signals)")}
         if "return_binding" not in signals:
             self.db.execute("ALTER TABLE signals ADD COLUMN return_binding TEXT")
@@ -884,6 +886,8 @@ class RadioStore:
         if row is None:
             return None
         d = dict(row)
+        # Older catalogs cached unverified matches. Never promote them to a recording grant.
+        d.pop("fallback_video", None)
         try:
             d["tags"] = json.loads(d.pop("tags_json") or "[]")
         except json.JSONDecodeError:
@@ -902,7 +906,6 @@ class RadioStore:
         channel: str = "",
         url: str = "",
         local_path: str | None = None,
-        fallback_video: str | None = None,
         tags: list[str] | None = None,
         added_by: str | None = None,
         now: float | None = None,
@@ -961,7 +964,6 @@ class RadioStore:
         clean_channel = plain(channel, 120) if channel else ""
         clean_tags = [plain(t, 40) for t in (tags or []) if isinstance(t, str) and t.strip()][:16]
         clean_added_by = handle(added_by) if added_by else None
-        clean_fallback = video_id(fallback_video) if fallback_video else None
         ts = time.time() if now is None else now
 
         with self.transaction():
@@ -969,8 +971,8 @@ class RadioStore:
                 """
                 INSERT INTO tracks(
                     id, source, artist, title, seconds, channel, url,
-                    local_path, fallback_video, tags_json, added_by, added_at
-                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    local_path, tags_json, added_by, added_at
+                ) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     artist = excluded.artist,
                     title = excluded.title,
@@ -978,12 +980,6 @@ class RadioStore:
                     channel = CASE WHEN excluded.channel != '' THEN excluded.channel ELSE tracks.channel END,
                     url = CASE WHEN excluded.url != '' THEN excluded.url ELSE tracks.url END,
                     local_path = COALESCE(excluded.local_path, tracks.local_path),
-                    fallback_video = CASE
-                        WHEN excluded.fallback_video IS NOT NULL THEN excluded.fallback_video
-                        WHEN tracks.artist = excluded.artist AND tracks.title = excluded.title
-                             AND tracks.seconds = excluded.seconds THEN tracks.fallback_video
-                        ELSE NULL
-                    END,
                     tags_json = CASE WHEN excluded.tags_json != '[]' THEN excluded.tags_json ELSE tracks.tags_json END
                 -- Queued and playing segments resolve the catalog by ID. Keep
                 -- their recording stable until every channel has released it.
@@ -994,22 +990,11 @@ class RadioStore:
                 """,
                 (
                     clean_id, source.value, clean_artist, clean_title, seconds,
-                    clean_channel, clean_url, clean_local, clean_fallback,
+                    clean_channel, clean_url, clean_local,
                     json.dumps(clean_tags, ensure_ascii=False), clean_added_by, ts,
                 ),
             )
         return self.get_track(clean_id)
-
-    def set_track_fallback_video(self, track_id: str, fallback_video: str) -> bool:
-        vid = video_id(fallback_video)
-        if not isinstance(track_id, str) or not vid:
-            return False
-        with self.transaction():
-            cur = self.db.execute(
-                "UPDATE tracks SET fallback_video = ? WHERE id = ?",
-                (vid, track_id),
-            )
-            return cur.rowcount == 1
 
     def get_track(self, track_id: str) -> dict | None:
         if not isinstance(track_id, str):
@@ -1114,23 +1099,30 @@ class RadioStore:
                 elif isinstance(entry.get("soundcloud_url"), str) and entry["soundcloud_url"].strip():
                     vid = entry["soundcloud_url"].strip()
                     inferred_src = TrackSource.SOUNDCLOUD
-                elif isinstance(entry.get("video"), str) and entry["video"].strip():
-                    vid = entry["video"].strip()
-                    inferred_src = TrackSource.YOUTUBE
                 else:
-                    fallback = entry.get("id") or entry.get("url")
-                    if isinstance(fallback, str) and fallback.strip():
-                        vid = fallback.strip()
-                        if spotify_track_uri(vid):
+                    # Old exports can contain an unrelated video alongside
+                    # a canonical song ID. Resolve the selected provider first.
+                    for ref in (entry.get("id"), entry.get("url")):
+                        if not isinstance(ref, str) or not (value := ref.strip()):
+                            continue
+                        if spotify_track_uri(value):
                             inferred_src = TrackSource.SPOTIFY
-                        elif apple_song_id(vid) or vid.startswith("apple:"):
+                        elif (apple_song_id(value) or value.startswith("apple:")
+                              or (explicit_src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(value))):
                             inferred_src = TrackSource.APPLE_MUSIC
-                        elif soundcloud_track_url(vid):
+                        elif soundcloud_track_url(value):
                             inferred_src = TrackSource.SOUNDCLOUD
-                        elif vid.startswith("vault:"):
+                        elif value.startswith("vault:"):
                             inferred_src = TrackSource.VAULT
-                        else:
+                        elif video_id(value):
                             inferred_src = TrackSource.YOUTUBE
+                        else:
+                            continue
+                        vid = value
+                        break
+                    if vid is None and explicit_src in (None, TrackSource.YOUTUBE):
+                        vid = video_id(entry.get("video"))
+                        inferred_src = TrackSource.YOUTUBE
                 artist = entry.get("artist")
                 title = entry.get("title")
                 seconds = entry.get("seconds")
@@ -1139,9 +1131,6 @@ class RadioStore:
                 src = explicit_src or inferred_src or TrackSource.YOUTUBE
                 if src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(vid):
                     vid = f"apple:{vid}"
-                raw_fb = entry.get("fallback_video")
-                if not raw_fb and src in (TrackSource.SPOTIFY, TrackSource.APPLE_MUSIC):
-                    raw_fb = entry.get("video")
                 try:
                     self.upsert_track(
                         track_id=vid,
@@ -1151,7 +1140,6 @@ class RadioStore:
                         seconds=seconds,
                         channel=entry.get("channel") or "",
                         url=entry.get("url") or "",
-                        fallback_video=raw_fb if isinstance(raw_fb, str) else None,
                         tags=entry.get("tags") if isinstance(entry.get("tags"), list) else [],
                         added_by="seed",
                     )
@@ -1172,7 +1160,9 @@ class RadioStore:
         if row is None:
             return None
         seg = dict(row)
-        seg.pop("station_fill", None)
+        # Only untimed station IDs and reel clips are transparent to queue
+        # revisions. Standby music also covers silence but remains a decision.
+        seg["is_fill"] = any((seg.pop("station_fill", 0), seg.pop("standby_fill", 0)))
         if seg["started_at"] is not None and seg["ends_at"] is not None:
             seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])
@@ -1305,15 +1295,17 @@ class RadioStore:
         return next(iter(self.queued_segments(channel, limit=1)), None)
 
     def start_segment(self, seg_id: str, now: float, *, until: float | None = None,
-                      station_fill: bool = False) -> dict | None:
+                      fill: FillSource | None = None) -> dict | None:
         with self.transaction():
             row = self.db.execute(
                 "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
-            if station_fill and (row["kind"] != SegmentKind.SPOT or row["speaker"] != "station"):
-                raise ValueError("Only automatic station spots can fill a gap")
+            if fill is not None and (row["speaker"] != "station" or not (
+                    row["kind"] == SegmentKind.SPOT
+                    or (fill == FillSource.STANDBY and row["kind"] == SegmentKind.TRACK))):
+                raise ValueError("Only station spots or automatic songs can fill a gap")
             ends_at = now + max(1.0, float(row["duration"]))
             if until is not None:
                 if until <= now:
@@ -1321,9 +1313,10 @@ class RadioStore:
                 ends_at = min(ends_at, until)
             try:
                 cur = self.db.execute(
-                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ? "
+                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ?, standby_fill = ? "
                     "WHERE id = ? AND status = ?",
-                    (SegmentStatus.PLAYING.value, now, ends_at, int(station_fill), seg_id, SegmentStatus.QUEUED.value),
+                    (SegmentStatus.PLAYING.value, now, ends_at,
+                     int(fill == FillSource.STATION), int(fill == FillSource.STANDBY), seg_id, SegmentStatus.QUEUED.value),
                 )
             except sqlite3.IntegrityError:
                 return None
@@ -3608,13 +3601,18 @@ class RadioStore:
         ts = time.time() if now is None else now
         sig_id = self._signal_id(binding, kind, dedup_key)
         prio = _signal_priority(kind)
+        # The same host call may become due again after review dispatch
+        # fails. Preserve its wire and payload, including on a late receipt.
+        restore_reason = "superseded" if restore_superseded else None
+        if kind in (SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER):
+            restore_reason = "primary_returned"
         inserted = False
         with self.transaction():
             existing = self.db.execute(
                 "SELECT delivered_at, terminal_error FROM signals WHERE id = ?", (sig_id,)
             ).fetchone()
-            if existing and not (restore_superseded and existing["delivered_at"] is None
-                                 and existing["terminal_error"] == "superseded"):
+            if existing and (restore_reason is None or existing["delivered_at"] is not None
+                             or existing["terminal_error"] != restore_reason):
                 return sig_id
             if coalesce_key:
                 self.db.execute(
@@ -3631,15 +3629,16 @@ class RadioStore:
                     created_at, attempts, next_attempt_at
                 ) VALUES(?, ?, ?, ?, ?, ?, ?, 0, ?)
                 ON CONFLICT(id) DO UPDATE SET terminal_error=NULL, next_attempt_at=excluded.next_attempt_at
-                WHERE delivered_at IS NULL AND terminal_error='superseded'
+                WHERE delivered_at IS NULL AND terminal_error=?
                 """,
-                (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False), ts, ts),
+                (sig_id, binding, kind.value, prio, coalesce_key, json.dumps(payload, ensure_ascii=False),
+                 ts, ts, restore_reason),
             )
             inserted = cur.rowcount == 1
             # Signal identity always includes the original role. Save the wire
             # in this transaction once, even if a future installer toggles steer.
             target = self._return_outputs.get(binding)
-            if inserted and target and (
+            if inserted and not existing and target and (
                 kind in (SignalKind.SHIFT_START, SignalKind.SHIFT_CLOSING, SignalKind.PANEL_ASK,
                          SignalKind.PANEL_REPLY, SignalKind.BREAK_REMINDER)
                 or (kind == SignalKind.BREAK_DUE and payload.get("reason") in
@@ -3693,6 +3692,22 @@ class RadioStore:
         return self.db.execute(
             "SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL",
             (signal_id,),
+        ).fetchone() is not None
+
+    def needs_fill_call(self, signal_id: str, channel: str, host: str, programme: str) -> bool:
+        """An expired notice may still need coverage until a later track call reaches this presenter."""
+        return self.db.execute(
+            """SELECT 1 FROM signals AS notice
+               WHERE notice.id=? AND notice.delivered_at IS NULL AND notice.kind=?
+                 AND json_extract(notice.payload_json, '$.reason')='station_fill'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM signals AS cue
+                     WHERE cue.coalesce_key=? AND cue.rowid > notice.rowid
+                       AND cue.delivered_at IS NOT NULL AND cue.terminal_error IS NULL
+                       AND json_extract(cue.payload_json, '$.programme_key')=?
+                       AND json_extract(cue.payload_json, '$.track_segment_id') IS NOT NULL
+                 )""",
+            (signal_id, SignalKind.BREAK_DUE.value, f"break:{channel}:{host}", programme),
         ).fetchone() is not None
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):

@@ -20,11 +20,19 @@ type lane =
 
 type lane_grant = { lane : lane; permission : access }
 
+type s3_target =
+  { config : S3_sigv4.endpoint_config
+  ; access_key_hint : string
+  }
+
+type backend =
+  | Local_backend of { device : int; inode : int }
+  | S3_backend of s3_target
+
 type folder = private
   { name : string
   ; path : string
-  ; device : int
-  ; inode : int
+  ; backend : backend
   ; grants : grant list
   ; lane_grants : lane_grant list
   }
@@ -106,6 +114,43 @@ val register_preset :
   base_path:string -> preset_id:string -> unit ->
   (unit, register_error) result
 
+type s3_connect_error =
+  | S3_already_registered
+  | S3_invalid_name
+  | S3_invalid_config of S3_sigv4.config_error
+  | S3_probe of Keeper_s3_client.probe_error
+  | S3_storage of error
+
+type s3_probe_error =
+  | Probe_not_found
+  | Probe_not_s3
+  | Probe_credentials_unavailable
+  | Probe_failed of Keeper_s3_client.probe_error
+  | Probe_storage of error
+
+(** Validate, live-probe via AWS SigV4, and register an S3 / Cloudflare R2
+    bucket as an unassigned shared storage. Stores credentials exclusively in a
+    server-owned [0600] file outside Docker config mounts and never writes
+    secret keys into the public registration TOML. *)
+val set_s3 :
+  base_path:string ->
+  name:string ->
+  provider:S3_sigv4.provider ->
+  endpoint:string ->
+  region:string ->
+  bucket:string ->
+  ?prefix:string ->
+  ?addressing:S3_sigv4.addressing ->
+  access_key_id:string ->
+  secret_access_key:string ->
+  unit ->
+  (unit, s3_connect_error) result
+
+(** Run an on-demand SigV4 connectivity check against an existing S3/R2
+    registration using its stored [0600] host credentials. *)
+val test_s3 :
+  base_path:string -> name:string -> (unit, s3_probe_error) result
+
 (** Read the persisted Keeper identity without creating or repairing it. *)
 val current_uid : base_path:string -> Keeper_id.Keeper_name.t -> Keeper_id.Uid.t option
 
@@ -138,9 +183,14 @@ val change_lane :
 
 type identity = Current | Replaced | Unverified
 
+type inspection_backend =
+  | Local_inspection
+  | S3_inspection of s3_target
+
 type inspection = private
   { name : string
   ; path : string
+  ; backend : inspection_backend
   ; revision : string
   ; directory_verified : bool
   ; checked_grants : (grant * identity) list
@@ -162,10 +212,16 @@ val visible :
 
 val visible_to_lane : base_path:string -> lane:lane -> ((string * access) list, error) result
 
+type binding_target =
+  | Local_target of { directory : string; stat : Unix.stats }
+  | S3_target of
+      { config : S3_sigv4.endpoint_config
+      ; credentials : S3_sigv4.credentials
+      }
+
 type binding = private
-  { directory : string
-  ; registry : string
-  ; stat : Unix.stats
+  { registry : string
+  ; target : binding_target
   ; access : access
   }
 

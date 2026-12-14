@@ -17,7 +17,7 @@ from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SignalK
 from patchbay_signal import event_id
 from search import TrackSearcher
 from store import RadioStore
-from worker import RadioWorker, pump_signals_once
+from worker import RadioWorker, deliver_signal, pump_signals_once
 
 
 EDITOR = "copy-editor"
@@ -96,6 +96,43 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         kinds = {SignalKind.BREAK_DUE, SignalKind.BREAK_REMINDER, SignalKind.STANDBY_OFFER}
         return [row["kind"] for row in self.store.due_signals(self.now, limit=50)
                 if row["kind"] in kinds and json.loads(row["payload_json"]).get("channel") == "main"]
+
+    async def test_presenter_sees_the_pending_revision_separately_from_playable_audio(self):
+        await self.air.tick()
+        ref = await self.draft()
+
+        async def pending():
+            status = await self.call("host-a", "radio_status", channel="main")
+            return status["my_active_shift"]["pending_script"]
+
+        copy = await pending()
+        self.assertEqual((copy["script_id"], copy["revision"], copy["state"], copy["track_id"]),
+                         (ref["script_id"], 1, "in_review", self.track["id"]))
+        self.assertTrue(copy["next_for_review"])
+        other = await self.call("host-b", "radio_status", channel="main")
+        self.assertIsNone(other["my_active_shift"]["pending_script"])
+        self.assertNotIn(ref["script_id"], json.dumps(other))
+        await self.review(EDITOR, **ref, decision="revise", feedback=NOTE)
+        self.assertEqual((await pending())["state"], "changes_requested")
+        await self.call("host-a", "radio_script_revise", **ref, text=REVISION, consent=True)
+        self.assertEqual((await pending())["revision"], 2)
+        await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
+        self.assertIsNone(await pending())
+
+    async def test_status_can_see_valid_copy_behind_a_stale_pick_without_promoting_it(self):
+        await self.air.tick()
+        stale = await self.draft()
+        following = await self.draft(track_id=None, text=REVISION)
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="다른 가수", title="다른 곡", seconds=181)
+        status = await self.call("host-a", "radio_status", channel="main")
+        pending = status["my_active_shift"]["pending_script"]
+        self.assertEqual(pending["script_id"], following["script_id"])
+        self.assertFalse(pending["next_for_review"])
+        self.assertIsNotNone(self.event(stale))
+        self.assertIsNone(self.event(following))
+        await self.air.tick()
+        self.assertIsNotNone(self.event(following))
 
     async def test_disabled_channel_withdraws_unresolved_copy(self):
         await self.air.tick()
@@ -354,26 +391,247 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.main_wakes(), [])
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
-    async def test_review_survives_restart_but_cannot_extend_the_grace_period(self):
-        await self.draft()  # This song is reserved, so no automatic track is eligible.
-        submitted = self.now
-        self.now += 5
-        await self.air.shutdown()
-        self.open_worker()
-        self.air.reconcile_on_boot()
-        await self.advance_failover()
-        station = self.cfg_live.station
-        _, start, _ = station.channel("main").current_show(self.now, station.tz())
-        self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
-        self.assertFalse(self.store.open_standby_offers(channel="main"))
+    async def test_retained_before_auto_dj_start_calls_once_across_the_boundary(self):
+        ref = await self.draft(text="The next break.", track_id=None)
+        await self.air.tick()
+        self.retain_review(ref)
+        self.now += self.cfg_live.station.idle_spot_delay_seconds
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        wake = self.host_call()
+        payload = json.loads(wake["payload_json"])
+        self.assertEqual((payload["reason"], payload["track_segment_id"]), ("prepare_script", playing["id"]))
+        self.store.mark_signal_delivered(wake["id"], "received", self.now)
+        self.now += 1
+        await self.air.tick()
         self.assertEqual(self.main_wakes(), [])
-        self.now = submitted + max(station.pre_break_seconds, station.standby_failover_seconds)
+
+    async def test_retained_review_releases_one_track_cue_for_auto_dj_after_restart(self):
+        ref = await self.draft(text="The next break.", track_id=None)
+        await self.air.tick()
+        self.now += self.cfg_live.station.idle_spot_delay_seconds
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        self.assertEqual(playing["track_id"], self.track["id"])
+        self.assertEqual(self.main_wakes(), [])
+        self.retain_review(ref)
         await self.air.shutdown()
         self.open_worker()
         self.air.reconcile_on_boot()
         await self.air.tick()
+        payload = json.loads(self.host_call()["payload_json"])
+        self.assertEqual((payload["reason"], payload["track_segment_id"]), ("prepare_script", playing["id"]))
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        self.assertEqual(len(self.store.open_standby_offers(channel="main", active_at=self.now)), 1)
+
+    async def test_station_credit_alone_cannot_turn_a_selected_song_into_auto_dj(self):
+        ref = await self.draft(text="The next break.", track_id=None)
+        track = self.store.enqueue_segment(kind=SegmentKind.TRACK, speaker="station", duration=181,
+                                           track_id=self.track["id"], now=self.now)
+        self.store.start_segment(track["id"], self.now)
+        self.retain_review(ref)
+        await self.air.shutdown()
+        self.store.db.execute("ALTER TABLE segments DROP COLUMN standby_fill")
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], track["id"])
+        self.assertEqual(self.main_wakes(), [])
+
+    def retain_review(self, ref):
+        event = self.event(ref)
+        request, = [s for s in self.store.due_signals(self.now, limit=50)
+                    if s["kind"] == SignalKind.SCRIPT_REVIEW
+                    and event_id("radio", s["binding"], s["id"]) == event]
+        self.store.mark_signal_delivered(request["id"], event, self.now)
+        return event, request["id"]
+
+    async def pending_during_station_music(self):
+        from station_breaks import Rotation, StationBreaks, StationClip
+
+        clip = StationClip("Music", "Original", "station-original.mp3", 37, 6)
+        notice = StationClip("Notice", "ID", "station-id.mp3", 5, None, Rotation("promo", channels=("other",)))
+        for item in (notice, clip):
+            (self.store.audio_dir / item.filename).write_bytes(b"ID3EXAMPLE")
+        self.air.breaks = StationBreaks(self.store.audio_dir, [notice, clip])
+        ref = await self.draft()
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+        playing = self.store.current_segment("main")
+        self.assertEqual(playing["audio_file"], clip.filename)
+        self.now += 1
+        return ref, playing["id"]
+
+    def host_call(self):
+        wake, = [s for s in self.store.due_signals(self.now, limit=50)
+                 if s["kind"] == SignalKind.BREAK_DUE and json.loads(s["payload_json"])["channel"] == "main"]
+        return wake
+
+    async def test_receipt_mid_fill_recovers_one_host_call_across_restart(self):
+        self.cfg.write_text(STATION.split("  [[channels.shows]]", 1)[0])
+        self.cfg_live.reload_strict()
+        self.now = _kst_ts(11, 59) + 55
+        ref, clip = await self.pending_during_station_music()
+        self.retain_review(ref)
+        await self.air.tick()
+        wake = self.host_call()
+        payload = json.loads(wake["payload_json"])
+        self.assertEqual((payload["reason"], payload["segment_id"]), ("station_fill", clip))
+        self.store.mark_signal_delivered(wake["id"], "received", self.now)
+        breaks = self.air.breaks
+        await self.air.shutdown()
+        self.now += 7  # Continuous programme, same clip, new clock hour.
+        self.open_worker()
+        self.air.breaks = breaks
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], clip)
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_expired_fill_call_is_replaced_until_the_host_receives_it(self):
+        ref, first = await self.pending_during_station_music()
+        self.retain_review(ref)
+        await self.air.tick()
+        expired = self.host_call()
+        self.now = self.store.current_segment("main")["ends_at"]
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", expired)
+        send.assert_not_called()
+        await self.air.tick()
+        second = self.store.current_segment("main")
+        self.assertNotEqual(second["id"], first)
+        replacement = self.host_call()
+        self.assertEqual(json.loads(replacement["payload_json"])["segment_id"], second["id"])
+        self.store.mark_signal_delivered(replacement["id"], "received", self.now)
+        self.now = second["ends_at"]
+        await self.air.tick()
+        self.assertNotEqual(self.store.current_segment("main")["id"], second["id"])
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_transport_failure_restores_only_undelivered_host_call_during_same_fill(self):
+        ref, clip = await self.pending_during_station_music()
+        _, delivery = self.retain_review(ref)
+        await self.air.tick()
+        wake = self.host_call()
+        retry = await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=delivery)
+        self.assertEqual(self.main_wakes(), [])
+        self.store.fail_signal(retry["delivery"]["delivery_id"], self.now, terminal="rejected_or_unconfigured")
+        await self.air.tick()
+        self.assertEqual(self.host_call()["id"], wake["id"])
+        self.store.mark_signal_delivered(wake["id"], "received", self.now)
+        next_request = await self.call(None, "radio_script_redispatch", **ref,
+                                       delivery_id=retry["delivery"]["delivery_id"])
+        self.store.fail_signal(next_request["delivery"]["delivery_id"], self.now, terminal="unavailable")
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], clip)
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_a_retry_releases_coverage_without_reassigning_the_invitation(self):
+        ref, clip = await self.pending_during_station_music()
+        invitation, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.store.fail_signal(invitation["id"], self.now)
+        await self.air.tick()
+        self.assertEqual(json.loads(self.host_call()["payload_json"])["segment_id"], clip)
+        self.assertTrue(self.store.signal_pending(invitation["id"]))
+        await self.call(None, "radio_script_redispatch", **ref, delivery_id=invitation["id"], rejected=True)
+
+    async def test_waiting_for_transport_survives_restart_and_failed_delivery_releases_host(self):
+        ref = await self.draft()
+        initial = self.event(ref)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.now += self.cfg_live.station.pre_break_seconds
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+        invitation, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.SCRIPT_REVIEW]
+        self.assertEqual(self.event(ref), initial)
+        self.store.fail_signal(invitation["id"], self.now, terminal="rejected_or_unconfigured")
+        await self.air.tick()
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
-        self.assertEqual(self.store.get_shift("main", start)["missed_breaks"], 0)
+        pending = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(pending["delivery"]["status"], "failed")
+        retry = await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=invitation["id"])
+        self.assertEqual(retry["delivery"]["status"], "pending")
+        self.assertNotEqual(self.event(ref), initial)
+        self.assertEqual(self.main_wakes(), [])
+
+    async def test_only_an_explicit_current_redispatch_replaces_the_review_grant(self):
+        ref = await self.draft()
+        pending = await self.call("host-a", "radio_scripts", script_id=ref["script_id"])
+        key = pending["delivery"]["delivery_id"]
+        await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=key, rejected=True)
+        first, delivery = self.retain_review(ref)
+        self.assertEqual(key, delivery)
+        self.now += self.cfg_live.station.pre_break_seconds + self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        self.assertIsNone(self.event(ref))
+        await self.call(EDITOR, "radio_scripts", grant=first)
+        await self.call("host-b", "radio_script_redispatch", **ref, delivery_id=key, rejected=True)
+        await self.call("host-a", "radio_script_redispatch", **ref, delivery_id="wrong", rejected=True)
+        replaced = await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=key)
+        self.assertNotEqual(replaced["delivery"]["delivery_id"], key)
+        await self.call(None, "radio_script_redispatch", **ref, delivery_id=key, rejected=True)
+        second, next_key = self.retain_review(ref)
+        self.assertNotEqual(first, second)
+        # A withdrawal further back in the programme must not revive the initial grant.
+        behind = await self.draft(track_id=None, text="More.")
+        await self.call("host-a", "radio_script_cancel", **behind)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.call(EDITOR, "radio_scripts", grant=first, rejected=True)
+        await self.call(EDITOR, "radio_script_review", **ref, grant=first, decision="approve", rejected=True)
+        await self.call("host-a", "radio_script_review", **ref, grant=second, decision="approve", rejected=True)
+        current = await self.call("night-editor", "radio_scripts", grant=second)
+        self.assertEqual(current["history"], pending["history"])
+        approved = await self.call("night-editor", "radio_script_review", **ref, grant=second, decision="approve")
+        self.assertEqual(approved["state"], "queued")
+        await self.call(None, "radio_script_redispatch", **ref, delivery_id=next_key, rejected=True)
+        self.assertEqual(len(self.voice.calls), 1)
+        self.assertEqual(self.store.next_queued()["track_id"], self.track["id"])
+
+    async def test_redispatch_while_rendering_revokes_only_the_uncommitted_decision(self):
+        ref = await self.draft()
+        original, delivery = self.retain_review(ref)
+        self.voice.on_before_finish = lambda: self.air.scripts.redispatch(
+            None, ref["script_id"], ref["revision"], delivery,
+        )
+        await self.call(EDITOR, "radio_script_review", **ref, grant=original, decision="approve", rejected=True)
+        self.assertFalse(self.store.queued_segments())
+        self.assertIsNone(self.store.current_segment())
+        self.assertFalse(list(self.store.audio_dir.iterdir()))
+        self.voice.on_before_finish = None
+        await self.review("night-editor", **ref, decision="revise", feedback=NOTE)
+        await self.call("host-a", "radio_script_redispatch", **ref, delivery_id=delivery, rejected=True)
+
+    async def test_redispatch_waits_for_live_and_transport_retry_keeps_its_identity(self):
+        ref = await self.draft()
+        original, delivery = self.retain_review(ref)
+        self.store.set_mode(PlaybackMode.OFF)
+        await self.call(None, "radio_script_redispatch", **ref, delivery_id=delivery, rejected=True)
+        self.store.set_mode(PlaybackMode.LIVE)
+        await self.call(None, "radio_script_redispatch", **ref, delivery_id=delivery)
+        invitation, = self.store.due_signals(self.now)
+        replacement = self.event(ref)
+        self.assertNotEqual(original, replacement)
+        with patch("worker.deliver", return_value=(None, False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(send.call_args.kwargs["script_ref"], {**ref, "channel": "main"})
+        self.now += self.cfg_live.station.pre_break_seconds
+        retry, = self.store.due_signals(self.now)
+        self.store.set_mode(PlaybackMode.REHEARSAL)
+        self.assertFalse(self.store.due_signals(self.now))
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", retry)
+        send.assert_not_called()
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assertEqual(self.event(ref), replacement)
+        with patch("worker.deliver", return_value=(replacement, False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(send.call_args.args[4], invitation["id"])
+        self.assertTrue(send.call_args.kwargs["retry"])
 
     async def test_restart_retires_previously_issued_calls_during_review(self):
         await self.advance_failover()
@@ -425,6 +683,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.advance_failover()
         self.assertFalse(self.store.open_standby_offers(channel="main", active_at=self.now))
         self.assertEqual(self.main_wakes(), [])
+
+    async def test_first_draft_can_read_the_name_aloud_and_keep_the_original_recording(self):
+        song = self.store.upsert_track(
+            track_id="ONETWOTHREE", source=TrackSource.YOUTUBE, artist="Sky",
+            title="Far Sea (Live) [Official Audio]", seconds=186,
+        )
+        words = "스카이의 파 시, 라이브로 들을게요."
+        cue = "첫 소절 뒤의 박수"
+        ref = await self.draft(text=words, track_id=song["id"], listen_for=cue)
+        draft = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        copy = draft["history"][0]["copy"]
+        self.assertEqual(copy["text"], words)
+        self.assertEqual(copy["recording"]["title"], song["title"])
+        self.assertFalse(self.voice.calls)
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("host-a", words)])
+        self.now += 6
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual((current["track_id"], current["text"]), (song["id"], cue))
 
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
         ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")
@@ -936,31 +1214,24 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(self.event(host))
         self.assertEqual([author for author, _ in self.voice.calls if author != "station"], ["writer"])
 
-    async def test_wait_behind_newsroom_expires_from_first_submission_even_after_restart(self):
+    async def test_retained_newsroom_review_does_not_hide_an_uncovered_host_break(self):
         bulletin = await self.first_bulletin()
-        submitted = self.now
         first = await self.draft()
-        await self.advance_failover()
-        self.assertEqual(self.main_wakes(), [])
-        self.assertFalse(self.store.open_standby_offers(channel="main"))
         second = await self.draft(text="Following.", track_id=None)
         await self.air.shutdown()
         self.open_worker()
         self.air.wired_outputs.update({"script-producer", "script-writer"})
         self.air.reconcile_on_boot()
-        station = self.cfg_live.station
-        self.now = submitted + max(station.pre_break_seconds, station.standby_failover_seconds) - 1
         await self.air.tick()
         self.assertEqual(self.main_wakes(), [])
-        self.now += 1
+        _, delivery = self.retain_review(bulletin)
         await self.air.tick()
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
+        await self.call("host-a", "radio_script_redispatch", **first, delivery_id=delivery, rejected=True)
         await self.call("writer", "radio_script_cancel", **bulletin)
         self.assertIsNotNone(self.event(first))
         self.assertIsNone(self.event(second))
-        self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
-        await self.advance_failover()
-        self.assertTrue(self.store.open_standby_offers(channel="main", active_at=self.now))
+        self.assertEqual(self.main_wakes(), [])
 
     async def test_withdrawal_behind_newsroom_can_recall_the_host_in_the_same_minute(self):
         bulletin = await self.first_bulletin()
@@ -974,25 +1245,24 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
         self.assertIsNotNone(self.event(bulletin))
 
-    async def test_cancelling_expired_copy_promotes_the_next_wait_behind_newsroom(self):
+    async def test_new_draft_cannot_revoke_a_live_offer_during_a_retained_newsroom_review(self):
         bulletin = await self.first_bulletin()
         first = await self.draft()
-        self.now += self.cfg_live.station.pre_break_seconds
+        self.retain_review(bulletin)
         await self.advance_failover()
         offer, = self.store.open_standby_offers(channel="main", active_at=self.now)
         second = await self.draft(text="Following.", track_id=None)
-        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
-        self.now += 5
         await self.call("host-a", "radio_script_cancel", **first)
-        self.assertIsNotNone(self.event(bulletin))
         self.assertIsNone(self.event(second))
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
+        await self.call("writer", "radio_script_cancel", **bulletin)
+        self.assertIsNotNone(self.event(second))
         self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "cancelled")
-        self.assertEqual(self.main_wakes(), [])
 
     async def test_late_second_draft_cannot_duplicate_a_delivered_idle_call_on_restart(self):
-        await self.first_bulletin()
+        bulletin = await self.first_bulletin()
         await self.draft()
-        self.now += self.cfg_live.station.pre_break_seconds
+        self.retain_review(bulletin)
         await self.air.tick()
         self.assertEqual(self.main_wakes(), [SignalKind.BREAK_DUE])
         wake, = [r for r in self.store.due_signals(self.now) if r["kind"] == SignalKind.BREAK_DUE
@@ -1151,7 +1421,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         state = await self.call(None, "radio_scripts", script_id=ref["script_id"])
         self.assertEqual((state["state"], state["delivery"]["status"]), ("cancelled", "withdrawn"))
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
-        self.assertFalse(self.air.next_break(ch, self.now)["other_work_allowed"])
+        self.assertIsNone(self.air.next_break(ch, self.now)["next_cue_at"])
 
     async def test_show_replacement_withdraws_the_private_queue_receipt_and_paired_song(self):
         await self.call("host-a", "radio_speak", delivery="ad_lib", consent=True, text="Welcome")
@@ -1265,7 +1535,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.air.tick()
         state = self.air.next_break(self.cfg_live.station.channel("main"), self.now)
         self.assertFalse(state["script_ready"])
-        self.assertFalse(state["other_work_allowed"])
+        self.assertIsNone(state["next_cue_at"])
         self.assertIn(SignalKind.BREAK_DUE, self.main_wakes())
         self.assertFalse(self.store.queued_segments())
 
@@ -1421,10 +1691,8 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_standby_does_not_duplicate_a_reserved_introduction(self):
         ref = await self.draft()
-        # The host has stopped waiting for review. A relief presenter can
-        # now answer, but the reserved recording still belongs to the script.
-        station = self.cfg_live.station
-        self.now += max(station.pre_break_seconds, station.standby_failover_seconds)
+        # The air is uncovered, but the recording is still reserved.
+        self.retain_review(ref)
         await self.advance_failover()
         offer, = self.store.open_standby_offers(channel="main", active_at=self.now)
         args = dict(offer_id=offer["id"], consent=True, decision="accept", text=WORDS, track_id=self.track["id"])

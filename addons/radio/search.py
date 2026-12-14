@@ -56,29 +56,6 @@ MAX_CACHE_ENTRIES = 128
 MAX_HTTP_BYTES = 512 * 1024
 
 
-def _is_official_channel(uploader: str) -> tuple[bool, bool]:
-    low = uploader.casefold()
-    is_topic = low.endswith(" - topic") or "vevo" in low
-    is_official = "official" in low or "records" in low or "music" in low or "soundtrack" in low
-    return is_topic, is_official
-
-
-def _yt_rank_key(cand: dict, query_norm: str) -> tuple:
-    is_verified = bool(cand.get("channel_is_verified"))
-    is_topic, is_official = _is_official_channel(cand.get("channel") or "")
-    title_norm = normalize_text(f"{cand.get('artist', '')} {cand.get('title', '')}")
-    matches_query = bool(query_norm) and query_norm in title_norm
-    dur = int(cand.get("seconds") or 240)
-    # Prefer verified official/topic music tracks of typical song length (~4 min)
-    return (
-        not is_verified,
-        not is_topic,
-        not is_official,
-        not matches_query,
-        abs(dur - 240),
-    )
-
-
 _SEPARATORS = (" - ", " – ", " — ", " | ")
 
 
@@ -212,7 +189,6 @@ class TrackSearcher:
         self._spotify_cache: dict[str, tuple[float, list[dict]]] = {}
         self._apple_cache: dict[str, tuple[float, list[dict]]] = {}
         self._discover_cache: dict[str, tuple[float, list[dict]]] = {}
-        self._fallback_cache: dict[str, tuple[float, str | None]] = {}
         self._spotify_token: tuple[str, float] | None = None
         self._spotify_cooldown_until: float = 0.0
         self._spotify_stamp_seen: tuple[int, ...] | None = None
@@ -386,10 +362,9 @@ class TrackSearcher:
                 "title": clean_title,
                 "seconds": sec,
                 "channel": clean_uploader,
-                "channel_is_verified": bool(item.get("channel_is_verified")),
             })
-        query_norm = normalize_text(query)
-        candidates.sort(key=lambda c: _yt_rank_key(c, query_norm))
+        # Preserve provider order within a label group. Display names and
+        # track length cannot prove authorship or official status.
         if mixed:
             label = _query_label(query)
             candidates.sort(key=lambda c: _suggestion_rank(label, c))
@@ -999,106 +974,6 @@ class TrackSearcher:
 
         annotated.sort(key=lambda tr: (bool(tr["recently_played"]),))
         return annotated[:lim]
-
-    @staticmethod
-    def _pick_fallback_candidate(
-        candidates: list[dict],
-        artist: str,
-        title: str,
-        target_seconds: int,
-    ) -> str | None:
-        if not candidates:
-            return None
-        title_norm = normalize_text(title)
-        artist_norm = normalize_text(artist)
-        if not title_norm or not artist_norm:
-            return None
-
-        # A fallback replaces a specific recording and is stored across restarts.
-        # Only strip presentation labels. A different version is a different song.
-        labels = ("audio", "officialaudio", "officialvideo", "officialmusicvideo", "lyricvideo", "lyrics")
-        accepted_titles = {title_norm, *(title_norm + label for label in labels)}
-        tolerance = max(45, int(target_seconds * 0.35))
-        ranked = []
-        for candidate in candidates:
-            vid = video_id(candidate.get("id") or "")
-            seconds = int(candidate.get("seconds") or 0)
-            if not vid or not MIN_TRACK_SECONDS <= seconds <= MAX_TRACK_SECONDS:
-                continue
-            difference = abs(seconds - target_seconds)
-            if target_seconds > 0 and difference > tolerance:
-                continue
-            candidate_artist = normalize_text(candidate.get("artist") or "")
-            candidate_title = normalize_text(candidate.get("title") or "")
-            if candidate_artist != artist_norm or candidate_title not in accepted_titles:
-                continue
-            topic, official = _is_official_channel(candidate.get("channel") or "")
-            rank = (not topic, not candidate.get("channel_is_verified"), not official, difference)
-            ranked.append((rank, vid))
-        return min(ranked)[1] if ranked else None
-
-    async def _find_fallback_video(self, artist: str, title: str, target_seconds: int) -> str | None:
-        if not self.yt_dlp:
-            return None
-        for q in (f"{artist} {title} audio", f"{artist} {title}"):
-            cands = await self._fetch_youtube_candidates(q, 5)
-            vid = self._pick_fallback_candidate(cands, artist, title, target_seconds)
-            if vid:
-                return vid
-        return None
-
-    async def resolve_fallback_video(self, track: dict) -> str | None:
-        """Resolve and cache a full-length playable YouTube video ID for Apple Music / Spotify tracks."""
-        if not isinstance(track, dict):
-            return None
-        if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
-            return None
-        tid = track.get("id")
-        artist = str(track.get("artist") or "").strip()
-        title = str(track.get("title") or "").strip()
-        if not (isinstance(tid, str) and tid and artist and title):
-            return None
-        target_sec = int(track.get("seconds") or 0)
-        recording = (track["source"], artist, title, target_sec)
-
-        def current_recording():
-            row = self.store.get_track(tid)
-            if row and (row["source"], row["artist"], row["title"], row["seconds"]) == recording:
-                return row
-            return None
-
-        stored = current_recording()
-        if not stored:
-            return None
-        if existing := video_id(stored.get("fallback_video") or ""):
-            track["fallback_video"] = existing
-            return existing
-
-        local_yt = self.store.list_tracks(query=f"{artist} {title}", source=TrackSource.YOUTUBE.value, limit=6)
-        vid = self._pick_fallback_candidate(local_yt, artist, title, target_sec)
-        if not vid and self.allow_youtube and self.allow_live_network and self.yt_dlp:
-            key = identity("radio-fallback-video", tid, *recording)
-            now = time.time()
-            self._prune_cache(self._fallback_cache, YOUTUBE_CACHE_TTL, now)
-            cached = self._fallback_cache.get(key)
-            if cached is None:
-                vid = await self._find_fallback_video(artist, title, target_sec)
-                self._fallback_cache[key] = (now, vid)
-            else:
-                vid = cached[1]
-
-        # A search can finish after a catalog refresh or an explicit selection.
-        # Only fill the original recording, and never overwrite the newer choice.
-        with self.store.transaction():
-            latest = current_recording()
-            if not latest:
-                return None
-            selected = video_id(latest.get("fallback_video") or "")
-            if not selected and vid and self.store.set_track_fallback_video(tid, vid):
-                selected = vid
-        if selected:
-            track["fallback_video"] = selected
-        return selected
 
     def _discover_itunes_sync(self, query: str, limit: int, country: str) -> list[dict]:
         for cc in _itunes_storefronts(country):

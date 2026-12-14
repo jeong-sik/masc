@@ -617,6 +617,8 @@ let append_unique left right =
 
 type failure_certainty = Before_dispatch | Definite_refusal | Outcome_unknown
 
+type reply_report = Verdict_reported | No_report_call
+
 type execution_observation =
   | Admission_refused
   | Attempt_failed of
@@ -625,7 +627,7 @@ type execution_observation =
       ; error:Agent_core.Error.t
       ; failure:candidate_failure
       }
-  | Reply_received of { runtime_id:string }
+  | Reply_received of { runtime_id:string; report:reply_report }
 
 let failure_certainty ~dispatch error =
   match dispatch with
@@ -907,7 +909,9 @@ let run_with_execution_policy ~execution_policy
                      (Printexc.to_string exn)))
          in
          (match result with
-          | Ok {selected_runtime_id;verdict=_;evaluator_execution=_} -> on_execution (Reply_received {runtime_id=selected_runtime_id})
+          | Ok {selected_runtime_id;verdict;evaluator_execution=_} ->
+            let report = match verdict with Some _ -> Verdict_reported | None -> No_report_call in
+            on_execution (Reply_received {runtime_id=selected_runtime_id;report})
           | Error _ -> ());
          (* The walk reports after recording the refusal's rest. Retain that
             classification here: another candidate in this slot can outlive
@@ -949,7 +953,13 @@ let run_with_execution_policy ~execution_policy
              ; model_absent_runtimes = []
              }
          | Ok {verdict=None;selected_runtime_id=slot;evaluator_execution=_}, nested_retryable_runtimes, nested_model_absent, _ ->
-           let retryable_runtimes = append_unique retryable_runtimes nested_retryable_runtimes in
+           (* The slot answered without a report ([No_report_call]). It is
+              serving, so a later review may ask it again; leaving it out
+              would date the retry from another slot's rest alone. *)
+           let slot_retries = if must_preserve_original () then [] else [ slot ] in
+           let retryable_runtimes =
+             append_unique retryable_runtimes (append_unique nested_retryable_runtimes slot_retries)
+           in
            let model_absent_runtimes = append_unique model_absent_runtimes nested_model_absent in
            let detail =
              "evaluator did not call report_review_verdict exactly once"

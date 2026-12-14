@@ -436,6 +436,74 @@ let test_a_rest_expiring_inside_one_slot_still_retries () =
       ; "403 usage reset expires inside the slot", account_refused ])
 ;;
 
+(* task-4954 (2026-12-14): the first slot's provider rested on a stated
+   reset, and the second slot answered without calling the report tool. The
+   answering slot was left out of the retry, so the review waited 22 hours
+   for the first slot's reset while the second slot kept serving. *)
+let test_a_slot_that_answers_without_a_report_reviews_again_on_the_pulse () =
+  let module CA = Masc.Completion_authority_agent.For_testing in
+  with_rest_runtimes (fun () ->
+    let now = Unix.gettimeofday () in
+    Runtime_quota_window.note_exhausted ~source:Runtime_quota_window.Provider_quota_refused
+      ~scope:(resting_scope ()) ~resets_at:(now +. rest_sec);
+    let reviewer ~base_path ?sw ?execution_owner ~evaluator_runtime ~candidate_kind ~prompt
+        ?system_prompt ?goal_blocks ~report_tool_schema ~lookup ~on_tool_result
+        ~attempt_continuation ~on_runtime_attempt_error () =
+      if evaluator_runtime = resting_slot then
+        failing_slot_reviewer ~reports_attempt:true
+          (claude_code_hard_quota ~retry_after:(Some rest_sec))
+          ~base_path ?sw ?execution_owner ~evaluator_runtime ~candidate_kind ~prompt
+          ?system_prompt ?goal_blocks ~report_tool_schema ~lookup ~on_tool_result
+          ~attempt_continuation ~on_runtime_attempt_error ()
+      else Ok {AR.selected_runtime_id=evaluator_runtime; evaluator_execution=None; verdict=None} in
+    let observed = ref [] in
+    let cause = with_lane_and_reviewer
+        ~slots:(fun () -> Ok [ resting_slot; serving_slot ]) ~reviewer
+        (fun () ->
+           CA.not_reviewed_of_result
+             (AR.run
+                ~on_execution:(fun observation -> observed := !observed @ [ observation ])
+                ~log_info:ignore ~log_warn:ignore
+                ~render_prompt:(fun () -> Ok "review prompt")
+                ~lookup
+                ~provider_rest:Masc.Verification_retry.provider_rest
+                ~base_path:(Filename.get_temp_dir_name ())
+                ())) in
+    (match cause with
+     | CA.Not_reviewed { retryable_runtimes; _ } ->
+       Alcotest.(check (list string)) "the answering slot can review again beside the resting one"
+         [ resting_slot; serving_slot ] retryable_runtimes
+     | CA.Execution_pending _ | CA.Execution_repair_required _
+     | CA.Infrastructure_unavailable _ | CA.Commit_failed _ | CA.Raised _ ->
+       Alcotest.fail "a verdict-less review is recorded as Not_reviewed");
+    Alcotest.(check (float 0.001)) "the retry keeps the pulse, not the other slot's reset"
+      60.0 (CA.retry_delay_sec ~retry_interval_sec:60.0 ~now cause);
+    Alcotest.(check bool) "the host learns that the reply carried no report" true
+      (List.exists (function
+         | AR.Reply_received { runtime_id; report = AR.No_report_call } -> runtime_id = serving_slot
+         | AR.Reply_received { report = AR.Verdict_reported; _ } | AR.Admission_refused
+         | AR.Attempt_failed _ -> false) !observed))
+;;
+
+let test_a_lone_slot_that_answers_without_a_report_arms_a_retry () =
+  let module CA = Masc.Completion_authority_agent.For_testing in
+  let calls = ref [] in
+  let cause = with_lane_and_reviewer
+      ~slots:(fun () -> Ok [ "slot-a" ])
+      ~reviewer:(recording_reviewer calls [ "slot-a", Ok None ])
+      (fun () -> CA.not_reviewed_of_result (review ())) in
+  (match cause with
+   | CA.Not_reviewed { retryable_runtimes; _ } ->
+     Alcotest.(check (list string)) "the slot that answered is the retry" [ "slot-a" ] retryable_runtimes
+   | CA.Execution_pending _ | CA.Execution_repair_required _
+   | CA.Infrastructure_unavailable _ | CA.Commit_failed _ | CA.Raised _ ->
+     Alcotest.fail "a verdict-less review is recorded as Not_reviewed");
+  match CA.retry_request_of_stop_cause cause with
+  | CA.Retry_requested -> ()
+  | CA.Observe_original_requested | CA.No_retry_requested ->
+    Alcotest.fail "an answer without a report stopped the review"
+;;
+
 (* Failures that time alone does not change still stop and leave the move to
    the producer or the operator: a refused credential, a configuration error,
    a quota whose end the provider never stated (the walk records it as an
@@ -1239,6 +1307,14 @@ let () =
             "failures time does not change still stop the review"
             `Quick
             test_failures_time_does_not_change_still_stop_the_review
+        ; Alcotest.test_case
+            "a slot that answers without a report reviews again on the pulse"
+            `Quick
+            test_a_slot_that_answers_without_a_report_reviews_again_on_the_pulse
+        ; Alcotest.test_case
+            "a lone slot that answers without a report arms a retry"
+            `Quick
+            test_a_lone_slot_that_answers_without_a_report_arms_a_retry
         ; Alcotest.test_case
             "recorded images ride to the reviewer as blocks"
             `Quick

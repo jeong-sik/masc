@@ -549,3 +549,62 @@ Proof.
     simpl; intuition congruence.
 Qed.
 End Checkpoint.
+
+(** Classify each WAL row against the snapshot as it was read. A row
+    reconstructed from a predecessor's journal is never snapshot evidence.
+    An exact copy in the durable outbox already covers the row, even when
+    another transition projected first. *)
+Module Coverage.
+
+Inductive evidence := Projected | Copied | Displaced | Replay.
+
+Definition classify (snapshot projected copied older retained_id : bool) :=
+  if snapshot then
+    if projected then Projected
+    else if copied then Copied
+    else if older && retained_id then Displaced
+    else Replay
+  else Replay.
+
+Definition covered entry :=
+  match entry with Projected | Copied | Displaced => true | Replay => false end.
+
+Definition may_retire {A : Type} (certificate : A -> evidence) (rows : list A) :=
+  match rows with
+  | [] => false
+  | _ :: _ => forallb (fun row => covered (certificate row)) rows
+  end.
+
+Theorem covered_iff snapshot projected copied older retained_id :
+  covered (classify snapshot projected copied older retained_id) = true <->
+  snapshot = true /\
+  (projected = true \/ copied = true \/ older = true /\ retained_id = true).
+Proof.
+  destruct snapshot, projected, copied, older, retained_id; simpl; intuition congruence.
+Qed.
+
+Theorem retire_iff A (certificate : A -> evidence) rows :
+  may_retire certificate rows = true <->
+  rows <> [] /\ forall row, In row rows -> certificate row <> Replay.
+Proof.
+  destruct rows as [|r rest]; [simpl; intuition congruence|].
+  unfold may_retire. rewrite forallb_forall. split.
+  - intro H. split; [discriminate|]. intros row I. specialize (H _ I).
+    destruct (certificate row); discriminate.
+  - intros [_ H] row I. specialize (H _ I).
+    destruct (certificate row); try reflexivity; contradiction.
+Qed.
+
+Theorem replay_blocks_retirement A (certificate : A -> evidence) before row after :
+  certificate row = Replay ->
+  may_retire certificate (before ++ row :: after) = false.
+Proof.
+  intro E. destruct (may_retire _ _) eqn:D; [|reflexivity].
+  apply retire_iff in D. destruct D as [_ D].
+  exfalso. apply (D row); [apply in_or_app; right; simpl; auto|assumption].
+Qed.
+
+Theorem mixed_snapshot_is_ready :
+  may_retire (fun e => e) [Copied; Projected; Displaced] = true.
+Proof. reflexivity. Qed.
+End Coverage.

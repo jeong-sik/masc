@@ -1,4 +1,12 @@
 
+(** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
+
+let forallb f =
+  let rec forallb0 = function
+  | [] -> true
+  | a :: l0 -> (&&) (f a) (forallb0 l0)
+  in forallb0
+
 type transition_kind =
 | TK_Cancel
 | TK_Transfer
@@ -181,4 +189,38 @@ module Checkpoint =
 
   let confirm check op =
     run check (required op)
+ end
+
+module Coverage =
+ struct
+  type evidence =
+  | Projected
+  | Copied
+  | Displaced
+  | Replay
+
+  (** val classify : bool -> bool -> bool -> bool -> bool -> evidence **)
+
+  let classify snapshot projected copied older retained_id =
+    if snapshot
+    then if projected
+         then Projected
+         else if copied
+              then Copied
+              else if (&&) older retained_id then Displaced else Replay
+    else Replay
+
+  (** val covered : evidence -> bool **)
+
+  let covered = function
+  | Projected -> true
+  | Copied -> true
+  | Displaced -> true
+  | Replay -> false
+
+  (** val may_retire : ('a1 -> evidence) -> 'a1 list -> bool **)
+
+  let may_retire certificate rows = match rows with
+  | [] -> false
+  | _ :: _ -> forallb (fun row -> covered (certificate row)) rows
  end

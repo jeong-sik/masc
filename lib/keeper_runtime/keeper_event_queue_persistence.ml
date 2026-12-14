@@ -708,76 +708,36 @@ let replay_transition_wal_bytes ~wal_only owner state bytes =
   | Error _ as error -> error
   | Ok [] -> Ok (state, false)
   | Ok rows ->
-    (* When a primary snapshot exists, classify each WAL row against durable
-       snapshot evidence only (never speculative forward/backward heuristics):
-       - [directly_projected]: retained in [last_transition] or
-         [projected_dispositions] and absent from [transition_outbox].
-       - [evicted_projected]: strictly earlier [pre_state] revision than the
-         snapshot AND exact [transition_id] durably recorded in
-         [State.evicted_transition_ids] when [retain_previous = false] evicted
-         it from [last_transition] (covering both FIFO and HoL out-of-order
-         projection without ever absorbing an unprojected divergent WAL row).
-       - [directly_in_outbox]: still present unprojected in [transition_outbox]
-         ([absorbed = true], [already_projected = false], so read-time WAL
-         compaction does not run until every row is projected). *)
-    let annotated =
-      if wal_only
-      then List.map (fun row -> row, false, false) rows
-      else
-        List.map
-          (fun row ->
-             let directly_projected = row_is_already_projected row.outbox_entry state in
-             let directly_in_outbox = row_in_outbox row.outbox_entry state in
-             let evicted_projected =
-               (not directly_projected)
-               && (not directly_in_outbox)
-               && Int64.compare (State.revision row.pre_state) (State.revision state) < 0
-               && State.transition_id_is_evicted
-                    row.outbox_entry.receipt.transition_id
-                    state
-             in
-             let already_projected = directly_projected || evicted_projected in
-             let absorbed = already_projected || directly_in_outbox in
-             row, absorbed, already_projected)
-          rows
+    let module Coverage = Keeper_event_queue_transition_laws.Coverage in
+    (* Coverage is relative to the snapshot we opened. A copy reconstructed
+       earlier in this replay cannot justify retiring anything on disk.
+       An unprojected entry already copied into that snapshot can. *)
+    let annotate row =
+      let entry = row.outbox_entry in
+      let older = Int64.compare (State.revision row.pre_state) (State.revision state) < 0 in
+      let projected = row_is_already_projected entry state in
+      let copied = row_in_outbox entry state in
+      let retained_id = older && not (projected || copied)
+        && State.transition_id_is_evicted entry.receipt.transition_id state in
+      row, Coverage.classify (not wal_only) projected copied older retained_id
     in
-    let rec replay ~saw_row ~all_rows_already_projected current = function
-      | [] -> Ok (current, saw_row && (not wal_only) && all_rows_already_projected)
-      | ({ pre_state; outbox_entry = entry }, absorbed, row_already_projected) :: rest ->
-        if absorbed
-        then
-          replay
-            ~saw_row:true
-            ~all_rows_already_projected:(all_rows_already_projected && row_already_projected)
-            current
-            rest
-        else (
-          let current = if wal_only && not saw_row then pre_state else current in
-          let already_projected = row_is_already_projected entry current in
-          let in_outbox = row_in_outbox entry current in
-          let pre_state_matches =
-            already_projected
-            || in_outbox
-            || State.to_yojson current = State.to_yojson pre_state
-          in
-          if not pre_state_matches
-          then
-            Error
-              (read_failure
-                 Invalid_content
-                 "transition WAL pre-state conflicts with its durable snapshot")
-          else
-            (match State.replay_transition_outbox_entry entry current with
-             | Error detail -> Error (read_failure Invalid_content detail)
-             | Ok next_state ->
-               replay
-                 ~saw_row:true
-                 ~all_rows_already_projected:
-                   (all_rows_already_projected && already_projected)
-                 next_state
-                 rest))
+    let annotated = List.map annotate rows in
+    let rec replay ~first current = function
+      | [] -> Ok (current, Coverage.may_retire snd annotated)
+      | (_, (Coverage.Copied | Coverage.Projected | Coverage.Displaced)) :: rest ->
+        replay ~first:false current rest
+      | ({pre_state; outbox_entry = entry}, Coverage.Replay) :: rest ->
+        let current = if wal_only && first then pre_state else current in
+        if not (row_is_already_projected entry current || row_in_outbox entry current
+                || State.to_yojson current = State.to_yojson pre_state)
+        then Error (read_failure Invalid_content
+          "transition WAL pre-state conflicts with its durable snapshot")
+        else
+          match State.replay_transition_outbox_entry entry current with
+          | Error detail -> Error (read_failure Invalid_content detail)
+          | Ok next_state -> replay ~first:false next_state rest
     in
-    replay ~saw_row:false ~all_rows_already_projected:true state annotated
+    replay ~first:true state annotated
 ;;
 
 let read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state =
@@ -836,11 +796,12 @@ let read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state =
 let replay_wal_unlocked ~sync ~wal_only ~path ~surface owner state =
   match read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state with
   | Error failure -> Error (read_failure_to_string failure)
-  | Ok (replayed, all_rows_already_projected) ->
-    if all_rows_already_projected
+  | Ok (replayed, all_rows_covered) ->
+    if all_rows_covered
     then
-      (* An already projected row can still be paired with a rename
-         whose parent sync failed. Confirm it before dropping the WAL. *)
+      (* A snapshot containing every transition, including entries still
+         awaiting projection, may follow a failed sync. Confirm it before
+         retiring the log or allowing another mutation to extend it. *)
       compact_wal_unlocked ~sync ~surface ~path owner |> Result.map (fun () -> replayed)
     else Ok replayed
 ;;
@@ -1409,60 +1370,31 @@ let commit_transform_unlocked
       ~after_commit
       transform
   =
-  let confirm_snapshot = Option.value confirm_snapshot ~default:(save_snapshot_atomic_strict ~sync) in
-  match load_state_unlocked ~sync owner with
-  | Error _ as error -> error
-  | Ok current ->
-    (match transform current with
-     | Error _ as error -> error
-     | Ok (next, value) when next == current ->
-       if not strict_snapshot_durability || durably_confirmed owner current then Ok value
-       else
-         (* Visible bytes can follow a failed parent fsync, and these are not
-            bytes this process confirmed ([durable_confirmation]). A
-            same-binding retry must cross the durability barrier again before
-            admission. Re-publish the authoritative state without a logical
-            mutation. *)
-         save_state_unlocked_with ~save_snapshot:confirm_snapshot owner current
-         |> Result.map (fun () ->
-           let confirmation = sample_durable_confirmation owner current in
-           after_commit (State.pending current);
-           keep_durable_confirmation owner confirmation;
-           value)
-     | Ok (next, value) ->
-       (match bump_revision next with
-        | Error _ as error -> error
-        | Ok next ->
-          let save_state =
-            if strict_snapshot_durability
-            then save_state_unlocked_with ~notify:false ~save_snapshot:confirm_snapshot
-            else save_state_unlocked ~notify:false ~before_write:before_snapshot_write
-          in
-          (match save_state owner next with
-           | Error _ as error -> error
-           | Ok () ->
-             (* [load_state_unlocked] above replayed the transition WAL, so
-                [next] already carries that transition's pending mutation and
-                its transition outbox, and the snapshot just written persists
-                both. Retire the WAL here before notifying
-                lock-free observers, paired with the revision bump that
-                absorbed it. Leaving it behind is what latches the owner: the
-                next load replays an already-absorbed row against the advanced
-                revision, [commit_transition] rejects it on
-                [source_incarnation], and no runtime path can clear it because
-                the projector itself starts with [load_state_unlocked] (#26074). *)
-             (match compact_transition_wals_unlocked ~sync owner with
-              | Error _ as error -> error
-              | Ok () when strict_snapshot_durability ->
-                notify_state_change_observer ~schedule_changed owner;
-                let confirmation = sample_durable_confirmation owner next in
-                after_commit (State.pending next);
-                keep_durable_confirmation owner confirmation;
-                Ok value
-              | Ok () ->
-                notify_state_change_observer ~schedule_changed owner;
-                after_commit (State.pending next);
-                Ok value))))
+  let open Result.Syntax in
+  let* current = load_state_unlocked ~sync owner in
+  let* next, value = transform current in
+  let unchanged = next == current in
+  if unchanged && (not strict_snapshot_durability || durably_confirmed owner current)
+  then Ok value
+  else
+    (* A same-binding retry can see a rename whose sync failed. Give that
+       retry the same persistence, WAL retirement and notification ordering
+       as a fresh commit, without changing the revision or ACK identity. *)
+    let* next = if unchanged then Ok current else bump_revision next in
+    let* () =
+      if strict_snapshot_durability then
+        let save_snapshot =
+          Option.value confirm_snapshot ~default:(save_snapshot_atomic_strict ~sync) in
+        save_state_unlocked_with ~notify:false ~save_snapshot owner next
+      else save_state_unlocked ~notify:false ~before_write:before_snapshot_write owner next
+    in
+    let* () = compact_transition_wals_unlocked ~sync owner in
+    notify_state_change_observer ~schedule_changed owner;
+    let confirmation =
+      if strict_snapshot_durability then sample_durable_confirmation owner next else None in
+    after_commit (State.pending next);
+    if strict_snapshot_durability then keep_durable_confirmation owner confirmation;
+    Ok value
 ;;
 
 let commit_transform_for_owner
@@ -1586,7 +1518,7 @@ let enqueue_stimulus_if_absent_result
       ~keeper_name
       stimulus
   =
-  commit_transform ~base_path ~keeper_name ~after_commit (fun state ->
+  commit_transform ~strict_snapshot_durability:true ~base_path ~keeper_name ~after_commit (fun state ->
     let open Result.Syntax in
     let* plan = State.plan_admission By_event stimulus state in
     match plan with

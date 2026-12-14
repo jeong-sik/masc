@@ -39,3 +39,7 @@ Print Assumptions Checkpoint.retire_iff.
 Print Assumptions Checkpoint.visible_requires_recheck.
 Print Assumptions Checkpoint.unconfirmed_writes_keep_log.
 Print Assumptions Checkpoint.retirement_after_recheck.
+Print Assumptions Coverage.covered_iff.
+Print Assumptions Coverage.retire_iff.
+Print Assumptions Coverage.replay_blocks_retirement.
+Print Assumptions Coverage.mixed_snapshot_is_ready.

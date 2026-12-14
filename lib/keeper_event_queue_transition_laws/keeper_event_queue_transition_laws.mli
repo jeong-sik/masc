@@ -1,4 +1,6 @@
 
+val forallb : ('a1 -> bool) -> 'a1 list -> bool
+
 type transition_kind =
 | TK_Cancel
 | TK_Transfer
@@ -92,4 +94,19 @@ module Checkpoint :
   val run : (boundary -> 'a1 option) -> boundary list -> 'a1 option
 
   val confirm : (boundary -> 'a1 option) -> operation -> 'a1 option
+ end
+
+module Coverage :
+ sig
+  type evidence =
+  | Projected
+  | Copied
+  | Displaced
+  | Replay
+
+  val classify : bool -> bool -> bool -> bool -> bool -> evidence
+
+  val covered : evidence -> bool
+
+  val may_retire : ('a1 -> evidence) -> 'a1 list -> bool
  end

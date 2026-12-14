@@ -230,6 +230,14 @@ let test_competing_write () =
     Alcotest.(check bool) "transition recorded" true (before <> "");
     fail_sync base_path (Filename.concat (directory base_path) P.snapshot_filename) (`Add unrelated);
     Alcotest.(check string) "unrelated write cannot discard WAL" before (wal base_path);
+    let published = ref [] in
+    let retry = P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name
+      ~after_commit:(fun queue -> published := Q.to_list queue) unrelated in
+    Alcotest.(check bool) "retry finds its original source" true (ok retry = Already_present);
+    Alcotest.(check bool) "unconfirmed projection reaches the live queue" true (!published = [unrelated]);
+    Alcotest.(check string) "covered row is safely retired" "" (wal base_path);
+    Alcotest.(check int) "transition still awaits its ledger" 1
+      (List.length (S.transition_outbox (load base_path)));
     ok (project base_path);
     Alcotest.(check string) "recovered checkpoint retires WAL" "" (wal base_path);
     check Verdict_settled (send base_path source);
@@ -255,6 +263,16 @@ let test_out_of_order_projection () =
       (List.length (S.transition_outbox (load base_path)));
     fail_sync base_path (Filename.concat (directory base_path) P.snapshot_filename) (`Project later);
     Alcotest.(check string) "projecting the later source preserves both records" before (wal base_path);
+    let observed = ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name) in
+    Alcotest.(check int) "earlier source still awaits projection" 1 (List.length (S.transition_outbox observed));
+    Alcotest.(check string) "read-only observation never retires the log" before (wal base_path);
+    let file = Filename.concat (directory base_path) P.snapshot_filename in
+    fail_sync base_path file `Read;
+    fail_sync base_path file (`Add {unrelated with post_id = "cannot-admit"});
+    Alcotest.(check string) "repeated failure cannot grow the WAL" before (wal base_path);
+    let recovered = load base_path in
+    Alcotest.(check bool) "covered snapshot preserves the waiting transition" true (observed = recovered);
+    Alcotest.(check string) "read clears only the absorbed journal" "" (wal base_path);
     ok (project base_path);
     Alcotest.(check string) "all records covered" "" (wal base_path);
     check Verdict_settled (send base_path source))

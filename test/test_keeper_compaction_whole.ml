@@ -266,7 +266,26 @@ let test_a_tail_and_what_came_before_is_the_stored_history () =
     let full = History.Full (checkpoint ~turn_count:6 history) in
     let front = History.front ~session_dir full in
     check int "a whole history starts at message 0" 0 (History.front_first_message front);
-    check bool "and is its own whole, nothing read" true (whole_of front history == history))
+    check bool "and is its own whole, nothing read" true (whole_of front history == history);
+    let eviction = { A.prefix = 4; later = [ 6 ] } in
+    match History.whole_for_eviction front history eviction with
+    | Ok (whole, kept) ->
+      check bool "the producer's list, nothing read" true (whole == history);
+      check eviction_t "and its eviction" eviction kept
+    | Error reason -> fail reason)
+
+(* The stored head is gone after the tail was read: the producer gets the
+   read's failure and commits nothing. *)
+let test_an_unreadable_head_is_refused () =
+  with_session (fun ~root:_ session_dir ->
+    save_turns ~session_dir;
+    let tail = load_tail ~session_dir ~from:(List.nth turn_starts 3) in
+    let front = History.front ~session_dir tail in
+    Unix.unlink (Store.agent_core_checkpoint_path ~session_dir ~session_id);
+    match History.whole front (History.checkpoint tail).Agent_core.Checkpoint.messages with
+    | Error (Store.Before_base_unreadable (_ : Store.checkpoint_load_error)) -> ()
+    | Error error -> failf "another refusal: %s" (Store.before_base_error_to_string error)
+    | Ok _ -> fail "a tail was joined to messages no head holds")
 
 let test_a_moved_base_is_refused () =
   with_session (fun ~root:_ session_dir ->
@@ -304,6 +323,7 @@ let test_a_tail_prepares_the_whole_historys_epoch () =
     let base = List.nth turn_starts 2 in
     let tail = load_tail ~session_dir ~from:base in
     let front = History.front ~session_dir tail in
+    check int "the tail starts at that turn" base (History.front_first_message front);
     let part = (History.checkpoint tail).Agent_core.Checkpoint.messages in
     let atoms_before =
       Array.length (A.atoms_of_messages (List.filteri (fun index _ -> index < base) history))
@@ -349,6 +369,7 @@ let () =
       , [ test_case "a tail and what came before is the stored history" `Quick
             test_a_tail_and_what_came_before_is_the_stored_history
         ; test_case "a moved base is refused" `Quick test_a_moved_base_is_refused
+        ; test_case "an unreadable head is refused" `Quick test_an_unreadable_head_is_refused
         ; test_case "a tail prepares the whole history's epoch" `Quick
             test_a_tail_prepares_the_whole_historys_epoch
         ] )

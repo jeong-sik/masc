@@ -2386,6 +2386,116 @@ models = ["runtime", "eleven_flash_v2_5"]
             await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
         return [call for call in send.await_args_list if call.args[5] == SignalKind.PANEL_ASK]
 
+    async def _restart_for_panel(self, *, connected):
+        await self.air.shutdown()
+        self.store.close()
+        self.store = RadioStore(self.root / "state")
+        self.config = LiveConfig(self.data_dir, dynamic_provider=self.store.list_dynamic_channels)
+        self.voice = FakeVoice(self.store.audio_dir)
+        outputs = {"mic-host-a", "cue"}
+        if connected:
+            outputs.add("panel-guest-c")
+        self.air = AirEngine(self.store, self.config, self.voice, prepare_panel=True,
+                             wired_outputs=outputs, clock=lambda: self.now)
+        self.air.reconcile_on_boot()
+        self.search = TrackSearcher(self.store, allow_youtube=False)
+        self.worker = RadioWorker(self.store, self.config, self.search, self.air)
+
+    async def test_prepared_wake_unattempted_at_restart_can_use_the_live_cue(self):
+        from worker import deliver_signal
+
+        question = await self._question_during_music()
+        stale, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                  if s["kind"] == SignalKind.PANEL_ASK]
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertEqual((await self.finish_current())["id"], question["voice_segment"]["id"])
+        self.assertFalse(self.store.signal_pending(stale["id"]))
+        # A reader can have selected the original row before the handoff.
+        await self._restart_for_panel(connected=True)
+        with patch("worker.deliver") as send:
+            await deliver_signal(self.air, self.root, 8935, "radio", stale)
+            send.assert_not_awaited()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertNotEqual(shared.args[4], stale["id"])
+        self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+        self.assertEqual(await self._pump_invitations(), [])
+        inbox, = self.worker._inbox_payload("guest-c", "main", True)["questions"]
+        self.assertEqual((inbox["ask_id"], inbox["phase"]), (question["panel_ask"]["ask_id"], "live"))
+        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
+
+    async def test_prepared_wake_unattempted_at_playout_can_switch_after_restart(self):
+        await self._question_during_music()
+        await self.finish_current()
+        await self._restart_for_panel(connected=False)
+        # The live loop selects the replacement on the next pump. The old
+        # job cannot deliver under a destination it did not reserve.
+        self.assertEqual(await self._pump_invitations(), [])
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_rechecks_withdrawal_before_the_new_cue(self):
+        turn = await self._question_during_music()
+        self.air.wired_outputs.remove("panel-guest-c")
+        await self.finish_current()
+        self.air.wired_outputs.remove("cue")
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+        self.air.wired_outputs.add("cue")
+        self.now += 1
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_cancelled_during_send_cannot_move_to_a_new_wire(self):
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        original, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                     if s["kind"] == SignalKind.PANEL_ASK]
+        # The receiver may retain the event before the worker gets a receipt.
+        with patch("worker.deliver", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await deliver_signal(self.air, self.root, 8935, "radio", original)
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        await self._restart_for_panel(connected=True)
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args[3:5], (original["binding"], original["id"]))
+
+    async def test_prepared_wake_cannot_fall_back_while_delivery_is_in_flight(self):
+        from worker import deliver_signal
+
+        await self._question_during_music()
+        original, = [s for s in self.store.due_signals(self.now, prepare_panel=True)
+                     if s["kind"] == SignalKind.PANEL_ASK]
+
+        async def handoff(*args, **options):
+            self.air.wired_outputs.remove("panel-guest-c")
+            await self.finish_current()
+            self.assertTrue(self.store.signal_pending(original["id"]))
+            return "retained", False
+
+        with patch("worker.deliver", handoff):
+            await deliver_signal(self.air, self.root, 8935, "radio", original)
+        self.assertFalse(self.store.signal_pending(original["id"]))
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_handoff_rolls_back_with_playout(self):
+        await self._question_during_music()
+        self.air.wired_outputs.remove("panel-guest-c")
+        with self.assertRaisesRegex(RuntimeError, "rollback"):
+            with self.store.transaction():
+                await self.finish_current()
+                raise RuntimeError("rollback")
+        self.assertEqual(self.store.current_segment("main")["kind"], SegmentKind.TRACK)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+
     async def test_prepared_wake_waits_for_the_same_wire_after_a_lost_receipt(self):
         await self._question_during_music()
         first, = await self._pump_invitations(receipt=None)

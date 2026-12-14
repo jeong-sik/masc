@@ -2217,7 +2217,10 @@ async def _deliver_one_signal(
     if clock is None:
         clock = time.time
     # An earlier delivery may have yielded to a cancellation or a revision.
-    if not store.signal_pending(sig["id"]) or (sig["kind"] in LIVE_ONLY_SIGNALS and store.mode() != PlaybackMode.LIVE):
+    # Check the mode first: claiming a reservation without sending it
+    # would keep an unsent invitation from moving to the shared cue.
+    if ((sig["kind"] in LIVE_ONLY_SIGNALS and store.mode() != PlaybackMode.LIVE)
+            or not store.begin_signal_delivery(sig)):
         return
     # Preserve the recorded role for eligibility checks. Substitute the
     # committed wire only at the last step before signing the delivery.
@@ -2363,6 +2366,11 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return
     current = air.signal_current(sig, payload, now)
     if current is None:
+        # A restart can also remove the direct output after playout began
+        # but before the pump dispatched the invitation.
+        if (sig.get("panel_unsent") and "cue" in air.wired_outputs
+                and store.share_unsent_invitation(sig["id"], now)):
+            return
         store.hold_signal(sig["id"], now, expired=False)
         return
     if not current:

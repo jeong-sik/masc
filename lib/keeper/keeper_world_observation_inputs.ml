@@ -9,7 +9,7 @@ type current_task_observation =
   | No_current_task
   | Current_task of
       { task : Masc_domain.task
-      ; other_held_ids : Keeper_id.Task_id.t list
+      ; other_held_ids : Keeper_id.Task_id.t list option
       }
   | Recovered_current_task of
       { task : Masc_domain.task
@@ -303,10 +303,12 @@ let other_held_ids ~config ~keeper_name ~current_id backlog =
     Workspace_task.active_owned_task_ids_for_agent config ~agent_name:keeper_name backlog
   in
   match List.partition (String.equal current_id) held with
-  | [], _ | _, [] -> []
+  | [], _ -> None
+  | _ :: _, [] -> Some []
   | _ :: _, (_ :: _ as candidates) ->
     Workspace_task_id.unique_task_ids_in ~candidates backlog.tasks
     |> List.filter_map (fun id -> Keeper_id.Task_id.of_string id |> Result.to_option)
+    |> Option.some
 ;;
 
 (** Resolve the keeper's claimed task to a source-preserving observation. *)

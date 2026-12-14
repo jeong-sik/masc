@@ -162,7 +162,7 @@ let make_task ?(handoff_context = None) ~task_status () : Masc_domain.task =
     execution_links = Masc_domain.no_execution_links;
   }
 
-let single_task task = Inputs.Current_task { task; other_held_ids = [] }
+let single_task task = Inputs.Current_task { task; other_held_ids = Some [] }
 
 let user_message ?turn_decision ?current_task ?active_goal_summaries
     observation =
@@ -891,8 +891,25 @@ let test_other_held_task_ids_follow_primary_ownership () =
   check (option string) "released work leaves no extra context"
     (render (single_task current)) (render (observe [ current; submitted ]));
   let moved = { current with task_status = active "someone-else" } in
-  check (option string) "stale selection cannot anchor a list of owned tasks"
-    (render (single_task moved)) (render (observe [ moved; running ]));
+  let check_selection task heading =
+    let body = Option.value ~default:"" (render (observe [ task; running ])) in
+    check bool "the selection is still visible" true (contains ~needle:current.id body);
+    check bool "the heading reflects the current hold" true (contains ~needle:heading body);
+    check bool "no stale ownership claim" false
+      (contains ~needle:"Current Task (held by you)" body);
+    check bool "the selection cannot anchor other held IDs" false
+      (contains ~needle:running.id body)
+  in
+  List.iter (fun status ->
+    check_selection { current with task_status = status } "Current Task (selection only)")
+    [ moved.task_status; D.Claimed { assignee = "someone-else"; claimed_at = now }; D.Todo
+    ; D.Done { assignee = meta.name; completed_at = now; notes = None }
+    ; D.Cancelled { cancelled_by = meta.name; cancelled_at = now; reason = None } ];
+  check_selection { current with task_status = submitted.task_status }
+    "Current Task (submitted for verification)";
+  let only = Option.value ~default:"" (render (observe [ current ])) in
+  check bool "a lone active task is held" true
+    (contains ~needle:"Current Task (held by you)" only);
   List.iter (fun tasks ->
     match observe tasks with
     | Inputs.Current_task_unavailable _ -> ()

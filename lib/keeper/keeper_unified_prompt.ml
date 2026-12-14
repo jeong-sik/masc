@@ -659,21 +659,21 @@ let format_current_task_with_heading ~heading ?(other_held_ids = [])
   Buffer.add_char buf '\n';
   Buffer.contents buf
 
-(* A submitted Task waits for a verdict, so its heading says that instead of
-   "held by you". The status is on the row underneath. *)
+(* The selected ID can outlive the hold. Only an active assignment in this
+   snapshot justifies a claim of ownership or a list of other held tasks. *)
 let format_current_task ?other_held_ids (task : Masc_domain.task) =
-  let heading =
-    match task.Masc_domain.task_status with
-    | Masc_domain.AwaitingVerification _ ->
-      render_fragment Prompt_names.keeper_world_current_task_heading_submitted []
-    | Masc_domain.Claimed _
-    | Masc_domain.InProgress _
-    | Masc_domain.Todo
-    | Masc_domain.Done _
-    | Masc_domain.Cancelled _ ->
-      render_fragment Prompt_names.keeper_world_current_task_heading_held []
+  let heading, ids =
+    match task.Masc_domain.task_status, other_held_ids with
+    | Masc_domain.AwaitingVerification _, _ ->
+      Prompt_names.keeper_world_current_task_heading_submitted, []
+    | (Masc_domain.Claimed _ | Masc_domain.InProgress _), Some ids ->
+      Prompt_names.keeper_world_current_task_heading_held, ids
+    | (Masc_domain.Claimed _ | Masc_domain.InProgress _), None
+    | (Masc_domain.Todo | Masc_domain.Done _ | Masc_domain.Cancelled _), _ ->
+      Prompt_names.keeper_world_current_task_heading_selected, []
   in
-  format_current_task_with_heading ~heading ?other_held_ids task
+  format_current_task_with_heading
+    ~heading:(render_fragment heading []) ~other_held_ids:ids task
 
 (** Format one conversation endpoint presence line. *)
 let format_surface_presence (p : Gate_surface.surface_presence) : string =
@@ -731,7 +731,7 @@ let observation_prose key vars ~fallback =
 let format_current_task_observation = function
   | Keeper_world_observation_inputs.No_current_task -> None
   | Keeper_world_observation_inputs.Current_task { task; other_held_ids } ->
-    Some (format_current_task ~other_held_ids task)
+    Some (format_current_task ?other_held_ids task)
   | Keeper_world_observation_inputs.Recovered_current_task { task; recovery } ->
     Some
       (format_current_task_with_heading

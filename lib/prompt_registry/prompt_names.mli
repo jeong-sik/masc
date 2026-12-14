@@ -247,6 +247,7 @@ val keeper_world_goal_observations_awaiting_confirmation : string
 val keeper_world_goals_awaiting_proof_heading : string
 val keeper_world_goals_awaiting_proof_row : string
 val keeper_world_current_task_heading_held : string
+val keeper_world_current_task_heading_selected : string
 val keeper_world_current_task_heading_submitted : string
 val keeper_world_current_task_heading_recovery : string
 val keeper_world_current_task_status_claimed : string

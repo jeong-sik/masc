@@ -256,6 +256,9 @@ offline
 ### world.current_task.heading.held
 Current Task (held by you)
 
+### world.current_task.heading.selected
+Current Task (selection only)
+
 ### world.current_task.heading.submitted
 Current Task (submitted for verification)
 

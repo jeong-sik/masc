@@ -245,6 +245,8 @@ let keeper_world_goals_awaiting_proof_row = "keeper.world.goals_awaiting_proof.r
 
 let keeper_world_current_task_heading_held = "keeper.world.current_task.heading.held"
 
+let keeper_world_current_task_heading_selected = "keeper.world.current_task.heading.selected"
+
 let keeper_world_current_task_heading_submitted =
   "keeper.world.current_task.heading.submitted"
 ;;

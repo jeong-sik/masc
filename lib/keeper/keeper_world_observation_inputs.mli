@@ -8,7 +8,7 @@ type current_task_observation =
   | No_current_task
   | Current_task of
       { task : Masc_domain.task
-      ; other_held_ids : Keeper_id.Task_id.t list
+      ; other_held_ids : Keeper_id.Task_id.t list option
       }
   | Recovered_current_task of
       { task : Masc_domain.task
@@ -98,8 +98,10 @@ val read_current_task
   -> current_task_observation
 (** Resolve [meta.current_task_id] without collapsing absence, recovery, and
     unreadability. When the primary snapshot confirms the Keeper holds the
-    current task, [other_held_ids] names its remaining uniquely identified
-    claimed or in-progress tasks in stable ID order. An ambiguous current
+    current task, [other_held_ids] is [Some ids] for its other uniquely
+    identified claimed or in-progress tasks in stable ID order. [Some []]
+    confirms a hold with no other IDs to show. [None] means the selected task
+    is not actively held by this Keeper. An ambiguous current
     ID is unavailable. No other task text crosses this boundary.
     A primary task is authoritative; a recovery task is
     explicitly non-authoritative; a missing task id remains visible; and a

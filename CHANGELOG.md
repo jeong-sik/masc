@@ -72,6 +72,7 @@
 - Add connection and a Keeper's service list find external tools by the words a declaration lists under `keywords`, such as 캘린더 for Google Calendar. Every typed word must match (#59400).
 - OAuth app drawers show the steps a provider declares under `[client_setup]`, with a link to its setup page. The eight Google services link Google's personal setup shortcut and name the steps people miss. A `[client_setup]` table with a key it does not know is refused (#59401).
 - The trigger wizard offers Google Apps Script and iPhone Shortcuts and writes the Apps Script to paste. Each Google account that runs it sends its calendar changes and new inbox mail, named by account, to one webhook (#59402).
+- Connect, probe via AWS SigV4, manage Keeper/Lane Add-on grants, and disconnect Cloudflare R2, AWS S3, and S3-compatible HTTPS buckets through GraphQL (`registerSharedStorageS3`, `testSharedStorageS3`) and Dashboard Settings → Storage (#59427).
 
 ### Changed
 

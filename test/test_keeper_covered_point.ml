@@ -258,7 +258,7 @@ let scanned ?request ?(within = Librarian_log.Whole) ?(after = 2) ?past turns_pa
       if line < 0 || line >= String.length bytes then 0
       else String.index_from bytes line '\n' + 1
   in
-  unread_label (Point.read_unread_lines ~check:Fun.id ~turns_path ~turn_log:log_id ~request
+  unread_label (Point.read_unread_lines ~turns_path ~turn_log:log_id ~request
     ~offset ~covered:(log_mark after) ~line ~within)
 ;;
 
@@ -326,10 +326,22 @@ let test_partial_unit_requires_the_original_partition () =
       (Through { line = at; within })
   in
   let reader = Option.get (Result.get_ok (Store.read_for_scan path)) in
-  let cancelled () = raise (Eio.Cancel.Cancelled Exit) in
-  (match Librarian_unread.can_resume ~check:cancelled reader cursor with
-   | exception Eio.Cancel.Cancelled Exit -> ()
-   | _ -> fail "cancelled replay must not answer with a position");
+  (* Cancel at each checkpoint reached by this replay, independently of
+     the number of checkpoints the reader needs. *)
+  let replay check = Librarian_unread.can_resume_with_check ~check reader cursor in
+  let checkpoints = ref 0 in
+  check bool "the partition replays" true (replay (fun () -> incr checkpoints));
+  if !checkpoints = 0 then fail "no cancellation point during replay";
+  for target = 1 to !checkpoints do
+    let remaining = ref target in
+    let cancel () =
+      decr remaining;
+      if !remaining = 0 then raise (Eio.Cancel.Cancelled Exit)
+    in
+    match replay cancel with
+    | exception Eio.Cancel.Cancelled Exit -> ()
+    | _ -> fail "cancelled replay must not answer with a position"
+  done;
   check bool "a cancelled replay leaves the reader usable" true
     (Librarian_unread.can_resume reader cursor);
   check string "the partial is still resumable" "no reset" (scan within);

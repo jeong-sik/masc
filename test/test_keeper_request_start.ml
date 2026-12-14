@@ -244,7 +244,7 @@ let test_resets_are_found_from_the_given_line () =
     turn_log [ opened 0; closed ~turn:0 2; reset ~before:2 ~after:0; opened 0; closed ~turn:0 4 ]
   in
   let from offset =
-    unread_label (Point.read_unread_lines ~check:Fun.id ~turns_path ~turn_log:log_id
+    unread_label (Point.read_unread_lines ~turns_path ~turn_log:log_id
                     ~request:(Some offset) ~line:(List.nth offsets 4)
                     ~offset:log_end ~covered:(log_mark 4) ~within:Whole)
   in

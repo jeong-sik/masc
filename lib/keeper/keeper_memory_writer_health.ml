@@ -86,7 +86,7 @@ let unread ~check ~config ~keeper store =
       ~keeper_id:keeper
   in
   Librarian_unread.has_unread
-    (Librarian_unread.read ~check ~turns_path ~until:(First_with_items 1) (Store.tail store))
+    (Librarian_unread.read_with_check ~check ~turns_path ~until:(First_with_items 1) (Store.tail store))
 ;;
 
 let position_json : Log_line.position -> Yojson.Safe.t = function
@@ -439,7 +439,7 @@ let row_with_level ~check ~config ~keepers_dir ~keeper
     in
     let unread = Option.fold ~none:false ~some:(unread ~check ~config ~keeper) store in
     let request =
-      Request_start.standing
+      Request_start.standing_with_check
         ~check
         ~config
         ~keeper_name:keeper

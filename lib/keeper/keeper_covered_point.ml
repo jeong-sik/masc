@@ -122,7 +122,7 @@ let scan (reader : Store.reader) ~turn_log ~index_neighbours ~from ~line ~step =
   result
 ;;
 
-let read_unread_lines ~check ~turns_path ~turn_log ~offset ~covered ~request ~line
+let read_unread_lines_with_check ~check ~turns_path ~turn_log ~offset ~covered ~request ~line
     ~(within : Librarian_log.within) =
   let not_scanned fmt = Printf.ksprintf (fun detail -> Not_scanned { detail }) fmt in
   let partial =
@@ -136,7 +136,7 @@ let read_unread_lines ~check ~turns_path ~turn_log ~offset ~covered ~request ~li
        | Some after ->
          let intact =
            partial &&
-           Librarian_unread.can_resume ~check reader
+           Librarian_unread.can_resume_with_check ~check reader
              (Librarian_cursor.of_position ~file:turn_log ~offset ~covered (Through { line; within }))
          in
          if Front.joins ( = ) line scanned.past offset covered after partial intact
@@ -178,6 +178,8 @@ let read_unread_lines ~check ~turns_path ~turn_log ~offset ~covered ~request ~li
           not_scanned "byte %d starts no line of the turn log, which is %d bytes long" from length
         | Error (Scan.Scan_failed error) -> Not_scanned { detail = Scan.error_to_string error })
 ;;
+
+let read_unread_lines = read_unread_lines_with_check ~check:Fun.id
 
 (* The same reading as the turn boundary's ([Keeper_turn_driver_try_provider.
    turn_starts]): a count of closed messages becomes the atom that opens at or
@@ -235,7 +237,7 @@ let read ~(config : Workspace.config) ~keeper_name ~trace_id ~openings =
            ~keepers_dir:(Workspace.keepers_runtime_dir config)
            ~keeper_id:keeper_name
        in
-       let unread_lines = read_unread_lines ~check:Fun.id ~turns_path ~turn_log:view.turn_log
+       let unread_lines = read_unread_lines ~turns_path ~turn_log:view.turn_log
            ~offset:view.turn_log_offset ~covered:view.covered ~request:None in
        Ok (of_view ~trace_id ~openings ~unread_lines view)
      | Error ((`Booting | `Stopped (_ : Librarian_store.stop) | `No_writer) as no_view) ->

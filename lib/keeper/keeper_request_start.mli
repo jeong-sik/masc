@@ -103,11 +103,16 @@ val of_view
     made. Reads the turn log lines {!of_view} names.
 
     The caller passes the view it read, so reading a standing makes no
-    writer, and the standing is about the read end the caller shows.
-    [check] lets the full health worker observe cancellation during the
-    scan, outside the locks. *)
+    writer, and the standing is about the read end the caller shows. *)
 val standing
-  :  ?check:(unit -> unit)
+  :  config:Workspace.config
+  -> keeper_name:string
+  -> Librarian_writer.view option
+  -> standing
+
+(** As {!standing}, checking for caller cancellation during the log scan. *)
+val standing_with_check
+  :  check:(unit -> unit)
   -> config:Workspace.config
   -> keeper_name:string
   -> Librarian_writer.view option

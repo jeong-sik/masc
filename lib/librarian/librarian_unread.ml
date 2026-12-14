@@ -636,16 +636,20 @@ let read_cursor ~check first ~until (cursor : Cursor.t) =
 
 let read_from ~check first ~until tail = read_cursor ~check first ~until (Cursor.of_tail tail)
 
-let can_resume ?(check = Fun.id) reader cursor =
+let can_resume_with_check ~check reader cursor =
   match read_cursor ~check (Ok (Some reader)) ~until:(First_with_items 1) cursor with
   | Ok { spans = { resume = Some _; _ } :: _; _ } -> true
   | Ok _ | Error _ -> false
 ;;
 
-let read ?(check = Fun.id) ~turns_path ~until tail =
+let can_resume = can_resume_with_check ~check:Fun.id
+
+let read_with_check ~check ~turns_path ~until tail =
   check ();
   read_from ~check (Store.read_for_scan turns_path) ~until tail
 ;;
+
+let read = read_with_check ~check:Fun.id
 
 module Delivery = Librarian_delivery_laws
 

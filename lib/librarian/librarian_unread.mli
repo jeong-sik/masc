@@ -201,7 +201,11 @@ val has_unread : (reading, read_error) result -> bool
 
 (** Replay the opening and check the partition of a partial unit
     without fetching its contents. A failed read withholds the view. *)
-val can_resume : ?check:(unit -> unit) -> Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
+val can_resume : Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
+
+(** As {!can_resume}, checking for cancellation during the replay. *)
+val can_resume_with_check :
+  check:(unit -> unit) -> Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
 
 (** Reads [turns_path] from the [turn_log_offset] of [tail], [Started] or
     [Committed] alike, until [until] or a line that stops reading. The
@@ -213,13 +217,17 @@ val can_resume : ?check:(unit -> unit) -> Keeper_turn_log_store.reader -> Librar
 
     Every line a read stops at is at or after the tail's [turn_log_offset]:
     an [Unannounced_reset]'s [line] and an [Unreadable_line]'s [offset] are
-    never before it, and their [past_line] is past it.
-
-    [check] lets a system-thread batch observe cancellation while reading
-    or replaying a partial unit. It runs outside the file lock, as in
-    {!can_resume}, and its exception propagates. *)
+    never before it, and their [past_line] is past it. *)
 val read
-  :  ?check:(unit -> unit)
+  :  turns_path:string
+  -> until:until
+  -> Librarian_log.line
+  -> (reading, read_error) result
+
+(** As {!read}, with a caller cancellation check during reading and
+    replay. [check] runs outside the file lock and its exception propagates. *)
+val read_with_check
+  :  check:(unit -> unit)
   -> turns_path:string
   -> until:until
   -> Librarian_log.line

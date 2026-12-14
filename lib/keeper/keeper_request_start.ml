@@ -115,13 +115,15 @@ let of_view ~lines_since start (view : Librarian_writer.view) =
              else Not_behind { sends_from = start.sends_from; read_end }))
 ;;
 
-let standing ?(check = Fun.id) ~config ~keeper_name view =
+let standing_with_check ~check ~config ~keeper_name view =
   match latest ~config ~keeper_name, view with
   | None, (Some (_ : Librarian_writer.view) | None) -> Unknown_until_next_request
   | Some (_ : t), None -> View_unavailable
   | Some start, Some view ->
     let turns_path = turns_path ~config ~keeper_name in
     of_view start view ~lines_since:(fun { turn_log; line; within; log_end } ->
-      Keeper_covered_point.read_unread_lines ~check ~turns_path ~turn_log ~line ~within
+      Keeper_covered_point.read_unread_lines_with_check ~check ~turns_path ~turn_log ~line ~within
         ~offset:view.turn_log_offset ~covered:view.covered ~request:(Some log_end))
 ;;
+
+let standing = standing_with_check ~check:Fun.id

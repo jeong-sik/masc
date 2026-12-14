@@ -87,9 +87,20 @@ val of_view
 
     Repeated request comparisons may reuse the validated kind of a
     neighbouring turn-log row after matching its current SHA-256. The
-    named line and the request boundaries are always checked anew.
-    [check] propagates caller cancellation outside the log locks. *)
+    named line and the request boundaries are always checked anew. *)
 val read_unread_lines
+  :  turns_path:string
+  -> turn_log:Keeper_turn_log.Log_id.t
+  -> offset:int
+  -> covered:Keeper_turn_log.mark
+  -> request:int option
+  -> line:int
+  -> within:Librarian_log.within
+  -> unread_lines
+
+(** As {!read_unread_lines}, with cooperative cancellation outside the
+    log locks, including when replaying a partial unit. *)
+val read_unread_lines_with_check
   :  check:(unit -> unit)
   -> turns_path:string
   -> turn_log:Keeper_turn_log.Log_id.t

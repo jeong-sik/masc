@@ -173,10 +173,29 @@ val request_termination_and_observe :
 val replacement_readiness :
   run_dir:string -> base_path:string -> port:int -> (replacement_readiness, error) result
 
+type account_stop_refusal =
+  | Stop_owner_unverified of Server_startup_takeover.owner_capture_error
+      (** No handle on the lease owner to signal, with what the lease or the
+          kernel gave instead: nobody holds the lease, the lease or the
+          announcement of the port could not be read, or the system gives no
+          handle on the process. *)
+  | Stop_server_changed
+      (** The lease owner is not [expected_pid], does not hold the
+          announcement byte of [port], or changed between the capture and the
+          signal. *)
+
+val account_stop_refusal_to_string : account_stop_refusal -> string
+(** Why the stop request was not sent, as a clause for the sentence of a
+    command. *)
+
 val stop_account_server :
-  ?expected_pid:int -> run_dir:string -> base_path:string -> port:int -> unit -> (unit, error) result
+  ?expected_pid:int -> run_dir:string -> base_path:string -> port:int -> unit ->
+  (unit, account_stop_refusal) result
 (** Asks the workspace server to stop using host-UID kernel lease + port
-    announcement authority. *)
+    announcement authority: one SIGTERM to the lease owner that holds the
+    announcement byte of [port], through a handle on that process
+    ({!Owner_process_identity.request_termination}). [Ok ()] means asked, not
+    exited. On a refusal no signal reached a process. *)
 
 type readiness_answer =
   | Answered_ready

@@ -21,7 +21,7 @@ type refusal =
   | Replacement_stores_refused of Store_boot.refusal list
   | Replacement_runtime_toml_refused of Keeper_runtime_config.load_failure
   | Replacement_login_refused of Server_account_login.boot_refusal
-  | Stop_refused of { pid : int; error : Upgrade.error }
+  | Stop_refused of Upgrade.account_stop_refusal
   | Log_unopenable of { path : string; reason : string }
   | Spawn_failed of string
 
@@ -221,19 +221,14 @@ let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = functio
        and run restart again."
       (Server_request_authority.trust_policy_error_to_string error)
       Env_config_core.http_base_url_setting_names
-  | Stop_refused { pid = (_ : int); error = Upgrade.Not_confirmed { listener; departure } } ->
-    Upgrade.departure_sentence listener departure ^ " Nothing was stopped or started."
-  | Stop_refused { pid; error = Upgrade.Admin_required } ->
-    Printf.sprintf "The stop request was not sent: %s. Stop pid %d yourself (send it SIGTERM \
-                    and wait for it to exit), then run `%s`."
-      (stop_error_message Upgrade.Admin_required) pid (start_command ~accept_store_quarantine)
+  | Stop_refused (Upgrade.Stop_server_changed as refusal) ->
+    Printf.sprintf "The stop request was not sent: %s; run restart again."
+      (Upgrade.account_stop_refusal_to_string refusal)
   | Stop_refused
-      { pid = (_ : int);
-        error =
-          ( Upgrade.Sign_in_failed | Upgrade.Server_starting | Upgrade.Admin_check_unanswered
-          | Upgrade.Incumbent_changed | Upgrade.Owner_unavailable | Upgrade.Invalid_health
-          | Upgrade.Already_requested | Upgrade.Closed | Upgrade.Port_unavailable ) as error } ->
-    Printf.sprintf "The stop request was not sent: %s." (stop_error_message error)
+      (Upgrade.Stop_owner_unverified (_ : Server_startup_takeover.owner_capture_error) as refusal)
+    ->
+    Printf.sprintf "The stop request was not sent: %s."
+      (Upgrade.account_stop_refusal_to_string refusal)
   | Log_unopenable { path; reason } ->
     Printf.sprintf "The log file %s could not be opened (%s). A server named above as asked \
                     to stop is shutting down; start one with `%s`." path reason
@@ -431,7 +426,7 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quara
       let* () = check_replacement_login_clients ~base_path ~host ~port in
       let* () =
         Upgrade.stop_account_server ~run_dir ~base_path ~port ~expected_pid:pid ()
-        |> Result.map_error (fun error -> Stop_refused { pid; error })
+        |> Result.map_error (fun refusal -> Stop_refused refusal)
       in
       let named = match version with Some version -> " masc " ^ version | None -> "" in
       (* One write, after the stop request went out: a quarantine is named

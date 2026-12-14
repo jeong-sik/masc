@@ -8,6 +8,8 @@ import {
 } from './connector-model'
 import { mediaTemplates, portraitSource, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
+import { recordedChanges } from './connector-changes'
+import { markdownBody, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
@@ -25,7 +27,9 @@ const templates = new Map<string, Template>([
   ...operations('github', ['fetch_issue'], '이슈 조회', githubFetch('issue')),
   ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
-  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', single(githubPull)),
+  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', (value, row) =>
+    Array.isArray(value) ? recordedChanges({ files: value })
+      : row && row.number == null && row.issue_number == null ? recordedChanges(row) : single(githubPull)(value, row)),
   ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
@@ -36,6 +40,7 @@ const templates = new Map<string, Template>([
   ...studioTemplates,
   ...mediaTemplates,
   ...developmentTemplates,
+  ...repositoryTemplates,
 ])
 
 export function connectorTemplate(name: string) {
@@ -94,7 +99,7 @@ function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
     }
     return list([wrapper[field]], row => {
       const kind = asRecord(row.pull_request) ? 'pull_request' : field
-      return githubItem(row, kind, githubFetchLink(row, wrapper, args, field))
+      return githubItem(row, kind, wrapper, githubFetchLink(row, wrapper, args, field))
     })
   }
 }
@@ -102,13 +107,14 @@ function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
 // In fetch results the nested URL can be an API endpoint. It corroborates
 // the identity but only an observed browser URL can become the destination.
 function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue' | 'pull_request') {
-  const number = row.number ?? row.issue_number
+  const number = row.number ?? row.issue_number ?? row.pr_number ?? wrapper.number ?? wrapper.issue_number ?? wrapper.pr_number
   const requested = field === 'issue' ? args?.issue_number : args?.pr_number
   if ([requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
     value != null && value !== number && value !== String(number))) return null
   const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
   const repos = [args?.repo_full_name, args?.repository_full_name, row.repo_full_name, row.repository_full_name,
-    base?.full_name, wrapper.repo_full_name, wrapper.repository_full_name]
+    base?.full_name, asString(row.repository), wrapper.repo_full_name, wrapper.repository_full_name,
+    asRecord(wrapper.repository)?.full_name, asString(wrapper.repository)]
   const owner = asString(args?.owner)
   const repo = asString(args?.repo)
   if (owner && repo) repos.push(owner + '/' + repo)
@@ -121,7 +127,7 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
     repos.push(slug)
   }
   let href: string | null = null
-  for (const raw of [row.html_url, row.display_url, wrapper.display_url, row.url, wrapper.url]) {
+  for (const raw of [row.html_url, row.display_url, wrapper.display_url, wrapper.html_url, row.url, wrapper.url]) {
     const url = serviceLink(raw, 'github.com', 'api.github.com')
     if (!url) continue
     const { hostname, pathname } = new URL(url)
@@ -137,11 +143,12 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
   return new Set(repos.flatMap(value => asString(value)?.toLowerCase() ?? [])).size === 1 ? href : null
 }
 
-function githubItem(row: Row, kind: 'issue' | 'pull_request',
-  href = serviceLink(row.html_url ?? row.display_url ?? row.url, 'github.com')): ConnectorItem | null {
-  const title = asString(row.title)
-  const number = row.number ?? row.issue_number
-  if (!title || !Number.isSafeInteger(number) || Number(number) <= 0) return null
+function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, verifiedHref?: string | null): ConnectorItem | null {
+  const displayTitle = asString(row.display_title) ?? asString(wrapper?.display_title)
+  const title = asString(row.title) ?? asString(wrapper?.title) ?? displayTitle
+  const number = row.number ?? row.issue_number ?? row.pr_number
+    ?? wrapper?.number ?? wrapper?.issue_number ?? wrapper?.pr_number
+  if (!title || typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) return null
   const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
   const added = nonnegativeInt(row.additions)
   const deleted = nonnegativeInt(row.deletions)
@@ -150,11 +157,12 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request',
   const author = githubPerson('author', row.user) ?? githubPerson('author', row.author)
   const reviewers = kind === 'pull_request' ? githubPeople('reviewer', row.requested_reviewers) : []
   const assignees = githubPeople('assignee', row.assignees ?? [row.assignee])
-  const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   const pull = kind === 'pull_request'
   const merged = row.merged === true || date(row.merged_at) || date(asRecord(row.pull_request)?.merged_at)
   const status = pull && merged ? 'merged'
     : pull && row.draft === true && row.state === 'open' ? 'draft' : row.state
+  const href = wrapper ? verifiedHref ?? null : githubFetchLink(row, {}, null, kind)
+  const repository = href && new URL(href).pathname.match(/^\/([^/]+\/[^/]+)\/(?:pull|issues)\/\d+\/?$/)?.[1]
   return {
     kind, title: '#' + number + ' · ' + title,
     href, tags,
@@ -166,7 +174,15 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request',
       comments: nonnegativeInt(row.comments), files: nonnegativeInt(row.changed_files),
       head: ref(row.head), base: ref(row.base),
       added: added && '+' + added, deleted: deleted && '−' + deleted,
-    }), excerpt: asString(row.body),
+    }),
+    bodyFormat: 'markdown', bodyText: markdownBody(row.body),
+    changes: pull ? recordedChanges({
+      diff: row.diff ?? wrapper?.diff, files: row.files ?? wrapper?.files,
+      display_title: displayTitle, display_url: href,
+      truncated: row.truncated === true || wrapper?.truncated === true,
+      too_large: row.too_large === true || wrapper?.too_large === true,
+      has_more: row.has_more === true || wrapper?.has_more === true,
+    }) ?? undefined : undefined,
   }
 }
 

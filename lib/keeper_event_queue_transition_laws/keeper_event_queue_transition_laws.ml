@@ -1,4 +1,12 @@
 
+(** val negb : bool -> bool **)
+
+let negb = function
+| true -> false
+| false -> true
+
+
+
 (** val forallb : ('a1 -> bool) -> 'a1 list -> bool **)
 
 let forallb f =
@@ -315,4 +323,20 @@ module Occurrence =
     else (match legacy with
           | Some old -> if matches old then Some old else None
           | None -> None)
+ end
+
+module TransferOwner =
+ struct
+  type side =
+  | Outgoing
+  | Incoming
+
+  (** val accepts :
+      ('a1 -> 'a1 -> bool) -> side -> 'a1 -> 'a1 -> 'a1 -> bool **)
+
+  let accepts eqb side0 owner sender target =
+    (&&) (negb (eqb sender target))
+      (match side0 with
+       | Outgoing -> eqb owner sender
+       | Incoming -> eqb owner target)
  end

@@ -349,43 +349,34 @@ let projected_source_kind = function
 ;;
 
 let transition_ref transition =
+  let module Ref = Keeper_event_queue_transition_reference in
   let source_ref = source_snapshot_ref (transition_source transition) in
-  let fields =
-    match transition with
-    | Cancel_accepted cancellation ->
+  match transition with
+  | Cancel_accepted cancellation ->
+    Ref.digest
       [ "kind", `String "cancel"
       ; "source_ref", `String source_ref
       ; "source_incarnation", `Intlit (Int64.to_string cancellation.source_incarnation)
       ; "operator_operation_id", `String cancellation.operator_operation_id
       ; "reason", `String cancellation.reason
       ]
-    | Transfer_accepted transfer ->
-      [ "kind", `String "transfer"
-      ; "source_ref", `String source_ref
-      ; "source_incarnation", `Intlit (Int64.to_string transfer.source_incarnation)
-      ; "operator_operation_id", `String transfer.operator_operation_id
-      ; "from_keeper", `String transfer.from_keeper
-      ; "to_keeper", `String transfer.to_keeper
-      ; "target_trace_id", `String (Keeper_id.Trace_id.to_string transfer.target_trace_id)
-      ]
-    | Ack_source_terminal terminal ->
-      let receipt_fields =
-        match terminal.source_receipt with
-        | Fusion_terminal _ -> [ "source_receipt_kind", `String "fusion" ]
-        | Hitl_terminal _ -> [ "source_receipt_kind", `String "hitl" ]
-        | Turn_completed -> [ "source_receipt_kind", `String "turn_completed" ]
-      in
+  | Transfer_accepted transfer ->
+    Ref.transfer ~source_ref ~source_incarnation:transfer.source_incarnation
+      ~operator_operation_id:transfer.operator_operation_id ~from_keeper:transfer.from_keeper
+      ~to_keeper:transfer.to_keeper ~target_trace_id:transfer.target_trace_id
+  | Ack_source_terminal terminal ->
+    let kind = match terminal.source_receipt with
+      | Fusion_terminal _ -> "fusion"
+      | Hitl_terminal _ -> "hitl"
+      | Turn_completed -> "turn_completed"
+    in
+    Ref.digest
       [ "kind", `String "source_terminal"
       ; "source_ref", `String source_ref
       ; "source_incarnation", `Intlit (Int64.to_string terminal.source_incarnation)
       ; "operator_operation_id", `String terminal.operator_operation_id
+      ; "source_receipt_kind", `String kind
       ]
-      @ receipt_fields
-  in
-  `Assoc (("schema", `String "keeper.event_queue.transition_ref.v1") :: fields)
-  |> Yojson.Safe.to_string
-  |> Agent_core_sha256.digest_string
-  |> Agent_core_sha256.to_hex
 ;;
 
 let witness_of_receipt receipt =

@@ -386,9 +386,118 @@ let test_compact_witness () =
       Alcotest.(check bool) "witness binds the producer" true (Result.is_error (send base_path changed))
     | _ -> Alcotest.fail "expected approval")
 
+let prepare_transfer base_path =
+  let source = approved "task-outgoing" in
+  check Verdict_pending (send base_path source);
+  let selection = List.hd (pending base_path) in
+  let transfer : P.accepted_transfer =
+    { source; source_incarnation = selection.admitted_revision
+    ; operator_operation_id = "handoff"; from_keeper = keeper_name; to_keeper = "target"
+    ; target_trace_id = ok (Keeper_id.Trace_id.of_string "target-trace") } in
+  transfer
+
+let test_refuse_wrong_owner () =
+  with_workspace (fun base_path ->
+    let transfer = { (prepare_transfer base_path) with from_keeper = "different" } in
+    let state = load base_path in
+    let changed = ref false in
+    let journal = Filename.concat (directory base_path) P.transition_wal_filename in
+    let bytes () = if Sys.file_exists journal then wal base_path else "" in
+    let before = bytes () in
+    let result = P.transfer_pending_accepted_result ~base_path ~keeper_name ~applied_at:3.
+        ~after_commit:(fun _ -> changed := true) ~transfer () in
+    Alcotest.(check bool) "another Keeper cannot remove this post" true (Result.is_error result);
+    Alcotest.(check bool) "no cell publication" false !changed;
+    Alcotest.(check string) "no new journal entry" before (bytes ());
+    Alcotest.(check bool) "same pending selection" true (load base_path = state))
+
+type transfer_file = Outbox | Current | Compact | Fingerprint | Row | Pre_state | Target
+
+let test_damaged_transfer surface () =
+  with_workspace (fun base_path ->
+    let transfer = prepare_transfer base_path in
+    let source = transfer.source in
+    (match ok (P.transfer_pending_accepted_result ~base_path ~keeper_name ~applied_at:3.
+                 ~transfer ()) with
+     | Transition_applied _ -> ()
+     | _ -> Alcotest.fail "expected transfer");
+    let original_snapshot = Filename.concat (directory base_path) P.snapshot_filename in
+    let journal = Filename.concat (directory base_path) P.transition_wal_filename in
+    let owner, path, field, replacement =
+      match surface with
+      | Target ->
+        let owner = transfer.to_keeper in
+        (match ok (P.project_accepted_transfer_guarded_result ~base_path ~keeper_name:owner
+                    ~authorize_first_projection:(fun () -> Ok ()) ~after_commit:ignore ~transfer) with
+         | Transfer_projection_result Transfer_projected -> ()
+         | _ -> Alcotest.fail "expected target publication");
+        let target = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) owner in
+        ignore (ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name:owner));
+        owner, Filename.concat target P.snapshot_filename, "to_keeper", "different"
+      | Outbox ->
+        (* A first transfer can live only in the WAL. Commit a sibling
+           to materialize an exact outbox copy before changing that copy. *)
+        ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name unrelated));
+        keeper_name, original_snapshot, "from_keeper", "different"
+      | Current ->
+        ok (project base_path);
+        keeper_name, original_snapshot, "from_keeper", "different"
+      | Row ->
+        Unix.unlink original_snapshot;
+        keeper_name, journal, "from_keeper", "different"
+      | Pre_state | Compact | Fingerprint ->
+        ok (project base_path);
+        check Verdict_pending (send base_path (approved "task-another"));
+        complete base_path;
+        if surface = Pre_state then (
+          Unix.unlink original_snapshot;
+          keeper_name, journal, "from_keeper", "different")
+        else (
+          ok (P.project_transition_outbox_result ~base_path ~keeper_name
+              ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> true));
+          Unix.unlink (receipt_path base_path source);
+          if surface = Compact then keeper_name, original_snapshot, "from_keeper", "different"
+          else keeper_name, original_snapshot, "transition_ref", String.make 64 '0')
+    in
+    let rec corrupt = function
+      | `Assoc fields -> `Assoc (List.map (fun (name, value) ->
+          name, if String.equal name field then `String replacement else corrupt value) fields)
+      | `List items -> `List (List.map corrupt items)
+      | value -> value in
+    let read () = In_channel.with_open_bin path In_channel.input_all in
+    let original = read () in
+    ignore (ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name:owner));
+    let encoded = Yojson.Safe.from_string original in
+    let changed = corrupt encoded in
+    Alcotest.(check bool) "fixture changed a typed transfer" false (Yojson.Safe.equal changed encoded);
+    let bytes = Yojson.Safe.to_string changed ^ "\n" in
+    ok (Fs_compat.save_file_atomic path bytes);
+    Alcotest.(check bool) "read-only observation rejects contradictory transfer" true
+      (Result.is_error (P.validate_existing_state_read_only_result ~base_path ~keeper_name:owner));
+    Alcotest.(check bool) "recovery rejects contradictory transfer" true
+      (Result.is_error (P.load_state_result ~base_path ~keeper_name:owner));
+    if surface <> Target then (
+      Alcotest.(check bool) "not a receipt for this Keeper" true (Result.is_error (send base_path source));
+      Alcotest.(check bool) "cannot project another owner's transfer" true
+        (Result.is_error (project base_path));
+      Alcotest.(check bool) "no permanent digest of a damaged transfer" false
+        (Sys.file_exists (receipt_path base_path source)));
+    Alcotest.(check string) "original evidence retained" bytes (read ());
+    ok (Fs_compat.save_file_atomic path original);
+    ignore (ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name:owner)))
+
 let () =
   Alcotest.run "Task verdict receipts"
-    [ "replay",
+    [ "owner",
+      [ Alcotest.test_case "reject before journal append" `Quick test_refuse_wrong_owner
+      ; Alcotest.test_case "transfer outbox" `Quick (test_damaged_transfer Outbox)
+      ; Alcotest.test_case "current receipt" `Quick (test_damaged_transfer Current)
+      ; Alcotest.test_case "compact receipt" `Quick (test_damaged_transfer Compact)
+      ; Alcotest.test_case "transfer fingerprint" `Quick (test_damaged_transfer Fingerprint)
+      ; Alcotest.test_case "journal entry" `Quick (test_damaged_transfer Row)
+      ; Alcotest.test_case "journal pre-state" `Quick (test_damaged_transfer Pre_state)
+      ; Alcotest.test_case "target projection" `Quick (test_damaged_transfer Target) ]
+    ; "replay",
       [ Alcotest.test_case "a visible digest needs its own confirmation" `Quick
           test_visible_import_requires_confirmation
       ; Alcotest.test_case "confirm only the pending incarnation" `Quick test_reconfirm_pending

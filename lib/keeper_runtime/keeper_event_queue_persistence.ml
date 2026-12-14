@@ -563,6 +563,43 @@ type primary_snapshot =
   | Primary_absent
   | Primary_current of State.t
 
+module Transfer_owner = Keeper_event_queue_transition_laws.TransferOwner
+
+let accepts_transfer owner side (transfer : State.accepted_transfer) =
+  Transfer_owner.accepts String.equal side (keeper_name_of_owner owner)
+    transfer.from_keeper transfer.to_keeper
+;;
+
+let transition_belongs_to owner (receipt : State.transition_receipt) =
+  match receipt.transition with
+  | Transfer_accepted transfer -> accepts_transfer owner Outgoing transfer
+  | Cancel_accepted _ | Ack_source_terminal _ -> true
+;;
+
+let projected_belongs_to owner = function
+  | State.Current_receipt receipt -> transition_belongs_to owner receipt
+  | State.Projected_witness witness ->
+    match witness.kind with
+    | Projected_transfer { from_keeper; to_keeper; _ } ->
+      Transfer_owner.accepts String.equal Outgoing (keeper_name_of_owner owner) from_keeper to_keeper
+    | Projected_cancel _ | Projected_fusion_terminal
+    | Projected_hitl_terminal | Projected_turn_completed -> true
+;;
+
+(* Bind the decoded state to its storage owner before caching it or using
+   a WAL pre-state. Accepted target projections retain the original source
+   Keeper and must be checked in the opposite direction. *)
+let owned_state_of_yojson owner json =
+  let open Result.Syntax in
+  let* state = State.of_yojson json in
+  if List.for_all (projected_belongs_to owner) (State.projected_dispositions state)
+     && List.for_all (fun (entry : State.outbox_entry) -> transition_belongs_to owner entry.receipt)
+          (State.transition_outbox state)
+     && List.for_all (accepts_transfer owner Incoming) (State.accepted_transfer_projections state)
+  then Ok state
+  else Error "event queue transfer does not belong to this Keeper"
+;;
+
 let read_primary_current_unlocked ?(after_read = fun () -> ()) owner =
   let path = snapshot_path_of_owner owner in
   Atomic.incr snapshot_cache_read_counter;
@@ -589,7 +626,7 @@ let read_primary_current_unlocked ?(after_read = fun () -> ()) owner =
     (match schema_field json with
      | Error message -> decode_error message
      | Ok () ->
-       (match State.of_yojson json with
+       (match owned_state_of_yojson owner json with
         | Ok state ->
           remember_snapshot ~stat path state;
           Ok (Primary_current state)
@@ -665,9 +702,11 @@ let transition_wal_entry_of_json owner = function
                && String.equal keeper_name (keeper_name_of_owner owner))
           then Error "transition WAL row owner does not match its Keeper lane"
           else
-            Result.bind (State.of_yojson pre_state) (fun pre_state ->
+            Result.bind (owned_state_of_yojson owner pre_state) (fun pre_state ->
               Result.bind (State.outbox_entry_of_yojson entry) (fun outbox_entry ->
-                validate_transition_wal_row pre_state outbox_entry))
+                if transition_belongs_to owner outbox_entry.receipt
+                then validate_transition_wal_row pre_state outbox_entry
+                else Error "transition WAL transfer does not belong to this Keeper"))
         | _ -> Error "transition WAL row fields are not exact")
      | Some (`String schema) ->
        Error (Printf.sprintf "unsupported transition WAL schema: %s" schema)
@@ -1684,7 +1723,8 @@ let project_accepted_transfer_guarded_result
       ~keeper_name
       ~transfer
   =
-  if not (String.equal transfer.to_keeper keeper_name)
+  if not (Transfer_owner.accepts String.equal Incoming keeper_name transfer.from_keeper
+            transfer.to_keeper)
   then Error "target transfer projection owner does not match the durable queue owner"
   else
     commit_transform ~schedule_changed:(is_scheduled_source transfer.source)
@@ -1969,7 +2009,9 @@ let transfer_pending_accepted_result
     ~keeper_name
     ~what:"pending accepted transfer"
     (fun owner state ->
-       commit_transition_unlocked
+       if not (accepts_transfer owner Outgoing transfer)
+       then Error "source transfer owner does not match the durable queue owner"
+       else commit_transition_unlocked
          owner
          ~after_commit
          (State.transfer_pending_accepted

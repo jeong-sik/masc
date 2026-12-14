@@ -480,6 +480,16 @@ let witness_of_yojson json =
   then Error "projected disposition post id must not be empty"
   else if not (is_sha256 transition_ref && is_sha256 source_ref)
   then Error "projected disposition references must be lowercase sha256"
+  else if
+    match kind with
+    | Projected_transfer { from_keeper; to_keeper; target_trace_id } ->
+      let expected = Keeper_event_queue_transition_reference.transfer
+        ~source_ref ~source_incarnation ~operator_operation_id ~from_keeper ~to_keeper
+        ~target_trace_id in
+      not (String.equal expected transition_ref)
+    | Projected_cancel _ | Projected_fusion_terminal
+    | Projected_hitl_terminal | Projected_turn_completed -> false
+  then Error "projected transfer does not match its transition reference"
   else if not (String.equal transition_id expected_transition_id)
   then Error "projected disposition transition id mismatch"
   else if not (String.equal event_id (event_id_of_transition transition_id))

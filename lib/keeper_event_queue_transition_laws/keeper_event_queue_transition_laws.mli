@@ -1,4 +1,8 @@
 
+val negb : bool -> bool
+
+
+
 val forallb : ('a1 -> bool) -> 'a1 list -> bool
 
 type transition_kind =
@@ -158,4 +162,13 @@ module Occurrence :
   val select : count_class -> bool -> bool -> selection_decision
 
   val restore : ('a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option
+ end
+
+module TransferOwner :
+ sig
+  type side =
+  | Outgoing
+  | Incoming
+
+  val accepts : ('a1 -> 'a1 -> bool) -> side -> 'a1 -> 'a1 -> 'a1 -> bool
  end

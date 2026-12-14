@@ -69,3 +69,7 @@ Print Assumptions Occurrence.restored_has_evidence.
 Print Assumptions Occurrence.restored_has_origin.
 Print Assumptions Occurrence.no_unmatched_delivery.
 Print Assumptions Occurrence.preserve_original.
+Print Assumptions TransferOwner.accepts_iff.
+Print Assumptions TransferOwner.distinct_authorities.
+Print Assumptions TransferOwner.forwarding.
+Print Assumptions TransferOwner.same_owner_is_invalid.

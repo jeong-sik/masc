@@ -888,3 +888,55 @@ Qed.
 
 End Reconstruction.
 End Occurrence.
+
+(** Each queue stores a transfer in one of two roles. Projection on the
+    receiving side preserves its original sender. Never interpret that copy
+    as evidence that the receiver passed the source onward. *)
+Module TransferOwner.
+
+Inductive side := Outgoing | Incoming.
+
+Section Owners.
+Context {A : Type} (eqb : A -> A -> bool).
+
+Definition accepts side owner sender target :=
+  negb (eqb sender target) &&
+  match side with
+  | Outgoing => eqb owner sender
+  | Incoming => eqb owner target
+  end.
+
+Hypothesis reflects : forall a b, eqb a b = true <-> a = b.
+
+Theorem accepts_iff role owner sender target :
+  accepts role owner sender target = true <->
+  sender <> target /\ owner = (match role with Outgoing => sender | Incoming => target end).
+Proof.
+  assert (NE : negb (eqb sender target) = true <-> sender <> target).
+  { pose proof (reflects sender target) as E. destruct (eqb sender target); simpl; intuition congruence. }
+  destruct role; unfold accepts; rewrite andb_true_iff, NE, reflects; tauto.
+Qed.
+
+Theorem distinct_authorities owner sender target :
+  accepts Outgoing owner sender target = true ->
+  accepts Incoming owner sender target = false.
+Proof.
+  rewrite accepts_iff. intros [NE ->].
+  destruct (accepts Incoming sender sender target) eqn:E; [|reflexivity].
+  rewrite accepts_iff in E. intuition congruence.
+Qed.
+
+Theorem forwarding original owner next :
+  accepts Incoming owner original owner = true ->
+  accepts Outgoing owner owner next = true ->
+  original <> owner /\ owner <> next.
+Proof. rewrite !accepts_iff. intuition. Qed.
+
+Theorem same_owner_is_invalid role owner :
+  accepts role owner owner owner = false.
+Proof.
+  unfold accepts. rewrite (proj2 (reflects owner owner) eq_refl). reflexivity.
+Qed.
+
+End Owners.
+End TransferOwner.

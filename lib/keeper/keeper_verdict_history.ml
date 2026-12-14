@@ -35,7 +35,9 @@ let verdict_post (source : Q.stimulus) =
   | Delegate_completed _ | Composition_completed _ | Owned_job_completed _ -> None
 
 let belongs_to_owner ~keeper_name = function
-  | State.Transfer_accepted transfer -> String.equal transfer.from_keeper keeper_name
+  | State.Transfer_accepted transfer ->
+    Keeper_event_queue_transition_laws.TransferOwner.accepts String.equal Outgoing keeper_name
+      transfer.from_keeper transfer.to_keeper
   | State.Cancel_accepted _ | State.Ack_source_terminal _ -> true
 
 let add_receipt ~keeper_name ~encode day (metadata : Wire.current_row_metadata)

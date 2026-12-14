@@ -536,19 +536,6 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
     }
   }
 
-  const downloadArtifact = (current: ArtifactDocumentData) => {
-    if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
-    const ext = current.artifact.format === 'html' ? 'html' : 'md'
-    const mime = current.artifact.format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
-    const blob = new Blob([current.content], { type: mime })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `${current.artifact.id}-r${current.artifact.revision}.${ext}`
-    a.click()
-    URL.revokeObjectURL(url)
-  }
-
   const activeHtmlHydration = htmlDocKey && htmlHydration?.key === htmlDocKey ? htmlHydration : null
   const rawHtmlPreviewSource = doc !== null
     && doc.artifact.format === 'html'
@@ -561,6 +548,26 @@ export function ArtifactsTab(props: WorkspaceViewProps) {
       : null),
     [rawHtmlPreviewSource, foundationTheme],
   )
+
+  // An HTML download is the page the preview shows: foundation styles, synthesized
+  // charts and inlined images, so it reads the same when opened from disk. Copy keeps
+  // the stored bytes for reuse.
+  const downloadArtifact = (current: ArtifactDocumentData) => {
+    if (typeof document === 'undefined' || typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') return
+    const isHtml = current.artifact.format === 'html'
+    const ext = isHtml ? 'html' : 'md'
+    const mime = isHtml ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8'
+    const body = isHtml
+      ? (preparedHtmlSrcDoc ?? prepareArtifactHtmlPreview(current.content, foundationTheme))
+      : current.content
+    const blob = new Blob([body], { type: mime })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `${current.artifact.id}-r${current.artifact.revision}.${ext}`
+    a.click()
+    URL.revokeObjectURL(url)
+  }
 
   const renderHtmlPreview = (current: ArtifactDocumentData) => {
     if (needsHtmlMediaHydration && activeHtmlHydration === null) {

@@ -1240,7 +1240,7 @@ let test_same_phase_ignores_retry_details () =
 (* RFC a-keeper-has-its-own-slack-app §3.3: a Keeper app that did not
    start, or closed, is named in the connector's error, one line each. *)
 let test_keeper_app_problems_name_each_keeper () =
-  Apps.set_keeper_apps ~folder_problems:[ Apps.Stray_file "Sangsu.toml" ]
+  Apps.set_keeper_apps ~folder_problems:[ Apps.Stray_file "Terra.toml" ]
     [ ("bound", Apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
     ; ("closing", Apps.Starting { bot_token = "xoxb-closing" })
     ; ("verifying", Apps.Starting { bot_token = "xoxb-verifying" })
@@ -1248,7 +1248,7 @@ let test_keeper_app_problems_name_each_keeper () =
   Apps.set_connection (Slack_app.Keeper_app { keeper_name = "closing" })
     (S.Failed (Slack_app.Rejected (Slack_app.Network "down")));
   check (list string) "the folder's problems, then one line for each Keeper app that is not running"
-    [ "Slack app file Sangsu.toml names no Keeper; it is not opened"
+    [ "Slack app file Terra.toml names no Keeper; it is not opened"
     ; "Slack app of bound: shared-app binding rows still name this Keeper (channels C1)"
     ; "Slack app of closing: closed: refused: network: down"
     ]

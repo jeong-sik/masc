@@ -453,20 +453,24 @@ let test_runtime_editor_after_boot () =
       (fun () ->
         reset ();
         Unix.unsetenv env;
+        (* A config patch is checked against the AGENT_CORE capability catalog
+           and refused when it knows none of the provider/model pairs, so the
+           fixture names a catalogued pair: [deepseek] with "deepseek-v4-pro".
+           The endpoint is a closed local port; no request leaves the test. *)
         write_file_raw
           (Filename.concat base_path ".masc/config/runtime.toml")
           {|[runtime]
-default = "test_provider.test_model"
-[providers.test_provider]
+default = "deepseek.test_model"
+[providers.deepseek]
 display-name = "Test Provider"
 protocol = "openai-compatible-http"
 endpoint = "http://127.0.0.1:1"
 [models.test_model]
-api-name = "test-model"
+api-name = "deepseek-v4-pro"
 max-context = 8192
 tools-support = true
 streaming = true
-[test_provider.test_model]
+[deepseek.test_model]
 is-default = true
 max-concurrent = 1
 [transport]
@@ -536,23 +540,24 @@ let test_connector_runtime_schema_validation_and_hot_sync () =
        with_temp_workspace (fun config ->
          let base_path = config.Workspace.base_path in
          let runtime_toml_path = Filename.concat base_path ".masc/config/runtime.toml" in
+         (* A catalogued pair, for the same reason as in the editor test. *)
          write_file_raw
            runtime_toml_path
            "[runtime]\n\
-            default = \"test_provider.test_model\"\n\
+            default = \"deepseek.test_model\"\n\
             \n\
-            [providers.test_provider]\n\
+            [providers.deepseek]\n\
             display-name = \"Test Provider\"\n\
             protocol = \"openai-compatible-http\"\n\
             endpoint = \"http://127.0.0.1:1\"\n\
             \n\
             [models.test_model]\n\
-            api-name = \"test-model\"\n\
+            api-name = \"deepseek-v4-pro\"\n\
             max-context = 8192\n\
             tools-support = true\n\
             streaming = true\n\
             \n\
-            [test_provider.test_model]\n\
+            [deepseek.test_model]\n\
             is-default = true\n\
             max-concurrent = 1\n";
          let initial = Fs_compat.load_file runtime_toml_path in

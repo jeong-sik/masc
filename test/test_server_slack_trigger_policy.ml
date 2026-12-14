@@ -1169,14 +1169,14 @@ let test_resumed_slack_reply_waits_for_its_app () =
 let test_a_keeper_writes_with_its_own_apps_token () =
   with_env "SLACK_BOT_TOKEN" "xoxb-shared" @@ fun () ->
   Slack_apps.set_keeper_apps ~folder_problems:[]
-    [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" })
+    [ ("terra", Slack_apps.Starting { bot_token = "xoxb-terra" })
     ; ("luna", Slack_apps.Not_starting (Slack_app.Rows_remain { channels = [ "C1" ]; direct_messages = [] }))
     ];
-  let sangsu_app = Slack_app.Keeper_app { keeper_name = "sangsu" } in
+  let terra_app = Slack_app.Keeper_app { keeper_name = "terra" } in
   Fun.protect
     ~finally:(fun () ->
       Slack_apps.set_keeper_apps ~folder_problems:[] [];
-      Slack_apps.set_connection sangsu_app Slack_gateway_state.Disconnected)
+      Slack_apps.set_connection terra_app Slack_gateway_state.Disconnected)
   @@ fun () ->
   let token keeper_name =
     match Slack_apps.bot_token_for ~keeper_name with
@@ -1184,18 +1184,18 @@ let test_a_keeper_writes_with_its_own_apps_token () =
     | Error error -> "error: " ^ Slack_app.token_error_to_string error
   in
   check string "a verifying app writes nothing" "error: the Keeper's Slack app is not verified yet"
-    (token "sangsu");
+    (token "terra");
   let bot = { Slack_app.bot_user_id = "UTOKEN"; team_id = "T1"; bot_app_id = "A-TOKEN-TEST" } in
-  (match Slack_apps.claim_keeper_hello ~keeper_name:"sangsu" ~bot ~app_id:(Some "A-TOKEN-TEST") with
+  (match Slack_apps.claim_keeper_hello ~keeper_name:"terra" ~bot ~app_id:(Some "A-TOKEN-TEST") with
    | Ok () -> ()
    | Error _ -> fail "the app did not open");
-  check string "an open app writes with its own token" "xoxb-sangsu" (token "sangsu");
+  check string "an open app writes with its own token" "xoxb-terra" (token "terra");
   check string "a Keeper whose rows remain writes with the shared token" "xoxb-shared" (token "luna");
   check string "so does a Keeper with no app file" "xoxb-shared" (token "nobody");
-  Slack_apps.set_connection sangsu_app
+  Slack_apps.set_connection terra_app
     (Slack_gateway_state.Failed (Slack_app.Rejected (Slack_app.Network "down")));
   check string "a closed app writes nothing"
-    "error: the Keeper's Slack app is closed: refused: network: down" (token "sangsu");
+    "error: the Keeper's Slack app is closed: refused: network: down" (token "terra");
   with_env "SLACK_BOT_TOKEN" "" (fun () ->
     check string "no shared token" "error: SLACK_BOT_TOKEN is unset or empty" (token "nobody"))
 
@@ -1266,7 +1266,7 @@ let test_app_files_decide_which_apps_start () =
       ; ("borrower", tokens "xapp-own" "xoxb-shared")
       ; ("twin-a", tokens "xapp-twin-a" "xoxb-twin")
       ; ("twin-b", tokens "xapp-twin-b" "xoxb-twin")
-      ; ("sangsu", tokens "xapp-sangsu" "xoxb-sangsu")
+      ; ("terra", tokens "xapp-terra" "xoxb-terra")
       ]
   in
   let label = function
@@ -1289,7 +1289,7 @@ let test_app_files_decide_which_apps_start () =
     ; ("borrower", "same token as the shared app")
     ; ("twin-a", "same token as twin-b")
     ; ("twin-b", "same token as twin-a")
-    ; ("sangsu", "starts with xoxb-sangsu")
+    ; ("terra", "starts with xoxb-terra")
     ]
     (List.map (fun (name, decision) -> (name, label decision)) decisions)
 
@@ -1339,18 +1339,18 @@ let test_a_thread_reply_is_a_turn_only_in_a_joined_thread () =
    this one it is ambient. *)
 let test_a_reply_to_another_apps_bot_is_ambient () =
   with_bound_slack @@ fun env sw base ->
-  Slack_apps.set_keeper_apps ~folder_problems:[] [ ("sangsu", Slack_apps.Starting { bot_token = "xoxb-sangsu" }) ];
+  Slack_apps.set_keeper_apps ~folder_problems:[] [ ("terra", Slack_apps.Starting { bot_token = "xoxb-terra" }) ];
   Fun.protect ~finally:(fun () -> Slack_apps.set_keeper_apps ~folder_problems:[] []) @@ fun () ->
-  let other_bot = { Slack_app.bot_user_id = "USANGSU"; team_id = "T123"; bot_app_id = "ASANGSU" } in
-  (match Slack_apps.claim_keeper_hello ~keeper_name:"sangsu" ~bot:other_bot ~app_id:(Some "ASANGSU") with
+  let other_bot = { Slack_app.bot_user_id = "UTERRA"; team_id = "T123"; bot_app_id = "ATERRA" } in
+  (match Slack_apps.claim_keeper_hello ~keeper_name:"terra" ~bot:other_bot ~app_id:(Some "ATERRA") with
    | Ok () -> ()
    | Error _ -> fail "the other Keeper's app did not open");
   let dispatched = ref 0 in
   let reply, _mention = thread_lanes env sw base ~dispatched in
   let to_other : Gw.slack_event =
     Gw.Message_create { channel_id = "C123"; thread_ts = Some "1710000700.000001"; user_id = "U123"
-      ; user_name = Some "operator"; text = "<@USANGSU> 봐 주세요"; ts = "1710000700.000002"
-      ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "USANGSU" ]; mentions_bot = false
+      ; user_name = Some "operator"; text = "<@UTERRA> 봐 주세요"; ts = "1710000700.000002"
+      ; parent_user_id = Some "UBOT"; mentioned_user_ids = [ "UTERRA" ]; mentions_bot = false
       ; bot_id = None; files = []; conversation = None; team_id = None; sender_team_id = None
       ; context_entities = [] } in
   expect_ingress (reply to_other);

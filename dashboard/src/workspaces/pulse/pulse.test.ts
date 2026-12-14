@@ -579,11 +579,34 @@ describe('PulseWorkspace DOM Integration', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/dashboard/shell')) {
+      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
         return json({
-          counts: { keepers: 2, configured_keepers: 2, tasks_done_24h: 9 },
-          scorecard_24h: { tasks_done_24h: 9, tasks_awaiting_verification: 2, turns_24h: 1250, cost_24h_usd: 0 },
-          groups: [{ group: 'Core', keeper_count: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }],
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: '0.1.0' },
+              counts: {
+                agents: 0,
+                tasks: 0,
+                tasksDone24h: 9,
+                keepers: 2,
+                configuredKeepers: 2,
+                totalRuntimes: 2,
+              },
+              scorecard24h: {
+                tasksDone24h: 9,
+                tasksAwaitingVerification: 2,
+                tasksInProgress: 0,
+                unansweredRejections: 0,
+                oldestUnansweredRejectionAt: null,
+                turns24h: 1250,
+                verificationsPassed24h: null,
+                verificationsRejected24h: null,
+                goalsCompleted24h: null,
+              },
+              groups: [{ group: 'Core', keeperCount: 2, keepers: ['code-reviewer-sister', 'e-masc-the-leader'] }],
+            },
+          },
         })
       }
       if (url.includes('/api/v1/gate/keepers')) {
@@ -719,7 +742,27 @@ describe('PulseWorkspace DOM Integration', () => {
           }]),
         })
       }
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
+        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
+      }
+      if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
+        return json({
+          data: {
+            boardPosts: {
+              posts: [{
+                postId: 'b1',
+                title: 'Review handoff',
+                body: 'Over to @e-masc-the-leader',
+                author: 'code-reviewer-sister',
+                hearth: null,
+                createdAtIso: '2026-12-07T00:00:00Z',
+                replyCount: 2,
+                metaJson: null,
+              }],
+            },
+          },
+        })
+      }
       if (url.startsWith('/graphql')) {
         return json({
           data: {
@@ -739,9 +782,6 @@ describe('PulseWorkspace DOM Integration', () => {
             },
           },
         })
-      }
-      if (url.includes('/api/v1/dashboard/board')) {
-        return json({ posts: [{ id: 'b1', title: 'Review handoff', body: 'Over to @e-masc-the-leader', author: 'code-reviewer-sister', comment_count: 2 }] })
       }
       if (url.includes('/api/v1/candle/ledger')) {
         return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: { ledger_state: 'missing', total_events: 0, policy: { configuration: 'off', disabled_reason: null, pricing_mode: 'off', half_life: { mode: 'off', half_life_hours: null } }, supply: { issued_milli: '0', burned_milli: '0', circulating_milli: '0', active_keepers: 0 } } })
@@ -818,13 +858,28 @@ describe('PulseWorkspace DOM Integration', () => {
           keepers: [{ name: `keeper-${revision}`, phase: 'idle', health: 'healthy', attention: { state: 'clear' } }],
         })
       }
-      if (path.includes('/api/v1/dashboard/board')) {
+      if (path.startsWith('/graphql') && path.includes('PulseDataBoardPostsQuery')) {
         return unavailable === 'all' ? fail() : json({
-          posts: [{ id: 'b1', title: `Handoff ${revision}`, body: 'Over to @code-reviewer-uncle', author: 'code-reviewer-sister', comment_count: 2 }],
+          data: {
+            boardPosts: {
+              posts: [{
+                postId: 'b1',
+                title: `Handoff ${revision}`,
+                body: 'Over to @code-reviewer-uncle',
+                author: 'code-reviewer-sister',
+                hearth: null,
+                createdAtIso: '2026-12-07T00:00:00Z',
+                replyCount: 2,
+                metaJson: null,
+              }],
+            },
+          },
         })
       }
       if (isKeeperToolApprovalsRead(path)) return json({ data: keeperToolApprovalsData() })
-      if (path.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (path.startsWith('/graphql') && path.includes('PulseDataKeeperAsksQuery')) {
+        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
+      }
       if (path.includes('/api/v1/runtime/resolved')) {
         return json({
           generated_at: '2026-12-02T00:00:00Z',
@@ -867,8 +922,35 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (path.includes('/api/v1/dashboard/shell')) {
-        return json({ scorecard_24h: { unanswered_rejections: 0, oldest_unanswered_rejection_at: null } })
+      if (path.startsWith('/graphql') && path.includes('PulseDataShellQuery')) {
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: null },
+              counts: {
+                agents: 0,
+                tasks: 0,
+                tasksDone24h: 0,
+                keepers: 0,
+                configuredKeepers: 0,
+                totalRuntimes: 0,
+              },
+              scorecard24h: {
+                tasksDone24h: 0,
+                tasksAwaitingVerification: 0,
+                tasksInProgress: 0,
+                unansweredRejections: 0,
+                oldestUnansweredRejectionAt: null,
+                turns24h: null,
+                verificationsPassed24h: null,
+                verificationsRejected24h: null,
+                goalsCompleted24h: null,
+              },
+              groups: [],
+            },
+          },
+        })
       }
       // The refresh button also asks the shell to read its three queues again.
       if (path.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
@@ -1033,8 +1115,25 @@ describe('PulseWorkspace DOM Integration', () => {
       requestedUrls.push(url)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/dashboard/shell')) {
-        return json({ counts: { keepers: 1, configured_keepers: 1, tasks_done_24h: 0 }, groups: [] })
+      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: null },
+              counts: {
+                agents: 0,
+                tasks: 0,
+                tasksDone24h: 0,
+                keepers: 1,
+                configuredKeepers: 1,
+                totalRuntimes: 1,
+              },
+              scorecard24h: null,
+              groups: [],
+            },
+          },
+        })
       }
       if (url.includes('/api/v1/gate/keepers')) {
         return json({
@@ -1053,7 +1152,10 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         })
       }
-      if (isKeeperToolApprovalsRead(url) || url.includes('/api/v1/keepers/asks')) {
+      if (
+        isKeeperToolApprovalsRead(url)
+        || (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery'))
+      ) {
         return new Response(JSON.stringify({ error: 'not found' }), { status: 404, headers: { 'Content-Type': 'application/json' } })
       }
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
@@ -1079,11 +1181,16 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(attn?.querySelector('[data-attention-unchecked="true"]')).not.toBeNull()
     })
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataShellQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataBoardPostsQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))).toBe(true)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataWorldMemoryQuery'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
-    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperAsksQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataRuntimeMetricsQuery'))).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
@@ -1111,7 +1218,9 @@ describe('PulseWorkspace DOM Integration', () => {
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(pending) })
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: [] })
+      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
+        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
+      }
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     }))
@@ -1141,8 +1250,18 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   // Pulse's own sources, and the three queues the shell reads.
-  // A workspace with no unanswered rejection, as the shell scorecard says it.
-  const NO_REJECTIONS = { unanswered_rejections: 0, oldest_unanswered_rejection_at: null }
+  // A workspace with no unanswered rejection, as Query.dashboardShell says it.
+  const NO_REJECTIONS = {
+    tasksDone24h: 0,
+    tasksAwaitingVerification: 0,
+    tasksInProgress: 0,
+    unansweredRejections: 0,
+    oldestUnansweredRejectionAt: null,
+    turns24h: null,
+    verificationsPassed24h: null,
+    verificationsRejected24h: null,
+    goalsCompleted24h: null,
+  }
   // A window with no verdict: what Query.taskLoop answers for a quiet workspace.
   const QUIET_LOOP = {
     __typename: 'TaskLoopSnapshot',
@@ -1163,7 +1282,7 @@ describe('PulseWorkspace DOM Integration', () => {
   const queueFetch = (own: {
     readonly pending?: readonly KeeperToolApprovalWaitFields[]
     readonly asks?: readonly unknown[]
-    readonly scorecard?: Readonly<Record<string, unknown>>
+    readonly scorecard?: Readonly<Record<string, unknown>> | null
     readonly shellStatus?: number
     readonly taskLoop?: Readonly<Record<string, unknown>>
   } = {}) =>
@@ -1171,17 +1290,39 @@ describe('PulseWorkspace DOM Integration', () => {
       const url = String(input)
       const json = (data: unknown) =>
         new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
-      if (url.includes('/api/v1/dashboard/shell')) {
+      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
         if (own.shellStatus !== undefined) {
           return new Response(JSON.stringify({ error: 'shell unavailable' }), {
             status: own.shellStatus,
             headers: { 'Content-Type': 'application/json' },
           })
         }
-        return json({ scorecard_24h: own.scorecard ?? NO_REJECTIONS })
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: null },
+              counts: {
+                agents: 0,
+                tasks: 0,
+                tasksDone24h: 0,
+                keepers: 0,
+                configuredKeepers: 0,
+                totalRuntimes: 0,
+              },
+              scorecard24h: own.scorecard === undefined ? NO_REJECTIONS : own.scorecard,
+              groups: [],
+            },
+          },
+        })
       }
       if (isKeeperToolApprovalsRead(url)) return json({ data: keeperToolApprovalsData(own.pending) })
-      if (url.includes('/api/v1/keepers/asks')) return json({ asks: own.asks ?? [] })
+      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
+        return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: own.asks ?? [] } } })
+      }
+      if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
+        return json({ data: { boardPosts: { posts: [] } } })
+      }
       if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
       if (url.includes('/graphql')) {
@@ -1251,7 +1392,13 @@ describe('PulseWorkspace DOM Integration', () => {
         question: 'Run the step?', askedAt: nowSec - 20, timeoutSec: 300,
       }],
       // Older than the Goal's last change: between the held calls and the Goal.
-      asks: [{ ask_id: 'ask-1', keeper: 'sample-keeper', asked_at: nowSec - 5400, questions: [{ question_id: 'q1', prompt: 'Which branch?' }] }],
+      asks: [{
+        askId: 'ask-1',
+        keeper: 'sample-keeper',
+        askedAt: nowSec - 5400,
+        questions: [{ prompt: 'Which branch?' }],
+        resolution: { __typename: 'KeeperAskOpen', open: true },
+      }],
     }))
     const onNavigate = vi.fn()
     const view = render(
@@ -1298,7 +1445,13 @@ describe('PulseWorkspace DOM Integration', () => {
 
   it('lists the rejections nobody has answered as one row that opens their filter in Work', async () => {
     const oldest = new Date(Date.now() - 2 * 3600 * 1000).toISOString()
-    vi.stubGlobal('fetch', queueFetch({ scorecard: { unanswered_rejections: 2, oldest_unanswered_rejection_at: oldest } }))
+    vi.stubGlobal('fetch', queueFetch({
+      scorecard: {
+        ...NO_REJECTIONS,
+        unansweredRejections: 2,
+        oldestUnansweredRejectionAt: oldest,
+      },
+    }))
     const onNavigate = vi.fn()
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${onNavigate} onInspect=${vi.fn()} />`,
@@ -1318,7 +1471,7 @@ describe('PulseWorkspace DOM Integration', () => {
   })
 
   it('does not call the queue empty when the scorecard names no count of unanswered rejections', async () => {
-    vi.stubGlobal('fetch', queueFetch({ scorecard: {} }))
+    vi.stubGlobal('fetch', queueFetch({ scorecard: null }))
     const view = render(
       html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
     )
@@ -1873,5 +2026,156 @@ describe('PulseWorkspace DOM Integration', () => {
     resolveManualRead(json({ data: { taskLoop: taskLoopOf(9) } }))
     await waitFor(() => expect(verdicts()).toBe('승인 9 · 반려 0 (반려 0%)'))
     await waitFor(() => expect(refreshButton.textContent?.trim()).toBe('새로고침'))
+  })
+
+  it('loads shell, board posts (with metaJson succession), and keeper asks via GraphQL without calling legacy REST routes', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-pulse-b2', role: 'admin' })
+    const requestedUrls: string[] = []
+    let asksUnavailable = false
+    let boardDown = false
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      const json = (data: unknown, status = 200) =>
+        new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/graphql') && url.includes('PulseDataShellQuery')) {
+        return json({
+          data: {
+            dashboardShell: {
+              generatedAt: '2026-12-07T00:00:00Z',
+              status: { project: 'masc', version: '0.12.0' },
+              counts: {
+                agents: 1,
+                tasks: 8,
+                tasksDone24h: 3,
+                keepers: 2,
+                configuredKeepers: 2,
+                totalRuntimes: 3,
+              },
+              scorecard24h: {
+                tasksDone24h: 3,
+                tasksAwaitingVerification: 1,
+                tasksInProgress: 2,
+                unansweredRejections: 1,
+                oldestUnansweredRejectionAt: '2026-12-06T20:00:00Z',
+                turns24h: 88,
+                verificationsPassed24h: 5,
+                verificationsRejected24h: 1,
+                goalsCompleted24h: 2,
+              },
+              groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] }],
+            },
+          },
+        })
+      }
+      if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
+        if (boardDown) return json({ error: 'board temporarily unavailable' }, 503)
+        return json({
+          data: {
+            boardPosts: {
+              posts: [{
+                postId: 'post-succ-1',
+                title: 'Succession handoff',
+                body: 'Handing off to @beta',
+                author: 'alpha',
+                hearth: 'ops',
+                createdAtIso: '2026-12-07T00:30:00Z',
+                replyCount: 4,
+                metaJson: JSON.stringify({ succession_parent_id: 'post-root-0' }),
+              }],
+            },
+          },
+        })
+      }
+      if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
+        if (asksUnavailable) {
+          return json({
+            data: {
+              keeperAsks: {
+                __typename: 'KeeperAsksUnavailable',
+                detail: 'ask log locked',
+              },
+            },
+          })
+        }
+        return json({
+          data: {
+            keeperAsks: {
+              __typename: 'KeeperAsksList',
+              asks: [
+                {
+                  askId: 'ask-open',
+                  keeper: 'alpha',
+                  askedAt: 1_795_200_000,
+                  questions: [{ prompt: 'Ship PR?' }],
+                  resolution: { __typename: 'KeeperAskOpen', open: true },
+                },
+                {
+                  askId: 'ask-closed',
+                  keeper: 'beta',
+                  askedAt: 1_795_199_000,
+                  questions: [{ prompt: 'Already answered' }],
+                  resolution: { __typename: 'KeeperAskAnswered', answeredAt: 1_795_199_500 },
+                },
+              ],
+            },
+          },
+        })
+      }
+      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+    }))
+
+    await loadPulseBundle('manual')
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/board'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(false)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataShellQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataBoardPostsQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperAsksQuery'))).toBe(true)
+
+    const bundle = readPulseBundle()
+    expect(bundle.shell).toMatchObject({
+      kind: 'value',
+      data: {
+        project: 'masc',
+        version: '0.12.0',
+        counts: { keepers: 2, configured_keepers: 2, tasks_done_24h: 3 },
+        scorecard: { unanswered_rejections: 1, oldest_unanswered_rejection_at: '2026-12-06T20:00:00Z', turns_24h: 88 },
+        groups: [{ group: 'Core', keeper_count: 2, keepers: ['alpha', 'beta'] }],
+      },
+    })
+    expect(bundle.board).toMatchObject({
+      kind: 'value',
+      data: [{
+        id: 'post-succ-1',
+        author: 'alpha',
+        hearth: 'ops',
+        created_at: '2026-12-07T00:30:00Z',
+        reply_count: 4,
+        succession_parent_id: 'post-root-0',
+      }],
+    })
+    expect(bundle.asks).toMatchObject({
+      kind: 'value',
+      data: [{
+        ask_id: 'ask-open',
+        keeper: 'alpha',
+        summary: 'Ship PR?',
+        created_at: 1_795_200_000,
+        question_count: 1,
+      }],
+    })
+
+    // Retryable 503 on board retains last posts; KeeperAsksUnavailable surfaces retryable failure.
+    asksUnavailable = true
+    boardDown = true
+    await loadPulseBundle('manual')
+    const afterFailure = readPulseBundle()
+    expect(afterFailure.board).toMatchObject({ kind: 'value', stale: true, refreshError: { status: 503 } })
+    expect(afterFailure.asks).toMatchObject({
+      kind: 'failed',
+      retryable: true,
+      error: { kind: 'server', status: 503, code: 'keeper_asks_unavailable', message: 'ask log locked' },
+    })
   })
 })

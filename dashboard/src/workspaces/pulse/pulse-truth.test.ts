@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { GoalSourceUnavailableError } from '../../api/dashboard-goals'
 import {
+  mapRelayPulseBoardPosts,
   mapRelayPulseGoals,
+  mapRelayPulseKeeperAsks,
+  mapRelayPulseShell,
   mapRelayPulseWorldMemory,
   mapRelayRuntimeMetrics24h,
   pulseApprovalsOf,
@@ -303,5 +306,280 @@ describe('mapRelayPulseWorldMemory', () => {
 
     const missingPayload = mapRelayPulseWorldMemory(null)
     expect(missingPayload.ok).toBe(false)
+  })
+})
+
+describe('mapRelayPulseShell', () => {
+  it('maps full DashboardShell fields including counts, scorecard24h, and groups', () => {
+    const res = mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: '0.12.0' },
+      counts: {
+        agents: 1,
+        tasks: 12,
+        tasksDone24h: 4,
+        keepers: 3,
+        configuredKeepers: 5,
+        totalRuntimes: 4,
+      },
+      scorecard24h: {
+        tasksDone24h: 4,
+        tasksAwaitingVerification: 2,
+        tasksInProgress: 3,
+        unansweredRejections: 1,
+        oldestUnansweredRejectionAt: '2026-12-06T22:00:00Z',
+        turns24h: 320,
+        verificationsPassed24h: 7,
+        verificationsRejected24h: 2,
+        goalsCompleted24h: 1,
+      },
+      groups: [
+        { group: 'Core', keeperCount: 2, keepers: ['alpha', 'beta'] },
+        { group: null, keeperCount: 1, keepers: ['gamma'] },
+      ],
+    })
+    expect(res).toEqual({
+      ok: true,
+      value: {
+        generated_at: '2026-12-07T00:00:00Z',
+        project: 'masc',
+        version: '0.12.0',
+        counts: {
+          agents: 1,
+          tasks: 12,
+          tasks_done_24h: 4,
+          keepers: 3,
+          configured_keepers: 5,
+          total_runtimes: 4,
+        },
+        scorecard: {
+          tasks_done_24h: 4,
+          tasks_awaiting_verification: 2,
+          tasks_in_progress: 3,
+          unanswered_rejections: 1,
+          oldest_unanswered_rejection_at: '2026-12-06T22:00:00Z',
+          turns_24h: 320,
+          verifications_passed_24h: 7,
+          verifications_rejected_24h: 2,
+          goals_completed_24h: 1,
+        },
+        groups: [
+          { group: 'Core', keeper_count: 2, keepers: ['alpha', 'beta'] },
+          { group: null, keeper_count: 1, keepers: ['gamma'] },
+        ],
+      },
+    })
+  })
+
+  it('keeps all scorecard fields null when scorecard24h is null and fails closed on invalid groups or null shell', () => {
+    const noScorecard = mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
+      scorecard24h: null,
+      groups: [],
+    })
+    expect(noScorecard.ok).toBe(true)
+    if (noScorecard.ok) {
+      expect(noScorecard.value.scorecard.unanswered_rejections).toBeNull()
+      expect(noScorecard.value.scorecard.oldest_unanswered_rejection_at).toBeNull()
+      expect(noScorecard.value.scorecard.turns_24h).toBeNull()
+    }
+
+    const mismatchedGroup = mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
+      scorecard24h: null,
+      groups: [{ group: 'Core', keeperCount: 2, keepers: ['alpha'] }],
+    })
+    expect(mismatchedGroup.ok).toBe(false)
+    if (!mismatchedGroup.ok) expect(mismatchedGroup.error.code).toBe('invalid_dashboard_shell')
+
+    const blankGroupName = mapRelayPulseShell({
+      generatedAt: '2026-12-07T00:00:00Z',
+      status: { project: 'masc', version: null },
+      counts: { agents: 0, tasks: 0, tasksDone24h: 0, keepers: 0, configuredKeepers: 0, totalRuntimes: 0 },
+      scorecard24h: null,
+      groups: [{ group: '   ', keeperCount: 1, keepers: ['alpha'] }],
+    })
+    expect(blankGroupName.ok).toBe(false)
+
+    expect(mapRelayPulseShell(null).ok).toBe(false)
+  })
+})
+
+describe('mapRelayPulseBoardPosts', () => {
+  it('maps posts with metaJson succession_parent_id, handles malformed metaJson gracefully, and skips blank ids', () => {
+    const res = mapRelayPulseBoardPosts({
+      posts: [
+        {
+          postId: '  ',
+          title: 'Ignored',
+          body: 'Blank postId',
+          author: 'alpha',
+          hearth: null,
+          createdAtIso: '2026-12-07T00:00:00Z',
+          replyCount: 0,
+          metaJson: null,
+        },
+        {
+          postId: 'p-1',
+          title: 'Succession note',
+          body: 'Continuing from @alpha',
+          author: 'beta',
+          hearth: 'ops',
+          createdAtIso: '2026-12-07T01:00:00Z',
+          replyCount: 3,
+          metaJson: JSON.stringify({ succession_parent_id: 'p-0' }),
+        },
+        {
+          postId: 'p-2',
+          title: 'Corrupt meta',
+          body: 'Still readable',
+          author: 'gamma',
+          hearth: null,
+          createdAtIso: '2026-12-07T02:00:00Z',
+          replyCount: 0,
+          metaJson: '{not valid json',
+        },
+      ],
+    })
+    expect(res).toEqual({
+      ok: true,
+      value: [
+        {
+          id: 'p-1',
+          title: 'Succession note',
+          body: 'Continuing from @alpha',
+          author: 'beta',
+          hearth: 'ops',
+          created_at: '2026-12-07T01:00:00Z',
+          reply_count: 3,
+          mentions: [],
+          succession_parent_id: 'p-0',
+        },
+        {
+          id: 'p-2',
+          title: 'Corrupt meta',
+          body: 'Still readable',
+          author: 'gamma',
+          hearth: null,
+          created_at: '2026-12-07T02:00:00Z',
+          reply_count: 0,
+          mentions: [],
+          succession_parent_id: null,
+        },
+      ],
+    })
+    expect(mapRelayPulseBoardPosts(null).ok).toBe(false)
+  })
+})
+
+describe('mapRelayPulseKeeperAsks', () => {
+  it('maps open asks, filters answered/withdrawn asks, falls back on empty prompts, and preserves question counts', () => {
+    const res = mapRelayPulseKeeperAsks({
+      __typename: 'KeeperAsksList',
+      asks: [
+        {
+          askId: 'ask-open-1',
+          keeper: 'alpha',
+          askedAt: NOW - 120,
+          questions: [{ prompt: '   ' }, { prompt: 'Approve deploy?' }],
+          resolution: { __typename: 'KeeperAskOpen', open: true },
+        },
+        {
+          askId: 'ask-open-empty',
+          keeper: 'beta',
+          askedAt: NOW - 60,
+          questions: [],
+          resolution: { __typename: 'KeeperAskOpen', open: true },
+        },
+        {
+          askId: 'ask-answered',
+          keeper: 'gamma',
+          askedAt: NOW - 300,
+          questions: [{ prompt: 'Done?' }],
+          resolution: { __typename: 'KeeperAskAnswered', answeredAt: NOW - 10 },
+        },
+        {
+          askId: 'ask-withdrawn',
+          keeper: 'delta',
+          askedAt: NOW - 400,
+          questions: [{ prompt: 'Nevermind' }],
+          resolution: { __typename: 'KeeperAskWithdrawn', withdrawnAt: NOW - 20 },
+        },
+      ],
+    })
+    expect(res).toEqual({
+      ok: true,
+      value: [
+        {
+          ask_id: 'ask-open-1',
+          keeper: 'alpha',
+          summary: 'Approve deploy?',
+          created_at: NOW - 120,
+          question_count: 2,
+        },
+        {
+          ask_id: 'ask-open-empty',
+          keeper: 'beta',
+          summary: 'Keeper 응답 대기',
+          created_at: NOW - 60,
+          question_count: 1,
+        },
+      ],
+    })
+  })
+
+  it('maps KeeperAsksUnavailable (retryable 503), KeeperAsksNotFound (404), and fails closed on %other union/resolution', () => {
+    const unavailable = mapRelayPulseKeeperAsks({
+      __typename: 'KeeperAsksUnavailable',
+      detail: 'asks log unreadable',
+    })
+    expect(unavailable.ok).toBe(false)
+    if (!unavailable.ok) {
+      expect(unavailable.error).toMatchObject({
+        kind: 'server',
+        status: 503,
+        code: 'keeper_asks_unavailable',
+        message: 'asks log unreadable',
+        retryable: true,
+      })
+    }
+
+    const notFound = mapRelayPulseKeeperAsks({
+      __typename: 'KeeperAsksNotFound',
+      keeperName: 'ghost',
+      detail: 'keeper has no recorded questions',
+    })
+    expect(notFound.ok).toBe(false)
+    if (!notFound.ok) {
+      expect(notFound.error).toMatchObject({
+        kind: 'not_found',
+        status: 404,
+        code: 'keeper_asks_not_found',
+        retryable: false,
+      })
+    }
+
+    const unknownResult = mapRelayPulseKeeperAsks({ __typename: '%other' })
+    expect(unknownResult.ok).toBe(false)
+    if (!unknownResult.ok) expect(unknownResult.error.code).toBe('invalid_keeper_asks')
+
+    const unknownResolution = mapRelayPulseKeeperAsks({
+      __typename: 'KeeperAsksList',
+      asks: [{
+        askId: 'ask-future',
+        keeper: 'alpha',
+        askedAt: NOW,
+        questions: [{ prompt: 'Q?' }],
+        resolution: { __typename: '%other' },
+      }],
+    })
+    expect(unknownResolution.ok).toBe(false)
+    if (!unknownResolution.ok) expect(unknownResolution.error.code).toBe('invalid_keeper_asks')
+
+    expect(mapRelayPulseKeeperAsks(null).ok).toBe(false)
   })
 })

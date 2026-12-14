@@ -143,6 +143,25 @@ describe('Workspace connector activity', () => {
     expect(rows.filter(r => r.scopes.length).map(r => r.entry.ts)).toEqual([1, 2, 3, 5])
   })
 
+  it('keeps searches with multiple repositories global and selects PR methods independently', () => {
+    const rows = connectorCalls(source, [
+      call(1, { tool: 'github_search_branches', input: { owner: 'Org', repo_name: 'app' } }),
+      call(2, { tool: 'github_search', input: { org: 'Org', repository_name: ['app'] } }),
+      call(3, { tool: 'github_search_prs', input: { repository_full_name: ['org/app', 'ORG/App'] } }),
+      call(4, { tool: 'github_search_issues', input: { repository_url: ['https://github.com/org/app', 'https://github.com/other/app'] } }),
+      call(5, { tool: 'github_pull_request_read', input: { method: 'get_reviews' } }),
+      call(6, { tool: 'github_pull_request_read', input: { method: 'get_diff' } }),
+      call(7, { tool: 'github_pull_request_read', input: { method: 'not_a_registered_method' } }),
+    ])
+    const key = rows[0]!.scopes[0]!.key
+    expect(filterCalls(rows, { scopes: [key] }).map(r => r.entry.ts)).toEqual([3, 2, 1])
+    const methods = timelineOptions(rows, { services: ['github'] }).tools
+    const reviewKey = [...methods].find(([, label]) => label === 'PR 리뷰')![0]
+    expect(filterCalls(rows, { tool: reviewKey })).toEqual([rows[4]])
+    expect(filterCalls(rows, { query: 'get_diff' })).toEqual([rows[5]])
+    expect(filterCalls(rows, { query: 'not_a_registered_method' })).toEqual([])
+  })
+
   it('filters the local hour including midnight across days and keeps the other hours available', () => {
     const day = new Date(2026, 11, 10, 0, 0, 0).valueOf() / 1000
     const rows = connectorCalls(source, [call(day - 1), call(day), call(day + 3600), call(day + 86400), call(0)])

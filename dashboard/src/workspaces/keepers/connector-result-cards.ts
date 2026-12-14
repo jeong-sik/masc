@@ -262,6 +262,10 @@ function ResultRow({ item, service, index }: {
       ${item.changes && html`<div className="cp-row">
         <${ConnectorChangeView} changes=${item.changes} />
       </div>`}
+      ${!!item.replies?.length && html`<details className="cp-replies">
+        <summary>답글 ${item.replies.length}개</summary>
+        <${Cards} items=${item.replies} service=${service} />
+      </details>`}
       ${!!item.reactions?.length && html`<div className="cr-reactions" role="group" aria-label="메시지 반응">
         ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${':' + name + ':'}>
           ${slackEmoji(name)} ${count}</span>`)}
@@ -345,9 +349,9 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
       ${result.kind === 'document' && html`<${ConnectorReader} doc=${result} />`}
       ${result.kind === 'list' && html`
         ${result.page?.total !== undefined
-          ? html`<p className="cr-page-count">현재 페이지 ${result.items.length.toLocaleString()}건 · 전체 ${result.page.total.toLocaleString()}건</p>`
+          ? html`<p className="cr-page-count">현재 페이지 ${result.items.length.toLocaleString()}건 · ${result.page.incomplete ? '확인된' : '전체'} ${result.page.total.toLocaleString()}건</p>`
           : result.items.length === 0 && !result.page?.excluded && html`<p>${result.page
-            ? '이 페이지에는 항목이 없습니다.' : '검색 결과가 없습니다.'}</p>`}
+            ? '이 페이지에는 항목이 없습니다.' : result.emptyLabel ?? '검색 결과가 없습니다.'}</p>`}
         ${result.page?.excluded && html`<p className="cr-excluded">
           ${result.items.length === 0 && '표시할 대화가 없습니다. '}
           ${result.page.excluded.minimum

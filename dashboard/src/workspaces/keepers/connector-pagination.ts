@@ -1,15 +1,20 @@
 import { asRecord, asString } from '../../lib/json-coerce'
-import { isCount, type Service, type Row, type ListResult } from './connector-model'
+import { isCount, recordedArgs, type Service, type Row, type ListResult } from './connector-model'
 
 function hasLaterPage(current: unknown, pages: unknown) {
   return isCount(current) && current > 0 && isCount(pages) && current < pages
+}
+
+function githubCollection(row: Row) {
+  return [row.issues, row.items, row.jobs, row.workflow_runs, row.workflows, row.artifacts,
+    row.check_runs, row.labels, row.review_threads, row.comments, row.sub_issues, row.files].some(Array.isArray)
 }
 
 // Keep only the presence of a continuation, never the cursor itself.
 // Dropbox also returns a cursor on the last page, when has_more is false.
 function serviceHasMore(service: Service, row: Row): boolean {
   switch (service) {
-    case 'github': return (Array.isArray(row.issues) || Array.isArray(row.review_threads))
+    case 'github': return githubCollection(row)
       && asRecord(row.pageInfo)?.hasNextPage === true
     case 'slack': {
       const messages = asRecord(row.messages) ?? row
@@ -38,36 +43,14 @@ function serviceHasMore(service: Service, row: Row): boolean {
   }
 }
 
-const policyLabels = new Map([
-  ['SPAM', '스팸'], ['CONFIDENTIAL', '기밀'], ['ENCRYPTED', '암호화'],
-  ['SUSPICIOUS_SENDER', '발신자 보호 정책'], ['SUSPICIOUS_CONTENT', '콘텐츠 보호 정책'],
-  ['PROMPT_INJECTION_SUSPECTED', '콘텐츠 보호 정책'], ['DATA_PROTECTION_POLICY', '데이터 보호 정책'],
-])
-
-// Gmail counts omitted threads per reason. These are lower bounds, never a
-// continuation or a reason to retry. Keep unrecognized reasons out of the UI.
-function gmailExclusions(row: Row) {
-  const omitted = asRecord(row.omittedContent)
-  if (!omitted || !Array.isArray(row.threads)) return
-  if (!Array.isArray(omitted.omittedReasonCounts)) return {}
-  let minimum = 0
-  const reasons = new Set<string>()
-  const codes = new Set<string>()
-  for (const entry of omitted.omittedReasonCounts) {
-    const reason = asRecord(entry)
-    const count = reason?.omittedCount
-    const code = reason?.reason
-    if (!isCount(count) || typeof code !== 'string' || codes.has(code) || !isCount(minimum + count)) return {}
-    codes.add(code)
-    minimum += count
-    const label = policyLabels.get(code)
-    if (label && count) reasons.add(label)
-  }
-  return minimum > 0 ? { minimum, reasons: [...reasons] } : {}
-}
-
-export function pageInfo(service: Service, row: Row | null, view: ListResult): ListResult['page'] {
-  const page = view.page
+export function pageInfo(service: Service, row: Row | null, count: number, input?: unknown,
+  prior?: ListResult['page']): ListResult['page'] {
+  // A later page says nothing about the presence of a subsequent page.
+  const args = recordedArgs(input)
+  const continued = (isCount(args?.page) && args.page > 1) || !!asString(args?.pageToken)
+    || (service === 'github' && (!!asString(args?.after) || (!!row && githubCollection(row)
+      && asRecord(row.pageInfo)?.hasPreviousPage === true)))
+  const page = prior ?? (continued ? { more: false, incomplete: false } : undefined)
   if (!row) return page
   const more = page?.more === true || row.has_more === true || row.hasMore === true
     || serviceHasMore(service, row)
@@ -77,12 +60,10 @@ export function pageInfo(service: Service, row: Row | null, view: ListResult): L
   const incomplete = page?.incomplete === true || row.incompleteSearch === true || row.incomplete_results === true
     || (row.truncated === true && ['googlecalendar', 'gmail', 'microsoft', 'resend'].includes(service))
   // A total describes the entire query, not the position of the current page.
-  const reported = service === 'github' && [row.issues, row.items, row.jobs, row.workflow_runs,
-    row.check_runs, row.statuses, row.labels, row.review_threads].some(Array.isArray)
+  const reported = service === 'github' && githubCollection(row)
     ? row.total_count ?? row.totalCount
     : service === 'atlassian' && [row.issues, row.comments, row.results].some(Array.isArray) ? row.total : undefined
-  const total = isCount(reported) && reported > view.items.length ? reported : page?.total
-  const excluded = service === 'gmail' ? gmailExclusions(row) : undefined
-  if (!page && !more && !incomplete && total === undefined && !excluded) return
-  return { ...page, more, incomplete, total, excluded }
+  const total = isCount(reported) && reported > count ? reported : page?.total
+  if (!page && !more && !incomplete && total === undefined) return
+  return { ...page, more, incomplete, total }
 }

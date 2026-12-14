@@ -105,6 +105,7 @@ export interface FileChange {
 }
 export interface ChangeSet {
   readonly kind: 'changes'
+  readonly page?: ListResult['page']
   readonly files: readonly FileChange[]
   readonly title?: string
   readonly href?: string
@@ -131,6 +132,7 @@ export interface ConnectorItem {
   readonly [assigneeIdentity]?: string
   readonly durationMs?: number
   readonly steps?: readonly ActionStep[]
+  readonly replies?: readonly ConnectorItem[]
   readonly message?: readonly MessageBlock[]
   readonly recording?: Recording
   readonly properties?: readonly ProjectField[]
@@ -174,6 +176,7 @@ export interface SheetResult {
 }
 export interface ListResult {
   readonly kind: 'list'
+  readonly emptyLabel?: string
   readonly items: readonly ConnectorItem[]
   readonly page?: {
     readonly more: boolean
@@ -222,6 +225,8 @@ export interface AttachmentResult {
 export type Presentation = ChangeSet | SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
 
 export interface Template {
+  readonly methods?: ReadonlyMap<string, Pick<Template, 'operation' | 'decode' | 'diff'>>
+  readonly diff?: boolean
   readonly documentSource?: 'embedded' | 'drive'
   readonly service: Service
   readonly operation: string
@@ -237,6 +242,11 @@ export type Registration = readonly [string, Template]
 export function operations(service: Service, names: readonly string[], operation: string,
   decode: Template['decode']): Registration[] {
   return names.map(name => [`${service}_${name}`, { service, operation, decode }])
+}
+
+export function recordedArgs(input: unknown): Row | null {
+  if (typeof input !== 'string') return asRecord(input)
+  try { return asRecord(JSON.parse(input)) } catch { return null }
 }
 
 export function hasError(row: Row | null) {

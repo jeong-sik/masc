@@ -41,6 +41,8 @@ function FileReview({ changes }: { readonly changes: ChangeSet }) {
         ${changes.href ? html`<a href=${changes.href} target="_blank" rel="noopener noreferrer">
           <bdi>${changes.title ?? 'GitHub에서 열기'}</bdi><${ExternalLink} size=${13} aria-hidden="true" /></a>`
           : changes.title && html`<bdi>${changes.title}</bdi>`}
+        ${changes.page?.total !== undefined && html`<small>전체 ${changes.page.total.toLocaleString()}개</small>`}
+        ${changes.page?.more && html`<small>다음 페이지가 있습니다.</small>`}
         ${changes.incomplete && html`<small>일부 변경만 받았습니다.</small>`}
       </header>
       <div className="cc-layout">

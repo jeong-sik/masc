@@ -1363,17 +1363,15 @@ let test_evicted_marker_retention () =
 
 (* An eviction during a later put sweeps a stale marker on the shard it
    touched, so meta/<shard>/ cannot grow past the retention window without any
-   explicit maintenance call. *)
+   explicit maintenance call. Three PNGs that land in the same shard make the
+   later put's eviction hit the aged marker directly. *)
 let test_eviction_sweeps_stale_marker_on_put () =
   with_temp_base_path (fun base_path ->
     let store = A.create ~base_path in
-    let p1 = make_png ~width:4 ~height:4 ~seed:71 in
-    let p2 = make_png ~width:4 ~height:4 ~seed:72 in
-    let p3 = make_png ~width:4 ~height:4 ~seed:73 in
-    let put_eph ~now bytes =
+    let put_eph ?(max_entries = 1) ~now bytes =
       match
         A.put
-          ~ephemeral_max_entries:1
+          ~ephemeral_max_entries:max_entries
           ~now
           ~origin:A.Tool_capture
           ~created_by:"keeper:alpha"
@@ -1384,34 +1382,46 @@ let test_eviction_sweeps_stale_marker_on_put () =
       | Ok m -> m
       | Error err -> Alcotest.fail (A.put_error_to_string err)
     in
-    let m1 = put_eph ~now:100.0 p1 in
-    let m2 = put_eph ~now:200.0 p2 in
-    Alcotest.(check bool) "m1 evicted, marker written" true
-      (A.evicted_marker_exists store ~sha256:m1.sha256);
-    (* Age m1's marker file past the window (mtime is what the sweep compares). *)
-    let meta_dir =
-      Filename.concat
-        (Filename.concat (A.root_dir store) "meta")
-        (String.sub m1.sha256 0 2)
-    in
-    let marker = Filename.concat meta_dir (m1.sha256 ^ ".json.evicted") in
-    let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
-    (try Unix.utimes marker old old with Unix.Unix_error _ -> ());
-    (* A later put evicts m2 and sweeps the shard it touched; if m1's shard was
-       that one, m1's aged marker is already gone. Either way, after one full
-       sweep the aged marker is gone and the fresh one is kept. *)
-    let m3 = put_eph ~now:300.0 p3 in
-    Alcotest.(check bool) "m2 evicted by the third put" true
-      (A.evicted_marker_exists store ~sha256:m2.sha256);
-    (match A.prune_evicted_markers store ~now:(Unix.gettimeofday ()) with
-     | Ok _ -> ()
-     | Error err -> Alcotest.fail err);
-    Alcotest.(check bool) "aged m1 marker gone" false
-      (A.evicted_marker_exists store ~sha256:m1.sha256);
-    Alcotest.(check bool) "fresh m2 marker kept" true
-      (A.evicted_marker_exists store ~sha256:m2.sha256);
-    ignore m3;
-    ())
+    (* Find three seeds whose sha256 share a two-hex shard. Each probe is
+       stored with a large pin budget and then purged. *)
+    let shard_table : (string, int list) Hashtbl.t = Hashtbl.create 256 in
+    let picked = ref None in
+    let probe = ref 0 in
+    while !picked = None && !probe < 1500 do
+      let seed = 1000 + !probe in
+      incr probe;
+      let bytes = make_png ~width:4 ~height:4 ~seed in
+      let m = put_eph ~max_entries:100000 ~now:10.0 bytes in
+      let shard = String.sub m.sha256 0 2 in
+      let prev = match Hashtbl.find_opt shard_table shard with Some l -> l | None -> [] in
+      let next = seed :: prev in
+      Hashtbl.replace shard_table shard next;
+      if List.length next = 3 then picked := Some (shard, next);
+      ignore (A.delete_unreferenced store ~sha256:m.sha256)
+    done;
+    match !picked with
+    | None -> Alcotest.fail "no three same-shard PNG seeds found in 1500 probes"
+    | Some (shard, seeds) ->
+      let pick i = List.nth seeds i in
+      let a = put_eph ~now:100.0 (make_png ~width:4 ~height:4 ~seed:(pick 0)) in
+      let b = put_eph ~now:200.0 (make_png ~width:4 ~height:4 ~seed:(pick 1)) in
+      Alcotest.(check string) "a and b share the shard" shard (String.sub a.sha256 0 2);
+      Alcotest.(check bool) "a evicted with a marker" true
+        (A.evicted_marker_exists store ~sha256:a.sha256);
+      (* Age a's marker past the retention window. *)
+      let meta_dir =
+        Filename.concat (Filename.concat (A.root_dir store) "meta") shard
+      in
+      let marker = Filename.concat meta_dir (a.sha256 ^ ".json.evicted") in
+      let old = Unix.gettimeofday () -. A.evicted_marker_retention_seconds -. 60.0 in
+      Unix.utimes marker old old;
+      (* The third put evicts b on the same shard and sweeps it: a's aged
+         marker must be gone without any explicit maintenance call. *)
+      ignore (put_eph ~now:300.0 (make_png ~width:4 ~height:4 ~seed:(pick 2)));
+      Alcotest.(check bool) "b evicted with a fresh marker" true
+        (A.evicted_marker_exists store ~sha256:b.sha256);
+      Alcotest.(check bool) "a's aged marker swept by the put" false
+        (A.evicted_marker_exists store ~sha256:a.sha256))
 ;;
 
 let () =

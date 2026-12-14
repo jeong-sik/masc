@@ -286,6 +286,7 @@ let unread_wake_candidates_with ~io ~config =
       match keeper_caller with
       | Keeper_access.Unresolved_turn -> None
       | Keeper_access.Caller (_ : Auth_gate.authenticated)
+      | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t)
       | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
       | Keeper_access.Operator_keeper_turn ->
         if not (sub_readable ~caller:keeper_caller s.keeper_name) then None
@@ -321,6 +322,7 @@ let active_wake_subscription_keys ~config =
             match keeper_caller with
             | Keeper_access.Unresolved_turn -> None
             | Keeper_access.Caller (_ : Auth_gate.authenticated)
+            | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t)
             | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
             | Keeper_access.Operator_keeper_turn ->
               if sub_readable ~caller:keeper_caller s.keeper_name
@@ -353,7 +355,8 @@ let configuration_snapshot ~io ?keeper_caller ~access ~caller config subscriptio
       let effective_caller = Keeper_access.default_in_process_caller keeper_caller in
       (match effective_caller with
        | Keeper_access.Unresolved_turn -> []
-       | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
+       | Keeper_access.Caller (_ : Auth_gate.authenticated)
+       | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
          List.filter (fun s -> sub_readable ~caller:effective_caller s.keeper_name) subscriptions
        | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
        | Keeper_access.Operator_keeper_turn ->
@@ -439,7 +442,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
         (match effective_caller with
          | Keeper_access.Unresolved_turn ->
            Error "caller is not authorized for this Keeper"
-         | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
+         | Keeper_access.Caller (_ : Auth_gate.authenticated)
+         | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
            select_for_human_or_operator ()
          | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
          | Keeper_access.Operator_keeper_turn ->
@@ -534,6 +538,7 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
             | Keeper_access.Unresolved_turn ->
               Error "caller is not authorized for this Keeper"
             | Keeper_access.Caller _
+            | Keeper_access.Slack_linked_person _
             | Keeper_access.Person_keeper_turn _
             | Keeper_access.Operator_keeper_turn ->
               if
@@ -582,7 +587,8 @@ let dispatch_with ~io ?(access=Lane_addon_sources.Unauthenticated) ?keeper_calle
           (match effective_caller with
            | Keeper_access.Unresolved_turn ->
              Error "caller is not authorized for this Keeper"
-           | Keeper_access.Caller (_ : Auth_gate.authenticated) ->
+           | Keeper_access.Caller (_ : Auth_gate.authenticated)
+           | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
              save_with_diff ()
            | Keeper_access.Person_keeper_turn (_ : Authz_types.Engine_name.t)
            | Keeper_access.Operator_keeper_turn ->

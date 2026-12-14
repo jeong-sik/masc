@@ -477,6 +477,8 @@ let execute_tool_eio
                      | Keeper_access.Operator_keeper_turn -> Ok (Goal_event_row.Keeper agent_name)
                      | Keeper_access.Unresolved_turn ->
                        Error "the Keeper turn resolved to no acting owner"
+                     | Keeper_access.Slack_linked_person (_ : Authz_types.User_id.t) ->
+                       Error "a person asking through a Slack app calls no MCP tool"
                    in
                    Tool_workspace.dispatch_for_credential ~caller
                      { Tool_workspace.config; agent_name }

@@ -17,6 +17,11 @@ type caller =
           keeper-events-reach-their-readers §6-7). *)
   | Unresolved_turn
       (** A turn whose Keeper resolved to no acting owner. Always false. *)
+  | Slack_linked_person of Authz_types.User_id.t
+      (** A person a live Slack link names ({!Authz_slack_link.owner}),
+          asking through a Slack app (user decision 2026-12-14). Neither a
+          session nor a PAT: judged as that person's browser session would
+          be. *)
 
 (** Whether [caller] may do [scope] to the Keeper of engine name [keeper] in
     [state].
@@ -38,6 +43,14 @@ type caller =
     - [Operator_keeper_turn]: every scope on an Operator Keeper; on a Person
       Keeper, [Private_read] only when in the shared pool with an acting owner,
       [Sandbox_or_stop] always, and never [Private_mutate] or [Operator_admin].
+    - [Slack_linked_person p]: what a browser session of [p] gets in [state].
+      Nothing unless [p] acts (active, and not held by a revocation the store
+      gave up), as a session of a person who does not act is refused. Then
+      the role and narrowing of [p] read in [state] decide, as for a
+      [Caller] with no PAT: every scope of an Operator Keeper for an Admin,
+      and [Private_read] for a holder of [CanReadState] while runtime.toml
+      says [operator_keepers = "everyone"]; on a Person Keeper the rules of
+      a [Caller] above, with [p] as the asker.
     - An unregistered Keeper is false for every caller ([masc_schedule_create]
       with [allow_unregistered_keeper] goes through {!judge_named_keeper}). *)
 val check
@@ -75,13 +88,15 @@ val default_in_process_caller : caller option -> caller
 (** Whether [caller] holds [CanAdmin] for naming a not-yet-registered Keeper
     ([masc_schedule_create] with [allow_unregistered_keeper = true]): an Admin
     browser session or [Operator_keeper_turn]. Never a PAT, never a
-    [Person_keeper_turn]. *)
+    [Person_keeper_turn], never a [Slack_linked_person]: without a state to
+    read the person's role in, a Slack person names no unregistered Keeper. *)
 val holds_admin : caller:caller -> bool
 
 (** Whether [caller] may do [scope] to [keeper] under the process's published
     {!Runtime_account_access.keeper_access_environment}. Fails closed when the
     zone is uncertain or unpublished; under [Test_operator_access], every
-    Keeper name is treated as an Operator Keeper. *)
+    Keeper name is treated as an Operator Keeper, and a [Slack_linked_person]
+    is refused there, as no state holds their role. *)
 val check_in_process
   :  caller:caller
   -> scope:Keeper_access_scope.t

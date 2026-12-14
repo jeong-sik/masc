@@ -7,6 +7,7 @@ type caller =
   | Person_keeper_turn of Authz_types.Engine_name.t
   | Operator_keeper_turn
   | Unresolved_turn
+  | Slack_linked_person of Authz_types.User_id.t
 
 let is_admin_session (caller : Auth_gate.authenticated) =
   match caller.Auth_gate.role, caller.Auth_gate.pat_binding with
@@ -173,26 +174,74 @@ let check_operator_turn ~state ~scope ~keeper =
   | None -> false
 ;;
 
+(* A person a live Slack link names asks as their browser session would
+   (user decision 2026-12-14). A session of a person who does not act is
+   refused before any route ([Authz_browser_session.authenticate]); one of a
+   person who acts carries the role and narrowing [Auth_gate.authenticated]
+   reads in the same state, with no PAT. Below are the rules of
+   [check_authenticated] for that caller: with no PAT, [is_admin_session] is
+   the Admin role, [pat_operates_operator_keepers] is false, and
+   [pat_allows_keeper_mutation] is true. *)
+let check_linked_person ~state ~person ~scope ~keeper =
+  let principal = Authz_types.Principal.Human person in
+  let role = Auth_gate.role_of state principal in
+  let admin =
+    match role with
+    | Masc_domain.Admin -> true
+    | Masc_domain.Worker | Masc_domain.Player -> false
+  in
+  let reads_state () =
+    match
+      Auth.check_permission
+        ~role
+        ~narrowing:(Auth.narrowing_of_principal state principal)
+        ~permission:Masc_domain.CanReadState
+    with
+    | Auth.Permission_allowed -> true
+    | Auth.Permission_outside_role | Auth.Permission_outside_set _ -> false
+  in
+  person_acts state person
+  &&
+  match Authz_keeper_state.engine_owner state.Authz_state.keepers keeper with
+  | Some Authz_keeper_state.Operator ->
+    (match scope with
+     | Private_read -> admin || (operator_keepers_shared () && reads_state ())
+     | Private_mutate | Sandbox_or_stop | Operator_admin -> admin)
+  | Some (Authz_keeper_state.Person (owner, keeper_id)) ->
+    let owns = Authz_types.User_id.equal person owner in
+    (match scope with
+     | Private_read -> owns || (shared_by_its_owner ~state ~owner ~keeper_id && reads_state ())
+     | Private_mutate -> owns
+     | Sandbox_or_stop -> admin || owns
+     | Operator_admin -> false)
+  | None -> false
+;;
+
 let check ~state ~caller ~scope ~keeper =
   match caller with
   | Caller authenticated -> check_authenticated ~state ~caller:authenticated ~scope ~keeper
   | Person_keeper_turn turn_keeper -> check_person_turn ~state ~turn_keeper ~scope ~keeper
   | Operator_keeper_turn -> check_operator_turn ~state ~scope ~keeper
   | Unresolved_turn -> false
+  | Slack_linked_person person -> check_linked_person ~state ~person ~scope ~keeper
 ;;
 
 let holds_admin ~caller =
   match caller with
   | Caller authenticated -> is_admin_session authenticated
   | Operator_keeper_turn -> true
-  | Person_keeper_turn (_ : Authz_types.Engine_name.t) | Unresolved_turn -> false
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Unresolved_turn
+  | Slack_linked_person (_ : Authz_types.User_id.t) -> false
 ;;
 
 let check_test_operator ~caller ~scope =
   match caller with
   | Caller authenticated -> check_authenticated_operator ~caller:authenticated ~scope
   | Operator_keeper_turn -> true
-  | Person_keeper_turn (_ : Authz_types.Engine_name.t) | Unresolved_turn -> false
+  | Person_keeper_turn (_ : Authz_types.Engine_name.t)
+  | Unresolved_turn
+  | Slack_linked_person (_ : Authz_types.User_id.t) -> false
 ;;
 
 let check_in_process ~caller ~scope ~keeper =
@@ -217,7 +266,10 @@ let caller_lacks_own_keeper_pat ~caller ~scope =
   | Caller authenticated, (Private_mutate | Sandbox_or_stop | Operator_admin) ->
     not (pat_allows_keeper_mutation authenticated)
   | Caller (_ : Auth_gate.authenticated), Private_read
-  | ( (Person_keeper_turn (_ : Authz_types.Engine_name.t) | Operator_keeper_turn | Unresolved_turn)
+  | ( ( Person_keeper_turn (_ : Authz_types.Engine_name.t)
+      | Operator_keeper_turn
+      | Unresolved_turn
+      | Slack_linked_person (_ : Authz_types.User_id.t) )
     , (Private_read | Private_mutate | Sandbox_or_stop | Operator_admin) ) -> false
 ;;
 

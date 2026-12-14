@@ -363,7 +363,8 @@ let keeper_sandbox_stop_body ?keeper_caller ~(config : Workspace.config) args : 
                  Error "caller is not authorized for this Keeper"
                | Keeper_access.Caller _
                | Keeper_access.Person_keeper_turn _
-               | Keeper_access.Operator_keeper_turn ->
+               | Keeper_access.Operator_keeper_turn
+               | Keeper_access.Slack_linked_person _ ->
                  if
                    Keeper_access.caller_lacks_own_keeper_pat
                      ~caller:effective_caller

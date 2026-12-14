@@ -1634,6 +1634,23 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE ask_segment_id=?", (segment_id,)).fetchone()
         return dict(row) if row else None
 
+    def reply_origin_current(self, reply_id: str, now: float, *, starting: bool = False) -> bool:
+        """A prepared answer can wait behind its question but cannot air alone."""
+        row = self.db.execute(
+            """SELECT a.state, a.ask_segment_id, q.status, q.started_at, q.created_at
+               FROM panel_asks a LEFT JOIN segments q ON q.id=a.ask_segment_id
+                 AND q.channel=a.channel AND q.thread_id=a.thread_id AND q.speaker=a.host
+               WHERE a.reply_segment_id=?""", (reply_id,),
+        ).fetchone()
+        if not row or not row["ask_segment_id"]:
+            # Legacy recordings with no linked question keep their existing policy.
+            return True
+        if row["state"] != AskState.ANSWERED:
+            return False
+        if row["status"] == SegmentStatus.QUEUED:
+            return not starting and row["created_at"] >= self.queue_cutoff(now)
+        return row["started_at"] is not None and row["status"] in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
+
     def get_panel_ask(self, ask_id: str) -> dict | None:
         row = self.db.execute("SELECT * FROM panel_asks WHERE id = ?", (ask_id,)).fetchone()
         return dict(row) if row else None
@@ -3404,7 +3421,7 @@ class RadioStore:
         return int(row["c"]) if row else 0
 
     def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset(),
-                    busy: frozenset[str] = frozenset()) -> list[dict]:
+                    busy: frozenset[str] = frozenset(), prepare_panel: bool = False) -> list[dict]:
         # Filter before LIMIT so paused cues cannot hide human requests.
         # Older installations issued panel signals at script submission. Hold
         # those rows until playout without discarding their delivery identity.
@@ -3416,7 +3433,7 @@ class RadioStore:
             WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
               AND kind NOT IN (SELECT value FROM json_each(?))
               AND COALESCE(NULLIF(return_binding, ''), binding) NOT IN (SELECT value FROM json_each(?))
-              AND (kind != ? OR NOT EXISTS (
+              AND (kind != ? OR (? AND json_type(payload_json, '$.prepare')='true') OR NOT EXISTS (
                   SELECT 1 FROM panel_asks a JOIN segments s ON s.id=a.ask_segment_id
                   WHERE a.id=json_extract(signals.payload_json, '$.ask_id')
                     AND a.state='open' AND s.status='queued' AND s.started_at IS NULL
@@ -3424,7 +3441,7 @@ class RadioStore:
             ORDER BY priority DESC, created_at ASC LIMIT ?
             """,
             (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), SignalKind.PANEL_ASK,
-             max(1, min(int(limit), 50))),
+             prepare_panel, max(1, min(int(limit), 50))),
         ).fetchall()
         return [dict(r) for r in rows]
 

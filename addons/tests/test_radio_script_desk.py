@@ -1627,6 +1627,21 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         ask, = self.store.open_panel_asks(channel="cinema")
         self.assertEqual(ask["ask_segment_id"], second["voice_segment_id"])
 
+    async def test_only_reviewed_words_can_start_preparation_and_airtime_reuses_the_invitation(self):
+        self.air.prepare_panel = True
+        await self.air.play_track(actor="host-a", track_id=self.track["id"])
+        ref = await self.draft(text="어느 대목이 좋았나요?", track_id=None, ask_guest="guest-c")
+        self.assertFalse((await self.call("guest-c", "radio_inbox"))["questions"])
+        await self.review(EDITOR, **ref, decision="approve")
+        early, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual(early["phase"], "preparing")
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick()
+        live, = (await self.call("guest-c", "radio_inbox"))["questions"]
+        self.assertEqual((live["phase"], live["ask_id"]), ("live", early["ask_id"]))
+        self.assertEqual(len([s for s in self.store.due_signals(self.now)
+                              if s["kind"] == SignalKind.PANEL_ASK]), 1)
+
     async def test_panel_invitation_does_not_escape_before_approval(self):
         ref = await self.draft(ask_guest="guest-c", question="어느 대목이 좋았나요?")
         self.assertFalse(self.store.open_panel_asks(channel="main"))

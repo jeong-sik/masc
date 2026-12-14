@@ -265,6 +265,7 @@ class AirEngine:
         *,
         dialogue_voice: VoiceSynthesizer | None = None,
         dialogue_chime: DialogueChime | None = None,
+        prepare_panel: bool = False,
         local_playback: LocalPlayback | None = None,
         local_channel: str | None = None,
         wired_outputs: set[str] | None = None,
@@ -280,6 +281,7 @@ class AirEngine:
         self.search = search
         self.dialogue_voice = dialogue_voice
         self.dialogue_chime = dialogue_chime
+        self.prepare_panel = prepare_panel
         self.local = local_playback or LocalPlayback(enabled=False)
         self._local_channel_override = local_channel
         self.wired_outputs: set[str] = set(wired_outputs or set())
@@ -529,8 +531,11 @@ class AirEngine:
                 if not source or source["speaker"] != host or source["channel"] != ch.id:
                     return False
                 if source["status"] == SegmentStatus.QUEUED:
-                    return None
-                if (source["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
+                    if not payload.get("prepare") or not self.prepare_panel:
+                        return None
+                    if not self.question_preparing(ask, now):
+                        return False
+                elif (source["status"] not in (SegmentStatus.PLAYING, SegmentStatus.FINISHED)
                         or source["started_at"] is None or now >= source["started_at"] + st.panel_ask_timeout_seconds):
                     return False
             elif ask["state"] not in (AskState.DECLINED, AskState.ANSWERED):
@@ -616,12 +621,21 @@ class AirEngine:
             ask = self.store.get_panel_ask(payload["ask_id"])
             if not ask or ask["channel"] != ch.id:
                 return False
+            if kind == SignalKind.PANEL_REPLY and ask["state"] == AskState.DECLINED and payload.get("prepared"):
+                # The early decline itself retires the question. Its presenter
+                # still needs the decision in order to write a replacement.
+                line = self.store.get_segment(ask["ask_segment_id"])
+                return bool(line and line["started_at"] is None and ask["host"] == host
+                            and sig["binding"] == self._host_binding(host)
+                            and self._belongs_to_programme(line, ch, self._programme_key(ch, now), now))
             try:
                 self._check_guest_duty(st, ch, ask, now)
             except ValueError:
                 return False
             if kind == SignalKind.PANEL_ASK:
-                return self.question_live(ask, now) and sig["binding"] == self._panel_binding(ask["guest"])
+                return (sig["binding"] == self._panel_binding(ask["guest"])
+                        and (self.question_live(ask, now)
+                             or (payload.get("prepare") is True and self.question_preparing(ask, now))))
             # An older booth may have retired a never-aired reply without
             # retiring its notice. Keep both declines and actual appearances.
             if ask["state"] == AskState.ANSWERED and ask["reply_segment_id"]:
@@ -1058,7 +1072,7 @@ class AirEngine:
         invited = self.store.open_panel_guests(
             set(enabled), now - st.panel_ask_timeout_seconds, current=current,
         )
-        # Until a reviewed question starts, only the desk knows its guest.
+        # The desk also reserves the guests of approved lines without a direct preparation wire.
         for guest, line in self.scripts.queued_questions():
             ch = enabled.get(line["channel"])
             if (ch and self._matches_programme(line, ch, self._programme_key(ch, now), now)
@@ -1094,6 +1108,26 @@ class AirEngine:
             raise ValueError(
                 f"Channel '{ch.id}' is currently hosted by '{active_host}', not '{actor}'"
             )
+
+    def _preparation_wired(self, guest: str) -> bool:
+        # An unpublished question belongs only to its named guest. The shared
+        # cue route still works at airtime, as do older installations.
+        return self.prepare_panel and binding_id("panel", guest) in self.wired_outputs
+
+    def question_preparing(self, ask: dict, now: float) -> bool:
+        if (not self._preparation_wired(ask["guest"]) or ask["state"] != AskState.OPEN
+                or self.store.mode() != PlaybackMode.LIVE):
+            return False
+        st = self.config.station
+        try:
+            ch = st.channel(ask["channel"])
+            line = self._check_guest_duty(st, ch, ask, now)
+        except ValueError:
+            return False
+        return bool(ch.enabled and line and line["status"] == SegmentStatus.QUEUED
+                    and line["started_at"] is None and line["channel"] == ch.id
+                    and line["speaker"] == ask["host"] and line["thread_id"] == ask["thread_id"]
+                    and self._question_can_air(ch, line, now))
 
     def question_live(self, ask: dict, now: float) -> bool:
         st = self.config.station
@@ -1330,7 +1364,8 @@ class AirEngine:
             return True
         st = self.config.station
         if seg["is_panel"]:
-            return (st.panel_allowed(ch, now, seg["speaker"])
+            return (self.store.reply_origin_current(seg["id"], now)
+                    and st.panel_allowed(ch, now, seg["speaker"])
                     and seg["speaker"] not in self.busy_hosts(st, now, ch.id))
         if seg["thread_id"] and seg["status"] == SegmentStatus.QUEUED:
             ask = self.store.question_for_segment(seg["id"])
@@ -1542,7 +1577,8 @@ class AirEngine:
                 )
                 late_panel = (ch.shows and seg["thread_id"] and now + seg["duration"] + AIR_TICK_SECONDS >= end
                               and (seg["is_panel"] or self.store.question_for_segment(seg["id"])))
-                if stale_notice or late_panel or not self._matches_programme(seg, ch, key, now):
+                if (stale_notice or late_panel or not self._matches_programme(seg, ch, key, now)
+                        or (seg["is_panel"] and not self.store.reply_origin_current(seg["id"], now, starting=True))):
                     self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                     self.scripts.cancel_unplayed(seg["id"], "programme_changed", now)
                     continue
@@ -1567,17 +1603,7 @@ class AirEngine:
                 if started and started["thread_id"] and not started["is_panel"]:
                     ask = self.store.question_for_segment(started["id"])
                     if ask and self.question_live(ask, now):
-                        self.store.enqueue_signal(
-                            binding=self._panel_binding(ask["guest"]),
-                            kind=SignalKind.PANEL_ASK,
-                            payload={
-                                "channel": ch.id, "ask_id": ask["id"], "thread_id": ask["thread_id"],
-                                "host": ask["host"], "guest": ask["guest"],
-                                "tools": ["radio_inbox", "radio_panel_reply"],
-                                "action_hint": "Read radio_inbox and use radio_panel_reply with this ask_id.",
-                            },
-                            dedup_key=f"ask:{ask['id']}", now=now,
-                        )
+                        self._invite_panel(ask, now)
                 return started
         return None
 
@@ -2463,7 +2489,7 @@ class AirEngine:
                     raise ValueError("Not enough airtime to ask a question before handover")
                 if approval is not None:
                     self.scripts.commit(approval, voice_seg, track_seg, post_ts)
-                else:
+                if approval is None or (clean_guest and self._preparation_wired(clean_guest)):
                     created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts)
                 if req_row:
                     if approval is None:
@@ -2526,6 +2552,20 @@ class AirEngine:
             await self._apply_local_action(("play", started))
         await self.tick()
 
+    def _invite_panel(self, ask: dict, now: float, *, prepare: bool = False):
+        self.store.enqueue_signal(
+            binding=self._panel_binding(ask["guest"]),
+            kind=SignalKind.PANEL_ASK,
+            payload={
+                "channel": ask["channel"], "ask_id": ask["id"], "thread_id": ask["thread_id"],
+                "host": ask["host"], "guest": ask["guest"],
+                "tools": ["radio_inbox", "radio_panel_reply"],
+                "action_hint": "Read radio_inbox and use radio_panel_reply with this ask_id.",
+                **({"prepare": True} if prepare else {}),
+            },
+            dedup_key=f"ask:{ask['id']}", now=now,
+        )
+
     def _announce(self, voice_seg: dict, clean_guest: str | None,
                   clean_prompt: str | None, post_ts: float) -> dict | None:
         channel = voice_seg["channel"]
@@ -2543,6 +2583,8 @@ class AirEngine:
                 thread_id=effective_thread_id,
                 now=post_ts,
             )
+            if self.question_preparing(created_ask, post_ts):
+                self._invite_panel(created_ask, post_ts, prepare=True)
         return created_ask
 
     async def play_track(
@@ -2666,7 +2708,8 @@ class AirEngine:
             raise ValueError("Live panel replies cannot be recorded in rehearsal")
         if not self.store.panel_reply_allowed(aid, ts - st.panel_ask_timeout_seconds):
             raise ValueError("Panel ask expired")
-        if not self.question_live(ask, ts):
+        preparing = actor == ask["guest"] and self.question_preparing(ask, ts)
+        if not preparing and not self.question_live(ask, ts):
             raise ValueError("The question is not on air or its reply window has closed")
         if decision == ReplyDecision.DECLINE:
             if consent is True or text is not None or callout_guest is not None:
@@ -2688,6 +2731,7 @@ class AirEngine:
                         "guest": ask["guest"],
                         "decision": "decline",
                         "reason": clean_reason,
+                        **({"prepared": True} if preparing else {}),
                     },
                     dedup_key=f"reply:{aid}:decline",
                     now=ts,
@@ -2753,7 +2797,10 @@ class AirEngine:
             # Verify channel still exists and is enabled after async TTS
             st_post = self.config.station
             ch_post = st_post.channel(ch_id)
-            self._check_guest_duty(st_post, ch_post, ask, post_ts)
+            origin = self._check_guest_duty(st_post, ch_post, ask, post_ts)
+            if origin and origin["status"] == SegmentStatus.QUEUED and (
+                    not preparing or not self.question_preparing(ask, post_ts)):
+                raise ValueError("The queued panel question is no longer available")
             if issued is None or self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Programme changed during panel speech synthesis")
             if not ch_post.enabled:
@@ -2803,6 +2850,8 @@ class AirEngine:
                     "reply_segment_id": seg["id"],
                     "tools": ["radio_status", "radio_speak"],
                 }
+                if origin and origin["status"] == SegmentStatus.QUEUED:
+                    reply_payload["prepared"] = True
                 if clean_callout is not None:
                     callout_credit = st_post.participant_credit(clean_callout)
                     reply_payload.update({
@@ -3408,6 +3457,7 @@ class AirEngine:
                     "duration": float(s["duration"]),
                 }
                 for s in queued
+                if not s["is_panel"] or self.store.reply_origin_current(s["id"], ts, starting=True)
             ],
             "reactions": self.store.reaction_counts(ch.id, slot_start),
         }

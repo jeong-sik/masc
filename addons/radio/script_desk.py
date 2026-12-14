@@ -694,7 +694,7 @@ class ScriptDesk:
                     spoken_text=started["text"], status=NewsroomStatus.AIRED, handled_by=row["author"],
                     aired_segment_id=started["id"], now=now,
                 )
-        elif started and voice:
+        elif started and voice and guest and not self.store.question_for_segment(started["id"]):
             self.air._announce(started, guest, copy["question"], now)
         # Earlier queues did not link the request until its segment started.
         if (started and request and (not voice or not row["track_segment_id"])

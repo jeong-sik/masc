@@ -949,6 +949,18 @@ and an open invitation available for retry. Rehearsal cannot publish a
 reply to a live invitation. Use `--runtime-tts` to include the workspace
 fallback for direct ElevenLabs calls.
 
+Add `--prepare-panel` to the installer or worker to send the named guest
+a single Patchbay cue when a live question has been rendered and queued,
+including while a song is playing. A script first needs editorial approval.
+The guest needs their own panel output. The shared cue keeps its normal
+airtime delivery. A direct cue contains IDs and no script. Only the invited
+Keeper can see the early question in `radio_inbox` with `phase="preparing"`.
+They can decline or answer with `consent=true`. Once the question starts,
+the phase becomes `live` and the ordinary response deadline begins.
+A prepared answer can be retracted, and it cannot play after a failed,
+cancelled or skipped question. The host can get a `prepared=true` decision
+before airtime. For actual appearances use the playout log.
+
 For several quick turns, send the first question with `ask_guest`, continue
 on the returned `thread_id`, and attach the song to the closing line. Each
 guest still decides whether to reply. A reply ready by the question's end

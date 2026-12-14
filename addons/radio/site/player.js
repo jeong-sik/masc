@@ -98,6 +98,7 @@
   let ytJoining = false;
   let ytLastSeek = null;
   let ytBlockTimer = null;
+  let ytBufferWatch = null;
   let ytRetrySegId = null;
   let ytRetryCount = 0;
 
@@ -531,6 +532,7 @@
   }
 
   function stopYouTube() {
+    clearYouTubeBufferWatch();
     ytClock = null;
     ytJoining = false;
     ytLastSeek = null;
@@ -800,7 +802,13 @@
     if (restoring) {
       ytJoining = true;
       catchUpYouTube();
+      checkYouTubeBuffer();
     }
+  }
+
+  function finishYouTubeSlot() {
+    retireAudio(awaitingHandoff(lastSyncOnAir, true));
+    onTrackEndedCb?.();
   }
 
   // Every PLAYING, including the end of a buffered seek, must still have
@@ -808,11 +816,7 @@
   function catchUpYouTube() {
     if (!ytClock || !ytPlaying || !ytPlayer || ytLoadSeq !== seq || activeSource !== "youtube") return;
     const at = ytClock.position();
-    if (at >= ytClock.end) {
-      retireAudio(awaitingHandoff(lastSyncOnAir, true));
-      onTrackEndedCb?.();
-      return;
-    }
+    if (at >= ytClock.end) return finishYouTubeSlot();
     if (!ytJoining) return;
     ytJoining = false;
     if (awaitingFirstSnapshot || document.visibilityState === "hidden") return;
@@ -866,6 +870,42 @@
     if (mySeq !== seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
     // A rebuffer is not evidence that the original recording failed.
     if (buffering || outputSilent() || !retryPlayer(mySeq)) requestGesture();
+  }
+
+  function clearYouTubeBufferWatch() {
+    if (ytBufferWatch) window.clearTimeout(ytBufferWatch.timer);
+    ytBufferWatch = null;
+  }
+
+  // A brief rebuffer or a seek is normal. Only abandon a recording we
+  // heard playing if the same player is still buffering at the same point.
+  function watchYouTubeBuffer(player, mySeq) {
+    let at;
+    try { at = player.getCurrentTime(); } catch (_) { return; }
+    if (!Number.isFinite(at)) return;
+    const watch = { player, mySeq, at };
+    ytBufferWatch = watch;
+    watch.timer = window.setTimeout(() => {
+      if (ytBufferWatch !== watch) return;
+      watch.timer = null;
+      checkYouTubeBuffer();
+    }, PROVIDER_READY_MS);
+  }
+
+  function checkYouTubeBuffer() {
+    // Keep an expired observation until unmute or the first fresh snapshot.
+    // A pause, stop or new song cancels it, even while deferred.
+    if (!ytBufferWatch || ytBufferWatch.timer !== null || outputSilent() || awaitingFirstSnapshot) return;
+    const { player, mySeq, at } = ytBufferWatch;
+    ytBufferWatch = null;
+    if (player !== ytPlayer || mySeq !== seq || !tuned || activeSource !== "youtube"
+        || ytPlaying || !ytClock) return;
+    if (ytClock.position() >= ytClock.end) return finishYouTubeSlot();
+    try {
+      if (player.getPlayerState() !== window.YT.PlayerState.BUFFERING) return;
+      if (player.getCurrentTime() !== at) return watchYouTubeBuffer(player, mySeq);
+    } catch (_) { return; }
+    if (!retryPlayer(mySeq)) requestGesture();
   }
 
   function ensureYouTubePlayer() {
@@ -937,12 +977,14 @@
               } catch (_) {}
               return;
             }
+            if (ev.data !== YT.PlayerState.BUFFERING) clearYouTubeBufferWatch();
+            else if (ytPlaying) watchYouTubeBuffer(p, ytLoadSeq);
             ytPlaying = isPlaying;
             if (ytLastSeek) {
               if (ev.data === YT.PlayerState.BUFFERING) {
                 // Some players acknowledge a seek before buffering it.
                 if (performance.now() - ytLastSeek.when <= 1000) ytLastSeek.pending = true;
-                if (!ytBlockTimer) watchYouTubeStart(ytLoadSeq, true);
+                if (!ytBlockTimer && !ytBufferWatch) watchYouTubeStart(ytLoadSeq, true);
                 return;
               }
               ytLastSeek.pending = false;
@@ -971,6 +1013,7 @@
           },
           onError: (ev) => {
             if ((settled && (p !== ytPlayer || ytLoadSeq !== seq)) || previousVideoEvent(ev)) return;
+            clearYouTubeBufferWatch();
             ytPlaying = false;
             if (ytBlockTimer) {
               window.clearTimeout(ytBlockTimer);
@@ -1532,6 +1575,7 @@
       return;
     }
     if (retryVaultVideo()) return;
+    if (ytBufferWatch?.timer === null) return checkYouTubeBuffer();
     if (activeFallbackMeta?.appleSong && isAppleMusicReady()) {
       resumeAuthorizedApple(seq);
     } else if (gestureSeq === seq || providerNeedsStart()) {
@@ -1934,6 +1978,7 @@
 
   async function playYouTube(videoId, clock, mySeq) {
     if (!VIDEO_RE.test(videoId)) return;
+    clearYouTubeBufferWatch();
     stopVoice();
     stopDirectAudio();
     stopSpotify();

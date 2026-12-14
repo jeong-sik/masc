@@ -847,7 +847,11 @@ test("an abandoned MusicKit queue uses the current embed until the old call sett
 
 function videoReceiver(options = {}) {
   const loads = [], seeks = [], stops = [];
-  let at = 0, events;
+  let at = 0, events, state = -1;
+  function signal(data) {
+    state = data;
+    events.onStateChange({ data });
+  }
   const receiverState = receiver({
     ...options.timers,
     location: { origin: "http://localhost" },
@@ -861,10 +865,11 @@ function videoReceiver(options = {}) {
         loadVideoById({ startSeconds }) { loads.push(startSeconds); }
         stopVideo() { stops.push(at); }
         getCurrentTime() { return at; }
+        getPlayerState() { return state; }
         seekTo(seconds, ahead) {
           seeks.push([seconds, ahead]);
           // Some players post a second state change after accepting a seek.
-          for (const data of options.seekEvents || [1]) events.onStateChange({ data });
+          for (const data of options.seekEvents || [1]) signal(data);
         }
       },
     },
@@ -872,7 +877,9 @@ function videoReceiver(options = {}) {
   return {
     ...receiverState, loads, seeks, stops,
     ready() { events.onReady(); },
-    playing(seconds) { at = seconds; events.onStateChange({ data: 1 }); },
+    playing(seconds) { at = seconds; signal(1); },
+    buffer() { signal(3); },
+    pause() { signal(2); },
     position(seconds) { at = seconds; },
     failed() { events.onError({ data: 5 }); },
   };
@@ -1015,6 +1022,113 @@ test("a buffered seek offers retry without playing a backup over a manual pause"
     await flush();
     assert.deepEqual(r.audio.plays, []);
     assert.equal(r.radio.youtubePlayback() === "retry", seekEvents.at(-1) === 3);
+    r.radio.stop();
+  }
+});
+
+async function bufferingVideo({ seek = false, extra = {} } = {}) {
+  const pending = new Map();
+  const r = videoReceiver({ seekEvents: seek ? [3] : [], timers: {
+    setTimeout(fn, ms) { pending.set(fn, ms); return fn; },
+    clearTimeout(fn) { pending.delete(fn); },
+  } });
+  const clip = announcedSong(60, { track: { video: "B".repeat(11) }, ...extra });
+  r.radio.sync(clip);
+  await flush();
+  if (seek) {
+    r.playing(12);
+    assert.deepEqual(r.seeks, [[60, true]]);
+  } else {
+    r.playing(60);
+    r.advance(3);
+    r.position(63);
+    r.buffer();
+  }
+  // Keep the original callback to exercise cancellation races too.
+  const first = [...pending];
+  async function expire(timers = [...pending]) {
+    for (const [callback, ms] of timers) {
+      pending.delete(callback);
+      r.advance(ms / 1000);
+      callback();
+    }
+    await flush();
+  }
+  return { ...r, clip, expire: () => expire(first), expireNext: () => expire() };
+}
+
+test("a YouTube song stuck mid-play switches once, starting at the station announcement", async () => {
+  const r = await bufferingVideo();
+  r.buffer();
+  assert.deepEqual(r.audio.plays, []);
+  await r.expire();
+  assert.deepEqual(r.audio.plays, [0]);
+  assert.equal(r.radio.youtubePlayback(), null);
+  assert.equal(r.stops.length, 1);
+  r.radio.sync(r.clip);
+  await flush();
+  assert.deepEqual(r.audio.plays, [0]);
+  r.radio.stop();
+});
+
+test("late buffering timeouts respect the listener, playback progress and station cutoff", async () => {
+  for (const action of ["pause", "resume", "progress", "mute", "stop", "next", "cut"]) {
+    const r = await bufferingVideo();
+    if (action === "pause") { r.pause(); r.buffer(); }
+    if (action === "resume") r.playing(64);
+    if (action === "progress") r.position(64);
+    if (action === "mute") r.radio.toggleMute();
+    if (action === "stop") r.radio.toggleTune();
+    if (action === "next") r.radio.sync(announcedSong(70, { id: "next", track: { video: "C".repeat(11) } }));
+    if (action === "cut") r.radio.sync(announcedSong(9, { track: r.clip.playing.track }));
+    await flush();
+    await r.expire();
+    assert.deepEqual(r.audio.plays, [], action);
+    r.radio.stop();
+  }
+});
+
+test("a stalled video waits for audible output and a fresh return before switching", async () => {
+  for (const action of ["mute", "volume", "return", "return-cut"]) {
+    const r = await bufferingVideo({ seek: action.startsWith("return") });
+    if (action === "mute") r.radio.toggleMute();
+    else if (action === "volume") r.radio.setVolume(0);
+    else r.radio.onVisible();
+    await r.expire();
+    assert.deepEqual(r.audio.plays, []);
+    if (action === "mute") r.radio.toggleMute();
+    else if (action === "volume") r.radio.setVolume(75);
+    else r.radio.sync(announcedSong(action === "return-cut" ? 4 : 52, { track: r.clip.playing.track }));
+    await flush();
+    assert.deepEqual(r.audio.plays, action === "return-cut" ? [] : [0], action);
+    r.radio.stop();
+  }
+});
+
+test("a song expiring mid-buffer hands back once without offering a dead retry", async () => {
+  const r = await bufferingVideo();
+  let ended = 0;
+  r.radio.setOnTrackEnded(() => { ended++; });
+  r.radio.sync(announcedSong(5, { track: r.clip.playing.track }));
+  await r.expire();
+  assert.equal(ended, 1);
+  assert.equal(r.radio.youtubePlayback(), null);
+  assert.deepEqual(r.audio.plays, []);
+  r.radio.stop();
+});
+
+test("progress restarts the observation and a pause can cancel deferred recovery", async () => {
+  for (const paused of [false, true]) {
+    const r = await bufferingVideo();
+    r.position(65);
+    await r.expire();
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.toggleMute();
+    await r.expireNext();
+    if (paused) r.pause();
+    r.radio.toggleMute();
+    await flush();
+    assert.deepEqual(r.audio.plays, paused ? [] : [0]);
     r.radio.stop();
   }
 });

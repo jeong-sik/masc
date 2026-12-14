@@ -196,6 +196,10 @@ alone. With browser storage disabled the setting lasts for the page visit.
 If **Unmute Audio** appears below the listening controls, tap it to retry
 playback.
 
+If a playing YouTube video buffers at the same position for eight seconds,
+the receiver tries the next available source. Pausing the video cancels
+this switch. If no backup is available, use **Retry at live position**.
+
 The web receiver uses the scheduled recording when it can start it, then
 other station-declared sources for that same recording. Add a group to
 `station.toml` for each recording. Replace both example values with canonical

@@ -36,12 +36,16 @@ val declarations_json :
     them. A provider declared [callback = "loopback"] or [callback = "https"]
     also carries [callback: {kind: "loopback" | "https", url | problem}]. A
     readable declaration carries a tagged [app_state] object whose
-    [kind] says whether an operator app is on file: ["on_file"], ["none"], or
-    ["problem"]. The last also carries the store's [problem]. A provider
-    declaring [client_setup] carries it as [{url, steps, limits}], each step
-    tagged by [look] the way {!Keeper_oauth_provider.setup_step} is, so a
-    screen can show how to make the app before any Keeper is picked. A
-    declaration nobody can read is
+    [kind] says whether the default account's operator app is on file:
+    ["on_file"], ["none"], or ["problem"]. The last also carries the store's
+    [problem]. It also carries [apps: [{account, app_state}]], the default
+    account first and then every account name with an app filed for this
+    provider's group. An account not listed logs in with the default
+    account's app, and with no default app either it registers a client
+    for its login where the provider allows that. A provider declaring [client_setup] carries it as
+    [{url, steps, limits}], each step tagged by [look] the way
+    {!Keeper_oauth_provider.setup_step} is, so a screen can show how to make
+    the app before any Keeper is picked. A declaration nobody can read is
     itself [{id, problem}],
     because the alternative is a shorter list with no reason the provider is
     missing. No client id or secret is returned. *)
@@ -49,6 +53,10 @@ val declarations_json :
 val set_client :
   base_path:string ->
   provider_id:string ->
+  account:Keeper_oauth_account.t ->
+      (** Which account name the app is filed under. A Google app made in
+          personal mode signs in only the account that made it, so each
+          Google account needs its own. *)
   client_id:string ->
   client_secret:string option ->
   scopes:string ->
@@ -172,8 +180,8 @@ val attached_tools_json :
     would list it: when it was found out, and the tool names. A provider this
     Keeper never attached to is listed as such rather than left out, because
     "not attached" and "attached with no tools" are different things to
-    whoever is looking. Each readable row also carries [app_state], the same
-    object {!declarations_json} gives, and a provider declared
+    whoever is looking. Each readable row also carries [app_state], the
+    default account's, as {!declarations_json} gives it, and a provider declared
     [callback = "loopback"] or [callback = "https"] carries its own
     [callback: {kind: "loopback" | "https", url | problem}]. *)
 

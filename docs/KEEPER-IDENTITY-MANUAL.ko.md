@@ -61,10 +61,20 @@ Contacts 가 다 그걸 읽습니다. 클라이언트는 원래 서비스가 아
 `앱 설정` 창과 설정 → 공유 폴더의 Google Drive 카드에 Google 개인용(Personal) 페이지
 바로가기가 나옵니다. 그 페이지에서 할 일은 단계마다 그 페이지의 칸 모양으로 그려 보여 줍니다.
 
-**Google 계정이 여러 개면** 지금은 하나만 연결됩니다. 개인용 페이지로 만든 앱은 그 앱을
-만든 Google 계정 하나만 로그인할 수 있고, 다른 계정은 `client_user_mismatch` 로
-거절됩니다. masc 는 아직 Google 앱을 하나만 저장합니다. 계정마다 자기 앱을 두는 일은
-RFC `docs/rfc/RFC-a-keeper-connects-several-accounts-of-one-service.md` 에서 다룹니다.
+**Google 계정이 여러 개면** 계정마다 앱을 하나씩 넣습니다. 개인용 페이지로 만든 앱은
+그 앱을 만든 Google 계정 하나만 로그인할 수 있고, 다른 계정은 `client_user_mismatch` 로
+거절됩니다. 각 Google 계정으로 개인용 페이지에 들어가 앱을 만듭니다. 앱을 넣을 때
+`account` 에 Keeper 가 쓰는 계정 이름을 적습니다.
+`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
+
+- 자기 앱이 없는 계정은 `default` 의 앱으로 로그인합니다. `default` 에도 앱이 없으면
+  로그인마다 앱을 등록합니다. Google 은 등록을 받지 않으므로 로그인이 멈춥니다.
+- 로그인은 그때 쓴 앱을 기록하고, 토큰 갱신과 폐기도 그 앱으로 합니다. 나중에 `work`
+  앱을 넣어도 `default` 앱으로 로그인한 `work` 는 끊기지 않습니다. `work` 앱으로
+  바꾸려면 `work` 로 다시 로그인합니다.
+- 계정 이름은 이 masc 전체에서 같은 앱을 가리킵니다. 두 Keeper 가 모두 `work` 를 쓰면
+  같은 `work` 앱으로 로그인하므로, 둘 다 같은 Google 계정이어야 합니다.
+- 대시보드 `앱 설정` 창은 아직 `default` 앱만 넣습니다.
 
 ### 순서
 

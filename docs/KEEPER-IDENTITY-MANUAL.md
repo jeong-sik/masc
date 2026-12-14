@@ -64,11 +64,23 @@ server rather than to a resource, and all eight sit behind the same
 Settings → Storage, link Google's personal setup page and draw each step as
 the control that page shows.
 
-**With several Google accounts** only one connects for now. An app made on
-the personal setup page signs in only the Google account that made it;
-another account is refused with `client_user_mismatch`. masc stores one Google
-app so far. Giving each account its own app is in the RFC
-`docs/rfc/RFC-a-keeper-connects-several-accounts-of-one-service.md`.
+**With several Google accounts** each account gets an app of its own. An app
+made on the personal setup page signs in only the Google account that made it;
+another account is refused with `client_user_mismatch`. Make one on that page
+while signed in as each account, and enter it with `account` set to the name
+the Keeper uses for that account:
+`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
+
+- An account with no app of its own logs in with the `default` account's.
+  With no `default` app either, each login registers a client of its own;
+  Google takes no registration, so a Google login stops there.
+- A login records the app it used, and renewal and revocation use that app.
+  Entering a `work` app later does not cut off a `work` login made with the
+  `default` app; log in as `work` again to move it to the `work` app.
+- An account name means the same app across this masc. Two Keepers that both
+  name an account `work` log in with the same `work` app, so both must be the
+  same Google account.
+- The dashboard's app form enters the `default` app only, for now.
 
 ### In order
 

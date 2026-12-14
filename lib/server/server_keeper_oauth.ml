@@ -213,16 +213,17 @@ let account_in_body (args : Yojson.Safe.t) =
   | _ -> account_named None
 ;;
 
-(* Whether an operator app is on file for a provider. Three states, because
-   an unreadable app is not an absent one: an operator invited to type an app
-   over an unreadable file would replace credentials that may still be good. *)
+(* Whether an operator app is on file for a provider and account. Three
+   states, because an unreadable app is not an absent one: an operator invited
+   to type an app over an unreadable file would replace credentials that may
+   still be good. *)
 type app_state =
   | App_on_file
   | App_none
   | App_problem of string
 
-let app_state ~base_path ~provider =
-  match Store.load_app ~identity_dir:(identity_dir ~base_path) ~provider with
+let app_state ~base_path ~provider ~account =
+  match Store.load_app ~identity_dir:(identity_dir ~base_path) ~provider ~account with
   | Ok (Some _) -> App_on_file
   | Ok None -> App_none
   | Error problem -> App_problem problem
@@ -271,6 +272,26 @@ let client_setup_fields (provider : Provider.t) =
     ]
 ;;
 
+(* Every account name with an app filed for this provider's group, and the
+   default account's whatever its state, so a screen can tell an account
+   with its own app from one that logs in with the default app. Apps are the
+   install's, like this list. *)
+let apps_json ~base_path ~provider =
+  let accounts =
+    match Store.app_accounts ~identity_dir:(identity_dir ~base_path) ~provider with
+    | first :: _ as filed when Keeper_oauth_account.is_default first -> filed
+    | filed -> Keeper_oauth_account.default :: filed
+  in
+  `List
+    (List.map
+       (fun account ->
+         `Assoc
+           [ "account", `String (Keeper_oauth_account.to_string account)
+           ; "app_state", app_state ~base_path ~provider ~account |> app_state_to_json
+           ])
+       accounts)
+;;
+
 (* The listing a screen reads before any Keeper is picked. It carries the
    app-making steps too, so the first app can be made from it. *)
 let declarations_json ?request_authority ~base_path () =
@@ -281,7 +302,10 @@ let declarations_json ?request_authority ~base_path () =
            `Assoc
              ([ "id", `String provider.Provider.id
               ; "label", `String provider.Provider.label
-              ; "app_state", app_state ~base_path ~provider |> app_state_to_json
+              ; ( "app_state"
+                , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
+                  |> app_state_to_json )
+              ; "apps", apps_json ~base_path ~provider
               ]
               @ client_setup_fields provider
               @ row_callback_fields ?request_authority provider)
@@ -291,11 +315,11 @@ let declarations_json ?request_authority ~base_path () =
 ;;
 
 (* An app an operator made themselves, for a provider that registers none or
-   whose granted scopes the operator wants to decide. One per client group for
-   this install, not one per Keeper. A secret is optional -- some providers issue an app without one --
+   whose granted scopes the operator wants to decide. One per client group and
+   account name for this install, not one per Keeper. A secret is optional -- some providers issue an app without one --
    and clearing it is saying "this app has none" rather than "leave what is
    there", so an absent field and an empty one mean the same. *)
-let set_client ~base_path ~provider_id ~client_id ~client_secret ~scopes =
+let set_client ~base_path ~provider_id ~account ~client_id ~client_secret ~scopes =
   let* provider = provider_of_id provider_id in
   let trimmed = String.trim client_id in
   if String.equal trimmed ""
@@ -312,12 +336,13 @@ let set_client ~base_path ~provider_id ~client_id ~client_secret ~scopes =
         (String.split_on_char ' ' (String.trim scopes))
     in
     let* () =
-      Store.save_app ~identity_dir:(identity_dir ~base_path) ~provider
+      Store.save_app ~identity_dir:(identity_dir ~base_path) ~provider ~account
         { Store.App.client_id = trimmed; client_secret; scopes }
     in
     Ok
       (`Assoc
         [ "provider", `String provider.Provider.id
+        ; "account", `String (Keeper_oauth_account.to_string account)
         ; "provider_label", `String provider.Provider.label
         ; "client_id", `String trimmed
           (* Never the secret back. What an operator needs to know is
@@ -385,7 +410,7 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
            ]))
   | Provider.Oauth_exchange ->
     let* redirect_uri = redirect_uri_for ?request_authority provider in
-    let* app = Store.load_app ~identity_dir:(identity_dir ~base_path) ~provider in
+    let* app = Store.app_for_login ~identity_dir:(identity_dir ~base_path) ~provider ~account in
     let* started =
       Result.map_error Session.start_error_to_string
         (Session.start ~discover:transports.Keeper_identity_tools.discover
@@ -480,7 +505,9 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "provider_label", `String provider.Provider.label
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool false
-                 ; "app_state", app_state ~base_path ~provider |> app_state_to_json
+                 ; ( "app_state"
+                   , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
+                     |> app_state_to_json )
                  ; accounts
                  ]
                  @ client_setup_fields provider
@@ -499,7 +526,9 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "provider_label", `String provider.Provider.label
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool true
-                 ; "app_state", app_state ~base_path ~provider |> app_state_to_json
+                 ; ( "app_state"
+                   , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
+                     |> app_state_to_json )
                  ; accounts
                  ]
                  @ client_setup_fields provider

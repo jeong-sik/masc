@@ -55,7 +55,7 @@ let member json key =
 
 let set ?(scopes = "") base_path ~client_secret =
   match
-    Oauth.set_client ~base_path ~provider_id:"slack" ~client_id:"an-app"
+    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack" ~client_id:"an-app"
       ~client_secret ~scopes
   with
   | Ok payload -> payload
@@ -76,7 +76,7 @@ let test_the_secret_never_comes_back () =
 let test_what_was_set_is_what_start_would_use () =
   let base_path = base_path () in
   let _ = set base_path ~client_secret:(Some "s3cret") in
-  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") with
+  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") ~account:Keeper_oauth_account.default with
   | Ok (Some app) ->
     check Alcotest.string "the id" "an-app" app.Store.App.client_id;
     check
@@ -105,7 +105,7 @@ let test_a_blank_secret_is_the_same_as_none () =
 let test_a_blank_client_id_is_refused () =
   let base_path = base_path () in
   match
-    Oauth.set_client ~base_path ~provider_id:"slack" ~client_id:"  "
+    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"slack" ~client_id:"  "
       ~client_secret:None ~scopes:""
   with
   | Error _ -> ()
@@ -116,7 +116,7 @@ let test_an_undeclared_provider_is_refused () =
      to name, and inventing one would leave a client nothing ever reads. *)
   let base_path = base_path () in
   match
-    Oauth.set_client ~base_path ~provider_id:"not-a-provider"
+    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"not-a-provider"
       ~client_id:"an-app" ~client_secret:None ~scopes:""
   with
   | Error _ -> ()
@@ -164,7 +164,7 @@ let test_the_listing_says_whether_an_app_is_on_file () =
        (Oauth.declarations_json ~base_path:listing_base ()));
   let unreadable_base = base_path () in
   let provider = provider_or_fail "slack" in
-  let app_path = Store.app_path ~identity_dir:(identity_dir unreadable_base) ~provider in
+  let app_path = Store.app_path ~identity_dir:(identity_dir unreadable_base) ~provider ~account:Keeper_oauth_account.default in
   let masc_dir = Filename.concat unreadable_base ".masc" in
   List.iter (fun path -> Unix.mkdir path 0o700)
     [ masc_dir; Filename.dirname (Filename.dirname app_path); Filename.dirname app_path ];
@@ -187,13 +187,13 @@ let test_one_google_app_answers_for_all_of_them () =
      the secret over the wire eight times to say one thing. *)
   let base_path = base_path () in
   match
-    Oauth.set_client ~base_path ~provider_id:"googlesheets"
+    Oauth.set_client ~base_path ~account:Keeper_oauth_account.default ~provider_id:"googlesheets"
       ~client_id:"one-cloud-project" ~client_secret:(Some "s3cret") ~scopes:""
   with
   | Error message -> Alcotest.failf "set_client failed: %s" message
   | Ok _ ->
     let seen id =
-      match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail id) with
+      match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail id) ~account:Keeper_oauth_account.default with
       | Ok (Some app) -> Some app.Store.App.client_id
       | Ok None -> None
       | Error message -> Alcotest.failf "reading %s back failed: %s" id message
@@ -211,6 +211,99 @@ let test_one_google_app_answers_for_all_of_them () =
       (Alcotest.option Alcotest.string)
       "slack is untouched" None (seen "slack")
 
+(* A Google app made in personal mode signs in only the Google account that
+   made it, so each further account files its own. Filing one must neither
+   replace the default account's app nor hide which account has which. *)
+let apps_listed ~base_path provider_id =
+  let apps =
+    match Oauth.declarations_json ~base_path () with
+    | `List rows ->
+      List.find_map
+        (function
+          | `Assoc pairs when List.assoc_opt "id" pairs = Some (`String provider_id) ->
+            List.assoc_opt "apps" pairs
+          | _ -> None)
+        rows
+    | _ -> Alcotest.fail "the listing is not a list"
+  in
+  match apps with
+  | Some (`List entries) ->
+    List.map
+      (function
+        | `Assoc pairs ->
+          (match List.assoc_opt "account" pairs, List.assoc_opt "app_state" pairs with
+           | Some (`String account), Some (`Assoc state) ->
+             (match List.assoc_opt "kind" state with
+              | Some (`String kind) -> account ^ ":" ^ kind
+              | _ -> Alcotest.fail "an app_state without a kind")
+           | _ -> Alcotest.fail "an apps entry without account and app_state")
+        | _ -> Alcotest.fail "an apps entry is not an object")
+      entries
+  | _ -> Alcotest.failf "the %s row has no apps list" provider_id
+
+let test_an_account_files_its_own_app_beside_the_default () =
+  let base_path = base_path () in
+  let work =
+    match Keeper_oauth_account.of_string "work" with
+    | Ok account -> account
+    | Error problem -> Alcotest.fail problem
+  in
+  let file account client_id =
+    match
+      Oauth.set_client ~base_path ~account ~provider_id:"googledrive" ~client_id
+        ~client_secret:(Some "s") ~scopes:""
+    with
+    | Ok answer ->
+      check (Alcotest.option Alcotest.string) "the answer names the account"
+        (Some (Keeper_oauth_account.to_string account))
+        (match member answer "account" with Some (`String name) -> Some name | _ -> None)
+    | Error message -> Alcotest.failf "set_client failed: %s" message
+  in
+  file Keeper_oauth_account.default "default-project";
+  file work "work-project";
+  let read account =
+    match
+      Store.load_app ~identity_dir:(identity_dir base_path)
+        ~provider:(provider_or_fail "gmail") ~account
+    with
+    | Ok (Some app) -> app.Store.App.client_id
+    | Ok None -> "none"
+    | Error message -> Alcotest.failf "reading back failed: %s" message
+  in
+  check Alcotest.string "the default app stays" "default-project"
+    (read Keeper_oauth_account.default);
+  check Alcotest.string "the work app is its own, for every Google service" "work-project"
+    (read work);
+  check Alcotest.(list string) "both accounts are listed, default first"
+    [ "default:on_file"; "work:on_file" ] (apps_listed ~base_path "googledrive")
+
+(* The default account is listed even with no app, so a screen can say the
+   others have nothing to fall back to; an unreadable app says so. *)
+let test_the_apps_list_keeps_default_and_names_a_problem () =
+  let base_path = base_path () in
+  let work =
+    match Keeper_oauth_account.of_string "work" with
+    | Ok account -> account
+    | Error problem -> Alcotest.fail problem
+  in
+  check Alcotest.(list string) "nothing filed lists the default as none" [ "default:none" ]
+    (apps_listed ~base_path "googledrive");
+  (match
+     Oauth.set_client ~base_path ~account:work ~provider_id:"googledrive" ~client_id:"work-project"
+       ~client_secret:(Some "s") ~scopes:""
+   with
+   | Ok _ -> ()
+   | Error message -> Alcotest.failf "set_client failed: %s" message);
+  check Alcotest.(list string) "a work app alone still lists the default first"
+    [ "default:none"; "work:on_file" ] (apps_listed ~base_path "googledrive");
+  let path =
+    Store.app_path ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "googledrive")
+      ~account:work
+  in
+  Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc "{");
+  check Alcotest.(list string) "an unreadable work app is a problem, not none"
+    [ "default:none"; "work:problem" ] (apps_listed ~base_path "googledrive")
+
 let test_recorded_scopes_are_what_gets_asked_for () =
   (* An app an operator brought is the authority on what it may be granted.
      Asking for a scope it does not declare is refused, and adding that scope
@@ -223,7 +316,7 @@ let test_recorded_scopes_are_what_gets_asked_for () =
   check Alcotest.bool "split and trimmed, blanks dropped" true
     (member payload "scopes"
      = Some (`List [ `String "channels:read"; `String "chat:write" ]));
-  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") with
+  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") ~account:Keeper_oauth_account.default with
   | Ok (Some app) ->
     check
       (Alcotest.list Alcotest.string)
@@ -246,7 +339,7 @@ let test_clearing_an_app_removes_old_secret_and_scopes () =
       ~client_secret:(Some "old-secret")
   in
   let _ = set base_path ~client_secret:None in
-  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") with
+  match Store.load_app ~identity_dir:(identity_dir base_path) ~provider:(provider_or_fail "slack") ~account:Keeper_oauth_account.default with
   | Ok (Some app) ->
     check
       (Alcotest.option Alcotest.string)
@@ -582,6 +675,10 @@ let () =
             `Quick test_the_listing_says_whether_an_app_is_on_file;
           Alcotest.test_case "one Google app answers for all of them" `Quick
             test_one_google_app_answers_for_all_of_them;
+          Alcotest.test_case "an account files its own app beside the default" `Quick
+            test_an_account_files_its_own_app_beside_the_default;
+          Alcotest.test_case "the apps list keeps default and names a problem" `Quick
+            test_the_apps_list_keeps_default_and_names_a_problem;
           Alcotest.test_case "recorded scopes are what gets asked for" `Quick
             test_recorded_scopes_are_what_gets_asked_for;
           Alcotest.test_case "no scopes means what the service publishes"

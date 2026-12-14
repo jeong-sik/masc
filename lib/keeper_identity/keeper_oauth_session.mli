@@ -57,12 +57,13 @@ val start :
      redirect_uri:string ->
      (Keeper_oauth_registration.registered, Keeper_oauth_registration.error) result) ->
   provider:Keeper_oauth_provider.t ->
-  app:Keeper_oauth_client_store.App.t option ->
-      (** The app an operator made at this provider, if one is on file. Used
-          as it is. Without one, the login registers a fresh client naming
-          [redirect_uri]; a client registered by an earlier login is never
-          reused, because it names the redirect URI of the moment it was
-          made. *)
+  app:Keeper_oauth_client_store.filed_app option ->
+      (** The app an operator made at this provider, if one is on file for
+          this login ({!Keeper_oauth_client_store.app_for_login}). Used as it
+          is, and the login records which account's app it was. Without one,
+          the login registers a fresh client naming [redirect_uri]; a client
+          registered by an earlier login is never reused, because it names
+          the redirect URI of the moment it was made. *)
   client_name:string ->
   redirect_uri:string ->
   keeper:string ->

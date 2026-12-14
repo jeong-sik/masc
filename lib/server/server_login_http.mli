@@ -79,8 +79,9 @@ val add_slack_link_routes
     role and the narrowing read in the same state and no PAT. *)
 val slack_guest_routes : Login_routes.t -> Slack_guest_routes.t
 
-(** Registers [GET], [POST] and [DELETE] of {!Slack_guest_routes.path}, each
-    as [Self_authenticated Browser_session]. *)
+(** Registers [GET] and [POST] of {!Slack_guest_routes.path} and [DELETE]
+    under {!Slack_guest_routes.entry_prefix}, each as
+    [Self_authenticated Browser_session]. *)
 val add_slack_guest_routes
   :  Slack_guest_routes.t
   -> Http_server_eio.Router.t

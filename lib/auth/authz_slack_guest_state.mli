@@ -1,6 +1,6 @@
 (* This is what the Slack guest records of the authorization
-   log add up to. A Slack person or channel that a live grant of this module
-   names may talk to its Keeper through a Slack app, with no masc account. *)
+   log add up to: which Slack people and channels the owner of each Keeper
+   let talk to it, with no masc account. *)
 
 (** The Slack guests of Keepers that the Slack guest records of
     [authz.jsonl] add up to (user decision 2026-12-14). {!Authz_state} keeps
@@ -25,9 +25,8 @@
     channel (a workspace and a channel id together).
 
     Whether the owner of a Person Keeper still acts, and whether the
-    revocation of a grant was given up, is for {!Authz_state} and the reader of
-    a grant to check: principal records and the external store are not read
-    here. *)
+    revocation of a grant was given up, is for {!Authz_slack_guest.admits} to
+    check: principal records and the external store are not read here. *)
 
 type grant =
   { engine_name : Authz_types.Engine_name.t
@@ -50,28 +49,6 @@ val grants_of_keeper
   :  t
   -> Authz_types.Engine_name.t
   -> (Authz_types.Slack_guest_grant_id.t * grant) list
-
-(** A Slack channel as a message names it: the workspace that holds the
-    channel, and its id. Through Slack Connect that workspace may be another
-    than the workspace of the person who writes. *)
-type channel =
-  { channel_team_id : Authz_types.Slack_team_id.t
-  ; channel_id : Authz_types.Slack_channel_id.t
-  }
-
-(** The live grant that lets the Slack person [team_id] and [slack_user_id],
-    who writes in [channel], talk to the Keeper of [engine_name]: their own
-    grant first, then a grant of the channel. [None] when neither is live.
-    [channel] is [None] for a message that names no channel. Nothing else is
-    read: whether the grant is held by a revocation the store gave up, and
-    whether the owner of the Keeper acts, are for the caller to check. *)
-val admits
-  :  t
-  -> engine_name:Authz_types.Engine_name.t
-  -> team_id:Authz_types.Slack_team_id.t
-  -> slack_user_id:Authz_types.Slack_user_id.t
-  -> channel:channel option
-  -> Authz_types.Slack_guest_grant_id.t option
 
 (** Ends every live grant of a Keeper, when the Keeper is gone from the
     state: when its owner is deleted. No revocation record is written: a

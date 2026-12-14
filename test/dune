@@ -5544,6 +5544,7 @@
 (include stanzas/test_authz_slack_link_event.inc)
 (include stanzas/test_authz_slack_link_state.inc)
 (include stanzas/test_authz_slack_guest.inc)
+(include stanzas/test_authz_slack_guest_admits.inc)
 (include stanzas/test_authz_slack_guest_event.inc)
 (include stanzas/test_authz_slack_guest_state.inc)
 (include stanzas/test_authz_browser_session.inc)

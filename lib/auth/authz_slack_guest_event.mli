@@ -48,9 +48,9 @@ type t =
       }
   | Revoked of { grant_id : Authz_types.Slack_guest_grant_id.t }
 
-val grant_id : t -> Authz_types.Slack_guest_grant_id.t
+(** Whether two subjects name the same person, or the same channel, of the
+    same workspace. *)
 val equal_subject : subject -> subject -> bool
-val equal : t -> t -> bool
 
 (** The body of the record. The error cannot come from a value of {!t}: the
     labels and the ids are ASCII. It is returned because {!Authz_body.t} can

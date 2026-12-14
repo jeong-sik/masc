@@ -619,6 +619,33 @@ let admin_assignment state (record : R.t) =
          })
 ;;
 
+(* The grants of the Keepers a deleted person owned end with them, and so do
+   the blocks of their given-up revocations (design 8.3): nobody could close
+   those any more, as a revocation of an ended grant is refused and an Admin
+   cancel finds no owner behind a grant. *)
+let forget_guests_of state user_id =
+  let keepers =
+    List.map
+      (fun ((_ : Authz_types.Keeper_id.t), (keeper : Authz_keeper_state.keeper)) ->
+        keeper.Authz_keeper_state.engine_name)
+      (Authz_keeper_state.owned_by state.keepers user_id)
+  in
+  let ended =
+    List.concat_map
+      (fun engine_name ->
+        List.map fst (Authz_slack_guest_state.grants_of_keeper state.slack_guests engine_name))
+      keepers
+  in
+  let ends (held : held) =
+    List.exists
+      (fun grant_id ->
+        Authz_records.Subject.equal held.subject (Authz_records.Subject.Slack_guest_grant grant_id))
+      ended
+  in
+  ( List.fold_left Authz_slack_guest_state.forget_keeper state.slack_guests keepers
+  , List.filter (fun held -> not (ends held)) state.revocation_pending )
+;;
+
 (* A disable and a deletion end what the principal may do, so each is an intent
    on the principal (design 8.1, principal_epoch). An enable gives back what a
    disable took, raises no epoch, and has none: a log restored from before it
@@ -638,18 +665,14 @@ let principal_event state (record : R.t) =
           act as nobody, free for the person who joins in its place, and
           its Keepers have no Slack guest any more: no detachment, unlink
           or revocation is written, and the same id never joins again. *)
-       let permission_sets, slack_links, slack_guests =
+       let permission_sets, slack_links, (slack_guests, revocation_pending) =
          match event with
          | Authz_principal_event.Deleted _ ->
            ( Authz_permission_set_state.forget_holder state.permission_sets user_id
            , Authz_slack_link_state.forget_owner state.slack_links user_id
-           , List.fold_left
-               (fun guests ((_ : Authz_types.Keeper_id.t), (keeper : Authz_keeper_state.keeper)) ->
-                 Authz_slack_guest_state.forget_keeper guests keeper.Authz_keeper_state.engine_name)
-               state.slack_guests
-               (Authz_keeper_state.owned_by state.keepers user_id) )
+           , forget_guests_of state user_id )
          | Authz_principal_event.Disabled _ | Authz_principal_event.Enabled _ ->
-           state.permission_sets, state.slack_links, state.slack_guests
+           state.permission_sets, state.slack_links, (state.slack_guests, state.revocation_pending)
        in
        let subject = Authz_records.Subject.Principal (Authz_types.Principal.Human user_id) in
        let change authz_event = Some (Authz_external_store.Change.Authz { event = authz_event; subject }) in
@@ -659,7 +682,11 @@ let principal_event state (record : R.t) =
          | Authz_principal_event.Deleted _ -> change Authz_external_store.Change.Delete
          | Authz_principal_event.Enabled _ -> None
        in
-       Ok { state = { state with principals; permission_sets; slack_links; slack_guests }; high_water })
+       Ok
+         { state =
+             { state with principals; permission_sets; slack_links; slack_guests; revocation_pending }
+         ; high_water
+         })
 ;;
 
 (* Who let in what a subject is about: the local operator, which is not an

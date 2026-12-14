@@ -57,6 +57,79 @@ let revoke zone ~author grant_id =
     (commit zone ~author (Authz_slack_guest_event.Revoked { grant_id }))
 ;;
 
-let grants (trusted : Authz_zone.trusted) ~engine_name =
-  Authz_state.slack_guests_of (trusted :> Authz_zone.snapshot).state engine_name
+type channel =
+  { channel_team_id : Slack_team_id.t
+  ; channel_id : Slack_channel_id.t
+  }
+
+type refusal =
+  | Not_a_guest
+  | Grant_revocation_pending of Slack_guest_grant_id.t
+  | Owner_inactive of User_id.t
+  | Owner_revocation_pending of User_id.t
+
+let refusal_to_string = function
+  | Not_a_guest -> "no live grant of the Keeper names the Slack person or the channel"
+  | Grant_revocation_pending grant_id ->
+    Printf.sprintf
+      "a revocation of the Slack guest grant %s was given up before it reached the log"
+      (Slack_guest_grant_id.to_string grant_id)
+  | Owner_inactive user_id ->
+    Printf.sprintf "the owner %s of the Keeper is disabled or deleted" (User_id.to_string user_id)
+  | Owner_revocation_pending user_id ->
+    Printf.sprintf
+      "a revocation of the owner %s of the Keeper was given up before it reached the log"
+      (User_id.to_string user_id)
+;;
+
+(* The owner of a Person Keeper answers for its guests. An Operator Keeper
+   has no owner to ask, and a Keeper the state does not know has no grant. *)
+let owner_refusal (state : Authz_state.t) engine_name =
+  match
+    Authz_keeper_state.engine_owner state.Authz_state.keepers (Engine_name.to_string engine_name)
+  with
+  | None | Some Authz_keeper_state.Operator -> None
+  | Some (Authz_keeper_state.Person (owner, (_ : Keeper_id.t))) ->
+    if not (Authz_principal_state.is_active state.Authz_state.principals owner)
+    then Some (Owner_inactive owner)
+    else (
+      match Authz_state.revocation state (Subject.Principal (Principal.Human owner)) with
+      | Revocation_state.Pending -> Some (Owner_revocation_pending owner)
+      | Revocation_state.Not_pending -> None)
+;;
+
+let held state grant_id =
+  match Authz_state.revocation state (Subject.Slack_guest_grant grant_id) with
+  | Revocation_state.Pending -> true
+  | Revocation_state.Not_pending -> false
+;;
+
+(* The grants that name the person come before those that name the channel.
+   A Keeper has at most one live grant of each, so the list holds two ids at
+   most. *)
+let admits (trusted : Authz_zone.trusted) ~engine_name ~team_id ~slack_user_id ~channel =
+  let state = (trusted :> Authz_zone.snapshot).Authz_zone.state in
+  match owner_refusal state engine_name with
+  | Some refusal -> Error refusal
+  | None ->
+    let grants = Authz_state.slack_guests_of state engine_name in
+    let naming subject =
+      List.filter_map
+        (fun (grant_id, (grant : Authz_slack_guest_state.grant)) ->
+          if Authz_slack_guest_event.equal_subject grant.Authz_slack_guest_state.subject subject
+          then Some grant_id
+          else None)
+        grants
+    in
+    let in_channel =
+      match channel with
+      | None -> []
+      | Some { channel_team_id; channel_id } ->
+        naming (Authz_slack_guest_event.Channel { team_id = channel_team_id; channel_id })
+    in
+    let named = naming (Authz_slack_guest_event.Person { team_id; slack_user_id }) @ in_channel in
+    (match List.find_opt (fun grant_id -> not (held state grant_id)) named, named with
+     | Some grant_id, (_ : Slack_guest_grant_id.t list) -> Ok grant_id
+     | None, [] -> Error Not_a_guest
+     | None, grant_id :: (_ : Slack_guest_grant_id.t list) -> Error (Grant_revocation_pending grant_id))
 ;;

@@ -22,10 +22,6 @@ type t =
       }
   | Revoked of { grant_id : Slack_guest_grant_id.t }
 
-let grant_id = function
-  | Granted { grant_id; _ } | Revoked { grant_id } -> grant_id
-;;
-
 let equal_subject a b =
   match a, b with
   | Person a, Person b ->
@@ -33,16 +29,6 @@ let equal_subject a b =
   | Channel a, Channel b ->
     Slack_team_id.equal a.team_id b.team_id && Slack_channel_id.equal a.channel_id b.channel_id
   | Person _, Channel _ | Channel _, Person _ -> false
-;;
-
-let equal a b =
-  match a, b with
-  | Granted a, Granted b ->
-    Slack_guest_grant_id.equal a.grant_id b.grant_id
-    && Engine_name.equal a.engine_name b.engine_name
-    && equal_subject a.subject b.subject
-  | Revoked a, Revoked b -> Slack_guest_grant_id.equal a.grant_id b.grant_id
-  | Granted _, Revoked _ | Revoked _, Granted _ -> false
 ;;
 
 let granted_label = "granted"

@@ -7,7 +7,8 @@
     2026-12-14), all at [/api/v1/auth/keepers/slack-guests] ({!path}):
     - [GET ?keeper=<engine name>]: {!list}.
     - [POST]: {!grant}.
-    - [DELETE]: {!revoke}.
+    - [DELETE <grant id>?keeper=<engine name>] under {!entry_prefix}:
+      {!revoke}.
 
     Each acts through a browser session ({!Login_routes.acting_reading}); a
     PAT or another credential does not reach them. The [POST] and the
@@ -33,11 +34,19 @@ type t =
 (** ["/api/v1/auth/keepers/slack-guests"]. *)
 val path : string
 
+(** {!path} and ["/"]: a grant id follows it. *)
+val entry_prefix : string
+
 (** [query] holds [keeper] once and nothing else. The answer is a 200
     [{"grants": [...]}]: each live grant of the Keeper as
-    [{"grant_id", "kind": "person", "team_id", "slack_user_id"}] or
-    [{"grant_id", "kind": "channel", "team_id", "channel_id"}], in the order
-    of their ids, from the trusted snapshot that judged the session. Another
+    [{"grant_id", "kind": "person", "team_id", "slack_user_id",
+    "revocation_pending"}] or
+    [{"grant_id", "kind": "channel", "team_id", "channel_id",
+    "revocation_pending"}], in the order of their ids, from the trusted
+    snapshot that judged the session. A grant whose revocation was given up
+    before it reached the log is live and listed, with
+    ["revocation_pending": true]: it lets nobody in, and revoking it again
+    closes the block (design 8.3). Every other grant has [false]. Another
     query is a 400. *)
 val list
   :  t
@@ -55,7 +64,14 @@ val list
     be trusted. *)
 val grant : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
 
-(** [body] is [{"keeper": ..., "grant_id": ...}]. The answer is a 204, a 404
-    for an id that names no live grant of that Keeper (a grant of another
-    Keeper gets the same 404), or a JSON [{"error": ...}]. *)
-val revoke : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
+(** [grant_id] is the rest of the path after {!entry_prefix}, and [query]
+    holds [keeper] once and nothing else; the body is not read. The answer is
+    a 204, a 400 for a grant id or a query that does not parse, a 404 for an
+    id that names no live grant of that Keeper (a grant of another Keeper gets
+    the same 404), or a JSON [{"error": ...}]. *)
+val revoke
+  :  t
+  -> Authz_browser_request.request
+  -> grant_id:string
+  -> query:(string * string) list
+  -> Login_routes.answer

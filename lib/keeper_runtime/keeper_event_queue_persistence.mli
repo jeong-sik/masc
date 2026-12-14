@@ -2,16 +2,14 @@
 
     Current writes go to [event-queue-v19.json] with the exact
     [keeper.event_queue.state.v24] compact-witness schema. The envelope holds
-    revision, pending stimuli, the latest
-    projected transition, an operation-indexed ledger of older projected
-    dispositions, at most one unprojected transition, and durable
-    accepted-transfer target projections. Only this schema and the
-    [event-queue-transitions-v13.jsonl] WAL are queue authority. Every WAL row
-    carries the complete pre-transition state needed for snapshot-independent
-    recovery. The WAL accepts at most one row and is retired after projection,
-    so its retained size is bounded by one complete state. Serializing that
-    state on each transition is the intentional cost of recovery that does not
-    infer missing sibling work from a delta.
+    revision, pending stimuli, the latest projected transition, an operation
+    history of retained dispositions, a FIFO transition outbox and durable
+    transfer projections. Multiple rows of [event-queue-transitions-v13.jsonl]
+    can be waiting for projection. Each row carries its full pre-transition
+    state for recovery. Retirement requires a confirmed snapshot that
+    accounts for all rows, including rows unrelated to the triggering write.
+    A separate Task verdict digest prevents a new publication after the
+    corresponding terminal receipt leaves the queue.
 
     Only an absent primary snapshot permits WAL-only reconstruction. A present
     snapshot that cannot be decoded returns a read error; reads and mutations
@@ -279,6 +277,14 @@ val enqueue_verdict_result :
     strict snapshot durability. Any conflict or unreadable receipt is an error. *)
 
 module For_testing : sig
+  val checkpoint_with_sync :
+    sync:(string -> (unit, string) result) ->
+    base_path:string -> keeper_name:string ->
+    [ `Read | `Add of Keeper_event_queue.stimulus | `Project of string
+    | `Strict of Keeper_event_queue.stimulus ] -> (unit, string) result
+  (** Call-scoped directory and WAL-retirement fault injection under the
+      normal queue lock. The hook can also run on a blocking worker. *)
+
   val enqueue_verdict_with_confirmation :
     confirm_snapshot:(string -> Keeper_event_queue_state.t -> (unit, string) result) ->
     base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->

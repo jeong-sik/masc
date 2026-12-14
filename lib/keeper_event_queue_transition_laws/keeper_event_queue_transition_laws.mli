@@ -75,3 +75,21 @@ module Verdict :
 
   val decide : evidence -> decision
  end
+
+module Checkpoint :
+ sig
+  type boundary =
+  | Snapshot
+  | Keeper_directory
+  | Workspace_directory
+
+  type operation =
+  | Strict_rename
+  | Retire_wal
+
+  val required : operation -> boundary list
+
+  val run : (boundary -> 'a1 option) -> boundary list -> 'a1 option
+
+  val confirm : (boundary -> 'a1 option) -> operation -> 'a1 option
+ end

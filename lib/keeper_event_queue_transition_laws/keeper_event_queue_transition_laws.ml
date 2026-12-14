@@ -147,3 +147,38 @@ module Verdict =
   | Settled -> Confirm
   | Conflict -> Withhold
  end
+
+module Checkpoint =
+ struct
+  type boundary =
+  | Snapshot
+  | Keeper_directory
+  | Workspace_directory
+
+  type operation =
+  | Strict_rename
+  | Retire_wal
+
+  (** val required : operation -> boundary list **)
+
+  let required = function
+  | Strict_rename -> Keeper_directory :: (Workspace_directory :: [])
+  | Retire_wal ->
+    Snapshot :: (Keeper_directory :: (Workspace_directory :: []))
+
+  (** val run : (boundary -> 'a1 option) -> boundary list -> 'a1 option **)
+
+  let run check =
+    let rec run0 = function
+    | [] -> None
+    | step :: rest ->
+      (match check step with
+       | Some reason -> Some reason
+       | None -> run0 rest)
+    in run0
+
+  (** val confirm : (boundary -> 'a1 option) -> operation -> 'a1 option **)
+
+  let confirm check op =
+    run check (required op)
+ end

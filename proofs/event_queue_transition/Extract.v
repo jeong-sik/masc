@@ -17,4 +17,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   stimuli_decide
   selection_decide
   validate_decide
-  Verdict.observe Verdict.combine Verdict.decide.
+  Verdict.observe Verdict.combine Verdict.decide
+  Checkpoint.confirm.

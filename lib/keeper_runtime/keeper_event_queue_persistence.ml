@@ -187,11 +187,39 @@ let durable_state_exists_result ~base_path ~keeper_name =
   | Ok owner -> durable_state_exists_unlocked owner
 ;;
 
-let compact_wal_unlocked ~surface ~path owner =
-  match
-    Fs_compat.rewrite_private_file_durable_locked_result path (fun existing ->
-      (if String.equal existing "" then None else Some ""), ())
-  with
+module Checkpoint = Keeper_event_queue_transition_laws.Checkpoint
+
+(* The strict rename syncs the file and its immediate directory. The
+   directory itself can be new, including on a retry after a visible rename.
+   [sync] also syncs the parent of its argument, so these two directory
+   checks cover the Keeper, keepers, .masc and the existing workspace. *)
+let confirm_checkpoint ~sync path operation =
+  let directory = Filename.dirname path in
+  let check boundary =
+    let target = match boundary with
+      | Checkpoint.Snapshot -> path
+      | Checkpoint.Keeper_directory -> directory
+      | Checkpoint.Workspace_directory -> Filename.dirname (Filename.dirname directory)
+    in
+    match sync target with
+    | Ok () -> None
+    | Error detail -> Some (Printf.sprintf "queue checkpoint sync failed at %s: %s" target detail)
+  in
+  match Checkpoint.confirm check operation with None -> Ok () | Some detail -> Error detail
+;;
+
+(* A different producer or projection can absorb all rows. The caller
+   already holds the owner lock. Recheck under the WAL writer's mutex
+   before offering any replacement bytes, including on read-time cleanup. *)
+let compact_wal_unlocked ~sync ~surface ~path owner =
+  let decide existing =
+    if String.equal existing "" then None, Ok ()
+    else
+      match confirm_checkpoint ~sync (snapshot_path_of_owner owner) Checkpoint.Retire_wal with
+      | Error _ as error -> None, error
+      | Ok () -> Some "", Ok ()
+  in
+  match Result.join (Fs_compat.rewrite_private_file_durable_locked_result ~strict:true path decide) with
   | Ok () -> Ok ()
   | Error detail ->
     Error
@@ -203,8 +231,8 @@ let compact_wal_unlocked ~surface ~path owner =
          detail)
 ;;
 
-let compact_transition_wals_unlocked owner =
-  compact_wal_unlocked
+let compact_transition_wals_unlocked ~sync owner =
+  compact_wal_unlocked ~sync
     ~surface:"transition WAL"
     ~path:(transition_wal_path_of_owner owner)
     owner
@@ -227,8 +255,10 @@ let save_snapshot_atomic_with ?(before_write = fun () -> ()) ~strict_parent_sync
     else Fs_compat.save_file_atomic path content
 ;;
 
-let save_snapshot_atomic_strict path state =
-  save_snapshot_atomic_with ~strict_parent_sync:true path state
+let save_snapshot_atomic_strict ~sync path state =
+  let open Result.Syntax in
+  let* () = save_snapshot_atomic_with ~strict_parent_sync:true path state in
+  confirm_checkpoint ~sync path Checkpoint.Strict_rename
 ;;
 
 (* The decoded snapshot, against the file it was decoded from.
@@ -803,20 +833,15 @@ let read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state =
   | Error detail -> Error (read_failure Inspection_failure detail)
 ;;
 
-let replay_wal_unlocked ~wal_only ~path ~surface owner state =
+let replay_wal_unlocked ~sync ~wal_only ~path ~surface owner state =
   match read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state with
   | Error failure -> Error (read_failure_to_string failure)
   | Ok (replayed, all_rows_already_projected) ->
     if all_rows_already_projected
     then
-      (* A projection checkpoint was durable before its WAL retirement.
-         The exact row now proves only the same already-projected transition,
-         so leaving it in place would block the next append (which rightly
-         requires an empty WAL). This is the sole safe read-time compaction:
-         any replay that reconstructs an outbox is still authoritative until
-         [project_transition_outbox_result] records the reaction and retires
-         it. *)
-      compact_wal_unlocked ~surface ~path owner |> Result.map (fun () -> replayed)
+      (* An already projected row can still be paired with a rename
+         whose parent sync failed. Confirm it before dropping the WAL. *)
+      compact_wal_unlocked ~sync ~surface ~path owner |> Result.map (fun () -> replayed)
     else Ok replayed
 ;;
 
@@ -824,8 +849,8 @@ let replay_wal_read_only_unlocked ~wal_only ~path ~surface owner state =
   read_and_replay_wal_unlocked ~wal_only ~path ~surface owner state |> Result.map fst
 ;;
 
-let replay_transition_wal_unlocked ?(wal_only = false) owner state =
-  replay_wal_unlocked
+let replay_transition_wal_unlocked ~sync ?(wal_only = false) owner state =
+  replay_wal_unlocked ~sync
     ~wal_only
     ~path:(transition_wal_path_of_owner owner)
     ~surface:"transition WAL"
@@ -842,12 +867,12 @@ let replay_transition_wal_read_only_unlocked ?(wal_only = false) owner state =
     state
 ;;
 
-let load_state_unlocked ?after_read owner =
+let load_state_unlocked ?after_read ?(sync = Fs_compat.sync_file_and_parent_strict) owner =
   match read_primary_unlocked ?after_read owner with
   | Error _ as error -> error
-  | Ok (Primary_current state) -> replay_transition_wal_unlocked owner state
+  | Ok (Primary_current state) -> replay_transition_wal_unlocked ~sync owner state
   | Ok Primary_absent ->
-      replay_transition_wal_unlocked ~wal_only:true owner State.empty
+      replay_transition_wal_unlocked ~sync ~wal_only:true owner State.empty
 ;;
 
 let load_exception owner = function
@@ -1376,14 +1401,16 @@ let discover_keeper_names_with_durable_state ~base_path =
 
 let commit_transform_unlocked
       ?(before_snapshot_write = fun () -> ())
-      ?(confirm_snapshot = save_snapshot_atomic_strict)
+      ?(sync = Fs_compat.sync_file_and_parent_strict)
+      ?confirm_snapshot
       ?(strict_snapshot_durability = false)
       ?(schedule_changed = false)
       owner
       ~after_commit
       transform
   =
-  match load_state_unlocked owner with
+  let confirm_snapshot = Option.value confirm_snapshot ~default:(save_snapshot_atomic_strict ~sync) in
+  match load_state_unlocked ~sync owner with
   | Error _ as error -> error
   | Ok current ->
     (match transform current with
@@ -1417,14 +1444,14 @@ let commit_transform_unlocked
              (* [load_state_unlocked] above replayed the transition WAL, so
                 [next] already carries that transition's pending mutation and
                 its transition outbox, and the snapshot just written persists
-                both (schema v16). Retire the WAL here BEFORE notifying
+                both. Retire the WAL here before notifying
                 lock-free observers, paired with the revision bump that
                 absorbed it. Leaving it behind is what latches the owner: the
                 next load replays an already-absorbed row against the advanced
                 revision, [commit_transition] rejects it on
                 [source_incarnation], and no runtime path can clear it because
                 the projector itself starts with [load_state_unlocked] (#26074). *)
-             (match compact_transition_wals_unlocked owner with
+             (match compact_transition_wals_unlocked ~sync owner with
               | Error _ as error -> error
               | Ok () when strict_snapshot_durability ->
                 notify_state_change_observer ~schedule_changed owner;
@@ -2046,6 +2073,7 @@ let mark_transition_projected_result state ~transition_id ~retain_previous =
 ;;
 
 let project_selected_outbox_entry_unlocked
+      ?(sync = Fs_compat.sync_file_and_parent_strict)
       ~select_entry
       ~append_before_retire
       ~retain_previous
@@ -2072,10 +2100,10 @@ let project_selected_outbox_entry_unlocked
     let* projected = bump_revision projected in
     let* () =
       if Keeper_verdict_receipt.is_verdict entry.receipt then
-        save_state_unlocked_with ~notify:false ~save_snapshot:save_snapshot_atomic_strict owner projected
+        save_state_unlocked_with ~notify:false ~save_snapshot:(save_snapshot_atomic_strict ~sync) owner projected
       else save_state_unlocked ~notify:false owner projected
     in
-    let* () = compact_transition_wals_unlocked owner in
+    let* () = compact_transition_wals_unlocked ~sync owner in
     notify_state_change_observer ~schedule_changed:(is_scheduled_transition entry.receipt) owner;
     Ok ()
 ;;
@@ -2193,6 +2221,27 @@ let fleet_summary_json ~now ~base_path ~owner_lifecycle =
 ;;
 
 module For_testing = struct
+  let checkpoint_with_sync ~sync ~base_path ~keeper_name operation =
+    let open Result.Syntax in
+    let* owner = resolve_owner ~base_path ~keeper_name in
+    Owner_lock.with_durable_lock owner (fun () ->
+      match operation with
+      | `Read -> Result.map ignore (load_state_unlocked ~sync owner)
+      | `Project id ->
+        let* state = load_state_unlocked ~sync owner in
+        project_selected_outbox_entry_unlocked ~sync
+          ~select_entry:(List.find_opt (fun (e : State.outbox_entry) ->
+            String.equal e.receipt.transition_id id))
+          ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> false) owner state
+      | (`Add source | `Strict source) as write ->
+        let strict_snapshot_durability = match write with `Strict _ -> true | `Add _ -> false in
+        commit_transform_unlocked ~sync ~strict_snapshot_durability owner ~after_commit:ignore
+          (fun state ->
+            let+ next = State.with_pending_at ~admitted_at:(Unix.gettimeofday ())
+              (Keeper_event_queue.enqueue (State.pending state) source) state in
+            next, ()))
+  ;;
+
   let ack_pending_with_before_write = ack_pending_with
   let ack_source_terminal_with_before_write = ack_source_terminal_with
 

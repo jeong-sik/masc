@@ -1554,7 +1554,9 @@
     // The selected URI, ownership of a desktop sync and confirmed playback
     // are different states. Leave an unobservable manual iframe alone.
     if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
-    if (activeSource === "youtube") return !ytPlaying && (!ytLastSeek?.pending || gestureSeq === seq);
+    // Keep a mid-song stall on its own clock through refocus. Reloading
+    // the same video would replace that watch with a startup timeout.
+    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && (!ytLastSeek?.pending || gestureSeq === seq);
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
     }

@@ -1105,6 +1105,26 @@ test("a stalled video waits for audible output and a fresh return before switchi
   }
 });
 
+test("an ordinary rebuffer keeps its eight-second watch through a tab return", async () => {
+  for (const action of ["expired", "pending", "resumed"]) {
+    const r = await bufferingVideo();
+    r.radio.onVisible();
+    if (action === "expired") await r.expire();
+    assert.deepEqual(r.audio.plays, []);
+    const remaining = action === "expired" ? 49 : 57;
+    r.radio.sync(announcedSong(remaining, { track: r.clip.playing.track }));
+    await flush();
+    assert.deepEqual(r.loads, [60], action);
+    if (action !== "expired") {
+      assert.deepEqual(r.audio.plays, []);
+      if (action === "resumed") r.playing(63);
+      await r.expire();
+    }
+    assert.deepEqual(r.audio.plays, action === "resumed" ? [] : [0], action);
+    r.radio.stop();
+  }
+});
+
 test("a song expiring mid-buffer hands back once without offering a dead retry", async () => {
   const r = await bufferingVideo();
   let ended = 0;

@@ -223,12 +223,18 @@ let handle_attempt_status = (fun state _agent_name req reqd ->
       let field = Server_utils.query_param req in
       match field "keeper", field "provider", field "attempt_id" with
       | Some keeper, Some provider_id, Some attempt_id ->
-        let json =
-          Server_keeper_oauth.attempt_status_json
-            ~base_path:(Mcp_server.workspace_config state).Workspace.base_path
-            ~now:(Time_compat.now ()) ~keeper ~provider_id ~attempt_id
-        in
-        Http.Response.json_value ~compress:true ~request:req json reqd
+        (match Server_keeper_oauth.account_named (field "account") with
+         | Error message ->
+           Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
+             (`Assoc [ "error", `String message ])
+             reqd
+         | Ok account ->
+           let json =
+             Server_keeper_oauth.attempt_status_json
+               ~base_path:(Mcp_server.workspace_config state).Workspace.base_path
+               ~now:(Time_compat.now ()) ~keeper ~provider_id ~account ~attempt_id
+           in
+           Http.Response.json_value ~compress:true ~request:req json reqd)
       | _ ->
         Http.Response.json_value ~status:`Bad_request ~compress:true ~request:req
           (`Assoc [ "error", `String "keeper, provider and attempt_id are required" ])
@@ -281,7 +287,7 @@ let handle_disconnect ~clock state _agent_name req reqd =
         let answer =
           match Yojson.Safe.from_string body_str with
           | exception Yojson.Json_error detail -> Error detail
-          | `Assoc pairs ->
+          | `Assoc pairs as body ->
             let field key =
               match List.assoc_opt key pairs with
               | Some (`String value) -> Some value
@@ -289,8 +295,9 @@ let handle_disconnect ~clock state _agent_name req reqd =
             in
             (match field "keeper", field "provider" with
              | Some keeper, Some provider_id ->
-               Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id
-                 ~now:(Time_compat.now ()) ()
+               Result.bind (Server_keeper_oauth.account_in_body body) (fun account ->
+                 Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id ~account
+                   ~now:(Time_compat.now ()) ())
              | _ -> Error "keeper and provider are required")
           | _ -> Error "the request body is not an object"
         in

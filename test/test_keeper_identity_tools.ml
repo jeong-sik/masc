@@ -279,7 +279,7 @@ let test_never_attached_is_not_an_error () =
      failure that never happened. *)
   let base_path = temp_base () in
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok None -> ()
@@ -302,7 +302,7 @@ let test_an_unreadable_catalog_is_not_no_tools () =
   Out_channel.with_open_bin (Filename.concat dir "atlassian.json") (fun oc ->
       Out_channel.output_string oc "{ this is not json");
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Error _ -> ()
@@ -379,7 +379,7 @@ let test_a_written_catalog_comes_back () =
   write_catalog ~base_path ~keeper_name:"acme-daycare"
     [ tool "getJiraIssue"; tool "searchIssues" ];
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
@@ -401,7 +401,7 @@ let test_names_are_namespaced_by_provider () =
   let base_path = temp_base () in
   write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool "search" ];
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
@@ -422,7 +422,7 @@ let test_a_schema_that_cannot_be_projected_is_reported () =
   in
   write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool "fine"; bad ];
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
@@ -442,7 +442,7 @@ let test_a_keeper_with_no_token_gets_a_refusal_not_a_crash () =
   let base_path = temp_base () in
   write_catalog ~base_path ~keeper_name:"acme-daycare" [ tool ~read_only:true "getJiraIssue" ];
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) -> (
@@ -500,7 +500,7 @@ let bearer sent =
 
 let single_offered ~base_path =
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) -> (
@@ -740,7 +740,7 @@ let test_a_still_advertised_tool_is_not_retried () =
          (fun (_, _, body) -> Str.string_match (Str.regexp ".*tools/list") body 0)
          (List.rev !sent));
     (match
-       Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+       Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
          ~provider_id:"atlassian"
      with
      | Ok (Some catalog) ->
@@ -801,7 +801,7 @@ let test_a_removed_tool_is_not_called_twice () =
        (fun (_, _, body) -> Str.string_match (Str.regexp ".*tools/list") body 0)
        (List.rev !sent));
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
@@ -822,7 +822,7 @@ let test_method_not_found_rediscovery_cannot_reattach_after_disconnect () =
   let normal_post, _, calls = drifting_transport () in
   let post ~url ~headers ~body =
     if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
-      (match Identity_tools.detach_local ~base_path ~keeper_name ~provider with
+      (match Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
     normal_post ~url ~headers ~body
@@ -832,7 +832,7 @@ let test_method_not_found_rediscovery_cannot_reattach_after_disconnect () =
    | Error error -> check Alcotest.bool "the sent request remains unsafe to replay" false
        error.Agent_core.Types.recoverable);
   check Alcotest.int "the sent tool request was not replayed" 1 !calls;
-  match Identity_tools.load ~base_path ~keeper_name ~provider_id:provider.id with
+  match Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id:provider.id with
   | Ok None -> ()
   | Ok (Some _) -> Alcotest.fail "rediscovery restored the detached catalog"
   | Error message -> Alcotest.fail message
@@ -1111,7 +1111,7 @@ let test_an_absent_tool_in_bound_call_rewrites_the_catalog () =
   check Alcotest.int "reconciliation reused the pre-check listing without a second tools/list"
     1 !lists;
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
     let names =
@@ -1143,7 +1143,7 @@ let test_absent_tool_rediscovery_cannot_reattach_after_disconnect () =
   in
   let post ~url ~headers ~body =
     if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then
-      (match Identity_tools.detach_local ~base_path ~keeper_name ~provider:p with
+      (match Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider:p with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
     normal_post ~url ~headers ~body
@@ -1158,7 +1158,7 @@ let test_absent_tool_rediscovery_cannot_reattach_after_disconnect () =
    | Ok _ -> Alcotest.fail "absent tool succeeded");
   check Alcotest.int "no tool call sent" 0 !calls;
   check Alcotest.int "single tools/list" 1 !lists;
-  match Identity_tools.load ~base_path ~keeper_name ~provider_id:p.id with
+  match Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id:p.id with
   | Ok None -> ()
   | Ok (Some _) -> Alcotest.fail "absent-tool rediscovery restored the detached catalog"
   | Error message -> Alcotest.fail message
@@ -1193,7 +1193,7 @@ let test_an_absent_tool_never_in_catalog_does_not_rediscover () =
   check Alcotest.int "no tool call sent" 0 !calls;
   check Alcotest.int "only the bound pre-check listed tools (no rediscovery)" 1 !lists;
   match
-    Identity_tools.load ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"acme-daycare" ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
     check (Alcotest.float 0.0) "catalog timestamp unchanged" 1786000000.0
@@ -1208,7 +1208,7 @@ module Index = Masc.Keeper_identity_tool_index
 let offer ~base_path tools =
   write_catalog ~base_path ~keeper_name:"attaching-fixture" tools;
   match
-    Identity_tools.load ~base_path ~keeper_name:"attaching-fixture"
+    Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"attaching-fixture"
       ~provider_id:"atlassian"
   with
   | Ok (Some catalog) ->
@@ -1341,7 +1341,7 @@ let store_expiry ~base_path ~provider ~at =
   | Error message -> Alcotest.failf "could not store an expiry: %s" message
 
 let attachment ~base_path =
-  Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
+  Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default (Keeper_oauth_pending.for_base_path base_path)
     ~keeper:"attaching-fixture" ~provider_id:(provider ()).Provider.id
 
 (* What a completed login leaves beside the Keeper's tokens: the client the
@@ -1350,7 +1350,7 @@ let bind_registered_client ~base_path ~provider ~client_id =
   match
     Keeper_oauth_client_store.save_binding
       ~path:
-        (Identity_tools.client_binding_path ~base_path ~keeper_name:"attaching-fixture"
+        (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"attaching-fixture"
            ~provider_id:provider.Provider.id)
       (Keeper_oauth_client_store.Bound_to_registered
          { Keeper_oauth_client_store.Registered.client_id
@@ -1749,7 +1749,7 @@ let test_catalog_discovery_cannot_reattach_after_disconnect () =
   let normal_post, _ = recording_transport () in
   let mcp_post ~url ~headers ~body =
     if Yojson.Safe.Util.member "method" (Yojson.Safe.from_string body) = `String "tools/list" then (
-      (match Identity_tools.detach_local ~base_path ~keeper_name ~provider with
+      (match Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider with
        | Ok _ -> ()
        | Error message -> Alcotest.fail message);
       Ok {Masc_http_client.status=200;headers=["content-type", "application/json"];
@@ -1770,7 +1770,7 @@ let test_catalog_discovery_cannot_reattach_after_disconnect () =
            ~config:(Masc.Workspace.default_config base_path) ~keeper_name ~provider ~now:1. () with
    | Error _ -> ()
    | Ok _ -> Alcotest.fail "late discovery reported a published catalog");
-  (match Identity_tools.load ~base_path ~keeper_name ~provider_id:provider.id with
+  (match Identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id:provider.id with
    | Ok None -> ()
    | Ok (Some _) -> Alcotest.fail "late discovery restored the detached catalog"
    | Error message -> Alcotest.fail message);
@@ -1794,7 +1794,7 @@ let test_renewal_cannot_restore_detached_credentials () =
     token_url="https://auth.example.com/token";registration_url=None;revocation_endpoint=None;
     scopes_supported=[];supports_pkce_s256=true} in
   let token_post ~url:_ ~headers:_ ~body:_ =
-    ignore (Identity_tools.detach_local ~base_path ~keeper_name ~provider |> require);
+    ignore (Identity_tools.detach_local ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider |> require);
     Ok (200, {|{"access_token":"late-access","refresh_token":"late-refresh","expires_in":3600}|}) in
   (match Identity_tools.renew_if_needed ~attachment:(attachment ~base_path)
            ~token_post ~discover ~base_path ~keeper_name ~provider ~now:0.

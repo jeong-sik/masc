@@ -379,7 +379,9 @@ Playwright·ego-lite·ADB·VS Code·Xcode 등은 탭, 캡처, 기기, 테스트 
 ## 서비스 떼어내기
 
 admin 토큰으로 `POST /api/v1/keepers/oauth/disconnect` 를 보냅니다. 본문은
-`{"keeper":"<keeper>","provider":"<서비스 id>"}` 입니다. 대시보드 패널에는
+`{"keeper":"<keeper>","provider":"<서비스 id>"}` 입니다. 한 서비스에 계정을
+여럿 붙인 Keeper 는 `"account":"<이름>"` 으로 계정 하나를 고릅니다. 이름이
+없으면 `default` 계정을 떼고, 다른 계정은 그대로 둡니다. 대시보드 패널에는
 떼어내기 버튼이 없습니다. 응답은 무엇을 지웠는지, 그리고 서비스에 남은 토큰을
 폐기해 달라고 했는지를 말합니다. 이 둘은 다른 사실입니다.
 

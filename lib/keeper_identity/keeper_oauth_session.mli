@@ -66,6 +66,9 @@ val start :
   client_name:string ->
   redirect_uri:string ->
   keeper:string ->
+  account:Keeper_oauth_account.t ->
+      (** Which of the Keeper's accounts at this provider the login is for. A
+          newer start supersedes an older one only for the same account. *)
   pending:Keeper_oauth_pending.t ->
   now:float ->
   ttl_sec:float ->
@@ -113,6 +116,9 @@ val expiry_warning : expiry -> string option
 type finished = {
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
+      (** The account the start named, not one read from the provider:
+          masc does not learn which account the browser signed in as. *)
   access_token : string;
   expiry : expiry;
   client : Keeper_oauth_client_store.login_client;

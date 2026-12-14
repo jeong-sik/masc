@@ -1,0 +1,45 @@
+(** Which of a Keeper's logins at one service a credential belongs to.
+
+    A Keeper can sign in to one service as more than one account: a work and
+    a personal Google account, both on Google Calendar. Each login keeps its
+    tokens, its tool list and its client record apart from the others, so a
+    second login never overwrites the first.
+
+    The name is the operator's. It becomes part of where a login's state is
+    kept, so it is held to characters that are safe in a path component and,
+    upper-cased, in an environment variable name.
+
+    {!default} is the first account, and the only one there was before a
+    Keeper could hold several. Its places are the declaration's own,
+    unchanged, so a login made before accounts existed is the default
+    account's login with nothing moved. *)
+
+type t = private string
+
+val default : t
+(** Spelled [default]. *)
+
+val of_string : string -> (t, string) result
+(** 1 to 24 characters of [a-z], [0-9] and [-], starting with a letter or a
+    digit. [Error] says what is wrong in words an operator can act on. *)
+
+val to_string : t -> string
+val equal : t -> t -> bool
+val is_default : t -> bool
+
+val env_name : t -> declared:string -> string
+(** The secret projection entry this account's value goes under, given the
+    one the declaration names. The default account's is [declared]; any
+    other is [declared ^ "__" ^ NAME], [NAME] upper-cased with [-] as [_].
+    The name has no [_] of its own, so two names never meet in one entry. *)
+
+val container_path : t -> declared:string -> string
+(** The file this account's value goes in, given the one the declaration
+    names. The default account's is [declared]; any other is
+    [declared ^ "." ^ name], in the same directory. *)
+
+val within : t -> dir:string -> string
+(** The directory this account's per-provider files go in, given the one a
+    Keeper's files go in. The default account's is [dir] itself; any other is
+    its subdirectory [dir/name]. A name has no [.], so the subdirectory never
+    meets a [<provider>.json] beside it. *)

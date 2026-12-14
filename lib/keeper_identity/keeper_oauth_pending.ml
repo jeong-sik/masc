@@ -31,6 +31,7 @@ type entry = {
   attempt_id : string;
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
   state : string;
   in_flight : in_flight option;
   status : status;
@@ -51,9 +52,14 @@ type t = {
   mutex : Cross_context_mutex.t;
   mutable entries : entry list;
   mutable admitted : admission;
-  mutable scopes : ((string * string) * scope_state) list;
+  mutable scopes : ((string * string * Keeper_oauth_account.t) * scope_state) list;
 }
-type scope = { base_path : string; keeper : string; provider_id : string }
+type scope = {
+  base_path : string;
+  keeper : string;
+  provider_id : string;
+  account : Keeper_oauth_account.t;
+}
 type attachment = {
   owner : t;
   scope : scope;
@@ -120,18 +126,23 @@ let state_for_scope (t : t) key =
       set_scope_state t key state;
       state
 
-let attachment_for (owner : t) ((keeper, provider_id) as key) =
+(* One login: a Keeper, a service, and which of its accounts there. Two
+   accounts at one service are two scopes, so a start, a renewal or a
+   disconnect for one never supersedes the other. *)
+let scope_key (scope : scope) = scope.keeper, scope.provider_id, scope.account
+
+let attachment_for (owner : t) ((keeper, provider_id, account) as key) =
   let state = state_for_scope owner key in
-  {owner; scope={base_path=owner.base_path;keeper;provider_id};
+  {owner; scope={base_path=owner.base_path;keeper;provider_id;account};
    epoch=state.epoch;credential_revision=state.credential_revision}
 
-let capture_attachment t ~keeper ~provider_id =
-  with_lock t (fun () -> attachment_for t (keeper, provider_id))
+let capture_attachment t ~keeper ~provider_id ~account =
+  with_lock t (fun () -> attachment_for t (keeper, provider_id, account))
 let attachment_scope attachment = attachment.scope
 let catalog_scope publication = publication.attachment.scope
 
 let attachment_current_locked attachment =
-  match List.assoc_opt (attachment.scope.keeper, attachment.scope.provider_id) attachment.owner.scopes with
+  match List.assoc_opt (scope_key attachment.scope) attachment.owner.scopes with
   | None -> false
   | Some state -> state.epoch == attachment.epoch
       && state.credential_revision == attachment.credential_revision
@@ -146,10 +157,11 @@ let same_attachment left right =
   && String.equal left.scope.base_path right.scope.base_path
   && String.equal left.scope.keeper right.scope.keeper
   && String.equal left.scope.provider_id right.scope.provider_id
+  && Keeper_oauth_account.equal left.scope.account right.scope.account
 
 let observe_catalog attachment =
   with_lock attachment.owner (fun () ->
-    let key = attachment.scope.keeper, attachment.scope.provider_id in
+    let key = scope_key attachment.scope in
     let state = state_for_scope attachment.owner key in
     {observed_attachment=attachment; observed_revision=state.catalog_revision})
 
@@ -157,7 +169,7 @@ let claim_catalog attachment expected =
   with_lock attachment.owner (fun () ->
     if not (attachment_current_locked attachment) then None
     else
-      let key = attachment.scope.keeper, attachment.scope.provider_id in
+      let key = scope_key attachment.scope in
       let state = state_for_scope attachment.owner key in
       match expected with
       | Some prior when prior != state.catalog_revision -> None
@@ -174,8 +186,7 @@ let begin_catalog_if_unchanged observation =
 let publish_catalog publication ~write =
   let attachment = publication.attachment in
   with_lock attachment.owner (fun () ->
-    let state = List.assoc_opt
-      (attachment.scope.keeper, attachment.scope.provider_id) attachment.owner.scopes in
+    let state = List.assoc_opt (scope_key attachment.scope) attachment.owner.scopes in
     match state with
     | Some state when attachment_current_locked attachment
         && state.catalog_revision == publication.revision ->
@@ -190,19 +201,20 @@ let publish_renewal attachment ~write =
   with_lock attachment.owner (fun () ->
     if not (attachment_current_locked attachment) then Publication_superseded
     else
-      let key = attachment.scope.keeper, attachment.scope.provider_id in
+      let key = scope_key attachment.scope in
       advance_credentials attachment.owner key;
       match write () with
       | Ok () -> Published (attachment_for attachment.owner key)
       | Error detail -> Publication_failed detail)
 
-let retire_scope t ~keeper ~provider_id ~local_delete =
+let retire_scope t ~keeper ~provider_id ~account ~local_delete =
   with_lock t (fun () ->
     t.admitted <- t.admitted + 1;
-    set_scope_state t (keeper,provider_id)
+    set_scope_state t (keeper,provider_id,account)
       {latest_start=t.admitted;epoch=ref ();credential_revision=ref ();catalog_revision=ref ()};
     t.entries <- List.map (fun (entry : entry) ->
-      if entry.keeper=keeper && entry.provider_id=provider_id then
+      if entry.keeper=keeper && entry.provider_id=provider_id
+         && Keeper_oauth_account.equal entry.account account then
         match entry.status with
         | Awaiting_consent _ | Callback_admitted ->
             {entry with in_flight=None;status=Superseded}
@@ -217,7 +229,7 @@ let retire_keeper t ~keeper ~local_delete =
     let next_admitted = t.admitted + 1 in
     t.scopes <-
       List.map
-        (fun (((scope_keeper, _provider_id) as key), state) ->
+        (fun (((scope_keeper, _provider_id, _account) as key), state) ->
           if String.equal scope_keeper keeper then (
             changed := true;
             key,
@@ -256,9 +268,9 @@ let terminal = function Completed _ | Failed | Credential_publication_incomplete
   | Expired | Superseded -> true
   | Awaiting_consent _ | Callback_admitted -> false
 
-let admit t ~keeper ~provider_id = with_lock t (fun () ->
+let admit t ~keeper ~provider_id ~account = with_lock t (fun () ->
   t.admitted <- t.admitted + 1;
-  let scope = (keeper, provider_id) in
+  let scope = (keeper, provider_id, account) in
   let state = state_for_scope t scope in
   set_scope_state t scope {state with latest_start=t.admitted};
   t.admitted)
@@ -268,7 +280,8 @@ let remember t admission ~now ~ttl_sec in_flight =
   let attempt_id = Random_id.hex ~bytes:16 in
   with_lock t (fun () ->
     let same_scope (entry : entry) = entry.keeper=flow.Keeper_oauth_flow.keeper
-      && entry.provider_id=flow.Keeper_oauth_flow.provider_id in
+      && entry.provider_id=flow.Keeper_oauth_flow.provider_id
+      && Keeper_oauth_account.equal entry.account flow.Keeper_oauth_flow.account in
     let entries = List.map (expire ~now) t.entries in
     (* Starts are ordered by the admission issued when they began, not by
        which one's discovery and registration finished first: a later start
@@ -278,7 +291,8 @@ let remember t admission ~now ~ttl_sec in_flight =
        scope does not. This earlier one is refused rather than retiring the
        consent its operator was just shown. *)
     let newest_for_scope =
-      (state_for_scope t (flow.Keeper_oauth_flow.keeper, flow.Keeper_oauth_flow.provider_id)).latest_start in
+      (state_for_scope t (flow.Keeper_oauth_flow.keeper, flow.Keeper_oauth_flow.provider_id,
+                          flow.Keeper_oauth_flow.account)).latest_start in
     if newest_for_scope > admission then Error Newer_start_admitted
     else begin
       (* A new operator attempt retires the previous consent for the same
@@ -299,7 +313,8 @@ let remember t admission ~now ~ttl_sec in_flight =
           | Credential_publication_incomplete _
           | Expired | Superseded -> entry) in
       t.entries <- {attempt_id; keeper=flow.Keeper_oauth_flow.keeper;
-        provider_id=flow.Keeper_oauth_flow.provider_id; state=flow.Keeper_oauth_flow.state;
+        provider_id=flow.Keeper_oauth_flow.provider_id; account=flow.Keeper_oauth_flow.account;
+        state=flow.Keeper_oauth_flow.state;
         in_flight=Some in_flight; status=Awaiting_consent (now +. ttl_sec)} :: entries;
       notify_changed t ~keeper:flow.Keeper_oauth_flow.keeper;
       Ok attempt_id
@@ -322,11 +337,12 @@ let take t ~now ~state =
       notify_changed t ~keeper:held.pending.Keeper_oauth_flow.keeper) !found;
     !found)
 
-let status t ~now ~attempt_id ~keeper ~provider_id =
+let status t ~now ~attempt_id ~keeper ~provider_id ~account =
   with_lock t (fun () ->
     t.entries <- List.map (expire ~now) t.entries;
     List.find_opt (fun entry -> entry.attempt_id=attempt_id
-      && entry.keeper=keeper && entry.provider_id=provider_id) t.entries
+      && entry.keeper=keeper && entry.provider_id=provider_id
+      && Keeper_oauth_account.equal entry.account account) t.entries
     |> Option.map (fun entry -> entry.status))
 
 type settlement = Recorded | Not_admitted
@@ -357,7 +373,7 @@ let publish_credentials t ~state ~write =
       t.entries with
     | None -> Publication_superseded
     | Some entry ->
-      let key = entry.keeper, entry.provider_id in
+      let key = entry.keeper, entry.provider_id, entry.account in
       advance_credentials t key;
       let interrupted completed_writes interrupted_write =
         let progress = {completed_writes=List.rev completed_writes; interrupted_write} in
@@ -365,7 +381,7 @@ let publish_credentials t ~state ~write =
           if entry.state=state && entry.status=Callback_admitted
           then {entry with status=Credential_publication_incomplete progress}
           else entry) t.entries;
-        notify_changed t ~keeper:(fst key) in
+        notify_changed t ~keeper:entry.keeper in
       let rec publish completed = function
         | [] -> Published (attachment_for t key)
         | stage :: rest ->

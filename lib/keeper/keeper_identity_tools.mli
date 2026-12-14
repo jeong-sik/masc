@@ -22,7 +22,7 @@ type catalog = {
 
 val keepers_with :
   base_path:string -> provider_id:string -> excluding:string -> string list
-(** Which Keepers hold a catalog for this provider, sorted.
+(** Which Keepers hold a catalog for this provider, in any account, sorted.
 
     A Keeper attaches on its own account -- its token, and the client that
     token was issued to, are its own -- so "who has this already" is a
@@ -35,7 +35,8 @@ val keepers_with :
 
 val attached_provider_ids :
   base_path:string -> keeper_name:string -> (string list, string) result
-(** The ids of the providers this Keeper holds a catalog file for, sorted.
+(** The ids of the providers this Keeper's default account holds a catalog
+    file for, sorted. Other accounts are {!attached_accounts}.
     [Ok []] for a Keeper that has never attached to anything, which is a
     catalog directory that does not exist. An [Error] when the directory is
     there and cannot be listed, is not a directory, or cannot be reached
@@ -47,6 +48,7 @@ val load :
   base_path:string ->
   keeper_name:string ->
   provider_id:string ->
+  account:Keeper_oauth_account.t ->
   (catalog option, string) result
 (** What was written down last time, if anything. [Ok None] means this Keeper
     has never attached to this provider; an [Error] means the file is there
@@ -54,8 +56,19 @@ val load :
     "no tools". *)
 
 val catalog_path :
-  base_path:string -> keeper_name:string -> provider_id:string -> string
-(** The file {!load} reads for this Keeper and provider. *)
+  base_path:string -> keeper_name:string -> provider_id:string ->
+  account:Keeper_oauth_account.t -> string
+(** The file {!load} reads for this Keeper, provider and account: in the
+    Keeper's catalog directory for the default account, in its subdirectory
+    named for the account otherwise. *)
+
+val attached_accounts :
+  base_path:string -> keeper_name:string -> provider_id:string ->
+  Keeper_oauth_account.t list
+(** The accounts this Keeper holds a catalog for at this provider: the
+    default account first when it has one, then the others by name. Empty
+    when the Keeper never attached, or when its catalog directory cannot be
+    read -- {!attached_provider_ids} is the call that tells those apart. *)
 
 val save :
   publication:Keeper_oauth_pending.catalog_publication -> catalog ->
@@ -76,7 +89,8 @@ val clients_dir : base_path:string -> keeper_name:string -> string
     binding for this Keeper lives inside it. *)
 
 val client_binding_path :
-  base_path:string -> keeper_name:string -> provider_id:string -> string
+  base_path:string -> keeper_name:string -> provider_id:string ->
+  account:Keeper_oauth_account.t -> string
 (** Where the client a Keeper's login used is recorded
     ({!Keeper_oauth_client_store.binding}): beside the workspace, next to the
     tool catalogs, and never in the Keeper's own projection, because a
@@ -102,6 +116,7 @@ val detach_local :
   base_path:string ->
   keeper_name:string ->
   provider:Keeper_oauth_provider.t ->
+  account:Keeper_oauth_account.t ->
   (local_detachment, string) result
 (** Retire the scope before reading the refresh token and removing local
     credential entries, the client record and the catalog, under the existing

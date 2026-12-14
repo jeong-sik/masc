@@ -290,3 +290,17 @@ let load ~file_name ~contents =
       | Otoml.TomlLocalTime _ | Otoml.TomlArray _ | Otoml.TomlInlineTable _
       | Otoml.TomlTableArray _ ) ->
     Error (Wrong_type { field = "top level"; expected = "a table" })
+
+type places = {
+  token_env : string;
+  expiry_env : string;
+  refresh_file : string;
+}
+
+let places (provider : t) ~account =
+  { token_env =
+      Keeper_oauth_account.env_name account ~declared:provider.access_token_env
+  ; expiry_env = Keeper_oauth_account.env_name account ~declared:provider.expires_at_env
+  ; refresh_file =
+      Keeper_oauth_account.container_path account ~declared:provider.refresh_token_file
+  }

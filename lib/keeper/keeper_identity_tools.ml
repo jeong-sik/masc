@@ -58,9 +58,9 @@ let keeper_dir ~base_path ~keeper_name ~under =
     (Workspace_utils.safe_filename keeper_name)
 ;;
 
-let keeper_file ~base_path ~keeper_name ~provider_id ~under =
+let keeper_file ~base_path ~keeper_name ~provider_id ~account ~under =
   Filename.concat
-    (keeper_dir ~base_path ~keeper_name ~under)
+    (Keeper_oauth_account.within account ~dir:(keeper_dir ~base_path ~keeper_name ~under))
     (provider_id ^ provider_file_suffix)
 ;;
 
@@ -75,12 +75,44 @@ let clients_dir ~base_path ~keeper_name =
   keeper_dir ~base_path ~keeper_name ~under:clients_dirname
 ;;
 
-let catalog_path ~base_path ~keeper_name ~provider_id =
-  keeper_file ~base_path ~keeper_name ~provider_id ~under:catalogs_dirname
+let catalog_path ~base_path ~keeper_name ~provider_id ~account =
+  keeper_file ~base_path ~keeper_name ~provider_id ~account ~under:catalogs_dirname
 ;;
 
-let client_binding_path ~base_path ~keeper_name ~provider_id =
-  keeper_file ~base_path ~keeper_name ~provider_id ~under:clients_dirname
+let client_binding_path ~base_path ~keeper_name ~provider_id ~account =
+  keeper_file ~base_path ~keeper_name ~provider_id ~account ~under:clients_dirname
+;;
+
+(* The default account's catalog sits in the Keeper's directory and every
+   other account's in a subdirectory named for it, so this is one directory
+   read and one existence check per subdirectory. An entry that is not a
+   valid account name is not one masc wrote, and is not an account. *)
+let accounts_in ~dir ~provider_id =
+  let file = provider_id ^ provider_file_suffix in
+  let others =
+    match Sys.readdir dir with
+    | exception Sys_error _ -> []
+    | entries ->
+      Array.to_list entries
+      |> List.filter_map (fun entry ->
+           match Keeper_oauth_account.of_string entry with
+           | Error _ -> None
+           | Ok account when Keeper_oauth_account.is_default account -> None
+           | Ok account ->
+             if Sys.file_exists (Filename.concat (Filename.concat dir entry) file)
+             then Some account
+             else None)
+      |> List.sort (fun left right ->
+           String.compare (Keeper_oauth_account.to_string left)
+             (Keeper_oauth_account.to_string right))
+  in
+  if Sys.file_exists (Filename.concat dir file)
+  then Keeper_oauth_account.default :: others
+  else others
+;;
+
+let attached_accounts ~base_path ~keeper_name ~provider_id =
+  accounts_in ~dir:(keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname) ~provider_id
 ;;
 
 (* One directory read per Keeper. A fleet screen asks this of every Keeper it
@@ -135,10 +167,9 @@ let keepers_with ~base_path ~provider_id ~excluding =
     Array.to_list entries
     |> List.filter (fun keeper ->
          (not (String.equal keeper (Workspace_utils.safe_filename excluding)))
-         && Sys.file_exists
-              (Filename.concat
-                 (Filename.concat root keeper)
-                 (provider_id ^ provider_file_suffix)))
+         && (match accounts_in ~dir:(Filename.concat root keeper) ~provider_id with
+             | [] -> false
+             | _ :: _ -> true))
     |> List.sort String.compare
 ;;
 
@@ -208,8 +239,8 @@ let catalog_of_json json =
   | _ -> Error "the written catalog is missing provider_id, provider_label or tools"
 ;;
 
-let load ~base_path ~keeper_name ~provider_id =
-  let path = catalog_path ~base_path ~keeper_name ~provider_id in
+let load ~base_path ~keeper_name ~provider_id ~account =
+  let path = catalog_path ~base_path ~keeper_name ~provider_id ~account in
   match In_channel.with_open_bin path In_channel.input_all with
   | contents ->
     (match Yojson.Safe.from_string contents with
@@ -219,8 +250,8 @@ let load ~base_path ~keeper_name ~provider_id =
   | exception Sys_error message -> Error message
 ;;
 
-let forget_catalog_file ~base_path ~keeper_name ~provider_id =
-  let path = catalog_path ~base_path ~keeper_name ~provider_id in
+let forget_catalog_file ~base_path ~keeper_name ~provider_id ~account =
+  let path = catalog_path ~base_path ~keeper_name ~provider_id ~account in
   if not (Sys.file_exists path)
   then Ok false
   else
@@ -236,9 +267,9 @@ let write_json_snapshot ~(path : string) (json : Yojson.Safe.t) :
   Keeper_oauth_client_store.write_whole path (Yojson.Safe.to_string json)
 ;;
 
-let save_catalog_file ~base_path ~keeper_name catalog =
+let save_catalog_file ~base_path ~keeper_name ~account catalog =
   let path =
-    catalog_path ~base_path ~keeper_name ~provider_id:catalog.provider_id
+    catalog_path ~base_path ~keeper_name ~provider_id:catalog.provider_id ~account
   in
   write_json_snapshot ~path (catalog_to_json catalog)
 ;;
@@ -249,7 +280,8 @@ let save ~publication catalog =
     Keeper_oauth_pending.Publication_failed "catalog provider does not match its publication scope"
   else
     Keeper_oauth_pending.publish_catalog publication ~write:(fun () ->
-      save_catalog_file ~base_path:scope.base_path ~keeper_name:scope.keeper catalog)
+      save_catalog_file ~base_path:scope.base_path ~keeper_name:scope.keeper
+        ~account:scope.account catalog)
 ;;
 
 type local_detachment = {
@@ -258,36 +290,39 @@ type local_detachment = {
   tools_removed : bool;
 }
 
-let detach_local ~base_path ~keeper_name ~(provider : Provider.t) =
+let detach_local ~base_path ~keeper_name ~(provider : Provider.t) ~account =
+  let places = Provider.places provider ~account in
   Keeper_oauth_pending.retire_scope (Keeper_oauth_pending.for_base_path base_path)
-    ~keeper:keeper_name ~provider_id:provider.id ~local_delete:(fun () ->
+    ~keeper:keeper_name ~provider_id:provider.id ~account ~local_delete:(fun () ->
       let scope = Keeper_secret_projection.Keeper_secret in
       let* refresh_token =
         Keeper_secret_projection.read_file_entry ~base_path ~keeper_name ~scope
-          ~container_path:provider.refresh_token_file
+          ~container_path:places.Provider.refresh_file
       in
       let* () =
         Keeper_secret_projection.delete_file_entry ~base_path ~keeper_name ~scope
-          ~container_path:provider.refresh_token_file
+          ~container_path:places.Provider.refresh_file
       in
       let* () =
         Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
-          ~name:provider.access_token_env
+          ~name:places.Provider.token_env
       in
       let* () =
         Keeper_secret_projection.delete_env_entry ~base_path ~keeper_name ~scope
-          ~name:provider.expires_at_env
+          ~name:places.Provider.expiry_env
       in
       let binding_path =
-        client_binding_path ~base_path ~keeper_name ~provider_id:provider.id
+        client_binding_path ~base_path ~keeper_name ~provider_id:provider.id ~account
       in
       let client = Keeper_oauth_client_store.load_binding ~path:binding_path in
       let* () = Keeper_oauth_client_store.delete_binding ~path:binding_path in
       let* tools_removed =
-        forget_catalog_file ~base_path ~keeper_name ~provider_id:provider.id
+        forget_catalog_file ~base_path ~keeper_name ~provider_id:provider.id ~account
       in
       Ok {refresh_token; client; tools_removed})
 ;;
+
+let account_of attachment = (Keeper_oauth_pending.attachment_scope attachment).account
 
 let attachment_matches attachment ~base_path ~keeper_name ~(provider : Provider.t) =
   let scope = Keeper_oauth_pending.attachment_scope attachment in
@@ -349,11 +384,11 @@ type presented =
 (* One place decides where a provider's credential comes from. The two call
    paths below -- cataloguing tools and running one -- would otherwise each
    carry the decision, and the day a third source appears they drift. *)
-let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) =
+let presented_for ~(config : Workspace.config) ~keeper_name ~(provider : Provider.t) ~account =
   match provider.Provider.credential_source with
   | Provider.Oauth_exchange ->
     projected_env_value ~base_path:config.Workspace.base_path ~keeper_name
-      ~name:provider.Provider.access_token_env
+      ~name:(Provider.places provider ~account).Provider.token_env
     |> Result.map (fun token -> Bearer token)
   | Provider.Github_cli { hostname } ->
     (match Keeper_github_login_lane.credential ~config ~keeper_name ~hostname with
@@ -393,7 +428,7 @@ let refresh ~attachment ~transports ~(config : Workspace.config) ~keeper_name
       | None -> Error superseded_operation
       | Some publication -> Ok publication
   in
-  let* presented = presented_for ~config ~keeper_name ~provider in
+  let* presented = presented_for ~config ~keeper_name ~provider ~account:(account_of attachment) in
   let* client, post =
     Result.map_error Mcp_client.error_to_string
       (connect_presented ~transports ~provider presented)
@@ -966,8 +1001,9 @@ let tool_result_of_call ~base_path ~inline_ceiling_bytes ~accepts_image_input ~r
   { tool_result; model_artifact = !model_artifact; shared_images = !shared_images }
 ;;
 
-let store_tokens ~base_path ~keeper_name ~(provider : Provider.t)
+let store_tokens ~base_path ~keeper_name ~(provider : Provider.t) ~account
       (tokens : Keeper_oauth_flow.tokens) =
+  let places = Provider.places provider ~account in
   let set_env ~name ~value =
     Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
       ~scope:Keeper_secret_projection.Keeper_secret ~name ~value
@@ -981,27 +1017,27 @@ let store_tokens ~base_path ~keeper_name ~(provider : Provider.t)
     | Some refresh_token ->
       Keeper_secret_projection.set_file_entry ~base_path ~keeper_name
         ~scope:Keeper_secret_projection.Keeper_secret
-        ~container_path:provider.Provider.refresh_token_file ~value:refresh_token
+        ~container_path:places.Provider.refresh_file ~value:refresh_token
   in
   let* () =
-    set_env ~name:provider.Provider.access_token_env
+    set_env ~name:places.Provider.token_env
       ~value:tokens.Keeper_oauth_flow.access_token
   in
   (* A renewal that names no new expiry has not told us this credential is
      younger than the one it replaced. Keeping the old moment would put the
      renewal check against a clock that already ran out and send it back
      every turn; empty says the moment is unknown, which is what stops it. *)
-  set_env ~name:provider.Provider.expires_at_env
+  set_env ~name:places.Provider.expiry_env
     ~value:
       (match tokens.Keeper_oauth_flow.expires_at with
        | None -> ""
        | Some expires_at -> Printf.sprintf "%.0f" expires_at)
 ;;
 
-let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) =
+let stored_expires_at ~base_path ~keeper_name ~(provider : Provider.t) ~account =
   match
     projected_env_value ~base_path ~keeper_name
-      ~name:provider.Provider.expires_at_env
+      ~name:(Provider.places provider ~account).Provider.expiry_env
   with
   | Error _ -> None
   | Ok value -> float_of_string_opt (String.trim value)
@@ -1047,7 +1083,7 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     match
       Keeper_secret_projection.read_file_entry ~base_path ~keeper_name
         ~scope:Keeper_secret_projection.Keeper_secret
-        ~container_path:provider.Provider.refresh_token_file
+        ~container_path:(Provider.places provider ~account:(account_of attachment)).Provider.refresh_file
     with
     | Error message -> Error (Renew_permanent message)
     | Ok None ->
@@ -1080,7 +1116,8 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
     in
     match
       Keeper_oauth_client_store.load_binding
-        ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id)
+        ~path:(client_binding_path ~base_path ~keeper_name ~provider_id:provider.id
+                 ~account:(account_of attachment))
     with
     | Error problem ->
       Error (redeem_error (Keeper_oauth_client_store.Binding_unreadable problem))
@@ -1111,7 +1148,7 @@ let force_refresh_once ~attachment ~token_post ~discover ~base_path ~keeper_name
       Error (Renew_permanent (Keeper_oauth_flow.exchange_error_to_string err))
   in
   match Keeper_oauth_pending.publish_renewal attachment ~write:(fun () ->
-    store_tokens ~base_path ~keeper_name ~provider tokens) with
+    store_tokens ~base_path ~keeper_name ~provider ~account:(account_of attachment) tokens) with
   | Keeper_oauth_pending.Published attachment ->
       Ok {access_token=tokens.Keeper_oauth_flow.access_token; attachment}
   | Keeper_oauth_pending.Publication_superseded -> Error (Renew_permanent superseded_operation)
@@ -1187,7 +1224,7 @@ let renew_if_needed ~attachment ~token_post ~discover ~base_path ~keeper_name
      mean going to an authorization server about a grant masc never made. *)
   | Provider.Github_cli _ -> Ok {access_token; attachment}
   | Provider.Oauth_exchange ->
-  match stored_expires_at ~base_path ~keeper_name ~provider with
+  match stored_expires_at ~base_path ~keeper_name ~provider ~account:(account_of attachment) with
   (* No stored expiry means nothing said this token is old. Renewing on a
      guess would spend a refresh token to replace a working credential; the
      reactive path in [run_call] covers a token that turns out to be stale. *)
@@ -1205,7 +1242,7 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
   let ready =
     let* presented =
       Result.map_error (fun message -> Precondition message)
-        (presented_for ~config ~keeper_name ~provider)
+        (presented_for ~config ~keeper_name ~provider ~account:(account_of attachment))
     in
     match presented with
     (* gh on the endpoint owns that login; this host holds nothing to renew. *)
@@ -1243,7 +1280,8 @@ let run_call_once ~attachment ~transports ~(config : Workspace.config) ~keeper_n
           (match stale_catalog_sign error with
            | None -> ()
            | Some sign ->
-             (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id with
+             (match load ~base_path ~keeper_name ~provider_id:provider.Provider.id
+                      ~account:(account_of attachment) with
               | Ok (Some previous)
                 when rediscovery_due sign ~previous:previous.tools ~remote_name ->
                 rediscover_catalog ~attachment ~observation ~mcp_post:post ~keeper_name ~provider
@@ -1268,8 +1306,10 @@ let run_call ~transports ~(config : Workspace.config) ~keeper_name
       ?(catalog_authority = Mcp_client.Unbound) () =
   let base_path = config.Workspace.base_path in
   let attachment =
+    (* A model call reaches the default account: the turn's tools are the
+       default account's catalog (see [for_turn]). *)
     Keeper_oauth_pending.capture_attachment (Keeper_oauth_pending.for_base_path base_path)
-      ~keeper:keeper_name ~provider_id:provider.id
+      ~keeper:keeper_name ~provider_id:provider.id ~account:Keeper_oauth_account.default
   in
   let result, attachment =
     run_call_once ~attachment ~transports ~config ~keeper_name ~provider
@@ -1358,6 +1398,7 @@ let for_turn ~base_path ~keeper_name =
          | Ok _ ->
            (match
               load ~base_path ~keeper_name ~provider_id:provider.Provider.id
+                ~account:Keeper_oauth_account.default
             with
             (* Never attached. Nothing to offer and nothing wrong. *)
             | Ok None -> acc

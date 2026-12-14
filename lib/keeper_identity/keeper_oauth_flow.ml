@@ -12,6 +12,7 @@ type tokens = {
 type pending = {
   provider_id : string;
   keeper : string;
+  account : Keeper_oauth_account.t;
   verifier : string;
   state : string;
   redirect_uri : string;
@@ -64,6 +65,7 @@ let begin_authorization
       ~scopes
       ~redirect_uri
       ~keeper
+      ~account
   =
   let verifier = fresh_verifier () in
   let state = fresh_state () in
@@ -108,6 +110,7 @@ let begin_authorization
   in
   { provider_id = provider.Provider.id
   ; keeper
+  ; account
   ; verifier
   ; state
   ; redirect_uri

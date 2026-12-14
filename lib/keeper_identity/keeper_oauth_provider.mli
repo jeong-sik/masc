@@ -140,3 +140,14 @@ val load : file_name:string -> contents:string -> (t, error) result
 
     [file_name] is the basename minus [.toml]; the file's own [id] must equal
     it, so a renamed file cannot quietly become a different provider. *)
+
+(** Where one account's login at this provider keeps its credential: the
+    declared places for {!Keeper_oauth_account.default}, and places derived
+    from them for any other account, so two accounts never share one. *)
+type places = {
+  token_env : string;
+  expiry_env : string;
+  refresh_file : string;
+}
+
+val places : t -> account:Keeper_oauth_account.t -> places

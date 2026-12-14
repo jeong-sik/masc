@@ -444,7 +444,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
      | Error detail -> failf "seed custom env for %s: %s" keeper_name detail);
     (match
        Client_store.save_binding
-         ~path:(Identity_tools.client_binding_path ~base_path ~keeper_name ~provider_id)
+         ~path:(Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id)
          (Client_store.Bound_to_registered
             { Client_store.Registered.client_id = "dyn-" ^ keeper_name
             ; client_secret = Some ("dyn-secret-" ^ keeper_name)
@@ -454,13 +454,13 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
      | Ok () -> ()
      | Error detail -> failf "seed client binding for %s: %s" keeper_name detail);
     write
-      (Identity_tools.client_binding_path ~base_path ~keeper_name ~provider_id:"custom-undeclared")
+      (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id:"custom-undeclared")
       {|{"kind":"operator_app","client_id":"custom"}|};
     write
-      (Identity_tools.catalog_path ~base_path ~keeper_name ~provider_id:"custom-undeclared")
+      (Identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id:"custom-undeclared")
       {|{"provider_id":"custom-undeclared","provider_label":"Custom","discovered_at":0,"tools":[]}|};
     let pending = OAuth_pending.for_base_path base_path in
-    let attachment = OAuth_pending.capture_attachment pending ~keeper:keeper_name ~provider_id in
+    let attachment = OAuth_pending.capture_attachment ~account:Keeper_oauth_account.default pending ~keeper:keeper_name ~provider_id in
     let publication =
       match OAuth_pending.begin_catalog attachment with
       | Some publication -> publication
@@ -478,7 +478,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
      | OAuth_pending.Publication_superseded -> fail "seed catalog save superseded"
      | OAuth_pending.Publication_failed detail -> failf "seed catalog save failed: %s" detail);
     let inflight_attachment =
-      OAuth_pending.capture_attachment pending ~keeper:keeper_name ~provider_id
+      OAuth_pending.capture_attachment ~account:Keeper_oauth_account.default pending ~keeper:keeper_name ~provider_id
     in
     let inflight_publication =
       match OAuth_pending.begin_catalog inflight_attachment with
@@ -537,7 +537,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
    | Error detail -> failf "attached_provider_ids: %s" detail);
   (match
      Client_store.load_binding
-       ~path:(Identity_tools.client_binding_path ~base_path ~keeper_name:purged ~provider_id)
+       ~path:(Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:purged ~provider_id)
    with
    | Ok None -> ()
    | Ok (Some _) -> fail "recreated Keeper inherited client binding"
@@ -585,7 +585,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
     (List.length (Identity_tools.for_turn ~base_path ~keeper_name:kept).offered);
   (match
      Client_store.load_binding
-       ~path:(Identity_tools.client_binding_path ~base_path ~keeper_name:kept ~provider_id)
+       ~path:(Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:kept ~provider_id)
    with
    | Ok (Some _) -> ()
    | Ok None -> fail "other Keeper lost its client binding"
@@ -625,7 +625,7 @@ let test_purge_removes_secrets_and_identity_and_retires_pending_oauth () =
      tool immediately instead of inheriting the deleted Keeper's off-switch. *)
   let pending = OAuth_pending.for_base_path base_path in
   let fresh_attachment =
-    OAuth_pending.capture_attachment pending ~keeper:purged ~provider_id
+    OAuth_pending.capture_attachment ~account:Keeper_oauth_account.default pending ~keeper:purged ~provider_id
   in
   let fresh_publication =
     match OAuth_pending.begin_catalog fresh_attachment with
@@ -680,10 +680,10 @@ let test_purge_preserves_shared_base_secrets_and_external_secret_dir () =
    | Ok () -> ()
    | Error detail -> failf "seed shared base secret: %s" detail);
   write
-    (Identity_tools.catalog_path ~base_path ~keeper_name:"base" ~provider_id:"custom")
+    (Identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"base" ~provider_id:"custom")
     "{}";
   write
-    (Identity_tools.client_binding_path ~base_path ~keeper_name:"base" ~provider_id:"custom")
+    (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:"base" ~provider_id:"custom")
     "{}";
   purge_exn config "base";
   check bool "shared secrets/base root is preserved" true
@@ -713,10 +713,10 @@ let test_purge_preserves_shared_base_secrets_and_external_secret_dir () =
        | Error detail -> failf "seed external secret: %s" detail);
       let external_root = Secret_projection.secret_root ~base_path ~keeper_name:purged in
       write
-        (Identity_tools.catalog_path ~base_path ~keeper_name:purged ~provider_id:"custom")
+        (Identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:purged ~provider_id:"custom")
         "{}";
       write
-        (Identity_tools.client_binding_path ~base_path ~keeper_name:purged ~provider_id:"custom")
+        (Identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:purged ~provider_id:"custom")
         "{}";
       purge_exn config purged;
       check bool "MASC_SECRET_DIR keeper directory is preserved" true

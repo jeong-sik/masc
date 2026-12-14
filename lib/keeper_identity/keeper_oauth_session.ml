@@ -53,6 +53,7 @@ let start
       ~client_name
       ~redirect_uri
       ~keeper
+      ~account
       ~pending
       ~now
       ~ttl_sec
@@ -61,7 +62,7 @@ let start
   (* Admitted before any network call, so a restart's order is the order the
      operator asked in rather than the order discovery happened to answer. *)
   let admission =
-    Pending.admit pending ~keeper ~provider_id:provider.Provider.id in
+    Pending.admit pending ~keeper ~provider_id:provider.Provider.id ~account in
   let* discovered =
     Result.map_error
       (fun err -> Discovery_failed err)
@@ -102,7 +103,7 @@ let start
     in
     let flow_pending =
       Flow.begin_authorization ~provider ~discovered
-        ~client_id:(Store.login_client_id client) ~scopes ~redirect_uri ~keeper
+        ~client_id:(Store.login_client_id client) ~scopes ~redirect_uri ~keeper ~account
     in
     let* attempt_id =
       Result.map_error
@@ -152,6 +153,7 @@ let expiry_warning = function
 type finished = {
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
   access_token : string;
   expiry : expiry;
   client : Store.login_client;
@@ -189,6 +191,7 @@ let finish ~post ~pending ~state ~code ~now () =
     Ok
       { keeper = flow_pending.Flow.keeper
       ; provider_id = flow_pending.Flow.provider_id
+      ; account = flow_pending.Flow.account
       ; access_token = tokens.Flow.access_token
       ; expiry
       ; client = in_flight.Pending.client

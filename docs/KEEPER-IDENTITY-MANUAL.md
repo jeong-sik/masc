@@ -408,8 +408,10 @@ or changing the filter does not run another search.
 ## Detaching a service
 
 Send `POST /api/v1/keepers/oauth/disconnect` with an admin token and the body
-`{"keeper":"<keeper>","provider":"<service id>"}`. The dashboard panel has no
-detach button. The answer says what was removed and whether the service was
+`{"keeper":"<keeper>","provider":"<service id>"}`. A Keeper that holds more
+than one account of the service names one with `"account":"<name>"`; without
+it the request detaches the `default` account, and the other accounts stay.
+The dashboard panel has no detach button. The answer says what was removed and whether the service was
 asked to revoke what it still holds. The two are different facts:
 
 - **Stored tokens.** The refresh-token file entry and the access-token and

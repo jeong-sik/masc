@@ -65,6 +65,8 @@
   MASC tools can be laid next to the client transcript (#59477).
 - The trigger drawer's Webhook and history tabs show the public HTTPS tunnel of the webhook receiver: its address and a close button while it runs, or (when no configured public origin is set) an open button and the reason it went down while it is stopped. The strip asks the server again every 10 s while it is shown, and says what a server restart does to the address (#59479)
 - Keeper Config shows a Slack guests card to the person who may change the Keeper (the owner of a Person Keeper, an Admin for an Operator Keeper). It lists the granted Slack people and channels, marks a grant whose revocation is held, grants a person or a channel, and revokes one after a confirmation. A Keeper does not answer a guest yet (#59481).
+- A Keeper's settings add another account of a service by name and open its login, show each account as a chip with its tool count or why its catalog does not read, and refresh or detach one account at a time (#59492).
+- The operator app form has an account field, so each Google account files the personal-mode app it made from the dashboard; each account chip says whether it logs in with its own app or the `default` account's (#59492).
 
 ### Changed
 
@@ -95,6 +97,9 @@
 - A tool whose schema differs between a Keeper's accounts is offered as the most recently listed catalog has it; a call is still checked against the service's own list before sending. A tool whose remote schema already takes `account` is reported unusable when the Keeper holds several accounts (#59466).
 - Listing a Keeper's accounts reports an unreadable catalog directory or account folder instead of reading it as never attached, so a turn does not drop tools silently (#59466).
 - A login records which account's app it used, and renewal and revocation use exactly that app; an app path that exists but cannot be read stops the login instead of reading as no app (#59471)
+- The attached-tools row's `accounts` is now a list of `{account, tool_count, discovered_at}` or `{account, problem}` objects instead of names, and every declared row carries `apps`, `several_accounts` and, when the apps directory cannot be listed, `apps_problem`. The server and dashboard ship together; stored files are unchanged (#59492).
+- A service held only under an account other than `default` shows as connected with its switch, in Keeper settings, Runtime -> Tools and the connector wizard; the fleet connection list counts it as attached, and an unreadable catalog of any account as unreadable (#59492).
+- Settings -> Storage and Runtime -> Tools act on the `default` account only and point to the Keeper's settings when it has others (#59492).
 
 ### Removed
 
@@ -145,6 +150,9 @@
 - Saving Slack tokens for a Keeper's own app or for the shared app now asks Slack about both tokens first (`auth.test`, then `apps.connections.open`). A token Slack refuses answers 400 and no usable answer answers 503; both leave the shared channel rows, the token files and the running connections as they were, and the dashboard says which token was stopped and why (#59475)
 - A Claude Code Keeper turn no longer starts without its masc tools when masc answers the SDK MCP handshake more than 30 s after the prompt. Claude Code now waits for the masc server up to the runtime's admission window (`MCP_TIMEOUT`, 300 s for a Keeper turn) instead of its 30 s default. Past that window the turn still runs without masc tools (#59478).
 - The Slack guest grants check a grant before they let a guest in: a grant whose revocation was given up, or a Person Keeper whose owner is disabled, deleted or held, admits nobody. Deleting the owner also ends the held revocations of their Keepers' grants, which nobody could close afterwards. A grant is revoked with `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<engine_name>`, and the list marks each grant with `revocation_pending` (#59480).
+- A service row whose default catalog does not read keeps its other accounts and its switch state, so a switched-off service can be switched back on (#59492).
+- An apps directory that cannot be listed is reported on the service rows instead of reading as no other apps (#59492).
+- The login completion page no longer says a turn uses only the `default` account's tools (#59492).
 
 ### Performance
 

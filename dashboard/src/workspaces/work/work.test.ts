@@ -148,6 +148,12 @@ function isTasksVerificationEvidenceRead(url: string, init?: RequestInit): boole
   return asked.includes('TasksTabVerificationEvidenceQuery')
 }
 
+function isTaskVerificationsRead(url: string, init?: RequestInit): boolean {
+  if (!url.startsWith('/graphql')) return false
+  const asked = typeof init?.body === 'string' ? init.body : url
+  return asked.includes('TaskVerificationsReadQuery')
+}
+
 function gqlVerificationRequest(overrides: Record<string, unknown> = {}) {
   return {
     requestId: 'vr-1',
@@ -158,6 +164,7 @@ function gqlVerificationRequest(overrides: Record<string, unknown> = {}) {
     completionContract: [],
     requiredArtifacts: [],
     submittedEvidence: [],
+    requiredArtifactsError: null,
     submittedEvidenceError: null,
     evidenceProjectionError: null,
     review: null,
@@ -168,6 +175,7 @@ function gqlVerificationRequest(overrides: Record<string, unknown> = {}) {
 function gqlVerificationRequests(
   opts: {
     requests?: readonly Record<string, unknown>[]
+    total?: number
     truncated?: boolean
     backlogError?: string | null
     backlogRecovery?: string | null
@@ -176,15 +184,17 @@ function gqlVerificationRequests(
   } = {},
   status = 200,
 ): Response {
+  const requests = opts.requests ?? []
   return jsonResponse({
     data: {
       verificationRequests: {
+        total: opts.total ?? requests.length,
         truncated: opts.truncated ?? false,
         backlogError: opts.backlogError ?? null,
         backlogRecovery: opts.backlogRecovery ?? null,
         awaitingUnresolvedTotal: opts.awaitingUnresolvedTotal ?? null,
         unreadableTotal: opts.unreadableTotal ?? null,
-        requests: opts.requests ?? [],
+        requests,
       },
     },
   }, status)
@@ -1505,6 +1515,7 @@ describe('workspaces/work', () => {
       expect(buttonNames).not.toContain('Goal 연결')
       expect(calls.some(({ url }) =>
         isGoalsVerificationRead(url)
+        || isTaskVerificationsRead(url)
         || url.startsWith('/api/v1/verification/requests')
         || url.startsWith('/api/v1/goals/confirmation'),
       )).toBe(false)
@@ -2524,30 +2535,32 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-unlinked-1', title: 'Standalone fix', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
+      if (isTaskVerificationsRead(url)) {
+        return gqlVerificationRequests({
+          total: 12,
+          truncated: true,
+          unreadableTotal: 3,
+          requests: [
+            gqlVerificationRequest({
+              requestId: 'vr-standalone-1',
+              taskId: 'task-unlinked-1',
+              taskTitle: 'Standalone fix',
+              submittedBy: 'sangsu',
+              createdAt: '2026-11-25T01:00:00Z',
+              completionContract: ['Replay the corrected handoff'],
+              requiredArtifacts: ['handoff-log.txt'],
+              submittedEvidence: ['artifact:captured-handoff'],
+              requiredArtifactsError: null,
+              submittedEvidenceError: null,
+              evidenceProjectionError: null,
+              review: { state: 'REJECTED', detail: 'Missing regression test', actor: 'code-reviewer' },
+            }),
+          ],
+        })
+      }
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-unlinked-1', events: [], next_cursor: null })
-      }
-      if (url.startsWith('/api/v1/verification/requests')) {
-        return jsonResponse({
-          total: 12,
-          truncated: true,
-          unreadable_total: 3,
-          requests: [
-            {
-              request_id: 'vr-standalone-1',
-              task_id: 'task-unlinked-1',
-              task_title: 'Standalone fix',
-              submitted_by: 'sangsu',
-              created_at: '2026-11-25T01:00:00Z',
-              completion_contract: ['Replay the corrected handoff'],
-              required_artifacts: ['handoff-log.txt'],
-              submitted_evidence: ['artifact:captured-handoff'],
-              evidence_projection_error: null,
-              review_observation: { state: 'rejected', detail: 'Missing regression test', actor: 'code-reviewer' },
-            },
-          ],
-        })
       }
       if (url.includes('/api/v1/dashboard/scheduled-automation?active_only=false')) {
         return jsonResponse({
@@ -2600,6 +2613,8 @@ describe('workspaces/work', () => {
     expect(submission.textContent).toContain('Replay the corrected handoff')
     expect(submission.textContent).toContain('handoff-log.txt')
     expect(submission.textContent).toContain('artifact:captured-handoff')
+    expect(requestedUrls.some((u) => isTaskVerificationsRead(u))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/api/v1/verification/requests'))).toBe(false)
 
     await openWorkTab('schedules')
 
@@ -2629,12 +2644,19 @@ describe('workspaces/work', () => {
       if (isTasksGql(url)) {
         return workspace === 'first' ? planning('First Workspace Task') : nextPlanning
       }
-      if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/verification/requests')) {
+      if (isTaskVerificationsRead(url)) {
         verificationReads.push(workspace)
-        return jsonResponse({ requests: [{ request_id: `verdict-${workspace}`, task_id: 'shared-task',
-          review_observation: { state: 'rejected', detail: `Evidence from ${workspace}` } }] })
+        return gqlVerificationRequests({
+          requests: [
+            gqlVerificationRequest({
+              requestId: `verdict-${workspace}`,
+              taskId: 'shared-task',
+              review: { state: 'REJECTED', detail: `Evidence from ${workspace}`, actor: '' },
+            }),
+          ],
+        })
       }
+      if (url.startsWith('/graphql')) return gqlPlanning()
       return jsonResponse({ tasks: [], requests: [], events: [], next_cursor: null })
     })
     render(html`<${WorkWorkspace} subroute="tasks" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -3492,11 +3514,11 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
           status: 'ok',
@@ -3688,11 +3710,11 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-1', events: [], next_cursor: null })
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.includes('/api/v1/dashboard/scheduled-automation')) {
         return jsonResponse({
           status: 'ok', schedule_store_known: true, schedule_store_read_error: null,
@@ -3736,11 +3758,11 @@ describe('workspaces/work', () => {
     const answered = new Promise<void>((resolve) => { answer = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql') || url.startsWith('/api/v1/dashboard/execution')) {
         await answered
         return jsonResponse({ error: 'task store unavailable' }, 500)
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -3771,11 +3793,11 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-2', title: 'Linked task', status: 'awaiting_verification', assignee: 'sangsu', priority: 2, goalId: null }),
         ])
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) {
         return jsonResponse({ schema: 'masc.task-history.page/v2', task_id: 'task-2', events: [], next_cursor: null })
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     }) as typeof fetch
 
@@ -3832,8 +3854,8 @@ describe('workspaces/work', () => {
           gqlTask({ id: 'task-1', title: 'First task', status: 'awaiting_verification', assignee: 'sangsu', priority: 1, goalId: null }),
         ])
       }
+      if (isTaskVerificationsRead(url)) return gqlVerificationRequests()
       if (url.startsWith('/graphql')) return gqlPlanning()
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       return jsonResponse({})
     })
   }
@@ -3919,8 +3941,10 @@ describe('workspaces/work', () => {
       .toEqual(['/api/v1/dashboard/tasks/inspection?task_id=task-old'])
     // Its history and verdicts are read by id, like a listed task's.
     expect(requestedUrls(fetchMock, '/api/v1/dashboard/tasks/history/page?task_id=task-old')).not.toHaveLength(0)
-    expect(requestedUrls(fetchMock, '/api/v1/verification/requests').some((url) => url.includes('task_id=task-old')))
-      .toBe(true)
+    expect(requestedUrls(fetchMock, '/graphql').some((url) =>
+      isTaskVerificationsRead(url) && decodeURIComponent(url).includes('"taskId":"task-old"'),
+    )).toBe(true)
+    expect(requestedUrls(fetchMock, '/api/v1/verification/requests')).toHaveLength(0)
   })
 
   it('Tasks tells a worker nothing about admin-only controls on an archived task, and keeps them for a backlog one', async () => {
@@ -4207,9 +4231,8 @@ describe('workspaces/work', () => {
         const rpc = JSON.parse(String(init.body)) as { id?: unknown }
         return jsonResponse({ jsonrpc: '2.0', id: rpc.id, result: { content: [{ type: 'text', text: '{"ok":true}' }] } })
       }
-      if (url.startsWith('/api/v1/verification/requests')) return jsonResponse({ requests: [] })
       if (url.startsWith('/graphql')) {
-        if (asked.includes('GoalsTabReadsVerificationRequestsQuery')) {
+        if (asked.includes('GoalsTabReadsVerificationRequestsQuery') || asked.includes('TaskVerificationsReadQuery')) {
           return gqlVerificationRequests()
         }
         if (asked.includes('GoalsTabGoalsQuery')) {
@@ -4700,15 +4723,18 @@ describe('workspaces/work', () => {
         return gqlPlanning()
       }
       if (url.startsWith('/api/v1/dashboard/tasks/history/page')) return jsonResponse({ events: [], next_cursor: null })
-      if (url.startsWith('/api/v1/verification/requests')) {
-        return jsonResponse({
-          requests: [{
-            request_id: 'vr-100',
-            task_id: 'task-goalless-1',
-            task_title: 'Goalless verify task',
-            submitted_by: 'sangsu',
-            created_at: 1700000000,
-          }],
+      if (isTaskVerificationsRead(url, init)) {
+        return gqlVerificationRequests({
+          requests: [
+            gqlVerificationRequest({
+              requestId: 'vr-100',
+              taskId: 'task-goalless-1',
+              taskTitle: 'Goalless verify task',
+              submittedBy: 'sangsu',
+              createdAt: '2023-11-14T22:13:20Z',
+              review: { state: 'UNOBSERVED', detail: '', actor: '' },
+            }),
+          ],
         })
       }
       if (isTasksVerificationEvidenceRead(url, init)) {

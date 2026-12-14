@@ -295,6 +295,11 @@ whenever the plan changes. The normal station breaks use the shorter excerpts.
   list again. Removal or modification invalidates that choice.
 - The receiver reads `announced_interval` and starts at zero if there is time
   for the spoken notice. Only the music after `music_after` can repeat.
+  In Station audio mode an equivalent local recording still comes first.
+  When too little time remains for the introduction, the receiver plays
+  a quiet local chime on the Station fader until the next cut. This also
+  applies when loading the recording consumed the available time. The
+  receiver keeps the scheduled title visible and never seeks past a credit.
   Receivers that only understand `station_music` keep the scheduled song.
   The programme, playlist and next microphone time are unchanged.
 

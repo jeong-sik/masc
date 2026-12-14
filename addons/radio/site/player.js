@@ -16,6 +16,7 @@
   let activeRoute = null;
   let intervalTimer = null;
   let refreshInterval = null;
+  let signalTones = [];
   let pausedInterval = null;
   let directStartup = null;
   let gestureSeq = null;
@@ -526,7 +527,12 @@
   }
 
   function stopDirectAudio() {
-    const wasActive = directAudioActive;
+    const wasActive = directAudioActive || signalTones.length > 0;
+    for (const tone of signalTones) {
+      tone.stop();
+      tone.disconnect();
+    }
+    signalTones = [];
     refreshInterval = null;
     directAudioActive = false;
     directAnnounced = null;
@@ -1922,6 +1928,54 @@
     refreshVisibleMeter();
   }
 
+  // A later poll may shorten or extend the cut while play() is pending.
+  function scheduleCut(clock, finish, onClock) {
+    refreshInterval = updated => {
+      onClock?.(updated);
+      if (intervalTimer) window.clearTimeout(intervalTimer);
+      intervalTimer = null;
+      if (!Number.isFinite(updated.end)) return;
+      const timer = window.setTimeout(() => {
+        if (timer === intervalTimer) finish();
+      }, Math.max(0, Math.ceil((updated.end - updated.position()) * 1000)));
+      intervalTimer = timer;
+    };
+    refreshInterval(clock);
+  }
+
+  function playStationSignal(clock, mySeq) {
+    stopVoice();
+    stopTrackDecks();
+    const ctx = ensureAudioContext();
+    scheduleCut(clock, () => {
+      if (!tuned || mySeq !== seq) return;
+      stopDirectAudio();
+      activeDeckKey = null;
+      onTrackEndedCb?.();
+    });
+    const left = clock.end - clock.position();
+    if (!ctx?.createOscillator || !(left > 0)) return;
+    // A quiet G–C–E radio ident. The envelope follows the available air
+    // time and the station fader, without fetching or sampling a song.
+    const start = ctx.currentTime;
+    const end = start + left;
+    const notes = [392, 523.25, 659.25];
+    for (const [index, frequency] of notes.entries()) {
+      const at = start + index * left / (notes.length * 2);
+      const tone = ctx.createOscillator();
+      const level = ctx.createGain();
+      tone.frequency.value = frequency;
+      level.gain.setValueAtTime(0, at);
+      level.gain.linearRampToValueAtTime(0.045, at + Math.min(0.08, (end - at) / 2));
+      level.gain.linearRampToValueAtTime(0, end);
+      tone.connect(level);
+      level.connect(inputFor("station"));
+      tone.start(at);
+      tone.stop(end);
+      signalTones.push(tone);
+    }
+  }
+
   function playDirectAudio(url, clock, mySeq, route) {
     const musicAfter = route?.substitute ? route.track.music_after : null;
     const repeat = INTERVAL_PATH_RE.test(url);
@@ -1953,6 +2007,8 @@
       onTrackEndedCb?.();
     }
     function missedNotice() {
+      // Metadata or play() can arrive after the last complete notice would fit.
+      if (listening?.prefersStation) return window.RadioPlayer.reselect();
       // A gesture cannot make the notice fit. Try another source or refresh
       // the schedule so an extension can start this recording anew.
       if (!retryPlayer(mySeq)) finishInterval();
@@ -1968,21 +2024,7 @@
     if (route?.hasNext) directStartup = window.setTimeout(failed, PROVIDER_READY_MS);
     directAudio.loop = repeat && !directAnnounced;
     directAudio.src = url;
-    if (repeat) {
-      // A later poll may shorten or extend the cut while play() is pending.
-      // Keep the same clock for startup, EOF and the final timer.
-      refreshInterval = updated => {
-        clock = updated;
-        if (intervalTimer) window.clearTimeout(intervalTimer);
-        intervalTimer = null;
-        if (!Number.isFinite(clock.end)) return;
-        const timer = window.setTimeout(() => {
-          if (timer === intervalTimer) finishInterval();
-        }, Math.max(0, Math.ceil((clock.end - clock.position()) * 1000)));
-        intervalTimer = timer;
-      };
-      refreshInterval(clock);
-    }
+    if (repeat) scheduleCut(clock, finishInterval, updated => { clock = updated; });
     const startPlay = async () => {
       if (directLoadedHandler === startPlay) directLoadedHandler = null;
       if (mySeq !== seq || !tuned || !directAudioActive) return;
@@ -2185,7 +2227,7 @@
     let rms = null;
     const direct = meterActive(directAudio, directAudioPlaying);
     const measured = tuned && audioCtx && audioCtx.state === "running"
-      && (voiceSource || (direct && directAudioConnected)) && analyser && voiceData;
+      && (voiceSource || signalTones.length || (direct && directAudioConnected)) && analyser && voiceData;
     if (measured) {
       analyser.getFloatTimeDomainData(voiceData);
       let sumSq = 0;
@@ -2264,7 +2306,7 @@
   renderMeterFrame();
 
   // Pre-load YouTube IFrame API script in real browsers so first Tune In click plays immediately
-  if (ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
+  if (!listening?.prefersStation && ytStage && window.location && /^https?:$/.test(window.location.protocol || "")) {
     loadYouTubeAPI().catch(() => {});
   }
 
@@ -2671,7 +2713,7 @@
       const useAppleFallbackYt = Boolean(apId && fallbackYt
         && (!isAppleMusicReady() || failedAppleSegId === seg.id));
       const segHasAudio = Boolean(
-        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl
+        segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal
       );
       const segHasEmbed = Boolean(segHasYouTube || spId || apId || scUrl);
       const stageAudioUrl = (!seg && stage && stage.audio_url && MEDIA_PATH_RE.test(stage.audio_url))
@@ -2797,6 +2839,7 @@
       }
 
       const desiredDeckKey = segHasVoice ? `voice:${seg.audio_url}`
+        : route?.signal ? `signal:${activeChannelId}`
         : directUrl ? `direct:${directUrl}`
         : segHasYouTube ? `yt:${tr.video}`
         : useSpotifyFallbackYt ? `yt-fb:${fallbackYt}`
@@ -2855,6 +2898,9 @@
         playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null, bus).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
+      } else if (route?.signal) {
+        activeSource = "station";
+        playStationSignal(clock, mySeq);
       } else if (directUrl) {
         activeSource = route?.substitute ? "station" : tr.source || "local";
         playDirectAudio(directUrl, clock, mySeq, route);

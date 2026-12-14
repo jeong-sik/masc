@@ -66,8 +66,12 @@ jobs:
               ).encode()
               signature = "sha256=" + hmac.new(key.encode(), body, hashlib.sha256).hexdigest()
               try:
+                  # A proxy in front of MASC can refuse urllib's default
+                  # Python-urllib agent before the request reaches MASC
+                  # (Cloudflare answers 403, error code 1010).
                   request = urllib.request.Request(url, data=body, method="POST", headers={
                       "Content-Type": "application/json", "X-MASC-Signature": signature,
+                      "User-Agent": "masc-keeper-review-wake",
                   })
               except ValueError:
                   return "the receiver address secret is not a URL"

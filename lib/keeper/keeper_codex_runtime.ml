@@ -1101,6 +1101,26 @@ let native_posture_note = function
 (* A dispatched turn may have effects even if no tool/text notification made
    it back to MASC. Preserve that uncertainty before mapping its failure into
    provider evidence. Setup failures submitted no turn and remain rotatable. *)
+let timed_out_before_turn_start = function
+  | Runtime_codex_app_server.Timeout { turn_accepted = (Some false | None); _ } -> true
+  | Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }
+  | Runtime_codex_app_server.Turn_input_write_failed _
+  | Runtime_codex_app_server.Process_exited _
+  | Runtime_codex_app_server.Reasoning_effort_admission_failed _
+  | Runtime_codex_app_server.Account_read_failed _
+  | Runtime_codex_app_server.Invalid_config _
+  | Runtime_codex_app_server.Spawn_refused _
+  | Runtime_codex_app_server.Protocol_error _
+  | Runtime_codex_app_server.Rpc_error _
+  | Runtime_codex_app_server.Subscription_required _
+  | Runtime_codex_app_server.Unsupported_server_request _
+  | Runtime_codex_app_server.Context_window_exceeded _
+  | Runtime_codex_app_server.Turn_failed _
+  | Runtime_codex_app_server.Stopped_by_host _
+  | Runtime_codex_app_server.Turn_interrupted
+  | Runtime_codex_app_server.Runtime_shutting_down -> false
+;;
+
 let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Turn_input_write_failed _
   | Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }
@@ -1123,7 +1143,7 @@ let observe_failed_dispatch ~observe_transport_uncertain = function
   | Runtime_codex_app_server.Runtime_shutting_down -> ()
 ;;
 
-let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
+let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~required_native_posture ~official_client_continuation ~runtime_id ~context_window ~configured_reasoning_effort ~quota_scope ~keeper_name ~keeper_turn_id
     ~pre_tool_rejects ~base_path ~goal ~goal_blocks
     ~system_prompt ~tools ~loading_plan ~initial_messages ~project_history
     ~on_transmitted_model_input ~hooks
@@ -1453,6 +1473,7 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
     (* Reported only after the complete turn/start write. A Resume sent none of
        the conversation; the thread holds it. *)
     let report_transmitted_input () =
+      turn_start_written := true;
       prompt_sent_at := Some (Mtime_clock.now ());
       match
         on_transmitted_model_input
@@ -2035,6 +2056,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
           | Runtime_codex_app_server.Process_exited _
           | Runtime_codex_app_server.Timeout _ ) as error) ->
        observe_failed_dispatch ~observe_transport_uncertain error;
+       (* An admission step timed out and no turn/start was written, so a
+          retained review may move to its next slot (#59302). *)
+       if timed_out_before_turn_start error && not !turn_start_written
+       then on_input_never_sent ();
        if Runtime_codex_app_server.refused_for_spent_usage error
        then
          read_usage_after_quota_refusal
@@ -2395,7 +2420,10 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
     Keeper_official_client_attempt.run ~event_bus ~keeper_name
       (fun ~result_scope
            { Keeper_official_client_attempt.on_session_settled; on_results_ready;
-             on_failed_execution; effect_cell } ->
+             on_failed_execution; effect_cell; on_input_never_sent } ->
+      (* Set once a complete turn/start is written. It spans the capacity
+         retries of this attempt. *)
+      let turn_start_written = ref false in
       let observe_effect_attempted () =
         Keeper_official_client_attempt.Effect_cell.attempted effect_cell
       in
@@ -2459,7 +2487,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
         (* A read in an abandoned attempt cannot certify a tool-only answer
            from the next one. Effect evidence remains cumulative. *)
         Atomic.set successful_tool_completion No_successful_tool_completion;
-        run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
+        run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed_execution ~input_source ~result_scope ~media_store ~official_task_reference ~composed_context ~accepts_image_input ~on_session_settled ~on_results_ready ~turn_start_written ~on_input_never_sent ~retained_results ~minimal_anchor_only_latched ~rollover_eviction_active ~official_client_continuation ~context_window
           ~configured_reasoning_effort
           ~required_native_posture
           ~runtime_id

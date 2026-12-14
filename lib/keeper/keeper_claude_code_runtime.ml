@@ -1926,7 +1926,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
               transport uncertainty without downgrading an observed effect,
               under a posture whose effects can bypass MASC. *)
            (match error with
-            | Runtime_claude_code.Startup_refused _
+            | Runtime_claude_code.Startup_refused _ ->
+              (* Refused before [initialize] finished, so nothing was written. *)
+              if not !streamed_user_text then Effect_cell.quiet effect_cell;
+              if not !input_write_started then on_input_never_sent ()
             | Runtime_claude_code.Turn_failed_with_observation
                 { tool_effect_attempted = false; response_emitted = false; _ }
             | Runtime_claude_code.Quota_blocked
@@ -1950,8 +1953,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
             | Runtime_claude_code.Stopped_by_host _
             | Runtime_claude_code.Unhandled_exception _
             | Runtime_claude_code.Timeout _ ->
-              (* A start-up step timed out before any write of the turn input,
-                 so a retained review may move to its next slot (#59302). *)
+              (* This arm covers every failure listed above it, not only the
+                 time-out. Without a write of the turn input the client cannot
+                 have acted on it, so a retained review may move to its next
+                 slot (#59302). *)
               if not !input_write_started then on_input_never_sent ());
            if not !state_persistence_failed
            then

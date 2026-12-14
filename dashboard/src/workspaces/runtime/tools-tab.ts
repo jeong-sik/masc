@@ -40,6 +40,7 @@ import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
+import { decodeProviderApps } from '../../lib/oauth-provider-apps'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -399,6 +400,9 @@ interface KeeperOAuthProviderRow {
   /** Every account holding a catalog; the row's own fields are default's. */
   readonly accounts?: readonly { readonly account: string }[]
   readonly accounts_problem?: string
+  /** Read through decodeProviderApps: the operator apps filed per account. */
+  readonly apps?: unknown
+  readonly apps_problem?: string
   readonly callback?: {
     readonly kind?: string
     readonly url?: string
@@ -1293,6 +1297,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     setClientBusy(true)
     const res = await saveKeeperOAuthClient({
       provider: clientDrawer.provider,
+      account: clientDrawer.account,
       clientId: clientDrawer.clientId,
       clientSecret: clientDrawer.clientSecret,
       scopes: clientDrawer.scopes,
@@ -1794,6 +1799,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                             setClientDrawer({
                               provider: p.provider,
                               providerLabel: p.provider_label ?? p.provider,
+                              account: 'default',
+                              accountChoices: [...new Set([
+                                'default',
+                                ...(p.accounts ?? []).map(entry => entry.account),
+                                ...decodeProviderApps(p.apps).map(app => app.account),
+                              ])],
+                              accountsProblem: p.apps_problem,
                               clientId: '',
                               clientSecret: '',
                               scopes: '',

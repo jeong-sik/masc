@@ -53,7 +53,7 @@ import { KeeperMessengerCard } from './keeper-messenger-card'
 import { KeeperSchedulesCard } from './keeper-schedules-card'
 import { SlackGuestsCard } from './slack-guests-card'
 import { KeeperWebhooksCard } from './keeper-webhooks-card'
-import { AddIdentityAccount, IdentityAccountChips } from './keeper-identity-accounts'
+import { AddIdentityAccount, IdentityAccountChips, accountChoicesOf } from './keeper-identity-accounts'
 import {
   fetchKeeperOAuthAttachedToolsApi,
   mutateKeeperSecretApi,
@@ -705,6 +705,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                 setClientBusy(true)
                 const res = await saveKeeperOAuthClient({
                   provider: clientDrawer.provider,
+                  account: clientDrawer.account,
                   clientId: clientDrawer.clientId,
                   clientSecret: clientDrawer.clientSecret,
                   scopes: clientDrawer.scopes,
@@ -744,6 +745,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                             setClientDrawer({
                               provider: prov.provider,
                               providerLabel: prov.provider_label,
+                              account: 'default',
+                              accountChoices: accountChoicesOf(prov),
+                              accountsProblem: prov.apps_problem,
                               clientId: '',
                               clientSecret: '',
                               scopes: '',
@@ -835,6 +839,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       <${IdentityAccountChips}
                         providerLabel=${prov.provider_label}
                         accounts=${prov.accounts}
+                        apps=${prov.apps}
                         actions=${canMutateOAuth
                           ? {
                               busy: accountBusy,

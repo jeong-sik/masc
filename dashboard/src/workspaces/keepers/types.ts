@@ -1,5 +1,6 @@
 import type { KeeperGroupObservation } from '../../lib/keeper-group'
 import type { OAuthClientSetup } from '../../lib/oauth-client-setup'
+import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { DiscordReplyOrigin } from './discord-reply'
 import type { ToolImagePage } from './tool-result-images'
 /**
@@ -772,4 +773,8 @@ export interface KeeperAttachedProvider {
   readonly callback_problem?: string
   /** Where and how to make the operator app, when the declaration says. */
   readonly client_setup?: OAuthClientSetup
+  /** The operator apps filed for this service's group, `default` first. */
+  readonly apps: readonly OAuthProviderApp[]
+  /** Why the apps directory could not be listed; [apps] then holds `default` alone. */
+  readonly apps_problem?: string
 }

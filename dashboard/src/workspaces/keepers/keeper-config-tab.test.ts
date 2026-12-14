@@ -401,6 +401,46 @@ describe('Keeper connections', () => {
     ])
   })
 
+  it('says which app each account logs in with and files an app under the account typed', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'home', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    const apps = [
+      { account: 'default', app_state: { kind: 'on_file' } },
+      { account: 'work', app_state: { kind: 'on_file' } },
+    ]
+    const { view, writes } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps }])
+    const items = within(await view.findByRole('list', { name: 'Slack 계정' })).getAllByRole('listitem')
+    expect(items.map(item => item.querySelector('[data-note=app]')?.textContent?.trim() ?? null))
+      .toEqual([null, '· default 앱', '· 자기 앱'])
+    fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
+    const account = view.getByLabelText('계정') as HTMLInputElement
+    expect(account.value).toBe('default')
+    const choices = document.getElementById(account.getAttribute('list')!)!
+    expect([...choices.querySelectorAll('option')].map(option => option.getAttribute('value'))).toEqual(['default', 'home', 'work'])
+    fireEvent.input(account, { target: { value: 'home' } })
+    fireEvent.input(view.getByLabelText('OAuth Client ID'), { target: { value: 'home-client' } })
+    fireEvent.click(view.getByRole('button', { name: '공용 앱 저장' }))
+    await waitFor(() => expect(writes).toHaveLength(1))
+    expect(writes[0]).toEqual({
+      path: '/api/v1/keepers/oauth/client',
+      body: { provider: 'slack', client_id: 'home-client', account: 'home' },
+    })
+  })
+
+  it('says in the app form when the apps of other accounts could not be listed', async () => {
+    const { view } = setupAccounts(() => [{
+      ...slack,
+      apps: [{ account: 'default', app_state: { kind: 'none' } }],
+      apps_problem: 'Permission denied',
+    }])
+    fireEvent.click(await view.findByRole('button', { name: /미연결 서비스/ }))
+    fireEvent.click(view.getByRole('button', { name: 'Slack 앱 설정' }))
+    expect(view.getByRole('alert').textContent).toContain('Permission denied')
+  })
+
   it('lists a service held only under another account as connected, not as one to connect', async () => {
     const { view } = setupAccounts(() => [{ ...slack, accounts: [{ account: 'work', tool_count: 2, discovered_at: 1 }] }])
     expect(await view.findByRole('list', { name: 'Slack 계정' })).toBeTruthy()

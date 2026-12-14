@@ -61,6 +61,7 @@ interface MockProviderRow {
   readonly callback?: { readonly kind: 'https' | 'loopback'; readonly url?: string; readonly problem?: string }
   readonly problem?: string
   readonly switch_problem?: string
+  readonly accounts?: ReadonlyArray<{ readonly account: string; readonly tool_count: number; readonly discovered_at: number }>
 }
 
 function setupCloudOAuthHost() {
@@ -72,6 +73,7 @@ function setupCloudOAuthHost() {
     googleAppOnFile: false,
     dropboxAttached: false,
     dropboxEnabled: true as boolean | undefined,
+    dropboxOtherAccounts: [] as string[],
     dropboxSwitchProblem: undefined as string | undefined,
     dropboxCallbackProblem: undefined as string | undefined,
     boxProblem: null as string | null,
@@ -106,6 +108,10 @@ function setupCloudOAuthHost() {
       tools: state.dropboxAttached ? ['list_folder', 'get_metadata'] : [],
       also_on: [],
       app_state: { kind: 'none' },
+      accounts: [
+        ...(state.dropboxAttached ? [{ account: 'default', tool_count: 2, discovered_at: 1 }] : []),
+        ...state.dropboxOtherAccounts.map(account => ({ account, tool_count: 1, discovered_at: 1 })),
+      ],
     },
     state.boxDeclProblem
       ? {
@@ -418,6 +424,21 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     fireEvent.click(retry)
     expect(await section.findByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeTruthy()
     expect(server.switchPosts).toEqual([{ keeper: 'sangsu', provider: 'dropbox', enabled: false }])
+  })
+
+  it('names a drive\'s other accounts, points to where they are managed, and says a detach reaches default alone', async () => {
+    const server = setupCloudOAuthHost()
+    server.dropboxAttached = true
+    server.dropboxOtherAccounts = ['work']
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const note = (await section.findByText(/이 카드는 default 계정만 다룹니다/)).closest('p')!
+    expect(note.textContent).toContain('work')
+    expect(within(note).getByRole('link', { name: 'Keeper 설정' }).getAttribute('href'))
+      .toBe('#/keepers/sangsu/config?section=oauth&provider=dropbox')
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox OAuth 해제' }))
+    const confirm = within(section.getByRole('region', { name: 'Dropbox OAuth 해제 확인' }))
+    expect(confirm.getByText(/default 계정만 해제합니다/).textContent).toContain('work')
   })
 
   it('blocks a repeat change until the latest overlapping refresh settles', async () => {

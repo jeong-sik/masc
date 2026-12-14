@@ -22,6 +22,7 @@ import { html } from '../../lib/html'
 import { decodeOAuthClientSetup, type OAuthClientSetup } from '../../lib/oauth-client-setup'
 import { isRecord } from '../../lib/type-guards'
 import { GoogleDriveRoutes, type GoogleDriveFolder } from './storage-google-drive-routes'
+import { keeperToolsPath } from '../../routes/paths'
 
 const CLOUD_DRIVE_ORDER = ['googledrive', 'dropbox', 'box'] as const
 type CloudDriveProviderId = (typeof CLOUD_DRIVE_ORDER)[number]
@@ -64,6 +65,11 @@ interface CloudOAuthRow {
   readonly callbackProblem: string | null
   readonly problem: string | null
   readonly switchProblem: string | null
+  /**
+   * The Keeper's accounts of this service other than `default`. This card logs in, pauses and detaches `default`
+   * alone; the others are managed in the Keeper's settings.
+   */
+  readonly otherAccounts: readonly string[]
 }
 
 function isCloudDriveId(id: string): id is CloudDriveProviderId {
@@ -124,6 +130,7 @@ function decodeDeclarationRows(raw: unknown): readonly CloudOAuthRow[] {
       callbackProblem,
       problem: asStr(item.problem),
       switchProblem: null,
+      otherAccounts: [],
     })
   }
   return CLOUD_DRIVE_ORDER.map(id => byId.get(id)).filter((r): r is CloudOAuthRow => r !== undefined)
@@ -155,6 +162,12 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
       callbackProblem,
       problem: asStr(item.problem),
       switchProblem: asStr(item.switch_problem),
+      otherAccounts: Array.isArray(item.accounts)
+        ? item.accounts.flatMap(entry => {
+          const name = isRecord(entry) ? asStr(entry.account) : null
+          return name && name !== 'default' ? [name] : []
+        })
+        : [],
     })
   }
   return CLOUD_DRIVE_ORDER.map(id => byId.get(id)).filter((r): r is CloudOAuthRow => r !== undefined)
@@ -609,6 +622,13 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                 <p className="storage-note">다른 연결 Keeper: <code>${row.alsoOn.join(', ')}</code></p>
               `}
 
+              ${row.otherAccounts.length > 0 && keeperValid && html`
+                <p className="storage-note">
+                  이 카드는 default 계정만 다룹니다. 다른 계정 <code>${row.otherAccounts.join(', ')}</code>은
+                  <a href=${'#' + keeperToolsPath(selectedKeeper, row.id)}>Keeper 설정</a>에서 관리하세요.
+                </p>
+              `}
+
               ${(row.problem || appProblem || row.switchProblem || row.callbackProblem) && html`
                 <p className="storage-warning">${row.problem ?? appProblem ?? row.switchProblem ?? row.callbackProblem}</p>
               `}
@@ -638,6 +658,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
               ${isConfirmingDisconnect && html`
                 <div className="storage-editor" role="region" aria-label=${`${row.label} OAuth 해제 확인`}>
                   <p><strong>${selectedKeeper}</strong>에서 <strong>${row.label}</strong> OAuth 연결을 해제합니다. 클라우드 원본 파일은 유지됩니다.</p>
+                  ${row.otherAccounts.length > 0 && html`<p>default 계정만 해제합니다. 다른 계정 <code>${row.otherAccounts.join(', ')}</code>은 그대로 연결돼 있습니다.</p>`}
                   <div className="storage-actions">
                     <button type="button" className="btn-ghost" disabled=${busyAction === `disconnect:${row.id}`}
                       onClick=${() => setConfirmDisconnectId(null)}>취소</button>

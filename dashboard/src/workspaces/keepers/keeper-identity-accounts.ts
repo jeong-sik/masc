@@ -9,6 +9,7 @@
 
 import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import type { OAuthProviderApp } from '../../lib/oauth-provider-apps'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
 
@@ -22,9 +23,36 @@ export function accountNameProblem(name: string): string | null {
   return null
 }
 
+/**
+ * Which operator app an account logs in with, when that is worth saying: its own, or the `default` account's when it
+ * has none. A login stops on an app that does not read, so that is said too. Null when neither has an app on file,
+ * where the login registers a client of its own if the service allows it.
+ */
+export function appNoteFor(apps: readonly OAuthProviderApp[], account: string): string | null {
+  const stateOf = (name: string) => apps.find(app => app.account === name)?.state ?? 'none'
+  const own = stateOf(account)
+  if (own === 'problem') return '앱 확인 필요'
+  if (account === 'default') return null
+  if (own === 'on_file') return '자기 앱'
+  const fallback = stateOf('default')
+  if (fallback === 'on_file') return 'default 앱'
+  if (fallback === 'problem') return 'default 앱 확인 필요'
+  return null
+}
+
+/** Account names worth offering when an app is filed: the attached accounts, then those with an app. */
+export function accountChoicesOf(provider: {
+  readonly accounts: readonly KeeperAttachedAccount[]
+  readonly apps: readonly OAuthProviderApp[]
+}): readonly string[] {
+  return [...new Set(['default', ...provider.accounts.map(entry => entry.account), ...provider.apps.map(app => app.account)])]
+}
+
 export interface IdentityAccountChipsProps {
   readonly providerLabel: string
   readonly accounts: readonly KeeperAttachedAccount[]
+  /** The service's operator apps, to say which one each account logs in with. */
+  readonly apps?: readonly OAuthProviderApp[]
   /** Without it the chips only show the accounts. */
   readonly actions?: {
     /**
@@ -37,7 +65,7 @@ export interface IdentityAccountChipsProps {
   }
 }
 
-export function IdentityAccountChips({ providerLabel, accounts, actions }: IdentityAccountChipsProps): ReactElement {
+export function IdentityAccountChips({ providerLabel, accounts, apps = [], actions }: IdentityAccountChipsProps): ReactElement {
   return html`
     <ul className="kp-identity-accounts" aria-label=${`${providerLabel} 계정`}>
       ${accounts.map(entry => html`
@@ -46,6 +74,9 @@ export function IdentityAccountChips({ providerLabel, accounts, actions }: Ident
           <span className="kp-identity-account-note">
             ${entry.kind === 'held' ? `· 도구 ${entry.toolCount}개` : `· ⚠ ${entry.problem}`}
           </span>
+          ${appNoteFor(apps, entry.account) !== null && html`
+            <span className="kp-identity-account-note" data-note="app">· ${appNoteFor(apps, entry.account)}</span>
+          `}
           ${actions && html`
             <button
               type="button"

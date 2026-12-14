@@ -660,6 +660,8 @@ export function startKeeperGithubDeviceFlow(params: {
 
 export function saveKeeperOAuthClient(params: {
   readonly provider: string
+  /** The account the app is filed under; absent is `default`. */
+  readonly account?: string
   readonly clientId: string
   readonly clientSecret?: string
   readonly scopes?: string
@@ -667,6 +669,7 @@ export function saveKeeperOAuthClient(params: {
   const body: Record<string, string> = {
     provider: params.provider.trim(),
     client_id: params.clientId.trim(),
+    ...accountFields(params.account?.trim()),
   }
   if (params.clientSecret?.trim()) body.client_secret = params.clientSecret.trim()
   if (params.scopes?.trim()) body.scopes = params.scopes.trim()

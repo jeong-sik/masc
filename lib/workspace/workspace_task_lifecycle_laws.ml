@@ -393,3 +393,36 @@ let focus_after_rejection actor_eqb task_eqb key producer rejected_task current_
          then other
          else rejected_task
   | None -> rejected_task
+
+module VerdictDelivery =
+ struct
+  type standing =
+  | Retired
+  | Conflict
+  | Current
+
+  (** val inspect :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1
+      list -> standing **)
+
+  let inspect target same_submission equal expected pending =
+    match locate target pending with
+    | Missing -> Retired
+    | Unique found ->
+      if same_submission found
+      then if equal expected found then Current else Conflict
+      else Retired
+    | Ambiguous -> Conflict
+
+  (** val matches_done :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> bool ->
+      bool -> ('a1 * 'a2) option -> bool **)
+
+  let matches_done actor_eq time_eq producer committed deleted rejected = function
+  | Some p ->
+    let (owner, at_time) = p in
+    (&&)
+      ((&&) ((&&) (negb deleted) (negb rejected)) (actor_eq producer owner))
+      (time_eq committed at_time)
+  | None -> false
+ end

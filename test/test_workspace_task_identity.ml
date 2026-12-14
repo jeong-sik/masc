@@ -402,6 +402,59 @@ let test_verdict_numbers_survive_restore () =
        {empty with delivered_completion_rejections = [{rejected with task_id = "task-993"}]}, "task-994"])
 ;;
 
+let test_approval_requires_one_current_source () =
+  with_workspace (fun config ->
+    let module Outbox = Workspace_task_approval_outbox in
+    let ok = function Ok value -> value | Error reason -> Alcotest.fail reason in
+    let task_id = "task-48" and verification_id = "v" in
+    let item : D.pending_completion_approval =
+      { task_id; verification_id; producer = owner; authority; committed_at = now } in
+    let reject : D.pending_completion_rejection =
+      { task_id; verification_id; producer = owner; authority; committed_at = now; reason = "retry" } in
+    let receipt : D.task_deletion_receipt =
+      { deletion_id = "deleted"; deleted_task_id = ok (D.task_deletion_task_id_of_string task_id);
+        requested_at = now; phase = D.Cleanup_verified } in
+    let task = make_task ~id:task_id
+        ~status:(D.Done { assignee = owner; completed_at = now; notes = Some "done" }) in
+    let live = { (read_backlog config) with tasks = [task]; pending_completion_approvals = [item] } in
+    let dispatch ?(expected = item) snapshot verdict =
+      Workspace_backlog.write_backlog config snapshot;
+      let before = read_backlog config in
+      let called = ref false in
+      let result = Outbox.deliver_if_pending config ~item:expected
+          ~deliver:(fun () -> called := true; Ok task_id) in
+      (match verdict, result with
+       | `Publish, Ok (Outbox.Published id) -> Alcotest.(check string) "receipt" task_id id
+       | `Retired, Ok Outbox.Superseded | `Conflict, Error _ -> ()
+       | _, Error reason -> Alcotest.fail reason
+       | _ -> Alcotest.fail "unexpected approval disposition");
+      Alcotest.(check bool) "publication authorized" (verdict = `Publish) !called;
+      Alcotest.(check bool) "no implicit acknowledgement" true (read_backlog config = before)
+    in
+    dispatch live `Publish;
+    dispatch {live with pending_completion_approvals = []} `Retired;
+    dispatch {live with pending_completion_approvals = [{item with verification_id = "v2"}]} `Retired;
+    dispatch ~expected:{item with authority = D.System_llm_agent {agent_run_id = "operator"}}
+      live `Conflict;
+    let padded = { item with task_id = task_id ^ " " } in
+    dispatch ~expected:padded {live with pending_completion_approvals = [padded]} `Conflict;
+    dispatch {live with pending_completion_approvals = [padded; item]} `Conflict;
+    dispatch {live with task_deletion_receipts = [receipt]} `Conflict;
+    dispatch {live with pending_completion_rejections = [reject]} `Conflict;
+    dispatch {live with delivered_completion_rejections = [reject]} `Conflict;
+    let archived = {live with tasks = []} in
+    dispatch archived `Conflict;
+    ok (Workspace_task_id.append_archive_tasks config [task]);
+    dispatch archived `Publish;
+    dispatch {archived with task_deletion_receipts = [receipt]} `Conflict;
+    dispatch {live with tasks = [{task with task_status = D.Todo}]} `Conflict;
+    let stale = {task with task_status = D.Done
+      {assignee = owner; completed_at = "2025-10-10T10:00:00Z"; notes = None}} in
+    ok (Workspace_task_id.append_archive_tasks config [stale]);
+    dispatch archived `Conflict;
+    dispatch live `Publish)
+;;
+
 let () =
   Alcotest.run "task identity"
     [ "backlog", [
@@ -410,6 +463,8 @@ let () =
         Alcotest.test_case "aliases cannot authorize claims or reruns" `Quick
           test_alias_and_predecessor;
         Alcotest.test_case "wire identity cannot disappear on decode" `Quick test_wire_identity;
+        Alcotest.test_case "approval publication requires current completion evidence" `Quick
+          test_approval_requires_one_current_source;
         Alcotest.test_case "live approval amid other work" `Quick test_interleaved_verdict;
         Alcotest.test_case "reserve a complete id range before creation" `Quick
           test_reservation_before_creation;

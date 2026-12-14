@@ -123,3 +123,19 @@ val holds_active :
 val focus_after_rejection :
   ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> ('a2 -> 'a2) -> 'a1 -> 'a2
   -> 'a2 option -> ('a2 * ('a1, 'a3, 'a4, 'a5) status) list -> 'a2
+
+module VerdictDelivery :
+ sig
+  type standing =
+  | Retired
+  | Conflict
+  | Current
+
+  val inspect :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list
+    -> standing
+
+  val matches_done :
+    ('a1 -> 'a1 -> bool) -> ('a2 -> 'a2 -> bool) -> 'a1 -> 'a2 -> bool ->
+    bool -> ('a1 * 'a2) option -> bool
+ end

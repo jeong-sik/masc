@@ -39,3 +39,10 @@ Print Assumptions allocation_exact.
 Print Assumptions allocation_fresh_and_bounded.
 Print Assumptions distinct_offsets.
 Print Assumptions verdict_outbox_safe.
+Print Assumptions VerdictDelivery.current_iff.
+Print Assumptions VerdictDelivery.inconsistent_source.
+Print Assumptions VerdictDelivery.replaced_submission.
+Print Assumptions VerdictDelivery.payload_conflict.
+Print Assumptions VerdictDelivery.matches_done_iff.
+Print Assumptions VerdictDelivery.only_done.
+Print Assumptions VerdictDelivery.approval_is_eligible.

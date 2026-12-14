@@ -134,8 +134,8 @@ let test_formatted_messages_cursor_pages () =
 
 let test_posted_messages_count_only_posts_on_each_page () =
   with_test_env ~agent_name:None (fun config ->
-    let send ?sender_origin audience content =
-      match Workspace.broadcast ?sender_origin ~audience config ~from_agent:"alpha" ~content with
+    let send ?msg_type ?sender_origin audience content =
+      match Workspace.broadcast ?msg_type ?sender_origin ~audience config ~from_agent:"alpha" ~content with
       | Ok receipt -> receipt.seq
       | Error error -> Alcotest.fail (Workspace.broadcast_error_to_string error)
     in
@@ -158,7 +158,12 @@ let test_posted_messages_count_only_posts_on_each_page () =
     let second = post Masc_domain.Keeper_runtime "@@all shared maintenance" in
     let third = post Masc_domain.Authenticated_operator "ready" in
     let fourth = activity () in
-    let fifth = activity () in
+    (* A cache correction retains the original Keeper's origin. The same
+       text as a regular post must still count on the first page. *)
+    let fifth =
+      send ~msg_type:Masc_domain.Msg_cache_invalidated ~sender_origin:Masc_domain.Keeper_runtime
+        Workspace_broadcast.Fleet_conversation "Claimed task-1"
+    in
     let check = Alcotest.(check (list int)) in
     check "default log includes activity" [ fifth; fourth ] (page None);
     check "explicit full log" [ fifth; fourth ] (page ~posted_only:false None);

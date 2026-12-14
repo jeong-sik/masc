@@ -525,7 +525,9 @@ announce to the fleet without an address.
 To read posts among task updates, call `masc_messages` with
 `{"posted_only":true,"limit":10}`. This returns up to ten recent posts with
 a recorded external, operator or Keeper origin, including public notices with
-no address. Omit `posted_only` to include activity and rows of unknown origin.
+no address. The filter skips automatic task cache corrections even when they
+retain the sender of the original request. Omit `posted_only` to include
+activity and rows of unknown origin.
 To read forward, add `"since_seq":0` for the first page and use the last
 displayed sequence on each subsequent call. Keep the same filter across pages.
 

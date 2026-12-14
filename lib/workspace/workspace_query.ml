@@ -1005,7 +1005,9 @@ let get_messages_matching config ~since_seq ~limit ~keep =
       ~warn_label:"message"
 
 let is_posted_message (message : Masc_domain.message) =
+  (* A stale task broadcast keeps its origin when the system replaces the text. *)
   Option.is_some message.sender_origin
+  && message_kind_of_string message.msg_type <> Some Msg_cache_invalidated
 
 let get_messages_after config ~since_seq ~limit ~keep =
   if limit <= 0 || not (is_initialized config) then []

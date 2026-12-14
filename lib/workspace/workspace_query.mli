@@ -188,7 +188,8 @@ val is_agent_session_bound : config -> agent_name:string -> bool
 (** {1 Messages} *)
 
 (** A post has a producer-recorded external, operator or Keeper origin.
-    Rows without that evidence remain available in the full log. *)
+    An automatic task cache correction can retain that origin. Corrections
+    and rows with no recorded origin remain available in the full log. *)
 val is_posted_message : Masc_domain.message -> bool
 
 (** Return raw messages since [since_seq], up to [limit]. *)

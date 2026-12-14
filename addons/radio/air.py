@@ -30,6 +30,7 @@ from editorial import Preview, editorial_current
 from models import (
     AIR_TICK_SECONDS,
     TIMED_REST_SECONDS,
+    VOICE_LOOKAHEAD_SECONDS,
     AskState,
     ChannelConfig,
     ControlCommand,
@@ -63,7 +64,7 @@ from models import (
 from script_desk import Approval, ScriptDesk
 from search import YOUTUBE_CACHE_TTL
 from standby import Standby
-from station_breaks import StationBreaks
+from station_breaks import PreparedBreak, StationBreaks, StationClip
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
 from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
@@ -729,6 +730,8 @@ class AirEngine:
     async def _discard_standby(self, channels):
         tasks = []
         for channel in channels:
+            if self.breaks:
+                self.breaks.upcoming.pop(channel, None)
             buffer = self._standby.pop(channel, None)
             if buffer:
                 buffer.clear()
@@ -1844,7 +1847,7 @@ class AirEngine:
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
         if self.uses_station_breaks and not has_queued and cur is None and not stop_grace:
-            cur = self._start_station_break(ch, st, now, key, slot_end)
+            cur = self._start_station_break(ch, st, now, key, slot_end, ended=ended)
             if cur:
                 buffer.clear()
             elif not has_open_panel:
@@ -1893,6 +1896,8 @@ class AirEngine:
 
         if started_fill and (self._next_boundary is None or cur["ends_at"] < self._next_boundary):
             self._next_boundary = cur["ends_at"]
+        if self.breaks and not has_queued and not has_open_panel and playing_at(cur, now):
+            self._prepare_station_break(ch, st, cur, now, key, slot_end)
         if stop_grace or waiting_for_review:
             return local_action
         if self._covered_handover(ch, shift_row, cur, now):
@@ -1994,12 +1999,54 @@ class AirEngine:
                     )
         return local_action
 
+    def _prepare_station_break(self, ch: ChannelConfig, st: StationConfig, current: dict,
+                               now: float, key: str, slot_end: int) -> None:
+        """Choose off-queue, without consuming rotation history or reserving airtime."""
+        reel = self.breaks
+        boundary = current["ends_at"]
+        if (not reel or reel.suspended or boundary - now > VOICE_LOOKAHEAD_SECONDS
+                or (ch.shows and boundary >= slot_end)
+                or self.store.next_queued(ch.id)):
+            return
+        plan = reel.upcoming.get(ch.id)
+        if plan and (plan.after, plan.boundary, plan.programme) == (current["id"], boundary, key):
+            return
+        clip = self._select_station_break(reel, ch, st, boundary, slot_end, queued=None)
+        if clip:
+            reel.upcoming[ch.id] = PreparedBreak(current["id"], boundary, key, clip)
+
+    def _select_station_break(self, reel: StationBreaks, ch: ChannelConfig, st: StationConfig,
+                              now: float, slot_end: int, queued: dict | None, *,
+                              timed_only: bool = False, preferred: StationClip | None = None) -> StationClip | None:
+        left = slot_end - now if ch.shows else None
+        tz = st.tz()
+        if (not self.store.count_open_panel_asks(ch.id)
+                and not (queued and self.store.has_queued_news(ch.id))
+                and not self.store.list_listener_requests(channel=ch.id, status=RequestStatus.PENDING, limit=1)):
+            space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
+            timed = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
+                                last_slot=self.store.last_station_slot(ch.id), preferred=preferred,
+                                recent_timed=self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS))
+            if timed:
+                return timed
+        if not timed_only:
+            after_notice = self._spot_streak.get(ch.id, 0) > 0
+            for music in (after_notice, not after_notice):
+                clip = reel.select(ch.id, music=music, remaining=left, now=now, tz=tz, preferred=preferred)
+                if clip:
+                    return clip
+        return None
+
     def _start_station_break(self, ch: ChannelConfig, st: StationConfig, now: float,
-                             key: str, slot_end: int, *, timed_only: bool = False) -> dict | None:
+                             key: str, slot_end: int, *, timed_only: bool = False,
+                             ended: dict | None = None) -> dict | None:
         reel = self.breaks
         if reel is None:
             return None
-        left = slot_end - now if ch.shows else None
+        plan = reel.upcoming.pop(ch.id, None)
+        if not (plan and ended and plan.after == ended["id"]
+                and plan.boundary == ended["ends_at"] and plan.programme == key):
+            plan = None
         # A restart can pick up an introduction before its first note. Check
         # the actual cut once, after playback, including pause and skip.
         intro = self._station_intros.pop(ch.id, None)
@@ -2014,25 +2061,15 @@ class AirEngine:
                 self._spot_streak[ch.id] = int(self.store.follows_station_notice(ch.id, key))
             except sqlite3.Error:
                 LOG.warning("No station history available on %s", ch.id)
-        after_notice = self._spot_streak.get(ch.id, 0) > 0
         tz = st.tz()
         queued = self.store.next_queued(ch.id)
         if timed_only and (not queued or queued["kind"] != SegmentKind.VOICE or queued["is_panel"]
                            or self.scripts.needs_previous_song(queued["id"])
                            or not self._voice_ready(queued) or not self._matches_programme(queued, ch, key, now)):
             return None
-        clip = None
-        if (not self.store.count_open_panel_asks(ch.id)
-                and not (queued and self.store.has_queued_news(ch.id))
-                and not self.store.list_listener_requests(channel=ch.id, status=RequestStatus.PENDING, limit=1)):
-            space = left - self.store.reserved_seconds(ch.id) if left is not None and queued else left
-            clip = reel.select(ch.id, music=False, remaining=space, now=now, tz=tz, timed=True,
-                               last_slot=self.store.last_station_slot(ch.id),
-                               recent_timed=self.store.recent_timed_clips(ch.id, now - TIMED_REST_SECONDS))
-        if clip is None and not timed_only:
-            clip = reel.select(ch.id, music=after_notice, remaining=left, now=now, tz=tz)
-            if clip is None:
-                clip = reel.select(ch.id, music=not after_notice, remaining=left, now=now, tz=tz)
+        # Recheck the actual time, programme and rotation rules at the boundary.
+        clip = self._select_station_break(reel, ch, st, now, slot_end, queued, timed_only=timed_only,
+                                          preferred=plan.clip if plan else None)
         if clip is None:
             return None
         with self.store.transaction():
@@ -2040,6 +2077,7 @@ class AirEngine:
                 return None
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
+                seg_id=plan.segment_id if plan and plan.clip == clip else None,
                 duration=clip.duration, speaker="station", speaker_name=st.name,
                 text=clip.notice, title=clip.title, audio_file=clip.filename, now=now,
             )
@@ -3164,9 +3202,18 @@ class AirEngine:
         return self.schedule(ch, ts, st)
 
     def next_station_voice(
-        self, ch: ChannelConfig, st: StationConfig, now: float, boundary: float,
+        self, ch: ChannelConfig, st: StationConfig, now: float, current: dict,
     ) -> tuple[str, str] | None:
         """An opaque buffering hint. This never reserves a place in the queue."""
+        boundary = current["ends_at"]
+        if self.uses_station_breaks:
+            plan = self.breaks.upcoming.get(ch.id) if self.breaks else None
+            if (not plan or plan.after != current["id"] or plan.boundary != boundary
+                    or self.breaks.suspended or plan.programme != self._programme_key(ch, now)
+                    or self.store.count_open_panel_asks(ch.id)
+                    or (self.stage_active_fn and self.stage_active_fn(ch.id, now))):
+                return None
+            return plan.segment_id, plan.clip.filename
         buffer = self._standby.get(ch.id)
         if not buffer or not buffer.spot or buffer.spot_streak >= st.max_consecutive_spots:
             return None

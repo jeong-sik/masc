@@ -31,6 +31,7 @@ for p in (TESTS_DIR, ADDONS_DIR, RADIO_DIR):
 from air import AirEngine, LocalPlayback
 from models import LiveConfig, PlaybackMode, SegmentKind, TrackSource
 from search import TrackSearcher
+from station_breaks import Rotation, StationBreaks, StationClip
 from store import RadioStore
 from voice import VoiceSynthesizer
 import voice_buffer
@@ -1485,6 +1486,77 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         playing = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
         self.assertEqual(playing["id"], queued["id"])
         self.assertNotIn("buffer_key", playing)
+
+    def _station_reel(self, *, expires=None):
+        clips = [
+            StationClip("Station ID", "Station ID", "station-id.mp3", 9, None),
+            StationClip("Our music", "Station original", "station-music.mp3", 34, 5,
+                        Rotation("original", end=expires)),
+        ]
+        for clip in clips:
+            (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
+        return StationBreaks(self.store.audio_dir, clips)
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_reel_buffer_is_shared_without_reserving_the_dj_queue(self):
+        self.air.breaks = self._station_reel()
+        await self.air.tick()
+        async def on_air():
+            return await (await self.client.get("/on-air?ch=main")).json()
+        first = await on_air()
+        self.assertEqual(first["playing"]["title"], "Station ID")
+        sid = first["next_voice_id"]
+        self.assertNotIn("station-music.mp3", json.dumps(first))
+        self.assertIsNone(self.store.get_segment(sid))
+        self.assertEqual(self.store.queued_segments("main"), [])
+        url = f"/voice-buffer/{sid}?ch=main"
+        wire = await (await self.client.get(url)).read()
+        self.assertNotIn(b"ID3station-music.mp3", wire)
+        self.assertEqual((await self.client.get("/voice/station-music.mp3")).status, 404)
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual((await on_air())["next_voice_id"], sid)
+        self.assertEqual(await (await self.client.get(url)).read(), wire)
+        self.assertNotIn("buffer_key", (await on_air())["playing"])
+        self.now = first["playing"]["ends_at"]
+        await self.air.tick()
+        live = (await on_air())["playing"]
+        self.assertEqual(live["id"], sid)
+        self.assertEqual(voice_buffer.AESGCM(bytes.fromhex(live["buffer_key"])).decrypt(
+            wire[:12], wire[12:], f"main/{sid}".encode()), b"ID3station-music.mp3")
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_late_dj_supersedes_a_buffered_station_original(self):
+        self.air.breaks = self._station_reel()
+        await self.air.tick()
+        first = await (await self.client.get("/on-air?ch=main")).json()
+        sid = first["next_voice_id"]
+        url = f"/voice-buffer/{sid}?ch=main"
+        self.assertEqual((await self.client.get(url)).status, 200)
+        await self.air.speak(actor="host-a", channel="main", text="Your next song", consent=True,
+                             track_id=self.track["id"])
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.now = first["playing"]["ends_at"]
+        await self.air.tick()
+        status = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual(status["playing"]["kind"], "voice")
+        self.assertEqual(status["up_next"][0]["kind"], "track")
+        self.assertNotIn("buffer_key", status["playing"])
+        self.assertIsNone(self.store.get_segment(sid))
+
+    @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
+    async def test_late_tick_rechecks_the_end_of_the_buffered_clip_window(self):
+        self.air.breaks = self._station_reel(expires=self.now + 9 + 34 + 0.5)
+        await self.air.tick()
+        first = await (await self.client.get("/on-air?ch=main")).json()
+        sid = first["next_voice_id"]
+        self.assertEqual((await self.client.get(f"/voice-buffer/{sid}?ch=main")).status, 200)
+        self.now = first["playing"]["ends_at"] + 1
+        await self.air.tick()
+        live = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
+        self.assertEqual(live["title"], "Station ID")
+        self.assertNotIn("buffer_key", live)
+        self.assertIsNone(self.store.get_segment(sid))
 
     async def test_optional_crypto_absence_preserves_active_only_voice(self):
         with patch.object(voice_buffer, "AESGCM", None):

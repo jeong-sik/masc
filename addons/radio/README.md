@@ -387,6 +387,12 @@ then an announced excerpt only if the presenter still has no queued item.
 An available host takes the next boundary. The original enters the playlist
 when its music starts. A channel outside its schedule remains off air.
 
+With voice buffering enabled, the clock also selects an eligible station
+recording during the last 20 seconds of a segment. This preview leaves the
+presenter's queue and rotation history untouched. At the boundary the clock
+checks the actual time and the current reel again. Only the recording that
+starts can release its key. A late presenter still takes the next opening.
+
 With this library enabled, Keeper song choices need a live introduction.
 Without it, the existing station configuration controls idle spots and
 automatic catalog selection. The voice cache keeps seven days of recordings.

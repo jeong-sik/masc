@@ -128,6 +128,15 @@ class StationClip:
     rotation: Rotation = Rotation()
 
 
+@dataclass(frozen=True)
+class PreparedBreak:
+    after: str
+    boundary: float
+    programme: str
+    clip: StationClip
+    segment_id: str = field(default_factory=lambda: secrets.token_hex(32))
+
+
 class StationBreaks:
     def __init__(self, root: Path, clips: list[StationClip], *, masters: Path | None = None):
         self.root = root
@@ -140,6 +149,8 @@ class StationBreaks:
         if not self.short or not self.music:
             raise ValueError("Provide both station notices and announced music")
         self.recent: dict[tuple[str, bool], list[str]] = {}
+        # A reel replacement also withdraws all its unplayed hints.
+        self.upcoming: dict[str, PreparedBreak] = {}
         self.suspended = False
 
     @property
@@ -211,7 +222,7 @@ class StationBreaks:
 
     def select(self, channel: str, *, music: bool, remaining: float | None,
                now: float, tz, timed: bool = False, last_slot: float | None = None,
-               recent_timed: set[str] | None = None) -> StationClip | None:
+               recent_timed: set[str] | None = None, preferred: StationClip | None = None) -> StationClip | None:
         history = self.recent.setdefault((channel, music), [])
         valid = []
         for clip in self.eligible(channel, now, tz):
@@ -236,7 +247,8 @@ class StationBreaks:
         window = min(8, max(1, len(valid) - 2))
         pool = {c.filename for c in valid}
         recent = [name for name in history if name in pool][-window:]
-        return secrets.choice([c for c in valid if c.filename not in recent] or valid)
+        choices = [c for c in valid if c.filename not in recent] or valid
+        return preferred if preferred in choices else secrets.choice(choices)
 
     def started(self, channel: str, clip: StationClip):
         history = self.recent.setdefault((channel, clip.music_after is not None), [])

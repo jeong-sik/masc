@@ -90,7 +90,7 @@ function FolderRouteBody({ folder }: { readonly folder: GoogleDriveFolder }) {
             </span>
           </li>
           <li>
-            <span className="ap-oauth-say">Finder에 이 폴더가 생기면 준비가 끝난 것입니다.</span>
+            <span className="ap-oauth-say">Finder에 이 폴더가 생기면 준비가 끝난 것입니다. 영어 macOS에서는 마지막 폴더 이름이 My Drive입니다.</span>
             <div className="ap-oauth-shot">
               <span className="ap-oauth-shot-input">${DRIVE_FOLDER_SHOWN}</span>
             </div>
@@ -120,7 +120,7 @@ export function GoogleDriveRoutes({ folder, actions }: { readonly folder: Google
       <section className="storage-drive-route" aria-label="길 2 · Google MCP 도구">
         <strong>길 2 · Google MCP 도구 <span className="storage-permission">처음 한 번 앱 등록</span></strong>
         <p className="storage-note">
-          Keeper가 Google Drive MCP 도구로 드라이브 파일을 찾고 읽습니다.
+          Keeper가 Google Drive MCP 도구로 드라이브 파일을 찾고 읽습니다. 공유하지 않은 내 파일은 만들고 고칠 수도 있습니다.
           한 번 만든 앱을 Gmail·Calendar·Docs 등 Google 서비스 8개가 같이 씁니다. 로그인은 서비스마다 따로 합니다.
         </p>
         <ol className="ap-oauth-guide" aria-label="Google MCP 도구로 연결하는 순서">

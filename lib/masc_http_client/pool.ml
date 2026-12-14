@@ -780,9 +780,9 @@ let method_to_piaf : http_method -> Piaf.Method.t = function
 let path_and_query uri =
   let p = Uri.path uri in
   let p = if p = "" then "/" else p in
-  match Uri.query uri with
-  | [] -> p
-  | _ -> p ^ "?" ^ Uri.encoded_of_query (Uri.query uri)
+  match Uri.verbatim_query uri with
+  | None | Some "" -> p
+  | Some q -> p ^ "?" ^ q
 
 (* HTTP boundary comparison. Header field names are untyped,
    case-insensitive wire strings (RFC 7230 §3.2) — "host" is not a closed

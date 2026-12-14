@@ -4397,6 +4397,49 @@ let test_wake_received_during_a_turn_survives_its_finish () =
          [ occurrence_id ] pending_ids)
 ;;
 
+let test_interval_retry ~nested () =
+  with_workspace @@ fun config ->
+  let base_path = config.Workspace_utils.base_path and keeper_name = "schedule-keeper" in
+  ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
+  let request = create_keeper_wake_schedule
+      ~recurrence:(Schedule_domain.Interval { interval_sec = 60 }) config in
+  let dispatch _ ~now (signal : Schedule_runner.wake_signal)
+        (request : Schedule_domain.schedule_request) ~commit_acceptance:_ =
+    let occurrence_id = Schedule_occurrence_id.to_string signal.occurrence_id in
+    let source = match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
+          ~request ~occurrence_id ~due_at:request.due_at ~arrived_at:now with
+      | Ok (_, source) -> source
+      | Error detail -> fail detail in
+    let wake = Option.get (Keeper_event_queue.scheduled_wake source) in
+    let stored = {source with payload = Schedule_due {wake with occurrence_id = nested}} in
+    match Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
+        ~base_path ~keeper_name stored with
+    | Ok Enqueued -> Error (Schedule_runner.Retryable_dispatch_failure "before acceptance")
+    | Error detail -> fail detail
+    | Ok Already_present -> fail "fixture occurrence was already pending" in
+  let consumer = { Server_schedule_consumers.consumer with Schedule_runner.dispatch } in
+  let first = tick_ok ~consumer config ~now:201. in
+  let id = single_occurrence_id first in
+  let selection = pending_selection_exn ~base_path ~keeper_name in
+  check string "the enclosing post identifies this occurrence" id selection.source.post_id;
+  let retry = tick_ok config ~now:202. in
+  check int "the current occurrence is never held as a predecessor" 0 (List.length retry.held);
+  check int "no second signal" 0 (List.length retry.emitted);
+  check bool "selection survived the retry" true
+    (selection = pending_selection_exn ~base_path ~keeper_name);
+  let result = match retry.dispatches with [result] -> result | _ -> fail "expected one retry" in
+  check string "the same occurrence was retried" id (Schedule_occurrence_id.to_string result.occurrence_id);
+  if String.equal nested "" then (
+    check bool "legacy delivery accepted" true (result.status = Schedule_runner.Dispatch_succeeded);
+    let advanced = Option.get (Schedule_store.get_schedule config ~schedule_id:request.schedule_id) in
+    check (float 0.001) "next due" 260. advanced.due_at;
+    let next = tick_ok config ~now:261. in
+    check int "the following occurrence still waits" 1 (List.length next.held);
+    check int "nothing fired past the old source" 0 (List.length next.emitted))
+  else
+    check bool "a contradictory id must reach the retryable failure path" true
+      (result.status = Schedule_runner.Dispatch_failed)
+
 let test_interval_wake_retries_acceptance_commit ~complete_before_retry () =
   with_workspace
   @@ fun config ->
@@ -6167,7 +6210,9 @@ let () =
             (test_retry_compatible ~old:true)
         ; test_case "priority change beside a nonfinite source" `Quick
             (test_retry_compatible ~old:false)
-        ; test_case "dashboard and retry compare the same source" `Quick test_retry_dashboard_source ] )
+        ; test_case "dashboard and retry compare the same source" `Quick test_retry_dashboard_source
+        ; test_case "legacy interval retry before the next due" `Quick (test_interval_retry ~nested:"")
+        ; test_case "conflicting interval id reaches dispatch" `Quick (test_interval_retry ~nested:"bad") ] )
     ; ( "patchbay_feedback",
         [ test_case "A1 actual scheduler, queue, close, and new work" `Quick test_patchbay_pair_through_schedule_queue
         ; test_case "A2 actual tool completion and group scheduling" `Quick test_patchbay_tool_group_through_schedule_queue ] )

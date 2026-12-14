@@ -70,7 +70,7 @@ module paths are excluded from the run.
 | `turn_delivery` | `proofs/turn_delivery/TurnDeliveryLaws.v` | `lib/librarian/librarian_delivery_laws.{ml,mli}` | `lib/librarian/librarian_question_units.ml`, `librarian_unread.ml` and `librarian_store.ml` | 130 |
 | `librarian_bottom` | `proofs/librarian_bottom/LibrarianBottomLaws.v` | `lib/librarian/librarian_bottom_laws.{ml,mli}` | `lib/librarian/librarian_bottom.ml` | 96 |
 | `board_attention` | `proofs/board_attention/BoardAttentionLaws.v` | `lib/keeper_board_attention_laws/keeper_board_attention_laws.{ml,mli}` | `lib/keeper/keeper_board_attention_candidate.ml`, `keeper_board_attention_partition.ml` | 21 |
-| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml` | 70 |
+| `event_queue_transition` | `proofs/event_queue_transition/EventQueueTransitionLaws.v` | `lib/keeper_event_queue_transition_laws/keeper_event_queue_transition_laws.{ml,mli}` | `lib/keeper_runtime/keeper_event_queue_state_core.ml`, `lib/keeper_runtime/keeper_verdict_receipt.ml`, `lib/keeper_runtime/keeper_event_queue_persistence.ml`, `lib/keeper/keeper_verdict_history.ml`, `lib/keeper/keeper_schedule_input.ml`, `lib/keeper/keeper_reaction_ledger.ml` | 70 |
 | `patchbay_join` | `proofs/patchbay_join/PatchbayJoinLaws.v` | `lib/patchbay_join_laws/patchbay_join_laws.{ml,mli}` | `lib/patchbay/patchbay_engine.ml` | 11 |
 | `writer_observation` | `proofs/writer_observation/WriterObservationLaws.v` | `lib/librarian/librarian_observation_laws.{ml,mli}` | `keeper_memory_observation.ml`, `librarian_archive.ml`, `keeper_memory_id_history.ml`, `memory_id_clset.ml`, `server_dashboard_http_keeper_memory_reads.ml`, `workspace_memory_inventory.ml`, `keeper_covered_point.ml`, `keeper_request_start.ml`, `keeper_turn_driver_try_provider.ml` | 101 |
 | `row_facts` | `proofs/row_facts/RowFactsLaws.v` | `lib/core/fact_cell_laws.{ml,mli}` | `lib/core/fact_cell.ml`, `lib/dated_jsonl/dated_jsonl.ml`, `lib/keeper/keeper_row_facts.ml` | 52 |
@@ -554,6 +554,10 @@ snapshot includes its exact outbox entry. Replay from the log alone gives
 no coverage. The proof assumes correct synchronization results and queue
 owner serialization. Tests inject failed syncs at each boundary and check the recovery log.
 Physical media failure and cross-process writers are outside this contract.
+A scheduled occurrence uses the same confirmations when its full receipt
+leaves the queue. Its extra directory is synchronized with the receipt,
+and the Keeper and workspace directory checks cover its ancestors.
+Read-only observers do not confirm or retire entries.
 
 A schedule retry carries the original pending source and its admission
 revision to the resolved owner. `Occurrence.select` counts scheduled rows

@@ -143,6 +143,51 @@ let nonfinite_source () =
         (Result.is_error (lookup ~base_path (source "task-never-sent"))))
       [damaged ^ original; original ^ damaged])
 
+let schedule_receipt_retry () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_root (fun base_path ->
+    let occurrence_id = "occurrence-signed" in
+    let schedule : Q.stimulus =
+      { post_id = occurrence_id; urgency = Normal; arrived_at = 1.;
+        payload = Schedule_due { occurrence_id; schedule_instance_id = "instance";
+          schedule_id = "schedule"; due_at = 1.; title = None; message = "wake";
+          payload_digest = "digest"; result_delivery = None; patchbay = None } } in
+    let finish row =
+      ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name row));
+      let selection = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in
+      match ok (P.terminalize_pending_turn_completed_result ~base_path ~keeper_name
+                  ~selection ~applied_at:3. ()) with
+      | Turn_terminal_committed (Transition_applied receipt) -> receipt.transition_id
+      | _ -> Alcotest.fail "expected a new completion"
+    in
+    let project expected_transition_id =
+      Ledger.project_event_queue_transition_outbox_result ~base_path ~keeper_name ~expected_transition_id in
+    ok (project (finish schedule));
+    let later = finish {Q.post_id = "next"; urgency = Normal; arrived_at = 2.; payload = Bootstrap} in
+    let current () = ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name) in
+    let before = current () in
+    let path = Ledger.For_testing.schedule_occurrence_receipt_path
+        ~base_path ~keeper_name ~occurrence_id in
+    let dir = Filename.dirname path in
+    Fs_compat.mkdir_p dir;
+    let mode = (Unix.stat dir).st_perm in
+    Unix.chmod dir 0o300;
+    Fun.protect ~finally:(fun () -> Unix.chmod dir mode) (fun () ->
+      (* Rename is allowed but the strict directory open cannot succeed.
+         Filesystems that ignore mode bits cannot exercise this boundary. *)
+      (match Unix.openfile dir [Unix.O_RDONLY] 0 with
+       | fd -> Unix.close fd; Alcotest.skip ()
+       | exception Unix.Unix_error (Unix.EACCES, _, _) -> ());
+      Alcotest.(check bool) "first sync failed" true (Result.is_error (project later));
+      let receipt = ok (Ledger.schedule_occurrence_receipt_result
+          ~base_path ~keeper_name ~occurrence_id) in
+      Alcotest.(check bool) "the receipt was renamed" true (Option.is_some receipt);
+      Alcotest.(check bool) "reading it cannot authorize retirement" true (Result.is_error (project later));
+      Alcotest.(check bool) "original completion and next outbox both survive" true (before = current ()));
+    ok (project later);
+    Alcotest.(check int) "retry finished the pending transition" 0
+      (List.length (Keeper_event_queue_state.transition_outbox (current ()))))
+
 let owner_progress () =
   Sys.set_signal Sys.sigalrm Sys.Signal_default;
   ignore (Unix.alarm 20 : int);
@@ -190,6 +235,7 @@ let () =
       ; Alcotest.test_case "post and typed payload disagree" `Quick wrong_post
       ; Alcotest.test_case "aliased, repeated and expired receipts" `Quick duplicate_identity
       ; Alcotest.test_case "nonfinite nested arrival" `Quick nonfinite_source
+      ; Alcotest.test_case "confirm a visible schedule receipt before retirement" `Quick schedule_receipt_retry
       ; Alcotest.test_case "single shared worker waiting on queue owner" `Quick
           (fun () -> Fresh.check cases () ~within_s:30.
              ~contract:"a retained verdict lookup must progress under the queue lock")

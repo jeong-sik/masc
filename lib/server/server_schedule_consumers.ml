@@ -1092,7 +1092,7 @@ let self_clock_holds config ~occurrence_id (request : Schedule_domain.schedule_r
                        acceptance fails. Retrying that exact occurrence repairs
                        the remaining work; only an earlier occurrence holds a
                        new wake back. *)
-                    && not (String.equal wake.occurrence_id
+                    && not (String.equal stimulus.post_id
                               (Schedule_occurrence_id.to_string occurrence_id))
                   | None -> false)
                (Keeper_event_queue.to_list queue)))

@@ -162,6 +162,24 @@ let schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id =
           Error (Printf.sprintf "schedule occurrence receipt identity mismatch at %s" path)))
 ;;
 
+(* Only the writer confirms the directory chain. A prior attempt may have
+   made the receipt visible without confirming its parent. Its directory
+   is itself an entry in the Keeper directory, one level below the queue. *)
+let confirm_schedule_receipt ~base_path ~path ~just_written =
+  let module C = Keeper_event_queue_transition_laws.Checkpoint in
+  let check boundary =
+    let target = match boundary with
+      | C.Snapshot -> path
+      | C.Keeper_directory -> Filename.dirname (Filename.dirname path)
+      | C.Workspace_directory -> Common.masc_dir_from_base_path ~base_path in
+    match Fs_compat.sync_file_and_parent_strict target with
+    | Ok () -> None
+    | Error reason -> Some (Printf.sprintf "schedule receipt sync failed at %s: %s" target reason)
+  in
+  let operation = if just_written then C.Strict_rename else C.Retire_wal in
+  match C.confirm check operation with None -> Ok () | Some reason -> Error reason
+;;
+
 let save_schedule_occurrence_receipt ~base_path ~keeper_name
       (receipt : Keeper_event_queue_state.transition_receipt) =
   let source = Keeper_event_queue_state.transition_source receipt.Keeper_event_queue_state.transition in
@@ -177,7 +195,8 @@ let save_schedule_occurrence_receipt ~base_path ~keeper_name
     (match previous with
      | Some previous ->
        (match compact with
-        | Keeper_event_queue_state.Projected_witness witness when previous = witness -> Ok ()
+        | Keeper_event_queue_state.Projected_witness witness when previous = witness ->
+          confirm_schedule_receipt ~base_path ~path ~just_written:false
         | Keeper_event_queue_state.Projected_witness _
         | Keeper_event_queue_state.Current_receipt _ ->
           Error (Printf.sprintf "schedule occurrence receipt conflicts at %s" path))
@@ -192,7 +211,7 @@ let save_schedule_occurrence_receipt ~base_path ~keeper_name
          |> Yojson.Safe.to_string
        in
        (match Fs_compat.save_file_atomic_strict_staged path text with
-        | Ok () -> Ok ()
+        | Ok () -> confirm_schedule_receipt ~base_path ~path ~just_written:true
         | Error error ->
           let detail = Fs_compat.atomic_replace_failure_to_string error in
           (match error.stage with
@@ -593,15 +612,16 @@ let project_event_queue_transition_outbox_result
                     event_id
                     (Printexc.to_string exn)))
         in
-        let* () = append_sources 0 stimuli in
-        (* The prior receipt is about to leave [last_transition]. Its ledger
-           append already succeeded in an earlier projection; commit a small
-           exact-id receipt before this owner snapshot can forget it. A
-           failed write keeps the outbox, so replay can finish this step. *)
-        match Keeper_event_queue_state.last_transition state with
-        | None -> Ok ()
-        | Some previous ->
-          save_schedule_occurrence_receipt ~base_path ~keeper_name previous)
+        (* The prior receipt is about to leave [last_transition]. Its own
+           ledger append already succeeded. Confirm it before appending any
+           part of this next projection, including on a retry. *)
+        let* () =
+          match Keeper_event_queue_state.last_transition state with
+          | None -> Ok ()
+          | Some previous ->
+            save_schedule_occurrence_receipt ~base_path ~keeper_name previous
+        in
+        append_sources 0 stimuli)
     ~base_path
     ~keeper_name
 

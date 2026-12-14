@@ -123,7 +123,7 @@ function searchHit(row: Row): ConnectorItem | null {
 }
 
 export const workspaceTemplates: Registration[] = [
-  ...operations('slack', ['search_messages', 'slack_search_public', 'slack_search_public_and_private'], '메시지', slackMessages),
+  ...operations('slack', ['search_messages', 'slack_search_public', 'slack_search_public_and_private'], '메시지 검색', slackMessages),
   ...operations('slack', ['slack_read_channel', 'conversations_history'], '채널 대화', slackMessages),
   ...operations('slack', ['slack_read_thread', 'conversations_replies'], '스레드', slackMessages),
   ...projectTemplates,

@@ -899,3 +899,85 @@ class ContinuityClockTests(unittest.TestCase):
         self.assertTrue(self.clock.observe_station(after, 3, requested_at=299.99))
         self.assertEqual(self.clock.sampled_at.get("main"), 300.1)
         self.assertEqual(self.clock.air_view("main", 301)["playing"]["remaining"], 184)
+
+    def _station_before_rollover(self):
+        return {**self.info, "schedule": [
+            {"start": 0, "end": 300, "is_current": True},
+            {"start": 300, "end": 600, "is_current": False},
+        ]}
+
+    def test_earlier_show_snapshot_cannot_cancel_the_next_song_in_either_order(self):
+        before = self._station_before_rollover()
+        next_song = {**self.air["playing"], "id": "b", "title": "B",
+                     "started_at": 300, "ends_at": 485}
+        after = {**self.air, "now": 300.1, "playing": next_song}
+        for station_first in (True, False):
+            with self.subTest(station_first=station_first):
+                clock = Continuity()
+                clock.observe_station(before, 1, requested_at=10)
+                clock.observe_air({**self.air, "now": 11}, 2)
+                # The on-air request starts first but samples the next show.
+                old = {**before, "channels": [{**self.main, "state": "waiting"}, self.cinema]}
+                if station_first:
+                    clock.observe_station(old, 4, requested_at=299.99)
+                self.assertTrue(clock.observe_air(after, 3))
+                if not station_first:
+                    clock.observe_station(old, 4, requested_at=299.99)
+                playing = clock.air_view("main", 301)["playing"]
+                self.assertIsNotNone(playing)
+                self.assertEqual((playing["id"], playing["remaining"]), ("b", 184))
+                # A stop observed in this same show still wins.
+                clock.observe_station({**old, "schedule": [
+                    {"start": 300, "end": 600, "is_current": True},
+                ]}, 5, requested_at=302)
+                self.assertFalse(clock.observe_air(after, 3))
+                self.assertEqual(clock.air_view("main", 303)["state"], "waiting")
+
+    def test_earlier_show_cannot_suppress_a_stop_after_rollover(self):
+        before = self._station_before_rollover()
+        waiting = {**before, "channels": [{**self.main, "state": "waiting"}, self.cinema]}
+        song = {**self.air, "now": 300.1, "playing": {
+            **self.air["playing"], "id": "b", "title": "B", "started_at": 300, "ends_at": 485,
+        }}
+        for stopped_at in (300.1, 300.4):
+            for order in ("station-stop-song", "station-song-stop", "stop-station-song"):
+                with self.subTest(stopped_at=stopped_at, order=order):
+                    clock = Continuity()
+                    channel = "cinema" if order == "stop-station-song" else "main"
+                    clock.observe_station({**before, "selected_channel": channel}, 1, requested_at=10)
+                    clock.observe_air({**self.air, "now": 11}, 2)
+                    stop = {**self.air, "now": stopped_at, "state": "waiting", "playing": None}
+                    for event in order.split("-"):
+                        if event == "station":
+                            clock.observe_station(waiting, 5, requested_at=299.99)
+                        elif event == "stop":
+                            self.assertTrue(clock.observe_air(stop, 4))
+                        else:
+                            self.assertEqual(clock.observe_air(song, 3), order == "station-song-stop")
+                    self.assertIsNone(clock.air_view("main", 301)["playing"])
+
+    def test_last_show_cannot_reopen_a_paused_station_or_an_ended_window(self):
+        before = self._station_before_rollover()
+        for mode, state in (("off", "off"), ("live", "off_schedule")):
+            with self.subTest(mode=mode):
+                clock = Continuity()
+                clock.observe_station(before, 1, requested_at=10)
+                closed = {**self.air, "mode": mode, "state": state, "now": 301, "playing": None}
+                self.assertTrue(clock.observe_air(closed, 2))
+                self.assertFalse(clock.observe_station(before, 3, requested_at=299.99))
+                self.assertEqual(clock.air_view("main", 302)["state"], state)
+                resumed = {**before, "schedule": [{"start": 300, "end": 600, "is_current": True}]}
+                self.assertTrue(clock.observe_station(resumed, 4, requested_at=303))
+                self.assertEqual(clock.air_view("main", 303)["state"], "waiting")
+
+    def test_previous_show_cannot_restore_a_disabled_channel(self):
+        before = self._station_before_rollover()
+        # A channel can be disabled during the origin's interval lookup.
+        disabled = {**self.air, "now": 301, "state": "off", "playing": None,
+                    "channel": {**self.main, "enabled": False}}
+        self.assertTrue(self.clock.observe_air(disabled, 2))
+        self.assertFalse(self.clock.observe_station(before, 3, requested_at=299.99))
+        self.assertNotIn("main", self.clock.channels)
+        resumed = {**before, "schedule": [{"start": 300, "end": 600, "is_current": True}]}
+        self.assertTrue(self.clock.observe_station(resumed, 4, requested_at=303))
+        self.assertEqual(self.clock.air_view("main", 303)["state"], "waiting")

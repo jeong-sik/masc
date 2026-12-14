@@ -162,7 +162,7 @@ class Continuity:
         # Requests from the probe and listeners can finish out of order.
         self.mode_at = self.roster_at = self.revoked_at = self.station_epoch = -1
         self.schedule_at = {}
-        self.retired_at = {}
+        self.retired_at: dict[str, tuple[int, float | None]] = {}
         self.air_at = {}
         self.last_content = {}
         self.sampled_at = {}
@@ -200,10 +200,10 @@ class Continuity:
             self.mode_at = seq
             self.station["mode"] = mode
 
-    def _retire(self, cid, seq):
+    def _retire(self, cid, seq, *, sampled=None):
         # Keep a watermark across removal and re-addition.
         self.schedule_at[cid] = seq
-        self.retired_at[cid] = seq
+        self.retired_at[cid] = (seq, sampled)
         self.schedule.pop(cid, None)
         self._forget(cid)
         self.air_at[cid] = max(seq, self.air_at.get(cid, -1))
@@ -289,6 +289,23 @@ class Continuity:
             return bool(active and active[0] <= start <= end <= active[1])
         return any(s["start"] <= start <= end <= s["end"] for s in windows)
 
+    @classmethod
+    def _after_reported_show(cls, windows, at):
+        current = cls._current_window_span(windows)
+        return bool(current and at is not None and current[1] <= at)
+
+    @classmethod
+    def _song_after_reported_show(cls, song, windows, sampled):
+        # /station and /on-air can sample in the opposite order from their
+        # requests. A show marked current proves this station snapshot was
+        # taken before its end. Only trust a confirmed song in a later slot.
+        if not song or sampled is None:
+            return False
+        start, end = song.get("started_at"), song.get("ends_at")
+        return bool(cls._after_reported_show(windows, start) and end is not None
+                    and start <= sampled < end
+                    and cls._track_in_active_window(song, windows, sampled))
+
     def observe_station(self, data, seq, *, requested_at=None):
         # Never retain a queued script, a credential or a request as backup content.
         station = data["station"]
@@ -304,6 +321,20 @@ class Continuity:
         if cid not in channels or any("schedule_mode" not in ch for ch in channels.values()):
             raise ValueError("Incomplete receiver schedule")
         tz = ZoneInfo(station["timezone"])
+        if mode == "live":
+            # A poll of the previous show cannot resume a paused station
+            # or reinstate a channel window already closed by /on-air.
+            if not self.live and self._after_reported_show(data["schedule"], self.stopped_at):
+                return False
+            # A disabled channel no longer has a live sample.
+            if cid not in self.channels:
+                _, closed_at = self.retired_at.get(cid, (-1, None))
+            elif self.schedule_at.get(cid) == self.air_at.get(cid):
+                closed_at = self.sampled_at.get(cid)
+            else:
+                closed_at = None
+            if self._after_reported_show(data["schedule"], closed_at):
+                return False
         self._station_mode(mode, seq)
         if seq < self.revoked_at:
             return False
@@ -338,7 +369,9 @@ class Continuity:
                         self.schedule[key] = [s for s in self.schedule.get(key, ()) if s["start"] > at]
                         self.schedule_at[key] = seq
                     song = self.tracks.get(key)
-                    if ended or (song and not self._matches_item(channel, song)):
+                    later_song = key == cid and self._song_after_reported_show(
+                        song, data["schedule"], self.sampled_at.get(key))
+                    if ended or (song and not later_song and not self._matches_item(channel, song)):
                         self._forget(key)
                         self.sampled_at.pop(key, None)
                         self.air_at[key] = seq
@@ -357,7 +390,9 @@ class Continuity:
         self.schedule[cid] = windows
         if self._active_window_changed(previous_windows, windows, at):
             self.playing.pop(cid, None)
-            if (not self._track_in_active_window(self.tracks.get(cid), windows, at)
+            # The first schedule for this channel can predate a confirmed stop.
+            later_stop = cid not in self.tracks and self._after_reported_show(windows, self.sampled_at.get(cid))
+            if (not later_stop and not self._track_in_active_window(self.tracks.get(cid), windows, at)
                     and seq >= self.air_at.get(cid, -1)):
                 self.air_at[cid] = seq
                 self.sampled_at.pop(cid, None)
@@ -389,7 +424,8 @@ class Continuity:
         cid = data["channel"]["id"]
         mode = data["mode"]
         sampled = data.get("now")
-        if seq <= max(self.retired_at.get(cid, -1), self.station_epoch):
+        retired_seq, _ = self.retired_at.get(cid, (-1, None))
+        if seq <= max(retired_seq, self.station_epoch):
             return False
         if mode != "live":
             return self._stop(mode, seq, sampled)
@@ -403,10 +439,18 @@ class Continuity:
         item = data.get("playing") or {}
         if (seq < self.roster_at and item.get("kind") == "track" and cid in self.channels
                 and not self._matches_item(self.channels[cid], item)):
-            return False
+            # Only a selected channel carries the schedule for this roster.
+            if (self.schedule_at.get(cid) != self.roster_at
+                    or not self._song_after_reported_show(item, self.schedule.get(cid), sampled)):
+                return False
         digest = _air_content(data)
         last = self.air_at.get(cid, -1)
         previous = self.sampled_at.get(cid)
+        if (seq < last and previous is None and last == self.roster_at == self.schedule_at.get(cid)
+                and self._after_reported_show(self.schedule.get(cid), sampled)):
+            # Retiring the old song cannot order later air samples. Keep
+            # their own request sequence to break ties on the producer clock.
+            last = -1
         newer = seq > last or (seq == last and sampled is not None and sampled > self.stopped_at
                                and self.stopped_at != float("-inf"))
         if sampled is not None and previous is not None and sampled != previous:
@@ -429,7 +473,7 @@ class Continuity:
         self.tracks.pop(cid, None)
         channel = data["channel"]
         if channel.get("enabled") is False:
-            self._retire(cid, seq)
+            self._retire(cid, seq, sampled=sampled)
             del self.channels[cid]
             return True
         # /on-air can observe an early signoff before the next schedule

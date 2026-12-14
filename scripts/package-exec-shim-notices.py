@@ -124,11 +124,12 @@ def fetch_url(url: str) -> bytes | Refused:
     try:
         with urllib.request.urlopen(url, timeout=FETCH_TIMEOUT_S) as response:
             return cast(bytes, response.read())
-    except (OSError, http.client.HTTPException) as error:
+    except (OSError, http.client.HTTPException, ValueError) as error:
         # URLError and HTTPError are OSErrors. A reply that stops mid-body
         # (IncompleteRead) or does not begin with a status line (BadStatusLine)
-        # is an HTTPException. Either way the next source is tried: the pin
-        # checks whatever a source hands back.
+        # is an HTTPException, and a negative chunk size is a ValueError.
+        # Either way the next source is tried: the pin checks whatever a
+        # source hands back.
         return Refused((f"{url}: {error}",))
 
 

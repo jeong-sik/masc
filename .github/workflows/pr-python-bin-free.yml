@@ -8,10 +8,10 @@ name: PR python assertions (binary-free)
 # had drifted (#54348): every pull request in that window was green and the
 # regression surfaced only in the release candidate.
 #
-# The suites below need no built binary and no network. Measured locally at
-# 2026-11-21 on main 21a49d25c841 they finish in about twelve seconds in
-# total. `test/test_setup_cli.py` is deliberately not here: it requires
-# `--binary` and `--announcer`, so it cannot run before a build.
+# The suites below need no built binary and no network beyond 127.0.0.1.
+# Measured locally at 2026-11-21 on main 21a49d25c841 they finish in about
+# twelve seconds in total. `test/test_setup_cli.py` is deliberately not here:
+# it requires `--binary` and `--announcer`, so it cannot run before a build.
 #
 # No path filter: a filtered workflow produces no check context for pull
 # requests outside the filter, and that absence has already kept a check from

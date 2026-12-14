@@ -1986,15 +1986,34 @@ class RadioStore:
             "answered_at": float(row["updated_at"]),
         }
 
-    def thread_history(self, thread_id: str, limit: int = 12) -> list[dict]:
+    def aired_thread_history(self, channel: str, thread_id: str, limit: int) -> list[dict]:
+        # A fresh conversation rarely fills the history window. Start from
+        # that thread rather than walking the entire channel's airtime index.
         rows = self.db.execute(
             """
-            SELECT * FROM segments WHERE thread_id = ?
-            ORDER BY rowid DESC LIMIT ?
+            SELECT * FROM segments INDEXED BY idx_segments_thread
+            WHERE thread_id = ? AND channel = ? AND started_at IS NOT NULL
+            ORDER BY started_at DESC, rowid DESC LIMIT ?
             """,
-            (thread_id, max(1, min(int(limit), 30))),
+            (thread_id, channel, limit),
         ).fetchall()
         return [self._row_to_segment(r) for r in reversed(rows)]
+
+    def earlier_panel_pairs(self, ask: dict, limit: int) -> list[tuple[str, str]]:
+        """Only the addressed guest's own earlier, still queued answers, in conversation order."""
+        rows = self.db.execute(
+            """SELECT q.id, r.id FROM panel_asks a
+               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
+                 AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.is_panel=0
+               JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                 AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
+                 AND r.programme_key=q.programme_key
+               WHERE a.channel=? AND a.thread_id=? AND a.host=? AND a.guest=?
+                 AND a.turn_index<? AND a.state='answered' AND r.status='queued'
+               ORDER BY a.turn_index DESC LIMIT ?""",
+            (ask["channel"], ask["thread_id"], ask["host"], ask["guest"], ask["turn_index"], limit),
+        ).fetchall()
+        return [(q, r) for q, r in reversed(rows)]
 
     # ---- Listener Requests & Reactions ----
 

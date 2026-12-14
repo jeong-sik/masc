@@ -196,7 +196,8 @@ TOOL_SPECS = {
     ),
     "radio_inbox": (
         "Panel guest tool: read open live or advance questions addressed to you, including thread history "
-        "and current show context.",
+        "and current show context. For a follow-up, react to the actual words in thread_history. "
+        "An entry without started_at is still private preparation.",
         closed({"channel": STR, "include_history": BOOL}),
     ),
     "radio_panel_reply": (
@@ -1019,10 +1020,8 @@ class RadioWorker:
                         "hint": "Optional. Supply your own short reaction and at_ms from the start of this question.",
                     }
             if include_history:
-                entry["thread_history"] = [
-                    keeper_segment(s) for s in self.store.thread_history(ask["thread_id"], limit=10)
-                    if s["started_at"] is not None or s["id"] == ask["ask_segment_id"]
-                ]
+                history = self.air.inbox_history(ask, now, preparing=preparing)
+                entry["thread_history"] = [keeper_segment(s) for s in history]
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
         standby_list = self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10)

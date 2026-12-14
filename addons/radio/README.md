@@ -995,6 +995,11 @@ unplayed questions in `radio_status.channel.prepared_panel_decisions`. Each
 entry has an invitation ID and `accept` or `decline`, even after the cue was
 delivered. For actual appearances use the playout log.
 
+During preparation, `radio_inbox(include_history=true)` includes the addressed
+guest's own earlier accepted exchanges in `thread_history`. Use the host's
+actual `text` to respond when `question` is a summary. Lines with a null
+`started_at` are private until playout. Other guests cannot read those lines.
+
 For several quick turns, send the first question with `ask_guest`, continue
 on the returned `thread_id`, and attach the song to the closing line. Each
 guest still decides whether to reply. A reply ready by the question's end

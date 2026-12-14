@@ -1936,6 +1936,92 @@ id = "cinema" """))
                          ["host-a", "guest-c"])
         self.assertEqual(self.store.get_panel_ask(aid)["reply_segment_id"], reply["id"])
 
+    async def _prepared_followup(self, turn, guest="guest-c", question="한 박이요? 그럼 제가 지각한 거네요?"):
+        reply = await self._call_keeper("host-a", "radio_speak", {
+            "channel": "main", "text": question, "question": "답을 이어주세요.",
+            "thread_id": turn["panel_ask"]["thread_id"], "ask_guest": guest, "consent": True,
+        })
+        self.assertFalse(reply["isError"], reply)
+        return reply["structuredContent"]
+
+    async def _panel_inbox_entry(self, turn, guest="guest-c", *, history=True):
+        response = await self._call_keeper(guest, "radio_inbox", {"channel": "main", "include_history": history})
+        self.assertFalse(response["isError"], response)
+        return next(q for q in response["structuredContent"]["questions"]
+                    if q["ask_id"] == turn["panel_ask"]["ask_id"])
+
+    async def test_prepared_history_keeps_the_guests_own_words_and_the_actual_followup(self):
+        first = await self._question_during_music()
+        answer = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": first["panel_ask"]["ask_id"], "consent": True, "decision": "accept",
+            "text": "베이스가 한 박 먼저 왔지예.",
+        })
+        self.assertFalse(answer["isError"], answer)
+        segment = answer["structuredContent"]["segment"]
+        second = await self._prepared_followup(first)
+        expected = [first["voice_segment"]["id"], segment["id"], second["voice_segment"]["id"]]
+        self.assertNotIn("thread_history", await self._panel_inbox_entry(second, history=False))
+        for started in range(4):
+            with self.subTest(started=started):
+                entry = await self._panel_inbox_entry(second)
+                history = entry["thread_history"]
+                self.assertEqual([s["id"] for s in history], expected)
+                self.assertEqual([s["started_at"] is not None for s in history], [n < started for n in range(3)])
+                self.assertEqual(history[1]["text"], segment["text"])
+                self.assertEqual(history[-1]["text"], second["voice_segment"]["text"])
+                self.assertNotEqual(history[-1]["text"], entry["question"])
+            if started < 3:
+                await self.finish_current()
+
+    async def test_prepared_history_does_not_disclose_another_guests_draft_or_a_future_turn(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        other = await self._prepared_followup(first, "host-b", "다른 악기는요?")
+        own = await self._prepared_followup(first)
+        later = await self._prepared_followup(first, question="나중 질문입니다.")
+        await self.answer_panel(later)
+        visitor = await self._panel_inbox_entry(other, "host-b")
+        self.assertEqual([s["id"] for s in visitor["thread_history"]], [other["voice_segment"]["id"]])
+        self.assertNotIn("guest-c", [p["handle"] for p in visitor["thread_participants"]])
+        history = (await self._panel_inbox_entry(own))["thread_history"]
+        self.assertEqual([s["text"] for s in history],
+                         [first["voice_segment"]["text"], "I hear the bass.", own["voice_segment"]["text"]])
+
+    async def test_prepared_history_forgets_a_retracted_reply_immediately(self):
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        second = await self._prepared_followup(first)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        history = (await self._panel_inbox_entry(second))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [second["voice_segment"]["id"]])
+
+    async def test_prepared_history_omits_an_unplayable_exchange_before_the_next_tick(self):
+        first = await self._question_during_music()
+        answer = await self.answer_panel(first)
+        second = await self._prepared_followup(first)
+        for segment_id in (first["voice_segment"]["id"], answer["id"]):
+            with self.subTest(segment=segment_id):
+                audio = self.store.audio_dir / self.store.get_segment(segment_id)["audio_file"]
+                saved = audio.rename(audio.with_suffix(".missing"))
+                try:
+                    history = (await self._panel_inbox_entry(second))["thread_history"]
+                    self.assertEqual([s["id"] for s in history], [second["voice_segment"]["id"]])
+                finally:
+                    saved.rename(audio)
+
+    async def test_prepared_history_follows_question_order_when_answers_arrive_out_of_order(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        two = await self.answer_panel(second)
+        one = await self.answer_panel(first)
+        third = await self._prepared_followup(second, question="그다음은요?")
+        history = (await self._panel_inbox_entry(third))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [
+            first["voice_segment"]["id"], one["id"], second["voice_segment"]["id"], two["id"],
+            third["voice_segment"]["id"],
+        ])
+
     async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):
         self.air.wired_outputs.discard("panel-guest-c")
         await self._question_during_music()

@@ -1148,6 +1148,28 @@ class AirEngine:
                     and line["speaker"] == ask["host"] and line["thread_id"] == ask["thread_id"]
                     and self._question_can_air(ch, line, now))
 
+    def inbox_history(self, ask: dict, now: float, *, preparing: bool, limit: int = 10) -> list[dict]:
+        history = self.store.aired_thread_history(ask["channel"], ask["thread_id"], limit)
+        if not preparing:
+            return history
+        # The addressed guest has already seen these questions and supplied
+        # the answers. Do not infer participation from a shared thread alone.
+        ch = self.config.station.channel(ask["channel"])
+        key = self._programme_key(ch, now)
+        for qid, rid in self.store.earlier_panel_pairs(ask, limit):
+            question, reply = self.store.get_segment(qid), self.store.get_segment(rid)
+            if not (question and reply and self._matches_programme(reply, ch, key, now)
+                    and self._voice_ready(reply)):
+                continue
+            if question["started_at"] is None:
+                if not (self._matches_programme(question, ch, key, now) and self._voice_ready(question)):
+                    continue
+                history.append(question)
+            history.append(reply)
+        if current := self.store.get_segment(ask["ask_segment_id"]):
+            history.append(current)
+        return history[-limit:]
+
     def question_live(self, ask: dict, now: float) -> bool:
         st = self.config.station
         if self.store.mode() != PlaybackMode.LIVE or ask["state"] != AskState.OPEN:

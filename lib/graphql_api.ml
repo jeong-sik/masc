@@ -13131,7 +13131,12 @@ let storage_candidate_fields, storage_mutation_fields =
   Graphql_shared_storage.make_grant_fields ~authorize:(fun ctx ~parent ~field ->
     match authorize_entry ctx ~parent ~field with
     | Error msg -> Error msg
-    | Ok live -> Ok (live.workspace_config, live.reads_keeper))
+    | Ok live ->
+        Ok
+          { Graphql_shared_storage.config = live.workspace_config
+          ; reads_keeper = live.reads_keeper
+          ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
+          })
 
 let patchbay_queued_wakes_field =
   Graphql_patchbay_queued_wakes.make_field ~read:(fun ctx ->

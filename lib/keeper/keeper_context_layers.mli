@@ -34,6 +34,7 @@ type layer_id =
   | Namespace_state
   | Workspace_memory
   | Wiki
+  | Shared_storage
   | Lane_updates
   | Autonomous_trigger
   | Scheduled_automation

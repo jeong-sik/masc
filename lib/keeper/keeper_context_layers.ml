@@ -11,6 +11,7 @@ type layer_id =
   | Namespace_state
   | Workspace_memory
   | Wiki
+  | Shared_storage
   | Lane_updates
   | Autonomous_trigger
   | Scheduled_automation
@@ -47,6 +48,7 @@ let ordered =
   ; Namespace_state
   ; Workspace_memory
   ; Wiki
+  ; Shared_storage
   ; Lane_updates
   ; Autonomous_trigger
   ; Scheduled_automation
@@ -75,17 +77,18 @@ let order_index = function
   | Namespace_state -> 7
   | Workspace_memory -> 8
   | Wiki -> 9
-  | Lane_updates -> 10
-  | Autonomous_trigger -> 11
-  | Scheduled_automation -> 12
-  | Completion_authority -> 13
-  | Task_cancellations -> 14
-  | Pending_mentions -> 15
-  | Own_board_posts -> 16
-  | Board_activity -> 17
-  | Own_recent_actions -> 18
-  | Recent_work -> 19
-  | Fleet_messages -> 20
+  | Shared_storage -> 10
+  | Lane_updates -> 11
+  | Autonomous_trigger -> 12
+  | Scheduled_automation -> 13
+  | Completion_authority -> 14
+  | Task_cancellations -> 15
+  | Pending_mentions -> 16
+  | Own_board_posts -> 17
+  | Board_activity -> 18
+  | Own_recent_actions -> 19
+  | Recent_work -> 20
+  | Fleet_messages -> 21
 ;;
 
 type author =
@@ -102,6 +105,7 @@ let author_of_layer = function
   | Connected_surfaces
   | Namespace_state
   | Workspace_memory
+  | Shared_storage
   | Lane_updates
   | Autonomous_trigger
   | Scheduled_automation -> Host_state
@@ -222,6 +226,7 @@ let layer_name = function
   | Namespace_state -> "namespace_state"
   | Workspace_memory -> "workspace_memory"
   | Wiki -> "wiki"
+  | Shared_storage -> "shared_storage"
   | Lane_updates -> "lane_updates"
   | Autonomous_trigger -> "autonomous_trigger"
   | Scheduled_automation -> "scheduled_automation"
@@ -273,7 +278,7 @@ let source_of_name name =
 let resend_on_resume = function
   | Layer
       ( Active_goals | Direct_input_source | Goal_observations | Current_task | Approval_authority | Connected_surfaces
-      | Namespace_state | Workspace_memory | Wiki | Lane_updates
+      | Namespace_state | Workspace_memory | Wiki | Shared_storage | Lane_updates
       | Pending_mentions | Own_board_posts | Own_recent_actions | Recent_work | Fleet_messages )
   | Unattributed (Host_workspace_recall | Direct_turn | Unprojected_input) ->
     Sent_when_changed

@@ -516,8 +516,9 @@ let run_keeper_cycle
                let active_goal_summaries =
                  Keeper_unified_prompt.active_goal_summaries ~config ~keeper_name:meta.name
                in
-               let {Keeper_turn_shared_inputs.lane_updates;workspace_memory;wiki_contents} =
-                 Keeper_turn_shared_inputs.observe ~preview ~config ~keeper_name:meta.name () in
+               let {Keeper_turn_shared_inputs.lane_updates;workspace_memory;wiki_contents;shared_storage} =
+                 Keeper_turn_shared_inputs.observe ~preview ~config
+                   ~keeper_name:meta.name ?keeper_uid:meta.keeper_id () in
                let recent_work = Keeper_recent_work.collect ~config ~meta in
                let scheduled_wake_prior_attempts =
                  Keeper_unified_prompt.scheduled_wake_prior_attempts
@@ -556,6 +557,7 @@ let run_keeper_cycle
                      ~active_goal_summaries
                      ~workspace_memory
                      ~wiki_contents
+                     ~shared_storage
                      ~lane_updates
                      ~scheduled_wake_prior_attempts
                      ~continuation

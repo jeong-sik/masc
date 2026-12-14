@@ -34,6 +34,7 @@ type prepared_prompt =
   ; own_recent_actions : (Keeper_own_recent_actions.turn list, Keeper_tool_call_log.index_error) result
   ; workspace_memory : Workspace_memory_ledger.observation
   ; wiki_contents : Keeper_wiki_contents.t
+  ; shared_storage : ((string * Keeper_storage.access) list, Keeper_storage.error) result
   }
 
 (* Ordinary user input for an autonomous continuation. The durable checkpoint
@@ -1665,6 +1666,43 @@ let format_wiki_observation ?access = function
       [ "page_count", string_of_int total;
         "retrieval_route", render_fragment route [] ] ^ "\n\n")
 
+(* Assigned shared storages and request-scoped retrieval route only.
+   Emits zero bytes when no storages are granted, when registry discovery
+   failed, or when this request cannot call or discover
+   [keeper_artifact_transfer]. Only portable names and access modes are shown;
+   host paths, S3 endpoints, and credentials never enter the prompt. *)
+let format_shared_storage_observation ?access = function
+  | Ok [] | Error _ -> None
+  | Ok (_ :: _ as folders) ->
+    let route =
+      match access with
+      | None -> Some Prompt_names.keeper_context_shared_storage_retrieval_preview
+      | Some access ->
+        (match Keeper_request_tool_access.route access
+                 ~name:Keeper_runtime_schemas_toml.peer_artifact.name with
+         | Direct -> Some Prompt_names.keeper_context_shared_storage_retrieval_direct
+         | Discoverable -> Some Prompt_names.keeper_context_shared_storage_retrieval_discoverable
+         | Unavailable -> None)
+    in
+    (match route with
+     | None -> None
+     | Some route ->
+       let sorted =
+         List.sort (fun (a, _) (b, _) -> String.compare a b) folders
+       in
+       let storages =
+         sorted
+         |> List.map (fun (name, perm) ->
+              Printf.sprintf "- %s (%s)" name (Keeper_storage.access_name perm))
+         |> String.concat "\n"
+       in
+       Some
+         (render_fragment Prompt_names.keeper_context_shared_storage_available
+            [ "storages", storages
+            ; "retrieval_route", render_fragment route []
+            ]
+          ^ "\n\n"))
+
 let format_recent_work = function
   | Keeper_recent_work.Absent -> None
   | Evidence evidence ->
@@ -1822,6 +1860,7 @@ let prepare_prompt_internal
     ?(lane_updates = Ok (`List []))
     ?(workspace_memory = Workspace_memory_ledger.Missing)
     ?(wiki_contents = Keeper_wiki_contents.Off)
+    ?(shared_storage = Ok [])
     ?scheduled_wake_prior_attempts
     ?(continuation = Keeper_turn_log_store.No_rolled_over_turn)
     ~(observation : Keeper_world_observation.world_observation)
@@ -2099,8 +2138,8 @@ let prepare_prompt_internal
          Buffer.add_char ubuf '\n';
          Buffer.contents ubuf)
     | Keeper_context_layers.Lane_updates -> Lane_addon_subscription.render lane_updates
-    (* These four layers are assembled from the actual request projection. *)
-    | Keeper_context_layers.Workspace_memory | Wiki | Own_recent_actions | Recent_work -> None
+    (* These five layers are assembled from the actual request projection. *)
+    | Keeper_context_layers.Workspace_memory | Wiki | Shared_storage | Own_recent_actions | Recent_work -> None
     (* 4. Autonomous trigger — lower churn than reactive inboxes. *)
     | Keeper_context_layers.Autonomous_trigger ->
       if autonomous_trigger <> [] then
@@ -2190,7 +2229,7 @@ let prepare_prompt_internal
       format_fleet_messages_section observation.fleet_messages
     | ( Active_goals | Direct_input_source | Goal_observations | Goals_awaiting_proof
       | Current_task | Approval_authority | Connected_surfaces | Namespace_state
-      | Workspace_memory | Wiki | Lane_updates | Autonomous_trigger
+      | Workspace_memory | Wiki | Shared_storage | Lane_updates | Autonomous_trigger
       | Scheduled_automation | Completion_authority | Task_cancellations
       | Own_board_posts | Board_activity | Own_recent_actions | Recent_work ) as layer ->
       Option.map Keeper_context_layers.prepare_content (content_of layer)
@@ -2245,7 +2284,7 @@ let prepare_prompt_internal
            @ [ Keeper_wake_reply_delivery.render ~origin_channel ]))
   in
   { common_layers; frame; user_message; current_task_id
-  ; own_recent_actions=observation.own_recent_actions; workspace_memory; wiki_contents }
+  ; own_recent_actions=observation.own_recent_actions; workspace_memory; wiki_contents; shared_storage }
 ;;
 
 let project_prompt prepared ?workspace_memory_access ?own_recent_actions
@@ -2259,6 +2298,9 @@ let project_prompt prepared ?workspace_memory_access ?own_recent_actions
       format_workspace_memory_observation ?access:workspace_memory_access prepared.workspace_memory
       |> Option.map Keeper_context_layers.prepare_content
     | Wiki -> format_wiki_observation ?access:workspace_memory_access prepared.wiki_contents
+      |> Option.map Keeper_context_layers.prepare_content
+    | Shared_storage ->
+      format_shared_storage_observation ?access:workspace_memory_access prepared.shared_storage
       |> Option.map Keeper_context_layers.prepare_content
     | Own_recent_actions -> own_recent_actions_section
     | Recent_work -> Option.map Keeper_context_layers.prepare_content (format_recent_work recent_work)
@@ -2329,6 +2371,7 @@ let prepare_prompt
         ?active_goal_summaries
       ?workspace_memory
       ?wiki_contents
+      ?shared_storage
       ?lane_updates
       ?scheduled_wake_prior_attempts
       ?continuation
@@ -2342,6 +2385,7 @@ let prepare_prompt
     ?active_goal_summaries
     ?workspace_memory
     ?wiki_contents
+    ?shared_storage
     ?lane_updates
     ?scheduled_wake_prior_attempts
     ?continuation
@@ -2351,9 +2395,9 @@ let prepare_prompt
 
 let build_prompt ~turn_decision ~origin_channel ~current_task
     ?active_goal_summaries ?workspace_memory ?workspace_memory_access ?wiki_contents
-    ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
+    ?shared_storage ?lane_updates ?scheduled_wake_prior_attempts ?recent_work ~observation () =
   let prepared = prepare_prompt ~turn_decision ~origin_channel ~current_task
-    ?active_goal_summaries ?workspace_memory ?wiki_contents
+    ?active_goal_summaries ?workspace_memory ?wiki_contents ?shared_storage
     ?lane_updates ?scheduled_wake_prior_attempts ~observation () in
   project_prompt prepared ?workspace_memory_access ?recent_work ()
 ;;
@@ -2364,6 +2408,7 @@ let build_prompt_preview
       ?workspace_memory
       ?workspace_memory_access
       ?wiki_contents
+      ?shared_storage
       ?lane_updates
       ?recent_work
       ~observation
@@ -2376,6 +2421,7 @@ let build_prompt_preview
     ?active_goal_summaries
     ?workspace_memory
     ?wiki_contents
+    ?shared_storage
     ?lane_updates
     ~observation
     () in

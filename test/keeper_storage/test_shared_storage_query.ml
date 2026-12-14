@@ -559,6 +559,287 @@ let test_s3_graphql_lifecycle ~base_path (_query : query) =
      |> List.map (fun r -> Json.member "name" r |> Json.to_string))
 ;;
 
+let contains_substring ~needle haystack =
+  let n = String.length needle and h = String.length haystack in
+  let rec scan i =
+    if i + n > h then false
+    else if String.sub haystack i n = needle then true
+    else scan (i + 1)
+  in
+  n = 0 || scan 0
+;;
+
+let test_audit_logging ~base_path (_query : query) =
+  let module Audit = Masc.Audit_log in
+  let module S3_client = Masc.Keeper_s3_client in
+  let config = Masc.Workspace.default_config base_path in
+  let caller = Masc_test_deps.operator_caller () in
+  let expected_actor = Masc.Auth_gate.actor_of_principal caller.principal in
+  let fixed_now = Option.get (Ptime.of_date_time ((2026, 12, 14), ((5, 30, 0), 0))) in
+  let transport : S3_client.transport =
+    { resolve = (fun _ -> Ok [ Eio.Net.Ipaddr.of_raw "\001\001\001\001" ])
+    ; now = (fun () -> Some fixed_now)
+    ; send =
+        (fun ~resolved_addresses:_ ~max_body_bytes:_ _req ->
+          Ok { status = 200; headers = []
+             ; body = "<ListBucketResult><IsTruncated>false</IsTruncated></ListBucketResult>" })
+    }
+  in
+  let secret_key = "test-audit-secret-key-must-not-leak-9876" in
+  let raw_key_id = "TESTKEYIDAUDIT000001" in
+  let file_secret = "SUPER_SECRET_SHARED_BODY_999" in
+  (* 1. Control-plane S3 connect, probe, keeper grant, revoke, and remove *)
+  S3_client.with_transport transport (fun () ->
+    let _ =
+      run ~base_path ~caller
+        ~variables_json:(`Assoc
+          [ "name", `String "r2-audit"
+          ; "provider", `String "CLOUDFLARE_R2"
+          ; "endpoint", `String "https://acct999.r2.cloudflarestorage.com"
+          ; "region", `String "auto"
+          ; "bucket", `String "audit-bucket"
+          ; "prefix", `String "team"
+          ; "pathStyle", `Bool true
+          ; "accessKeyId", `String raw_key_id
+          ; "secretAccessKey", `String secret_key
+          ])
+        {|mutation Connect($name: String!, $provider: SharedStorageS3Provider!,
+            $endpoint: String!, $region: String!, $bucket: String!,
+            $prefix: String, $pathStyle: Boolean,
+            $accessKeyId: String!, $secretAccessKey: String!) {
+            registerSharedStorageS3(
+              name: $name, provider: $provider, endpoint: $endpoint,
+              region: $region, bucket: $bucket, prefix: $prefix,
+              pathStyle: $pathStyle, accessKeyId: $accessKeyId,
+              secretAccessKey: $secretAccessKey
+            ) { outcome }
+          }|}
+    in
+    let _ =
+      run ~base_path ~caller
+        ~variables_json:(`Assoc [ "storage", `String "r2-audit" ])
+        {|mutation Probe($storage: String!) {
+            testSharedStorageS3(storage: $storage) { outcome }
+          }|}
+    in
+    let rev = revision ~base_path in
+    let _ =
+      run ~base_path ~caller
+        ~variables_json:(`Assoc [ "storage", `String "r2-audit"; "revision", `String rev ])
+        {|mutation Rem($storage: String!, $revision: String!) {
+            removeSharedStorage(storage: $storage, expectedRevision: $revision)
+          }|}
+    in
+    (* Invalid S3 config must NOT echo unvalidated bucket/region/prefix into audit details *)
+    let _ =
+      run ~base_path ~caller
+        ~variables_json:(`Assoc
+          [ "name", `String "bad-s3"
+          ; "provider", `String "AWS_S3"
+          ; "endpoint", `String "http://insecure.example.com"
+          ; "region", `String "BAD_REGION_RAW"
+          ; "bucket", `String "UNVALIDATED_BUCKET_SECRET_ECHO"
+          ; "prefix", `String "UNVALIDATED_PREFIX"
+          ; "accessKeyId", `String raw_key_id
+          ; "secretAccessKey", `String secret_key
+          ])
+        {|mutation BadS3($name: String!, $provider: SharedStorageS3Provider!,
+            $endpoint: String!, $region: String!, $bucket: String!,
+            $prefix: String, $accessKeyId: String!, $secretAccessKey: String!) {
+            registerSharedStorageS3(
+              name: $name, provider: $provider, endpoint: $endpoint,
+              region: $region, bucket: $bucket, prefix: $prefix,
+              accessKeyId: $accessKeyId, secretAccessKey: $secretAccessKey
+            ) { outcome }
+          }|}
+    in
+    ());
+  (* 1b. One-touch preset registration with name=None must audit the actual registered name ("shared") *)
+  let temp_home = Filename.concat base_path "audit-home" in
+  Fs_compat.mkdir_p temp_home;
+  let prev_home = Sys.getenv_opt "HOME" in
+  let prev_xdg = Sys.getenv_opt "XDG_DATA_HOME" in
+  Fun.protect ~finally:(fun () ->
+    (match prev_home with Some h -> Unix.putenv "HOME" h | None -> Unix.unsetenv "HOME");
+    match prev_xdg with Some d -> Unix.putenv "XDG_DATA_HOME" d | None -> Unix.unsetenv "XDG_DATA_HOME")
+    (fun () ->
+      Unix.putenv "HOME" temp_home;
+      Unix.unsetenv "XDG_DATA_HOME";
+      let preset_resp =
+        run ~base_path ~caller
+          ~variables_json:(`Assoc [ "presetId", `String "local" ])
+          {|mutation RegPreset($presetId: String!) {
+              registerSharedStoragePreset(presetId: $presetId)
+            }|}
+        |> Json.member "data" |> Json.member "registerSharedStoragePreset" |> Json.to_string
+      in
+      Alcotest.(check string) "local preset registers cleanly" "REGISTERED" preset_resp;
+      Result.get_ok (Storage.remove ~base_path ~name:"shared"));
+  (* 2. Local folder + Keeper grant + Keeper & Lane data-plane transfer audits *)
+  let host_dir = Filename.concat base_path "AuditFolder" in
+  Unix.mkdir host_dir 0o700;
+  let reader = grant "audit-keeper" Read in
+  persist ~base_path reader;
+  Result.get_ok (Storage.set ~base_path ~name:"team-files" ~path:host_dir ~grants:[]);
+  let keeper_rev = List.assoc "audit-keeper" (candidates ~base_path ()) in
+  check_status "SAVED"
+    (run ~base_path ~caller
+       ~variables_json:(`Assoc
+         [ "storage", `String "team-files"
+         ; "revision", `String (revision ~base_path)
+         ; "name", `String "audit-keeper"
+         ; "action", `String "ALLOW_READ"
+         ; "identity", `String keeper_rev
+         ])
+       {|mutation Grant($storage: String!, $revision: String!, $name: String!,
+           $action: SharedStorageGrantAction!, $identity: String) {
+           changeSharedStorageGrant(storage: $storage, expectedRevision: $revision,
+             keeperName: $name, action: $action, keeperRevision: $identity)
+         }|});
+  Fs_compat.save_file (Filename.concat host_dir "report.txt") file_secret;
+  let meta =
+    let base =
+      Result.get_ok (Masc_test_deps.meta_of_json_fixture (`Assoc [ "name", `String "audit-keeper" ]))
+    in
+    { base with keeper_id = Some reader.uid }
+  in
+  let write_ok _ = Masc.Keeper_tool_execution.success_data (`Assoc [ "ok", `Bool true ]) in
+  let write_deferred _ = Masc.Keeper_tool_execution.deferred_data (`Assoc [ "deferred", `Bool true ]) in
+  let _ =
+    Masc.Keeper_peer_artifact.handle ~config ~meta ~turn_sandbox_factory:None ~write:write_ok
+      ~args:(`Assoc
+        [ "action", `String "from_storage"
+        ; "storage", `String "team-files"
+        ; "path", `String "in/report.txt"
+        ; "name", `String "report.txt"
+        ])
+  in
+  (* Deferred sandbox write must NOT be audited as Success *)
+  let _ =
+    Masc.Keeper_peer_artifact.handle ~config ~meta ~turn_sandbox_factory:None ~write:write_deferred
+      ~args:(`Assoc
+        [ "action", `String "from_storage"
+        ; "storage", `String "team-files"
+        ; "path", `String "in/deferred.txt"
+        ; "name", `String "report.txt"
+        ])
+  in
+  (* Denied write attempt by read-only Keeper *)
+  let _ =
+    Masc.Keeper_peer_artifact.handle ~config ~meta ~turn_sandbox_factory:None ~write:write_ok
+      ~args:(`Assoc
+        [ "action", `String "to_storage"
+        ; "storage", `String "team-files"
+        ; "path", `String "out/note.txt"
+        ; "name", `String "note.txt"
+        ])
+  in
+  (* Lane Add-on transfer: grant read_write, write then read *)
+  let lane = Storage.{ installation_id = "worker-1"; worker_revision = String.make 64 'c' } in
+  Result.get_ok
+    (Storage.change_lane ~base_path ~name:"team-files" ~expected_revision:(revision ~base_path)
+       (Allow_lane { lane; permission = Read_write }));
+  let add_req =
+    Result.get_ok
+      (Masc.Lane_addon_storage.request_of_json
+         (`Assoc
+           [ "kind", `String "storage_add"
+           ; "request_id", `String "req-1"
+           ; "storage", `String "team-files"
+           ; "name", `String "lane.txt"
+           ; "content_base64", `String (Base64.encode_string file_secret)
+           ]))
+  in
+  let _ =
+    Masc.Lane_addon_storage.perform ~base_path ~lane ~fits:(Fun.const true) add_req
+  in
+  let entries =
+    Audit.read_entries_matching
+      ~keep:(Audit.audit_entry_matches ~kind:"custom:shared_storage_")
+      config
+  in
+  let actions = List.map (fun (e : Audit.audit_entry) -> Audit.action_to_string e.action) entries in
+  List.iter (fun expected_action ->
+    Alcotest.(check bool) ("audit contains " ^ expected_action) true
+      (List.mem expected_action actions))
+    [ "custom:shared_storage_register"
+    ; "custom:shared_storage_probe"
+    ; "custom:shared_storage_remove"
+    ; "custom:shared_storage_grant"
+    ; "custom:shared_storage_transfer"
+    ];
+  let serialized =
+    entries
+    |> List.map (fun e -> Yojson.Safe.to_string (Audit.audit_event_json e))
+    |> String.concat "\n"
+  in
+  Alcotest.(check bool) "audit never leaks secret_access_key" false
+    (contains_substring ~needle:secret_key serialized);
+  Alcotest.(check bool) "audit never leaks raw access_key_id" false
+    (contains_substring ~needle:raw_key_id serialized);
+  Alcotest.(check bool) "audit never leaks transferred file contents" false
+    (contains_substring ~needle:file_secret serialized);
+  Alcotest.(check bool) "invalid S3 config never echoes unvalidated bucket into audit" false
+    (contains_substring ~needle:"UNVALIDATED_BUCKET_SECRET_ECHO" serialized);
+  Alcotest.(check bool) "audit records masked access_key_hint" true
+    (contains_substring ~needle:"****0001" serialized);
+  let preset_entry =
+    List.find (fun (e : Audit.audit_entry) ->
+      e.action = Audit.Custom "shared_storage_register"
+      && Json.member "backend" e.details = `String "local") entries
+  in
+  let preset_event = Audit.audit_event_json preset_entry in
+  Alcotest.(check string) "preset registration audits actual registered storage name"
+    "shared" (Json.member "target" preset_event |> Json.to_string);
+  let register_entry =
+    List.find (fun (e : Audit.audit_entry) ->
+      e.action = Audit.Custom "shared_storage_register"
+      && Json.member "backend" e.details = `String "s3"
+      && e.outcome = Audit.Success) entries
+  in
+  Alcotest.(check string) "register actor matches authenticated principal"
+    expected_actor register_entry.agent_id;
+  let reg_event = Audit.audit_event_json register_entry in
+  Alcotest.(check string) "audit_event_json populates target with storage name"
+    "r2-audit" (Json.member "target" reg_event |> Json.to_string);
+  Alcotest.(check bool) "audit_event_json produces descriptive summary" true
+    (contains_substring ~needle:"shared storage register (s3): r2-audit [connected]"
+       (Json.member "summary" reg_event |> Json.to_string));
+  let keeper_read =
+    List.find (fun (e : Audit.audit_entry) ->
+      e.action = Audit.Custom "shared_storage_transfer"
+      && String.equal e.agent_id "audit-keeper"
+      && e.outcome = Audit.Success) entries
+  in
+  Alcotest.(check bool) "keeper transfer includes trace_id and byte count" true
+    (Option.is_some keeper_read.trace_id
+     && Json.member "bytes" keeper_read.details = `Int (String.length file_secret)
+     && Json.member "direction" keeper_read.details = `String "from_storage");
+  let keeper_deferred =
+    List.exists (fun (e : Audit.audit_entry) ->
+      e.action = Audit.Custom "shared_storage_transfer"
+      && String.equal e.agent_id "audit-keeper"
+      && Json.member "write_status" e.details = `String "deferred"
+      && e.outcome = Audit.Failure "sandbox_write_deferred") entries
+  in
+  Alcotest.(check bool) "deferred sandbox write is audited as deferred failure, not Success" true
+    keeper_deferred;
+  let keeper_denied =
+    List.exists (fun (e : Audit.audit_entry) ->
+      e.action = Audit.Custom "shared_storage_transfer"
+      && String.equal e.agent_id "audit-keeper"
+      && e.outcome = Audit.Failure "not_allowed") entries
+  in
+  Alcotest.(check bool) "denied keeper write is audited as Failure not_allowed" true keeper_denied;
+  let lane_write =
+    List.exists (fun (e : Audit.audit_entry) ->
+      e.action = Audit.Custom "shared_storage_transfer"
+      && String.equal e.agent_id "lane:worker-1"
+      && e.outcome = Audit.Success) entries
+  in
+  Alcotest.(check bool) "lane add-on write is audited under lane actor" true lane_write
+;;
+
 let () =
   Alcotest.run "Shared storage"
     [ "query",
@@ -574,6 +855,8 @@ let () =
           (with_workspace test_presets_and_lifecycle)
       ; Alcotest.test_case "connect, inspect, probe and remove S3/R2 bucket through GraphQL" `Quick
           (with_workspace test_s3_graphql_lifecycle)
+      ; Alcotest.test_case "audit control-plane mutations and keeper/lane transfers without leaking secrets" `Quick
+          (with_workspace test_audit_logging)
       ]
     ]
 ;;

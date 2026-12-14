@@ -10,6 +10,7 @@ val prepare :
   current_task:Keeper_world_observation_inputs.current_task_observation ->
   workspace_memory:Workspace_memory_ledger.observation ->
   wiki_contents:Keeper_wiki_contents.t ->
+  ?shared_storage:((string * Keeper_storage.access) list, Keeper_storage.error) result ->
   lane_updates:(Yojson.Safe.t, string) result ->
   approval_authority_text:string ->
   recent_direct_conversation_text:string ->

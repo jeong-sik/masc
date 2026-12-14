@@ -3050,7 +3050,7 @@ let test_direct_operation_source_reaches_official_start_and_resume () =
       | Layers.Direct_input_source -> source_text
       | Layers.Goal_observations | Layers.Goals_awaiting_proof | Layers.Current_task
       | Layers.Approval_authority | Layers.Connected_surfaces | Layers.Namespace_state
-      | Layers.Workspace_memory | Layers.Wiki | Layers.Lane_updates | Layers.Autonomous_trigger
+      | Layers.Workspace_memory | Layers.Wiki | Layers.Shared_storage | Layers.Lane_updates | Layers.Autonomous_trigger
       | Layers.Scheduled_automation | Layers.Completion_authority | Layers.Task_cancellations
       | Layers.Pending_mentions | Layers.Own_board_posts
       | Layers.Board_activity | Layers.Own_recent_actions | Layers.Recent_work

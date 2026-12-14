@@ -1,3 +1,4 @@
+import { githubRepository } from './connector-github-identity'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isRecord } from '../../lib/type-guards'
 import { atlassianSiteOrigin, jiraProjectKey } from './connector-atlassian'
@@ -71,14 +72,18 @@ export function callScopes(provider: string, entry: KeeperToolCallEntry): Activi
   const scopes: ActivityScope[] = []
   const args = entry.input
   if (isRecord(args)) {
-    const project = (org: unknown, name: unknown) => {
-      const owner = coordinate(org)
-      const repo = coordinate(name)
-      if (owner && repo) scopes.push(activityScope('project', owner + '/' + repo, provider))
-    }
     switch (provider) {
-      case 'github': project(args.owner, args.repo); break
-      case 'sentry': project(args.organizationSlug, args.projectSlug); break
+      case 'github': {
+        const repository = githubRepository(args)
+        if (repository) scopes.push(activityScope('project', repository, provider))
+        break
+      }
+      case 'sentry': {
+        const org = coordinate(args.organizationSlug)
+        const name = coordinate(args.projectSlug)
+        if (org && name) scopes.push(activityScope('project', org + '/' + name, provider))
+        break
+      }
       case 'atlassian': scopes.push(...atlassianScopes(args)); break
       case 'slack':
       case 'discord': {

@@ -51,6 +51,7 @@ const hook = {
 }
 
 function network(options: {
+  githubInput?: Record<string, unknown>
   truncated?: boolean; full?: boolean; roster?: typeof keepers; hold?: Promise<void>
   activity?: (url: URL) => Response | Promise<Response>
   catalog?: (url: URL) => Response | Promise<Response>
@@ -90,7 +91,7 @@ function network(options: {
       return Response.json({
         keeper, health: 'ok', entries: [
           { record_kind: 'tool_call', keeper, tool: 'github_get_pr_info', ts: keeper === 'studio' ? 300 : 100,
-            execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
+            input: options.githubInput, execution_id: 'shared', wire_outcome: 'ok', duration_ms: 15, output: 'clipped preview' },
           { record_kind: 'tool_call', keeper, tool: 'notion_misc', ts: 200, wire_outcome: 'error', output: 'lookup error' },
           { record_kind: 'tool_call', keeper, tool: 'notgithub_fake', ts: 201, wire_outcome: 'ok', output: 'unrelated' },
           ...(options.full ? Array.from({ length: 47 }, () => ({ keeper, record_kind: 'lifecycle_event' })) : []),
@@ -913,6 +914,19 @@ describe('Keeper workspace connector timeline', () => {
       await view.findByText('#product-reviews')
       expect(view.queryByText('HTTP 202')).toBeNull()
     } finally { vi.useRealTimers() }
+  })
+
+  it('restores a mixed-case project selection across GitHub argument formats', async () => {
+    const key = timelinePreferenceKey(authSession.value)!
+    const scopes = [activityScope('project', 'Team/Show', 'github').key]
+    window.localStorage.setItem(key, JSON.stringify({ compact: true, webhooks: 'hidden', filters: { scopes } }))
+    network({ githubInput: { repository_full_name: 'team/show' } })
+    connectStudio(true)
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    await view.findByRole('button', { name: 'GitHub · team/show 필터 해제' })
+    expect(view.container.querySelectorAll('.ct-row')).toHaveLength(1)
+    expect(view.container.querySelector('.ct-operation')?.getAttribute('title')).toBe('github_get_pr_info')
   })
 
   it('retires only detached project scopes on disk even without a service picker selection', async () => {

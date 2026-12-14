@@ -1,3 +1,4 @@
+import { githubArgs, githubRepository } from './connector-github-identity'
 import { textReaders } from './connector-text-documents'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { portraitSource, resultImage } from './connector-media'
@@ -7,21 +8,21 @@ import {
 } from './connector-model'
 
 export function githubPerson(field: ConnectorPerson['field'], raw: unknown): ConnectorPerson | undefined {
+  // MinimalPullRequest uses login strings for reviewers and assignees.
+  if (typeof raw === 'string' && (field === 'reviewer' || field === 'assignee' || field === 'sender')) {
+    return /^[\w-]+(?:\[bot\])?$/.test(raw) ? { field, name: raw } : undefined
+  }
   const account = asRecord(raw)
   const login = asString(account?.login)
   if (!account || hasError(account) || !login || login === '[REDACTED]') return
   const avatar = portraitSource([account.avatar_url, account.avatarUrl],
     value => resultImage(value, 'avatars.githubusercontent.com'))
-  const href = serviceLink(account.html_url ?? account.url, 'github.com') ?? undefined
+  const profile = serviceLink(account.profile_url ?? account.html_url ?? account.url, 'github.com')
+  const href = profile && new URL(profile).pathname.replace(/\/$/, '').toLowerCase() === '/' + login.toLowerCase()
+    ? profile : undefined
   const display = asString(account.name)
   const name = display && display !== '[REDACTED]' ? display : login
   return { field, name, avatar, href, handle: name === login ? undefined : login }
-}
-
-function repository(row: Row) {
-  const base = asRecord(asRecord(row.base)?.repo)
-  return asString(base?.full_name ?? row.repository_full_name ?? row.repo_full_name
-    ?? asRecord(row.repository)?.full_name ?? row.repository)?.toLowerCase()
 }
 
 function discussion(raw: unknown) {
@@ -48,13 +49,12 @@ function commentLink(row: Row, envelope: Row | null) {
   return target.href
 }
 
-function fileLink(row: Row, title: string) {
+function fileLink(row: Row, title: string, input: unknown) {
   const href = serviceLink(row.display_url, 'github.com') ?? serviceLink(row.html_url, 'github.com')
   if (!href) return null
   const match = /^\/([\w.-]+\/[\w.-]+)\/blob\/[^/]+(\/.+)$/.exec(new URL(href).pathname)
   if (!match) return null
-  const repo = repository(row)
-  if (repo && repo !== match[1]!.toLowerCase()) return null
+  if (!githubRepository(githubArgs(input), [row], [match[1]!])) return null
   try {
     return decodeURIComponent(match[2]!).endsWith('/' + title) ? href : null
   } catch {
@@ -62,7 +62,7 @@ function fileLink(row: Row, title: string) {
   }
 }
 
-const sourceFile: Template['decode'] = (_, row) => {
+const sourceFile: Template['decode'] = (_, row, input) => {
   const title = asString(row?.display_title) ?? asString(row?.name)
   if (!row || !title || row.truncated === true || row.too_large === true || row.has_more === true
     || row.git_lfs_pointer === true || row.encoding !== 'utf-8'
@@ -70,7 +70,7 @@ const sourceFile: Template['decode'] = (_, row) => {
   const language = languageTagOfPath(title) ?? ''
   const format = language === 'md' || language === 'markdown' ? 'markdown' : 'code'
   return {
-    kind: 'document', layout: 'document', title, href: fileLink(row, title),
+    kind: 'document', layout: 'document', title, href: fileLink(row, title, input),
     pages: [{ title, text: row.content, format, language }],
   }
 }
@@ -84,17 +84,14 @@ function comment(row: Row, envelope: Row | null): ConnectorItem | null {
   const body = markdownBody(row.body)
   if (!status && typeof row.body !== 'string' && row.body !== null) return null
   const excerpt = body || status ? undefined : asString(row.body) === '[REDACTED]' ? '본문 가림' : '본문 없음'
-  const account = asRecord(row.user) ?? asRecord(review?.user)
-  const login = asString(account?.login)
-  const author = !hasError(account) && login !== '[REDACTED]' ? login : undefined
-  const avatar = author && account ? portraitSource([account.avatar_url, account.avatarUrl],
-    raw => resultImage(raw, 'avatars.githubusercontent.com')) : undefined
+  const person = githubPerson('sender', row.user ?? review?.user ?? row.author)
+  const author = person && '@' + (person.handle ?? person.name)
   const path = asString(row.path)
   const line = typeof row.line === 'number' && Number.isSafeInteger(row.line) && row.line > 0 ? row.line : undefined
   const time = asString(row.submitted_at ?? review?.submitted_at ?? row.created_at)
   return {
-    kind: 'message', title: author ? '@' + author : status ? '리뷰' : '댓글', href: commentLink(row, envelope),
-    people: author ? [{ field: 'sender', name: '@' + author, avatar }] : [],
+    kind: 'message', title: author ?? (status ? '리뷰' : '댓글'), href: commentLink(row, envelope),
+    people: person && author ? [{ ...person, name: author, handle: undefined }] : [],
     metadata: meta({ status, path: path && path + (line ? ':' + line : '') }),
     bodyFormat: 'markdown', bodyText: body, excerpt,
     timestamp: time && Number.isFinite(Date.parse(time)) ? new Date(time).toISOString() : undefined,

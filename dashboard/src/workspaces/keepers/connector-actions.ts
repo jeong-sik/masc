@@ -1,3 +1,4 @@
+import { githubArgs, githubRepository } from './connector-github-identity'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { githubPerson } from './connector-repository'
 import {
@@ -36,12 +37,7 @@ function actionLink(row: Row, job: boolean, args: Row | null) {
   if (!href) return null
   const match = /^\/([^/]+\/[^/]+)\/actions\/runs\/(\d+)(?:\/job\/(\d+))?\/?$/.exec(new URL(href).pathname)
   if (!match) return null
-  const repo = match[1]!.toLowerCase()
-  const [owner, name] = repo.split('/')
-  const fullNames = [asRecord(row.repository)?.full_name, args?.repo_full_name, args?.repository_full_name]
-  if (fullNames.some(value => value != null && asString(value)?.toLowerCase() !== repo)
-    || (args?.owner != null && asString(args.owner)?.toLowerCase() !== owner)
-    || (args?.repo != null && asString(args.repo)?.toLowerCase() !== name)
+  if (!githubRepository(args, [row], [match[1]!])
     || (args?.run_id != null && digits(args.run_id) !== match[2])) return null
   const run = digits(job ? row.run_id : row.id)
   if (run !== match[2] || (job ? digits(row.id) !== match[3] : match[3] !== undefined)) return null
@@ -113,10 +109,7 @@ function standalone(row: Row): ConnectorItem | null {
 
 function actions(key: 'workflow_runs' | 'jobs' | 'run'): Template['decode'] {
   return (value, envelope, input) => {
-    let args = asRecord(input)
-    if (typeof input === 'string') {
-      try { args = asRecord(JSON.parse(input)) } catch { /* No recorded coordinates. */ }
-    }
+    const args = githubArgs(input)
     const items = key === 'run' ? [value] : Array.isArray(value) ? value : envelope?.[key]
     const decode = key === 'jobs' ? job : workflow
     return list(items, row => decode(row, args))

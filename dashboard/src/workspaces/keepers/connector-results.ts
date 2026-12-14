@@ -1,3 +1,4 @@
+import { githubArgs, githubRepository } from './connector-github-identity'
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { publicToolOutput } from './connector-mcp'
@@ -78,11 +79,6 @@ function githubLogins(people: ConnectorPerson[]) {
   return [...new Set(people.map(githubLogin))].sort().join(', ')
 }
 
-function githubArgs(input: unknown) {
-  if (typeof input !== 'string') return asRecord(input)
-  try { return asRecord(JSON.parse(input)) } catch { return null }
-}
-
 function githubRead(value: unknown, row: Row | null, input?: unknown) {
   if (Array.isArray(value)) return recordedChanges({ files: value })
   if (!row) return null
@@ -117,20 +113,8 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
   if ([...requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
     value != null && value !== number && value !== String(number))) return null
   const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
-  const repos = [args?.repo_full_name, args?.repository_full_name, row.repo_full_name, row.repository_full_name,
-    base?.full_name, asString(row.repository), wrapper.repo_full_name, wrapper.repository_full_name,
-    asRecord(wrapper.repository)?.full_name, asString(wrapper.repository)]
-  const owner = asString(args?.owner)
-  const repo = asString(args?.repo)
-  if (owner && repo) repos.push(owner + '/' + repo)
   if (args?.repository_id != null && base?.id != null && args.repository_id !== base.id) return null
-  for (const raw of [args?.repository_url, row.repository_url]) {
-    if (raw == null) continue
-    const url = serviceLink(raw, 'github.com', 'api.github.com')
-    const slug = url?.match(/^https:\/\/(?:github\.com|api\.github\.com\/repos)\/([\w.-]+\/[\w.-]+)(?:[/?#]|$)/)?.[1]
-    if (!slug) return null
-    repos.push(slug)
-  }
+  const repos: string[] = []
   let href: string | null = null
   for (const raw of [row.html_url, row.display_url, wrapper.display_url, wrapper.html_url, row.url, wrapper.url]) {
     const url = serviceLink(raw, 'github.com', 'api.github.com')
@@ -141,11 +125,11 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
       : pathname.match(/^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/(\d+)\/?$/)
     if (!match) continue
     if (match[3] !== String(number) || (match[4] && match[2] !== 'pull')) return null
-    repos.push(match[1])
+    repos.push(match[1]!)
     const compatible = match[2] === 'issues' ? field === 'issue' : field === 'pull_request' || !!asRecord(row.pull_request)
     if (browser && compatible) href ??= url
   }
-  return new Set(repos.flatMap(value => asString(value)?.toLowerCase() ?? [])).size === 1 ? href : null
+  return href && githubRepository(args, [row, wrapper], repos) ? href : null
 }
 
 function githubNumber(value: unknown) {

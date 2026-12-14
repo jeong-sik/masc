@@ -396,6 +396,60 @@ module Private_jsonl_window = struct
         }
 end
 
+(* A start line and an end probe usually need only a few bytes. Grow to
+   the normal transfer size if a row or an incomplete tail crosses the
+   first block. The block size never limits the length of either. *)
+let window_probe_bytes = 4096
+
+let window_rows fd ~from ~rows_end ~max_rows ~prefetched chunk =
+  let rec take chunk length index rows =
+    if rows >= max_rows || index >= length
+    then index, rows
+    else (
+      match Bytes.index_from_opt chunk index '\n' with
+      | Some newline when newline < length -> take chunk length (newline + 1) (rows + 1)
+      | Some _ | None -> length, rows)
+  in
+  let read chunk offset rows =
+    let length = Int.min (Bytes.length chunk) (rows_end - offset) in
+    private_jsonl_read_at fd ~offset chunk ~length;
+    take chunk length 0 rows
+  in
+  if from = rows_end then ""
+  else (
+    let first, used, rows =
+      match prefetched with
+      | Some start ->
+        let index = from - start in
+        let past, rows = take chunk (rows_end - start) index 0 in
+        index, past - index, rows
+      | None ->
+        let used, rows = read chunk from 0 in
+        0, used, rows
+    in
+    if rows = max_rows || from + used = rows_end
+    then (
+      if used = Bytes.length chunk
+      then Bytes.unsafe_to_string chunk
+      else Bytes.sub_string chunk first used)
+    else (
+      let buffer = Buffer.create (Int.min (rows_end - from) private_jsonl_read_chunk_bytes) in
+      Buffer.add_subbytes buffer chunk first used;
+      let chunk =
+        if Bytes.length chunk = private_jsonl_read_chunk_bytes then chunk
+        else Bytes.create (Int.min (rows_end - from - used) private_jsonl_read_chunk_bytes)
+      in
+      let rec forward offset rows =
+        if rows >= max_rows || offset >= rows_end
+        then Buffer.contents buffer
+        else (
+          let used, rows = read chunk offset rows in
+          Buffer.add_subbytes buffer chunk 0 used;
+          forward (offset + used) rows)
+      in
+      forward (from + used) rows))
+;;
+
 (* The rows framing of [read_private_jsonl_rows_locked_with_io], under the same
    lock, for a reader that needs only some rows: where the complete rows end,
    the row before [from], and at most [max_rows] rows from [from]. The ends are
@@ -406,20 +460,36 @@ let window_reader ~from ~max_rows ~previous_row_wanted =
   if max_rows < 1 then invalid_arg "read_private_jsonl_window_locked: max_rows below one";
   let open Private_jsonl_window in
   fun fd ->
-    let chunk = Bytes.create private_jsonl_read_chunk_bytes in
+    let end_offset = Unix.lseek fd 0 Unix.SEEK_END in
+    let probe =
+      match previous_row_wanted with
+      | No_previous_row -> max_rows = 1 || end_offset - from <= window_probe_bytes
+      | Nearest_accepted _ -> false
+    in
+    let size = if probe then window_probe_bytes else private_jsonl_read_chunk_bytes in
+    let chunk = Bytes.create (Int.min end_offset size) in
     let read_at = private_jsonl_read_at fd in
     let newline_before = private_jsonl_newline_before fd ~chunk in
-    let end_offset = Unix.lseek fd 0 Unix.SEEK_END in
+    let floor = end_offset - Bytes.length chunk in
     let rows_end =
-      match newline_before ~until:end_offset ~floor:0 with
+      match newline_before ~until:end_offset ~floor with
       | Some newline -> newline + 1
-      | None -> 0
+      | None when floor = 0 -> 0
+      | None ->
+        let chunk =
+          if probe then Bytes.create (Int.min floor private_jsonl_read_chunk_bytes) else chunk
+        in
+        (match private_jsonl_newline_before fd ~chunk ~until:floor ~floor:0 with
+         | Some newline -> newline + 1
+         | None -> 0)
     in
     let from_starts_row =
-      from = 0
-      || (from <= rows_end
-          && (read_at ~offset:(from - 1) chunk ~length:1;
-              Char.equal (Bytes.get chunk 0) '\n'))
+      from = 0 || from = rows_end
+      || (from < rows_end
+          && Char.equal
+               (if from > floor then Bytes.get chunk (from - floor - 1)
+                else private_jsonl_read_byte fd (Bytes.create 1) (from - 1))
+               '\n')
     in
     if from > rows_end || not from_starts_row
     then
@@ -456,31 +526,20 @@ let window_reader ~from ~max_rows ~previous_row_wanted =
         | No_previous_row -> None
         | Nearest_accepted wanted -> previous ~wanted ~row_end:from
       in
-      let buffer = Buffer.create (Int.min (rows_end - from + 1) (Bytes.length chunk)) in
-      let rec forward ~offset ~rows =
-        if rows >= max_rows || offset >= rows_end
-        then offset
-        else (
-          let length = Int.min (Bytes.length chunk) (rows_end - offset) in
-          read_at ~offset chunk ~length;
-          let rec take index rows =
-            if rows >= max_rows || index >= length
-            then index, rows
-            else (
-              match Bytes.index_from_opt chunk index '\n' with
-              | Some newline when newline < length -> take (newline + 1) (rows + 1)
-              | Some _ | None -> length, rows)
-          in
-          let used, rows = take 0 rows in
-          Buffer.add_subbytes buffer chunk 0 used;
-          forward ~offset:(offset + used) ~rows)
+      (* A complete row at or beyond [floor] means the backward search
+         stopped in its first block. A previous-row walk, unlike a
+         boundary check, may already have overwritten that block. *)
+      let prefetched =
+        match previous_row_wanted with
+        | No_previous_row when from >= floor -> Some floor
+        | No_previous_row | Nearest_accepted _ -> None
       in
-      let window_end = forward ~offset:from ~rows:0 in
+      let rows = window_rows fd ~from ~rows_end ~max_rows ~prefetched chunk in
       Window_present
         { previous_row
         ; from_starts_row
-        ; rows = Buffer.contents buffer
-        ; window_end
+        ; rows
+        ; window_end = from + String.length rows
         ; rows_end
         ; end_offset
         })

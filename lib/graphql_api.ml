@@ -109,6 +109,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "sharedStorageCandidates", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageAddons", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStoragePresets", Holds Masc_domain.CanAdmin)
+  ; ("Query", "sharedStorageEntries", Holds Masc_domain.CanAdmin)
+  ; ("Query", "sharedStorageFile", Holds Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)

@@ -23,7 +23,19 @@ import { HighlightedCodeBlock } from '../../components/common/rich-code-preview'
 import { languageTagOfPath } from '../../components/common/source-payload'
 import { authSession, canAccessAdmin, resourceCache, sessionEpoch, type Observed } from '../../core'
 import { sharedStoragePath } from '../../routes/paths'
-import { accessLabel, identityWarning, storageNotice, useSharedStorage } from '../shared-storage'
+import {
+  accessLabel,
+  identityWarning,
+  loadSharedStorageEntries,
+  loadSharedStorageFile,
+  sharedStorageEntriesKey,
+  sharedStorageFileKey,
+  storageNotice,
+  useKeeperSharedStorageSummary,
+  type SharedStorageDirectoryListing,
+  type SharedStorageFileRead,
+  type SharedStorageSummary,
+} from '../shared-storage'
 import { OutlinePanel, loadOutline, outlineKey, type OutlineSymbol } from './keeper-code-outline'
 import {
   FILE_ABSENT_TEXT,
@@ -185,33 +197,208 @@ function AnswerPanel(props: {
   }
 }
 
-function KeeperSharedFolders({ keeperName }: KeeperFilesTabProps) {
-  const inventory = useSharedStorage()
+type OpenFileTarget =
+  | { readonly kind: 'sandbox'; readonly path: string }
+  | {
+      readonly kind: 'shared'
+      readonly storage: string
+      readonly directory: readonly string[]
+      readonly name: string
+    }
+
+function sharedDirKey(storage: string, directory: readonly string[]): string {
+  return JSON.stringify([storage, ...directory])
+}
+
+function sharedFileId(storage: string, directory: readonly string[], name: string): string {
+  return JSON.stringify([storage, ...directory, name])
+}
+
+function sharedDisplayPath(storage: string, directory: readonly string[], name: string): string {
+  return [storage, ...directory, name].join('/')
+}
+
+function formatByteSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+}
+
+function SharedStorageLevel(props: {
+  readonly keeperName: string
+  readonly storage: string
+  readonly directory: readonly string[]
+  readonly depth: number
+  readonly expandedShared: ReadonlySet<string>
+  readonly openSharedId: string | null
+  readonly onToggleSharedDir: (storage: string, directory: readonly string[]) => void
+  readonly onOpenSharedFile: (storage: string, directory: readonly string[], name: string) => void
+}) {
+  const observed = resourceCache.observe<SharedStorageDirectoryListing>(
+    sharedStorageEntriesKey(props.keeperName, props.storage, props.directory),
+  ).value
+  const retry = () => void loadSharedStorageEntries(props.keeperName, props.storage, props.directory, 'manual')
+  switch (observed.kind) {
+    case 'loading':
+      return html`<p className="kp-files-note kp-shared-note" role="status">읽는 중…</p>`
+    case 'absent':
+    case 'unreported':
+      return html`
+        <p className="kp-files-note kp-shared-note">
+          ${observed.reason ?? '목록을 아직 읽지 않았어요.'}
+          <button type="button" className="rich-code-btn" onClick=${retry}>읽기</button>
+        </p>
+      `
+    case 'failed':
+      return html`
+        <div className="kp-files-note kp-shared-note" role="alert" data-testid="shared-tree-failed">
+          <span>${observed.error.message}</span>
+          <button type="button" className="rich-code-btn" onClick=${retry}>다시</button>
+        </div>
+      `
+    case 'value': {
+      const { directories, files, unavailable } = observed.data
+      if (directories.length === 0 && files.length === 0) {
+        return html`
+          <p className="kp-files-note kp-shared-note" data-testid="shared-tree-empty">
+            ${unavailable.length > 0 ? `읽을 수 없는 항목 ${unavailable.length}개` : '비어 있어요.'}
+          </p>
+        `
+      }
+      return html`
+        <ul className="kp-files-tree" role="group">
+          ${directories.map(dirName => {
+            const nextDir = [...props.directory, dirName]
+            const key = sharedDirKey(props.storage, nextDir)
+            const open = props.expandedShared.has(key)
+            return html`
+              <li key=${`d:${dirName}`} role="treeitem" aria-expanded=${String(open)}>
+                <button
+                  type="button"
+                  className="kp-files-node"
+                  style=${{ '--files-depth': props.depth }}
+                  data-shared-dir=${[props.storage, ...nextDir].join('/')}
+                  onClick=${() => props.onToggleSharedDir(props.storage, nextDir)}
+                >
+                  <span className="kp-files-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
+                  <span className="kp-files-label">${dirName}</span>
+                </button>
+                ${open && html`
+                  <${SharedStorageLevel}
+                    ...${props}
+                    directory=${nextDir}
+                    depth=${props.depth + 1}
+                  />
+                `}
+              </li>
+            `
+          })}
+          ${files.map(entry => {
+            const id = sharedFileId(props.storage, props.directory, entry.name)
+            return html`
+              <li key=${`f:${entry.name}`} role="treeitem">
+                <button
+                  type="button"
+                  className=${`kp-files-node kp-shared-file-node${id === props.openSharedId ? ' is-open' : ''}`}
+                  style=${{ '--files-depth': props.depth }}
+                  data-shared-file=${sharedDisplayPath(props.storage, props.directory, entry.name)}
+                  onClick=${() => props.onOpenSharedFile(props.storage, props.directory, entry.name)}
+                >
+                  <span className="kp-files-caret" aria-hidden="true"></span>
+                  <span className="kp-files-label">${entry.name}</span>
+                  <span className="kp-shared-meta mono">${formatByteSize(entry.bytes)}</span>
+                </button>
+              </li>
+            `
+          })}
+          ${unavailable.length > 0 && html`
+            <li className="kp-files-note kp-shared-note">읽을 수 없는 항목 ${unavailable.length}개</li>
+          `}
+        </ul>
+      `
+    }
+  }
+}
+
+function KeeperSharedFolders(props: {
+  readonly keeperName: string
+  readonly inventory: Observed<SharedStorageSummary>
+  readonly expandedShared: ReadonlySet<string>
+  readonly openSharedId: string | null
+  readonly onToggleSharedDir: (storage: string, directory: readonly string[]) => void
+  readonly onOpenSharedFile: (storage: string, directory: readonly string[], name: string) => void
+}) {
+  const { keeperName, inventory } = props
   const notice = storageNotice(inventory)
-  const entries = inventory.kind === 'value' ? inventory.data.sharedStorage.flatMap(folder => {
+  const folders = inventory.kind === 'value' ? inventory.data.sharedStorage.flatMap(folder => {
     const grant = folder.grants.find(g => g.keeperName === keeperName)
     if (!grant) return []
     const unverifiedLabel = folder.backend === 'S3' ? '자격 증명 확인 필요' : '경로 확인 필요'
     const warning = identityWarning(grant) ?? (folder.directoryVerified ? null : unverifiedLabel)
-    return [html`
-      <li key=${folder.name}>${folder.name} · ${warning ?? accessLabel(grant)}</li>
-    `]
+    return [{ folder, grant, warning }]
   }) : []
   return html`
-    <section className="kp-shared-folders">
-      <a href=${`#${sharedStoragePath(keeperName)}`}>공유 폴더 · Storage</a>
-      ${notice && html`<div role="status">${notice}</div>`}
-      ${entries.length > 0
-        ? html`<ul>${entries}</ul>`
-        : !notice && html`<div>등록된 공유 폴더가 없습니다.</div>`}
+    <section className="kp-shared-folders" aria-label="할당된 공유 스토리지">
+      <div className="kp-shared-head">
+        <a href=${`#${sharedStoragePath(keeperName)}`}>공유 폴더 · Storage</a>
+      </div>
+      ${notice && html`<div role="status" className="kp-shared-status">${notice}</div>`}
+      ${folders.length > 0
+        ? html`
+            <ul className="kp-files-tree" role="tree">
+              ${folders.map(({ folder, grant, warning }) => {
+                if (warning !== null) {
+                  return html`
+                    <li key=${folder.name} className="kp-shared-warning">
+                      ${folder.name} · ${warning}
+                    </li>
+                  `
+                }
+                const rootKey = sharedDirKey(folder.name, [])
+                const open = props.expandedShared.has(rootKey)
+                return html`
+                  <li key=${folder.name} role="treeitem" aria-expanded=${String(open)}>
+                    <button
+                      type="button"
+                      className="kp-files-node kp-shared-root-node"
+                      style=${{ '--files-depth': 0 }}
+                      data-shared-root=${folder.name}
+                      onClick=${() => props.onToggleSharedDir(folder.name, [])}
+                    >
+                      <span className="kp-files-caret" aria-hidden="true">${open ? '▾' : '▸'}</span>
+                      <span className="kp-files-label">${folder.name}</span>
+                      <span className="kp-shared-meta">
+                        ${folder.backend === 'S3' ? 'S3 · ' : ''}${accessLabel(grant)}
+                      </span>
+                    </button>
+                    ${open && html`
+                      <${SharedStorageLevel}
+                        keeperName=${keeperName}
+                        storage=${folder.name}
+                        directory=${[]}
+                        depth=${1}
+                        expandedShared=${props.expandedShared}
+                        openSharedId=${props.openSharedId}
+                        onToggleSharedDir=${props.onToggleSharedDir}
+                        onOpenSharedFile=${props.onOpenSharedFile}
+                      />
+                    `}
+                  </li>
+                `
+              })}
+            </ul>
+          `
+        : !notice && html`<div className="kp-shared-status">등록된 공유 폴더가 없습니다.</div>`}
     </section>
   `
 }
 
 function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   const isOperator = canAccessAdmin(authSession.value)
+  const sharedInventory = useKeeperSharedStorageSummary()
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set())
-  const [openPath, setOpenPath] = useState<string | null>(null)
+  const [expandedShared, setExpandedShared] = useState<ReadonlySet<string>>(() => new Set())
+  const [openTarget, setOpenTarget] = useState<OpenFileTarget | null>(null)
   const [cursorLine, setCursorLine] = useState<number | null>(null)
   const [pickedName, setPickedName] = useState<LineName | null>(null)
   const [ask, setAsk] = useState<NameAsk | null>(null)
@@ -231,9 +418,15 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   }
 
   const openFile = (path: string, line: number | null) => {
-    setOpenPath(path)
+    setOpenTarget({ kind: 'sandbox', path })
     pickLine(line)
     void loadFile(keeperName, path, 'mount')
+  }
+
+  const openSharedFile = (storage: string, directory: readonly string[], name: string) => {
+    setOpenTarget({ kind: 'shared', storage, directory, name })
+    pickLine(null)
+    void loadSharedStorageFile(keeperName, storage, directory, name, 'mount')
   }
 
   const askOutline = (path: string) => {
@@ -252,6 +445,38 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
     setExpanded(next)
   }
 
+  const toggleSharedDir = (storage: string, directory: readonly string[]) => {
+    const key = sharedDirKey(storage, directory)
+    const next = new Set(expandedShared)
+    if (next.has(key)) {
+      next.delete(key)
+    } else {
+      next.add(key)
+      void loadSharedStorageEntries(keeperName, storage, directory, 'mount')
+    }
+    setExpandedShared(next)
+  }
+
+  const verifiedSharedNames = new Set(
+    sharedInventory.kind === 'value'
+      ? sharedInventory.data.sharedStorage.flatMap(folder => {
+          const grant = folder.grants.find(g => g.keeperName === keeperName)
+          if (!grant || !folder.directoryVerified || identityWarning(grant) !== null) return []
+          return [folder.name]
+        })
+      : [],
+  )
+  const openPath = openTarget?.kind === 'sandbox' ? openTarget.path : null
+  const openShared = isOperator && openTarget?.kind === 'shared' ? openTarget : null
+  const openSharedRevoked =
+    openShared !== null
+    && sharedInventory.kind === 'value'
+    && !verifiedSharedNames.has(openShared.storage)
+  const openSharedId =
+    openShared && !openSharedRevoked
+      ? sharedFileId(openShared.storage, openShared.directory, openShared.name)
+      : null
+
   const askName = (question: NameQuestion) => {
     if (openPath === null || cursorLine === null || pickedName === null) return
     const next: NameAsk = { keeper: keeperName, path: openPath, line: cursorLine, name: pickedName, question }
@@ -261,6 +486,12 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
 
   const file: Observed<FilesFileRead> | null =
     openPath === null ? null : resourceCache.observe<FilesFileRead>(fileKey(keeperName, openPath)).value
+  const sharedFile: Observed<SharedStorageFileRead> | null =
+    openShared === null
+      ? null
+      : resourceCache.observe<SharedStorageFileRead>(
+          sharedStorageFileKey(keeperName, openShared.storage, openShared.directory, openShared.name),
+        ).value
   const lines = file?.kind === 'value' ? fileLines(file.data.content) : null
   const cursorText = lines !== null && cursorLine !== null ? lines[cursorLine - 1] ?? null : null
   const names = cursorText === null ? [] : namesOnLine(cursorText)
@@ -279,7 +510,16 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
   return html`
     <div className="kp-scroll-pane kp-files" data-keeper-tab="files">
       <nav className="kp-files-pane kp-files-tree-pane" aria-label="Keeper 파일 트리">
-        ${isOperator && html`<${KeeperSharedFolders} keeperName=${keeperName} />`}
+        ${isOperator && html`
+          <${KeeperSharedFolders}
+            keeperName=${keeperName}
+            inventory=${sharedInventory}
+            expandedShared=${expandedShared}
+            openSharedId=${openSharedId}
+            onToggleSharedDir=${toggleSharedDir}
+            onOpenSharedFile=${openSharedFile}
+          />
+        `}
         <${TreeLevel}
           keeper=${keeperName}
           dir=""
@@ -292,21 +532,79 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
       </nav>
 
       <section className="kp-files-pane kp-files-file-pane" aria-label="열린 파일">
-        ${openPath === null || file === null
+        ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
-          : html`
+          : openShared !== null && openSharedRevoked
+            ? html`
+                <header className="kp-files-file-head kp-shared-file-head mono" data-testid="files-open-path">
+                  <span>${sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}</span>
+                  <span className="kp-shared-badge">공유 스토리지</span>
+                </header>
+                <div className="kp-files-note" role="alert" data-testid="files-shared-revoked">
+                  이 공유 스토리지의 접근 권한이 회수되었거나 확인되지 않아요.
+                </div>
+              `
+          : openShared !== null && sharedFile !== null
+            ? html`
+                <header className="kp-files-file-head kp-shared-file-head mono" data-testid="files-open-path">
+                  <span>${sharedDisplayPath(openShared.storage, openShared.directory, openShared.name)}</span>
+                  <span className="kp-shared-badge">공유 스토리지</span>
+                </header>
+                ${sharedFile.kind === 'loading' && html`<p className="kp-files-note" role="status">읽는 중…</p>`}
+                ${sharedFile.kind === 'failed' && html`
+                  <div className="kp-files-note" role="alert" data-testid="files-file-failed">
+                    <span>${sharedFile.error.message}</span>
+                    <button
+                      type="button"
+                      className="rich-code-btn"
+                      onClick=${() => void loadSharedStorageFile(keeperName, openShared.storage, openShared.directory, openShared.name, 'manual')}
+                    >다시</button>
+                  </div>
+                `}
+                ${(sharedFile.kind === 'absent' || sharedFile.kind === 'unreported') && html`
+                  <div className="kp-files-note" role="status">
+                    <span>${sharedFile.reason ?? '읽지 못했어요.'}</span>
+                    <button
+                      type="button"
+                      className="rich-code-btn"
+                      onClick=${() => void loadSharedStorageFile(keeperName, openShared.storage, openShared.directory, openShared.name, 'manual')}
+                    >다시</button>
+                  </div>
+                `}
+                ${sharedFile.kind === 'value' && (sharedFile.data.binary || sharedFile.data.content == null
+                  ? html`
+                      <div className="kp-files-note kp-shared-binary" data-testid="files-shared-binary">
+                        <span>바이너리 파일은 인라인 미리보기를 지원하지 않아요.</span>
+                        <span className="mono">${formatByteSize(sharedFile.data.bytes)} · sha256 ${sharedFile.data.sha256.slice(0, 12)}</span>
+                      </div>
+                    `
+                  : html`
+                      <div className="kp-files-code" data-testid="files-code">
+                        <${HighlightedCodeBlock}
+                          source=${sharedFile.data.content}
+                          rawLang=${languageTagOfPath(sharedFile.data.name) ?? ''}
+                          firstLine=${1}
+                          highlightLine=${null}
+                          fold=${false}
+                        />
+                      </div>
+                    `)}
+              `
+            : file === null
+              ? html`<p className="kp-files-note">왼쪽에서 파일을 고르세요.</p>`
+              : html`
               <header className="kp-files-file-head mono" data-testid="files-open-path">${openPath}</header>
               ${file.kind === 'loading' && html`<p className="kp-files-note" role="status">읽는 중…</p>`}
               ${file.kind === 'failed' && html`
                 <div className="kp-files-note" role="alert" data-testid="files-file-failed">
                   <span>${fileFailureText(file.error)}</span>
-                  <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath, 'manual')}>다시</button>
+                  <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath!, 'manual')}>다시</button>
                 </div>
               `}
               ${file.kind === 'absent' && html`
                 <div className="kp-files-note" role="alert" data-testid="files-file-absent">
                   <span>${FILE_ABSENT_TEXT}</span>
-                  <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath, 'manual')}>다시</button>
+                  <button type="button" className="rich-code-btn" onClick=${() => void loadFile(keeperName, openPath!, 'manual')}>다시</button>
                 </div>
               `}
               ${file.kind === 'unreported' && html`<p className="kp-files-note">${file.reason ?? '읽지 못했어요.'}</p>`}
@@ -314,7 +612,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                 <div className="kp-files-code" onClick=${onCodeClick} data-testid="files-code">
                   <${HighlightedCodeBlock}
                     source=${file.data.content}
-                    rawLang=${languageTagOfPath(openPath) ?? ''}
+                    rawLang=${languageTagOfPath(openPath!) ?? ''}
                     firstLine=${1}
                     highlightLine=${cursorLine}
                     fold=${false}
@@ -337,7 +635,7 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
                     ${!isOperator
                       ? html`<span className="kp-files-note">이름 묻기는 운영자 세션에서만 할 수 있어요.</span>`
                       : !covered
-                        ? html`<span className="kp-files-note" data-testid="files-no-language-server">${noLanguageServerText(openPath)}</span>`
+                        ? html`<span className="kp-files-note" data-testid="files-no-language-server">${noLanguageServerText(openPath!)}</span>`
                         : QUESTIONS.map(({ question, label }) => html`
                           <button
                             key=${question}
@@ -364,23 +662,25 @@ function KeeperFilesView({ keeperName }: KeeperFilesTabProps) {
       </section>
 
       <section className="kp-files-pane kp-files-outline-pane kp-outline" aria-label="파일 개요">
-        ${openPath === null
+        ${openTarget === null || (openTarget.kind === 'shared' && !isOperator)
           ? html`<p className="kp-outline-note">파일을 열면 개요가 보여요.</p>`
-          : !isOperator
-            ? html`<p className="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있어요.</p>`
-            : !covered
-              ? html`<p className="kp-outline-note" data-testid="files-outline-no-server">${noLanguageServerText(openPath)}</p>`
-              : outlineAskedFor !== openPath
-                ? html`<p className="kp-outline-note">
-                    <button type="button" className="rich-code-btn" data-testid="files-outline-ask" onClick=${() => askOutline(openPath)}>개요 보기</button>
-                  </p>`
-                : html`<${OutlinePanel}
-                    observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(keeperName, openPath)).value}
-                    picked=${cursorLine}
-                    canJump=${true}
-                    onPick=${pickLine}
-                    onRetry=${() => void loadOutline(keeperName, openPath, 'manual')}
-                  />`}
+          : openShared !== null
+            ? html`<p className="kp-outline-note" data-testid="files-outline-shared">공유 스토리지 파일은 언어 서버 개요를 쓰지 않아요.</p>`
+            : !isOperator
+              ? html`<p className="kp-outline-note" data-testid="files-outline-operator-only">개요는 운영자 세션에서만 볼 수 있어요.</p>`
+              : !covered
+                ? html`<p className="kp-outline-note" data-testid="files-outline-no-server">${noLanguageServerText(openPath!)}</p>`
+                : outlineAskedFor !== openPath
+                  ? html`<p className="kp-outline-note">
+                      <button type="button" className="rich-code-btn" data-testid="files-outline-ask" onClick=${() => askOutline(openPath!)}>개요 보기</button>
+                    </p>`
+                  : html`<${OutlinePanel}
+                      observed=${resourceCache.observe<readonly OutlineSymbol[]>(outlineKey(keeperName, openPath!)).value}
+                      picked=${cursorLine}
+                      canJump=${true}
+                      onPick=${pickLine}
+                      onRetry=${() => void loadOutline(keeperName, openPath!, 'manual')}
+                    />`}
       </section>
     </div>
   `

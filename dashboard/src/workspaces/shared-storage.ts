@@ -1,5 +1,17 @@
 import { useEffect } from 'react'
 import { graphql } from 'relay-runtime'
+import type {
+  KeeperSharedStorageSummaryQuery,
+  KeeperSharedStorageSummaryQuery$data,
+} from '../__generated__/KeeperSharedStorageSummaryQuery.graphql'
+import type {
+  SharedStorageEntriesQuery,
+  SharedStorageEntriesQuery$data,
+} from '../__generated__/SharedStorageEntriesQuery.graphql'
+import type {
+  SharedStorageFileQuery,
+  SharedStorageFileQuery$data,
+} from '../__generated__/SharedStorageFileQuery.graphql'
 import type { SharedStorageQuery, SharedStorageQuery$data, SharedStorageVolumeLevel } from '../__generated__/SharedStorageQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../config/constants'
 import { authSession, canAccessAdmin, isEpochCurrent, sessionEpoch } from '../core/auth'
@@ -60,7 +72,60 @@ const query = graphql`
   }
 `
 
+const summaryQuery = graphql`
+  query KeeperSharedStorageSummaryQuery {
+    sharedStorage {
+      name
+      backend
+      directoryVerified
+      grants {
+        keeperName
+        access
+        identity
+      }
+    }
+  }
+`
+
+const entriesQuery = graphql`
+  query SharedStorageEntriesQuery($directory: [String!], $keeperName: String!, $storage: String!) {
+    sharedStorageEntries(directory: $directory, keeperName: $keeperName, storage: $storage) {
+      storage
+      directory
+      directories
+      files {
+        name
+        bytes
+      }
+      unavailable
+    }
+  }
+`
+
+const fileQuery = graphql`
+  query SharedStorageFileQuery(
+    $directory: [String!]
+    $keeperName: String!
+    $name: String!
+    $storage: String!
+  ) {
+    sharedStorageFile(directory: $directory, keeperName: $keeperName, name: $name, storage: $storage) {
+      storage
+      directory
+      name
+      bytes
+      sha256
+      binary
+      content
+    }
+  }
+`
+
 type Inventory = SharedStorageQuery$data
+export type SharedStorageSummary = KeeperSharedStorageSummaryQuery$data
+export type SharedStorageSummaryFolder = SharedStorageSummary['sharedStorage'][number]
+export type SharedStorageDirectoryListing = SharedStorageEntriesQuery$data['sharedStorageEntries']
+export type SharedStorageFileRead = SharedStorageFileQuery$data['sharedStorageFile']
 export type SharedFolder = Inventory['sharedStorage'][number]
 export type SharedFolderS3 = NonNullable<SharedFolder['s3']>
 export type SharedFolderS3Provider = SharedFolderS3['provider']
@@ -70,11 +135,18 @@ export type StorageAddon = Inventory['sharedStorageAddons'][number]
 export type StoragePreset = Inventory['sharedStoragePresets'][number]
 
 const key = 'admin:shared-storage'
+const summaryKey = 'admin:shared-storage:summary'
+const SHARED_STORAGE_TOPIC = 'shared-storage'
+const SUMMARY_TTL_MS = 15_000
+const BROWSE_TTL_MS = 15_000
 
 // The host CLI does not emit a configuration event. Recheck on entry, after
 // observer invalidation and on demand. Keep only retryable failures' prior data.
 export async function loadSharedStorage(reason: 'mount' | 'manual' | 'sse'): Promise<Observed<Inventory>> {
   if (!canAccessAdmin(authSession.peek())) return observedAbsent()
+  if (reason === 'manual' || reason === 'sse') {
+    resourceCache.invalidateTopic(SHARED_STORAGE_TOPIC)
+  }
   return resourceCache.fetch<Inventory>(
     key,
     async signal => {
@@ -82,6 +154,100 @@ export async function loadSharedStorage(reason: 'mount' | 'manual' | 'sse'): Pro
       return result.ok ? ok(result.value) : result
     },
     { reason, ttlMs: 0, retainOnRetryableError: true },
+  )
+}
+
+export async function loadKeeperSharedStorageSummary(
+  reason: 'mount' | 'manual' | 'sse',
+): Promise<Observed<SharedStorageSummary>> {
+  if (!canAccessAdmin(authSession.peek())) return observedAbsent()
+  return resourceCache.fetch<SharedStorageSummary>(
+    summaryKey,
+    async signal => {
+      const result = await fetchRelayQuery<KeeperSharedStorageSummaryQuery>(
+        summaryQuery,
+        {},
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      )
+      return result.ok ? ok(result.value) : result
+    },
+    { reason, ttlMs: SUMMARY_TTL_MS, topics: [SHARED_STORAGE_TOPIC], retainOnRetryableError: true },
+  )
+}
+
+export function useKeeperSharedStorageSummary(): Observed<SharedStorageSummary> {
+  const allowed = canAccessAdmin(authSession.value)
+  const epoch = sessionEpoch.value
+  useEffect(() => {
+    if (!allowed) return
+    void loadKeeperSharedStorageSummary('mount')
+    return subscribeObserverReconnect(() => {
+      if (isEpochCurrent(epoch)) {
+        resourceCache.invalidateTopic(SHARED_STORAGE_TOPIC)
+        void loadKeeperSharedStorageSummary('sse')
+      }
+    })
+  }, [allowed, epoch])
+  return allowed ? resourceCache.observe<SharedStorageSummary>(summaryKey).value : observedAbsent()
+}
+
+export function sharedStorageEntriesKey(
+  keeperName: string,
+  storage: string,
+  directory: readonly string[],
+): string {
+  return `keepers:shared-storage:entries:${JSON.stringify([keeperName, storage, directory])}`
+}
+
+export function loadSharedStorageEntries(
+  keeperName: string,
+  storage: string,
+  directory: readonly string[],
+  reason: 'mount' | 'manual',
+): Promise<Observed<SharedStorageDirectoryListing>> {
+  if (!canAccessAdmin(authSession.peek())) return Promise.resolve(observedAbsent())
+  return resourceCache.fetch<SharedStorageDirectoryListing>(
+    sharedStorageEntriesKey(keeperName, storage, directory),
+    async signal => {
+      const result = await fetchRelayQuery<SharedStorageEntriesQuery>(
+        entriesQuery,
+        { keeperName, storage, directory: [...directory] },
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      )
+      return result.ok ? ok(result.value.sharedStorageEntries) : result
+    },
+    { ttlMs: BROWSE_TTL_MS, topics: [SHARED_STORAGE_TOPIC], reason },
+  )
+}
+
+export function sharedStorageFileKey(
+  keeperName: string,
+  storage: string,
+  directory: readonly string[],
+  name: string,
+): string {
+  return `keepers:shared-storage:file:${JSON.stringify([keeperName, storage, directory, name])}`
+}
+
+export function loadSharedStorageFile(
+  keeperName: string,
+  storage: string,
+  directory: readonly string[],
+  name: string,
+  reason: 'mount' | 'manual',
+): Promise<Observed<SharedStorageFileRead>> {
+  if (!canAccessAdmin(authSession.peek())) return Promise.resolve(observedAbsent())
+  return resourceCache.fetch<SharedStorageFileRead>(
+    sharedStorageFileKey(keeperName, storage, directory, name),
+    async signal => {
+      const result = await fetchRelayQuery<SharedStorageFileQuery>(
+        fileQuery,
+        { keeperName, storage, directory: [...directory], name },
+        { signal, timeoutMs: DEFAULT_GET_TIMEOUT_MS },
+      )
+      return result.ok ? ok(result.value.sharedStorageFile) : result
+    },
+    { ttlMs: BROWSE_TTL_MS, topics: [SHARED_STORAGE_TOPIC], reason },
   )
 }
 
@@ -101,7 +267,7 @@ export function useSharedStorage(workerState?: string): Observed<Inventory> {
   return allowed ? resourceCache.observe<Inventory>(key).value : observedAbsent()
 }
 
-export function storageNotice(observed: Observed<Inventory>): string | null {
+export function storageNotice<T>(observed: Observed<T>): string | null {
   switch (observed.kind) {
     case 'loading':
     case 'unreported': return '공유 폴더를 확인하는 중…'
@@ -115,7 +281,7 @@ export function storageNotice(observed: Observed<Inventory>): string | null {
   }
 }
 
-export function accessLabel({ access }: StorageGrant | AddonGrant): string {
+export function accessLabel({ access }: { readonly access: StorageGrant['access'] }): string {
   switch (access) {
     case 'READ': return '읽기'
     case 'READ_WRITE': return '읽기 · 추가'
@@ -130,7 +296,7 @@ export function addonWarning(grant: AddonGrant, running: readonly StorageAddon[]
   return null
 }
 
-export function identityWarning({ identity }: StorageGrant): string | null {
+export function identityWarning({ identity }: { readonly identity: StorageGrant['identity'] }): string | null {
   switch (identity) {
     case 'CURRENT': return null
     case 'REPLACED': return '동명 Keeper로 교체됨 · 권한 없음'

@@ -2065,6 +2065,134 @@ id = "cinema" """))
         history = (await self._panel_inbox_entry(third))["thread_history"]
         self.assertEqual([s["id"] for s in history], [q1, song, *expected])
 
+    async def _withdraw_first_prepared_reply(self, first):
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        result = await self._call_keeper("guest-c", "radio_panel_withdraw", {
+            "ask_id": first["panel_ask"]["ask_id"]})
+        self.assertFalse(result["isError"], result)
+
+    async def test_prepared_history_retraction_stops_the_quoted_answer_but_keeps_its_question(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        one = await self.answer_panel(first)
+        history = (await self._panel_inbox_entry(second))["thread_history"]
+        self.assertEqual(history[-2]["id"], one["id"])
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+            "text": "As I said, " + history[-2]["text"]})
+        self.assertFalse(result["isError"], result)
+        two = result["structuredContent"]["segment"]
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [first["voice_segment"]["id"], one["id"], second["voice_segment"]["id"], two["id"]])
+        await self._withdraw_first_prepared_reply(first)
+        self.assertEqual(await self._prepared_decisions("host-a"), [])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(two["id"])["status"], "cancelled")
+        self.assertIsNone(self.store.get_segment(two["id"])["started_at"])
+
+    async def test_prepared_history_does_not_link_a_different_guests_reply(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first, guest="host-b")
+        await self.answer_panel(first)
+        history = (await self._panel_inbox_entry(second, "host-b"))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [second["voice_segment"]["id"]])
+        result = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+            "text": "피아노에 집중해 보세요."})
+        self.assertFalse(result["isError"], result)
+        await self._withdraw_first_prepared_reply(first)
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], result["structuredContent"]["segment"]["id"])
+
+    async def test_prepared_history_does_not_link_an_earlier_submission_scheduled_after_the_question(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.finish_current()
+        second = await self._prepared_followup(first)
+        self.now += 1
+        late = await self.answer_panel(first)
+        ready = await self.answer_panel(second)
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [second["voice_segment"]["id"], ready["id"], late["id"]])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], ready["id"])
+
+    async def test_prepared_history_retraction_during_render_allows_a_fresh_reply(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        await self.answer_panel(first)
+        render = self.voice.synthesize
+
+        async def retract(*args, **kwargs):
+            await self._withdraw_first_prepared_reply(first)
+            return await render(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", side_effect=retract):
+            result = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+                "text": "아까 그 베이스 말이에요."})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "open")
+        fresh = await self.answer_panel(second)
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], fresh["id"])
+
+    async def test_prepared_history_retraction_blocks_the_next_voice_provider(self):
+        from voice import DialogueVoices
+
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        await self.answer_panel(first)
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.config.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
+
+        async def unavailable(*args, **kwargs):
+            await self._withdraw_first_prepared_reply(first)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=unavailable) as render:
+            result = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+                "text": "그 베이스가 참 좋았죠."})
+            self.assertTrue(result["isError"])
+            render.assert_awaited_once()
+        self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "open")
+
+    async def test_prepared_history_retraction_cancels_indirect_unplayed_replies(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        third = await self._prepared_followup(second)
+        one = await self.answer_panel(first)
+        two = await self.answer_panel(second)
+        await self.finish_current()
+        self.assertEqual((await self.finish_current())["id"], one["id"])
+        # The first answer is on air. Only the second is still a private source.
+        three = await self.answer_panel(third)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        for reply in (two, three):
+            self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [second["voice_segment"]["id"], third["voice_segment"]["id"]])
+        self.assertIsNone(self.store.db.execute("SELECT 1 FROM prepared_reply_sources").fetchone())
+
+    async def test_prepared_history_releases_references_after_full_playout(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        one = await self.answer_panel(first)
+        two = await self.answer_panel(second)
+        for expected in (first["voice_segment"], one, second["voice_segment"]):
+            self.assertEqual((await self.finish_current())["id"], expected["id"])
+        self.assertIsNone(self.store.db.execute("SELECT 1 FROM prepared_reply_sources").fetchone())
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], two["id"])
+
     async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):
         self.air.wired_outputs.discard("panel-guest-c")
         await self._question_during_music()

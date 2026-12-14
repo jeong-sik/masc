@@ -2882,6 +2882,12 @@ class AirEngine:
 
         issued = self._programme_key(ch, ts)
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
+        # Freeze only the private answers this guest could see at submission.
+        # A late answer or a retry can have a different playout order.
+        sources = ()
+        if preparing and ask["turn_index"] > 1:
+            sources = tuple(s["id"] for s in self.inbox_history(ask, ts, preparing=True)
+                            if s["is_panel"] and s["started_at"] is None)
         timing = None
         if renderer := self.speaker_voice(speaker, dialogue=True):
             question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
@@ -2900,6 +2906,7 @@ class AirEngine:
 
         def eligible():
             check = float(self.clock()) if now is None else now
+            self.store.check_prepared_sources(sources, check)
             check_callout(self.config.station, check)
             current = self.store.get_panel_ask(aid)
             return bool(current and current["guest"] == speaker and
@@ -2932,6 +2939,7 @@ class AirEngine:
             if not audio_file:
                 raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
+                self.store.check_prepared_sources(sources, post_ts)
                 if not self.store.panel_reply_allowed(aid, post_ts - st_post.panel_ask_timeout_seconds):
                     raise ValueError("Panel ask expired or closed while synthesizing")
                 seg = self.store.enqueue_segment(
@@ -2953,6 +2961,7 @@ class AirEngine:
                 )
                 if not ok:
                     raise ValueError("Panel ask was withdrawn or closed while synthesizing")
+                self.store.attach_prepared_sources(seg["id"], sources)
                 self._check_panel_room(ch_post, seg, post_ts)
                 reply_payload: dict = {
                     "channel": ch_id,

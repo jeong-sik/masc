@@ -218,6 +218,33 @@ CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel
 CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
     WHERE state IN ('declined','expired');
 
+-- Only pending, private references between a guest's own recordings.
+-- A finished source is public. A cancelled source also retires any
+-- unplayed reply that could repeat it, including indirect quotations.
+CREATE TABLE IF NOT EXISTS prepared_reply_sources (
+    source_id TEXT NOT NULL REFERENCES segments(id),
+    reply_id TEXT NOT NULL REFERENCES segments(id),
+    PRIMARY KEY(source_id, reply_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_prepared_reply ON prepared_reply_sources(reply_id);
+CREATE TRIGGER IF NOT EXISTS retire_prepared_reply_sources AFTER UPDATE OF status ON segments
+WHEN NEW.is_panel=1 AND NEW.status IN ('finished','cancelled','failed','skipped')
+    AND EXISTS (SELECT 1 FROM prepared_reply_sources WHERE source_id=NEW.id OR reply_id=NEW.id)
+BEGIN
+    UPDATE segments SET status='cancelled' WHERE status='queued' AND id IN (
+        WITH RECURSIVE affected(id) AS (
+            SELECT reply_id FROM prepared_reply_sources WHERE source_id=NEW.id AND NEW.status!='finished'
+            UNION
+            SELECT r.reply_id FROM prepared_reply_sources r JOIN affected a ON r.source_id=a.id
+        )
+        SELECT id FROM affected
+    );
+    DELETE FROM prepared_reply_sources WHERE source_id=NEW.id OR reply_id=NEW.id;
+    DELETE FROM prepared_reply_sources WHERE NEW.status!='finished' AND EXISTS (
+        SELECT 1 FROM segments WHERE id=reply_id AND status='cancelled'
+    );
+END;
+
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
@@ -2030,6 +2057,23 @@ class RadioStore:
                 return pairs
             pairs.append((self.get_segment(questions[segment["id"]]), segment))
         return []  # The follow-up left the queue.
+
+    def check_prepared_sources(self, sources: tuple[str, ...], now: float):
+        if sources and self.db.execute(
+            """SELECT 1 FROM json_each(?) ref LEFT JOIN segments s ON s.id=ref.value
+               WHERE s.id IS NULL OR s.status IN ('cancelled','failed','skipped')
+                  OR (s.status='queued' AND s.created_at<?) LIMIT 1""",
+            (json.dumps(sources), self.queue_cutoff(now)),
+        ).fetchone():
+            raise ValueError("Earlier prepared reply retired. Read radio_inbox again before answering.")
+
+    def attach_prepared_sources(self, reply_id: str, sources: tuple[str, ...]):
+        if sources:
+            self.db.execute(
+                """INSERT INTO prepared_reply_sources(source_id,reply_id)
+                   SELECT s.id, ? FROM json_each(?) ref JOIN segments s ON s.id=ref.value
+                   WHERE s.status IN ('queued','playing')""", (reply_id, json.dumps(sources)),
+            )
 
     # ---- Listener Requests & Reactions ----
 

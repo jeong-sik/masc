@@ -156,7 +156,8 @@ let test_task_inject_executes_after_confirmation () =
 
 let test_pending_confirmation_mutations_invalidate_snapshot_views () =
   Eio_main.run @@ fun env ->
-  Eio_guard.enable ();
+  (* Scoped: a later test of this run takes its mutexes before Eio runs. *)
+  Masc_test_deps.with_server_eio_ready @@ fun () ->
   ensure_fs env;
   Eio.Switch.run @@ fun sw ->
   let base_dir = temp_dir () in

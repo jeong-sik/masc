@@ -926,8 +926,12 @@ let test_followup_matches_committed_answer_input_tool_rows () =
     ~keeper_turn_id:17 ~answer_source_ids:[source] ();
   Keeper_tool_call_log.set_turn_context ~cell:interleaved ~trace_id:"other-trace"
     ~keeper_turn_id:18 ~answer_source_ids:[other_source] ();
+  (* [Sys.opaque_identity] makes each call build its own record. With
+     [create] inlined and every field constant, the compiler may build the
+     record once and hand that one block to every call; the log tells
+     invocations apart by [==], so two calls would be one invocation. *)
   let invocation () = Agent_core.Tool_contract.Invocation.create
-      ~tool_use_id:"repeated-provider-id" ~turn:1
+      ~tool_use_id:"repeated-provider-id" ~turn:(Sys.opaque_identity 1)
       ~schedule:{planned_index=0;batch_index=0;batch_size=1;execution_mode=Serial}
       ~completion:Agent_core.Tool_contract.Continue_after_success in
   let emit ?disposition ~invocation ~cell ~keeper_name ~execution_id ~wire_outcome () =

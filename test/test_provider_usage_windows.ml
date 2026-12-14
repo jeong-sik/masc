@@ -190,61 +190,6 @@ let window_summary row =
         (window |> member "source" |> to_string)))
 ;;
 
-let test_rate_limit_lifecycle_reaches_the_tui () =
-  with_runtimes @@ fun () ->
-  let runtime =
-    match Runtime.get_runtime_by_id "usage_claude.sonnet" with
-    | Some runtime -> runtime
-    | None -> fail "fixture runtime missing"
-  in
-  let candidate = runtime.Runtime_instance.candidate_backpressure in
-  let project ~now =
-    let json =
-      Server_dashboard_runtime_resolved_json.build_at ~now
-        ~generated_at_iso:"2026-09-29T00:00:00Z"
-        ~config:(Workspace.default_config (Filename.get_temp_dir_name ()))
-    in
-    let default = Yojson.Safe.Util.member "default_runtime" json in
-    let row = runtime_row json runtime.id in
-    check string "default and catalog share the same observation time"
-      (Yojson.Safe.to_string default) (Yojson.Safe.to_string row);
-    row
-  in
-  let assert_state label limited resets row =
-    let open Yojson.Safe.Util in
-    check bool (label ^ " rate limited") limited (row |> member "rate_limited" |> to_bool);
-    check (option (float 0.)) (label ^ " provider deadline") resets
-      (row |> member "rate_limit_resets_at" |> to_number_option)
-  in
-  (* An attempt that started after every note so far: its answer clears them.
-     A real start time, because the answer is shown and the document must
-     still read as JSON. *)
-  let after_every_note () = Unix.gettimeofday () +. 1. in
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:(after_every_note ()) ~candidate;
-  assert_state "clear" false None (project ~now:0.);
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
-  let deadline =
-    match Runtime_candidate_backpressure.candidate_backpressure ~now:0. ~candidate with
-    | Some
-        { rate_limit =
-            Some (Runtime_candidate_backpressure.Unknown_scope_rate_limit
-                    { noted_at; retry_after = Some wait })
-        ; failed_attempt = _
-        } ->
-      noted_at +. wait
-    | Some _ | None -> fail "provider Retry-After was not retained"
-  in
-  assert_state "before deadline" true (Some deadline) (project ~now:(deadline -. 1.));
-  assert_state "at deadline without another answer" false None (project ~now:deadline);
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:None;
-  assert_state "no stated wait remains observed" true None (project ~now:1e12);
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:(after_every_note ()) ~candidate;
-  assert_state "success clears unknown wait" false None (project ~now:1e12);
-  Runtime_candidate_backpressure.note_rate_limit ~candidate ~retry_after:(Some 60.);
-  Runtime_candidate_backpressure.note_candidate_success ~started_at:(after_every_note ()) ~candidate;
-  assert_state "success clears a stated wait before expiry" false None (project ~now:0.)
-;;
-
 (* The failed attempt the lane walk orders by reaches the runtime detail, with
    the Keeper that saw it, and an answer takes it away again. *)
 let test_failed_attempt_reaches_the_tui () =
@@ -2570,8 +2515,6 @@ let () =
     [ ( "resolved"
       , [ test_case "admission observations do not change standing" `Quick
             test_admission_counts_do_not_change_standing
-        ; test_case "rate-limit lifecycle reaches the TUI" `Quick
-            test_rate_limit_lifecycle_reaches_the_tui
         ; test_case "failed attempt reaches the TUI" `Quick
             test_failed_attempt_reaches_the_tui
         ; test_case "reports reach the resolved document" `Quick

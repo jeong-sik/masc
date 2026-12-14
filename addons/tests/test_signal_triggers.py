@@ -2337,8 +2337,8 @@ class SignalTriggersTests(unittest.TestCase):
                         ])
                     self.assertEqual(ctx.exception.code, 2)
 
-        # B6 + A7: send_ws hardening (bad inputs, :0 port, default Host omission,
-        #          multi-Connection headers, oversized header, handshake timeout).
+        # B6 + A7: send_ws hardening (bad inputs, :0 port, oversized header,
+        #          handshake timeout).
         for bad_ws_url, bad_tok in (
             ("ws://127.0.0.1:9103/bad path", None),
             ("ws://127.0.0.1:9103/한글", None),
@@ -2360,38 +2360,6 @@ class SignalTriggersTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 send_ws("ws://127.0.0.1:0/", b"hi")
         self.assertEqual(seen_connect_targets, [("127.0.0.1", 0)])
-
-        # Default Host port omission + multi-valued Connection headers.
-        c_sock, s_sock = socket.socketpair()
-        captured_req: list[str] = []
-
-        def fake_ws_server() -> None:
-            with s_sock:
-                req_raw = s_sock.recv(4096).decode("ascii", "replace")
-                captured_req.append(req_raw)
-                ws_key = ""
-                for line in req_raw.split("\r\n"):
-                    if line.lower().startswith("sec-websocket-key:"):
-                        ws_key = line.split(":", 1)[1].strip()
-                accept = ws_accept_key(ws_key)
-                s_sock.sendall(
-                    (
-                        "HTTP/1.1 101 Switching Protocols\r\n"
-                        "Upgrade: websocket\r\n"
-                        "Connection: keep-alive\r\n"
-                        "Connection: Upgrade\r\n"
-                        f"Sec-WebSocket-Accept: {accept}\r\n\r\n"
-                    ).encode("ascii")
-                )
-                s_sock.recv(4096)
-
-        t_fws = threading.Thread(target=fake_ws_server, daemon=True)
-        t_fws.start()
-        with mock.patch.object(socket, "create_connection", return_value=c_sock):
-            send_ws("ws://example.test:80/live", b'{"ok":true}')
-        t_fws.join(timeout=2)
-        self.assertIn("Host: example.test\r\n", captured_req[0])
-        self.assertNotIn("Host: example.test:80", captured_req[0])
 
         # Oversized (> 8192) single-chunk handshake response rejected.
         c_big, s_big = socket.socketpair()

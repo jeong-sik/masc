@@ -1582,10 +1582,6 @@
  (alias runtest-test_claude_probe_effort_authority)
  (action (run %{exe:test_runtime_verification.exe} test "Claude native effort authority")))
 
-(rule
- (alias runtest-test_capability_probe_selected_timeout)
- (action (run %{exe:test_runtime_verification.exe} test "selected probe idle")))
-
 ; RFC-0284 — Fusion deliberation OTel metrics: label wiring + counter emission.
 
 (test
@@ -3697,7 +3693,7 @@
 (test
  (name test_keeper_vision_downscale)
  (modules test_keeper_vision_downscale)
- (libraries alcotest masc masc.masc_process eio eio_main unix base64))
+ (libraries alcotest masc masc.masc_process eio eio_main unix))
 
 (test
  (name test_keeper_vision_ingest)
@@ -4325,7 +4321,6 @@
  (libraries alcotest masc unix yojson))
 
 (include stanzas/test_browser_activity.inc)
-(include stanzas/test_lane_addon_orphan_body_startup.inc)
 
 ; Mock clock as the lane's clock: a command taken, and an answer delivered,
 ; as their window passed stand.

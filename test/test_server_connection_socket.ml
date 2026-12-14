@@ -51,7 +51,15 @@ let with_tcp_connection run =
   let listening =
     Eio.Net.listen net ~sw ~reuse_addr:true ~backlog:1 (`Tcp (Eio.Net.Ipaddr.V4.loopback, 0))
   in
-  let peer = Eio.Net.connect ~sw net (Eio.Net.listening_addr listening) in
+  (* The peer's receive buffer is set before it connects, so the window it
+     offers is small: what the server writes past it stays queued at the
+     server, where a cut finds it. *)
+  let peer =
+    let fd = Unix.socket ~cloexec:true Unix.PF_INET Unix.SOCK_STREAM 0 in
+    Unix.setsockopt_int fd Unix.SO_RCVBUF (4 * kib);
+    Unix.connect fd (Eio_unix.Net.sockaddr_to_unix (Eio.Net.listening_addr listening));
+    Eio_unix.Net.import_socket_stream ~sw ~close_unix:true fd
+  in
   let accepted, client_addr = Eio.Net.accept ~sw listening in
   small_send_buffer accepted;
   let serve handler =
@@ -210,6 +218,10 @@ let test_cut_connection_is_reset_when_closed () =
     let sent =
       ending_of ~sw (fun () -> Eio.Flow.write socket [ Cstruct.create (16 * 1024 * kib) ])
     in
+    (* Its first byte at the peer shows the write has reached the kernel.
+       A cut before that found an empty queue on Linux: the FIN went out
+       first and the peer read the end of the stream. *)
+    let (_ : int) = Eio.Flow.single_read peer (Cstruct.create 1) in
     Eio_mock.Clock.set_time clock bound;
     check ending "at the bound the write ended" Ended (Eio.Promise.await_exn sent));
   check peer_end "the peer is reset" Peer_reset (end_of peer (Cstruct.create (64 * kib)))

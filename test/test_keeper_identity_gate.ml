@@ -184,8 +184,13 @@ let transports_of_post send =
   ; endpoint_post = never_endpoint_post
   }
 
+(* [Sys.opaque_identity] makes each call build its own record. With
+   [create] inlined and every field constant, the compiler may build the
+   record once and hand that one block to every call; the log tells
+   invocations apart by [==], so two calls would be one invocation. *)
 let invocation () =
-  Agent_core.Tool_contract.Invocation.create ~tool_use_id:"identity-call-fixture" ~turn:1
+  Agent_core.Tool_contract.Invocation.create ~tool_use_id:"identity-call-fixture"
+    ~turn:(Sys.opaque_identity 1)
     ~completion:Agent_core.Tool_contract.Continue_after_success
     ~schedule:{ planned_index = 0; batch_index = 0; batch_size = 1;
                 execution_mode = Agent_core.Tool_contract.Serial }

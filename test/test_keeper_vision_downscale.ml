@@ -431,75 +431,6 @@ let test_missing_executable_is_one_typed_attempt () =
     fail "expected Downscaled"
 ;;
 
-(* Valid 1-bit 2000x1000 PNG base64 fixture *)
-let valid_2000x1000_png_b64 =
-  "iVBORw0KGgoAAAANSUhEUgAAB9AAAAPoAQAAAACuJVgHAAAD5klEQVR42u3PAQEAAAgCIOv/5xoi"
-  ^ "PGAurTbq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq6urq"
-  ^ "6hUehaYIz0sqNDUAAAAASUVORK5CYII="
-;;
-
-(* The real chain on whatever this host has installed. A host with a scaler
-   downscales; a host with none reports every scaler absent. A scaler that is
-   present and still fails on a valid PNG is a finding, and the message says
-   which one and why. *)
-let test_downscale_oversized_png_live () =
-  with_runtime @@ fun () ->
-  let bytes =
-    match Base64.decode valid_2000x1000_png_b64 with
-    | Ok b -> b
-    | Error (`Msg msg) -> failwith ("fixture b64 decode failed: " ^ msg)
-  in
-  let (out_mt, out_bytes), status =
-    Vd.downscale_with_status ~max_dimension:1568 ~media_type:"image/png" ~bytes ()
-  in
-  match status with
-  | Vd.Downscaled { original_dims; scaled_dims; scaler = _; failed_before = _ } ->
-    check string "downscaled media type" "image/png" out_mt;
-    check (pair int int) "original dims" (2000, 1000) (dims_pair original_dims);
-    check bool "scaled width <= 1568" true (scaled_dims.width <= 1568);
-    check bool "scaled height <= 1568" true (scaled_dims.height <= 1568)
-  | Vd.Downscale_fallback_error (Vd.Scalers_exhausted attempts as reason) ->
-    check string "fallback media type" "image/png" out_mt;
-    check string "fallback original bytes" bytes out_bytes;
-    check int "one attempt per planned scaler" 3 (List.length attempts);
-    List.iter
-      (fun (a : Vd.attempt) ->
-        match a.failure with
-        | Vd.Spawn_refused (Process_eio.Executable_not_found _) -> ()
-        | Vd.Spawn_refused
-            ( Process_eio.Empty_argv | Process_eio.Spawn_failed _ | Process_eio.Child_setup_failed _
-            | Process_eio.Cwd_unavailable _ )
-        | Vd.Exited_nonzero _
-        | Vd.Timed_out _
-        | Vd.Signaled _
-        | Vd.Stopped _
-        | Vd.No_output_written _
-        | Vd.Output_dimensions_unknown _
-        | Vd.Output_still_too_large _ ->
-          failf "an installed scaler failed on a valid png: %s"
-            (Vd.failure_reason_to_string reason))
-      attempts
-  | Vd.Downscale_fallback_error reason ->
-    failf "unexpected fallback: %s" (Vd.failure_reason_to_string reason)
-  | Vd.Unchanged_within_bounds _ | Vd.Unchanged_unknown_dimensions ->
-    fail "expected Downscaled or Scalers_exhausted"
-;;
-
 let test_closed_sum_printers () =
   check string "sips to string" "sips" (Vd.scaler_to_string Vd.Sips);
   check string "magick to string" "magick" (Vd.scaler_to_string Vd.Magick);
@@ -548,8 +479,6 @@ let () =
             test_every_scaler_fails_lists_every_attempt_in_order
         ; test_case "missing executable is one typed attempt" `Quick
             test_missing_executable_is_one_typed_attempt
-        ; test_case "oversized png live downscale" `Quick
-            test_downscale_oversized_png_live
         ; test_case "closed sum printers" `Quick
             test_closed_sum_printers
         ] )

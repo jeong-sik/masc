@@ -1243,3 +1243,125 @@ Theorem old_binding_alone past :
 Proof. destruct past; reflexivity. Qed.
 
 End VerdictArchive.
+
+(** Compare two observations about the same occurrence at one Keeper.
+    The lower local admission may precede another admission only after a
+    transfer. Projection order, time and the remote revision do not rank
+    the local admissions. Ties require the very same disposition. *)
+Module Generation.
+Inductive choice := Keep | Replace | Conflict.
+
+Section Order.
+Context {A : Type} (before : A -> A -> bool).
+
+Definition select (left right : A) (forward_left forward_right : bool)
+                  (identical compatible : unit -> bool) :=
+  if before left right then
+    if forward_left && compatible tt then Replace else Conflict
+  else if before right left then
+    if forward_right && compatible tt then Keep else Conflict
+  else if identical tt then Keep else Conflict.
+
+Theorem replace_iff left right f g exact compatible :
+  select left right f g exact compatible = Replace <->
+  before left right = true /\ f = true /\ compatible tt = true.
+Proof.
+  unfold select. destruct (before left right), (before right left),
+    f, g, (exact tt), (compatible tt); simpl; intuition congruence.
+Qed.
+
+Theorem cannot_replace_terminal left right g exact compatible :
+  select left right false g exact compatible <> Replace.
+Proof. intros H. apply replace_iff in H. intuition discriminate. Qed.
+
+Hypothesis irreflexive : forall x, before x x = false.
+Hypothesis asymmetric : forall x y, before x y = true -> before y x = false.
+Hypothesis transitive : forall x y z, before x y = true -> before y z = true -> before x z = true.
+
+Theorem same_generation x f g exact compatible :
+  select x x f g exact compatible = if exact tt then Keep else Conflict.
+Proof. unfold select. now rewrite irreflexive. Qed.
+
+Theorem order_independent old recent f exact compatible :
+  before old recent = true -> compatible tt = true ->
+  select old recent true f exact compatible = Replace /\
+  select recent old f true exact compatible = Keep.
+Proof.
+  intros Lt Match. unfold select. rewrite Lt, (asymmetric _ _ Lt), Match.
+  auto.
+Qed.
+
+Theorem late_terminal_conflict old recent f exact compatible :
+  before old recent = true ->
+  select recent old f false exact compatible = Conflict.
+Proof. intro Lt. unfold select. now rewrite Lt, (asymmetric _ _ Lt). Qed.
+
+Theorem different_sources old recent f g exact compatible :
+  before old recent = true -> compatible tt = false ->
+  select old recent f g exact compatible = Conflict /\
+  select recent old g f exact compatible = Conflict.
+Proof.
+  intros Lt Ne. unfold select. rewrite Lt, (asymmetric _ _ Lt), Ne.
+  destruct f; auto.
+Qed.
+
+Theorem multiple_returns old middle recent f exact compatible :
+  before old middle = true -> before middle recent = true ->
+  compatible tt = true ->
+  select recent middle f true exact compatible = Keep /\
+  select recent old f true exact compatible = Keep.
+Proof.
+  intros L M Match.
+  split; [apply (proj2 (order_independent _ _ f exact compatible M Match)) |
+    apply (proj2 (order_independent _ _ f exact compatible (transitive _ _ _ L M) Match))].
+Qed.
+End Order.
+End Generation.
+
+(** A request can reuse a target observation only when it followed the
+    observation of the delegating owner. Cross-file disagreement can
+    reflect two different instants. Re-read that path once. Do not turn
+    an unreadable owner or a persistent disagreement into absence. *)
+Module Observation.
+Definition reusable {A} (before : A -> A -> bool) fresh source observed :=
+  negb fresh && before source observed.
+
+Theorem reuse_iff {A} (before : A -> A -> bool) fresh source observed :
+  reusable before fresh source observed = true <->
+  fresh = false /\ before source observed = true.
+Proof. unfold reusable. rewrite andb_true_iff, negb_true_iff. reflexivity. Qed.
+
+Inductive failure (E : Type) := Unavailable (error : E) | Inconsistent (error : E).
+Arguments Unavailable {E} _.
+Arguments Inconsistent {E} _.
+
+Section Read.
+Context {A E : Type}.
+Variable read : bool -> Handoff.outcome A (failure E).
+Definition resolve :=
+  match read false with
+  | Handoff.Failed (Inconsistent _) => read true
+  | Handoff.Failed (Unavailable e) => Handoff.Failed (Unavailable e)
+  | Handoff.Stored value => Handoff.Stored value
+  end.
+
+Theorem stable value :
+  read false = Handoff.Stored value -> resolve = Handoff.Stored value.
+Proof. intro H. unfold resolve. now rewrite H. Qed.
+
+Theorem no_retry_for_io e :
+  read false = Handoff.Failed (Unavailable e) ->
+  resolve = Handoff.Failed (Unavailable e).
+Proof. intro H. unfold resolve. now rewrite H. Qed.
+
+Theorem reread e :
+  read false = Handoff.Failed (Inconsistent e) -> resolve = read true.
+Proof. intro H. unfold resolve. now rewrite H. Qed.
+
+Theorem confirmed_disagreement first last :
+  read false = Handoff.Failed (Inconsistent first) ->
+  read true = Handoff.Failed (Inconsistent last) ->
+  resolve = Handoff.Failed (Inconsistent last).
+Proof. intros H K. rewrite (reread first H). exact K. Qed.
+End Read.
+End Observation.

@@ -180,7 +180,7 @@ let confirm_schedule_receipt ~base_path ~path ~just_written =
   match C.confirm check operation with None -> Ok () | Some reason -> Error reason
 ;;
 
-let save_schedule_occurrence_receipt ~base_path ~keeper_name
+let save_schedule_occurrence_receipt ~state ~base_path ~keeper_name
       (receipt : Keeper_event_queue_state.transition_receipt) =
   let source = Keeper_event_queue_state.transition_source receipt.Keeper_event_queue_state.transition in
   match source.Keeper_event_queue.payload with
@@ -192,15 +192,15 @@ let save_schedule_occurrence_receipt ~base_path ~keeper_name
       schedule_occurrence_receipt_result ~base_path ~keeper_name ~occurrence_id
     in
     let compact = Keeper_event_queue_state.durable_of_projected_receipt receipt in
-    (match previous with
-     | Some previous ->
-       (match compact with
-        | Keeper_event_queue_state.Projected_witness witness when previous = witness ->
-          confirm_schedule_receipt ~base_path ~path ~just_written:false
-        | Keeper_event_queue_state.Projected_witness _
-        | Keeper_event_queue_state.Current_receipt _ ->
-          Error (Printf.sprintf "schedule occurrence receipt conflicts at %s" path))
-     | None ->
+    let decision = match previous, compact with
+      | None, Projected_witness _ -> Keeper_schedule_generation.Replace
+      | Some previous, Projected_witness incoming ->
+        Keeper_schedule_generation.retain ~state ~previous ~incoming
+      | _, Current_receipt _ -> Keeper_schedule_generation.Conflict in
+    (match decision with
+     | Keep -> confirm_schedule_receipt ~base_path ~path ~just_written:false
+     | Conflict -> Error (Printf.sprintf "schedule occurrence receipt conflicts at %s" path)
+     | Replace ->
        let* () =
          try Ok (Fs_compat.mkdir_p (Filename.dirname path)) with
          | Eio.Cancel.Cancelled _ as exn -> raise exn
@@ -619,7 +619,7 @@ let project_event_queue_transition_outbox_result
           match Keeper_event_queue_state.last_transition state with
           | None -> Ok ()
           | Some previous ->
-            save_schedule_occurrence_receipt ~base_path ~keeper_name previous
+            save_schedule_occurrence_receipt ~state ~base_path ~keeper_name previous
         in
         append_sources 0 stimuli)
     ~base_path

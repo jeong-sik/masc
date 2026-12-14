@@ -502,3 +502,45 @@ module VerdictArchive =
     in
     ReturnedVerdict.route eligible pending past evidence0
  end
+
+module Generation =
+ struct
+  type choice =
+  | Keep
+  | Replace
+  | Conflict
+
+  (** val select :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> (unit -> bool) ->
+      (unit -> bool) -> choice **)
+
+  let select before left right forward_left forward_right identical compatible =
+    if before left right
+    then if (&&) forward_left (compatible ()) then Replace else Conflict
+    else if before right left
+         then if (&&) forward_right (compatible ()) then Keep else Conflict
+         else if identical () then Keep else Conflict
+ end
+
+module Observation =
+ struct
+  (** val reusable : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 -> bool **)
+
+  let reusable before fresh source observed =
+    (&&) (negb fresh) (before source observed)
+
+  type 'e failure =
+  | Unavailable of 'e
+  | Inconsistent of 'e
+
+  (** val resolve :
+      (bool -> ('a1, 'a2 failure) result) -> ('a1, 'a2 failure) result **)
+
+  let resolve read =
+    match read false with
+    | Ok value -> Ok value
+    | Error reason ->
+      (match reason with
+       | Unavailable e -> Error (Unavailable e)
+       | Inconsistent _ -> read true)
+ end

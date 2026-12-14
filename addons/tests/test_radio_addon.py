@@ -282,6 +282,31 @@ class RadioStoreLookupTests(unittest.TestCase):
         store.cancel_queued("main")
         self.assertEqual(store.playout_identity("main"), last)
 
+    def test_station_fill_upgrade_recovers_only_recorded_automatic_plays(self):
+        store = self.store
+        with store.transaction():
+            for n, name in enumerate(("announced", "unregistered", "campaign", "interlude", "current")):
+                at = 100 + n * 10
+                seg = store.enqueue_segment(seg_id=name, speaker="station", kind=SegmentKind.SPOT,
+                                            title="Same title", duration=10, now=at)
+                store.start_segment(name, at)
+                if name != "unregistered":
+                    timed = name == "campaign"
+                    store.record_station_play(seg, "campaign" if timed else "bumper", at if timed else None, None)
+                if name != "current":
+                    store.finish_segment(name, now=at + 10)
+        store.db.executescript("""
+            DROP INDEX idx_segments_decision;
+            ALTER TABLE segments DROP COLUMN station_fill;
+        """)
+        reopened = RadioStore(store.state_dir)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.playout_identity("main"), [("campaign", "finished", 120, 130)])
+        self.assertNotIn("station_fill", reopened.current_segment("main"))
+        reopened.finish_segment("current", SegmentStatus.SKIPPED, now=141)
+        self.assertEqual(reopened.playout_identity("main"), [("current", "skipped", 140, 141)])
+        self.assertEqual(reopened.get_segment("unregistered")["title"], "Same title")
+
     def test_recent_track_ids_include_cutoff_and_all_pending_tracks_on_one_channel(self):
         store = self.store
         for tid in ("song0000001", "song0000002", "song0000003", "song0000004", "song0000005"):
@@ -4060,6 +4085,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertTrue(self.air.uses_station_breaks)
         await self.air.tick(self.now)
         self.assertIsNone(self.store.current_segment("main"))
+        self.worker = RadioWorker(self.store, self.config, self.search, self.air)
+        revision = self.air.queue_revision("host-a", "main", self.now)
         self.now += self.config.station.idle_spot_delay_seconds
         await self.air.tick(self.now)
         await self.air._standby["main"].pending
@@ -4067,6 +4094,11 @@ models = ["runtime", "eleven_flash_v2_5"]
         item = self.store.current_segment("main")
         self.assertEqual(item["kind"], "spot")
         self.assertEqual(item["text"], self.config.station.name)
+        result = await self._call_keeper("host-a", "radio_search", {
+            "query": "Cinema", "channel": "main", "source": "catalog", "queue_revision": revision,
+        })
+        self.assertFalse(result["isError"], result)
+        self.assertGreater(result["structuredContent"]["count"], 0)
 
     async def test_station_breaks_fallback_respects_delay_panel_cooldown_and_clock(self):
         self._add_substitute()

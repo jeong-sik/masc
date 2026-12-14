@@ -2218,7 +2218,8 @@ class AirEngine:
                 duration=clip.duration, speaker="station", speaker_name=st.name,
                 text=clip.notice, title=clip.title, audio_file=clip.filename, now=now,
             )
-            started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None)
+            started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None,
+                                               station_fill=clip.rotation.minute is None)
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None

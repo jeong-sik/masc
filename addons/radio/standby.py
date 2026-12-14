@@ -239,7 +239,7 @@ class Standby:
         """A missing reel never authorizes an old commercial or an unannounced song."""
         self.prepare(None, st, now, automatic=False, remaining=None, station_id_only=True)
         started = self.take(st, now, automatic=False, until=until, programme_key=programme_key,
-                            panel_blocks=panel_blocks, remaining=None)
+                            panel_blocks=panel_blocks, remaining=None, station_id_only=True)
         if started:
             self._retry_at = started["ends_at"] + 60.0
         return started
@@ -247,6 +247,7 @@ class Standby:
     def take(
         self, st: StationConfig, now: float, *, automatic: bool, until: float | None,
         panel_blocks: Callable[[str], bool], remaining: float | None, programme_key: str | None = None,
+        station_id_only: bool = False,
     ) -> dict | None:
         """Publish only after the host queue, panel and stage have had priority."""
         spot = self.spot if self.spot_streak < st.max_consecutive_spots else None
@@ -281,7 +282,7 @@ class Standby:
                     speaker_name=st.name, text=spot.spot.words, title=spot.spot.title,
                     audio_file=spot.audio_file, seg_id=spot.segment_id, now=now,
                 )
-            started = self.store.start_segment(seg["id"], now)
+            started = self.store.start_segment(seg["id"], now, station_fill=station_id_only)
             if started is None:
                 raise RuntimeError("Station segment did not acquire the channel")
         self.on_start(started, idle_notice=track is None)

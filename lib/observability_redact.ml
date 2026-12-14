@@ -272,13 +272,18 @@ let rec shrink_node (budget : int) (json : Yojson.Safe.t)
               let shrink_budget =
                 max min_budget (rem_for_shrunk - room_for_rest)
               in
-              let val', val'_len, child_unmarked =
+              (* [shrink_node] reports an unmarked cut for a shortened leaf
+                 string only. A shrunk object or list marks the cut inside
+                 itself and returns [false], so a cut string member makes
+                 this object end with the marker while a cut container
+                 member leaves no second marker here. *)
+              let val', val'_len, unmarked_cut =
                 shrink_node shrink_budget value
               in
               if val'_len <= rem_for_shrunk then
                 keep ((key, val') :: acc)
                   (used + entry_overhead + val'_len)
-                  (need || child_unmarked) rest
+                  (need || unmarked_cut) rest
               else (List.rev acc, used, true)
       in
       let kept, used, need_marker = keep [] 2 false fields in

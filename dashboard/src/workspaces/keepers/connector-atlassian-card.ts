@@ -4,7 +4,7 @@ import {
   ExternalLink, Eye, FileText, Link2, MessageSquare, Tag,
 } from 'lucide-react'
 import { html } from '../../lib/html'
-import { columnNames, type ConnectorItem, type Dimension } from './connector-model'
+import { columnNames, type ConnectorComment, type ConnectorItem, type Dimension } from './connector-model'
 import { AtlassianBody } from './connector-atlassian-body'
 import { ConnectorByline, ConnectorFiles } from './connector-people'
 import './connector-atlassian.css'
@@ -25,6 +25,26 @@ function symbol(item: ConnectorItem) {
 
 const commentTime = new Intl.DateTimeFormat('ko-KR', { dateStyle: 'medium', timeStyle: 'short' })
 
+function Comment({ comment, item }: { readonly comment: ConnectorComment; readonly item: ConnectorItem }) {
+  const restricted = !!comment.restrictions?.length
+  const body = html`<${AtlassianBody} body=${comment.body} href=${item.href} />`
+  return html`<div className="ca-comment" data-reply=${!!comment.parentId}>
+    <div className="ca-comment-by">
+      ${comment.author && html`<${ConnectorByline} person=${comment.author} label=${false} />`}
+      ${comment.parentId && html`<small>답글</small>`}
+      ${comment.created && html`<time dateTime=${comment.created} title=${comment.created}>
+        ${commentTime.format(new Date(comment.created))}
+      </time>`}
+      ${item.comment && (item.href
+        ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer">${item.title}</a>`
+        : html`<small>${item.title}</small>`)}
+    </div>
+    ${restricted ? html`<details>
+      <summary>${comment.restrictions!.join(' · ')} 보기</summary>${body}
+    </details>` : body}
+  </div>`
+}
+
 function JiraThread({ item }: { readonly item: ConnectorItem }) {
   const comments = item.comments
   if (!comments?.length) return null
@@ -33,15 +53,7 @@ function JiraThread({ item }: { readonly item: ConnectorItem }) {
     <h4><${MessageSquare} size=${15} aria-hidden="true" />댓글 ${comments.length}개
       ${total && Number(total) > comments.length && html`<small>전체 ${total}개 중</small>`}
     </h4>
-    ${comments.map((comment, i) => html`<div key=${i} className="ca-comment">
-      <div className="ca-comment-by">
-        ${comment.author && html`<${ConnectorByline} person=${comment.author} label=${false} />`}
-        ${comment.created && html`<time dateTime=${comment.created} title=${comment.created}>
-          ${commentTime.format(new Date(comment.created))}
-        </time>`}
-      </div>
-      <${AtlassianBody} body=${comment.body} href=${item.href} />
-    </div>`)}
+    ${comments.map((comment, i) => html`<${Comment} key=${i} comment=${comment} item=${item} />`)}
   </section>`
 }
 
@@ -62,6 +74,9 @@ function Details({ item, fields }: { readonly item: ConnectorItem; readonly fiel
 
 export function AtlassianCard({ item }: { readonly item: ConnectorItem }) {
   const [open, setOpen] = useState(false)
+  if (item.comment) return html`<li className="ca-row" data-kind="message">
+    <${Comment} item=${item} comment=${item.comment} />
+  </li>`
   const { project, space, type, status, priority, updated, due, comments, views, version } = item.metadata
   const app = item.kind === 'page' ? 'Confluence' : item.kind === 'issue' ? 'Jira' : 'Atlassian'
   const Symbol = symbol(item)

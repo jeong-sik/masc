@@ -1,7 +1,8 @@
+import { designContext, figmaContext, figmaMetadata, outline } from './connector-figma'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { recordingTemplates } from './connector-recordings'
 import {
-  hasError, list, meta, operations, serviceLink, single,
+  hasError, list, meta, operations, recordedArgs, serviceLink, single,
   type Clip, type ConnectorItem, type DesignBounds, type DesignLayout, type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -121,16 +122,17 @@ function design(row: Row, fileKey?: string): ConnectorItem | null {
 }
 
 function frameDecoder(input: unknown, envelope: Row | null) {
-  let args = asRecord(input)
-  if (typeof input === 'string') {
-    try { args = asRecord(JSON.parse(input)) } catch { /* No recorded file key. */ }
-  }
+  const args = recordedArgs(input)
   const key = asString(args?.fileKey ?? args?.file_key ?? envelope?.fileKey ?? envelope?.file_key ?? envelope?.key)
   return (row: Row) => design(row, key)
 }
 
 const frames: Template['decode'] = (value, envelope, input) => {
   const decode = frameDecoder(input, envelope)
+  if (envelope?.xml != null) {
+    if (envelope.document != null || envelope.nodes != null) return null
+    return outline(envelope, input, decode)
+  }
   const root = asRecord(envelope?.document)
   if (!root) {
     const nodes = asRecord(envelope?.nodes)
@@ -161,6 +163,8 @@ const frames: Template['decode'] = (value, envelope, input) => {
 export const studioTemplates: Registration[] = [
   ...recordingTemplates,
   ...operations('daw', ['list_tracks', 'get_project', 'get_tracks'], '트랙', tracks),
-  ...operations('figma', ['get_file', 'get_nodes', 'get_metadata'], '디자인', frames),
+  ...operations('figma', ['get_file', 'get_nodes'], '디자인', frames),
+  ['figma_get_metadata', { service: 'figma', operation: '레이어 구조', visibleText: figmaMetadata, decode: frames }],
+  ['figma_get_design_context', { service: 'figma', operation: '디자인 코드', visibleText: figmaContext, decode: designContext }],
   ...operations('figma', ['get_node'], '레이어', (value, row, input) => single(frameDecoder(input, row))(value, row)),
 ]

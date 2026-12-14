@@ -92,6 +92,9 @@ export type ConnectorBody =
   | { readonly format: 'adf'; readonly content: readonly unknown[] }
 
 export interface ConnectorComment {
+  readonly id?: string
+  readonly parentId?: string
+  readonly restrictions?: readonly string[]
   readonly author?: ConnectorPerson
   readonly body: ConnectorBody
   readonly created?: string
@@ -162,6 +165,7 @@ export interface ConnectorItem {
   readonly preview?: ItemPreview
   readonly people?: readonly ConnectorPerson[]
   readonly files?: readonly ConnectorFile[]
+  readonly comment?: ConnectorComment
   readonly comments?: readonly ConnectorComment[]
   readonly body?: ConnectorBody
   readonly tags?: readonly string[]
@@ -237,8 +241,10 @@ export interface AttachmentResult {
 export type Presentation = ChangeSet | SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
 
 export interface Template {
+  readonly resolve?: (input: unknown) => { name: string; args: Row } | undefined
   readonly methods?: ReadonlyMap<string, Pick<Template, 'operation' | 'decode' | 'diff'>>
   readonly diff?: boolean
+  readonly visibleText?: (blocks: readonly string[]) => Row | undefined
   readonly documentSource?: 'embedded' | 'drive'
   readonly service: Service
   readonly operation: string

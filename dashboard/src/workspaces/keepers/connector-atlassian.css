@@ -135,7 +135,15 @@
 .ca-thread h4 small, .ca-comment-by time { color: var(--fg-2); font-size: var(--fs-12); font-weight: 450; }
 .ca-comment { margin-top: 10px; border-top: 1px solid var(--line-1); padding-block-start: 12px; }
 .ca-comment-by .cr-avatar { width: 28px; height: 28px; }
-.ca-thread .ca-body { margin-block-start: 6px; font-size: var(--fs-14); }
+.ca-row > .ca-comment { margin-top: 0; border: 0; padding: 0; min-width: 0; }
+.ca-comment[data-reply="true"] {
+  margin-inline-start: var(--sp-4);
+  border-inline-start: 2px solid var(--line-2);
+  padding-inline-start: var(--sp-3);
+}
+.ca-comment-by a { margin-inline-start: auto; color: var(--info-fg); }
+.ca-comment summary { cursor: pointer; color: var(--fg-2); }
+.ca-comment .ca-body { margin-block-start: 6px; font-size: var(--fs-14); }
 @container connector-list (min-width: 31rem) {
   .ca-comment-by:has(.cr-person) + .ca-body { margin-inline-start: 33px; }
 }

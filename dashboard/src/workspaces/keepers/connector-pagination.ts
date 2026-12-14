@@ -32,7 +32,7 @@ function serviceHasMore(service: Service, row: Row): boolean {
       const info = asRecord(row.result_info)
       return !!asString(info?.cursor) || hasLaterPage(info?.page, info?.total_pages)
     }
-    case 'atlassian': return (Array.isArray(row.issues) && row.isLast === false)
+    case 'atlassian': return ([row.issues, row.comments, row.values].some(Array.isArray) && row.isLast === false)
       || asRecord(asRecord(row.issues)?.pageInfo)?.hasNextPage === true
     case 'spotify': return !!asString(asRecord(row.tracks)?.next ?? row.next)
     case 'applemusic': return !!asString(asRecord(asRecord(row.results)?.songs)?.next ?? row.next)
@@ -62,7 +62,7 @@ export function pageInfo(service: Service, row: Row | null, count: number, input
   // A total describes the entire query, not the position of the current page.
   const reported = service === 'github' && githubCollection(row)
     ? row.total_count ?? row.totalCount
-    : service === 'atlassian' && [row.issues, row.comments, row.results].some(Array.isArray) ? row.total : undefined
+    : service === 'atlassian' && [row.issues, row.comments, row.values, row.results].some(Array.isArray) ? row.total : undefined
   const total = isCount(reported) && reported > count ? reported : page?.total
   if (!page && !more && !incomplete && total === undefined) return
   return { ...page, more, incomplete, total }

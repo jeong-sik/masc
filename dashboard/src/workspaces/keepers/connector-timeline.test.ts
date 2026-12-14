@@ -83,6 +83,26 @@ describe('Workspace connector activity', () => {
     expect(timelineOptions(rows, { services: ['slack'], query: 'conversations_history' }).results).toHaveLength(1)
   })
 
+  it('keeps delegated reads in their registered operation and site without indexing arbitrary inputs', () => {
+    const site = { ...source, connections: [{ ...github, providerId: 'atlassian', providerLabel: 'Atlassian' }] }
+    const direct = 'atlassian_getJiraIssue'
+    const tool = 'atlassian_executeRead'
+    const inputs = { issueIdOrKey: 'WEB-42' }
+    const args = { cloudId: 'studio', name: 'getJiraIssue', inputs }
+    const rows = connectorCalls(site, [
+      call(1, { tool: direct, input: { ...inputs, cloudId: 'studio' } }),
+      call(2, { tool, input: args }),
+      call(3, { tool, input: { ...args, inputs: { ...inputs, cloudId: 'other' } } }),
+      call(4, { tool, input: JSON.stringify(args) }),
+      call(5, { tool, input: { ...args, name: 'createJiraIssue' } }),
+    ])
+    expect(filterCalls(rows, { tool: direct }).map(row => row.entry.ts)).toEqual([2, 1])
+    expect(rows[1]?.scopes).toEqual(rows[0]?.scopes)
+    expect(rows[1]?.scopes.map(scope => scope.label)).toContain('studio/WEB')
+    for (const row of rows.slice(2)) expect(row.scopes).toEqual([])
+    expect(filterCalls(rows, { query: 'getJiraIssue' }).map(row => row.entry.ts)).toEqual([2, 1])
+  })
+
   it('follows Jira and Confluence on one site without mixing equal project keys across tenants', () => {
     const site = { ...source, connections: [{ ...github, providerId: 'atlassian', providerLabel: 'Atlassian' }] }
     const issue = 'atlassian_getJiraIssue'

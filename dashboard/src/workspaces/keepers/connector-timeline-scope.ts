@@ -1,7 +1,7 @@
 import { githubRepository } from './connector-github-identity'
 import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { isRecord } from '../../lib/type-guards'
-import { atlassianSiteOrigin, jiraProjectKey } from './connector-atlassian'
+import { atlassianSite, jiraProjectKey } from './connector-atlassian'
 import type { Receipt } from './external-activity'
 import type { KeeperToolCallEntry } from './types'
 
@@ -55,10 +55,8 @@ function coordinate(raw: unknown): string | null {
 // prefixes, hostnames and root URLs share a scope. Opaque cloud IDs remain
 // independent unless a future account inventory can establish their mapping.
 function atlassianScopes(args: Record<string, unknown>): ActivityScope[] {
-  const origin = atlassianSiteOrigin(args)
-  const prefix = origin ? new URL(origin).hostname.replace(/\.atlassian\.net$/, '') : coordinate(args.cloudId)
-  if (!prefix || !/^[a-z0-9-]+$/i.test(prefix) || isSecretJsonValue(prefix)) return []
-  const site = prefix.toLowerCase()
+  const site = atlassianSite(args)
+  if (!site) return []
   const scopes = [activityScope('tenant', site, 'atlassian')]
   const requested = jiraProjectKey(coordinate(args.issueIdOrKey))?.toUpperCase()
   const project = args.projectKey == null ? requested : coordinate(args.projectKey)?.toUpperCase()
@@ -68,9 +66,8 @@ function atlassianScopes(args: Record<string, unknown>): ActivityScope[] {
   return scopes
 }
 
-export function callScopes(provider: string, entry: KeeperToolCallEntry): ActivityScope[] {
+export function callScopes(provider: string, entry: KeeperToolCallEntry, args: unknown = entry.input): ActivityScope[] {
   const scopes: ActivityScope[] = []
-  const args = entry.input
   if (isRecord(args)) {
     switch (provider) {
       case 'github': {

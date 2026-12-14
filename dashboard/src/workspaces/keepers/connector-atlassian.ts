@@ -1,28 +1,32 @@
+import { isSecretJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
 import { parseUrl } from '../../lib/parse-url'
 import { inlineRaster, portraitSource } from './connector-media'
 import {
-  collection, date, hasError, list, meta, nonnegativeInt, operations, serviceLink, single,
-  type ConnectorBody, type ConnectorComment, type ConnectorFile, type ConnectorItem, type ConnectorPerson, type Row,
+  collection, date, hasError, list, meta, nonnegativeInt, operations, recordedArgs, serviceLink, single,
+  type ConnectorBody, type ConnectorComment, type ConnectorFile, type ConnectorItem, type ConnectorPerson, type Registration, type Row,
 } from './connector-model'
 
-export const atlassianTemplates = [
+const reads = [
   ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', pageSearch),
   ...operations('atlassian', ['getConfluencePage'], 'Confluence 페이지', pageDetail),
   ...operations('atlassian', ['getConfluenceContent'], 'Confluence 콘텐츠', pageDetail),
   ...operations('atlassian', ['searchJiraIssuesUsingJql'], 'Jira 검색', jiraSearch),
   ...operations('atlassian', ['getJiraIssue'], 'Jira 이슈', jiraDetail),
+  ...operations('atlassian', ['listJiraIssueComments'], 'Jira 댓글', issueComments),
   ...operations('atlassian', ['search'], 'Rovo 검색', collection('results', reference)),
   ...operations('atlassian', ['fetch'], 'Rovo 조회', single(reference)),
 ]
 
+// Only named reads from this same registry can be displayed through Rovo.
+// Resolution is local to the recorded call. It never invokes a tool.
+export const atlassianTemplates: Registration[] = [
+  ...reads,
+  ['atlassian_executeRead', { service: 'atlassian', operation: 'Rovo 조회', resolve: rovoRead, decode: () => null }],
+]
+
 export function atlassianLink(raw: unknown) {
   return serviceLink(raw, '.atlassian.net', 'www.atlassian.com')
-}
-
-function invocation(input: unknown): Row | null {
-  if (typeof input !== 'string') return asRecord(input)
-  try { return asRecord(JSON.parse(input)) } catch { return null }
 }
 
 // Only a literal host or URL establishes an origin for a link. A UUID
@@ -36,6 +40,26 @@ export function atlassianSiteOrigin(input: Row | null) {
   const site = new URL(href)
   if (!site.search && !site.hash && ['/', '/wiki', '/wiki/'].includes(site.pathname)) return site.origin
   return undefined
+}
+
+export function atlassianSite(input: Row | null) {
+  const origin = atlassianSiteOrigin(input)
+  const value = origin ? new URL(origin).hostname.replace(/\.atlassian\.net$/, '') : asString(input?.cloudId)
+  return value && /^[a-z0-9-]+$/i.test(value) && !isSecretJsonValue(value) ? value.toLowerCase() : undefined
+}
+
+function rovoRead(input: unknown) {
+  const outer = recordedArgs(input)
+  const inner = asRecord(outer?.inputs)
+  if (!outer || !inner || typeof outer.name !== 'string') return
+  const name = 'atlassian_' + outer.name
+  if (!reads.some(([tool]) => tool === name)) return
+  const site = atlassianSite(outer)
+  const nested = atlassianSite(inner)
+  if ((outer.cloudId !== undefined && !site) || (inner.cloudId !== undefined && !nested)
+    || (!site && !nested) || (site && nested && site !== nested)) return
+  const cloudId = atlassianSiteOrigin(outer) ?? atlassianSiteOrigin(inner) ?? outer.cloudId ?? inner.cloudId
+  return { name, args: { ...inner, cloudId } }
 }
 
 function documentId(value: unknown) {
@@ -148,12 +172,12 @@ function richBody(raw: unknown, format?: unknown): ConnectorBody | undefined {
 }
 
 function pageSearch(value: unknown, envelope: Row | null, input?: unknown) {
-  const args = invocation(input)
+  const args = recordedArgs(input)
   return list(Array.isArray(value) ? value : envelope?.results, row => page(row, envelope, args))
 }
 
 function pageDetail(value: unknown, envelope: Row | null, input?: unknown) {
-  return list([value], row => page(row, envelope, invocation(input)))
+  return list([value], row => page(row, envelope, recordedArgs(input)))
 }
 
 function confluenceLink(doc: Row, row: Row, envelope: Row | null, args: Row | null) {
@@ -235,6 +259,9 @@ function jiraLink(row: Row, key: string, args: Row | null): string | null {
   if (!root || (!web && !url && !self && (row.webUrl || row.self || row.url))) return null
   const origin = new URL(root).origin
   if (site && origin !== site) return null
+  const scoped = atlassianSite(args)
+  if (!site && scoped && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(scoped)
+    && atlassianSite({ cloudId: origin }) !== scoped) return null
   const matches = (value: string) => /^\d+$/.test(value) ? !id || value === id : value.toUpperCase() === key.toUpperCase()
   if (requested && !matches(requested)) return null
   for (const href of [web, url, self]) {
@@ -256,13 +283,13 @@ function jiraSearch(value: unknown, envelope: Row | null, input?: unknown) {
   const issues = envelope?.issues
   const group = asRecord(issues)
   if (hasError(group)) return null
-  const args = invocation(input)
+  const args = recordedArgs(input)
   return list(Array.isArray(value) ? value : group?.nodes ?? issues, row => issue(row, envelope, args))
 }
 
 // The structured Rovo projection also wraps a single issue in issues.nodes.
 function jiraDetail(value: unknown, envelope: Row | null, input?: unknown) {
-  if (!envelope?.issues) return list([value], row => issue(row, envelope, invocation(input)))
+  if (!envelope?.issues) return list([value], row => issue(row, envelope, recordedArgs(input)))
   if (envelope.key || envelope.fields) return null
   const group = jiraSearch(value, envelope, input)
   return group?.items.length === 1 ? group : null
@@ -270,19 +297,66 @@ function jiraDetail(value: unknown, envelope: Row | null, input?: unknown) {
 
 // The comment count may cover a longer thread than the returned page.
 // Never reconstruct a missing reply or look up a user by account ID.
+function comment(raw: unknown, base: string | null, format: unknown): ConnectorComment | undefined {
+  const item = asRecord(raw)
+  if (!item || hasError(item)) return
+  const body = richBody(item.body, item.appliedContentFormat ?? format)
+  if (!body) return
+  const created = asString(item.created)
+  const restrictions: string[] = []
+  if (item.jsdPublic === false) restrictions.push('내부 메모')
+  if (item.visibility != null) {
+    const group = asString(asRecord(item.visibility)?.value)
+    restrictions.push(group ? group + ' 공개' : '공개 범위 제한')
+  }
+  return { body, author: identity('author', item.author, base)[0], restrictions,
+    id: documentId(item.id), parentId: documentId(item.parentId),
+    created: created && Number.isFinite(Date.parse(created)) ? created : undefined }
+}
+
 function jiraComments(section: Row | null, base: string | null, format: unknown): ConnectorComment[] {
   if (hasError(section) || !Array.isArray(section?.comments)) return []
-  return section.comments.flatMap(raw => {
-    const item = asRecord(raw)
-    if (!item || hasError(item)) return []
-    const body = richBody(item.body, item.appliedContentFormat ?? format)
-    if (!body) return []
-    const created = asString(item.created)
-    return [{
-      body, author: identity('author', item.author, base)[0],
-      created: created && Number.isFinite(Date.parse(created)) ? created : undefined,
-    }]
+  return section.comments.flatMap(raw => comment(raw, base, format) ?? [])
+}
+
+function issueComments(value: unknown, envelope: Row | null, input?: unknown) {
+  if (envelope?.comments != null && envelope.values != null) return null
+  const args = recordedArgs(input)
+  const requested = documentId(args?.issueIdOrKey)
+  const issue = asRecord(envelope?.issue)
+  if (hasError(issue) || (issue?.key && envelope?.issueKey && issue.key !== envelope.issueKey)
+    || (issue?.id && envelope?.issueId && issue.id !== envelope.issueId)) return null
+  const key = asString(envelope?.issueKey ?? issue?.key) ?? (jiraProjectKey(requested) ? requested : undefined)
+  const parent = key && jiraProjectKey(key) ? key : undefined
+  const href = parent ? jiraLink({ ...issue, id: envelope?.issueId ?? issue?.id }, parent, args) : null
+  const origin = href ? new URL(href).origin : null
+  const entries = envelope?.comments ?? envelope?.values ?? value
+  const seen = new Set<string>()
+  const result = list(entries, row => {
+    const item = comment(row, origin, envelope?.appliedContentFormat ?? args?.contentFormat)
+    if (!item || (item.id && (seen.has(item.id) || item.id === item.parentId))) return null
+    if (item.id) seen.add(item.id)
+    const author = item.author?.name
+    const scope = item.restrictions?.join(' · ')
+    const title = parent ?? 'Jira 댓글'
+    return { kind: 'message', title, href, comment: item, metadata: meta({
+      author, updated: date(item.created), access: scope, type: item.parentId ? '답글' : '댓글',
+    }) }
   })
+  if (!result) return null
+  // Group only children whose root is on this page. Keep every item in
+  // the list for counts and table views, including replies from other pages.
+  const groups = new Map<string, ConnectorItem[]>()
+  const roots: ConnectorItem[][] = []
+  for (const item of result.items) {
+    const key = item.comment?.parentId ?? item.comment?.id
+    if (!key) { roots.push([item]); continue }
+    let group = groups.get(key)
+    if (!group) { group = []; groups.set(key, group); roots.push(group) }
+    if (item.comment?.parentId) group.push(item)
+    else group.unshift(item)
+  }
+  return { ...result, items: roots.flat(), emptyLabel: '댓글이 없습니다.' }
 }
 
 function issue(row: Row, envelope: Row | null, args: Row | null): ConnectorItem | null {

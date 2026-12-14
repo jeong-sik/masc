@@ -342,7 +342,7 @@ describe('Keeper connections', () => {
   })
 
   // The attached-tools reply as the server gives it, and every write with its body.
-  function setupAccounts(reply: () => unknown) {
+  function setupAccounts(reply: () => unknown, refused?: (path: string) => boolean) {
     const writes: Array<{ path: string, body: unknown }> = []
     vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
@@ -353,6 +353,7 @@ describe('Keeper connections', () => {
       if (url.includes('/attached-tools')) return json({ providers: reply() })
       const path = new URL(url, 'http://localhost').pathname
       if (init?.method === 'POST') writes.push({ path, body: JSON.parse(String(init.body)) })
+      if (refused?.(path) === true) return json({ error: { message: 'token revoked' } }, 400)
       if (path.endsWith('/oauth-login')) {
         return json({ authorize_url: 'https://example.invalid/authorize', attempt_id: 'attempt-1', expires_in: 60 })
       }
@@ -499,6 +500,46 @@ describe('Keeper connections', () => {
     expect(writes[0]).toEqual({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
     expect(view.queryByRole('form', { name: 'Slack 계정 추가' })).toBeNull()
     expect(document.activeElement).toBe(opener)
+  })
+
+  it('offers names readied with an app, and says before the login which app a name takes and that a held one logs in again', async () => {
+    const accounts = [{ account: 'default', tool_count: 1, discovered_at: 1 }]
+    const apps = [
+      { account: 'default', app_state: { kind: 'on_file' } },
+      { account: 'work', app_state: { kind: 'on_file' } },
+    ]
+    const { view } = setupAccounts(() => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts, apps }])
+    fireEvent.click(await view.findByRole('button', { name: 'Slack 계정 추가' }))
+    const formElement = view.getByRole('form', { name: 'Slack 계정 추가' })
+    const name = within(formElement).getByLabelText('계정 이름')
+    const listId = name.getAttribute('list')
+    expect(listId).not.toBeNull()
+    const options = formElement.querySelectorAll(`datalist[id="${listId}"] option`)
+    expect([...options].map(option => option.getAttribute('value'))).toEqual(['work'])
+    const note = (kind: string) => formElement.querySelector(`[data-note=${kind}]`)?.textContent?.trim() ?? null
+    // A typo of the readied name is told it logs in with the default app.
+    fireEvent.input(name, { target: { value: 'wrok' } })
+    expect(note('app')).toContain('default 앱')
+    expect(note('relogin')).toBeNull()
+    fireEvent.input(name, { target: { value: 'work' } })
+    expect(note('app')).toContain('자기 앱')
+    fireEvent.input(name, { target: { value: 'default' } })
+    expect(note('relogin')).not.toBeNull()
+    expect(name.getAttribute('aria-describedby')?.split(' ')).toHaveLength(2)
+  })
+
+  it('names the account a chip\'s refresh failed for', async () => {
+    const accounts = [
+      { account: 'default', tool_count: 1, discovered_at: 1 },
+      { account: 'work', tool_count: 1, discovered_at: 1 },
+    ]
+    const { view } = setupAccounts(
+      () => [{ ...slack, attached: true, enabled: true, tools: ['a'], accounts }],
+      path => path.endsWith('/identity-refresh'),
+    )
+    fireEvent.click(await view.findByRole('button', { name: 'Slack work 계정 도구 갱신' }))
+    const alert = (await view.findByText(/token revoked/)).closest('[role=alert]')
+    expect(alert?.textContent).toContain('work')
   })
 
   it('returns focus to the add button when naming an account is cancelled', async () => {

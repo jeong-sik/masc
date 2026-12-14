@@ -112,6 +112,11 @@ export interface AddIdentityAccountProps {
   /** For the opening button's `aria-controls`. */
   readonly id: string
   readonly providerLabel: string
+  /** The accounts the Keeper holds; naming one logs it in again. */
+  readonly held: readonly string[]
+  /** The service's operator apps: names with an app come first, and the form says which app a name logs in with. */
+  readonly apps?: readonly OAuthProviderApp[]
+  readonly appsProblem?: string
   /**
    * Called inside the submit's click, so a login window it opens is not blocked. A name already held logs that
    * account in again.
@@ -120,7 +125,14 @@ export interface AddIdentityAccountProps {
   readonly onCancel: () => void
 }
 
-export function AddIdentityAccount({ id, providerLabel, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
+/** Names with an app of their own that the Keeper does not hold yet: the accounts an operator readied for a login. */
+export function readiedAccountsOf(held: readonly string[], apps: readonly OAuthProviderApp[]): readonly string[] {
+  return apps
+    .filter(app => app.state === 'on_file' && app.account !== DEFAULT_ACCOUNT && !held.includes(app.account))
+    .map(app => app.account)
+}
+
+export function AddIdentityAccount({ id, providerLabel, held, apps = [], appsProblem, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
   const [name, setName] = useState('')
   const input = useRef<HTMLInputElement>(null)
   // The form opens where its button asked for it; the name is the first thing to type.
@@ -129,6 +141,16 @@ export function AddIdentityAccount({ id, providerLabel, onLogin, onCancel }: Add
   const inputId = useId()
   const hintId = useId()
   const problemId = useId()
+  const listId = useId()
+  const notesId = useId()
+  const readied = readiedAccountsOf(held, apps)
+  const typed = name.trim()
+  // What the typed name would do, said before the login opens: a typo of a
+  // readied name would otherwise log in with the default app unseen.
+  const named = accountNameProblem(typed) === null
+  const relogin = named && held.includes(typed)
+  const appNote = named ? appNoteFor(apps, typed, appsProblem) : null
+  const describedBy = [hintId, ...(relogin || appNote !== null ? [notesId] : []), ...(problem !== null ? [problemId] : [])]
   return html`
     <form
       id=${id}
@@ -151,16 +173,28 @@ export function AddIdentityAccount({ id, providerLabel, onLogin, onCancel }: Add
         placeholder="work"
         autoComplete="off"
         spellCheck=${false}
+        list=${readied.length > 0 ? listId : undefined}
         aria-invalid=${problem !== null}
-        aria-describedby=${problem !== null ? `${hintId} ${problemId}` : hintId}
+        aria-describedby=${describedBy.join(' ')}
         onInput=${(event: SyntheticEvent<HTMLInputElement>) => {
           setName(event.currentTarget.value)
           setProblem(null)
         }}
       />
+      ${readied.length > 0 && html`
+        <datalist id=${listId}>
+          ${readied.map(account => html`<option key=${account} value=${account} />`)}
+        </datalist>
+      `}
       <span id=${hintId} className="kp-identity-account-hint">
         로그인 창에서 고르는 계정에 붙일 이름입니다. 예: work, home
       </span>
+      ${(relogin || appNote !== null) && html`
+        <span id=${notesId} className="kp-identity-account-hint">
+          ${relogin && html`<span data-note="relogin">이미 연결된 계정입니다. 로그인하면 이 계정의 연결을 새로 받습니다. </span>`}
+          ${appNote !== null && html`<span data-note="app">로그인에 쓸 앱: ${appNote}</span>`}
+        </span>
+      `}
       ${problem !== null && html`<span id=${problemId} className="kp-identity-account-problem" role="alert">${problem}</span>`}
       <div className="ap-service-actions">
         <button type="submit" className="btn-primary">로그인</button>

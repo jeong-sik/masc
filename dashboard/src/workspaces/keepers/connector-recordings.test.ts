@@ -128,6 +128,35 @@ describe('Studio recordings and art direction', () => {
     expect(titles()).toEqual([...order].reverse())
   })
 
+  it('keeps missing lengths last in both directions and preserves playlist order for ties and cards', () => {
+    const titles = ['Unknown', 'Twin B', 'Zero', '불러올 수 없는 항목', 'Twin A', 'Long']
+    const view = render(card('spotify_get_playlist_items', { offset: 50, items: [
+      { item: { ...track, name: 'Unknown', duration_ms: undefined } }, { item: { ...track, name: 'Twin B', duration_ms: 9000 } },
+      { item: { ...track, name: 'Zero', duration_ms: 0 } }, { item: null },
+      { item: { ...track, name: 'Twin A', duration_ms: 9000 } }, { item: { ...track, name: 'Long', duration_ms: 17000 } },
+    ] }))
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const table = within(view.getByRole('table'))
+    const header = table.getByRole('columnheader', { name: /길이/ })
+    const sort = within(header).getByRole('button')
+    const order = () => table.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]?.textContent)
+    expect(order()).toEqual(titles)
+    const orders = new Map<string | null, ReturnType<typeof order>>()
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(sort)
+      orders.set(header.getAttribute('aria-sort'), order())
+    }
+    expect(orders.get('ascending')).toEqual(['Zero', 'Twin B', 'Twin A', 'Long', 'Unknown', '불러올 수 없는 항목'])
+    expect(orders.get('descending')).toEqual(['Long', 'Twin B', 'Twin A', 'Zero', 'Unknown', '불러올 수 없는 항목'])
+    fireEvent.click(sort)
+    expect(order()).toEqual(titles)
+    fireEvent.click(view.getByRole('radio', { name: '카드' }))
+    for (const [index, row] of view.getAllByRole('listitem').entries()) {
+      expect(within(row).getByText(String(index + 51))).toBeTruthy()
+      expect(row.textContent).toContain(titles[index])
+    }
+  })
+
   it('keeps a decoded layer selected only at its original position in the same frame and file', () => {
     const rect = { x: 10, y: 20, width: 100, height: 500 }
     const layer = { id: '1:2', name: 'Circle', absoluteBoundingBox: { ...rect, x: 15, y: 30 },

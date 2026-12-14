@@ -692,6 +692,14 @@ let run_turn
     | Error _ as err -> err
     | Ok (Keeper_turn_driver.Fleet_keeper_turn _ as walk_owner) -> Ok walk_owner
     | Ok (Keeper_turn_driver.One_shot_walk as walk_owner) -> Ok walk_owner
+    (* A guest walk never runs as a Keeper turn: a turn reads and writes its
+       host's session, turn log and Memory. *)
+    | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) ->
+      Error
+        (Keeper_turn_driver.account_refused
+           (Runtime_account_access.Turn_refused
+              (Authz_keeper_turn.Denied
+                 (Authz_decision.Channel_out_of_scope [ Authz_decision.Policy_scope ]))))
     | Ok (Keeper_turn_driver.Person_keeper_turn _ as walk_owner) ->
       (match turn_kind, wake_reason, woken_by with
        | Turn_record.Autonomous, Some Keeper_registry.Proactive_tick, _ :: _ ->
@@ -968,7 +976,8 @@ let run_turn
   let turn_start = Mtime_clock.now () in
   (match walk_owner with
    | Keeper_turn_driver.Fleet_keeper_turn _ -> Keeper_turn_log_turn.prepare_memory_read turn_log
-   | Person_keeper_turn _ | One_shot_walk -> ());
+   (* The walk owner check above refused a guest walk, so none reaches here. *)
+   | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ());
   let seq_ref = Atomic.make 0 in
   let runtime_manifest_context =
     Turn_helpers.runtime_manifest_context

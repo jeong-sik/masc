@@ -277,6 +277,7 @@ let turn_owner ?route keeper =
     "person " ^ Authz_types.User_id.to_string owner
   | Ok (Keeper_turn_driver.Fleet_keeper_turn _) -> "fleet"
   | Ok Keeper_turn_driver.One_shot_walk -> "one-shot"
+  | Ok (Keeper_turn_driver.Guest_walk (Person_host _ | Operator_host _)) -> "guest"
   | Error (_ : Agent_core.Error.t) -> "refused"
 ;;
 

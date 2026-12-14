@@ -253,9 +253,21 @@ type person_turn =
   ; pat : Authz_types.Pat_binding.t
   }
 
+(* The Keeper a guest walk borrows its persona and its Runtime from. The walk
+   asks for its accounts as this Keeper, never by the throwaway name the
+   walk runs under. *)
+type guest_host =
+  | Person_host of
+      { owner : Authz_types.User_id.t
+      ; keeper_id : Authz_types.Keeper_id.t
+      ; engine_name : string
+      }
+  | Operator_host of { keeper_name : string }
+
 type walk_owner =
   | Fleet_keeper_turn of fleet_turn
   | Person_keeper_turn of person_turn
+  | Guest_walk of guest_host
   | One_shot_walk
 
 let account_refused = Keeper_turn_account.account_refused
@@ -277,7 +289,9 @@ let fresh_walk_of = function
     Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name)
   | Person_keeper_turn { engine_name; _ } ->
     Fresh_walk_by (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name)
-  | One_shot_walk -> Every_mark_demotes
+  (* A guest walk is no cycle of its host Keeper: it records no failed
+     attempt, so no mark of its own waits for it to come back. *)
+  | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> Every_mark_demotes
 
 let keeper_name_of_walk_start = function
   | Fresh_walk_by recorder ->
@@ -287,6 +301,8 @@ let keeper_name_of_walk_start = function
 let keeper_name_of_walk_owner = function
   | Fleet_keeper_turn { keeper_name } -> Some keeper_name
   | Person_keeper_turn { engine_name; _ } -> Some engine_name
+  | Guest_walk (Person_host { engine_name; owner = _; keeper_id = _ }) -> Some engine_name
+  | Guest_walk (Operator_host { keeper_name }) -> Some keeper_name
   | One_shot_walk -> None
 
 let account_request walk_owner ~runtime_id =
@@ -298,15 +314,25 @@ let account_request walk_owner ~runtime_id =
   | Person_keeper_turn { owner; keeper_id; channel; stored_scope; pat; engine_name = _ } ->
     Runtime_account_access.Keeper_turn
       { owner; keeper_id; channel; stored_scope; pat; runtime_id }
+  | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
+    Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
+  | Guest_walk (Operator_host { keeper_name }) ->
+    Runtime_account_access.Operator_keeper_turn { keeper_name; runtime_id = Some runtime_id }
   | One_shot_walk -> Runtime_account_access.Operator_call
 
 (* The request of a reading the walk makes on no Runtime, such as an
-   attachment it transcribes: a Keeper's turn asks as that Keeper, and a
-   one-shot walk as the operator, as the walk itself does. *)
-let reading_account_request walk_owner ~keeper_name =
+   attachment it transcribes: a Keeper's turn asks as that Keeper, a guest
+   walk as its host, and a one-shot walk as the operator, as the walk itself
+   does. A guest walk of a person's Keeper names the walk's Runtime; the
+   access refuses it every client of the host, whichever Runtime it names. *)
+let reading_account_request walk_owner ~keeper_name ~runtime_id =
   match walk_owner with
   | Fleet_keeper_turn _ | Person_keeper_turn _ ->
     Runtime_account_access.keeper_tool_request ~keeper_name
+  | Guest_walk (Person_host { owner; keeper_id; engine_name = _ }) ->
+    Runtime_account_access.Guest_walk { owner; keeper_id; runtime_id }
+  | Guest_walk (Operator_host { keeper_name = host_keeper_name }) ->
+    Runtime_account_access.keeper_tool_request ~keeper_name:host_keeper_name
   | One_shot_walk -> Runtime_account_access.Operator_call
 
 (* How long a rate observation holds its path back: the provider's usable
@@ -1194,7 +1220,9 @@ let attempt_runtime_candidates
                   ~recorded_by:
                     (Runtime_candidate_backpressure.keeper_recorder ~keeper_name:engine_name))
              attempt_candidate_backpressure
-         | One_shot_walk -> ()
+         (* A guest walk never walks again either: a mark naming its host
+            would hold the candidate behind the host's turns. *)
+         | Guest_walk (Person_host _ | Operator_host _) | One_shot_walk -> ()
        in
        (* The evidence follows the failure route, the one classification of
           this error that the keeper's failure handling reads, rather than a
@@ -2287,6 +2315,31 @@ let canonical_input_speaker goal_metadata =
   | Keeper_input_speaker.Duplicate -> None
 ;;
 
+(* A guest walk is sessionless, and only a guest walk carries the Slack guest
+   input. On a Keeper's history a guest walk would write the turn log and the
+   request start of whatever Keeper the caller names; a Keeper's turn or a
+   one-shot walk on the guest input would answer a guest with that owner's
+   tools and accounts. *)
+let walk_input_pairing walk_owner (input_source : Keeper_request_source.t) =
+  let refused detail =
+    Error
+      (Agent_core.Error.Config
+         (Agent_core.Error.InvalidConfig { field = "input_source"; detail }))
+  in
+  match walk_owner, input_source with
+  | Guest_walk (Person_host _ | Operator_host _), Keeper_request_source.Sessionless Slack_guest ->
+    Ok ()
+  | ( Guest_walk (Person_host _ | Operator_host _)
+    , (Keeper_request_source.Keeper_history _ | Keeper_request_source.Sessionless Completion_review)
+    ) -> refused "A guest walk takes only the Slack guest input"
+  | ( (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk)
+    , Keeper_request_source.Sessionless Slack_guest ) ->
+    refused "Only a guest walk takes the Slack guest input"
+  | ( (Fleet_keeper_turn _ | Person_keeper_turn _ | One_shot_walk)
+    , (Keeper_request_source.Keeper_history _ | Keeper_request_source.Sessionless Completion_review)
+    ) -> Ok ()
+;;
+
 let run_named
     ?continuation_channel
     ~runtime_id
@@ -2389,6 +2442,9 @@ let run_named
     ?net
     ()
   : (named_run_result, Agent_core.Error.t) result =
+  match walk_input_pairing walk_owner input_source with
+  | Error e -> Error e
+  | Ok () ->
   Runtime_response_identity_scope.without_identity (fun () ->
   (* [initial_messages] starts at this message of the stored history. *)
   let first_message = Keeper_turn_history.front_first_message history_front in
@@ -2401,7 +2457,11 @@ let run_named
     masc_enabled
     &&
     match walk_owner with
-    | Person_keeper_turn _ -> false
+    (* A guest walk starts with no tools. This gate empties both [tools] and
+       [agent_core_tools], so the tools an operator gives the guests of its
+       Keeper (RFC guest walk §3.7) must change the [Operator_host] arm
+       here. *)
+    | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) -> false
     | Fleet_keeper_turn _ | One_shot_walk -> true
   in
   let tools = if masc_tools_enabled then tools else [] in
@@ -2484,7 +2544,7 @@ let run_named
         | Keeper_request_source.Sessionless sessionless -> Keeper_turn_driver_try_provider.Sessionless sessionless
         | Keeper_request_source.Keeper_history { trace_id } ->
           (match walk_owner with
-           | Person_keeper_turn _ ->
+           | Person_keeper_turn _ | Guest_walk (Person_host _ | Operator_host _) ->
              Keeper_turn_driver_try_provider.Keeper_history
                { trace_id; continuity = No_read_end }
            | Fleet_keeper_turn _ | One_shot_walk ->
@@ -2861,7 +2921,7 @@ let run_named
       ~resolve:
         (Keeper_media_reading.production_readers
            ~base_path
-           ~account_request:(reading_account_request walk_owner ~keeper_name))
+           ~account_request:(reading_account_request walk_owner ~keeper_name ~runtime_id))
       ()
   in
   let read_retained_media = Keeper_turn_media.retained_media_reader

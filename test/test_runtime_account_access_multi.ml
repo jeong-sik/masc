@@ -2546,6 +2546,70 @@ supports-tool-choice = true
             }
         in
         allowed "bob turn on alice delegated CLI runtime" bob_on_alice alice_account;
+        (* A guest walk borrows a person's Keeper and its Runtime. It runs on
+           the owner's own Runtime, and on one another person lent the owner
+           it is refused: the grant serves the owner, not their guests. It
+           starts no host client and no native tools. *)
+        let guest_walk (who : person) ~keeper_id ~runtime =
+          Access.Guest_walk
+            { owner = who.user_id; keeper_id; runtime_id = Runtime_id.to_string runtime }
+        in
+        let alice_guest =
+          guest_walk alice ~keeper_id:(get (Keeper_id.of_string alice.keeper)) ~runtime:alice.runtime
+        in
+        admitted "a guest walk on the owner's own Runtime" alice_guest;
+        allowed "a guest walk on the owner's own Runtime" alice_guest alice_account;
+        let bob_guest_on_alice =
+          guest_walk bob ~keeper_id:delegated_keeper ~runtime:alice.runtime
+        in
+        let lent = function
+          | Access.Runtime_lent -> true
+          | _ -> false
+        in
+        not_admitted "a guest walk on a lent Runtime" bob_guest_on_alice lent;
+        refused "a guest walk on a lent Runtime" bob_guest_on_alice alice_account lent;
+        (* The same walk on a person seal of the lender's account: the seal
+           a turn of bob's Keeper on this Runtime would run on. *)
+        refused_sealed
+          "a guest walk on a lent Runtime, on a person seal"
+          bob_guest_on_alice
+          (Access.seal_person
+             ~client:Account.Claude_code
+             ~provider_account_id:alice.account
+             ~integration_id:claude_integration
+             ~account_home:alice.home)
+          lent;
+        (match Access.authorize_host_for alice_guest Access.Api_provider with
+         | Error (Access.Host_account Access.Api_provider) -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "a guest walk's host client refused for another reason: %s"
+             (Access.refusal_to_string refusal)
+         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest walk was given a host client");
+        (match Access.host_access_for alice_guest with
+         | Error Access.Host_not_shared -> ()
+         | Error Access.Host_unpublished -> Alcotest.fail "the access was not published"
+         | Ok (_ : Access.host_account) -> Alcotest.fail "a guest walk was shared the host");
+        (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_read with
+         | Error (Access.Native_tools_reach_other_homes Runtime_native_tools.Native_read) -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "a guest walk's native read refused for another reason: %s"
+             (Access.native_refusal_to_string refusal)
+         | Ok () -> Alcotest.fail "a guest walk was allowed native read");
+        (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_full with
+         | Error (Access.Native_tools_reach_other_homes Runtime_native_tools.Native_full) -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "a guest walk's native full refused for another reason: %s"
+             (Access.native_refusal_to_string refusal)
+         | Ok () -> Alcotest.fail "a guest walk was allowed native full");
+        (match Access.authorize_native_for alice_guest Runtime_native_tools.Native_none with
+         | Ok () -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "a guest walk without native tools was refused: %s"
+             (Access.native_refusal_to_string refusal));
         (match
            Authz_runtime_grant.revoke zone ~user_id:alice.user_id ~grant_id:delegated_grant_cli
          with
@@ -2597,6 +2661,13 @@ supports-tool-choice = true
            Alcotest.failf
              "bob turn on frank delegated API runtime refused: %s"
              (Access.refusal_to_string refusal));
+        (* A guest walk of the same Keeper on the same lent API Runtime gets
+           no key: the grant serves bob, not bob's guests. *)
+        refuse_api
+          "bob guest walk on frank delegated API runtime"
+          (guest_walk bob ~keeper_id:delegated_keeper ~runtime:frank_key.runtime)
+          person_sealed
+          lent;
         (* Bytes another writer added to the log: the next commit finds the
            end moved and stops the log. No decision rests on the state of the
            zone from then on, so no client starts for a person or for a turn

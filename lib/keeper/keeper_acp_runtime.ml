@@ -2116,10 +2116,26 @@ let compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~histor
             (Keeper_canonical_turn_store.load_handoff_context ~keepers_dir ~keeper_id)))
 ;;
 
+(* The history a compaction runs over: a tail joined to its messages before
+   the base, so the keep ratio and the coverage it writes are the whole
+   history's. A tail whose earlier messages cannot be read skips the
+   compaction. *)
+let whole_history_for_compaction ~keeper_id ~history_front initial_messages =
+  match Keeper_turn_history.whole history_front initial_messages with
+  | Ok history -> Some history
+  | Error error ->
+    Log.Keeper.warn
+      ~keeper_name:keeper_id
+      "ACP compaction skipped: %s"
+      (Keeper_checkpoint_store.before_base_error_to_string error);
+    None
+;;
+
 let compact_for_rollover
       ?keep_ratio
       ~keepers_dir
       ~keeper_id
+      ~history_front
       ~(rollover : rollover)
       ~initial_messages
       ()
@@ -2128,21 +2144,18 @@ let compact_for_rollover
     Keeper_compaction.Provider_counted_window
       { used_tokens = rollover.used_tokens; limit_tokens = rollover.limit_tokens }
   in
-  match
-    compact_next_start_list
-      ?keep_ratio
-      ~keepers_dir
-      ~keeper_id
-      ~trigger
-      ~history:initial_messages
-      ()
-  with
-  | Ok (Start_compacted | Nothing_new | Rows_kept_whole | History_cleared) -> ()
-  | Error err ->
-    Log.Keeper.warn
-      ~keeper_name:keeper_id
-      "proactive ACP context rollover compaction skipped: %s"
-      (Keeper_compaction.store_error_to_string err)
+  match whole_history_for_compaction ~keeper_id ~history_front initial_messages with
+  | None -> ()
+  | Some history ->
+    (match
+       compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history ()
+     with
+     | Ok (Start_compacted | Nothing_new | Rows_kept_whole | History_cleared) -> ()
+     | Error err ->
+       Log.Keeper.warn
+         ~keeper_name:keeper_id
+         "proactive ACP context rollover compaction skipped: %s"
+         (Keeper_compaction.store_error_to_string err))
 ;;
 
 type history_update =
@@ -2520,7 +2533,7 @@ let run_without_lifecycle
       ~librarian_front
       ~on_carried_front
       ~turn_start
-      ~first_message
+      ~history_front
       ~pre_tool_rejects
       ~base_path
       ~goal
@@ -2793,7 +2806,7 @@ let run_without_lifecycle
     let hydrated = start_list_messages start in
     let first_message =
       match start with
-      | Start_from_turn _ -> first_message
+      | Start_from_turn _ -> Keeper_turn_history.front_first_message history_front
       | Start_from_handoff _ -> 0
     in
     (* The same list the host composes from, so atom positions agree. *)
@@ -3176,6 +3189,7 @@ let run_without_lifecycle
                  ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
                  ~keepers_dir
                  ~keeper_id:keeper_name
+                 ~history_front
                  ~rollover
                  ~initial_messages
                  ();
@@ -3983,6 +3997,7 @@ let run_without_lifecycle
                   ?keep_ratio:(Runtime.compaction_keep_ratio_of_runtime_id runtime_id)
                   ~keepers_dir
                   ~keeper_id:keeper_name
+                  ~history_front
                   ~rollover
                   ~initial_messages
                   ())
@@ -4109,6 +4124,7 @@ let compact_once_for_overflow_with
       ~already_compacted
       ~keepers_dir
       ~keeper_id
+      ~history_front
       ~input_limit
       ~previous_capacity
       ~refused_sent_bytes
@@ -4123,21 +4139,18 @@ let compact_once_for_overflow_with
     let trigger =
       overflow_trigger ~input_limit ~previous_capacity ~refused_sent_bytes ~capacity
     in
-    match
-      compact_next_start_list
-        ?keep_ratio
-        ~keepers_dir
-        ~keeper_id
-        ~trigger
-        ~history:initial_messages
-        ()
-    with
-    | Ok outcome -> if run_compacted outcome then already_compacted := true
-    | Error err ->
-      Log.Keeper.warn
-        ~keeper_name:keeper_id
-        "ACP context overflow compaction skipped: %s"
-        (Keeper_compaction.store_error_to_string err))
+    match whole_history_for_compaction ~keeper_id ~history_front initial_messages with
+    | None -> ()
+    | Some history ->
+      (match
+         compact_next_start_list ?keep_ratio ~keepers_dir ~keeper_id ~trigger ~history ()
+       with
+       | Ok outcome -> if run_compacted outcome then already_compacted := true
+       | Error err ->
+         Log.Keeper.warn
+           ~keeper_name:keeper_id
+           "ACP context overflow compaction skipped: %s"
+           (Keeper_compaction.store_error_to_string err)))
 ;;
 
 let compact_once_for_overflow
@@ -4154,6 +4167,7 @@ let compact_once_for_overflow
     ~already_compacted
     ~keepers_dir
     ~keeper_id
+    ~history_front:Keeper_turn_history.starts_whole
     ~input_limit
     ~previous_capacity
     ~refused_sent_bytes
@@ -4203,7 +4217,7 @@ let run
       ?librarian_front
       ?on_carried_front
       ~turn_start
-      ~first_message
+      ~history_front
       ?on_official_client_tool_boundary
       ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
       ?on_native_tool_completion
@@ -4282,6 +4296,7 @@ let run
                 ~already_compacted:compacted_for_overflow
                 ~keepers_dir
                 ~keeper_id:keeper_name
+                ~history_front
                 ~input_limit
                 ~previous_capacity
                 ~refused_sent_bytes:!sent_start_bytes
@@ -4328,7 +4343,7 @@ let run
              ~librarian_front
              ~on_carried_front:(Some on_carried_front)
              ~turn_start
-             ~first_message
+             ~history_front
              ~pre_tool_rejects
              ~base_path
              ~goal
@@ -4411,6 +4426,7 @@ module For_testing = struct
     compact_for_rollover
       ~keepers_dir
       ~keeper_id
+      ~history_front:Keeper_turn_history.starts_whole
       ~rollover:{ used_tokens; limit_tokens }
       ~initial_messages
       ()

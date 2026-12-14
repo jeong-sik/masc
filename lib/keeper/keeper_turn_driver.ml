@@ -3415,7 +3415,7 @@ let run_named
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~first_message
+            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
             ~pre_tool_rejects
             ~base_path
             ~outbox_viewer ~read_retained_media
@@ -3607,7 +3607,7 @@ let run_named
               ~carried_front_seed:official_client_carried_front_seed
               ~librarian_front:(official_client_continuity ())
               ~on_carried_front:record_official_client_start
-              ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~first_message
+              ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
               ?on_model_input_window_observation
               ~pre_tool_rejects
               ~base_path
@@ -3766,7 +3766,7 @@ let run_named
             ~carried_front_seed:official_client_carried_front_seed
             ~librarian_front:(official_client_continuity ())
             ~on_carried_front:record_official_client_start
-            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~first_message
+            ~turn_start:(Eio.Lazy.force official_client_turn_boundary) ~history_front
             ~pre_tool_rejects
             ~base_path
             ~outbox_viewer ~read_retained_media

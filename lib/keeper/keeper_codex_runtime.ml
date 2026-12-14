@@ -119,38 +119,54 @@ let load_compaction_anchor ~base_path ~keeper_name =
       None)
 ;;
 
-let commit_compaction_anchor_for_messages ~base_path ~keeper_name ~trigger ~prefix messages =
-  if String.equal (String.trim base_path) "" || prefix <= 0
+(* [messages] is the offered list, [prefix] its atoms the request left out.
+   A tail's list commits over the whole history: its messages before the base
+   are read first and the prefix moves to the whole list's atoms
+   ({!Keeper_turn_history.whole_for_eviction}), so a tail with no atom of its
+   own left out still archives the atoms before its base. *)
+let commit_compaction_anchor_for_messages
+      ~base_path ~keeper_name ~history_front ~trigger ~prefix messages =
+  if String.equal (String.trim base_path) ""
+     || (prefix <= 0 && Keeper_turn_history.front_first_message history_front = 0)
   then None
   else (
-    let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
     match
-      Keeper_compaction.compact_evicted_messages
-        ~keepers_dir
-        ~keeper_id:keeper_name
-        ~trigger
-        ~frame:Keeper_compaction_atom.Message_history
-        ~messages
-        ~eviction:{ Keeper_compaction_atom.prefix; later = [] }
-        ()
+      Keeper_turn_history.whole_for_eviction
+        history_front messages { Keeper_compaction_atom.prefix; later = [] }
     with
-    | Ok (Some anchor) ->
-      Log.Keeper.info ~keeper_name
-        "Codex anchored compaction committed epoch=%d covers=%s"
-        anchor.epoch_id
-        (Keeper_compaction_atom.coverage_to_string anchor.coverage);
-      Some anchor
-    | Ok None -> load_compaction_anchor ~base_path ~keeper_name
-    | Error err ->
-      Log.Keeper.warn ~keeper_name "Codex anchored compaction commit failed: %s"
-        (Keeper_compaction.store_error_to_string err);
-      load_compaction_anchor ~base_path ~keeper_name)
+    | Error reason ->
+      Log.Keeper.warn ~keeper_name "Codex anchored compaction skipped: %s" reason;
+      load_compaction_anchor ~base_path ~keeper_name
+    | Ok (messages, eviction) ->
+      let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+      match
+        Keeper_compaction.compact_evicted_messages
+          ~keepers_dir
+          ~keeper_id:keeper_name
+          ~trigger
+          ~frame:Keeper_compaction_atom.Message_history
+          ~messages
+          ~eviction
+          ()
+      with
+      | Ok (Some anchor) ->
+        Log.Keeper.info ~keeper_name
+          "Codex anchored compaction committed epoch=%d covers=%s"
+          anchor.epoch_id
+          (Keeper_compaction_atom.coverage_to_string anchor.coverage);
+        Some anchor
+      | Ok None -> load_compaction_anchor ~base_path ~keeper_name
+      | Error err ->
+        Log.Keeper.warn ~keeper_name "Codex anchored compaction commit failed: %s"
+          (Keeper_compaction.store_error_to_string err);
+        load_compaction_anchor ~base_path ~keeper_name)
 ;;
 
 let attach_rollover_anchor_if_needed
       ~rollover_anchor
       ~commit_evicted_prefix
       ~minimal_anchor_only
+      ~first_message
       ~offered
       ~windowed
   =
@@ -161,8 +177,11 @@ let attach_rollover_anchor_if_needed
     let offered_messages, dropped_atoms =
       Keeper_compaction.prefix_eviction_of_window ~offered ~windowed
     in
+    (* A tail ([first_message] past 0) leaves out its messages before the
+       base too, as the whole history would when the window opens past them. *)
+    let leaves_out = dropped_atoms > 0 || first_message > 0 in
     let anchor =
-      if dropped_atoms > 0
+      if leaves_out
       then
         (match commit_evicted_prefix ~dropped_atoms offered_messages with
          | Some committed -> Some committed
@@ -172,7 +191,7 @@ let attach_rollover_anchor_if_needed
       else None
     in
     match anchor with
-    | Some anchor when minimal_anchor_only || dropped_atoms > 0 ->
+    | Some anchor when minimal_anchor_only || leaves_out ->
       Keeper_compaction.anchor_to_message anchor :: windowed
     | Some _ | None -> windowed)
 ;;
@@ -262,6 +281,7 @@ let carried_model_input_projection ~input_source
           ~rollover_anchor
           ~commit_evicted_prefix
           ~minimal_anchor_only
+          ~first_message
           ~offered:messages
           ~windowed:sent
       | Runtime_codex_app_server.Resume _ -> sent
@@ -2303,7 +2323,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
     ?librarian_front
     ?on_carried_front
     ~turn_start
-    ~first_message
+    ~history_front
     ?on_official_client_tool_boundary
     ?on_tool_execution
     ?(on_official_client_result_handoff = fun ~invocation:_ ~content:_ -> ())
@@ -2313,6 +2333,7 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
     ?on_usage_report
     ~event_bus ~raw_trace ~on_event ~(account : Runtime_codex_app_server.authorized_account)
     ~(config : Runtime_execution.codex_app_server) () =
+  let first_message = Keeper_turn_history.front_first_message history_front in
   let quota_scope =
     Runtime_quota_window.scope_of_codex_home
       (Some (Runtime_official_account.home (Runtime_account_access.account account)))
@@ -2325,20 +2346,28 @@ let run ?continuation_channel ?(on_guidance_prepared = fun () -> Ok ()) ~input_s
   let rollover_anchor = ref (load_compaction_anchor ~base_path ~keeper_name) in
   let minimal_anchor_only_latched = ref false in
   let rollover_eviction_active = ref false in
-  let committed_evicted_atoms = ref 0 in
+  (* The prefix this run last committed, in its own list's atoms. *)
+  let committed_evicted_atoms = ref None in
   let shrink_trigger =
     ref (Keeper_compaction.Provider_context_overflow { provider_limit_tokens = None })
   in
   let commit_evicted_prefix ~dropped_atoms offered_messages =
-    if !rollover_eviction_active && dropped_atoms > !committed_evicted_atoms
+    (* Asked only when the request leaves something out, so a run that
+       committed nothing yet commits even a tail's zero of its own atoms. *)
+    let leaves_out_more =
+      match !committed_evicted_atoms with
+      | None -> true
+      | Some committed -> dropped_atoms > committed
+    in
+    if !rollover_eviction_active && leaves_out_more
     then (
       match
         commit_compaction_anchor_for_messages
-          ~base_path ~keeper_name ~trigger:!shrink_trigger ~prefix:dropped_atoms
-          offered_messages
+          ~base_path ~keeper_name ~history_front ~trigger:!shrink_trigger
+          ~prefix:dropped_atoms offered_messages
       with
       | Some anchor ->
-        committed_evicted_atoms := dropped_atoms;
+        committed_evicted_atoms := Some dropped_atoms;
         rollover_anchor := Some anchor;
         Some anchor
       | None -> !rollover_anchor)

@@ -8,9 +8,11 @@ import { decodeDashboardShellGroups } from '../../api/dashboard-shell-groups'
  *   `Query.keeperToolApprovals` (`KeeperToolApprovalsQuery`),
  *   `Query.keeperCosts` (`PulseDataKeeperCostsQuery`),
  *   `Query.runtimeMetrics` (`PulseDataRuntimeMetricsQuery`),
- *   `Query.worldMemory` (`PulseDataWorldMemoryQuery`)
- * - Flat JSON (`apiGet`): `/api/v1/dashboard/shell`, `/api/v1/gate/keepers`,
- *   `/api/v1/keepers/asks`, `/api/v1/dashboard/board`
+ *   `Query.worldMemory` (`PulseDataWorldMemoryQuery`),
+ *   `Query.dashboardShell` (`PulseDataShellQuery`),
+ *   `Query.boardPosts` (`PulseDataBoardPostsQuery`),
+ *   `Query.keeperAsks` (`PulseDataKeeperAsksQuery`)
+ * - Flat JSON (`apiGet`): `/api/v1/gate/keepers`
  *
  * The operator accounts (`/api/v1/runtime/accounts`) are an Admin read
  * (`../runtime/operator-accounts-read.ts`): another session sends no request
@@ -24,17 +26,29 @@ import { err, ok, type Result } from '../../lib/result'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import { apiGet, apiGetV2, type ApiError } from '../../core/transport'
-import { decodeKeeperAsksWire } from '../../api/hitl-decoders'
 import { readKeeperToolApprovals, type KeeperToolApprovalRow } from '../../api/keeper-tool-approvals'
 import { GoalSourceUnavailableError, GoalStoreEnvelopeError } from '../../api/dashboard-goals'
 import { mapRelayPhaseKind, relayGoalStoreUnavailableError } from '../work/planning-relay'
+import type { DashboardShellGroup } from '../../types/dashboard-execution'
 import type { PulseGoalRow_goal$key } from '../../__generated__/PulseGoalRow_goal.graphql'
 import type { PulseGoalsQuery } from '../../__generated__/PulseGoalsQuery.graphql'
 import type { PulseDataKeeperCostsQuery } from '../../__generated__/PulseDataKeeperCostsQuery.graphql'
 import type {
+  PulseDataBoardPostsQuery,
+  PulseDataBoardPostsQuery$data,
+} from '../../__generated__/PulseDataBoardPostsQuery.graphql'
+import type {
+  PulseDataKeeperAsksQuery,
+  PulseDataKeeperAsksQuery$data,
+} from '../../__generated__/PulseDataKeeperAsksQuery.graphql'
+import type {
   PulseDataRuntimeMetricsQuery,
   PulseDataRuntimeMetricsQuery$data,
 } from '../../__generated__/PulseDataRuntimeMetricsQuery.graphql'
+import type {
+  PulseDataShellQuery,
+  PulseDataShellQuery$data,
+} from '../../__generated__/PulseDataShellQuery.graphql'
 import type {
   PulseDataWorldMemoryQuery,
   PulseDataWorldMemoryQuery$data,
@@ -131,6 +145,112 @@ export function decodeShell(raw: unknown): PulseShellSnapshot {
     },
     groups,
   }
+}
+
+const pulseDataShellQuery = graphql`
+  query PulseDataShellQuery {
+    dashboardShell {
+      generatedAt
+      status {
+        project
+        version
+      }
+      counts {
+        agents
+        tasks
+        tasksDone24h
+        keepers
+        configuredKeepers
+        totalRuntimes
+      }
+      scorecard24h {
+        tasksDone24h
+        tasksAwaitingVerification
+        tasksInProgress
+        unansweredRejections
+        oldestUnansweredRejectionAt
+        turns24h
+        verificationsPassed24h
+        verificationsRejected24h
+        goalsCompleted24h
+      }
+      groups {
+        group
+        keeperCount
+        keepers
+      }
+    }
+  }
+`
+
+export function mapRelayPulseShell(
+  shell: PulseDataShellQuery$data['dashboardShell'] | null | undefined,
+): Result<PulseShellSnapshot, ApiError> {
+  if (!shell || !isRecord(shell.status) || !isRecord(shell.counts) || !Array.isArray(shell.groups as unknown)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_dashboard_shell',
+      message: 'Query.dashboardShell 응답 형식이 잘못되었습니다.',
+      retryable: false,
+    })
+  }
+  const groups: DashboardShellGroup[] = []
+  for (const row of shell.groups) {
+    if (
+      !isRecord(row)
+      || !(row.group === null || (typeof row.group === 'string' && row.group.trim().length > 0))
+      || typeof row.keeperCount !== 'number'
+      || !Array.isArray(row.keepers as unknown)
+      || row.keeperCount !== row.keepers.length
+      || !row.keepers.every((keeper): keeper is string => typeof keeper === 'string' && keeper.trim().length > 0)
+    ) {
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_dashboard_shell',
+        message: 'Invalid Dashboard shell group',
+        retryable: false,
+      })
+    }
+    groups.push({
+      group: row.group,
+      keeper_count: row.keeperCount,
+      keepers: row.keepers,
+    })
+  }
+  const scorecard = isRecord(shell.scorecard24h) ? shell.scorecard24h : null
+  return ok({
+    generated_at: asStr(shell.generatedAt),
+    project: asStr(shell.status.project),
+    version: asStr(shell.status.version),
+    counts: {
+      agents: asNum(shell.counts.agents),
+      tasks: asNum(shell.counts.tasks),
+      tasks_done_24h: asNum(shell.counts.tasksDone24h),
+      keepers: asNum(shell.counts.keepers),
+      configured_keepers: asNum(shell.counts.configuredKeepers),
+      total_runtimes: asNum(shell.counts.totalRuntimes),
+    },
+    scorecard: {
+      tasks_done_24h: asNum(scorecard?.tasksDone24h),
+      tasks_awaiting_verification: asNum(scorecard?.tasksAwaitingVerification),
+      tasks_in_progress: asNum(scorecard?.tasksInProgress),
+      unanswered_rejections: asNum(scorecard?.unansweredRejections),
+      oldest_unanswered_rejection_at: asStr(scorecard?.oldestUnansweredRejectionAt),
+      turns_24h: asNum(scorecard?.turns24h),
+      verifications_passed_24h: asNum(scorecard?.verificationsPassed24h),
+      verifications_rejected_24h: asNum(scorecard?.verificationsRejected24h),
+      goals_completed_24h: asNum(scorecard?.goalsCompleted24h),
+    },
+    groups,
+  })
+}
+
+async function fetchPulseShell(signal: AbortSignal): Promise<Result<PulseShellSnapshot, ApiError>> {
+  const res = await fetchRelayQuery<PulseDataShellQuery>(pulseDataShellQuery, {}, { signal })
+  if (!res.ok) return res
+  return mapRelayPulseShell(res.value.dashboardShell)
 }
 
 function decodeTurnSlots(raw: unknown): { known_since: number; slots: PulseTurnSlot[] } | null {
@@ -267,16 +387,150 @@ async function fetchPulseApprovals(signal: AbortSignal): Promise<Result<readonly
   return res.ok ? ok(pulseApprovalsOf(res.value)) : res
 }
 
-function decodeAsks(raw: unknown): PulseAskItem[] {
-  const decoded = decodeKeeperAsksWire(raw)
-  if (!decoded.ok) throw new Error(decoded.error)
-  return decoded.asks.map((ask) => ({
-    ask_id: ask.askId,
-    keeper: ask.keeper,
-    summary: ask.promptSummary ?? 'Keeper 응답 대기',
-    created_at: ask.askedAt,
-    question_count: ask.questionCount,
-  }))
+const pulseDataKeeperAsksQuery = graphql`
+  query PulseDataKeeperAsksQuery {
+    keeperAsks(includeResolved: false) {
+      __typename
+      ... on KeeperAsksList {
+        asks {
+          askId
+          keeper
+          askedAt
+          questions {
+            prompt
+          }
+          resolution {
+            __typename
+            ... on KeeperAskOpen {
+              open
+            }
+            ... on KeeperAskAnswered {
+              answeredAt
+            }
+            ... on KeeperAskWithdrawn {
+              withdrawnAt
+            }
+          }
+        }
+      }
+      ... on KeeperAsksNotFound {
+        keeperName
+        detail
+      }
+      ... on KeeperAsksUnavailable {
+        detail
+      }
+    }
+  }
+`
+
+export function mapRelayPulseKeeperAsks(
+  result: PulseDataKeeperAsksQuery$data['keeperAsks'] | null | undefined,
+): Result<readonly PulseAskItem[], ApiError> {
+  if (!result) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_asks',
+      message: 'Query.keeperAsks 응답이 비어 있습니다.',
+      retryable: false,
+    })
+  }
+  switch (result.__typename) {
+    case 'KeeperAsksList': {
+      if (!Array.isArray(result.asks as unknown)) {
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'invalid_keeper_asks',
+          message: 'Keeper 질문 응답에서 질문 목록을 확인할 수 없습니다.',
+          retryable: false,
+        })
+      }
+      const out: PulseAskItem[] = []
+      for (const ask of result.asks) {
+        if (!isRecord(ask) || !isRecord(ask.resolution)) {
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'invalid_keeper_asks',
+            message: 'Query.keeperAsks: 질문 행 형식이 잘못되었습니다.',
+            retryable: false,
+          })
+        }
+        switch (ask.resolution.__typename) {
+          case 'KeeperAskOpen':
+            break
+          case 'KeeperAskAnswered':
+          case 'KeeperAskWithdrawn':
+            continue
+          default: {
+            const unknownResolution: '%other' = ask.resolution.__typename
+            return err({
+              kind: 'decode',
+              status: 200,
+              code: 'invalid_keeper_asks',
+              message: `Query.keeperAsks: 알 수 없는 KeeperAskResolution 분기: ${String(unknownResolution)}`,
+              retryable: false,
+            })
+          }
+        }
+        const askId = asStr(ask.askId)
+        const keeper = asStr(ask.keeper)
+        if (!askId || !keeper) continue
+        const rawQuestions = Array.isArray(ask.questions as unknown) ? ask.questions : []
+        let promptSummary: string | null = null
+        for (const q of rawQuestions) {
+          if (!isRecord(q)) continue
+          const prompt = asStr(q.prompt)
+          if (prompt) {
+            promptSummary = prompt
+            break
+          }
+        }
+        out.push({
+          ask_id: askId,
+          keeper,
+          summary: promptSummary ?? 'Keeper 응답 대기',
+          created_at: asNum(ask.askedAt),
+          question_count: Math.max(1, rawQuestions.length),
+        })
+      }
+      return ok(out)
+    }
+    case 'KeeperAsksUnavailable':
+      return err({
+        kind: 'server',
+        status: 503,
+        code: 'keeper_asks_unavailable',
+        message: asStr(result.detail) ?? 'Keeper 질문 저장소를 읽을 수 없습니다.',
+        retryable: true,
+      })
+    case 'KeeperAsksNotFound':
+      return err({
+        kind: 'not_found',
+        status: 404,
+        code: 'keeper_asks_not_found',
+        message: asStr(result.detail) ?? 'Keeper 질문을 찾을 수 없습니다.',
+        retryable: false,
+      })
+    default: {
+      const unknownResult: '%other' = result.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_keeper_asks',
+        message: `Query.keeperAsks: 알 수 없는 KeeperAsksResult 분기: ${String(unknownResult)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+async function fetchPulseAsks(signal: AbortSignal): Promise<Result<readonly PulseAskItem[], ApiError>> {
+  const res = await fetchRelayQuery<PulseDataKeeperAsksQuery>(pulseDataKeeperAsksQuery, {}, { signal })
+  if (!res.ok) return res
+  return mapRelayPulseKeeperAsks(res.value.keeperAsks)
 }
 
 const pulseGoalRowFragment = graphql`
@@ -467,34 +721,72 @@ async function fetchPulseGoals(signal: AbortSignal): Promise<Result<PulseGoalsSn
   }
 }
 
-function decodeBoardPosts(raw: unknown): PulseBoardPost[] {
-  const rec = isRecord(raw) ? raw : {}
-  const list = Array.isArray(rec.posts) ? rec.posts : []
+const pulseDataBoardPostsQuery = graphql`
+  query PulseDataBoardPostsQuery {
+    boardPosts(sortBy: RECENT, limit: 24, excludeSystem: true) {
+      posts {
+        postId
+        title
+        body
+        author
+        hearth
+        createdAtIso
+        replyCount
+        metaJson
+      }
+    }
+  }
+`
+
+function parseBoardMetaSuccessionParent(metaJson: string | null | undefined): string | null {
+  if (typeof metaJson !== 'string' || metaJson.trim().length === 0) return null
+  try {
+    const parsed: unknown = JSON.parse(metaJson)
+    return isRecord(parsed) ? asStr(parsed.succession_parent_id) : null
+  } catch {
+    return null
+  }
+}
+
+export function mapRelayPulseBoardPosts(
+  page: PulseDataBoardPostsQuery$data['boardPosts'] | null | undefined,
+): Result<readonly PulseBoardPost[], ApiError> {
+  if (!page || !Array.isArray(page.posts as unknown)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_board_posts',
+      message: 'Query.boardPosts 응답에서 posts 목록을 확인할 수 없습니다.',
+      retryable: false,
+    })
+  }
   const out: PulseBoardPost[] = []
-  for (const p of list) {
+  for (const p of page.posts) {
     if (!isRecord(p)) continue
-    const id = asStr(p.id)
+    const id = asStr(p.postId)
     const author = asStr(p.author)
     if (!id || !author) continue
-    const mentions = Array.isArray(p.mentions)
-      ? p.mentions.filter((x): x is string => typeof x === 'string')
-      : []
-    const meta = isRecord(p.meta) ? p.meta : null
-    const successionParent = asStr(p.succession_parent_id)
-      ?? (meta ? asStr(meta.succession_parent_id) : null)
     out.push({
       id,
       title: asStr(p.title) ?? '',
       body: asStr(p.body) ?? '',
       author,
       hearth: asStr(p.hearth),
-      created_at: asStr(p.created_at),
-      reply_count: asNum(p.comment_count) ?? asNum(p.reply_count) ?? 0,
-      mentions,
-      succession_parent_id: successionParent,
+      created_at: asStr(p.createdAtIso),
+      reply_count: asNum(p.replyCount) ?? 0,
+      mentions: [],
+      succession_parent_id: parseBoardMetaSuccessionParent(p.metaJson),
     })
   }
-  return out
+  return ok(out)
+}
+
+async function fetchPulseBoardPosts(
+  signal: AbortSignal,
+): Promise<Result<readonly PulseBoardPost[], ApiError>> {
+  const res = await fetchRelayQuery<PulseDataBoardPostsQuery>(pulseDataBoardPostsQuery, {}, { signal })
+  if (!res.ok) return res
+  return mapRelayPulseBoardPosts(res.value.boardPosts)
 }
 
 const pulseDataRuntimeMetricsQuery = graphql`
@@ -894,7 +1186,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
   const tasks = batch(() => [
     resourceCache.fetch<PulseShellSnapshot>(
       PULSE_CACHE_KEYS.shell,
-      (signal) => wrapResult(apiGet('/api/v1/dashboard/shell', { signal, decode: decodeShell })),
+      (signal) => wrapResult(fetchPulseShell(signal)),
       { ttlMs: 15_000, topics: PULSE_RESOURCE_TOPICS.shell, reason },
     ),
     resourceCache.fetch<readonly PulseKeeperRow[]>(
@@ -932,7 +1224,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<readonly PulseAskItem[]>(
       PULSE_CACHE_KEYS.asks,
-      (signal) => wrapResult(apiGet('/api/v1/keepers/asks?include_resolved=false', { signal, decode: decodeAsks })),
+      (signal) => wrapResult(fetchPulseAsks(signal)),
       { ttlMs: 10_000, topics: PULSE_RESOURCE_TOPICS.asks, reason },
     ),
     resourceCache.fetch<PulseGoalsSnapshot>(
@@ -942,7 +1234,7 @@ export async function loadPulseBundle(reason: FetchReason = 'mount'): Promise<vo
     ),
     resourceCache.fetch<readonly PulseBoardPost[]>(
       PULSE_CACHE_KEYS.board,
-      (signal) => wrapResult(apiGet('/api/v1/dashboard/board?sort_by=recent&limit=24&exclude_system=true', { signal, decode: decodeBoardPosts })),
+      (signal) => wrapResult(fetchPulseBoardPosts(signal)),
       { ttlMs: 20_000, topics: PULSE_RESOURCE_TOPICS.board, reason, retainOnRetryableError: true },
     ),
     resourceCache.fetch<PulseWorldMemoryDigest>(

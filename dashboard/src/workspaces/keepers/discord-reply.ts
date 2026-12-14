@@ -1,8 +1,8 @@
 import { authSession, canAccessAdmin } from '../../core/auth'
+import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import type { ObserverFrame } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
-import { apiGet, apiRequest } from '../../core/transport'
-import type { DashboardShellResponse } from '../../types'
+import { apiRequest } from '../../core/transport'
 
 export interface DiscordReplyOrigin {
   readonly guildId: string | null
@@ -89,15 +89,13 @@ export async function readDiscordOperator(): Promise<DiscordReplyAuthority | nul
   if (!canAccessAdmin(session) || !('accountId' in session)) return null
   const actor = session.accountId
   const observation = await resourceCache.fetch('keepers:discord-operator', signal =>
-    apiGet<DashboardShellResponse & { paths?: unknown }>('/api/v1/dashboard/shell?light=true', { signal }),
+    fetchDashboardShellPaths(signal),
   )
   if (observation.kind !== 'value') return null
   const live = authSession.peek()
   if (!canAccessAdmin(live) || !('accountId' in live) || live.accountId !== actor) return null
-  const { paths } = observation.data
-  if (!record(paths)) return null
-  const { effective_base_path: base, effective_masc_root: root } = paths
-  if (typeof base !== 'string' || !base.startsWith('/') || typeof root !== 'string' || !root.startsWith('/')) return null
+  const { effective_base_path: base, effective_masc_root: root } = observation.data
+  if (!base.startsWith('/') || !root.startsWith('/')) return null
   return { actor, workspace: { base_path: base, masc_root: root } }
 }
 

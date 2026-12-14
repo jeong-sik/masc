@@ -485,9 +485,19 @@ describe('Dashboard Discord reply', () => {
   it('derives Discord operator authority from Admin session accountId and shell paths without shell.auth', async () => {
     resetAuthStateForTests()
     resourceCache.clearAll()
-    const fetchSpy = vi.fn(async () =>
-      json({ paths: { effective_base_path: '/workspace', effective_masc_root: '/workspace/.masc' } }, 200),
-    )
+    const fetchSpy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      if (url.startsWith('/graphql') && url.includes('DashboardShellPathsQuery')) {
+        return json({
+          data: {
+            dashboardShell: {
+              paths: { effectiveBasePath: '/workspace', effectiveMascRoot: '/workspace/.masc' },
+            },
+          },
+        }, 200)
+      }
+      return json({}, 404)
+    })
     vi.stubGlobal('fetch', fetchSpy)
 
     // Worker and Player fail closed with 0 fetches
@@ -497,7 +507,7 @@ describe('Dashboard Discord reply', () => {
     }
     expect(fetchSpy).not.toHaveBeenCalled()
 
-    // Admin reads shell paths and uses session.accountId as actor
+    // Admin reads shell paths via Query.dashboardShell and uses session.accountId as actor
     authSession.value = makeSignedInSession({ accountId: 'acct-admin-discord', role: 'admin' })
     const authority = await readDiscordOperator()
     expect(authority).toEqual({
@@ -505,6 +515,27 @@ describe('Dashboard Discord reply', () => {
       workspace: { base_path: '/workspace', masc_root: '/workspace/.masc' },
     })
     expect(fetchSpy).toHaveBeenCalledTimes(1)
+    expect(String(fetchSpy.mock.calls[0]?.[0] ?? '')).toContain('operationName=DashboardShellPathsQuery')
+
+    // GraphQL error or non-absolute path fails closed with null authority
+    resourceCache.clearAll()
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      json({ data: null, errors: [{ message: 'shell unavailable' }] }, 200),
+    ))
+    expect(await readDiscordOperator()).toBeNull()
+
+    resourceCache.clearAll()
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      json({
+        data: {
+          dashboardShell: {
+            paths: { effectiveBasePath: 'relative/path', effectiveMascRoot: '/workspace/.masc' },
+          },
+        },
+      }, 200),
+    ))
+    expect(await readDiscordOperator()).toBeNull()
+
     resetAuthStateForTests()
     resourceCache.clearAll()
   })

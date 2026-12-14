@@ -2238,9 +2238,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     ]
     const mockFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost')
-      if (url.pathname === '/api/v1/dashboard/shell') {
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'DashboardShellPathsQuery') {
         return Response.json({
-          paths: { effective_base_path: '/work', effective_masc_root: '/work/.masc' },
+          data: {
+            dashboardShell: {
+              paths: { effectiveBasePath: '/work', effectiveMascRoot: '/work/.masc' },
+            },
+          },
         })
       }
       if (url.pathname === '/api/v1/keepers/discord/reply') {
@@ -2263,7 +2267,13 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     fireEvent.click(chat.getByRole('button', { name: 'Discord로 보내기' }))
     expect((await chat.findByRole('link', { name: '전송한 메시지 열기' })).getAttribute('href'))
       .toBe('https://discord.com/channels/100/200/302')
-    expect(mockFetch.mock.calls.filter(([input]) => String(input).startsWith('/api/v1/dashboard/shell'))).toHaveLength(1)
+    expect(
+      mockFetch.mock.calls.filter(([input]) => {
+        const u = new URL(String(input), 'http://localhost')
+        return u.pathname === '/graphql' && u.searchParams.get('operationName') === 'DashboardShellPathsQuery'
+      }),
+    ).toHaveLength(1)
+    expect(mockFetch.mock.calls.some(([input]) => String(input).includes('/api/v1/dashboard/shell'))).toBe(false)
     const request = mockFetch.mock.calls.find(([input]) => String(input) === '/api/v1/keepers/discord/reply')?.[1]
     expect(new Headers(request?.headers).get('x-masc-csrf-token')).toBe('csrf-discord-admin')
     expect(new Headers(request?.headers).get('authorization')).toBeNull()

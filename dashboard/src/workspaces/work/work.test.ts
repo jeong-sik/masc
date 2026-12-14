@@ -4112,9 +4112,13 @@ describe('workspaces/work', () => {
       const url = String(input)
       seenUrls.push(url)
       const asked = typeof init?.body === 'string' ? init.body : url
-      if (url === '/api/v1/dashboard/shell?light=true') {
+      if (url.startsWith('/graphql') && url.includes('DashboardShellPathsQuery')) {
         return jsonResponse({
-          paths: { effective_base_path: '/ws/worker', effective_masc_root: '/ws/worker/.masc' },
+          data: {
+            dashboardShell: {
+              paths: { effectiveBasePath: '/ws/worker', effectiveMascRoot: '/ws/worker/.masc' },
+            },
+          },
         })
       }
       if (url === '/health?full=1') {
@@ -4197,7 +4201,7 @@ describe('workspaces/work', () => {
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
 
-    // 1. Worker readWorkspacePrecondition reads /api/v1/dashboard/shell?light=true (Workspace_read), NEVER /health?full=1 (D4 CanAdmin)
+    // 1. Worker readWorkspacePrecondition reads Query.dashboardShell(light: true) (CanReadState), NEVER /health?full=1 (D4 CanAdmin)
     authSession.value = makeSignedInSession({ role: 'worker', csrfToken: 'csrf-worker-mcp' })
     const workerPre = await readWorkspacePrecondition()
     expect(workerPre.ok).toBe(true)
@@ -4206,7 +4210,8 @@ describe('workspaces/work', () => {
       expect(workerPre.value.masc_root).toBe('/ws/worker/.masc')
       expect(workerPre.value.runtime_instance_id).toBeNull()
     }
-    expect(seenUrls).toContain('/api/v1/dashboard/shell?light=true')
+    expect(seenUrls.some((u) => u.startsWith('/graphql') && u.includes('DashboardShellPathsQuery'))).toBe(true)
+    expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/shell'))).toBe(false)
     expect(seenUrls.some((u) => u.startsWith('/health?full=1'))).toBe(false)
 
     // Worker fails closed when requireRuntimeInstanceId is requested

@@ -15,6 +15,7 @@ import { currentRoute, resetRouterForTests } from '../../routes/router'
 import {
   diskPressureSummary,
   installHostDiskObservation,
+  mapRelayHostDiskObservation,
   resetShellStateForTests,
   updateHostDiskObservation,
 } from '../../shell/shell-state'
@@ -310,23 +311,48 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     resetRouterForTests('/infra/sandboxes')
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     authSession.value = makeSignedInSession({ role: 'admin' })
-    const critical = {
-      status: 'critical',
-      filesystem: { total_bytes: 8 * GIB, available_bytes: 1.8 * GIB, capacity_percent: 77.5 },
-    }
-    const shell = (disk_observation: object) => ({ runtime_resolution: { disk_observation } })
+    const gqlDiskShell = (
+      status: 'OK' | 'WARNING' | 'CRITICAL' | 'ERROR' | 'UNAVAILABLE',
+      capacityPercent: number,
+      totalBytes = 8 * GIB,
+      availableBytes = 1.8 * GIB,
+    ) => ({
+      data: {
+        dashboardShell: {
+          diskObservation: {
+            mascRoot: '/srv/.masc',
+            status,
+            healthStatus: status === 'CRITICAL' ? 'CRITICAL_SPACE' : 'HEALTHY',
+            statusReasons: status === 'CRITICAL' ? ['CRITICAL_DISK_SPACE'] : [],
+            exhaustionTotal: 0,
+            lastExhaustionTs: null,
+            filesystem: {
+              __typename: 'DashboardShellDiskFilesystemMeasured',
+              path: '/srv/.masc',
+              filesystem: '/dev/nvme0n1',
+              mountedOn: '/',
+              totalBytes: String(totalBytes),
+              usedBytes: String(Math.max(0, totalBytes - availableBytes)),
+              availableBytes: String(availableBytes),
+              capacityPercent,
+              availablePercent: 100 - capacityPercent,
+            },
+          },
+        },
+      },
+    })
     const fetchImpl = vi.fn<typeof fetch>()
-      .mockResolvedValueOnce(Response.json(shell(critical)))
-      .mockImplementationOnce(async () => Response.json(shell({
-        status: 'ok', filesystem: { capacity_percent: 40 },
-      })))
+      .mockResolvedValueOnce(Response.json(gqlDiskShell('CRITICAL', 77.5)))
+      .mockImplementationOnce(async () => Response.json(gqlDiskShell('OK', 40)))
 
     const stop = installHostDiskObservation(fetchImpl)
     try {
       const view = render(html`<${TopBar} />`)
       const pill = await view.findByTestId('topbar-disk-pressure-pill')
       expect(pill.getAttribute('data-disk-level')).toBe('critical')
-      expect(fetchImpl.mock.calls[0]?.[0]).toBe('/api/v1/dashboard/shell?light=true')
+      const firstUrl = String(fetchImpl.mock.calls[0]?.[0] ?? '')
+      expect(firstUrl.startsWith('/graphql?')).toBe(true)
+      expect(firstUrl).toContain('operationName=ShellStateHostDiskObservationQuery')
 
       document.dispatchEvent(new Event('visibilitychange'))
       await waitFor(() => expect(view.queryByTestId('topbar-disk-pressure-pill')).toBeNull())
@@ -340,12 +366,36 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
     authSession.value = makeSignedInSession({ role: 'admin' })
     // The level is the server's: each reading carries the status it would send.
-    const shell = (capacity_percent: number, status = 'ok') =>
-      Response.json({ runtime_resolution: { disk_observation: { status, filesystem: { capacity_percent } } } })
+    const shell = (capacityPercent: number, status: 'OK' | 'WARNING' | 'CRITICAL' = 'OK') =>
+      Response.json({
+        data: {
+          dashboardShell: {
+            diskObservation: {
+              mascRoot: '/srv/.masc',
+              status,
+              healthStatus: status === 'CRITICAL' ? 'CRITICAL_SPACE' : status === 'WARNING' ? 'LOW_SPACE' : 'HEALTHY',
+              statusReasons: [],
+              exhaustionTotal: 0,
+              lastExhaustionTs: null,
+              filesystem: {
+                __typename: 'DashboardShellDiskFilesystemMeasured',
+                path: '/srv/.masc',
+                filesystem: '/dev/nvme0n1',
+                mountedOn: '/',
+                totalBytes: String(100 * GIB),
+                usedBytes: String(Math.round(capacityPercent) * GIB),
+                availableBytes: String(Math.round(100 - capacityPercent) * GIB),
+                capacityPercent,
+                availablePercent: 100 - capacityPercent,
+              },
+            },
+          },
+        },
+      })
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(shell(40))
-      .mockResolvedValueOnce(shell(86, 'warning'))
-      .mockResolvedValueOnce(shell(92, 'critical'))
+      .mockResolvedValueOnce(shell(86, 'WARNING'))
+      .mockResolvedValueOnce(shell(92, 'CRITICAL'))
     const intervals = vi.spyOn(globalThis, 'setInterval')
     const timeouts = vi.spyOn(globalThis, 'setTimeout')
     const stop = installHostDiskObservation(fetchImpl)
@@ -406,8 +456,32 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
   }
 
   // The level is the server's: each reading carries the status it would send.
-  const diskShell = (capacity_percent: number, status = 'ok') =>
-    Response.json({ runtime_resolution: { disk_observation: { status, filesystem: { capacity_percent } } } })
+  const diskShell = (capacityPercent: number, status: 'OK' | 'WARNING' | 'CRITICAL' = 'OK') =>
+    Response.json({
+      data: {
+        dashboardShell: {
+          diskObservation: {
+            mascRoot: '/srv/.masc',
+            status,
+            healthStatus: status === 'CRITICAL' ? 'CRITICAL_SPACE' : status === 'WARNING' ? 'LOW_SPACE' : 'HEALTHY',
+            statusReasons: [],
+            exhaustionTotal: 0,
+            lastExhaustionTs: null,
+            filesystem: {
+              __typename: 'DashboardShellDiskFilesystemMeasured',
+              path: '/srv/.masc',
+              filesystem: '/dev/nvme0n1',
+              mountedOn: '/',
+              totalBytes: String(100 * GIB),
+              usedBytes: String(Math.round(capacityPercent) * GIB),
+              availableBytes: String(Math.round(100 - capacityPercent) * GIB),
+              capacityPercent,
+              availablePercent: 100 - capacityPercent,
+            },
+          },
+        },
+      },
+    })
   const busy = () => new Response('busy', { status: 503 })
   const announce = () => { for (const listener of frameListeners) listener(observation('runtime_resolved')) }
 
@@ -421,7 +495,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
       .mockResolvedValueOnce(busy())
       .mockResolvedValueOnce(busy())
       .mockResolvedValueOnce(busy())
-      .mockResolvedValueOnce(diskShell(95, 'critical'))
+      .mockResolvedValueOnce(diskShell(95, 'CRITICAL'))
       .mockResolvedValueOnce(busy())
     const { owed, restore } = holdRetries()
     const stop = installHostDiskObservation(fetchImpl)
@@ -480,7 +554,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     const fetchImpl = vi.fn<typeof fetch>()
       .mockResolvedValueOnce(diskShell(40))
       .mockImplementationOnce(() => new Promise<Response>(() => {}))
-      .mockResolvedValueOnce(diskShell(95, 'critical'))
+      .mockResolvedValueOnce(diskShell(95, 'CRITICAL'))
     const { owed, deadlines, restore } = holdRetries()
     const stop = installHostDiskObservation(fetchImpl)
     const open = () => deadlines.filter(d => !d.cancelled)
@@ -527,7 +601,7 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     let answerFirst: (response: Response) => void = () => {}
     const fetchImpl = vi.fn<typeof fetch>()
       .mockImplementationOnce(() => new Promise<Response>(resolve => { answerFirst = resolve }))
-      .mockResolvedValueOnce(diskShell(86, 'warning'))
+      .mockResolvedValueOnce(diskShell(86, 'WARNING'))
     const stop = installHostDiskObservation(fetchImpl)
     try {
       await waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1))
@@ -947,5 +1021,79 @@ describe('HostStorageCard & TopBar disk pressure telemetry', () => {
     } finally {
       consoleErrorSpy.mockRestore()
     }
+  })
+
+  it('maps GraphQL DashboardShellDiskObservation unions and enums exhaustively', () => {
+    expect(mapRelayHostDiskObservation(null)).toBeNull()
+
+    const measured = mapRelayHostDiskObservation({
+      mascRoot: '/srv/.masc',
+      status: 'ERROR',
+      healthStatus: 'EXHAUSTED_ENOSPC',
+      statusReasons: ['LOW_DISK_SPACE', 'STORAGE_SPACE_EXHAUSTED_ENOSPC', '%future added value'],
+      exhaustionTotal: 4,
+      lastExhaustionTs: 1_700_000_000,
+      filesystem: {
+        __typename: 'DashboardShellDiskFilesystemMeasured',
+        path: '/srv/.masc',
+        filesystem: '/dev/nvme0n1',
+        mountedOn: '/',
+        totalBytes: String(100 * GIB),
+        usedBytes: String(95 * GIB),
+        availableBytes: String(5 * GIB),
+        capacityPercent: 95.0,
+        availablePercent: 5.0,
+      },
+    })
+    expect(measured).toEqual({
+      mascRoot: '/srv/.masc',
+      status: { kind: 'known', code: 'error' },
+      healthStatus: 'exhausted_enospc',
+      statusReasons: [
+        { kind: 'known', code: 'low_disk_space' },
+        { kind: 'known', code: 'storage_space_exhausted_enospc' },
+        { kind: 'unknown', raw: '%future added value' },
+      ],
+      exhaustionTotal: 4,
+      lastExhaustionTs: 1_700_000_000,
+      filesystem: {
+        path: '/srv/.masc',
+        filesystem: '/dev/nvme0n1',
+        mountedOn: '/',
+        totalBytes: 100 * GIB,
+        usedBytes: 95 * GIB,
+        availableBytes: 5 * GIB,
+        capacityPercent: 95.0,
+        availablePercent: 5.0,
+        error: null,
+      },
+    })
+
+    const probeError = mapRelayHostDiskObservation({
+      mascRoot: '/srv/.masc',
+      status: 'UNAVAILABLE',
+      healthStatus: 'PROBE_UNAVAILABLE',
+      statusReasons: ['DISK_PROBE_UNAVAILABLE'],
+      exhaustionTotal: 0,
+      lastExhaustionTs: null,
+      filesystem: {
+        __typename: 'DashboardShellDiskFilesystemProbeError',
+        error: 'statvfs failed',
+      },
+    })
+    expect(probeError?.filesystem?.error).toBe('statvfs failed')
+    expect(probeError?.status).toEqual({ kind: 'known', code: 'unavailable' })
+
+    const unknownBranch = mapRelayHostDiskObservation({
+      mascRoot: '/srv/.masc',
+      status: '%future added value',
+      healthStatus: '%future added value',
+      statusReasons: [],
+      exhaustionTotal: 0,
+      lastExhaustionTs: null,
+      filesystem: { __typename: '%other' },
+    })
+    expect(unknownBranch?.status).toEqual({ kind: 'unknown', raw: '%future added value' })
+    expect(unknownBranch?.filesystem?.error).toContain('Unknown DashboardShellDiskFilesystem union member')
   })
 })

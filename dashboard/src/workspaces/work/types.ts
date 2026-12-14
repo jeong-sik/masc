@@ -31,6 +31,7 @@ import { formatMilliCandleObserved } from '../../api/keeper-diagnostics'
 import type { GoalProof } from '../../types/core'
 import { ok, err, type Result } from '../../lib/result'
 import { decodeReviewObservation, type ReviewObservation } from '../../lib/review-observation'
+import { fetchDashboardShellPaths } from '../../api/dashboard-shell-paths'
 import { authSession, canAccessAdmin, canAccessMemberWorkspace } from '../../core/auth'
 import { apiGet, apiMutateText, type ApiError } from '../../core/transport'
 import { resourceCache, type Observed } from '../../core/resource-cache'
@@ -112,8 +113,8 @@ function extractRuntimeInstanceId(health: Record<string, unknown>): string | nul
  * and (for Admin) `runtime_instance_id`.
  * - Admin (`canAccessAdmin`): reads `GET /health?full=1` (`CanAdmin` per D4) so
  *   `runtime_instance_id` is available for `Confirm_completion`.
- * - Worker (`canAccessMemberWorkspace` without Admin): reads `GET /api/v1/dashboard/shell?light=true`
- *   (`Workspace_read`) to obtain workspace paths without firing a speculative 403 on `/health?full=1`.
+ * - Worker (`canAccessMemberWorkspace` without Admin): reads `Query.dashboardShell(light: true)`
+ *   (`CanReadState`) to obtain workspace paths without firing a speculative 403 on `/health?full=1`.
  *   Fails closed if `requireRuntimeInstanceId` is requested by a non-Admin session.
  */
 export async function readWorkspacePrecondition(
@@ -150,7 +151,6 @@ export async function readWorkspacePrecondition(
     })
   if (signal?.aborted) return abortedResult()
 
-  const endpoint = isAdmin ? '/health?full=1' : '/api/v1/dashboard/shell?light=true'
   const cacheKey = isAdmin ? 'work:workspace-precondition' : 'work:workspace-precondition:member'
 
   // Decouple caller-scoped AbortSignal from the shared resourceCache flight so
@@ -158,7 +158,16 @@ export async function readWorkspacePrecondition(
   const sharedFetch = resourceCache.fetch<WorkspacePreconditionSnapshot>(
     cacheKey,
     async (s) => {
-      const res = await apiGet<Record<string, unknown>>(endpoint, { signal: s })
+      if (!isAdmin) {
+        const res = await fetchDashboardShellPaths(s)
+        if (!res.ok) return res
+        return ok({
+          base_path: res.value.effective_base_path,
+          masc_root: res.value.effective_masc_root,
+          runtime_instance_id: null,
+        })
+      }
+      const res = await apiGet<Record<string, unknown>>('/health?full=1', { signal: s })
       if (!res.ok) return res
       const paths = isRecord(res.value.paths) ? res.value.paths : null
       const basePath = paths
@@ -172,14 +181,14 @@ export async function readWorkspacePrecondition(
           kind: 'decode',
           status: 200,
           code: 'missing_workspace_paths',
-          message: `서버 ${endpoint} 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.`,
+          message: '서버 /health?full=1 응답에서 작업 공간 경로(effective_base_path, effective_masc_root)를 확인하지 못했습니다.',
           retryable: false,
         })
       }
       return ok({
         base_path: basePath,
         masc_root: mascRoot,
-        runtime_instance_id: isAdmin ? extractRuntimeInstanceId(res.value) : null,
+        runtime_instance_id: extractRuntimeInstanceId(res.value),
       })
     },
     { ttlMs: 30_000, topics: ['workspace', 'config'] },

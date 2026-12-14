@@ -52,7 +52,7 @@ val admit :
   Runtime_instance.t ->
   attempt_input
 (** Agent Core Keeper history stays canonical until the request selects its
-    range. Official clients and completion review project the input at admission.
+    range. Official clients and sessionless inputs project the input at admission.
     The original history retains its Stored sources. *)
 
 val prepare_request :
@@ -99,4 +99,4 @@ val retained_media_reader :
   Keeper_client_tool_outbox.media_reader option
 (** The lane's shared raw reader for retained host attachments. A Text
     carrier needs readings independently of native media capabilities.
-    Completion review returns [None] and never reads its outbox media. *)
+    A sessionless input returns [None] and never reads its outbox media. *)

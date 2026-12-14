@@ -2481,7 +2481,7 @@ let run_named
           ~read_boundary:(fun () -> Eio.Lazy.force turn_boundary)) in
       let continuity = Eio.Lazy.from_fun ~cancel:`Restart (fun () ->
         match input_source with
-        | Keeper_request_source.Completion_review -> Keeper_turn_driver_try_provider.Completion_review
+        | Keeper_request_source.Sessionless sessionless -> Keeper_turn_driver_try_provider.Sessionless sessionless
         | Keeper_request_source.Keeper_history { trace_id } ->
           (match walk_owner with
            | Person_keeper_turn _ ->
@@ -2543,7 +2543,7 @@ let run_named
 	     ([Keeper_official_client_host.carried_start_range]). *)
 	  let official_client_continuity () =
 	    match Eio.Lazy.force continuity with
-	    | Keeper_turn_driver_try_provider.Completion_review ->
+	    | Keeper_turn_driver_try_provider.Sessionless _ ->
 	      Keeper_turn_driver_try_provider.No_read_end
 	    | Keeper_turn_driver_try_provider.Keeper_history { continuity; trace_id = _ } ->
 	      continuity
@@ -3113,9 +3113,9 @@ let run_named
       in
       let verifier_ready =
         let admission = match input_source, output_contract with
-          | Keeper_request_source.Keeper_history _, Provider_default -> Ok ()
-          | Keeper_request_source.Completion_review, Provider_default -> complete_media ()
-          | (Keeper_request_source.Keeper_history _ | Keeper_request_source.Completion_review), Tool_verdict ->
+          | Keeper_request_source.(Keeper_history _ | Sessionless Slack_guest), Provider_default -> Ok ()
+          | Keeper_request_source.(Sessionless Completion_review), Provider_default -> complete_media ()
+          | Keeper_request_source.(Keeper_history _ | Sessionless (Completion_review | Slack_guest)), Tool_verdict ->
             Result.bind (Runtime.verifier_runtime_admission runtime) complete_media
         in
         admission |> Result.map_error (fun detail -> Agent_core.Error.Config

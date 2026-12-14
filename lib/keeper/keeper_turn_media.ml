@@ -318,7 +318,7 @@ let admit ~input_source ?project_media ~media_store
   match input_source, runtime.execution with
   | Keeper_request_source.Keeper_history _, Runtime_execution.Agent_core _ ->
     canonical ~goal_blocks ~initial_messages ~agent_core_checkpoint
-  | Keeper_request_source.Completion_review,
+  | Keeper_request_source.Sessionless _,
       (Runtime_execution.Agent_core _ | Codex_app_server _ | Claude_code _
        | Acp _)
   | Keeper_request_source.Keeper_history _,
@@ -444,7 +444,7 @@ let prepare_request ~eager_images ~on_prepared ~prepare_media ~project_images
 
 let retained_media_reader ?source_reader ~input_source projector =
   match (input_source : Keeper_request_source.t) with
-  | Completion_review -> None
+  | Sessionless _ -> None
   | Keeper_history _ ->
     Some (fun (attachment : Keeper_client_tool_outbox_media.attachment) ->
       let kind = match attachment.kind with

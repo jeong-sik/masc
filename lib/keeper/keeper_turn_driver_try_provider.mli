@@ -393,10 +393,10 @@ val project_range_start :
 
 type request_input =
   | Keeper_history of { trace_id : string; continuity : continuity }
-  | Completion_review
-(** A prepared Keeper input always contains the turn's continuity. A
-    program-owned review carries original evidence, without a fabricated trace
-    or read end and without history eviction or result-marker retries. *)
+  | Sessionless of Keeper_request_source.sessionless
+(** A prepared Keeper input always contains the turn's continuity. A sessionless
+    input carries its seed whole, without a fabricated trace or read end and
+    without history eviction or result-marker retries. *)
 
 (** What a turn does once a request it sent passes the input limit (RFC
     turn-rolls-over-when-one-turn-overflows-the-window, D8; #58097). *)
@@ -454,7 +454,7 @@ val closing_at_input_limit :
     no count, or no limit continues: nothing is guessed. A turn that
     [continues] a rolled-over one on the same runtime and whose opening request
     read a ledger and passed the limit does not roll over again; it logs
-    [turn did not roll over again at input limit] once. A [Completion_review],
+    [turn did not roll over again at input limit] once. A [Sessionless] input,
     [Runs_to_size_refusal], and a run with no probe are returned unwrapped. *)
 
 type try_provider_ctx =
@@ -528,7 +528,7 @@ type try_provider_ctx =
   ; prepare_request_media : Keeper_history_projection.preparation
         (** Prepare the selected runtime's request-only media view for
             [Keeper_history], using the lane walk's shared readers.
-            [Completion_review] retains its separate admitted-evidence contract
+            A [Sessionless] input retains its separate admitted-input contract
             and does not call this. Runs once on the owning fiber after the
             first canonical range selection and materialization. The returned
             projection reuses frozen results for every dialect/prefix check,
@@ -538,7 +538,7 @@ type try_provider_ctx =
             explicit unavailable readings; canonical history is unchanged. *)
   ; read_retained_media : Keeper_client_tool_outbox.media_reader option
       (** Shared attachment reader for the retained Text carrier. This does not
-          change native history projection. Completion review passes [None]. *)
+          change native history projection. A sessionless input passes [None]. *)
   ; model_input_projection : Keeper_history_projection.t option
   ; stream_idle_timeout_s : float
   ; first_event_timeout_s : float
@@ -645,7 +645,7 @@ type try_provider_ctx =
             the carried range line prints for the first request. An in-run
             candidate that is composed and then not offered also calls it, so
             the last call is the attempt's last composition (RFC-0521 §4.3).
-            A completion review composes no Keeper request and never calls
+            A sessionless input composes no Keeper request and never calls
             it. *)
   ; event_bus : Agent_core.Event_bus.t option
   ; runtime_manifest_context : Keeper_runtime_manifest.turn_context option
@@ -918,7 +918,7 @@ val run_try_provider_with_truncation_recovery :
   * Agent_core.Checkpoint.t option
   * (string * Obj.t) option
 (** One run: every provider attempt to this candidate. The history recovery
-    sends a completion review once with its original evidence; the
+    sends a sessionless input once with its seed whole; the
     continuation below may follow it. A Keeper input retains memory
     reprojection, verified boundary resend, current-tool demotion and the
     resend from where this turn began, under the existing checkpoint/effect

@@ -1,0 +1,29 @@
+(** The artifact foundation stylesheet for the shared-link view of a published
+    HTML artifact.
+
+    The Dashboard puts a stylesheet built from
+    [dashboard/src/lib/artifact-foundation/] first in [<head>] when it previews
+    an artifact. A shared link is read outside the Dashboard, so the server adds
+    the same stylesheet here. The stored bytes never change. *)
+
+val inject : string -> string
+(** [inject html] is [html] with one [<style data-masc-artifact-foundation="v1">]
+    element inserted after the doctype. It is [html] itself when the root
+    element says [data-masc-foundation="off"].
+
+    - ["on"] or ["theme"]: tokens, element rules and primitives. Light or dark
+      follows the reader's [prefers-color-scheme].
+    - Any other value, or none: fonts and primitives only, so the author's own
+      colours stay. The Dashboard also themes a document whose CSS sets no
+      colour; the server follows only the declared attribute.
+
+    The attribute is read from the [<html>] tag the parser opens first. An
+    [<html>] tag that comes after other content ([<meta>], text) is merged into
+    the root by browsers, but not by Markup, so its value is not seen here and
+    the document is styled as [Plain].
+
+    A [<style>] that comes before [<html>] is placed first in [<head>] by the
+    HTML parser, which still applies the attributes of the author's [<html>]
+    tag. The author's [<head>] tag is then ignored with its attributes, which
+    the Dashboard preview keeps. Otherwise the result matches the preview
+    without writing the document out again. *)

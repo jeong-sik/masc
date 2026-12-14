@@ -5,6 +5,7 @@
  (public_name masc.server)
  (wrapped false)
  (private_modules
+  artifact_foundation_source
   browser_sse_source
   music_companion_expected
   server_full_health_observation
@@ -241,6 +242,24 @@
    ppx_enumerate))
  (instrumentation
   (backend bisect_ppx)))
+
+; The stylesheet files the Dashboard injects into its artifact previews. The
+; shared-link view of a published HTML artifact builds its stylesheet from the
+; same files (Server_artifact_foundation), so the CSS has one source.
+(rule
+ (target artifact_foundation_source.ml)
+ (action
+  (with-stdout-to %{target}
+   (progn
+    (echo "let tokens_json = {foundation|")
+    (cat %{dep:../../dashboard/src/lib/artifact-foundation/tokens.json})
+    (echo "|foundation}\nlet element_css = {foundation|")
+    (cat %{dep:../../dashboard/src/lib/artifact-foundation/elements.css})
+    (echo "|foundation}\nlet font_css = {foundation|")
+    (cat %{dep:../../dashboard/src/lib/artifact-foundation/fonts.css})
+    (echo "|foundation}\nlet component_css = {foundation|")
+    (cat %{dep:../../dashboard/src/lib/artifact-foundation/components.css})
+    (echo "|foundation}\n")))))
 
 ; Inline the browser wire reader in the nonce-authorized Play page.
 (rule

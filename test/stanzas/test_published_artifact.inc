@@ -6,6 +6,11 @@
   alcotest bigstringaf eio eio_main eio.unix unix yojson httpun))
 
 (test
+ (name test_server_artifact_foundation)
+ (modules test_server_artifact_foundation)
+ (libraries masc.server masc.markup_document masc.string_util alcotest))
+
+(test
  (name test_published_artifact_share)
  (modules test_published_artifact_share)
  (libraries masc alcotest))

@@ -338,7 +338,7 @@ let shared_markdown_renderer =
 
 let render_document (format : Published_artifact.format) content =
   match format with
-  | Html -> content
+  | Html -> Server_artifact_foundation.inject content
   | Markdown ->
     let body =
       Cmarkit.Doc.of_string ~strict:false content

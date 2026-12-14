@@ -808,7 +808,10 @@ let test_workspace_http_permissions () = with_base (fun base_path ->
         ignore (publish ~base_path (publication_request ~id:artifact.id ~expected_revision:1 ~format:"html" html));
         let view_status, rendered = request [] view in
         check "shared HTML view is anonymous" 200 view_status;
-        Alcotest.(check bool) "HTML body is served verbatim" true (String.ends_with ~suffix:html rendered);
+        Alcotest.(check bool) "the foundation stylesheet follows the doctype" true
+          (has "<!doctype html><style data-masc-artifact-foundation=\"v1\">" rendered);
+        Alcotest.(check bool) "the stored body follows the stylesheet unchanged" true
+          (String.ends_with ~suffix:"</style><h1>Shared HTML</h1>" rendered);
         let headers = String.lowercase_ascii rendered in
         List.iter (fun (label, text) -> Alcotest.(check bool) label true (has text headers))
           [ "HTML content type", "content-type: text/html"

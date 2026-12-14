@@ -72,6 +72,21 @@ let parse_html source =
   source |> Markup.string |> Markup.parse_html |> Markup.signals
   |> trees ~element:html_element
 
+(* Reads the first element the parser opens and stops. Markup's parser takes time
+   that grows faster than the input on deep or misnested markup (4.6 s for 34 KB of
+   unclosed inline tags), so a caller that needs only the root does not build the
+   tree. *)
+let root_html_attribute key source =
+  let signals = source |> Markup.string |> Markup.parse_html |> Markup.signals in
+  let rec first () =
+    match Markup.next signals with
+    | None -> None
+    | Some (`Start_element ((_, name), attributes)) ->
+      if String.equal name "html" then List.assoc_opt ("", key) attributes else None
+    | Some (`End_element | `Text _ | `Doctype _ | `Xml _ | `PI _ | `Comment _) -> first ()
+  in
+  first ()
+
 let parse_xml source =
   let first_error = ref None in
   let report location error =

@@ -1,0 +1,8 @@
+:where(html, body) {
+  font-family: var(--font-sans);
+}
+
+:where(code, kbd, samp) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums slashed-zero;
+}

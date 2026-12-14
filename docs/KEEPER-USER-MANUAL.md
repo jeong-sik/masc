@@ -1441,7 +1441,9 @@ SHA-256 hashes; HTML preview and download remain on the web dashboard/API). Use
 Back to list to
 return to the catalog; expand Report information for author and work links.
 The reader offers preview, source, version selection, copy-link
-and source download. Self-contained HTML can use inline JavaScript and CSS;
+and download. An HTML download saves the previewed document, with the
+foundation styles and synthesized charts; copying the body copies the stored
+source as is. Self-contained HTML can use inline JavaScript and CSS;
 external scripts and fetch are blocked in the preview.
 
 To revise a report, supply its `id` and latest `expected_revision` together with

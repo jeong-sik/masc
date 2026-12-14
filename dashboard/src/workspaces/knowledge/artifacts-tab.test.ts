@@ -1383,7 +1383,7 @@ describe('ArtifactsTab external sharing', () => {
 })
 
 describe('ArtifactsTab HTML foundation preview and raw content preservation', () => {
-  it('injects foundation styles and chart SVG in sandboxed preview without mutating copied/downloaded bytes or making extra fetches', async () => {
+  it('injects foundation styles and chart SVG in sandboxed preview, copies the raw bytes, downloads the preview, and makes no extra fetches', async () => {
     const artId = `artifact-${'f'.repeat(32)}`
     const rawHtml = [
       '<main class="masc-doc">',
@@ -1457,10 +1457,10 @@ describe('ArtifactsTab HTML foundation preview and raw content preservation', ()
       fireEvent.click(view.getByRole('button', { name: '본문 복사' }))
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(rawHtml))
 
-      // Download button preserves untouched raw HTML bytes
+      // Download button saves the page the preview shows
       fireEvent.click(view.getByRole('button', { name: '다운로드' }))
       expect(capturedBlobs.length).toBe(1)
-      expect(await capturedBlobs[0]!.text()).toBe(rawHtml)
+      expect(await capturedBlobs[0]!.text()).toBe(srcDoc)
     } finally {
       URL.createObjectURL = origCreateObjectURL
       URL.revokeObjectURL = origRevokeObjectURL

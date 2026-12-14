@@ -8,6 +8,10 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'design-system/**/*.test.ts'],
     globals: true,
     setupFiles: ['./vitest-setup.ts'],
+    // Vitest replaces every CSS import with an empty string unless it matches
+    // css.include, and that covers `?raw` imports too. The artifact foundation
+    // reads its stylesheet text with `?raw`, so its folder keeps the real text.
+    css: { include: [/\/src\/lib\/artifact-foundation\/[^/]+\.css/] },
     // vitest's default is 5000, which nobody chose for this suite. The full
     // parallel run spends most of its time standing up per-file environments:
     // measured 2026-09-10 over three runs, wall clock 164-183s against an

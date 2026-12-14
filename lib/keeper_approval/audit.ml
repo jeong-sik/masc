@@ -192,8 +192,8 @@ let resolved_tail_cache_key ~base_dir ~scan_rows =
   base_dir ^ "\000" ^ string_of_int scan_rows
 ;;
 
-let forget_resolved_tail_cache ~base_path =
-  let prefix = Dated_jsonl.Store.dir (audit_location ~base_path) ^ "\000" in
+let forget_resolved_tail_cache ~base_dir =
+  let prefix = base_dir ^ "\000" in
   Stdlib.Mutex.protect resolved_tail_cache_mu (fun () ->
     Atomic.incr resolved_tail_cache_forget_gen;
     Hashtbl.filter_map_inplace
@@ -746,10 +746,11 @@ let record
   in
   match get_audit_store_with_root ~base_path () with
   | Error detail -> store_create_failure ~event_type detail
-  | Ok ((_ : Dated_jsonl.t), canonical_masc_root) ->
+  | Ok (store, canonical_masc_root) ->
+    let base_dir = Dated_jsonl.base_dir store in
     under_audit_lock (fun () ->
       Fun.protect
-        ~finally:(fun () -> forget_resolved_tail_cache ~base_path)
+        ~finally:(fun () -> forget_resolved_tail_cache ~base_dir)
         (fun () -> (Atomic.get append_jsonl) (audit_today_path ~base_path) json))
     |> receipt_of_append ~canonical_masc_root ~keeper_name ~id ~event_type
 ;;
@@ -804,10 +805,11 @@ let record_resolved
   in
   match get_audit_store_with_root ~base_path () with
   | Error detail -> Resolved_append_attempted (store_create_failure ~event_type detail)
-  | Ok ((_ : Dated_jsonl.t), canonical_masc_root) ->
+  | Ok (store, canonical_masc_root) ->
+    let base_dir = Dated_jsonl.base_dir store in
     let append path =
       Fun.protect
-        ~finally:(fun () -> forget_resolved_tail_cache ~base_path)
+        ~finally:(fun () -> forget_resolved_tail_cache ~base_dir)
         (fun () -> Resolved_step_appended ((Atomic.get append_jsonl) path json))
     in
     let step () =

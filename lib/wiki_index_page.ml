@@ -61,7 +61,7 @@ let read ?tag ?source ?(sort = Sort_title) ~base_path () =
   (* The log is read before the pages, as {!Tool_wiki} does. *)
   match Wiki_lint_page.analyse ~base_path with
   | Error msg -> Error (Unavailable msg)
-  | Ok { Wiki_lint_page.loaded = pages; graph; log; all_findings = findings } ->
+  | Ok ({ Wiki_lint_page.loaded = pages; graph; log; all_findings = findings } as analysis) ->
     let readable =
       List.filter_map
         (function
@@ -76,11 +76,7 @@ let read ?tag ?source ?(sort = Sort_title) ~base_path () =
           | Loaded_readable _ -> None)
         pages
     in
-    let duplicates =
-      readable
-      |> List.map (fun (p : readable_page) -> p.slug, (p.fm.title :> string))
-      |> Wiki_lint_page.detect_duplicate_titles
-    in
+    let duplicates = Wiki_lint_page.duplicate_titles_for_analysis ~base_path analysis in
     let tag_counts = Hashtbl.create 32 in
     let source_counts = Hashtbl.create 8 in
     List.iter

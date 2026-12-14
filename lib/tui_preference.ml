@@ -402,7 +402,10 @@ let settings_of_reading reading =
   ; pele_timeout_s = read pele_timeout_of_doc
   }
 
-let read_settings ~path =
+let settings_cache : settings File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:16 ()
+
+let read_settings_uncached ~path =
   let reading =
     match Unix.stat path with
     | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Ok None
@@ -414,7 +417,17 @@ let read_settings ~path =
   (match reading with
    | Error detail -> Log.Server.warn "tui preferences: %s could not be read: %s" path detail
    | Ok (Some _ | None) -> ());
-  settings_of_reading reading
+  let settings = settings_of_reading reading in
+  match reading, settings.opening, settings.last_chat_keeper with
+  | Ok (Some _), Ok _, Ok _ -> Ok settings
+  | (Ok (Some _ | None) | Error _), (Ok _ | Error _), (Ok _ | Error _) -> Error settings
+
+let read_settings ~path =
+  match
+    File_version_cache.Strict.load_regular settings_cache path ~decode:(fun () ->
+      read_settings_uncached ~path)
+  with
+  | Ok settings | Error settings -> settings
 
 let settings_schema = "masc.tui-preferences/v1"
 

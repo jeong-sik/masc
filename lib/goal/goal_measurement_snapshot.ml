@@ -72,50 +72,95 @@ let read_optional config file =
             with Yojson.Json_error detail ->
               Error ("goal_measurement: invalid JSON: " ^ detail)))
 
+let measurements_cache : t list File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:16 ()
+
+let decode_measurements_json json =
+  let* json = fields "goal_measurements" [ "version"; "measurements" ] json in
+  let* () =
+    match Json_util.assoc_member_opt "version" json with
+    | Some (`Int 1) -> Ok ()
+    | _ -> Error "goal_measurement: unsupported store version"
+  in
+  match Json_util.assoc_member_opt "measurements" json with
+  | Some (`List items) ->
+      let rec loop acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: rest ->
+            let* decoded = decode item in
+            loop (decoded :: acc) rest
+      in
+      loop [] items
+  | _ -> Error "goal_measurement: measurements must be a list"
+
 let load config =
   let primary = path config in
-  let* primary_json = read_optional config primary in
-  match primary_json with
+  let use_stat_cache =
+    match config.Workspace_utils.backend, Workspace_utils.key_of_path config primary with
+    | Workspace_utils.FileSystem _, Some _ -> true
+    | Workspace_utils.Memory _, (Some _ | None)
+    | Workspace_utils.FileSystem _, None -> false
+  in
+  match
+    if use_stat_cache then
+      File_version_cache.Strict.find_regular measurements_cache primary
+    else None
+  with
+  | Some rows -> Ok rows
   | None ->
-      let* mirror_json = read_optional config (mirror_path config) in
-      (match mirror_json with
-       | None -> Ok []
-       | Some _ -> Error "goal_measurement: primary missing after initialization")
-  | Some json ->
-    let* json = fields "goal_measurements" [ "version"; "measurements" ] json in
-    let* () =
-      match Json_util.assoc_member_opt "version" json with
-      | Some (`Int 1) -> Ok ()
-      | _ -> Error "goal_measurement: unsupported store version"
-    in
-    match Json_util.assoc_member_opt "measurements" json with
-    | Some (`List items) ->
-        let rec loop acc = function
-          | [] -> Ok (List.rev acc)
-          | item :: rest ->
-              let* decoded = decode item in
-              loop (decoded :: acc) rest
-        in
-        loop [] items
-    | _ -> Error "goal_measurement: measurements must be a list"
+      let stamp =
+        if use_stat_cache then
+          File_version_cache.Strict.stamp_regular measurements_cache primary
+        else None
+      in
+      let* primary_json =
+        match read_optional config primary with
+        | Error _ as err ->
+            File_version_cache.Strict.forget measurements_cache primary;
+            err
+        | Ok _ as ok -> ok
+      in
+      match primary_json with
+      | None ->
+          File_version_cache.Strict.forget measurements_cache primary;
+          let* mirror_json = read_optional config (mirror_path config) in
+          (match mirror_json with
+           | None -> Ok []
+           | Some _ -> Error "goal_measurement: primary missing after initialization")
+      | Some json ->
+          (match decode_measurements_json json with
+           | Error _ as err ->
+               File_version_cache.Strict.forget measurements_cache primary;
+               err
+           | Ok rows ->
+               Option.iter
+                 (fun stamp ->
+                   File_version_cache.Strict.remember_regular measurements_cache primary stamp rows)
+                 stamp;
+               Ok rows)
 
 let write config items =
+  let primary = path config in
+  File_version_cache.Strict.forget measurements_cache primary;
   let json =
     `Assoc
       [ "version", `Int 1
       ; "measurements", `List (List.map to_yojson items)
       ]
   in
-  let* committed = Workspace_utils.write_json_commit_result config (path config) json in
-  (match committed.mirror_error with
-   | None -> ()
-   | Some detail ->
-       Log.Misc.warn "goal_measurement: local mirror write failed after commit: %s" detail);
-  (match Workspace_utils.write_json_result config (mirror_path config) json with
-   | Ok () -> ()
-   | Error detail ->
-       Log.Misc.warn "goal_measurement: recovery mirror write failed: %s" detail);
-  Ok ()
+  Fun.protect
+    ~finally:(fun () -> File_version_cache.Strict.forget measurements_cache primary)
+    (fun () ->
+      let* committed = Workspace_utils.write_json_commit_result config primary json in
+      (match committed.mirror_error with
+       | None -> ()
+       | Some detail ->
+           Log.Misc.warn "goal_measurement: local mirror write failed after commit: %s" detail);
+      (match Workspace_utils.write_json_result config (mirror_path config) json with
+       | Ok () -> ()
+       | Error detail ->
+           Log.Misc.warn "goal_measurement: recovery mirror write failed: %s" detail);
+      Ok ())
 
 let remove_goal config ~goal_id =
   Workspace_utils.with_file_lock config (path config) (fun () ->

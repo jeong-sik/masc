@@ -52,6 +52,41 @@ type loaded_page =
   | Loaded_readable of readable_page
   | Loaded_unreadable of unreadable_page
 
+let page_cache : loaded_page File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:2048 ()
+;;
+
+let decode_page_file ~path ~file =
+  match read_file_safe path with
+  | Error msg -> Error msg
+  | Ok raw ->
+    (match Wiki_page.parse_frontmatter raw with
+     | Error err ->
+       Ok
+         (Loaded_unreadable
+            { file; reason = Wiki_page.frontmatter_error_to_string err })
+     | Ok fm ->
+       let slug = Filename.chop_suffix file ".md" in
+       let body = Wiki_page.page_body raw in
+       let updated =
+         match extract_updated_header raw with
+         | Some value -> value
+         | None -> (fm.created :> string)
+       in
+       Ok
+         (Loaded_readable
+            { slug
+            ; file
+            ; sha256 = Auth.sha256_hash raw
+            ; fm
+            ; updated
+            ; body
+            ; links = Wiki_link.extract body
+            ; embeds = Wiki_link.extract_embeds body
+            ; sources = Wiki_sources.of_body body
+            }))
+;;
+
 let load ~base_path =
   match Tool_wiki.list_pages ~base_path with
   | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
@@ -61,7 +96,11 @@ let load ~base_path =
       List.filter_map
         (fun path ->
            let file = Filename.basename path in
-           match read_file_safe path with
+           match
+             File_version_cache.Strict.load_lstat_regular page_cache path
+               ~decode:(fun () -> decode_page_file ~path ~file)
+           with
+           | Ok page -> Some page
            | Error msg ->
              if Sys.file_exists path
              then
@@ -70,33 +109,7 @@ let load ~base_path =
                     { file
                     ; reason = Printf.sprintf "the file could not be opened: %s" msg
                     })
-             else None
-           | Ok raw ->
-             (match Wiki_page.parse_frontmatter raw with
-              | Error err ->
-                Some
-                  (Loaded_unreadable
-                     { file; reason = Wiki_page.frontmatter_error_to_string err })
-              | Ok fm ->
-                let slug = Filename.chop_suffix file ".md" in
-                let body = Wiki_page.page_body raw in
-                let updated =
-                  match extract_updated_header raw with
-                  | Some value -> value
-                  | None -> (fm.created :> string)
-                in
-                Some
-                  (Loaded_readable
-                     { slug
-                     ; file
-                     ; sha256 = Auth.sha256_hash raw
-                     ; fm
-                     ; updated
-                     ; body
-                     ; links = Wiki_link.extract body
-                     ; embeds = Wiki_link.extract_embeds body
-                     ; sources = Wiki_sources.of_body body
-                     })))
+             else None)
         paths
     in
     Ok pages

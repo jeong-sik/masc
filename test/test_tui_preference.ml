@@ -236,6 +236,44 @@ let test_settings_travel_without_the_rest_of_the_file () =
    | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
      fail "the settings are not an object")
 
+let write_file path content =
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+
+let replace_file path content =
+  let tmp = path ^ ".next" in
+  write_file tmp content;
+  Sys.rename tmp path
+
+let test_read_settings_caches_valid_file_and_invalidates () =
+  let dir = Filename.temp_dir "tui_pref_cache" "" in
+  let path = Filename.concat dir "runtime.toml" in
+  Fun.protect
+    ~finally:(fun () ->
+      (try Sys.remove path with Sys_error _ -> ());
+      (try Sys.remove (path ^ ".next") with Sys_error _ -> ());
+      try Sys.rmdir dir with Sys_error _ -> ())
+    (fun () ->
+      write_file path full_runtime_toml;
+      let first = P.read_settings ~path in
+      let second = P.read_settings ~path in
+      check bool "unchanged runtime.toml reuses cached settings" true (first == second);
+      check (option string) "initial theme" (Some "monokai") first.theme;
+      replace_file path "[tui]\ntheme = \"ayu-dark\"\n";
+      let updated = P.read_settings ~path in
+      check (option string) "atomic replace invalidates immediately" (Some "ayu-dark") updated.theme;
+      replace_file path "[providers.secretive\nkey = 1\n";
+      let broken1 = P.read_settings ~path in
+      let broken2 = P.read_settings ~path in
+      check bool "parse failure reports last_chat_keeper error" true
+        (Result.is_error broken1.last_chat_keeper);
+      check bool "parse failure is never cached" true (broken1 != broken2);
+      Sys.remove path;
+      let absent = P.read_settings ~path in
+      check bool "deleted file returns overview default" true (absent.opening = Ok P.Overview);
+      check bool "deleted file returns Ok None last_chat_keeper" true
+        (absent.last_chat_keeper = Ok None);
+      check (option string) "deleted file has no theme" None absent.theme)
+
 let () =
   run "tui_preference"
     [ ( "wire"
@@ -253,6 +291,8 @@ let () =
             test_pele_timeout_toml_values
         ; test_case "settings travel without the rest of the file" `Quick
             test_settings_travel_without_the_rest_of_the_file
+        ; test_case "read_settings caches valid files and invalidates on replace, error, and removal"
+            `Quick test_read_settings_caches_valid_file_and_invalidates
         ] )
     ; ( "edit"
       , [ test_case "each change writes its key" `Quick test_each_change_writes_its_key

@@ -673,8 +673,11 @@ let test_connector_credentials_store_0600_redaction_and_precedence () =
               { Env_config_imessage.empty_runtime_config with
                 self_chat_guid = Some raw_guid
               };
+            (* The iMessage connector reads its binding file under the global
+               base path, which the test binary leaves blank. *)
             let json_str =
-              Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ())
+              with_env Env_config_core.base_path_env_key base_path (fun () ->
+                Yojson.Safe.to_string (Channel_gate_imessage_state.connector_json ()))
             in
             let contains_substr ~needle s =
               let n = String.length needle and h = String.length s in

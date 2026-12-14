@@ -491,6 +491,25 @@ let test_missing_or_malformed_delivered_evidence_preserves_active_rejection () =
     | None | Some _ -> fail "uncertain old rejection lost its retry outcome") [false;true]
 ;;
 
+let test_invalid_time_at_intake () =
+  with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board:_ ~intake ~pending ->
+  let occurrence_id = "bad-schedule" in
+  let wake : Keeper_event_queue.stimulus =
+    { post_id=occurrence_id; urgency=Immediate; arrived_at=1.
+    ; payload=Schedule_due { occurrence_id; schedule_instance_id="instance"
+        ; schedule_id="clock"; due_at=Float.infinity; title=None; message="bad"
+        ; payload_digest="digest"; result_delivery=None; patchbay=None } }
+  in
+  seed wake;
+  seed { wake with post_id="bad-arrival"; arrived_at=Float.nan; payload=Bootstrap };
+  seed { wake with post_id="ready"; arrived_at=3.; payload=Bootstrap };
+  let before = pending () in
+  let selected = intake () in
+  check (list string) "bad clocks cannot fill the only slot" ["ready"] (admitted_ids selected);
+  check int "all three sources retained" 3 (List.length before);
+  check int "observation does not spend these entries" 0 (Stdlib.compare before (pending ()))
+;;
+
 let test_legacy_outcome_intake () =
   with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board:_ ~intake ~pending ->
   let outcome task producer arrived_at =
@@ -988,6 +1007,7 @@ let () =
             test_superseded_rejection_is_retired_before_projection
         ; test_case "missing or malformed delivered evidence preserves active old rejection" `Quick
             test_missing_or_malformed_delivered_evidence_preserves_active_rejection
+        ; test_case "damaged clocks leave a ready sibling" `Quick test_invalid_time_at_intake
         ; test_case "retain a legacy approval and admit a transferred sibling" `Quick
             test_legacy_outcome_intake
         ; test_case "unread rejection authority retains source and allows siblings" `Quick

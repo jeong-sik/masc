@@ -39,6 +39,28 @@ describe('Recorded GitHub results', () => {
     expect(table.queryByText('#2 · Change 2')).toBeNull()
   })
 
+  it('shows compact login lists and only links the recorded profile matching the author', () => {
+    const actor = { login: 'alex', profile_url: 'https://github.com/Alex' }
+    const view = show('pull_request_read', { ...pr, user: actor, assignees: ['Jo'],
+      requested_reviewers: ['Kim', { login: 'Lee' }, '[REDACTED]'] }, { method: 'get' })
+    expect(view.getByRole('link', { name: 'alex' }).getAttribute('href')).toBe(actor.profile_url)
+    for (const name of ['Jo', 'Kim', 'Lee']) expect(view.getByText(name)).toBeTruthy()
+    expect(view.queryByText('[REDACTED]')).toBeNull()
+    view.unmount()
+    const conflict = show('get_pr_info', { ...pr, user: { ...actor, login: 'Mina' } })
+    expect(conflict.getByText('Mina')).toBeTruthy()
+    expect(conflict.queryByRole('link')).toBeNull()
+  })
+
+  it('checks alternate project names on files, including conflicting aliases', () => {
+    const file = { encoding: 'utf-8', content: '# Opening', display_title: 'guide.md',
+      display_url: 'https://github.com/team/show/blob/main/guide.md' }
+    const input = { repository_full_name: 'Team/Show', repo_full_name: 'team/other' }
+    expect(connectorResult('github_fetch_file', file, input)).toMatchObject({ kind: 'document', href: null })
+    expect(connectorResult('github_fetch_file', file, { repo_full_name: 'TEAM/Show' }))
+      .toMatchObject({ kind: 'document', href: file.display_url })
+  })
+
   it('uses the outer browser link for an API-only PR and keeps its project', () => {
     const view = show('fetch_pr', {
       pull_request: { ...pr, url: api + '/pulls/7' }, display_url: pull,

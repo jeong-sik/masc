@@ -127,6 +127,22 @@ describe('Workspace connector activity', () => {
     expect(rows[4]?.scopes).toEqual([])
   })
 
+  it('filters GitHub calls by one unambiguous repository across tool families', () => {
+    const args = [
+      { owner: 'Studio', repo: 'Show' }, { repository_full_name: 'studio/show' },
+      { repo_full_name: 'STUDIO/show' }, { owner: 'studio', repo: 'show', repo_full_name: 'other/show' },
+      { owner: 'other', repo: 'show' }, { repo_full_name: 'studio/show/more' },
+      { repository_full_name: 'studio/show', repo_full_name: 'studio/other' },
+      { repository_full_name: 'studio/show', repository_url: 'https://github.com/other/show' },
+      { repo_full_name: 'a/..' }, { repository_full_name: 'studio/show', owner: 'other' },
+    ]
+    const rows = connectorCalls(source, args.map((input, i) => call(i + 1, { input })))
+    const project = rows[0]!.scopes[0]!
+    expect(project.label).toBe('studio/show')
+    expect(filterCalls(rows, { scopes: [project.key] }).map(r => r.entry.ts)).toEqual([3, 2, 1])
+    expect(rows.filter(r => r.scopes.length).map(r => r.entry.ts)).toEqual([1, 2, 3, 5])
+  })
+
   it('filters the local hour including midnight across days and keeps the other hours available', () => {
     const day = new Date(2026, 11, 10, 0, 0, 0).valueOf() / 1000
     const rows = connectorCalls(source, [call(day - 1), call(day), call(day + 3600), call(day + 86400), call(0)])

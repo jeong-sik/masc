@@ -8259,6 +8259,53 @@ let test_wait_during_probe_resumes_on_the_first_available_path () =
   check_wait [primary; other] other [primary] 60.
 ;;
 
+let test_probe_retry_after ~refusal () =
+  let primary = "shared_a.test_model" and other = "other.test_model" in
+  let run composition later expect_resume =
+    let ids = primary :: later in
+    with_quota_lane_rests_reset (fun () ->
+      let now = Unix.gettimeofday () in
+      let operation_id = Keeper_operation_id.of_string "kmsg-probe-retry" |> Result.get_ok in
+      let deferred = ref [] and reported = ref [] in
+      let retry_deferral =
+        collecting_deferral
+          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          deferred in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+            reported := (runtime_id, dispatch, error) :: !reported)
+          ~composed_request_of:(fun ~attempt:_ -> composition)
+          ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+            attempt_without_effect (Error refusal) None)
+          ids in
+      Alcotest.(check bool) "keep the provider refusal on the lane" true
+        (result = Error refusal);
+      Alcotest.(check bool) "record dispatched failures before scheduling" true
+        (List.rev !reported =
+          List.map (fun id -> id, Masc.Keeper_attempt_dispatch.Dispatched, refusal) ids);
+      match expect_resume, !deferred with
+      | false, [] -> ()
+      | true, [lane] ->
+        Alcotest.(check string) "first release" primary lane.Driver.next_runtime_id;
+        Alcotest.(check (list string)) "all other waiting bindings remain"
+          later lane.later_runtime_ids;
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+         | After_path_rest at ->
+           Alcotest.(check bool) "provider's 60 second wait"
+             true (at >= now +. 60. && at <= Unix.gettimeofday () +. 60.)
+         | _ -> Alcotest.fail "expected the stated wait")
+      | _ -> Alcotest.fail "only an unsent turn should resume, and only once")
+  in
+  run Driver.Scope_probe_only [] true;
+  run Driver.Scope_probe_only [other] true;
+  run (Driver.Composed { transmitted_bytes = 20 }) [] false;
+  run Driver.Not_composed [] false
+;;
+
 let test_a_walk_leaves_a_candidate_uncalled_before_its_stated_reset () =
   with_quota_lane_rests_reset (fun () ->
     note_shared_reset_ahead ();
@@ -11631,6 +11678,13 @@ let () =
             test_k3_walk_whose_every_candidate_waits_calls_nothing;
           Alcotest.test_case "a wait during a probe preserves the earliest checkpoint retry" `Quick
             test_wait_during_probe_resumes_on_the_first_available_path;
+          Alcotest.test_case "a probe's dated 402 preserves the pending checkpoint" `Quick
+            (test_probe_retry_after ~refusal:(Agent_core.Error.Api
+               (Agent_core.Retry.PaymentRequired
+                  { status = 402; retry_after = Some 60.; message = "payment" })));
+          Alcotest.test_case "a probe's dated 429 preserves the pending checkpoint" `Quick
+            (test_probe_retry_after ~refusal:(Agent_core.Error.Api
+               (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
           Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick
             test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback;
           Alcotest.test_case "a waiting candidate is not a remaining candidate" `Quick

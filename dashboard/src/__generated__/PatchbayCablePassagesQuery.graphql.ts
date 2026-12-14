@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<99dcb39af91dcbab2f4db55fc395dfdd>>
+ * @generated SignedSource<<5c736e501e9034b912fbd37ce35b6862>>
  * @lightSyntaxTransform
  */
 
@@ -12,8 +12,10 @@ export type PatchbayPassageOutcome = "ALREADY_HELD" | "DELIVERED" | "UNDELIVERED
 export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "%future added value";
 export type PatchbayCablePassagesQuery$variables = {
   cableId: string;
+  fromJack: string;
   limit: number;
   patchId: string;
+  toJack: string;
 };
 export type PatchbayCablePassagesQuery$data = {
   readonly patchbayCablePassages: {
@@ -56,14 +58,24 @@ var v0 = {
 v1 = {
   "defaultValue": null,
   "kind": "LocalArgument",
-  "name": "limit"
+  "name": "fromJack"
 },
 v2 = {
   "defaultValue": null,
   "kind": "LocalArgument",
+  "name": "limit"
+},
+v3 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
   "name": "patchId"
 },
-v3 = [
+v4 = {
+  "defaultValue": null,
+  "kind": "LocalArgument",
+  "name": "toJack"
+},
+v5 = [
   {
     "alias": null,
     "args": [
@@ -74,6 +86,11 @@ v3 = [
       },
       {
         "kind": "Variable",
+        "name": "fromJack",
+        "variableName": "fromJack"
+      },
+      {
+        "kind": "Variable",
         "name": "limit",
         "variableName": "limit"
       },
@@ -81,6 +98,11 @@ v3 = [
         "kind": "Variable",
         "name": "patchId",
         "variableName": "patchId"
+      },
+      {
+        "kind": "Variable",
+        "name": "toJack",
+        "variableName": "toJack"
       }
     ],
     "concreteType": null,
@@ -224,37 +246,41 @@ return {
     "argumentDefinitions": [
       (v0/*:: as any*/),
       (v1/*:: as any*/),
-      (v2/*:: as any*/)
+      (v2/*:: as any*/),
+      (v3/*:: as any*/),
+      (v4/*:: as any*/)
     ],
     "kind": "Fragment",
     "metadata": null,
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v3/*:: as any*/),
+    "selections": (v5/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
   "kind": "Request",
   "operation": {
     "argumentDefinitions": [
-      (v2/*:: as any*/),
+      (v3/*:: as any*/),
       (v0/*:: as any*/),
-      (v1/*:: as any*/)
+      (v1/*:: as any*/),
+      (v4/*:: as any*/),
+      (v2/*:: as any*/)
     ],
     "kind": "Operation",
     "name": "PatchbayCablePassagesQuery",
-    "selections": (v3/*:: as any*/)
+    "selections": (v5/*:: as any*/)
   },
   "params": {
-    "cacheID": "2621caeff273591e940581e279f5fffb",
+    "cacheID": "fc324798af89e7e660678239e9e90e0e",
     "id": null,
     "metadata": {},
     "name": "PatchbayCablePassagesQuery",
     "operationKind": "query",
-    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, limit: $limit) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
+    "text": "query PatchbayCablePassagesQuery(\n  $patchId: String!\n  $cableId: String!\n  $fromJack: String!\n  $toJack: String!\n  $limit: Int!\n) {\n  patchbayCablePassages(patchId: $patchId, cableId: $cableId, fromJack: $fromJack, toJack: $toJack, limit: $limit) {\n    __typename\n    ... on PatchbayCablePassageLines {\n      total\n      newest {\n        at\n        subjectKey\n        keeperName\n        outcome\n        undelivered\n        refusalDetail\n        inQueue\n      }\n      waiting {\n        rowCount\n        oldestAt\n      }\n      unreadQueues\n    }\n    ... on PatchbayCablePassageLinesUnreadable {\n      detail\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "fa01d646f2f85ce82526e7126089d2c4";
+(node as any).hash = "b630487598b3ca0ac61d26b08a9a0166";
 
 export default node;

@@ -1136,10 +1136,10 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
   },
 
-  async cablePassages(patchId, cableId, limit, signal) {
+  async cablePassages(patchId, cableId, fromJack, toJack, limit, signal) {
     const res = await fetchRelayQuery<PatchbayCablePassagesQuery>(
       patchbayCablePassagesQuery,
-      { patchId, cableId, limit },
+      { patchId, cableId, fromJack, toJack, limit },
       { signal, environment: getPatchbayEnvironment() },
     )
     if (!res.ok) return res

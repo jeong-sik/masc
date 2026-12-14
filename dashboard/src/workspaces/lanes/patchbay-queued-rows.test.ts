@@ -231,6 +231,7 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
     const view = render(h(CablePassageLog, {
       patchId: 'handoff',
       cableId: 'ab',
+      fromJack: 'domain:tasks.out.task_submitted',
       toJack: 'keeper:k-1.in.inbox',
       recordOldestAt: null,
       unreadableLines: 0,
@@ -271,5 +272,52 @@ describe('a cable’s log marks the lines whose row a Keeper queue still holds',
   it('names a Keeper whose queue could not be read, so a missing mark is not read as taken', async () => {
     const { notes } = await openLog({ total: 3, waiting: null, unreadQueues: ['k-1'] })
     expect(notes).toEqual([unreadQueuesText(['k-1']), QUEUED_ROWS_TEXT.untilTurnEnds])
+  })
+
+  it('passes both cable endpoints to read and resets when the same cable id is rewired', async () => {
+    const asked: Array<readonly [string, string, string, string]> = []
+    const read = async (patchId: string, cableId: string, fromJack: string, toJack: string) => {
+      asked.push([patchId, cableId, fromJack, toJack])
+      return ok({
+        kind: 'lines' as const,
+        newest: fromJack === 'domain:tasks.out.task_submitted' ? [lineOf('t-old-wiring', 5, true)] : [],
+        total: fromJack === 'domain:tasks.out.task_submitted' ? 1 : 0,
+        waiting: { rowCount: fromJack === 'domain:tasks.out.task_submitted' ? 1 : 0, oldestAt: null },
+        unreadQueues: [],
+      })
+    }
+    const keyOf = (fromJack: string, toJack: string) => JSON.stringify(['handoff', 'cable-1', fromJack, toJack])
+    const view = render(h(CablePassageLog, {
+      key: keyOf('domain:tasks.out.task_submitted', 'keeper:k-1.in.inbox'),
+      patchId: 'handoff',
+      cableId: 'cable-1',
+      fromJack: 'domain:tasks.out.task_submitted',
+      toJack: 'keeper:k-1.in.inbox',
+      recordOldestAt: null,
+      unreadableLines: 0,
+      read,
+      nowSec: NOW_SEC,
+    }))
+    fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
+    await waitFor(() => expect(view.getAllByTestId('pb-cable-passage')).toHaveLength(1))
+    expect(asked).toEqual([['handoff', 'cable-1', 'domain:tasks.out.task_submitted', 'keeper:k-1.in.inbox']])
+
+    view.rerender(h(CablePassageLog, {
+      key: keyOf('domain:tasks.out.task_created', 'keeper:k-2.in.inbox'),
+      patchId: 'handoff',
+      cableId: 'cable-1',
+      fromJack: 'domain:tasks.out.task_created',
+      toJack: 'keeper:k-2.in.inbox',
+      recordOldestAt: null,
+      unreadableLines: 0,
+      read,
+      nowSec: NOW_SEC,
+    }))
+    // Rewiring the same cable id starts closed instead of displaying the old wiring's log.
+    expect(view.queryByTestId('pb-cable-passages')).toBeNull()
+    fireEvent.click(view.getByTestId('pb-cable-passages-btn'))
+    await waitFor(() => expect(asked).toHaveLength(2))
+    expect(asked[1]).toEqual(['handoff', 'cable-1', 'domain:tasks.out.task_created', 'keeper:k-2.in.inbox'])
+    expect(view.queryAllByTestId('pb-cable-passage')).toHaveLength(0)
   })
 })

@@ -4873,9 +4873,10 @@ export function PatchbayRack(input: PatchbayRackProps) {
           </button>`}
           ${savedPatchId !== null && savedSelectedCable !== undefined && transport.cablePassages !== undefined && html`
             <${CablePassageLog}
-              key=${`${savedPatchId}/${savedSelectedCable.id}`}
+              key=${JSON.stringify([savedPatchId, savedSelectedCable.id, savedSelectedCable.fromJack, savedSelectedCable.toJack])}
               patchId=${savedPatchId}
               cableId=${savedSelectedCable.id}
+              fromJack=${savedSelectedCable.fromJack}
               toJack=${savedSelectedCable.toJack}
               recordOldestAt=${snapshot?.passageOldestAt ?? null}
               unreadableLines=${snapshot?.passageUnreadableLines ?? null}

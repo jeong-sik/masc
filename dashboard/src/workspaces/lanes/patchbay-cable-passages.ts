@@ -1,7 +1,9 @@
 /**
  * A cable's passage log on the cable strip: what the patchbay did with the newest events on a saved cable.
  *
- * The server reads the lines from the passage record by the patch and the cable (`Query.patchbayCablePassages`).
+ * The server reads the lines from the passage record by the patch, the cable, and both of its current jacks
+ * (`Query.patchbayCablePassages`), matching the rack's per-route counts so reusing a cable id for different jacks
+ * never shows an earlier wiring's lines or waiting rows.
  * A line is one delivery the patchbay made or withheld: a row for a Keeper's queue, an Add-on refresh or
  * action, or a delivery it did not make and why. The record is the server's, so nothing is stored for the list.
  * The record drops a day's lines after its retention window, so the list says what is left, not everything
@@ -31,8 +33,20 @@ import {
 import './patchbay-cable-passages.css'
 
 export const patchbayCablePassagesQuery = graphql`
-  query PatchbayCablePassagesQuery($patchId: String!, $cableId: String!, $limit: Int!) {
-    patchbayCablePassages(patchId: $patchId, cableId: $cableId, limit: $limit) {
+  query PatchbayCablePassagesQuery(
+    $patchId: String!
+    $cableId: String!
+    $fromJack: String!
+    $toJack: String!
+    $limit: Int!
+  ) {
+    patchbayCablePassages(
+      patchId: $patchId
+      cableId: $cableId
+      fromJack: $fromJack
+      toJack: $toJack
+      limit: $limit
+    ) {
       __typename
       ... on PatchbayCablePassageLines {
         total
@@ -100,6 +114,8 @@ export type CablePassagesOutcome =
 export type ReadCablePassages = (
   patchId: string,
   cableId: string,
+  fromJack: string,
+  toJack: string,
   limit: number,
   signal: AbortSignal,
 ) => Promise<Result<CablePassagesOutcome, ApiError>>
@@ -255,6 +271,8 @@ type LogState =
 export interface CablePassageLogProps {
   readonly patchId: string
   readonly cableId: string
+  /** The cable's emitting jack. */
+  readonly fromJack: string
   /** The cable's receiving jack. */
   readonly toJack: string
   /** Unix seconds: the oldest line the whole record holds. Null when it holds none, or was not read. */
@@ -266,8 +284,8 @@ export interface CablePassageLogProps {
 }
 
 /** The strip's 통과 기록 button and, while open, the list under the strip's controls.
- *  Mount it only for a saved cable, with a key of the patch and the cable, so another cable starts
- *  closed. */
+ *  Mount it only for a saved cable, with a key of the patch, the cable, and both jacks, so another cable or
+ *  a rewired cable under the same id starts closed. */
 export function CablePassageLog(props: CablePassageLogProps) {
   const [state, setState] = useState<LogState>({ kind: 'closed' })
   const pending = useRef<AbortController | null>(null)
@@ -279,7 +297,14 @@ export function CablePassageLog(props: CablePassageLogProps) {
     const controller = new AbortController()
     pending.current = controller
     setState({ kind: 'reading' })
-    void props.read(props.patchId, props.cableId, CABLE_PASSAGES_SHOWN, controller.signal).then((res) => {
+    void props.read(
+      props.patchId,
+      props.cableId,
+      props.fromJack,
+      props.toJack,
+      CABLE_PASSAGES_SHOWN,
+      controller.signal,
+    ).then((res) => {
       if (controller.signal.aborted) return
       setState(res.ok ? { kind: 'read', outcome: res.value } : { kind: 'failed', error: res.error })
     })

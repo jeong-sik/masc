@@ -4688,7 +4688,13 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('reads a saved cable’s passage lines only when its log is opened, and says why the log is empty', async () => {
-    const asked: Array<{ readonly patchId: string; readonly cableId: string; readonly limit: number }> = []
+    const asked: Array<{
+      readonly patchId: string
+      readonly cableId: string
+      readonly fromJack: string
+      readonly toJack: string
+      readonly limit: number
+    }> = []
     const nowSec = Date.now() / 1000
     type Answer = Awaited<ReturnType<NonNullable<PatchbayTransport['cablePassages']>>>
     let answer: Answer = ok({
@@ -4710,8 +4716,8 @@ describe('PatchbayRack DOM integration', () => {
     let held: ((value: Answer) => void) | null = null
     const transport: PatchbayTransport = {
       ...makeMockTransport([]),
-      cablePassages: vi.fn((patchId: string, cableId: string, limit: number) => {
-        asked.push({ patchId, cableId, limit })
+      cablePassages: vi.fn((patchId: string, cableId: string, fromJack: string, toJack: string, limit: number) => {
+        asked.push({ patchId, cableId, fromJack, toJack, limit })
         if (held === null) return Promise.resolve(answer)
         return new Promise<Answer>((resolve) => {
           held = resolve
@@ -4746,7 +4752,14 @@ describe('PatchbayRack DOM integration', () => {
     await waitFor(() => {
       expect(container.querySelectorAll('[data-testid="pb-cable-passage"]')).toHaveLength(2)
     })
-    expect(asked).toEqual([{ patchId: patch.id, cableId: 'gate-to-review', limit: CABLE_PASSAGES_SHOWN }])
+    const gateToReview = patch.cables.find((c) => c.id === 'gate-to-review')!
+    expect(asked).toEqual([{
+      patchId: patch.id,
+      cableId: 'gate-to-review',
+      fromJack: gateToReview.fromJack,
+      toJack: gateToReview.toJack,
+      limit: CABLE_PASSAGES_SHOWN,
+    }])
     const rows = [...container.querySelectorAll('[data-testid="pb-cable-passage"]')].map((row) => row.textContent ?? '')
     expect(rows[0]).toContain('task-7')
     expect(rows[0]).toContain('reviewer-1')

@@ -19,7 +19,7 @@ related: ["before-the-first-invite-an-outsider-reads-only-what-was-chosen"]
 
 HTML 응답에 강제 CSP와 `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cache-Control: no-store`를 설정한다. CSP는 예외 없는 `sandbox`로 불투명한 origin을 부여하고 스크립트를 막는다. `default-src 'none'`, `style-src 'unsafe-inline'`, `img-src data:`, `base-uri 'none'`, `form-action 'none'`, `frame-ancestors 'none'`으로 문서의 외부 리소스 요청과 임베딩을 제한한다. HTTP 응답 헤더를 설정하는 단일 렌더링 경로에서 HTML과 Markdown에 같은 정책을 적용한다.
 
-Markdown은 서버에서 시맨틱 HTML로 변환하고 원시 HTML을 이스케이프한다. 첫 배포는 문서 안에 포함된 데이터 이미지와 인라인 CSS를 지원한다. 인증이 필요한 첨부 파일의 공개 권한은 별도 결정으로 둔다. HTML 공유 화면은 대시보드와 같은 파운데이션 CSS를 받는다. 테마 색은 `data-masc-foundation="on"`을 선언한 문서에만 입히고, 차트 변환은 하지 않는다.
+Markdown은 서버에서 시맨틱 HTML로 변환하고 원시 HTML을 이스케이프한다. 첫 배포는 문서 안에 포함된 데이터 이미지와 인라인 CSS를 지원한다. 인증이 필요한 첨부 파일의 공개 권한은 별도 결정으로 둔다. HTML 공유 화면은 대시보드와 같은 파운데이션 CSS를 받는다. 테마 색은 `data-masc-foundation="on"`을 선언한 문서에만 입히고, 차트 변환은 하지 않는다. Markdown 공유 화면은 변환한 본문을 `on` 문서로 감싸 테마 색과 읽기 폭을 받는다.
 
 별도 origin은 대시보드 쿠키와 문서 URL을 분리할 수 있다. 설치마다 DNS와 TLS 구성이 필요하므로 위의 CSP 정책을 우선 검토한다. 브라우저가 렌더링 응답을 받기 위해 보내는 최초 GET에는 대시보드 쿠키가 실릴 수 있으므로, 이 경로의 공유 판정은 쿠키를 사용하지 않는다.
 

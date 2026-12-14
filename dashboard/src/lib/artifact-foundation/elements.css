@@ -138,6 +138,18 @@
   font-size: 0.86em;
 }
 
+/* A Markdown table arrives wrapped in <div role="region">. Inside one, a cell
+   keeps its words whole and a table wider than the column scrolls in the
+   region; the body's overflow-wrap: anywhere would otherwise let the columns
+   shrink until short words split. */
+:where([role="region"]) {
+  overflow-x: auto;
+}
+
+:where([role="region"] :is(th, td)) {
+  overflow-wrap: normal;
+}
+
 :where(table) {
   width: 100%;
   border-collapse: separate;

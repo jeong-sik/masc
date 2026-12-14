@@ -1,5 +1,5 @@
 (** The artifact foundation stylesheet for the shared-link view of a published
-    HTML artifact.
+    artifact: an HTML body as stored, or Markdown after it is rendered.
 
     The Dashboard puts a stylesheet built from
     [dashboard/src/lib/artifact-foundation/] first in [<head>] when it previews

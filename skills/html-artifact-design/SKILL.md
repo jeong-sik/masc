@@ -62,6 +62,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 | `.masc-timeline` / `.masc-step` | 세로 연결 점·레일 타임라인 | `data-tone="ok\|warn\|err\|info"` |
 | `.masc-kv` | 2열 키-값 명세표 (`<dl>`) | `<dt>` 라벨 + `<dd>` 값 |
 | `.masc-diagram` | 인라인 `<svg viewBox>` 전용 프레임 | 가로 스크롤 안전·중앙 정렬 |
+| `<div role="region">` | 넓은 표를 감싸는 가로 스크롤 칸. 안의 셀은 단어를 중간에서 자르지 않는다 | `<div role="region" tabindex="0" aria-label="…"><table>…</table></div>` |
 
 ### 원본만 쓰이는 곳 대비 & 옵트아웃
 
@@ -208,6 +209,7 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 - **배경 또는 글자색 한쪽만 고정 hex/rgb 지정(`background: #fff`만 지정 또는 `color: #333`만 지정)**: 반대쪽 색이 테마 기본값과 충돌해 읽히지 않는다. 항상 MASC 시맨틱 토큰(`var(--bg-*)`, `var(--fg-*)`)을 쓰거나 배경과 전경을 반드시 쌍으로 함께 지정한다.
 - **`<canvas>` + `<script>` 차트 라이브러리(Chart.js/D3 CDN)**: 샌드박스에서 실행되지 않아 빈 영역만 나온다. `data-masc-chart` 또는 인라인 `<svg viewBox>`를 쓴다.
 - **고정 폭 픽셀 레이아웃(`width: 1200px`)**: 분할 패널에서 가로 스크롤이 생긴다. `.masc-doc`와 `.masc-grid`/`.masc-split`을 쓴다.
+- **열이 많거나 셀에 긴 식별자가 든 넓은 표를 그냥 두기**: 860px 칸에 맞추느라 열이 줄어 `APPROVED`가 `APPR/OVED`처럼 잘린다. `<div role="region" tabindex="0">`로 감싸면 단어를 통째로 두고 그 칸만 옆으로 스크롤한다.
 - **장문 산문 덩어리**: 핵심 결론은 `.masc-callout`이나 `.masc-kpi`로 끌어올리고, 긴 원문 로그는 `<details>`로 접어 둔다.
 - **`<a href="#...">` 문서 내 앵커 목차·점프 링크**: `srcdoc` iframe에서는 프래그먼트 URL이 부모 대시보드 URL 기준으로 해석되어 `about:srcdoc`을 벗어나 프리뷰가 사라진다. 대신 `<details>/<summary>` 아코디언이나 순수 CSS `:checked` 라디오 탭을 사용한다.
 - **차트 표 셀에 단위·쉼표 혼입(`1,200ms`)**: 자동 차트 파서가 숫자 열로 인식하지 못해 원시 표로만 남는다. 단위는 `<figcaption>`이나 열 헤더에 적고 셀에는 숫자만 넣는다.

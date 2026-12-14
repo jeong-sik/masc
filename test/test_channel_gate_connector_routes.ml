@@ -679,6 +679,7 @@ let test_slack_apps_routes_require_admin_session () =
 let refused_bot_token = "xoxb-" ^ "refused-by-slack"
 let unanswered_app_token = "xapp-1-no-answer-from-slack"
 let garbled_app_token = "xapp-1-unreadable-answer-from-slack"
+let garbled_answer_text = "<html>a proxy's sign-in page</html>"
 
 let slack_answers : Server_slack_app_token_check.slack =
   { ask_bot =
@@ -691,7 +692,7 @@ let slack_answers : Server_slack_app_token_check.slack =
         if String.equal app_token unanswered_app_token
         then Error (Slack_app.Network "connection refused")
         else if String.equal app_token garbled_app_token
-        then Error (Slack_app.Malformed_response "not JSON")
+        then Error (Slack_app.Malformed_response garbled_answer_text)
         else Ok ())
   }
 
@@ -846,8 +847,10 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                       {|{"keeper_name":"sol","app_token":%S,"bot_token":%S,"unbind_shared":true}|}
                       garbled_app_token bot_tok_1
                   in
-                  let status, json, _ = request ~meth:"POST" ~body:garbled_body path in
+                  let status, json, raw = request ~meth:"POST" ~body:garbled_body path in
                   check int "an unreadable answer from Slack returns 503" 503 status;
+                  check bool "the text of an unreadable answer is not passed on" false
+                    (contains ~needle:garbled_answer_text raw);
                   check string "an unreadable answer is not a refusal" "no_answer"
                     (token_check_field json "outcome");
                   check (pair (list string) (list string)) "an unreadable answer keeps the shared rows"
@@ -898,6 +901,23 @@ let test_slack_apps_crud_validation_conflicts_unbind_and_no_token_echo () =
                   check int "duplicate another keeper app_token returns 409" 409 status;
                   check bool "409 never echoes other keeper token" false
                     (contains ~needle:app_tok_1 raw);
+
+                  (* 7b. Rotating to a token Slack refuses leaves the working app as it was.
+                     No shared rows are left by now, so this is the save that only
+                     replaces the app file. *)
+                  let refused_rotation =
+                    Printf.sprintf
+                      {|{"keeper_name":"sol","app_token":%S,"bot_token":%S}|}
+                      app_tok_1 refused_bot_token
+                  in
+                  let status, json, _ = request ~meth:"POST" ~body:refused_rotation path in
+                  check int "a rotation Slack refuses returns 400" 400 status;
+                  check string "the refused rotation names the bot token" "bot"
+                    (token_check_field json "token");
+                  (match Server_slack_keeper_apps.read_app_file sol_file with
+                   | Ok { Server_slack_keeper_apps.bot_token; _ } ->
+                     check string "a refused rotation keeps the saved bot_token" bot_tok_1 bot_token
+                   | Error _ -> fail "expected the app file to stay readable");
 
                   (* 8. Self-rotation succeeds and updates file atomically *)
                   let bot_tok_2 = "xoxb-" ^ "sol-secret-token-v2" in

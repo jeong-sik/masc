@@ -26,8 +26,10 @@ let slack_api ~clock =
   }
 ;;
 
-(* Only an error Slack names is a refusal. A status code or a body that could
-   not be read says nothing about the token. *)
+(* Only an [ok=false] answer is a refusal. A status code or a body that could
+   not be read says nothing about the token. [Unknown] is a name this server
+   does not classify; it is also what the REST client reports for an
+   [ok=false] answer that carries no name at all. *)
 let failure_of ~token (error : Slack_app.slack_call_error) =
   match error with
   | Slack_api (Auth_rejected _ | Missing_scope | Unknown _) -> Refused { token; error }
@@ -55,11 +57,14 @@ let token_label = function
   | Bot_token -> "bot token"
 ;;
 
-(* The body of an unexpected HTTP status is whatever stood between here and
-   Slack; the code is enough to say that no answer came. *)
+(* The body of an unexpected HTTP status, and the text of an answer that could
+   not be read, are whatever stood between here and Slack (a proxy's page, for
+   one). Neither is passed on: the kind of failure is enough to say that no
+   answer came. *)
 let detail : Slack_app.slack_call_error -> string = function
   | Http_status { code; body = _ } -> Printf.sprintf "HTTP %d" code
-  | (Network _ | Rate_limited | Server_error _ | Slack_api _ | Malformed_response _) as error ->
+  | Malformed_response (_ : string) -> "unreadable answer"
+  | (Network _ | Rate_limited | Server_error _ | Slack_api _) as error ->
     Slack_app.call_error_to_string error
 ;;
 

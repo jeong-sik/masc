@@ -30,7 +30,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { bindRequestBody, unbindRequestBody } from '../runtime/connector-bindings'
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
-import { slackTokenCheckMessage } from './connector-slack-token-check'
+import { slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
 import {
   useConnectorAudit,
   useConnectorNameDirectory,

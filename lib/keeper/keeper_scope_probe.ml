@@ -83,11 +83,31 @@ let outcome_of_result ~provider = function
     let module Route = Keeper_runtime_failure_route in
     (match Route.route_of_error ~boundary:Route.Agent_core_execution error with
      | Retry_after_observed
-         { retry_class = Rate_limited | Hard_quota _; retry_after = Some _ } ->
+         { retry_class =
+             Rate_limited | Hard_quota (Payment_refused | Provider_quota_refused)
+         ; retry_after = Some _
+         } ->
        Wait_stated error
-     | Retry_after_observed { retry_class = Hard_quota Payment_refused; retry_after = None } ->
+     | Retry_after_observed
+         { retry_class = Hard_quota Payment_refused; retry_after = None } ->
        Payment_refused error
-     | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _
+     | Retry_after_observed
+         { retry_class = Rate_limited | Hard_quota Provider_quota_refused
+         ; retry_after = None
+         }
+     | Retry_after_observed
+         { retry_class =
+             ( Provider_capacity
+             | Empty_completion _
+             | Server_error
+             | Network_transient
+             | Connection_not_opened
+             | Provider_timeout
+             | Local_admission_timeout )
+         ; retry_after = Some _ | None
+         }
+     | Rotate_now _
+     | Exhausted_visible_alive _
      | Wait_for_stated_release _ ->
        if refused_without_reason error then Refused_without_reason error else Inconclusive error)
 

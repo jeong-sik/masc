@@ -677,6 +677,65 @@ let test_actual_inner_walk_respects_retained_disposition () =
         | Some (Approve _ | Reject _) | None -> Alcotest.fail "ordinary control did not reach its existing fallback"))) in
   exercise true;exercise false
 
+let test_provider_paths_waiting_keeps_retained_review_rotating () =
+  let wait_error ~runtime_id =
+    Masc.Keeper_turn_driver.core_error_of_masc_internal_error
+      (Masc.Keeper_turn_driver.Provider_paths_waiting
+         { runtime_id; release_at = Unix.gettimeofday () +. 60. })
+  in
+  let sample_wait = wait_error ~runtime_id:"first-provider" in
+  Alcotest.(check bool) "Provider_paths_waiting under Dispatched is Before_dispatch" true
+    (AR.failure_certainty ~dispatch:Masc.Keeper_attempt_dispatch.Dispatched sample_wait
+     = AR.Before_dispatch);
+  Alcotest.(check bool) "Provider_paths_waiting under Rejected_before_dispatch is Before_dispatch"
+    true
+    (AR.failure_certainty ~dispatch:Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
+       sample_wait
+     = AR.Before_dispatch);
+  List.iter (fun first_dispatch ->
+    with_workspace (fun config store ->
+      let a = authority config in
+      let first = original a 0 in
+      retain store first;
+      let calls = ref [] in
+      with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime ~candidate_kind:_
+          ~prompt:_ ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+          ~attempt_continuation ~on_runtime_attempt_error () ->
+        Masc.Keeper_turn_driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:Masc.Keeper_turn_driver.One_shot_walk
+          ~runtime_id:evaluator_runtime ~runtime_id_of:Fun.id
+          ~quota_scope_of:(fun _ -> None)
+          ~candidate_backpressure_of:(fun _ -> None) ~candidate_dispatchable:(fun _ -> true)
+          ~read_usage_after_account_refusal:(fun _ -> ())
+          ~attempt_continuation ~on_attempt_error:on_runtime_attempt_error
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~composed_request_of:(fun ~attempt ->
+            if attempt = 0 then Masc.Keeper_turn_driver.Scope_probe_only
+            else Masc.Keeper_turn_driver.Not_composed)
+          ~run_attempt:(fun ~idx ~runtime_id _candidate ->
+            calls := runtime_id :: !calls;
+            let result, dispatch =
+              if idx = 0 then (Error (wait_error ~runtime_id), first_dispatch)
+              else
+                ( Ok
+                    { AR.selected_runtime_id = runtime_id
+                    ; evaluator_execution = None
+                    ; verdict = Some (AR.Approve "checked")
+                    }
+                , Masc.Keeper_attempt_dispatch.Dispatched )
+            in
+            result, None, Masc.Keeper_provider_attempt_effect.No_effect_observed, dispatch)
+          [ "first-provider"; "second-provider" ]) (fun () ->
+        (match run store a 0 with
+         | Ok { AR.verdict = Some (AR.Approve "checked"); evaluator_runtime = "second-provider"; _ } -> ()
+         | Ok _ | Error _ ->
+           Alcotest.fail "Provider_paths_waiting must not freeze retained review failover");
+        Alcotest.(check (list string)) "retained walk rotates past Provider_paths_waiting"
+          [ "first-provider"; "second-provider" ] (List.rev !calls))))
+    [ Masc.Keeper_attempt_dispatch.Dispatched
+    ; Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
+    ]
+
 let test_pre_admission_configuration_reenters_same_original () = with_workspace (fun config store ->
   let a=authority config in let first=original a 0 in retain store first;
   let calls=ref 0 in
@@ -1521,6 +1580,7 @@ let () =
     Alcotest.test_case "Judged recovery precedes actual preparation" `Quick test_judgment_recovery_precedes_actual_preparation;
     Alcotest.test_case "commit unknown recovers original" `Quick test_commit_unknown_recovers_exact_original;
     Alcotest.test_case "actual inner walk respects retained disposition" `Quick test_actual_inner_walk_respects_retained_disposition;
+    Alcotest.test_case "Provider_paths_waiting keeps retained review rotating" `Quick test_provider_paths_waiting_keeps_retained_review_rotating;
     Alcotest.test_case "pre-admission configuration repair reuses original" `Quick test_pre_admission_configuration_reenters_same_original;
     Alcotest.test_case "calibration uses the original on re-admission" `Quick test_calibration_uses_original_on_readmission;
     Alcotest.test_case "invalid inventory refuses allocation" `Quick test_bad_inventory_is_not_partial_authority;

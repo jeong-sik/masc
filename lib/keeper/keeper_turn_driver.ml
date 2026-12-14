@@ -1147,7 +1147,7 @@ let attempt_runtime_candidates
         | Keeper_attempt_dispatch.Dispatched, (Composed _ | Not_composed) ->
           dispatched_seen := true
         | Keeper_attempt_dispatch.Dispatched, Scope_probe_only
-        | Rejected_before_dispatch, _ -> ());
+        | Rejected_before_dispatch, (Composed _ | Scope_probe_only | Not_composed) -> ());
        emit_runtime_manifest
          ~status:"failed"
          ~decision:(runtime_failed_decision ~idx ~runtime_id:attempt_runtime_id error)
@@ -1201,6 +1201,17 @@ let attempt_runtime_candidates
            ~has_backup_candidates:(not is_last)
            ~boundary:Keeper_runtime_failure_route.Agent_core_execution
            error
+       in
+       (* A scope check can answer while another attempt records a wait.
+          This wait refused the turn locally. Both error observers need to
+          distinguish it from a refusal sent back by the probe itself. *)
+       let dispatch =
+         match route, last_composed_request with
+         | Keeper_runtime_failure_route.Wait_for_stated_release _, Scope_probe_only ->
+           Keeper_attempt_dispatch.Rejected_before_dispatch
+         | Wait_for_stated_release _, (Not_composed | Composed _)
+         | ( (Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _)
+           , (Scope_probe_only | Not_composed | Composed _) ) -> dispatch
        in
        let record_route_evidence () =
         match route with
@@ -1410,19 +1421,53 @@ let attempt_runtime_candidates
           without discarding its checkpoint or starting the wait again. *)
        let observed_at = Unix.gettimeofday () in
        let check_release route =
+         let module Route = Keeper_runtime_failure_route in
          match route, last_composed_request with
-         | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; _ }, _ ->
+         | ( Route.Wait_for_stated_release { release_at; _ }
+           , (Scope_probe_only | Composed _ | Not_composed) ) ->
            Some release_at
-         | Retry_after_observed
-             { retry_class = Rate_limited | Hard_quota _; retry_after = Some delay },
-           Scope_probe_only ->
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Rate_limited
+                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
+               ; retry_after = Some delay
+               }
+           , Scope_probe_only ) ->
            let until =
              Runtime_candidate_standing.stated_until ~now:observed_at
                ~quota_scope_of:(fun _ -> attempt_quota_scope)
                ~candidate_backpressure_of:(fun _ -> attempt_candidate_backpressure)
                candidate in
            Some (Option.value until ~default:(observed_at +. delay))
-         | (Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _), _ -> None
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Rate_limited
+                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
+               ; retry_after = Some _
+               }
+           , (Composed _ | Not_composed) )
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Rate_limited
+                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
+               ; retry_after = None
+               }
+           , (Scope_probe_only | Composed _ | Not_composed) )
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Provider_capacity
+                   | Route.Empty_completion _
+                   | Route.Server_error
+                   | Route.Network_transient
+                   | Route.Connection_not_opened
+                   | Route.Provider_timeout
+                   | Route.Local_admission_timeout )
+               ; retry_after = Some _ | None
+               }
+           , (Scope_probe_only | Composed _ | Not_composed) )
+         | ( (Route.Rotate_now _ | Route.Exhausted_visible_alive _)
+           , (Scope_probe_only | Composed _ | Not_composed) ) ->
+           None
        in
        let error, route, check_wait =
          match record_route_evidence () with
@@ -1662,6 +1707,21 @@ let attempt_runtime_candidates
              }
          | None -> ()
        in
+       let next_turn_dispatch =
+         match turn_dispatch, check_wait with
+         | Turn_may_have_been_sent, (Some _ | None) -> Turn_may_have_been_sent
+         | Turn_not_sent earlier, Some until ->
+           Turn_not_sent ((candidate, until) :: earlier)
+         | Turn_not_sent _, None ->
+           (match last_composed_request, dispatch with
+            | Scope_probe_only, (Keeper_attempt_dispatch.Dispatched | Rejected_before_dispatch)
+            | (Not_composed | Composed _), Keeper_attempt_dispatch.Rejected_before_dispatch ->
+              turn_dispatch
+            | (Not_composed | Composed _), Keeper_attempt_dispatch.Dispatched ->
+              if Keeper_runtime_failure_route.route_connection_not_opened route
+              then turn_dispatch
+              else Turn_may_have_been_sent)
+       in
        (* The lane has no candidate left to call: an overflow seen anywhere
           in the rotation outranks this candidate's error so the failure
           route and blocker report the deterministic capacity bound. Cascade
@@ -1670,20 +1730,24 @@ let attempt_runtime_candidates
          match observed_overflow with
          | Some overflow -> lane_terminal { overflow with held }
          | None ->
-           (match turn_dispatch, check_wait, callable_rest with
-            | Turn_not_sent checked_waits, Some release_at, []
-              when not (tool_results_saved ()) ->
-              let probe_failure =
-                match route with
-                | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
-                | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
-                  Some { (this_candidate error) with held }
-              in
-              let (first, until), later =
-                List.fold_left (fun (head, tail) earlier -> earlier, head :: tail)
-                  ((candidate, release_at), waiting_rest) checked_waits in
-              wait_for_release ?probe_failure ~idx first until later
-            | (Turn_not_sent _ | Turn_may_have_been_sent), _, _ ->
+           (match next_turn_dispatch, callable_rest with
+            | Turn_not_sent checked_waits, []
+              when (not (tool_results_saved ()))
+                   && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
+              (match List.rev_append checked_waits waiting_rest with
+               | (first, until) :: later ->
+                 let probe_failure =
+                   match route with
+                   | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
+                   | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
+                     Some { (this_candidate error) with held }
+                 in
+                 wait_for_release ?probe_failure ~idx first until later
+               | [] ->
+                 defer_to_the_failed_path ();
+                 lane_terminal { (this_candidate error) with held })
+            | Turn_not_sent _, ([] | _ :: _)
+            | Turn_may_have_been_sent, ([] | _ :: _) ->
               defer_to_the_failed_path ();
               lane_terminal { (this_candidate error) with held })
        in
@@ -1710,20 +1774,7 @@ let attempt_runtime_candidates
        then (
          match callable_rest, waiting_rest with
          | _ :: _, _ | [], [] ->
-           let turn_dispatch =
-             match turn_dispatch, check_wait with
-             | Turn_may_have_been_sent, _ -> Turn_may_have_been_sent
-             | Turn_not_sent earlier, Some until ->
-               Turn_not_sent ((candidate, until) :: earlier)
-             | Turn_not_sent _, None ->
-               (match last_composed_request, dispatch with
-                | Scope_probe_only, _ | _, Keeper_attempt_dispatch.Rejected_before_dispatch ->
-                  turn_dispatch
-                | (Not_composed | Composed _), Dispatched ->
-                  if Keeper_runtime_failure_route.route_connection_not_opened route
-                  then turn_dispatch else Turn_may_have_been_sent)
-           in
-           loop ~observed_overflow ~untried ~turn_dispatch (idx + 1) rest
+           loop ~observed_overflow ~untried ~turn_dispatch:next_turn_dispatch (idx + 1) rest
          | [], (_ :: _ as waiting) ->
            (* K5: every candidate left is inside a stated wait, so this
               candidate ends the walk as its last candidate would. [is_last]
@@ -3993,14 +4044,38 @@ let run_named
             ~skipped:(fun error ->
               Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
               (* The provider saw the probe. The native turn never began,
-                 so it has no execution journal to read. *)
+                 so it has no execution journal to read. A wait learned by
+                 another attempt during the probe rejects this attempt before
+                 dispatching the turn. *)
               Hashtbl.replace composition_by_attempt idx Scope_probe_only;
               Option.iter (fun observe -> observe Request_observation.Not_dispatched)
                 on_request_evidence;
+              let dispatch =
+                match Keeper_internal_error.carried_masc_internal_error error with
+                | Some (Keeper_internal_error.Provider_paths_waiting _) ->
+                  Keeper_attempt_dispatch.Rejected_before_dispatch
+                | Some
+                    ( Keeper_internal_error.Official_client_recovery_required _
+                    | Runtime_exhausted _
+                    | Resumable_cli_session _
+                    | Accept_rejected _
+                    | Internal_unhandled_exception _
+                    | Internal_bridge_exception _
+                    | Internal_contract_rejected _
+                    | Incomplete_tool_transcript _
+                    | Terminal_effect_failed _
+                    | Provider_attempt_effect_fenced _
+                    | Tool_correction_lost _
+                    | Host_stopped_turn _
+                    | Runtime_connection_closed _
+                    | Receipt_persistence_failed _
+                    | Gate_replay_repair_required _ )
+                | None -> Keeper_attempt_dispatch.Dispatched
+              in
               ( Error error
               , None
               , Keeper_provider_attempt_effect.No_effect_observed
-              , Keeper_attempt_dispatch.Dispatched ))
+              , dispatch ))
             ~send:(fun () ->
           let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
               ; attempt_initial_messages = initial_messages

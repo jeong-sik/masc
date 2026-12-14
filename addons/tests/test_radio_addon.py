@@ -3035,6 +3035,56 @@ models = ["runtime", "eleven_flash_v2_5"]
             stop.assert_awaited_once()
             self.assertEqual(self.store.current_segment("main")["id"], qid)
 
+    async def test_shutdown_cancels_standby_before_a_slow_panel_monitor_can_release_a_fallback(self):
+        from models import Spot
+        from panel_mix import Backchannel, Clip
+
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        started, release = asyncio.Event(), threading.Event()
+        stopping, silence = asyncio.Event(), asyncio.Event()
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+        buffer = self.air._buffer("main")
+        mix = self.air.panel_mix
+        mix.monitored = "playing"
+        mix.clips["playing"] = Clip("playing", "reply", Backchannel("네.", 1200), "monitor.mp3", 0.4, "Guest")
+
+        def busy(*args, **options):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise AssertionError("Standby provider was never released")
+            return False
+
+        async def slow_stop():
+            stopping.set()
+            await silence.wait()
+
+        with (
+            patch.object(mix.monitor, "stop_async", side_effect=slow_stop),
+            patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=busy),
+            patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as fallback,
+            patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+            patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+        ):
+            pending = buffer.pending = asyncio.create_task(buffer._render(Spot("test", "안내", "잠시만요."), "ko"))
+            closing = None
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                closing = asyncio.create_task(self.air.shutdown())
+                await asyncio.wait_for(stopping.wait(), 2)
+                self.assertFalse(self.air._tick_lock.locked())
+                release.set()
+                await asyncio.wait_for(asyncio.gather(pending, return_exceptions=True), 2)
+                await asyncio.wait_for(asyncio.to_thread(lambda: None), 2)
+                self.assertFalse(closing.done())
+                fallback.assert_not_called()
+                self.assertTrue(pending.cancelled())
+            finally:
+                release.set()
+                silence.set()
+                if closing is not None:
+                    await asyncio.wait_for(closing, 2)
+
     async def test_shutdown_silences_the_guest_before_draining_other_renders(self):
         from panel_mix import Backchannel, Clip
 

@@ -781,6 +781,7 @@ class AirEngine:
     async def shutdown(self):
         async with self._tick_lock:
             self._shutting_down = True
+            drained = self._discard_standby(list(self._standby))
             self._host_turns.clear()
             tasks = [t for t in self._fallback_tasks.values() if not t.done()]
             for task in tasks:
@@ -791,7 +792,7 @@ class AirEngine:
         # Close the cue gate before waiting on any subprocess. A slow local
         # monitor or standby render must not hold the playout lock.
         await self.panel_mix.stop()
-        await self._discard_standby(list(self._standby))
+        await drained
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._fallback_tasks.clear()

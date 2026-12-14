@@ -152,7 +152,7 @@ let acknowledge_absent_owner_observing ~on_guards_acquired ~config ~keeper_name 
               let* () = if unsettled = [] then Ok () else
                 Error (Outstanding_recorded_tasks (List.map Keeper_id.Task_id.to_string unsettled)) in
               let* () = require_absent_identity ~config ~keeper_name in
-              let* chat_operations = Eio_unix.run_in_systhread
+              let* chat_operations = Systhread_host.run
                   ~label:"inspect absent Keeper chat operations" (fun () ->
                     Keeper_chat_operation_store.inspect_outstanding
                       ~path:(Keeper_chat_operation_store.path_for_keeper

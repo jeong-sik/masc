@@ -1000,7 +1000,7 @@ let run_best_effort
                   (Exact_lane_run_registry.list_runs registry)
               in
               if not run_completed then complete Exact_lane_run_registry.Cancelled (`Assoc []);
-              Eio_unix.run_in_systhread ~label:"librarian-cancellation-journal" (fun () ->
+              Systhread_host.run ~label:"librarian-cancellation-journal" (fun () ->
                 record_failure_io
                   ~keepers_dir
                   ~keeper_id

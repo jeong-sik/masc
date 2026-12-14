@@ -46,7 +46,7 @@ let reserve_session ~base_path ~intake_token creation =
   let session_root = Keeper_fs.session_store_path_for_runtime_root
     (Filename.concat base_path Common.masc_dirname) in
   let session_dir = session_directory session_root creation in
-  let* () = Eio_unix.run_in_systhread (fun () ->
+  let* () = Systhread_host.run ~label:"keeper-input-session-reserve" (fun () ->
     try Fs_compat.mkdir_p session_root; Unix.mkdir session_dir 0o700; Ok () with
     | Unix.Unix_error (Unix.EEXIST,_,_) -> Error Session_already_present
     | Unix.Unix_error (cause,operation,path) ->

@@ -141,7 +141,7 @@ let create_and_commit_directory_component
                    }
                | Some fd ->
                  run_directory_operation Apply_directory_permissions (fun () ->
-                   Eio_unix.run_in_systhread
+                   Systhread_host.run
                      ~label:"keeper-fs-created-directory-fchmod"
                      (fun () ->
                         Eio_unix.Fd.use_exn

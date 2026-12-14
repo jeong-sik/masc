@@ -111,7 +111,7 @@ let page ~unreadable_count ~snapshot items =
   in
   loop [] items
 
-let find ~base_path query = Eio_unix.run_in_systhread (fun () ->
+let find ~base_path query = Systhread_host.run ~label:"keeper-artifact-find" (fun () ->
   match Artifacts.list_with_authors ~base_path with
   | Error error -> fail Tool_result.Runtime_failure (Artifacts.error_message error)
   | Ok listing ->
@@ -135,7 +135,7 @@ let find ~base_path query = Eio_unix.run_in_systhread (fun () ->
         page ~unreadable_count:(List.length listing.diagnostics) ~snapshot:current_snapshot candidates
         |> Keeper_tool_execution.success_data)
 
-let published ~base_path ~id = Eio_unix.run_in_systhread (fun () ->
+let published ~base_path ~id = Systhread_host.run ~label:"keeper-artifact-published" (fun () ->
   let start_time = Tool_timing.start () in
   match Artifacts.read ~base_path ~id ~revision:None with
   | Error (Artifacts.Invalid message) -> fail Tool_result.Policy_rejection message

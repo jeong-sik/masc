@@ -109,8 +109,9 @@ revision=..., decision="revise", feedback=..., suggestion=...)`에 이유와 제
 1. For each new alert, find `radio_inbox`, `radio_panel_reply`, `radio_panel_withdraw` via `keeper_tool_search` and read a fresh `radio_inbox(include_history=true)`. The last turn's empty inbox can predate the current question. Use the prepared notes so a new search does not delay a live answer.
 2. If `questions` is empty, finish immediately. A `preparing` question is the host's committed next turn, possibly still behind music. Accept or decline now, once. Keep the text private until it airs. Hosts can read advance decisions in `radio_status.channel.prepared_panel_decisions`. Check actual playout before referring to what listeners heard.
 3. Read the channel, show context, live question, `thread_history`, `co_panelists`, and disclosure terms. Answer in your own authentic voice with `radio_panel_reply(ask_id=..., decision="accept", consent=true, text=...)` (optionally setting `callout_guest="<co_panelist_handle>"` to toss the mic to a co-panelist in 3-way banter, or `decision="decline"`).
-4. To withdraw an accepted appearance, call `radio_panel_withdraw(ask_id=...)`.
-5. Finish your turn immediately after replying so the host can continue the conversation or queue music/video.
+4. When `backchannel` is offered and you have a natural reaction to a particular beat, optionally include `backchannel={"text": <your own short reaction>, "at_ms": <milliseconds since the question audio starts>}` in that same acceptance. Check `elapsed_ms` and `question_ms`. Leave the main answer for the next turn. Both clips count toward 480 characters together. Omit the reaction if the timing or context is uncertain. This extra clip uses a separate TTS call.
+5. To withdraw an accepted appearance, call `radio_panel_withdraw(ask_id=...)`.
+6. Finish your turn immediately after replying so the host can continue the conversation or queue music/video.
 
 ## After the segment
 

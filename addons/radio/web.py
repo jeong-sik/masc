@@ -9,6 +9,7 @@ Serves:
 from __future__ import annotations
 
 import asyncio
+import base64
 from collections import OrderedDict
 import json
 import logging
@@ -49,7 +50,7 @@ from models import (
 from search import TrackSearcher
 from spotify_bridge import SpotifySync
 from store import RadioStore
-from voice_buffer import VoiceBuffer
+from voice_buffer import MAX_BUFFER_BYTES, VoiceBuffer
 
 LOG = logging.getLogger("radio.web")
 
@@ -655,6 +656,21 @@ def build_app(
     async def handle_on_air(request: web.Request) -> web.Response:
         cid = resolve_channel_id(request.query.get("ch"), require_enabled=True)
         payload, slot = await snapshot(cid)
+        # A short interjection can end within two HTTP round trips. Only a
+        # receiver checking this exact question needs its bytes in the poll.
+        qid = request.query.get("cue")
+        if qid and (question := payload.get("playing")) and question["id"] == qid:
+            cue = question.get("backchannel")
+            if cue and (url := cue.get("audio_url")):
+                name = url.removeprefix("/voice/")
+                loaded = await asyncio.to_thread(_read_voice_safe, store.audio_dir, name, max_bytes=MAX_BUFFER_BYTES)
+                # A withdrawal, rollover or changed file during I/O invalidates
+                # the original authorization, including the caption and URL.
+                payload, slot = await snapshot(cid)
+                current = payload.get("playing")
+                if (loaded and current and current["id"] == qid and current.get("backchannel") == cue
+                        and _stat_voice_safe(store.audio_dir, name) == loaded[0]):
+                    current["backchannel"]["audio_base64"] = base64.b64encode(loaded[1]).decode("ascii")
         if slot:
             window = music_slot(cid, slot)
             interval = await selected_interval(window)
@@ -1411,7 +1427,13 @@ def build_app(
         return web.Response(body=data, content_type="application/octet-stream")
 
     def voice_active(name: str) -> bool:
-        return any(seg.get("audio_file") == name for seg in air.playing_now())
+        for seg in air.playing_now():
+            if seg.get("audio_file") == name:
+                return True
+            clip = air.panel_mix.active(seg, float(air.clock()))
+            if clip and clip.filename == name:
+                return True
+        return False
 
     async def handle_voice(request: web.Request) -> web.StreamResponse:
         name = request.match_info.get("name", "")

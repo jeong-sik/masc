@@ -35,6 +35,7 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.now = 1797210000.0
         self.start = self.now
         self.mode = "live"
+        self.backchannel = None
         self.pending = asyncio.Event()
         self.release = asyncio.Event()
         self.sent = []
@@ -105,11 +106,15 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                 if req.query.get("cancel"):
                     return web.json_response({"channel": {"id": ch, "on_schedule": False}, "mode": self.mode,
                                               "state": "off_schedule", "now": self.now, "playing": None})
+                playing = {"kind": "voice", "id": "spoken", "text": "one live sentence",
+                           "ends_at": self.start + 35, "elapsed": self.now - self.start,
+                           "remaining": self.start + 35 - self.now}
+                if self.backchannel is not None:
+                    cue = playing["backchannel"] = dict(self.backchannel)
+                    if req.query.get("cue") == playing["id"] and cue.get("audio_url"):
+                        cue["audio_base64"] = "SUQz"
                 result = web.json_response({"channel": {"id": ch}, "mode": self.mode, "state": "live",
-                                          "now": self.now, "playing": {"kind": "voice", "id": "spoken",
-                                          "text": "one live sentence", "ends_at": self.start + 35,
-                                          "elapsed": self.now - self.start,
-                                          "remaining": self.start + 35 - self.now}})
+                                            "now": self.now, "playing": playing})
                 if "delay" in req.query:
                     self.pending.set()
                     await self.release.wait()
@@ -228,6 +233,49 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
             earlier = await slow
             self.assertEqual(earlier.status, 200)
             self.assertEqual((await earlier.json())["playing"]["id"], "spoken")
+
+    async def _overlap_cue_polls(self, *, inline_first, newer_cue, elapsed=.1):
+        ordinary = "/on-air?ch=main"
+        inline = ordinary + "&cue=spoken"
+        first, second = (inline, ordinary) if inline_first else (ordinary, inline)
+        self.pending.clear()
+        self.release.clear()
+        slow = asyncio.create_task(self.get(first + "&delay=late"))
+        try:
+            await asyncio.wait_for(self.pending.wait(), 2)
+            self.now += elapsed
+            self.backchannel = newer_cue
+            quick = await self.get(second)
+        finally:
+            self.release.set()
+        return await slow, quick
+
+    async def test_reverse_cue_polls_keep_audio_only_on_the_explicit_request(self):
+        self.now += 2.5
+        self.backchannel = {"at_ms": 2500, "duration": .52, "speaker": "Guest", "text": "아하.",
+                            "audio_url": "/voice/reaction.mp3"}
+        for inline_first in (True, False):
+            with self.subTest(inline_first=inline_first):
+                slow, quick = await self._overlap_cue_polls(inline_first=inline_first, newer_cue=self.backchannel)
+                self.assertEqual((slow.status, quick.status), (200, 200))
+                inline, ordinary = (slow, quick) if inline_first else (quick, slow)
+                self.assertEqual((await ordinary.json())["playing"]["backchannel"], self.backchannel)
+                self.assertEqual((await inline.json())["playing"]["backchannel"],
+                                 {**self.backchannel, "audio_base64": "SUQz"})
+
+    async def test_delayed_inline_audio_cannot_outlive_a_changed_withdrawn_or_closed_cue(self):
+        self.now += 2.5
+        timing = {"at_ms": 2500, "duration": .52}
+        active = {**timing, "speaker": "Guest", "text": "아하.", "audio_url": "/voice/reaction.mp3"}
+        for newer in ({**active, "audio_url": "/voice/anotherclip.mp3"}, None, {**timing, "window_closed": True}):
+            with self.subTest(newer=newer):
+                self.backchannel = active
+                slow, quick = await self._overlap_cue_polls(
+                    inline_first=True, newer_cue=newer, elapsed=.52 if newer and newer.get("window_closed") else .1)
+                self.assertEqual(quick.status, 200)
+                self.assertEqual((await quick.json())["playing"].get("backchannel"), newer)
+                self.assertEqual(slow.status, 503)
+                self.assertNotIn(b"SUQz", await slow.read())
 
     async def test_live_reply_in_flight_is_not_forwarded_after_stop(self):
         slow = asyncio.create_task(self.get("/on-air?delay=late"))

@@ -202,7 +202,8 @@ TOOL_SPECS = {
     "radio_panel_reply": (
         "Panel guest tool: answer an open question once, including a preparation cue. For accept, supply consent=true "
         "and natural spoken text (optionally passing callout_guest to toss the mic to a co-panelist "
-        "in 3-way banter). For decline, omit consent, text, and callout_guest.",
+        "in 3-way banter). If the inbox offers a backchannel, you may add your own brief spoken "
+        "reaction timed from the question start. For decline, omit consent, speech and callout_guest.",
         closed({
             "ask_id": STR,
             "decision": {"type": "string", "enum": ["accept", "decline"]},
@@ -210,6 +211,10 @@ TOOL_SPECS = {
             "text": {**STR, "maxLength": 480},
             "reason": {**STR, "maxLength": 160},
             "callout_guest": {**STR, "maxLength": 63},
+            "backchannel": closed({
+                "text": STR,
+                "at_ms": {"type": "integer", "minimum": 0},
+            }, ("text", "at_ms")),
         }, ("ask_id", "decision")),
     ),
     "radio_panel_withdraw": (
@@ -1003,6 +1008,14 @@ class RadioWorker:
                     "Co-panelists are on shift with you. To toss the mic to one of them for 3-way banter, "
                     "pass callout_guest='<handle>' in radio_panel_reply."
                 )
+            if self.air.panel_mix.available(ask) and actor == ask["guest"]:
+                source = self.store.get_segment(ask["ask_segment_id"])
+                if source and (preparing or (source["ends_at"] or 0) > now):
+                    entry["backchannel"] = {
+                        "question_ms": int(source["duration"] * 1000),
+                        "elapsed_ms": 0 if preparing else int((now - source["started_at"]) * 1000),
+                        "hint": "Optional. Supply your own short reaction and at_ms from the start of this question.",
+                    }
             if include_history:
                 entry["thread_history"] = [
                     keeper_segment(s) for s in self.store.thread_history(ask["thread_id"], limit=10)
@@ -1843,9 +1856,10 @@ class RadioWorker:
                 text = require_str(args["text"], "text", max_len=480) if "text" in args else None
                 reason = require_str(args["reason"], "reason", max_len=160) if "reason" in args else None
                 callout_guest = handle(require_str(args["callout_guest"], "callout_guest", max_len=63)) if "callout_guest" in args else None
+                cue = fields(args["backchannel"], ("text", "at_ms")) if "backchannel" in args else None
                 return await self.air.panel_reply(
                     actor=actor, ask_id=ask_id, decision=decision, consent=consent,
-                    text=text, reason=reason, callout_guest=callout_guest, mark_effect=mark_effect,
+                    text=text, reason=reason, callout_guest=callout_guest, backchannel=cue, mark_effect=mark_effect,
                 )
 
             case "radio_panel_withdraw":

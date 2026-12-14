@@ -1232,9 +1232,10 @@ class RadioStore:
             LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
                 AND a.channel = s.channel AND a.state = ?
             LEFT JOIN segments q ON q.id = a.ask_segment_id AND q.channel = s.channel
-                AND (q.status IN (?, ?) OR (q.status = ? AND q.id = (
-                    SELECT id FROM segments WHERE channel = ? AND started_at IS NOT NULL
-                    ORDER BY started_at DESC, rowid DESC LIMIT 1
+                AND (q.status IN (?, ?) OR (q.status = ? AND q.id = COALESCE(
+                    (SELECT json_extract(value, '$[0]') FROM meta WHERE key='playout_tail:' || s.channel),
+                    (SELECT id FROM segments WHERE channel = ? AND started_at IS NOT NULL
+                     ORDER BY started_at DESC, rowid DESC LIMIT 1)
                 )))
                 AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
             WHERE s.channel = ? AND s.status = ?
@@ -1281,6 +1282,15 @@ class RadioStore:
             if cur.rowcount != 1:
                 return None
             self.db.execute("DELETE FROM meta WHERE key = ?", (f"stopped_at:{row['channel']}",))
+            # A prepared answer can jump ahead of an earlier admission. A
+            # wall-clock correction can also reverse started_at. Record the
+            # actual start and its two possible handoffs in this transaction.
+            self.db.execute(
+                """INSERT INTO meta(key, value) VALUES (?1, json_array(?2))
+                   ON CONFLICT(key) DO UPDATE SET value=json_array(
+                       ?2, json_extract(value, '$[0]'), json_extract(value, '$[1]'))""",
+                (f"playout_tail:{row['channel']}", seg_id),
+            )
             self.db.execute(
                 """UPDATE newsroom_items SET status='aired', updated_at=?
                      WHERE aired_segment_id=? AND status='queued'""", (now, seg_id),
@@ -1509,10 +1519,12 @@ class RadioStore:
         """Certify only the current tail and one adjacent reply, newest first."""
         cid = slug(channel, "channel")
         rows = self.db.execute(
-            """SELECT id, status, kind, audio_file FROM segments
-               WHERE channel=? AND started_at IS NOT NULL AND status!=?
-               ORDER BY rowid DESC LIMIT 2""",
-            (cid, SegmentStatus.PLAYING),
+            """SELECT s.id, s.status, s.kind, s.audio_file
+               FROM json_each((SELECT value FROM meta WHERE key=?)) AS tail
+               CROSS JOIN segments s ON s.id=tail.value
+               WHERE s.channel=? AND s.started_at IS NOT NULL AND s.status!=?
+               ORDER BY tail.key LIMIT 2""",
+            (f"playout_tail:{cid}", cid, SegmentStatus.PLAYING),
         )
         barrier = self.get_meta(f"stopped_voice:{cid}")
         allowed = []

@@ -995,6 +995,21 @@ lead and the reply keeps its full tail. Later replies, closing lines
 and ordinary song introductions get the normal padding. The provider's
 own pauses, playout clock and network also affect the audible gap.
 
+With both `--prepare-panel` and a dialogue model, a prepared answer uses
+an 80 ms lead and a 160 ms tail. An immediate return to the host in the
+same thread uses an 80 ms lead. With FFmpeg the invited Keeper can include an optional
+`backchannel` object with their own `text` and `at_ms` from the start of
+the question recording when the inbox offers it. The two parts share the
+480-character allowance. The main answer commits first. The separate
+reaction can incur an extra synthesis charge. Only the timing is available
+before the cue. At playback the receiver asks for `/on-air?ch=…&cue=<question-id>`.
+A matching active cue can carry its audio in the same response. An early
+check waits for the station's opening time. A missing or withdrawn cue
+does not trigger a retry. An unfinished or overlong
+reaction is dropped. A restart discards this temporary reaction. Withdrawal
+revokes both clips. The web mixer briefly ducks the host under the guest,
+and an enabled local monitor plays the quieter guest clip separately.
+
 For a station that plays general notices during empty slots, add
 `--dialogue-chime` to the installer or worker to give a late guest one
 short handoff. When the host finishes asking a question and there is no

@@ -57,11 +57,14 @@ class DialogueModel(StrEnum):
 
 
 class SpeechTiming(StrEnum):
-    """Synthetic silence only. Preserve the provider's entire recording."""
+    """Keep the provider's entire recording, with routing-specific padding and gain."""
 
     NORMAL = "adelay=1000:all=1,apad=pad_dur=0.9"
     QUESTION = "adelay=1000:all=1,apad=pad_dur=0.12"
     REPLY = "adelay=300:all=1,apad=pad_dur=0.9"
+    BACKCHANNEL = "volume=0.45"
+    PICKUP = "adelay=80:all=1,apad=pad_dur=0.16"
+    CLOSING = "adelay=80:all=1,apad=pad_dur=0.9"
 
 
 def _layer3_frame(audio: bytes, pos: int, *, fixed: bool) -> tuple[int, float]:
@@ -390,6 +393,8 @@ class VoiceSynthesizer:
         strict = self.dialogue_model is not None and not spot_kind
         if strict and len(raw) < 64:
             raise ValueError("Empty dialogue input")
+        if timing == SpeechTiming.BACKCHANNEL and not self.ffmpeg:
+            raise ValueError("Overlapping speech requires gain control")
         if not self.ffmpeg or len(raw) < 64:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -96,6 +96,7 @@ val fusion_runs_path : string
 val fusion_run_detail_path : run_id:string -> string
 val fusion_config_path : string
 val fusion_board_post_path : post_id:string -> string
+(** [GET /graphql] path of [Query.boardPost] for Fusion board evidence. *)
 val fusion_launch_path : keeper:string -> string
 val exact_lane_runs_path : limit:int -> string
 val connectors_path : string
@@ -1563,6 +1564,9 @@ val decode_fusion_run_detail :
   Yojson.Safe.t -> (fusion_run_detail, string) result
 val decode_fusion_board_evidence :
   Yojson.Safe.t -> (fusion_evidence_post, string) result
+(** Decodes a GraphQL [Query.boardPost] Fusion board evidence response from
+    {!fusion_board_post_path} via {!Planning_graphql_normalize} and
+    {!Fusion_board_post_graphql_j}. *)
 val decode_fusion_config_options :
   Yojson.Safe.t -> (fusion_config_options, string) result
 

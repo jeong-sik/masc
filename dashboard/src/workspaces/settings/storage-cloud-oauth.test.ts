@@ -23,7 +23,7 @@ const GOOGLE_SETUP = {
 
 function drivePreset(registeredName: string | null, defaultNameTaken = false) {
   return {
-    id: 'google-drive-0123456789ab',
+    presetId: 'google-drive-0123456789ab',
     provider: 'GOOGLE_DRIVE',
     accountLabel: 'me@example.com',
     defaultName: 'gdrive',

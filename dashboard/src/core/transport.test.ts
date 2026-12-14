@@ -347,48 +347,204 @@ describe('core/transport', () => {
     expect(fetchImpl.mock.calls.filter(([, init]) => new Headers(init?.headers).has('if-none-match'))).toHaveLength(2)
   })
 
-  it('reuses ETag-cached body on 304 Not Modified and clears cache after unsafe mutations', async () => {
-    let seenIfNoneMatch: string | null = null
-    let calls = 0
+  it('preserves ETag revalidation across unsafe mutations (304 on unchanged resource, 200 refresh on mutated resource)', async () => {
+    const seenIfNoneMatch: Array<{ url: string; etag: string | null }> = []
+    let gateRev = 1
+    let unchangedCalls = 0
     const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       const hdrs = (init?.headers ?? {}) as Record<string, string>
       if (init?.method === 'POST') {
+        gateRev += 1
         return jsonResponse({ ok: true })
       }
-      calls += 1
-      seenIfNoneMatch = hdrs['If-None-Match'] ?? null
-      if (seenIfNoneMatch === 'W/"v1"') {
-        return new Response(null, { status: 304 })
+      const inm = hdrs['If-None-Match'] ?? null
+      seenIfNoneMatch.push({ url, etag: inm })
+      if (url === '/api/v1/dashboard/unchanged') {
+        unchangedCalls += 1
+        if (inm === 'W/"u1"') {
+          return new Response(null, { status: 304, headers: { ETag: 'W/"u1"' } })
+        }
+        return new Response(JSON.stringify({ url, seq: unchangedCalls }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json', ETag: 'W/"u1"' },
+        })
       }
-      return new Response(JSON.stringify({ url, seq: calls }), {
+      const currentTag = `W/"v${gateRev}"`
+      if (inm === currentTag) {
+        return new Response(null, { status: 304, headers: { ETag: currentTag } })
+      }
+      return new Response(JSON.stringify({ url, rev: gateRev }), {
         status: 200,
-        headers: { 'Content-Type': 'application/json', ETag: 'W/"v1"' },
+        headers: { 'Content-Type': 'application/json', ETag: currentTag },
       })
     })
 
-    const first = await apiGet<{ seq: number }>('/api/v1/dashboard/gate', {
+    const gate1 = await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    expect(first.ok).toBe(true)
-    if (first.ok) expect(first.value.seq).toBe(1)
-
-    const second = await apiGet<{ seq: number }>('/api/v1/dashboard/gate', {
+    const unchanged1 = await apiGet<{ seq: number }>('/api/v1/dashboard/unchanged', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    expect(seenIfNoneMatch).toBe('W/"v1"')
-    expect(second.ok).toBe(true)
-    if (second.ok) expect(second.value.seq).toBe(1)
+    expect(gate1.ok && gate1.value.rev).toBe(1)
+    expect(unchanged1.ok && unchanged1.value.seq).toBe(1)
 
+    const gate2 = await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    })
+    expect(gate2.ok && gate2.value.rev).toBe(1)
+    expect(seenIfNoneMatch[2]).toEqual({ url: '/api/v1/dashboard/gate', etag: 'W/"v1"' })
+
+    // Unsafe mutation advances /gate but leaves /unchanged untouched
     await apiMutate('POST', '/api/v1/dashboard/gate/mutate', {}, {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    const third = await apiGet<{ seq: number }>('/api/v1/dashboard/gate', {
+
+    // Unrelated endpoint keeps its ETag across the mutation and hits 304
+    const unchanged2 = await apiGet<{ seq: number }>('/api/v1/dashboard/unchanged', {
       fetchImpl: fetchMock as unknown as typeof fetch,
     })
-    expect(seenIfNoneMatch).toBeNull()
-    expect(third.ok).toBe(true)
-    if (third.ok) expect(third.value.seq).toBe(3)
+    expect(seenIfNoneMatch[3]).toEqual({ url: '/api/v1/dashboard/unchanged', etag: 'W/"u1"' })
+    expect(unchanged2.ok && unchanged2.value.seq).toBe(1)
+
+    // Mutated endpoint revalidates with old ETag, gets fresh 200 + new ETag, then hits 304
+    const gate3 = await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    })
+    expect(seenIfNoneMatch[4]).toEqual({ url: '/api/v1/dashboard/gate', etag: 'W/"v1"' })
+    expect(gate3.ok && gate3.value.rev).toBe(2)
+
+    const gate4 = await apiGet<{ rev: number }>('/api/v1/dashboard/gate', {
+      fetchImpl: fetchMock as unknown as typeof fetch,
+    })
+    expect(seenIfNoneMatch[5]).toEqual({ url: '/api/v1/dashboard/gate', etag: 'W/"v2"' })
+    expect(gate4.ok && gate4.value.rev).toBe(2)
+  })
+
+  it('clears cached ETags on auth/session/workspace/baseUrl resets and preserves them across same-user CSRF refresh', async () => {
+    const seenIfNoneMatch: Array<string | null> = []
+    let version = 0
+    let csrfRev = 1
+    let role: 'admin' | 'worker' = 'admin'
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/health') return jsonResponse({ account_mode: 'Multi_account' })
+      if (url === '/auth/session') {
+        return jsonResponse({ user_id: 'acct-1', expires_at_ms: 1_800_000_000_000, csrf_token: `csrf-${csrfRev++}` })
+      }
+      if (url === '/api/v1/auth/whoami') {
+        return jsonResponse({ principal: { kind: 'human', id: 'acct-1' }, role })
+      }
+      if (init?.method === 'POST') {
+        const hdrs = (init?.headers ?? {}) as Record<string, string>
+        if (hdrs['x-masc-csrf-token'] === 'csrf-1') {
+          return jsonResponse({ error: { code: 'csrf_invalid', message: 'CSRF expired' } }, 403)
+        }
+        return jsonResponse({ ok: true })
+      }
+      const hdrs = (init?.headers ?? {}) as Record<string, string>
+      const inm = hdrs['If-None-Match'] ?? null
+      seenIfNoneMatch.push(inm)
+      if (inm === `W/"v${version}"`) {
+        return new Response(null, { status: 304 })
+      }
+      version += 1
+      return new Response(JSON.stringify({ version }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ETag: `W/"v${version}"` },
+      })
+    })
+    const fetchImpl = fetchMock as unknown as typeof fetch
+
+    // 1. Probing read -> bootstrap sign-in must clear pre-auth ETag cache
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    await bootstrapAuthSession({ fetchImpl })
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch).toEqual([null, null])
+
+    // 2. Same-session CSRF refresh keeps ETag cache intact
+    const mut = await apiMutate('POST', '/api/v1/operator/action', {}, { fetchImpl })
+    expect(mut.ok).toBe(true)
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[2]).toBe('W/"v2"')
+
+    // 3. Epoch bump clears ETag cache
+    bumpSessionEpoch()
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[3]).toBeNull()
+
+    // 4. Workspace switch clears ETag cache (even when returning to the prior workspace)
+    registerWorkspaceTargets([
+      { id: 'default', label: 'Default' },
+      { id: 'ws-2', label: 'Workspace 2' },
+    ])
+    selectWorkspace('ws-2')
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[4]).toBeNull()
+    selectWorkspace('default')
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[5]).toBeNull()
+
+    // 5. Role demotion clears ETag cache
+    role = 'worker'
+    await bootstrapAuthSession({ fetchImpl })
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[6]).toBeNull()
+
+    // 6. Active workspace baseUrl change clears ETag cache
+    registerWorkspaceTargets([{ id: 'default', label: 'Sub', baseUrl: '/ws/sub' }])
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[7]).toBeNull()
+
+    // 7. Test reset back to probing/epoch=1 clears ETag cache even on the same fetchImpl
+    resetAuthStateForTests()
+    await apiGet('/api/v1/dashboard/resource', { fetchImpl })
+    expect(seenIfNoneMatch[8]).toBeNull()
+  })
+
+  it('retains more than 64 ETags (up to 256) with LRU refresh on 304 and evicts entry when a 200 omits ETag', async () => {
+    const seen = new Map<string, Array<string | null>>()
+    let omitEtagForItem0 = false
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      const hdrs = (init?.headers ?? {}) as Record<string, string>
+      const inm = hdrs['If-None-Match'] ?? null
+      const list = seen.get(url) ?? []
+      list.push(inm)
+      seen.set(url, list)
+      if (url === '/api/v1/item/0' && omitEtagForItem0) {
+        return new Response(JSON.stringify({ url, fresh: true }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      const tag = `W/"tag-${url}"`
+      if (inm === tag) return new Response(null, { status: 304 })
+      return new Response(JSON.stringify({ url }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json', ETag: tag },
+      })
+    })
+    const fetchImpl = fetchMock as unknown as typeof fetch
+
+    // Populate 100 distinct GET entries (> previous cap of 64, <= 256)
+    for (let i = 0; i < 100; i += 1) {
+      await apiGet(`/api/v1/item/${i}`, { fetchImpl })
+    }
+    // Item 0 must still be cached and revalidate with If-None-Match
+    await apiGet('/api/v1/item/0', { fetchImpl })
+    expect(seen.get('/api/v1/item/0')).toEqual([null, 'W/"tag-/api/v1/item/0"'])
+
+    // A fresh 200 without an ETag header must evict the old cached ETag
+    omitEtagForItem0 = true
+    await apiGet('/api/v1/item/0', { fetchImpl })
+    await apiGet('/api/v1/item/0', { fetchImpl })
+    expect(seen.get('/api/v1/item/0')).toEqual([
+      null,
+      'W/"tag-/api/v1/item/0"',
+      'W/"tag-/api/v1/item/0"',
+      null,
+    ])
   })
 
   it('does not coalesce post-mutation GET onto a pre-mutation flight or poison ETag cache', async () => {

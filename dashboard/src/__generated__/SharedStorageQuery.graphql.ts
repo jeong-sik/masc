@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5d822dab8fa39cd157470c2e874d143a>>
+ * @generated SignedSource<<ad97da5e4ae48000a562de44a706aa86>>
  * @lightSyntaxTransform
  */
 
@@ -58,7 +58,7 @@ export type SharedStorageQuery$data = {
     readonly defaultName: string;
     readonly defaultNameTaken: boolean;
     readonly directoryExists: boolean;
-    readonly id: string;
+    readonly presetId: string;
     readonly provider: SharedStorageProvider;
     readonly registeredName: string | null | undefined;
     readonly targetPath: string;
@@ -307,7 +307,7 @@ v4 = [
     "plural": true,
     "selections": [
       {
-        "alias": null,
+        "alias": "presetId",
         "args": null,
         "kind": "ScalarField",
         "name": "id",
@@ -378,16 +378,16 @@ return {
     "selections": (v4/*:: as any*/)
   },
   "params": {
-    "cacheID": "7e20589eb142624e5baad30dd1653675",
+    "cacheID": "2e524842d303d5f6ec6e95dbb38bed18",
     "id": null,
     "metadata": {},
     "name": "SharedStorageQuery",
     "operationKind": "query",
-    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    backend\n    s3 {\n      provider\n      endpoint\n      region\n      bucket\n      prefix\n      pathStyle\n      accessKeyHint\n    }\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n    volume {\n      totalBytes\n      availableBytes\n      usedPercent\n      level\n      sharesWorkspaceDisk\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n  sharedStoragePresets {\n    id\n    provider\n    accountLabel\n    defaultName\n    targetPath\n    directoryExists\n    registeredName\n    defaultNameTaken\n  }\n}\n"
+    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    backend\n    s3 {\n      provider\n      endpoint\n      region\n      bucket\n      prefix\n      pathStyle\n      accessKeyHint\n    }\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n    volume {\n      totalBytes\n      availableBytes\n      usedPercent\n      level\n      sharesWorkspaceDisk\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n  sharedStoragePresets {\n    presetId: id\n    provider\n    accountLabel\n    defaultName\n    targetPath\n    directoryExists\n    registeredName\n    defaultNameTaken\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "5784df011880b20c8806231b88601913";
+(node as any).hash = "3d5ef8629cb7965197e17a63597bf0f0";
 
 export default node;

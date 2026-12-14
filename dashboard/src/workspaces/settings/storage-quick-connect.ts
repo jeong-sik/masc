@@ -48,7 +48,7 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
 
   const defaultPreset = presets[0]
   // Never silently rebind a vanished selection to another location/account.
-  const selectedPreset = presetId === '' ? defaultPreset : (presets.find(p => p.id === presetId) ?? null)
+  const selectedPreset = presetId === '' ? defaultPreset : (presets.find(p => p.presetId === presetId) ?? null)
   const trimmedName = name.trim()
   const trimmedSubfolder = subfolder.trim()
   const nameValid = isValidStorageName(trimmedName)
@@ -56,7 +56,7 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
   const hasCloud = presets.some(p => isCloudProvider(p.provider))
 
   const openCustomFor = (preset: StoragePreset) => {
-    setPresetId(preset.id)
+    setPresetId(preset.presetId)
     setName(preset.registeredName || preset.defaultNameTaken ? '' : preset.defaultName)
     setSubfolder('')
     setCustomOpen(true)
@@ -65,7 +65,7 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
   const quickConnect = (preset: StoragePreset) => {
     if (blocked) return
     void onConnect({
-      presetId: preset.id,
+      presetId: preset.presetId,
       // Account discovery order can change the default before the write.
       name: preset.defaultName,
       expectedPath: preset.targetPath,
@@ -80,7 +80,7 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
     event.preventDefault()
     if (blocked || !selectedPreset || !previewPath || !nameValid || !subfolderValid) return
     const saved = await onConnect({
-      presetId: selectedPreset.id,
+      presetId: selectedPreset.presetId,
       name: trimmedName,
       subfolder: trimmedSubfolder || undefined,
       expectedPath: previewPath,
@@ -110,12 +110,12 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
       <div className="storage-preset-grid">
         ${presets.map(preset => {
           const cloud = isCloudProvider(preset.provider)
-          const busyHere = connectingId === preset.id
+          const busyHere = connectingId === preset.presetId
           const unverified = preset.registeredName
             && (!preset.directoryExists || !verifiedNames.has(preset.registeredName))
           const canOneTouch = !preset.registeredName && !preset.defaultNameTaken
           return html`
-            <div key=${preset.id} className="storage-preset-card" data-preset-id=${preset.id}>
+            <div key=${preset.presetId} className="storage-preset-card" data-preset-id=${preset.presetId}>
               <div className="storage-preset-head">
                 <span className="storage-preset-title">
                   <${cloud ? Cloud : HardDrive} size=${16} aria-hidden="true" />
@@ -169,11 +169,11 @@ export function StorageQuickConnect({ presets, verifiedNames, busy, blocked, con
             <label className="storage-field">
               <span>연결 위치</span>
               <select className="ap-input" aria-label="연결 위치" disabled=${blocked}
-                value=${selectedPreset ? selectedPreset.id : ''}
+                value=${selectedPreset ? selectedPreset.presetId : ''}
                 onChange=${(e: ChangeEvent<HTMLSelectElement>) => setPresetId(e.currentTarget.value)}>
                 ${!selectedPreset && html`<option value="">연결 위치 선택</option>`}
                 ${presets.map(preset => html`
-                  <option key=${preset.id} value=${preset.id}>
+                  <option key=${preset.presetId} value=${preset.presetId}>
                     ${presetAccessibleName(preset)}
                   </option>
                 `)}

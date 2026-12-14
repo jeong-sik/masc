@@ -9,6 +9,7 @@ import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { resetObserverStateForTests } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import { KnowledgeWorkspace, preloadKnowledgeSubroute } from './index'
 
 function jsonResponse(body: unknown): Response {
@@ -707,8 +708,8 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
           },
         }))
       }
-      if (url.startsWith('/api/v1/memory/world')) {
-        return Promise.resolve(jsonResponse({
+      if (isWorldMemoryGraphql(input)) {
+        return Promise.resolve(jsonResponse(worldMemoryGraphqlBody({
           schema_version: 1,
           instance_id: 'inst-1',
           generated_at_unix: 1732430000,
@@ -724,7 +725,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
             writers_mode: 'running',
             writers: [],
           },
-        }))
+        })))
       }
       if (url.startsWith('/api/v1/memory/diff')) {
         return Promise.resolve(jsonResponse({
@@ -780,7 +781,7 @@ describe('Knowledge unified RBAC (Wiki & Memory)', () => {
 
     render(null, { container })
     await openKnowledge('memory')
-    expect(requested.some((url) => url.startsWith('/api/v1/memory/world'))).toBe(true)
+    expect(requested.some((url) => isWorldMemoryGraphql(url))).toBe(true)
   })
 
   it('gives Admin full Wiki create and CAS edit controls', async () => {

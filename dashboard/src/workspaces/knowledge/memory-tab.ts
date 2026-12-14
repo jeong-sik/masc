@@ -1,8 +1,7 @@
 /**
  * `3 Knowledge > World Memory & Librarian` Tab (`memory-tab.ts` — BRAND NEW!)
  *
- * - Wired to `GET /api/v1/memory/world` (`V2Envelope`, reads `world_memory.db` answers per `#36`,
- *   `/api/v1/memory/world`).
+ * - Wired to `Query.worldMemory` via Relay GraphQL (reads `world_memory.db` answers per `#36`).
  * - Wired to `GET /api/v1/memory/diff?scope=world&window=24h|7d|30d` (ALWAYS passes `scope=world`,
  *   automatically synced to the global `timeWindow` signal!).
  * - `UPlotChart` Memory Flow (`Added ▲ / Retracted ▼` vs `Net Total`, shared `masc-telemetry` crosshair).
@@ -13,7 +12,13 @@
  *   (`POST /api/v1/keepers/:k/memory/act`: `resume | adopt | restart_reading | skip_item | skip_line`).
  */
 
+import { graphql } from 'relay-runtime'
+import type {
+  MemoryTabWorldMemoryQuery,
+  MemoryTabWorldMemoryQuery$data,
+} from '../../__generated__/MemoryTabWorldMemoryQuery.graphql'
 import { html } from '../../lib/html'
+import { err, ok, type Result } from '../../lib/result'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import {
   useCallback,
@@ -38,7 +43,8 @@ import { markViewSynced, subscribeObserverReconnect, subscribeObserverResync } f
 import { useLateRead } from '../../core/late-read'
 import { formatObserved, observedValue, resourceCache } from '../../core/resource-cache'
 import { setTimeWindow, TIME_WINDOW_PARAM, timeWindow, type TimeWindow } from '../../core/time-window'
-import { apiGetV2, apiMutate } from '../../core/transport'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { apiGetV2, apiMutate, type ApiError } from '../../core/transport'
 import { copyToClipboard } from '../../components/common/copyable-code'
 import { InlineSpinner } from '../../components/common/inline-spinner'
 import { KeeperBadge } from '../../components/keeper-badge'
@@ -51,7 +57,6 @@ import { currentRoute } from '../../routes/router'
 import { readWorldMemoryReplyLink, type WorldMemoryReplyLink } from '../../routes/world-memory-link'
 import {
   computeWorldFlowBucketSizeSec,
-  decodeWorldMemoryEdges,
   matchesWorldFlowBrushRange,
   normalizeCategory,
   parseStructuredDiffEntry,
@@ -85,14 +90,18 @@ import {
   WorldMemoryScopePanel,
 } from './world-memory-scope'
 import {
+  asNonEmptyString,
   buildMemoryFlowSeries,
   buildMemoryRecoveryPayload,
   buildWorldMemoryDiffUrl,
   decodeWorldDiff,
-  decodeWorldMemory,
   formatBytes,
   hasPartialWorldHistory,
+  type CompetingClaimItem,
   type LibrarianWriterRow,
+  type MemoryConflictRow,
+  type WorldClaimProposal,
+  type WorldClaimProvenance,
   type WorldClaimRow,
   type WorldDiffViewModel,
   type WorldMemoryViewModel,
@@ -145,22 +154,459 @@ interface WorldMemoryBundle {
   readonly edges: readonly WorldMemoryEdge[]
 }
 
+const memoryTabWorldMemoryQuery = graphql`
+  query MemoryTabWorldMemoryQuery {
+    worldMemory {
+      state
+      indexCount
+      digest {
+        sha256
+        text
+        factCount
+        digestRevision
+        canonicalCount
+        wikiCount
+        artifactCount
+        resourceCount
+      }
+      claims {
+        claimId
+        claim
+        stage
+        supportingKeepers
+        supportCount
+        category
+        scope
+        facets
+        revision
+        proposals {
+          keeperId
+          sourceFactIds
+        }
+      }
+      edges {
+        fromFactId
+        toFactId
+        kind
+        reason
+        createdSeq
+      }
+      conflicts {
+        fromFactId
+        toFactId
+        reason
+        members {
+          claimId
+          claim
+          stage
+          supportingKeepers
+          category
+        }
+      }
+      writers {
+        errorCount
+        warnCount
+        keepers {
+          keeper
+          state
+          stopReason
+          availableActs
+          snapshotFile {
+            kind
+            sha
+            bytes
+          }
+        }
+      }
+      log {
+        __typename
+        ... on WorldMemoryLogAvailable {
+          lastCommittedSeq
+        }
+        ... on WorldMemoryLogUnavailable {
+          error
+        }
+      }
+    }
+  }
+`
+
+type RelayWorldMemory = MemoryTabWorldMemoryQuery$data['worldMemory']
+type RelayWorldClaim = RelayWorldMemory['claims'][number]
+type RelayWorldEdge = RelayWorldMemory['edges'][number]
+type RelayWorldWriter = NonNullable<RelayWorldMemory['writers']>['keepers'][number]
+
+function worldMemoryDecodeError(detail: string): ApiError {
+  return {
+    kind: 'decode',
+    status: 200,
+    code: 'invalid_world_memory',
+    message: `Query.worldMemory: ${detail}`,
+    retryable: false,
+  }
+}
+
+function mapWorldMemoryState(
+  raw: RelayWorldMemory['state'],
+): WorldMemoryViewModel['ledgerState'] | null {
+  switch (raw) {
+    case 'AVAILABLE':
+      return 'available'
+    case 'MISSING':
+      return 'missing'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapWorldMemoryStage(
+  raw: RelayWorldClaim['stage'],
+): string | null {
+  switch (raw) {
+    case 'WORKING':
+      return 'working'
+    case 'CONSOLIDATED':
+      return 'consolidated'
+    case 'CANONICAL':
+      return 'canonical'
+    case 'SUPERSEDED':
+      return 'superseded'
+    case 'MOLTED':
+      return 'molted'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapWorldMemoryEdgeKind(
+  raw: RelayWorldEdge['kind'],
+): WorldMemoryEdge['kind'] | null {
+  switch (raw) {
+    case 'SUPERSEDES':
+      return 'supersedes'
+    case 'REFINES':
+      return 'refines'
+    case 'CONTRADICTS':
+      return 'contradicts'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapWorldMemoryWriterState(
+  raw: RelayWorldWriter['state'],
+): string | null {
+  switch (raw) {
+    case 'BOOTING':
+      return 'booting'
+    case 'RETIRED':
+      return 'retired'
+    case 'IDLE':
+      return 'idle'
+    case 'ASKING':
+      return 'asking'
+    case 'RESTING':
+      return 'resting'
+    case 'REFUSED_AT_BOTTOM':
+      return 'refused_at_bottom'
+    case 'STOPPED':
+      return 'stopped'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapWorldMemoryAct(
+  raw: RelayWorldWriter['availableActs'][number],
+): string | null {
+  switch (raw) {
+    case 'RESUME':
+      return 'resume'
+    case 'ADOPT':
+      return 'adopt'
+    case 'RESTART_READING':
+      return 'restart_reading'
+    case 'SKIP_ITEM':
+      return 'skip_item'
+    case 'SKIP_LINE':
+      return 'skip_line'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapWorldClaimProvenance(
+  rawProposals: RelayWorldClaim['proposals'],
+): WorldClaimProvenance | null {
+  const proposals: WorldClaimProposal[] = []
+  for (const p of rawProposals) {
+    const keeperId = asNonEmptyString(p.keeperId)
+    if (!keeperId) continue
+    proposals.push({
+      keeperId,
+      sourceFactIds: p.sourceFactIds.filter((id) => id.trim().length > 0),
+    })
+  }
+  if (proposals.length === 0) return null
+  if (proposals.length === 1) {
+    return { kind: 'proposed_by', ...proposals[0]! }
+  }
+  return { kind: 'proposed_by_keepers', proposals }
+}
+
+function mapWorldMemoryData(
+  data: RelayWorldMemory | null | undefined,
+): Result<WorldMemoryBundle, ApiError> {
+  if (
+    !data
+    || !Array.isArray(data.claims as unknown)
+    || !Array.isArray(data.edges as unknown)
+    || !Array.isArray(data.conflicts as unknown)
+  ) {
+    return err(worldMemoryDecodeError('claims, edges 또는 conflicts 배열이 누락되었습니다.'))
+  }
+
+  const ledgerState = mapWorldMemoryState(data.state)
+  if (ledgerState === null) {
+    return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryState: ${String(data.state)}`))
+  }
+
+  let observedRev: number | null = null
+  if (data.log !== null && data.log !== undefined) {
+    switch (data.log.__typename) {
+      case 'WorldMemoryLogAvailable':
+        if (
+          ledgerState === 'available'
+          && Number.isSafeInteger(data.log.lastCommittedSeq)
+          && data.log.lastCommittedSeq >= 0
+        ) {
+          observedRev = data.log.lastCommittedSeq
+        }
+        break
+      case 'WorldMemoryLogUnavailable':
+        break
+      default: {
+        const _: '%other' = data.log.__typename
+        return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryLog 분기: ${String(_)}`))
+      }
+    }
+  }
+
+  const claims: WorldClaimRow[] = []
+  for (const c of data.claims) {
+    const claimId = asNonEmptyString(c.claimId)
+    if (!claimId) continue
+    const stage = mapWorldMemoryStage(c.stage)
+    if (stage === null) {
+      return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryStage: ${String(c.stage)}`))
+    }
+    claims.push({
+      claimId,
+      claim: c.claim,
+      stage,
+      supportingKeepers: c.supportingKeepers.filter((k) => k.trim().length > 0),
+      supportCount: c.supportCount,
+      hasSourceBound: false,
+      category: asNonEmptyString(c.category),
+      scope: asNonEmptyString(c.scope),
+      facets: c.facets.filter((fc) => fc.trim().length > 0),
+      revision: Number.isSafeInteger(c.revision) ? c.revision : null,
+      provenance: mapWorldClaimProvenance(c.proposals),
+    })
+  }
+
+  const edges: WorldMemoryEdge[] = []
+  for (const e of data.edges) {
+    const fromFactId = asNonEmptyString(e.fromFactId)
+    const toFactId = asNonEmptyString(e.toFactId)
+    const kind = mapWorldMemoryEdgeKind(e.kind)
+    if (kind === null) {
+      return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryEdgeKind: ${String(e.kind)}`))
+    }
+    if (!fromFactId || !toFactId || fromFactId === toFactId) continue
+    edges.push({
+      fromFactId,
+      toFactId,
+      kind,
+      reason: asNonEmptyString(e.reason) ?? '',
+      createdSeq: Number.isFinite(e.createdSeq) ? e.createdSeq : null,
+      createdAt: null,
+      actor: null,
+    })
+  }
+
+  const activeConflicts: MemoryConflictRow[] = []
+  for (const cf of data.conflicts) {
+    const fromFactId = asNonEmptyString(cf.fromFactId)
+    const toFactId = asNonEmptyString(cf.toFactId)
+    if (!fromFactId || !toFactId) continue
+    const competingClaims: CompetingClaimItem[] = []
+    for (const member of cf.members) {
+      const origin = mapWorldMemoryStage(member.stage)
+      if (origin === null) {
+        return err(worldMemoryDecodeError(`알 수 없는 conflict member stage: ${String(member.stage)}`))
+      }
+      const firstKeeper = member.supportingKeepers.find((k) => k.trim().length > 0)
+      competingClaims.push({
+        storeKind: 'world_memory_db',
+        keeperId: firstKeeper ?? 'world',
+        path: null,
+        claimSha256: member.claimId,
+        resolved: true,
+        claim: asNonEmptyString(member.claim),
+        category: asNonEmptyString(member.category),
+        origin,
+      })
+    }
+    activeConflicts.push({
+      conflictId: `${fromFactId}:${toFactId}`,
+      description: cf.reason,
+      memberCount: competingClaims.length,
+      competingClaims,
+    })
+  }
+
+  const writersMode: WorldMemoryViewModel['writersMode'] =
+    data.writers !== null && data.writers !== undefined ? 'running' : 'none_in_process'
+  const writers: LibrarianWriterRow[] = []
+  if (data.writers !== null && data.writers !== undefined) {
+    for (const w of data.writers.keepers) {
+      const keeper = asNonEmptyString(w.keeper)
+      if (!keeper) continue
+      const state = mapWorldMemoryWriterState(w.state)
+      if (state === null) {
+        return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryWriterState: ${String(w.state)}`))
+      }
+      const availableActs: string[] = []
+      for (const act of w.availableActs) {
+        const mapped = mapWorldMemoryAct(act)
+        if (mapped === null) {
+          return err(worldMemoryDecodeError(`알 수 없는 WorldMemoryAct: ${String(act)}`))
+        }
+        availableActs.push(mapped)
+      }
+      let snapshotSha: string | null = null
+      let snapshotBytes: number | null = null
+      let snapshotFault: string | null = null
+      if (w.snapshotFile !== null && w.snapshotFile !== undefined) {
+        switch (w.snapshotFile.kind) {
+          case 'PRESENT':
+            snapshotSha = asNonEmptyString(w.snapshotFile.sha)
+            snapshotBytes =
+              w.snapshotFile.bytes !== null && w.snapshotFile.bytes !== undefined
+                && Number.isSafeInteger(w.snapshotFile.bytes)
+                ? w.snapshotFile.bytes
+                : null
+            break
+          case 'ABSENT':
+            snapshotFault = 'absent'
+            break
+          case 'NOT_A_SNAPSHOT_FILE':
+            snapshotFault = 'not_a_snapshot_file'
+            break
+          case 'NOT_READ':
+            snapshotFault = 'not_read'
+            break
+          default: {
+            const _: '%future added value' = w.snapshotFile.kind
+            void _
+            return err(worldMemoryDecodeError(`알 수 없는 WorldMemorySnapshotKind: ${String(_)}`))
+          }
+        }
+      }
+      writers.push({
+        keeper,
+        state,
+        stopReason: asNonEmptyString(w.stopReason),
+        availableActs,
+        snapshotSha,
+        snapshotBytes,
+        snapshotFault,
+      })
+    }
+  }
+
+  const digest = ledgerState === 'available' ? data.digest ?? null : null
+  const worldMvcc: WorldMemoryViewModel['worldMvcc'] =
+    ledgerState === 'available'
+      ? {
+          digestRevision: digest ? digest.digestRevision : null,
+          digestSha256: digest ? asNonEmptyString(digest.sha256) : null,
+          edgesCount: data.edges.length,
+          indexCount: data.indexCount,
+          canonicalCount: digest ? digest.canonicalCount : 0,
+          wikiCount: digest ? digest.wikiCount : 0,
+          artifactCount: digest ? digest.artifactCount : 0,
+          resourceCount: digest ? digest.resourceCount : 0,
+        }
+      : null
+
+  return ok({
+    world: {
+      ledgerState,
+      ledgerSha256: digest ? asNonEmptyString(digest.sha256) : null,
+      claimsCount: claims.length,
+      factsCount: claims.length,
+      classifiedCount: ledgerState === 'available' ? claims.length : null,
+      conflictsCount: activeConflicts.length,
+      excludedCount: 0,
+      worldMvcc,
+      ...(observedRev !== null && { observedRev }),
+      claims,
+      activeConflicts,
+      briefing: digest
+        ? {
+            status: 'current',
+            text: asNonEmptyString(digest.text),
+            sourceIdsCount: digest.factCount,
+            error: null,
+            buildingTarget: null,
+            buildingRemaining: null,
+          }
+        : {
+            status: 'missing',
+            text: null,
+            sourceIdsCount: 0,
+            error: null,
+            buildingTarget: null,
+            buildingRemaining: null,
+          },
+      writersMode,
+      writersErrorCount: data.writers?.errorCount ?? 0,
+      writersWarnCount: data.writers?.warnCount ?? 0,
+      writers,
+    },
+    edges,
+  })
+}
+
 function loadWorld(reason: 'mount' | 'manual' | 'sse') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(undefined)
   return resourceCache.fetch<WorldMemoryBundle>(
     WORLD_KEY,
     async (signal) => {
-      return apiGetV2('/api/v1/memory/world', {
-        signal,
-        decode: (raw) => {
-          const decoded = decodeWorldMemory(raw)
-          if (!decoded.ok) throw new Error(decoded.error)
-          return {
-            world: decoded.value,
-            edges: decodeWorldMemoryEdges(raw),
-          } satisfies WorldMemoryBundle
-        },
-      })
+      const res = await fetchRelayQuery<MemoryTabWorldMemoryQuery>(
+        memoryTabWorldMemoryQuery,
+        {},
+        { signal },
+      )
+      if (!res.ok) return res
+      return mapWorldMemoryData(res.value.worldMemory)
     },
     { ttlMs: 12_000, topics: MEMORY_TOPICS, reason },
   )

@@ -30,6 +30,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow } from '../../core/time-window'
 import { resetRouterForTests, resolveRoute } from '../../routes/router'
 import { makePlayerSession, makeSignedInSession } from '../../test-support/auth-session'
+import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import {
   KnowledgeWorkspace,
   buildMemoryFlowSeries,
@@ -1111,8 +1112,10 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       fetchedUrls.push(url)
-      if (url.startsWith('/api/v1/memory/world')) {
-        return worldAvailable ? jsonResponse(mvccWorld) : jsonResponse({ error: 'world unavailable' }, 500)
+      if (isWorldMemoryGraphql(input)) {
+        return worldAvailable
+          ? jsonResponse(worldMemoryGraphqlBody(mvccWorld))
+          : jsonResponse({ error: 'world unavailable' }, 500)
       }
       if (url.startsWith('/api/v1/memory/diff')) {
         if (url.includes('window=7d')) return new Promise(resolve => { failSevenDayRead = resolve })
@@ -1149,19 +1152,19 @@ describe('workspaces/knowledge', () => {
     container.querySelector<HTMLButtonElement>('section[aria-label="세계 기억 읽기"] .wc-header button')!.click()
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=24h')
-    expect(container.textContent).toContain('Source-Bound')
+    expect(container.textContent).toContain('main is squash-only')
 
     // Changing global timeWindow automatically re-fetches /api/v1/memory/diff?scope=world&window=7d
     setTimeWindow('7d')
     await flushUi()
     expect(fetchedUrls).toContain('/api/v1/memory/diff?scope=world&window=7d')
-    expect(fetchedUrls.filter(url => url === '/api/v1/memory/world')).toHaveLength(1)
+    expect(fetchedUrls.filter(url => isWorldMemoryGraphql(url))).toHaveLength(1)
     expect(container.textContent).toContain('7d 메모리 Diff 불러오는 중')
     expect(container.textContent).not.toContain('+1 / ~0 / -0')
-    expect(container.textContent).toContain('Source-Bound')
+    expect(container.textContent).toContain('main is squash-only')
     failSevenDayRead(jsonResponse({ error: 'diff unavailable' }, 500))
     await vi.waitFor(() => expect(container.textContent).toContain('7d 메모리 Diff 조회 실패'))
-    expect(container.textContent).toContain('Source-Bound')
+    expect(container.textContent).toContain('main is squash-only')
     setTimeWindow('24h')
     await flushUi()
     expect(container.textContent).toContain('+1 / ~0 / -0')
@@ -1175,7 +1178,7 @@ describe('workspaces/knowledge', () => {
     expect(container.querySelector('[aria-label="Temporal Memory Diff"]')?.textContent).toContain('fact_id')
     worldAvailable = true
     refresh.click()
-    await vi.waitFor(() => expect(container.textContent).toContain('Source-Bound'))
+    await vi.waitFor(() => expect(container.textContent).toContain('main is squash-only'))
 
     // Active Conflicts tab shows side-by-side claims + honest read-only notice
     const conflictsTab = [...container.querySelectorAll('button[role="tab"]')].find((b) =>
@@ -1756,8 +1759,8 @@ describe('workspaces/knowledge', () => {
           outgoingLinks: [{ kind: 'PAGE', shape: null, target: 'architecture', text: 'Architecture', raw: 'architecture.md', line: 3, exists: true }],
         })
       }
-      if (url === '/api/v1/memory/world') {
-        return jsonResponse({
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({
           schema_version: 1,
           instance_id: 'inst-1',
           generated_at_unix: 1732430000,
@@ -1769,7 +1772,7 @@ describe('workspaces/knowledge', () => {
             briefing: { status: 'current', text: 'Briefing', source_ids_count: 1 },
             writers: { mode: 'running', error_count: 0, warn_count: 0, rows: [] },
           },
-        })
+        }))
       }
       if (url.startsWith('/api/v1/memory/diff')) {
         return jsonResponse({
@@ -2025,15 +2028,16 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       fetchedUrls.push(url)
-      if (url.startsWith('/api/v1/memory/world')) return jsonResponse(world)
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody(world))
       if (url.startsWith('/api/v1/memory/diff')) return jsonResponse(diff)
       return jsonResponse({})
     }) as typeof fetch
+    const worldReads = () => fetchedUrls.filter(url => isWorldMemoryGraphql(url)).length
     const reads = (path: string) => fetchedUrls.filter(url => url.startsWith(path)).length
 
     render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi()
-    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([1, 1])
+    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([1, 1])
     expect(container.textContent).not.toContain('조회 실패')
     expect(reconnectListeners.size).toBeGreaterThan(0)
 
@@ -2041,16 +2045,16 @@ describe('workspaces/knowledge', () => {
     resourceCache.invalidateAll()
     for (const listener of reconnectListeners) listener()
     await flushUi()
-    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([2, 2])
+    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([2, 2])
 
     // A dropped stream reads nothing yet: its reconnect will.
     for (const listener of resyncListeners) listener('observer_eof')
     await flushUi()
-    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([2, 2])
+    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([2, 2])
     // A resync the server asks for inside a live stream reads again now.
     for (const listener of resyncListeners) listener('observer_resync_required')
     await flushUi()
-    expect([reads('/api/v1/memory/world'), reads('/api/v1/memory/diff')]).toEqual([3, 3])
+    expect([worldReads(), reads('/api/v1/memory/diff')]).toEqual([3, 3])
   })
 
   describe('a link to one item, and the list read again', () => {
@@ -2579,7 +2583,7 @@ describe('workspaces/knowledge', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/memory/world')) {
+      if (isWorldMemoryGraphql(input)) {
         return jsonResponse({ error: { code: 'not_found', message: 'not found' } }, 404)
       }
       if (url.startsWith('/api/v1/memory/diff')) {
@@ -2621,7 +2625,7 @@ describe('workspaces/knowledge', () => {
     resourceCache.clearAll()
     render(html`<${KnowledgeWorkspace} subroute="memory" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await flushUi(8)
-    expect(seenUrls.some((u) => u.startsWith('/api/v1/memory/world'))).toBe(true)
+    expect(seenUrls.some((u) => isWorldMemoryGraphql(u))).toBe(true)
     expect(seenUrls.some((u) => u.includes('/api/v1/dashboard/workspace-memory-inventory'))).toBe(false)
 
     // 2. Worker: Board hides Pin & Delete (CanAdmin) while allowing member reads/writes, and reads Artifacts

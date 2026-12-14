@@ -150,4 +150,19 @@ module VerdictConfirmation :
   | Retry
 
   val settle : ('a1 -> bool) -> evidence -> 'a1 list -> 'a1 list option
+
+  val confirm :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> bool ->
+    evidence -> 'a1 list -> 'a1 list option
+ end
+
+module Rejection :
+ sig
+  val active :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> bool -> bool -> 'a1 option -> bool
+
+  val finish :
+    ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> bool ->
+    VerdictConfirmation.evidence -> 'a1 list -> 'a1 list -> ('a1 list * 'a1
+    list) option
  end

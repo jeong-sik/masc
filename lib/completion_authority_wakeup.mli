@@ -16,11 +16,7 @@ type rejection_outcome =
 
 val wake_rejected_producer :
   config:Workspace_utils_backend_setup.config ->
-  producer:string ->
-  task_id:string ->
-  verification_id:string ->
-  reason:string ->
-  authority:Masc_domain.completion_authority ->
+  item:Masc_domain.pending_completion_rejection ->
   rejection_outcome
 (** Publishes only a still-pending current rejection. The Keeper intake lock
     precedes the backlog lock and lease fence. The queue cell is updated at
@@ -72,5 +68,6 @@ val reconcile_pending :
     was built to remove. The verdict's reason travels on the handoff context;
     typed verdict, rejection and delivery records carry the verification id.
     A previously settled verdict counts as delivered on confirmation.
+    Returning a Task retires its pending relation in the same commit.
     An exact terminal receipt prevents re-insertion across the queue-write
     and source-ack crash window. The stimulus grants no mutation authority. *)

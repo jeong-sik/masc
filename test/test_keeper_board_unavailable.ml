@@ -416,11 +416,20 @@ let prepare_intake_rejection () =
   config, task_id, verification_id, stimulus
 ;;
 
+let acknowledge_rejection config ~task_id ~verification_id =
+  let module Outbox = Workspace_task_rejection_outbox in
+  match rejection_ok (Outbox.pending config) with
+  | [item] when item.task_id = task_id && item.verification_id = verification_id ->
+    check bool "acknowledge exact observation" true
+      (rejection_ok (Outbox.acknowledge config ~item ~delivery:Queued) = Acknowledged)
+  | _ -> fail "expected one pending rejection"
+;;
+
 let test_delivered_rejection_remains_current_at_intake () =
   with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board:_ ~intake ~pending ->
   let config,task_id,verification_id,stimulus = prepare_intake_rejection () in
   seed stimulus;
-  rejection_ok (Workspace_task_rejection_outbox.acknowledge config ~task_id ~verification_id);
+  acknowledge_rejection config ~task_id ~verification_id;
   let selected = intake () in
   check (list string) "delivery ACK retains current consumer authority"
     [stimulus.post_id] (admitted_ids selected);
@@ -458,7 +467,7 @@ let test_missing_or_malformed_delivered_evidence_preserves_active_rejection () =
     with_intake_sources ~max_events:1 @@ fun ~seed ~seed_board ~intake ~pending ->
     let config,task_id,verification_id,stimulus = prepare_intake_rejection () in
     seed stimulus;
-    rejection_ok (Workspace_task_rejection_outbox.acknowledge config ~task_id ~verification_id);
+    acknowledge_rejection config ~task_id ~verification_id;
     let path = Workspace_backlog.backlog_path config in
     let fields = Yojson.Safe.from_file path |> Yojson.Safe.Util.to_assoc
       |> List.remove_assoc "delivered_completion_rejections" in

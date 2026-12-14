@@ -1126,7 +1126,10 @@ let commit_rejection_for_delivery config ~producer ~verification_id ~reason ~aut
   (match W.commit_verdict_r config ~authority ~task_id:task.id ~verification_id
     ~verdict:(Masc_domain.Verdict_rejected {reason}) () with
    | Ok _ -> () | Error error -> Alcotest.fail (Masc_domain.masc_error_to_string error));
-  task.id
+  match Workspace_task_rejection_outbox.pending config with
+  | Ok [item] when item.task_id = task.id -> item
+  | Ok _ -> Alcotest.fail "expected the Task's pending rejection"
+  | Error detail -> Alcotest.fail detail
 
 let test_system_llm_rejection_is_durably_delivered_to_producer_keeper () =
   with_eio_temp_dir (fun base_path ->
@@ -1153,18 +1156,13 @@ let test_system_llm_rejection_is_durably_delivered_to_producer_keeper () =
      with
      | Ok () -> ()
      | Error detail -> Alcotest.fail detail);
-    let task_id = commit_rejection_for_delivery config ~producer
+    let item = commit_rejection_for_delivery config ~producer
       ~verification_id:"vrf-rejected"
       ~reason:"evidence did not demonstrate the required invariant"
       ~authority:(Masc_domain.System_llm_agent {agent_run_id="system-agent-test"}) in
+    let task_id = item.task_id in
     let delivery =
-      Masc.Completion_authority_wakeup.wake_rejected_producer
-        ~config
-        ~producer
-        ~task_id
-        ~verification_id:"vrf-rejected"
-        ~reason:"evidence did not demonstrate the required invariant"
-        ~authority:(Masc_domain.System_llm_agent { agent_run_id = "system-agent-test" })
+      Masc.Completion_authority_wakeup.wake_rejected_producer ~config ~item
     in
     (match delivery with
      | Masc.Completion_authority_wakeup.Delivery
@@ -1246,20 +1244,13 @@ let test_system_llm_rejection_prefers_registered_producer_binding () =
               ~base_path
               keeper_name
               meta);
-         let task_id = commit_rejection_for_delivery config ~producer
+         let item = commit_rejection_for_delivery config ~producer
            ~verification_id:"vrf-registered-producer"
            ~reason:"registered binding must own the rejection queue"
            ~authority:(Masc_domain.System_llm_agent {agent_run_id="system-agent-registered"}) in
+         let task_id = item.task_id in
          let delivery =
-           Masc.Completion_authority_wakeup.wake_rejected_producer
-             ~config
-             ~producer
-             ~task_id
-             ~verification_id:"vrf-registered-producer"
-             ~reason:"registered binding must own the rejection queue"
-             ~authority:
-               (Masc_domain.System_llm_agent
-                  { agent_run_id = "system-agent-registered" })
+           Masc.Completion_authority_wakeup.wake_rejected_producer ~config ~item
          in
          (match delivery with
           | Masc.Completion_authority_wakeup.Delivery
@@ -1320,20 +1311,13 @@ let test_system_llm_rejection_does_not_derive_unregistered_keeper () =
     Fun.protect
       ~finally:Masc.Keeper_registry.For_testing.clear
       (fun () ->
-         let expected_task_id = commit_rejection_for_delivery config ~producer
+         let item = commit_rejection_for_delivery config ~producer
            ~verification_id:"vrf-unregistered-producer"
            ~reason:"unregistered producer must remain unroutable"
            ~authority:(Masc_domain.System_llm_agent {agent_run_id="system-agent-unregistered"}) in
+         let expected_task_id = item.task_id in
          match
-           Masc.Completion_authority_wakeup.wake_rejected_producer
-             ~config
-             ~producer
-             ~task_id:expected_task_id
-             ~verification_id:"vrf-unregistered-producer"
-             ~reason:"unregistered producer must remain unroutable"
-             ~authority:
-               (Masc_domain.System_llm_agent
-                  { agent_run_id = "system-agent-unregistered" })
+           Masc.Completion_authority_wakeup.wake_rejected_producer ~config ~item
          with
          | Masc.Completion_authority_wakeup.Delivery
              (Masc.Keeper_task_outcome_wake.Unroutable_producer

@@ -1579,3 +1579,114 @@ Proof.
 Qed.
 End Confirm.
 End VerdictConfirmation.
+
+(** A rejection returns the task to its producer. While the relation
+    is current, a worker can consume either the pending or delivered form.
+    Only the pending form can authorize publication. A permanent refusal
+    can retire an unusable source, but cannot create a delivered receipt. *)
+Module Rejection.
+Import VerdictConfirmation.
+
+Definition active {Actor : Type} (equal : Actor -> Actor -> bool)
+    (producer : Actor) (deleted approved : bool) (running : option Actor) :=
+  match running with
+  | Some owner => equal producer owner && negb deleted && negb approved
+  | None => false
+  end.
+
+Theorem active_iff Actor (equal : Actor -> Actor -> bool)
+    (eq_ok : forall a b, equal a b = true <-> a = b)
+    producer deleted approved running :
+  active equal producer deleted approved running = true <->
+  running = Some producer /\ deleted = false /\ approved = false.
+Proof.
+  destruct running as [owner|]; simpl.
+  - rewrite !andb_true_iff, !negb_true_iff, eq_ok. intuition congruence.
+  - intuition congruence.
+Qed.
+
+Section Settlement.
+Variable row : Type.
+Variable target same_submission : row -> bool.
+Variable equal : row -> row -> bool.
+Variable expected : row.
+Hypothesis equality : forall x y, equal x y = true <-> x = y.
+
+Definition finish (eligible : bool) (proof : evidence) (pending delivered : list row)
+    : option (list row * list row) :=
+  if existsb target delivered then None else
+    match confirm row target same_submission equal expected eligible proof pending with
+    | Some rest =>
+      match proof with
+      | Queue_committed => Some (rest, expected :: delivered)
+      | No_keeper => Some (rest, delivered)
+      | Retry => None
+      end
+    | None => None
+    end.
+
+Theorem delivered_iff eligible pending delivered rest receipts :
+  finish eligible Queue_committed pending delivered = Some (rest, receipts) <->
+  existsb target delivered = false /\
+  filter target pending = [expected] /\ same_submission expected = true /\
+  eligible = true /\ rest = filter (fun r => negb (target r)) pending /\
+  receipts = expected :: delivered.
+Proof.
+  unfold finish. destruct (existsb target delivered) eqn:D; [intuition discriminate|].
+  split.
+  - destruct (confirm _ _ _ _ _ _ _ _) eqn:H; [|discriminate].
+    intro E. inversion E; subst.
+    apply (confirmed_iff _ _ _ _ _ equality) in H. intuition congruence.
+  - intros (_ & Only & Id & Eligible & -> & ->).
+    rewrite (proj2 (confirmed_iff _ _ _ _ _ equality eligible Queue_committed pending
+      (filter (fun r => negb (target r)) pending)) (conj Only (conj Id (conj Eligible (conj (or_introl eq_refl) eq_refl))))). reflexivity.
+Qed.
+
+Theorem refused_no_receipt eligible pending delivered rest receipts :
+  finish eligible No_keeper pending delivered = Some (rest, receipts) ->
+  receipts = delivered /\ filter target pending = [expected] /\
+  eligible = true /\ rest = filter (fun r => negb (target r)) pending.
+Proof.
+  unfold finish. destruct (existsb target delivered); [discriminate|].
+  destruct (confirm _ _ _ _ _ _ _ _) eqn:H; [|discriminate].
+  intro E. inversion E; subst.
+  apply (confirmed_iff _ _ _ _ _ equality) in H. intuition congruence.
+Qed.
+
+Theorem replacement_survives eligible proof pending delivered newer :
+  filter target pending = [newer] -> expected <> newer ->
+  finish eligible proof pending delivered = None.
+Proof.
+  intros Only Ne. unfold finish. destruct (existsb target delivered); [reflexivity|].
+  now rewrite (delayed_confirmation_cannot_retire_replacement
+    _ _ _ _ _ equality eligible proof pending newer Only Ne).
+Qed.
+
+Theorem unconfirmed eligible pending delivered :
+  finish eligible Retry pending delivered = None.
+Proof.
+  unfold finish. destruct (existsb target delivered); [reflexivity|].
+  now rewrite retry_preserves_source.
+Qed.
+
+Theorem no_overwrite eligible proof pending delivered :
+  existsb target delivered = true -> finish eligible proof pending delivered = None.
+Proof. unfold finish. intros ->. reflexivity. Qed.
+
+Theorem single_receipt eligible pending delivered rest receipts :
+  finish eligible Queue_committed pending delivered = Some (rest, receipts) ->
+  filter target receipts = [expected] /\
+  forall check, finish check Queue_committed rest receipts = None.
+Proof.
+  rewrite delivered_iff. intros (Empty & Only & Id & E & -> & ->).
+  assert (Hit : target expected = true).
+  { assert (In expected (filter target pending)) by (rewrite Only; simpl; auto).
+    now apply filter_In in H as [_ Hit]. }
+  split.
+  - simpl. rewrite Hit. induction delivered as [|x xs IH]; simpl; auto.
+    simpl in Empty. apply orb_false_iff in Empty as [F R]. rewrite F. auto.
+  - intro. apply no_overwrite. simpl. now rewrite Hit.
+Qed.
+
+End Settlement.
+End Rejection.

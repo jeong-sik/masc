@@ -51,3 +51,10 @@ Print Assumptions VerdictConfirmation.cannot_reissue.
 Print Assumptions VerdictConfirmation.preserves_other_tasks.
 Print Assumptions VerdictConfirmation.retry_preserves_source.
 Print Assumptions VerdictConfirmation.delayed_confirmation_cannot_retire_replacement.
+Print Assumptions Rejection.active_iff.
+Print Assumptions Rejection.delivered_iff.
+Print Assumptions Rejection.refused_no_receipt.
+Print Assumptions Rejection.replacement_survives.
+Print Assumptions Rejection.unconfirmed.
+Print Assumptions Rejection.no_overwrite.
+Print Assumptions Rejection.single_receipt.

@@ -201,3 +201,23 @@ let existing_private_workspaces ~config_dir ~base_path ~keeper_name =
               then Error "official client workspace traverses a symbolic link"
               else Ok (path::paths)) (Ok []) [Codex_app_server;Acp])
 ;;
+
+let base_folder ~config_dir ~canonical_base =
+  catching_file_errors (fun () ->
+    match config_dir with
+    | None -> Ok None
+    | Some root when Filename.is_relative root ->
+      Error (Printf.sprintf "the official-client config directory %S is relative" root)
+    | Some root ->
+      let root = Fs_compat.realpath_lenient root in
+      if reaches ~dir:canonical_base root
+      then (* [private_folder] makes nothing in a config dir inside the base path. *)
+        Ok None
+      else
+        Ok
+          (Some
+             (List.fold_left
+                Filename.concat
+                root
+                [ official_clients_dirname; sha256_hex canonical_base ])))
+;;

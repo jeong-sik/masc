@@ -224,18 +224,19 @@ type walk_owner =
   - `~keeper_name`: `slack-guest-<대화 키 sha256 앞 16자>`. Keeper 이름과 겹치지 않아 Keeper 의 공식 CLI 세션과 ACP pool 자리를 쓰지 않는다. walk 가 끝나면 ACP pool 에서 이 이름을 내보낸다(`evict_keeper`).
   - `~runtime_id`: 호스트 Keeper 에 배정된 런타임.
   - `~required_native_posture:Native_none`.
-  - `~system_prompt`: 손님 안내 프롬프트(`config/prompts/keeper.slack_guest.md`)와 `effective_instructions` 를 잇는다.
+  - `~system_prompt`: `effective_instructions` 를 `<persona>` 로 감싸 앞에 두고, 손님 안내 프롬프트(`config/prompts/keeper.slack_guest.md`)를 맨 뒤에 둔다. 둘이 어긋나면 안내를 따른다고 안내에 적는다.
   - `~agent_core_tools:[]`. 도구는 §3.7 에서 연다.
   - `~initial_messages`: 손님 대화(§3.5)의 최근 기록.
   - `~goal`: 이번 손님 말.
 - 설정 폴더의 작업 폴더도 walk 가 끝나면 지운다.
   - 공식 CLI 의 작업 폴더와 Muse Code 의 HOME 은 `<설정 폴더>/official-clients/<base 경로 sha256>/<폴더>/<이름 sha256>` 에 생긴다(`keeper_native_cwd.ml:84-88, 141-176`). 손님 walk 는 base 가 walk 마다 새로라, 지우지 않으면 walk 마다 폴더가 하나씩 쌓인다.
-  - walk 의 switch 가 끝날 때 `(임시 base, 일회용 이름)` 의 이 폴더들을 지운다.
+  - walk 의 switch 가 끝날 때, 호스트를 내보내고 자식 프로세스가 끝난 뒤 `<설정 폴더>/official-clients/<임시 base sha256>/` 를 통째로 지운다. base 가 walk 마다 달라 그 안은 모두 그 walk 의 것이라 일회용 이름은 필요 없다.
+  - 이 폴더를 먼저 지우고 임시 base 를 나중에 지운다. 폴더 이름이 임시 base 의 실제 경로에서 나오기 때문이다.
   - Muse Code 는 시작할 때마다 운영자 로그인 링크를 HOME 에 새로 놓는다(:33-38). 그래서 새 HOME 이어도 로그인은 이어진다.
   - 지울 때 링크를 따라가지 않는다. 링크는 링크 자체만 지우고, 링크가 가리키는 폴더 안으로 들어가지 않는다. 운영자 로그인이 지워지지 않는다. `<설정 폴더>/official-clients/` 밖의 경로는 지우지 않고 거절한다.
 - 임시 base 는 `<base>/.masc/keepers/<keeper>/slack-guests/walks/<walk id>/` 에 만든다. 자리를 하나로 정해 두어야 남은 것을 찾을 수 있다.
   - 서버가 walk 도중 죽으면 임시 base 와 설정 폴더의 작업 폴더가 남는다.
-  - 서버가 켜질 때 받은편지함을 다시 보기 전에 `walks/` 아래 남은 임시 base 를 모두 지운다. 지우기 전에 그 경로와 일회용 이름으로 설정 폴더의 작업 폴더를 계산해 같이 지운다. 이때 그 walk 는 끝나 있으므로 지워도 되는 것이다.
+  - 서버가 켜질 때 받은편지함을 다시 보기 전에 `walks/` 아래 남은 임시 base 를 모두 지운다. 지우기 전에 그 경로로 설정 폴더의 작업 폴더를 같이 지운다. 이때 그 walk 는 끝나 있으므로 지워도 되는 것이다.
 - Claude Code 는 도구가 비어 있어도 `--mcp-config '{"mcpServers":{}}' --strict-mcp-config` 를 받는다.
   - 지금은 도구가 `[]` 이면 MCP 설정을 넘기지 않아 `--strict-mcp-config` 도 붙지 않는다(`runtime_claude_code.ml:3256-3262, 3356-3358`).
   - 그러면 계정에 등록된 MCP 서버나 커넥터가 walk 에 실릴 수 있다. 호출은 `dontAsk` 로 거절되더라도, 도구 이름과 서버 안내문이 모델 맥락에 들어가 손님이 물어 알아낼 수 있다.

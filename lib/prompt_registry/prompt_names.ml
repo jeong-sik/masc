@@ -170,6 +170,11 @@ let keeper_context_librarian_preview = "keeper.context.librarian_preview"
 let keeper_codex_native_read = "keeper.codex.native_read"
 let keeper_antigravity_native_none = "keeper.antigravity.native_none"
 let keeper_official_client_resume = "keeper.official_client.resume"
+
+(* The guidance a Slack guest walk puts before its host Keeper's persona
+   (RFC a-keeper-answers-its-slack-guests 3.3). *)
+let keeper_slack_guest = "keeper.slack_guest"
+
 let eval_calibration_few_shot = "eval.calibration.few_shot"
 let eval_calibration_few_shot_example = "eval.calibration.few_shot.example"
 

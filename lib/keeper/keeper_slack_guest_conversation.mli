@@ -54,6 +54,11 @@ val key
     [ts]. Two keys that differ in any field have different encodings. *)
 val file_stem : key -> string
 
+(** [<keepers runtime dir>/<engine_name>/slack-guests]: the folder of a
+    Keeper's guest state. Its conversations are under [conversations/], and
+    a guest walk's base under [walks/]. [engine_name] is not checked here. *)
+val guests_dir : base_path:string -> engine_name:string -> string
+
 val path : base_path:string -> key -> string
 
 (** One Slack message. Only {!turn} makes one, so [text] is never blank: an

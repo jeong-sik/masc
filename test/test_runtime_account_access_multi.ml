@@ -2559,6 +2559,28 @@ supports-tool-choice = true
         in
         admitted "a guest walk on the owner's own Runtime" alice_guest;
         allowed "a guest walk on the owner's own Runtime" alice_guest alice_account;
+        (* The walk names its host by the engine name it answers as. The owner
+           and the Keeper id come from the zone, not from the caller. *)
+        (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-alice" with
+         | Ok (Masc.Keeper_turn_driver.Person_host { owner; keeper_id; engine_name }) ->
+           Alcotest.(check bool)
+             "the host of kp-alice is alice's Keeper"
+             true
+             (User_id.equal owner alice.user_id
+              && Keeper_id.equal keeper_id (get (Keeper_id.of_string alice.keeper))
+              && String.equal engine_name "kp-alice")
+         | Ok (Masc.Keeper_turn_driver.Operator_host _) ->
+           Alcotest.fail "a person's Keeper was named as the operator's"
+         | Error refusal ->
+           Alcotest.failf "kp-alice has no host: %s" (Access.refusal_to_string refusal));
+        (match Masc.Keeper_slack_guest_walk_parts.person_host ~engine_name:"kp-nobody" with
+         | Error (Access.No_operator_keeper _) -> ()
+         | Error refusal ->
+           Alcotest.failf
+             "an unknown engine name refused for another reason: %s"
+             (Access.refusal_to_string refusal)
+         | Ok (_ : Masc.Keeper_turn_driver.guest_host) ->
+           Alcotest.fail "an unknown engine name got a host");
         let bob_guest_on_alice =
           guest_walk bob ~keeper_id:delegated_keeper ~runtime:alice.runtime
         in

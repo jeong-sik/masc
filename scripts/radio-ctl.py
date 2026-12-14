@@ -183,6 +183,33 @@ class RadioOperatorClient:
         return resp["result"]
 
 
+def news_leads(client: RadioOperatorClient, channel: str, status: str) -> dict:
+    """Read the newsroom's bulletin window without including scripts or pitches."""
+    limit = 100  # radio_newsroom.list caps the entire list before we select wire stories.
+    result = client.invoke("radio_newsroom", {
+        "action": "list", "channel": channel, "kind": "bulletin", "status": status, "limit": limit,
+    })
+    rows = result.get("items")
+    if not isinstance(rows, list):
+        raise RadioCtlError("Missing newsroom bulletin list")
+    leads = []
+    for row in rows:
+        if (not isinstance(row, dict) or row.get("channel") != channel
+                or row.get("kind") != "bulletin" or row.get("status") != status):
+            raise RadioCtlError("Newsroom returned a bulletin outside the requested selection")
+        source = row.get("source")
+        if source is None:
+            continue
+        if (not isinstance(source, dict) or type(source.get("expires_at")) not in (int, float)
+                or not isinstance(row.get("id"), str) or not isinstance(row.get("title"), str)):
+            raise RadioCtlError("Missing news lead identity or deadline")
+        citation = {k: source[k] for k in ("source_id", "publisher", "url", "published_at",
+                                           "expires_at", "verified_at") if k in source}
+        leads.append({"id": row["id"], "title": row["title"], "source": citation, "untrusted_content": True})
+    leads.sort(key=lambda item: item["source"]["expires_at"])
+    return {"channel": channel, "status": status, "at_limit": len(rows) >= limit, "leads": leads}
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--base-path", type=Path, required=True)
@@ -205,9 +232,12 @@ def build_parser() -> argparse.ArgumentParser:
     calendar.add_argument("--edition", help="Month edition from editorial or the preceding page")
     calendar.add_argument("--offset", type=int, help="Use next_offset with its matching edition")
     calendar.add_argument("--limit", type=int, help="Recordings per page (1 to 100, default 10)")
+    leads = sub.add_parser("news-leads", help="Show sourced stories from up to 100 bulletins, earliest deadline first")
+    leads.add_argument("--channel", required=True)
+    leads.add_argument("--status", choices=("pending", "approved"), default="pending")
     source = sub.add_parser("news-source", help="Read a publisher summary for a current lead without airing it")
     source.add_argument("--channel", required=True)
-    source.add_argument("--item-id", required=True, help="Lead ID from editorial")
+    source.add_argument("--item-id", required=True, help="Lead ID from editorial or news-leads")
 
     shifts = sub.add_parser("shifts", help="Find shift IDs in the station's local timetable")
     shifts.add_argument("--channel")
@@ -346,6 +376,8 @@ def main():
                 "action": "calendar", "channel": _slug(args.channel, "channel"), "month": args.month,
                 **{k: getattr(args, k) for k in ("edition", "offset", "limit") if getattr(args, k) is not None},
             })
+        elif args.cmd == "news-leads":
+            out = news_leads(client, _slug(args.channel, "channel"), args.status)
         elif args.cmd == "news-source":
             out = client.invoke("radio_newsroom", {
                 "action": "read_source", "channel": _slug(args.channel, "channel"), "item_id": args.item_id,

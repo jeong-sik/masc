@@ -558,15 +558,23 @@ The `editorial` command displays rotation and news from a single channel
 snapshot. It leaves queued scripts out of the output. Check `channel.enabled`
 when available. A disabled channel can still list saved headlines until the
 next sync, but new source reads stop immediately. An enabled channel can have
-no current host. Choose `MONTH` from `channel.station_calendar.months` and
-`ITEM_ID` from `channel.news.leads`.
+no current host. Choose `MONTH` from `channel.station_calendar.months`.
+Use an `id` from `channel.news.leads` or the `news-leads` output for `ITEM_ID`.
 
 ```bash
 radio=(python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT")
 "${radio[@]}" editorial --channel main
 "${radio[@]}" calendar --channel main --month "$MONTH"
+"${radio[@]}" news-leads --channel main
+"${radio[@]}" news-leads --channel main --status approved
 "${radio[@]}" news-source --channel main --item-id "$ITEM_ID"
 ```
+
+The overview lists the three newest stories. An older story may expire
+first. Use `news-leads` for pending stories in deadline order, or pass
+`--status approved` for approved stories. Each read considers up to 100
+bulletins in the selected channel and state before filtering for stories
+with a source. When `at_limit` is true there may be more stories.
 
 The overview shows data available on the installed worker. A missing
 forecast or a null news refresh time leaves that check outstanding.

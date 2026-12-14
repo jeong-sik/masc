@@ -65,7 +65,6 @@ from models import (
 )
 from script_desk import Approval, ScriptDesk
 from panel_mix import Backchannel, PanelMix
-from search import YOUTUBE_CACHE_TTL
 from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
 from news_wire import PublisherPreviews, retire_news, selected_article
@@ -276,14 +275,12 @@ class AirEngine:
         wired_outputs: set[str] | None = None,
         installation: str = "radio",
         stage_active_fn=None,
-        search=None,
         vault: MediaVault | None = None,
         clock=None,
     ):
         self.store = store
         self.config = config
         self.voice = voice
-        self.search = search
         self.dialogue_voice = dialogue_voice
         self.dialogue_chime = dialogue_chime
         self.prepare_panel = prepare_panel
@@ -321,9 +318,6 @@ class AirEngine:
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, str] = {}
-        self._fallback_tasks: dict[str, asyncio.Task] = {}
-        self._fallback_channels: dict[str, set[str]] = {}
-        self._fallback_retry_after: dict[str, float] = {}
         self._last_break_key: dict[str, str] = {}
         self._last_idle_call: dict[str, tuple[str, str]] = {}
         self._last_shift_start_key: dict[str, str] = {}
@@ -779,59 +773,13 @@ class AirEngine:
             self._shutting_down = True
             drained = self._discard_standby(list(self._standby))
             self._host_turns.clear()
-            tasks = [t for t in self._fallback_tasks.values() if not t.done()]
-            for task in tasks:
-                if not task.cancelling():
-                    task.cancel()
-            self._fallback_channels.clear()
-            self._fallback_retry_after.clear()
         # Close the cue gate before waiting on any subprocess. A slow local
         # monitor or standby render must not hold the playout lock.
         await self.panel_mix.stop()
         await drained
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
-        self._fallback_tasks.clear()
         await self.publisher_previews.close()
         await self.local.stop_async()
         await self.panel_mix.drain()
-
-    def _schedule_fallback_bg(self, channel: str, track: dict):
-        if self._shutting_down or self.search is None or track.get("fallback_video"):
-            return
-        if track.get("source") not in (TrackSource.APPLE_MUSIC, TrackSource.SPOTIFY):
-            return
-        tid = track.get("id")
-        if not isinstance(tid, str) or not tid:
-            return
-        self._fallback_channels.setdefault(channel, set()).add(tid)
-        if tid in self._fallback_tasks or len(self._fallback_tasks) >= 4:
-            return
-        if self._fallback_retry_after.get(tid, 0) > self.clock():
-            return
-
-        async def resolve():
-            try:
-                if await self.search.resolve_fallback_video(dict(track)):
-                    return
-            except Exception as exc:
-                LOG.warning("Fallback video resolution failed for %s: %s", tid, exc)
-            self._fallback_retry_after[tid] = self.clock() + YOUTUBE_CACHE_TTL
-
-        task = asyncio.create_task(resolve())
-        self._fallback_tasks[tid] = task
-        # A task cancelled before its coroutine starts never runs a finally block.
-        task.add_done_callback(lambda _: self._fallback_tasks.pop(tid, None))
-
-    def _retire_fallbacks(self):
-        """Only retain searches needed by a live or upcoming track on some channel."""
-        wanted = set().union(*self._fallback_channels.values())
-        for tid, task in self._fallback_tasks.items():
-            if tid not in wanted and not task.cancelling():
-                task.cancel()
-        self._fallback_retry_after = {
-            tid: until for tid, until in self._fallback_retry_after.items() if tid in wanted
-        }
 
     def default_channel(self, actor: str | None, now: float) -> ChannelConfig:
         st = self.config.station
@@ -1240,9 +1188,7 @@ class AirEngine:
 
     async def _tick_locked(self, now: float | None = None) -> tuple[str, dict | None] | None:
         self._next_boundary = None
-        self._fallback_channels.clear()
         if self._shutting_down:
-            self._retire_fallbacks()
             return ("stop", None)
         # Cancelling in-flight audio for a removed channel can cross a
         # playout deadline. Sample the live clock after that wait.
@@ -1287,7 +1233,6 @@ class AirEngine:
         if self.local.playing_channel is not None and self.local.playing_channel not in enabled_ids:
             pending_action = ("stop", None)
         if self.store.mode() != PlaybackMode.LIVE:
-            self._retire_fallbacks()
             await self._discard_standby(list(self._standby))
             return ("stop", None)
         for ch in st.channels:
@@ -1298,7 +1243,6 @@ class AirEngine:
             # Retiring the old channel must not override a new local start.
             if ch_action is not None and (pending_action is None or ch_action[0] == "play"):
                 pending_action = ch_action
-        self._retire_fallbacks()
         return pending_action
 
     def _panel_blocks_programming(self, channel: str) -> bool:
@@ -1889,13 +1833,6 @@ class AirEngine:
             return local_action
 
         has_queued = self._reconcile_queue(ch, key, now)
-        if cur is not None and cur.get("track"):
-            self._schedule_fallback_bg(ch.id, cur["track"])
-        upcoming_rows = self.store.queued_segments(ch.id, limit=2)
-        for up_seg in upcoming_rows:
-            if up_seg.get("track"):
-                self._schedule_fallback_bg(ch.id, up_seg["track"])
-
         if stage_active:
             # Also cover cues restored from the station database after restart.
             self._reset_host_wait(ch.id)
@@ -1966,8 +1903,6 @@ class AirEngine:
                             turn = self._host_turns.get(ch.id)
                             if turn is not None and turn.lock.locked():
                                 turn.fill_id = cur["id"]
-                            if cur.get("track"):
-                                self._schedule_fallback_bg(ch.id, cur["track"])
                         self.notify_change(ch.id, "segment_start")
                         buffer.prepare(cur, st, now, automatic=automatic, remaining=remaining)
                         if ch.id == self.local_channel:
@@ -3177,8 +3112,6 @@ class AirEngine:
         async with self._tick_lock:
             ts = float(self.clock())
             self._host_turns.pop(channel_id, None)
-            self._fallback_channels.pop(channel_id, None)
-            self._retire_fallbacks()
             self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
             for row in self.store.outstanding_shifts(ts):
@@ -3751,8 +3684,6 @@ class AirEngine:
                 for station_ch in st.channels:
                     self._reset_host_wait(station_ch.id)
                     self.store.cancel_open_standby_offers(station_ch.id, reason="paused", now=ts)
-                self._fallback_channels.clear()
-                self._retire_fallbacks()
                 drained = self._discard_standby(list(self._standby))
                 local_action = ("stop", None)
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
@@ -3771,8 +3702,6 @@ class AirEngine:
                     local_action = tick_action
                 result = {"channel": ch.id, "skipped": cur["id"] if cur else None}
             elif command == ControlCommand.STOP:
-                self._fallback_channels.pop(ch.id, None)
-                self._retire_fallbacks()
                 self._host_turns.pop(ch.id, None)
                 ts = float(self.clock()) if now is None else now
                 with self.store.transaction():

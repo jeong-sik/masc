@@ -596,14 +596,18 @@ def build_app(
             return None
         return store.get_track(tid) or {"id": tid, "source": source, "title": cue["title"]}
 
-    def other_recordings(track_id: str, seconds: float | None):
-        for group in config.station.recordings:
+    def other_recordings(track: dict):
+        # Compare the declared recordings at their catalog durations. A
+        # handover may shorten the slot without changing either recording.
+        track_id, seconds = track["id"], track.get("seconds")
+        station = config.station
+        if config.last_error or seconds is None:
+            return
+        for group in station.recordings:
             if track_id in group.tracks:
                 for tid in group.tracks:
                     if tid != track_id and (other := store.get_track(tid)):
-                        # The catalog stores whole seconds. Never extend a short version
-                        # to fill the original slot or silently switch to a different edit.
-                        if seconds is None or other["seconds"] == seconds:
+                        if other["seconds"] == seconds:
                             yield other, group.local_sha256.get(tid)
                 return
 
@@ -623,16 +627,16 @@ def build_app(
             seg = air.current_air(ch, now)
             if seg:
                 if seg.get("track"):
-                    yield music_slot(ch.id, seg), seg["track"], seg["duration"]
+                    yield music_slot(ch.id, seg), seg["track"]
             elif hub:
                 cue = hub.stage.active_cue(ch.id, now=now)
                 if tr := stage_track(cue):
-                    yield music_slot(ch.id, cue), tr, tr.get("seconds")
+                    yield music_slot(ch.id, cue), tr
 
     def active_recordings():
-        for _, track, seconds in active_music():
+        for _, track in active_music():
             yield track, None
-            yield from other_recordings(track["id"], seconds)
+            yield from other_recordings(track)
 
     async def selected_interval(slot: MusicSlot, *, snapshot=False):
         if not config.station.station_music or config.last_error or not config.data_dir:
@@ -640,7 +644,7 @@ def build_app(
 
         def is_slot_current(expected=slot):
             return (config.station.station_music and not config.last_error
-                    and any(now == expected for now, _, _ in active_music()))
+                    and any(now == expected for now, _ in active_music()))
 
         def refresh():
             if is_slot_current():
@@ -695,8 +699,7 @@ def build_app(
             payload, current = await snapshot(cid)
             if current:
                 track = current["track"]
-                seconds = current.get("duration", track.get("seconds"))
-                alternatives = [public_track(candidate) for candidate, _ in other_recordings(track["id"], seconds)]
+                alternatives = [public_track(candidate) for candidate, _ in other_recordings(track)]
                 if alternatives:
                     track["alternatives"] = alternatives
                 if (interval and window == music_slot(cid, current)
@@ -957,12 +960,12 @@ def build_app(
             raise web.HTTPNotFound()
         # A different channel's cold catalog must not block an advertised
         # recording. Revalidate the chosen file and slot in either order.
-        windows = [window for window, _, _ in active_music()]
+        windows = [window for window, _ in active_music()]
         windows.sort(key=lambda slot: not checks.matches(config.data_dir, slot, digest))
         for window in windows:
             def current(expected=window):
                 return (config.station.station_music and not config.last_error
-                        and any(slot == expected for slot, _, _ in active_music()))
+                        and any(slot == expected for slot, _ in active_music()))
             if not current():
                 continue
             interval = await selected_interval(window)

@@ -450,4 +450,45 @@ module VerdictConfirmation =
     | Queue_committed -> Some (filter (fun r -> negb (target r)) pending)
     | No_keeper -> Some (filter (fun r -> negb (target r)) pending)
     | Retry -> None
+
+  (** val confirm :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> bool
+      -> evidence -> 'a1 list -> 'a1 list option **)
+
+  let confirm target same_submission equal expected eligible receipt pending =
+    match VerdictDelivery.inspect target same_submission equal expected
+            pending with
+    | VerdictDelivery.Retired -> None
+    | VerdictDelivery.Conflict -> None
+    | VerdictDelivery.Current ->
+      if eligible then settle target receipt pending else None
+ end
+
+module Rejection =
+ struct
+  (** val active :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> bool -> bool -> 'a1 option -> bool **)
+
+  let active equal producer deleted approved = function
+  | Some owner ->
+    (&&) ((&&) (equal producer owner) (negb deleted)) (negb approved)
+  | None -> false
+
+  (** val finish :
+      ('a1 -> bool) -> ('a1 -> bool) -> ('a1 -> 'a1 -> bool) -> 'a1 -> bool
+      -> VerdictConfirmation.evidence -> 'a1 list -> 'a1 list -> ('a1
+      list * 'a1 list) option **)
+
+  let finish target same_submission equal expected eligible proof pending delivered =
+    if existsb target delivered
+    then None
+    else (match VerdictConfirmation.confirm target same_submission equal
+                  expected eligible proof pending with
+          | Some rest ->
+            (match proof with
+             | VerdictConfirmation.Queue_committed ->
+               Some (rest, (expected :: delivered))
+             | VerdictConfirmation.No_keeper -> Some (rest, delivered)
+             | VerdictConfirmation.Retry -> None)
+          | None -> None)
  end

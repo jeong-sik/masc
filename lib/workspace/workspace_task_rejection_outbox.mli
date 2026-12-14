@@ -3,12 +3,19 @@ val pending :
   Workspace_utils_backend_setup.config ->
   (Masc_domain.pending_completion_rejection list, string) result
 
-(** Moves the exact pending rejection to a delivered receipt. A stale
-    acknowledgement cannot install an old receipt or retire a newer rejection.
-    Pending and delivered receipts both retain current consumer authority. *)
+type delivery =
+  | Queued
+  | Release_refused of { still_unroutable : unit -> (bool, string) result }
+
+type acknowledgement = Acknowledged | Already_retired
+
 val acknowledge :
-  Workspace_utils_backend_setup.config ->
-  task_id:string -> verification_id:string -> (unit, string) result
+  Workspace_utils_backend_setup.config -> item:Masc_domain.pending_completion_rejection ->
+  delivery:delivery -> (acknowledgement, string) result
+(** [Queued] moves the exact pending observation to delivered after rechecking
+    its current owner. A permanent, still unroutable refusal ends only that
+    unusable obligation without creating a delivery receipt. Neither case
+    can retire a replacement. Count only [Acknowledged]. *)
 
 type standing = Current | Obsolete
 
@@ -32,12 +39,18 @@ val standing :
 (** An authoritative read at intake, not a grant for later Task mutations.
     Unreadable or recovered storage is an error, never an obsolete result. *)
 
+val pending_in_backlog :
+  Masc_domain.backlog -> item:Masc_domain.pending_completion_rejection ->
+  (standing, string) result
+(** The pending row must still match the entire observation, including
+    [committed_at]. A delivered relation may still authorize intake, but
+    cannot authorize another delivery or a release. *)
+
 type 'a publication = Published of 'a | Superseded
 
 val deliver_if_pending :
   Workspace_utils_backend_setup.config ->
-  task_id:string -> verification_id:string -> producer:string -> reason:string ->
-  authority:Masc_domain.completion_authority ->
+  item:Masc_domain.pending_completion_rejection ->
   deliver:(unit -> ('a, string) result) -> ('a publication, string) result
 (** Under the backlog lock and its lease fence, reread authority and publish
     only a still-pending exact rejection. The caller must acquire the Keeper

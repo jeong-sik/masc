@@ -220,11 +220,7 @@ type unroutable_rejection_release =
 
 val release_unroutable_rejected_task_r :
   config ->
-  authority:Masc_domain.completion_authority ->
-  task_id:string ->
-  producer:string ->
-  verification_id:string ->
-  reason:string ->
+  item:Masc_domain.pending_completion_rejection ->
   still_unroutable:(unit -> (bool, string) result) ->
   unit ->
   unroutable_rejection_release Masc_domain.masc_result
@@ -239,12 +235,12 @@ val release_unroutable_rejected_task_r :
     raced past — answers [true]. A current relation with a missing or
     conflicting Task is an error and leaves the backlog untouched.
 
-    The exact pending task/verification/producer/reason/authority relation is
+    The entire pending relation, including its original commit time, is
     checked under the deciding lock. Release retires pending and delivered
     relations in the same lease-fenced Task commit. A later submission or
     rejection by the same producer is never released using the old identity.
 
-    The released-by actor is read from [authority], never supplied by the
+    The released-by actor is read from [item.authority], never supplied by the
     caller: recording the vanished assignee would leave the ledger claiming
     that agent released its own task.
 

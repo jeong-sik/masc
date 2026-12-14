@@ -99,7 +99,7 @@ let test_ambiguous_task_is_not_a_transition_target () =
     Workspace_backlog.write_backlog config { active with pending_completion_rejections = [rejection] };
     let before = read () in
     let delivered = Workspace_task_rejection_outbox.deliver_if_pending config
-        ~task_id ~verification_id:"v" ~producer:owner ~reason:"retry" ~authority
+        ~item:rejection
         ~deliver:(fun () -> Alcotest.fail "ambiguous rejection reached the producer") in
     Alcotest.(check bool) "ambiguous rejection stays unresolved" true (Result.is_error delivered);
     Alcotest.(check bool) "pending rejection remains" true (read () = before))

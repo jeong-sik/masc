@@ -417,15 +417,12 @@ type unroutable_rejection_release =
 
 let release_unroutable_rejected_task_r
       config
-      ~(authority : Masc_domain.completion_authority)
-      ~task_id
-      ~producer
-      ~verification_id
-      ~reason
+      ~(item : Masc_domain.pending_completion_rejection)
       ~still_unroutable
       ()
   : unroutable_rejection_release Masc_domain.masc_result
   =
+  let {task_id; producer; verification_id; authority; reason; _} = item in
   let open Result.Syntax in
   let* () =
     if not (is_initialized config)
@@ -459,20 +456,8 @@ let release_unroutable_rejected_task_r
       |> Result.map_error (fun message ->
         Masc_domain.System (Masc_domain.System_error.IoError message))
     in
-    let pending = List.find_opt
-      (fun (item : Masc_domain.pending_completion_rejection) ->
-        String.equal item.task_id task_id && String.equal item.verification_id verification_id)
-      backlog.pending_completion_rejections
-    in
-    match pending with
-    | None -> Ok Rejection_superseded
-    | Some item when not (String.equal item.producer producer
-        && String.equal item.reason reason && item.authority = authority) ->
-      Error (Masc_domain.System (Masc_domain.System_error.IoError
-        "unroutable release conflicts with its pending rejection"))
-    | Some _ ->
-    let* standing = Workspace_task_rejection_outbox.standing_in_backlog backlog
-      ~task_id ~verification_id ~producer ~reason ~authority
+    let* standing =
+      Workspace_task_rejection_outbox.pending_in_backlog backlog ~item
       |> Result.map_error (fun detail ->
         Masc_domain.System (Masc_domain.System_error.IoError detail)) in
     match standing with

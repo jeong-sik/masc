@@ -49,7 +49,7 @@ module paths are excluded from the run.
 | --- | --- | --- | --- | --- |
 | `goal_phase` | `proofs/goal_phase/GoalPhaseLaws.v` | `lib/goal/goal_phase_laws.{ml,mli}` | `lib/goal/goal_phase.ml` | 12 |
 | `sandbox_profile` | `proofs/sandbox_profile/SandboxProfileLaws.v` | `lib/keeper_types_profile_sandbox/keeper_sandbox_profile_laws.{ml,mli}` | `lib/keeper_types_profile_sandbox/keeper_types_profile_sandbox.ml` | 19 |
-| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml` | 48 |
+| `task_lifecycle` | `proofs/task_lifecycle/TaskLifecycleLaws.v` | `lib/workspace/workspace_task_lifecycle_laws.{ml,mli}` | `lib/workspace/workspace_task_lifecycle.ml`, `lib/workspace/workspace_task_approval_outbox.ml`, `lib/workspace/workspace_task_rejection_outbox.ml` | 55 |
 | `turn_fsm` | `proofs/turn_fsm/TurnFsmLaws.v` | `lib/turn_fsm/turn_fsm_laws.{ml,mli}` | `lib/turn_fsm/turn_fsm.ml` | 15 |
 | `receipt_wait_state` | `proofs/receipt_wait_state/ReceiptWaitStateLaws.v` | `lib/keeper_chat_operations/keeper_receipt_wait_state_laws.{ml,mli}` | `lib/keeper_chat_operations/keeper_receipt_wait_state.ml` | 42 |
 | `keeper_state_machine` | `proofs/keeper_state_machine/KeeperStateMachineLaws.v` | `lib/keeper_registry/keeper_state_machine_laws.{ml,mli}` | `lib/keeper_registry/keeper_state_machine.ml` | 13 |
@@ -682,6 +682,25 @@ without a route it also asks again under the backlog lock. `VerdictConfirmation`
 proves that this removes just the authorized row. A replacement survives a
 delayed confirmation. Failed queue writes, unreadable routes and newly
 available routes do not authorize removal.
+
+`Rejection.active` requires the exact producer of an in-progress Task
+and excludes a deletion or competing approval. Both the pending relation
+and its delivered receipt can authorize intake. Only a pending relation
+permits issuing a rejection, confirming it or releasing the Task. The
+adapter compares task, verification, judge, producer, reason and commit
+time before each of these effects. A different judge on the same
+submission is obsolete from the previous judge's perspective.
+
+`Rejection.finish` moves one confirmed row to the delivered list, leaving
+other tasks untouched. A duplicate acknowledgement finds no pending
+source. A concurrent replacement survives a delayed confirmation.
+An unroutable release retires the relation in the same Task write.
+Only an unusable task id or missing judge identity can end separately
+after another negative route check, without minting a delivered receipt.
+A successful notification is neither required nor sufficient for a
+delivery receipt. The proofs assume verified observation of both lists
+and hold for a serialized decision. They do not guarantee that a worker
+will wake or that expired evidence can be reconstructed.
 
 Both claim paths use the extracted start decision. The observation pair for a
 fresh auto-start represents one locked write. The proofs assume faithful

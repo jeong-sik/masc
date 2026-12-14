@@ -80,6 +80,15 @@ let standing config ~verification_id ~authority =
   Outbox.standing config ~task_id ~verification_id ~producer ~reason ~authority
 
 let pending config = ok (Outbox.pending config)
+let one_rejection config =
+  match pending config with
+  | [item] -> item
+  | items -> Alcotest.failf "expected one rejection, found %d" (List.length items)
+
+let check_rejection_retired config item =
+  Alcotest.(check bool) "stale confirmation reports no delivery" true
+    (ok (Outbox.acknowledge config ~item ~delivery:Queued) = Already_retired)
+
 let approvals config = ok (Approval.pending config)
 let queue config =
   ok (Queue.load_result ~base_path:config.W.base_path ~keeper_name:producer)
@@ -379,8 +388,7 @@ let test_a_queue_that_appears_before_the_lock_keeps_the_task () =
     commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
     let before = only_task config in
     match
-      W.release_unroutable_rejected_task_r config ~authority:system ~task_id
-        ~producer ~verification_id ~reason
+      W.release_unroutable_rejected_task_r config ~item:(one_rejection config)
         ~still_unroutable:(fun () -> Ok false)
         ()
     with
@@ -404,8 +412,7 @@ let test_an_unread_route_under_the_lock_is_its_own_outcome () =
     let before = only_task config in
     let route_detail = "the producer's meta does not decode" in
     match
-      W.release_unroutable_rejected_task_r config ~authority:system ~task_id
-        ~producer ~verification_id ~reason
+      W.release_unroutable_rejected_task_r config ~item:(one_rejection config)
         ~still_unroutable:(fun () -> Error route_detail)
         ()
     with
@@ -437,8 +444,7 @@ let test_an_undecodable_meta_that_appears_before_the_lock_keeps_the_task () =
       | items -> Alcotest.failf "one obligation, found %d" (List.length items)
     in
     (match
-       Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
-         ~reason ~authority:system
+       Wake.wake_rejected_producer ~config ~item
      with
      | Wake.Delivery (Task_wake.Unroutable_producer _) -> ()
      | Wake.Rejection_superseded _ -> Alcotest.fail "current rejection was superseded"
@@ -504,7 +510,7 @@ let test_a_failed_release_keeps_the_obligation () =
    removed. An obligation whose task id is not a task id can never be released,
    so it ends here with the reason on the record rather than being retried for
    good. *)
-let test_a_release_that_can_never_succeed_ends_the_obligation () =
+let test_a_release_that_can_never_succeed_ends_the_obligation broken_id () =
   with_workspace (fun config ->
     let verification_id = "vrf-no-keeper-unusable-id" in
     prepare_submission config verification_id;
@@ -513,12 +519,22 @@ let test_a_release_that_can_never_succeed_ends_the_obligation () =
     let broken =
       List.map
         (fun (item : D.pending_completion_rejection) ->
-           { item with task_id = "task/001" })
+           { item with task_id = broken_id })
         backlog.pending_completion_rejections
     in
     W.write_backlog config { backlog with pending_completion_rejections = broken };
+    let item = one_rejection config in
+    let confirm still_unroutable =
+      Outbox.acknowledge config ~item ~delivery:(Release_refused {still_unroutable}) in
+    Alcotest.(check bool) "new route prevents permanent retirement" true
+      (Result.is_error (confirm (fun () -> Ok false)));
+    Alcotest.(check bool) "unreadable route keeps the obligation" true
+      (Result.is_error (confirm (fun () -> Error "route unavailable")));
+    check_pending config 1;
     reconcile config ~delivered:0 ~unroutable:1 ~retained:0;
-    check_pending config 0)
+    check_pending config 0;
+    Alcotest.(check bool) "invalid id never becomes a delivery" true
+      ((ok (Workspace_backlog.read_backlog_r config)).delivered_completion_rejections = []))
 
 (* Between the verdict and this delivery the same producer name can submit
    again. That submission is the current answer, so the obligation ends without
@@ -577,7 +593,7 @@ let test_release_before_acknowledgement_replays_idempotently () =
      | Ok (`Released _ | `Release_refused) ->
        Alcotest.fail "released snapshot retained authority"
      | Error detail -> Alcotest.fail detail);
-    ok (Outbox.acknowledge config ~task_id ~verification_id);
+    check_rejection_retired config obligation;
     check_pending config 0;
     Alcotest.(check int) "stale release ACK cannot create a receipt" 0
       (List.length (ok (Workspace_backlog.read_backlog_r config)).delivered_completion_rejections);
@@ -610,8 +626,7 @@ let test_enqueue_before_ack_is_idempotent () =
     prepare_submission config verification_id;
     commit config ~authority:system ~verification_id (D.Verdict_rejected { reason });
     (* Simulate a process stopping after durable enqueue and before outbox ack. *)
-    (match Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
-             ~reason ~authority:system with
+    (match Wake.wake_rejected_producer ~config ~item:(one_rejection config) with
      | Wake.Delivery
          ( Task_wake.Signaled _ | Task_wake.Durable_deferred _
          | Task_wake.Durable_wake_failed _ ) -> ()
@@ -877,8 +892,7 @@ let queue_without_ack config ~approved ~verification_id =
     persist_producer config;
     prepare_submission config verification_id;
     commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
-    ignore (Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
-      ~reason ~authority:system));
+    ignore (Wake.wake_rejected_producer ~config ~item:(one_rejection config)));
   match queue config with
   | [source] -> source
   | _ -> Alcotest.fail "expected one queued verdict"
@@ -895,8 +909,7 @@ let test_consumed_before_ack approved () =
         | Task_wake.Approval_delivery delivery -> delivery
         | Task_wake.Approval_superseded -> Alcotest.fail "approval is still pending")
       else (
-        match Wake.wake_rejected_producer ~config:restarted ~producer ~task_id ~verification_id
-                ~reason ~authority:system with
+        match Wake.wake_rejected_producer ~config:restarted ~item:(one_rejection restarted) with
         | Wake.Delivery delivery -> delivery
         | Wake.Rejection_superseded _ -> Alcotest.fail "rejection is still pending")
     in
@@ -1210,6 +1223,7 @@ let test_resubmit_supersedes_and_stale_ack_preserves_new_rejection () =
     commit config ~authority:system ~verification_id:old_id
       (D.Verdict_rejected { reason });
     check_pending config 1;
+    let snapshot = one_rejection config in
     let new_id = submit_repair config in
     Alcotest.(check bool) "new submission identity" true (old_id <> new_id);
     check_pending config 0;
@@ -1219,7 +1233,7 @@ let test_resubmit_supersedes_and_stale_ack_preserves_new_rejection () =
      | Error _ -> ()
      | Ok _ -> Alcotest.fail "superseded verdict was allowed to commit");
     commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected { reason });
-    ok (Outbox.acknowledge config ~task_id ~verification_id:old_id);
+    check_rejection_retired config snapshot;
     check_pending config 1;
     reconcile config ~delivered:1 ~retained:0;
     check_rejection config ~verification_id:new_id ~authority:human)
@@ -1235,6 +1249,137 @@ let expect_superseded ~verification_id = function
       | Task_wake.Durable_queue_failed _ ) ->
     Alcotest.fail "old rejection still owned delivery"
 
+let test_stale_rejection_cannot_confirm_a_replacement () =
+  with_workspace (fun config ->
+    persist_producer config;
+    let verification_id = "vrf-reused-relation" in
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    let stale = List.hd (pending config) in
+    let newer = {stale with authority = human} in
+    let backlog = ok (Workspace_backlog.read_backlog_r config) in
+    W.write_backlog config {backlog with pending_completion_rejections = [newer]};
+    expect_superseded ~verification_id
+      (Wake.wake_rejected_producer ~config ~item:stale);
+    Alcotest.(check int) "superseded source did not publish" 0 (List.length (queue config));
+    check_rejection_retired config stale;
+    let after = ok (Workspace_backlog.read_backlog_r config) in
+    Alcotest.(check bool) "untouched replacement remains pending" true
+      (after.pending_completion_rejections = [newer] && after.delivered_completion_rejections = []);
+    reconcile config ~delivered:1 ~retained:0;
+    check_rejection config ~verification_id ~authority:human)
+
+let test_rejection_confirmation () =
+  with_workspace (fun config ->
+    persist_producer config;
+    let verification_id = "vrf-exact-rejection" in
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    let item = one_rejection config in
+    ignore (Wake.wake_rejected_producer ~config ~item);
+    check_rejection config ~verification_id ~authority:system;
+    let read () = ok (Workspace_backlog.read_backlog_r config) in
+    let backlog = read () and task = only_task config in
+    let confirm () = Outbox.acknowledge config ~item ~delivery:Queued in
+    let route () = Alcotest.fail "stale authority reached the route" in
+    let refuse snapshot =
+      W.write_backlog config snapshot;
+      let before = read () in
+      Alcotest.(check bool) "no second publication" true
+        (Result.is_error (Outbox.deliver_if_pending config ~item
+          ~deliver:(fun () -> Alcotest.fail "conflict reached queue")));
+      Alcotest.(check bool) "no Task release" true
+        (Result.is_error (W.release_unroutable_rejected_task_r config ~item
+                            ~still_unroutable:route ()));
+      Alcotest.(check bool) "refuse confirmation" true (Result.is_error (confirm ()));
+      Alcotest.(check bool) "preserve the exact backlog" true (read () = before)
+    in
+    List.iter (fun changed -> refuse {backlog with pending_completion_rejections = [changed]})
+      [ {item with reason = "amended verdict"}; {item with producer = "other"}
+      ; {item with committed_at = "2001-01-01T00:00:00Z"} ];
+    refuse {backlog with pending_completion_rejections = [item; {item with task_id = " " ^ task_id}]};
+    refuse {backlog with tasks = []};
+    refuse {backlog with tasks = [task; task]};
+    refuse {backlog with tasks = [{task with task_status = D.Todo}]};
+    refuse {backlog with tasks =
+        [{task with task_status = D.InProgress {assignee="other";started_at=item.committed_at}}]};
+    let deletion : D.task_deletion_receipt =
+      {deletion_id = "deleted"; deleted_task_id = ok (D.task_deletion_task_id_of_string task_id);
+       requested_at = item.committed_at; phase = D.Cleanup_verified} in
+    refuse {backlog with task_deletion_receipts = [deletion]};
+    let approval : D.pending_completion_approval =
+      {task_id; verification_id; producer; authority=system; committed_at=item.committed_at} in
+    refuse {backlog with pending_completion_approvals = [approval]};
+    let other = {item with task_id = "task-043"} in
+    W.write_backlog config {backlog with pending_completion_rejections = [other; item]};
+    Alcotest.(check bool) "valid obligation cannot be discarded" true
+      (Result.is_error (Outbox.acknowledge config ~item
+          ~delivery:(Release_refused {still_unroutable=route})));
+    Alcotest.(check bool) "one confirmation" true (ok (confirm ()) = Acknowledged);
+    let after = read () in
+    Alcotest.(check bool) "only this obligation moved" true
+      (after.pending_completion_rejections=[other] && after.delivered_completion_rejections=[item]);
+    check_rejection_retired config item;
+    Alcotest.(check bool) "no duplicate write" true (read () = after))
+
+(* After queue publication the working-context notification runs outside
+   the backlog lock. Simulate a competing repair there, before the first
+   reconciler can confirm the delivery. *)
+let test_competing_rejection_ack () =
+  with_workspace (fun config ->
+    persist_producer config;
+    let verification_id = "vrf-confirmed-by-peer" in
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    let item = one_rejection config in
+    let peer = ref None in
+    Fun.protect
+      ~finally:(fun () -> Masc.Keeper_working_context_signal.install (fun ~base_path:_ ~keeper_name:_ -> ()))
+      (fun () ->
+        Masc.Keeper_working_context_signal.install (fun ~base_path:_ ~keeper_name ->
+          if String.equal keeper_name producer && Option.is_none !peer then
+            peer := Some (Outbox.acknowledge config ~item ~delivery:Queued));
+        reconcile config ~delivered:0 ~retained:0);
+    Alcotest.(check bool) "the other writer confirmed exactly once" true
+      (!peer = Some (Ok Outbox.Acknowledged));
+    check_rejection config ~verification_id ~authority:system;
+    check_pending config 0;
+    Alcotest.(check bool) "one delivered relation" true
+      ((ok (Workspace_backlog.read_backlog_r config)).delivered_completion_rejections = [item]))
+
+let test_rejection_alias () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-alias" in
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
+    let row = one_rejection config in
+    let item = {row with task_id = " " ^ task_id ^ " "} in
+    let read () = ok (Workspace_backlog.read_backlog_r config) in
+    let original = read () in
+    let blocked snapshot =
+      W.write_backlog config snapshot;
+      let before = read () in
+      let still_unroutable () = Alcotest.fail "an alias reached the route check" in
+      Alcotest.(check bool) "cannot retire ambiguous invalid id" true
+        (Result.is_error (Outbox.acknowledge config ~item
+           ~delivery:(Release_refused {still_unroutable})));
+      Alcotest.(check bool) "no change to the primary" true (read () = before)
+    in
+    let bad = {original with pending_completion_rejections=[item]} in
+    blocked bad;
+    let empty = {bad with tasks=[]} in
+    blocked {empty with pending_completion_rejections=[item; row]};
+    blocked {empty with delivered_completion_rejections=[row]};
+    let approval : D.pending_completion_approval =
+      {task_id; verification_id; producer; authority=human; committed_at=item.committed_at} in
+    blocked {empty with pending_completion_approvals=[approval]};
+    let deletion : D.task_deletion_receipt =
+      {deletion_id="delete"; deleted_task_id=ok (D.task_deletion_task_id_of_string task_id);
+       requested_at=item.committed_at; phase=D.Cleanup_verified} in
+    blocked {empty with task_deletion_receipts=[deletion]};
+    ok (Workspace_task_id.append_archive_tasks config original.tasks);
+    blocked empty)
+
 let test_snapshot_before_resubmit_cannot_enqueue () =
   with_workspace (fun config ->
     persist_producer config;
@@ -1245,9 +1390,7 @@ let test_snapshot_before_resubmit_cannot_enqueue () =
       | [item] -> item | _ -> Alcotest.fail "missing original pending rejection" in
     let new_id = submit_repair config in
     expect_superseded ~verification_id:old_id
-      (Wake.wake_rejected_producer ~config ~producer:snapshot.producer
-        ~task_id:snapshot.task_id ~verification_id:snapshot.verification_id
-        ~reason:snapshot.reason ~authority:snapshot.authority);
+      (Wake.wake_rejected_producer ~config ~item:snapshot);
     Alcotest.(check int) "old snapshot cannot create a queue row" 0 (List.length (queue config));
     check_pending config 0;
     match (only_task config).task_status with
@@ -1262,6 +1405,7 @@ let test_delivered_receipt_remains_current_until_resubmit () =
     let old_id = "vrf-delivered-before-resubmit" in
     prepare_submission config old_id;
     commit config ~authority:system ~verification_id:old_id (D.Verdict_rejected {reason});
+    let snapshot = one_rejection config in
     reconcile config ~delivered:1 ~retained:0;
     check_pending config 0;
     Alcotest.(check bool) "ACK retains current rejection authority" true
@@ -1272,8 +1416,7 @@ let test_delivered_receipt_remains_current_until_resubmit () =
        Alcotest.(check string) "exact delivered receipt" old_id receipt.D.verification_id
      | _ -> Alcotest.fail "ACK did not preserve the delivered relation");
     expect_superseded ~verification_id:old_id
-      (Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id:old_id
-        ~reason ~authority:system);
+      (Wake.wake_rejected_producer ~config ~item:snapshot);
     check_rejection config ~verification_id:old_id ~authority:system;
     let new_id = submit_repair config in
     Alcotest.(check bool) "resubmission retires delivered authority" true
@@ -1282,7 +1425,7 @@ let test_delivered_receipt_remains_current_until_resubmit () =
     Alcotest.(check int) "resubmission retires old receipt" 0
       (List.length backlog.delivered_completion_rejections);
     commit config ~authority:human ~verification_id:new_id (D.Verdict_rejected {reason});
-    ok (Outbox.acknowledge config ~task_id ~verification_id:old_id);
+    check_rejection_retired config snapshot;
     check_pending config 1;
     Alcotest.(check int) "stale ACK cannot install an old receipt" 0
       (List.length (ok (Workspace_backlog.read_backlog_r config)).delivered_completion_rejections);
@@ -1316,8 +1459,7 @@ let test_old_unroutable_snapshot_cannot_release_new_rejection () =
      | Ok (`Released _ | `Release_refused) ->
        Alcotest.fail "old rejection snapshot retained release authority"
      | Error detail -> Alcotest.fail detail);
-    (match W.release_unroutable_rejected_task_r config ~authority:system ~task_id
-       ~producer ~verification_id:old_id ~reason
+    (match W.release_unroutable_rejected_task_r config ~item:snapshot
        ~still_unroutable:(fun () -> Alcotest.fail "old identity reached route/effect check") () with
      | Ok W.Rejection_superseded -> ()
      | Ok (W.Released _ | W.Producer_became_routable
@@ -1339,8 +1481,8 @@ let test_corrupt_primary_blocks_wake_without_changing_queue () =
     let verification_id = "vrf-corrupt-primary-before-ack" in
     prepare_submission config verification_id;
     commit config ~authority:system ~verification_id (D.Verdict_rejected {reason});
-    (match Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
-       ~reason ~authority:system with
+    let item = one_rejection config in
+    (match Wake.wake_rejected_producer ~config ~item with
      | Wake.Delivery
          ( Task_wake.Signaled _ | Task_wake.Durable_deferred _
          | Task_wake.Durable_wake_failed _ ) -> ()
@@ -1357,8 +1499,7 @@ let test_corrupt_primary_blocks_wake_without_changing_queue () =
     let before_backlog = In_channel.with_open_text backlog_path In_channel.input_all in
     let corrupt = "{corrupt authoritative backlog" in
     Out_channel.with_open_text backlog_path (fun out -> output_string out corrupt);
-    (match Wake.wake_rejected_producer ~config ~producer ~task_id ~verification_id
-       ~reason ~authority:system with
+    (match Wake.wake_rejected_producer ~config ~item with
      | Wake.Delivery (Task_wake.Durable_queue_failed _) -> ()
      | Wake.Rejection_superseded _
      | Wake.Delivery
@@ -1501,7 +1642,11 @@ let () =
       ; Alcotest.test_case "a failed release keeps the obligation"
           `Quick test_a_failed_release_keeps_the_obligation
       ; Alcotest.test_case "a release that can never succeed ends the obligation"
-          `Quick test_a_release_that_can_never_succeed_ends_the_obligation
+          `Quick (test_a_release_that_can_never_succeed_ends_the_obligation "task/001")
+      ; Alcotest.test_case "standalone invalid id with padding can retire"
+          `Quick (test_a_release_that_can_never_succeed_ends_the_obligation " task/001 ")
+      ; Alcotest.test_case "invalid id cannot discard a live or archived alias"
+          `Quick test_rejection_alias
       ; Alcotest.test_case "a missing task preserves the conflicting obligation"
           `Quick test_missing_task_preserves_the_conflicting_obligation
       ; Alcotest.test_case "release before acknowledgement replays idempotently"
@@ -1546,6 +1691,12 @@ let () =
       ; Alcotest.test_case "approval codec fails closed" `Quick test_approval_codec_fails_closed
       ; Alcotest.test_case "approval creates no repair" `Quick test_approval_has_no_repair_obligation
       ; Alcotest.test_case "resubmission and stale acknowledgement" `Quick test_resubmit_supersedes_and_stale_ack_preserves_new_rejection
+      ; Alcotest.test_case "rejection confirmation rechecks every field and Task"
+          `Quick test_rejection_confirmation
+      ; Alcotest.test_case "concurrent recovery counts a delivery once"
+          `Quick test_competing_rejection_ack
+      ; Alcotest.test_case "stale rejection cannot confirm a replacement"
+          `Quick test_stale_rejection_cannot_confirm_a_replacement
       ; Alcotest.test_case "old snapshot cannot enqueue after resubmission" `Quick test_snapshot_before_resubmit_cannot_enqueue
       ; Alcotest.test_case "delivered authority retires only on resubmission" `Quick test_delivered_receipt_remains_current_until_resubmit
       ; Alcotest.test_case "competing authority rejection on same verification_id is obsolete" `Quick test_competing_authority_rejection_is_obsolete

@@ -148,7 +148,9 @@ let persistence_check base_path =
         "No Keeper has persisted history yet. Prepare imp before opening its conversation." [Start_imp]
     | _ :: _, _ :: _ -> check Keeper_persistence Invalid
         ("Keeper metadata this build cannot read: " ^ String.concat ", " refused
-         ^ ". The server refuses to boot until the files are repaired; --accept-store-quarantine only permits readable metadata rejected by this build.")
+         ^ ". The server refuses to boot until the files are repaired; "
+         ^ Keeper_store_boot_reconcile.accept_quarantine_argument
+         ^ " only permits readable metadata rejected by this build.")
         [Inspect_configuration]
     | _ :: _, [] -> check Keeper_persistence Satisfied
         ("Persisted Keeper history: " ^ String.concat ", " names

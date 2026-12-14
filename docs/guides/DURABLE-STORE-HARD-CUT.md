@@ -27,6 +27,16 @@ names the stores the flag moves. It also names the stores the flag leaves in
 place for this audit: the `Preflight_only` stores and the Lane Add-on records.
 These checks leave stored data where it is.
 
+`masc restart --accept-store-quarantine` accepts such a refusal in one command.
+It asks the running server to stop, lists the refused files and starts the
+replacement with the flag. The replacement's boot reads the stores again under
+the workspace lease and moves aside what it cannot decode then, so its log
+names the files it moved. A store that cannot be read at all still leaves the
+server running. A file that cannot be moved aside is found only by that boot:
+it refuses, no server is left running, and restart exits 1 with the end of the
+log. Repair what the log names and run the command again; with no server
+running it starts one.
+
 An incompatible `Preflight_only` queue or journal can block Memory writes or
 Librarian progress after the server is already running. The installer does not
 detect whether a build changes a stored format. When stored-data readers change,

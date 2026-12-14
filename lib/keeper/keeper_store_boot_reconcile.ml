@@ -315,6 +315,21 @@ let admit_after_recovery ~recovery_refusals ~accept_quarantine examination =
     Error (recovery_refusals @ List.filter (fun refusal -> not (duplicated refusal)) refusals)
 ;;
 
+(* The flag by which an operator accepts quarantine, on [masc start] and on
+   [masc restart]. Those commands parse this spelling, so the refusal offers
+   the flag they take. *)
+let accept_quarantine_flag = "accept-store-quarantine"
+let accept_quarantine_argument = "--" ^ accept_quarantine_flag
+
+(* The store audit under the name an installation has for it: [bin/dune]
+   gives the helper this [public_name], and the installer and the releases
+   ship it under it. *)
+let validate_stores_command = "masc-deployment-preflight-helper validate-stores"
+
+let run_validate_stores =
+  Printf.sprintf "run `%s` against this base path" validate_stores_command
+;;
+
 (* What [--accept-store-quarantine] reaches and what it leaves, for the
    refusal that offers it, by the names [validate-stores] prints. The
    lists come from [D.reader] and [Lane_addon_store_preflight.Store.all],
@@ -336,25 +351,63 @@ let quarantine_reach =
   let left =
     left @ List.map Lane_addon_store_preflight.name Lane_addon_store_preflight.Store.all
   in
-  [ "--accept-store-quarantine moves aside only files of the stores boot refuses on: "
-    ^ String.concat ", " moved
-  ; "the flag leaves in place these stores, which boot does not refuse on; run \
-     `deployment_preflight_helper validate-stores` against this base path to read them: "
-    ^ String.concat ", " left
+  [ Printf.sprintf
+      "%s moves aside only files of the stores boot refuses on: %s"
+      accept_quarantine_argument
+      (String.concat ", " moved)
+  ; Printf.sprintf
+      "the flag leaves in place these stores, which boot does not refuse on; %s to read them: %s"
+      run_validate_stores
+      (String.concat ", " left)
   ]
+;;
+
+let undecodable_line (u : undecodable) =
+  Printf.sprintf "  %s keeper=%s path=%s: %s" (store_to_string u.store) u.keeper u.path u.rejection
+;;
+
+(* What gets an operator past a refusal. An unavailable store, an unread
+   inventory and a failed move each need a repair, and the first of them
+   present, in this order, names it. Only a refusal made of undecodable files
+   alone can be accepted. *)
+type way_forward =
+  | Repair_unavailable_store
+  | Repair_inventory
+  | Repair_failed_move
+  | Accept_or_repair
+
+let way_forward refusals =
+  let has present = List.exists present refusals in
+  if has (function Unreadable _ -> true | Undecodable _ | Discovery_failed _ | Quarantine_failed _ -> false)
+  then Repair_unavailable_store
+  else if has (function Discovery_failed _ -> true | Undecodable _ | Unreadable _ | Quarantine_failed _ -> false)
+  then Repair_inventory
+  else if has (function Quarantine_failed _ -> true | Undecodable _ | Unreadable _ | Discovery_failed _ -> false)
+  then Repair_failed_move
+  else Accept_or_repair
+;;
+
+let quarantine_offered refusals =
+  match way_forward refusals with
+  | Accept_or_repair -> true
+  | Repair_unavailable_store | Repair_inventory | Repair_failed_move -> false
 ;;
 
 let refusal_to_string undecodable =
   let guidance =
-    if List.exists (function Unreadable _ -> true | Undecodable _ | Discovery_failed _ | Quarantine_failed _ -> false) undecodable
-    then [ "repair the reported store access, file kind, ownership or unavailable current state and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unavailable store" ]
-    else if List.exists (function Discovery_failed _ -> true | Undecodable _ | Unreadable _ | Quarantine_failed _ -> false) undecodable
-    then [ "repair directory access and run `deployment_preflight_helper validate-stores` against this base path before restarting; quarantine cannot bypass an unread inventory" ]
-    else if List.exists (function Quarantine_failed _ -> true | Undecodable _ | Unreadable _ | Discovery_failed _ -> false) undecodable
-    then [ "repair the reported quarantine failure and run `deployment_preflight_helper validate-stores` against this base path before restarting; accepting quarantine does not bypass a failed move" ]
-    else
-      "strip or repair the files and run `deployment_preflight_helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores"
+    match way_forward undecodable with
+    | Accept_or_repair ->
+      Printf.sprintf
+        "strip or repair the files and %s, or start with %s to move them aside and start those keepers with empty stores"
+        run_validate_stores
+        accept_quarantine_argument
       :: quarantine_reach
+    | Repair_unavailable_store ->
+      [ Printf.sprintf "repair the reported store access, file kind, ownership or unavailable current state and %s before restarting; quarantine cannot bypass an unavailable store" run_validate_stores ]
+    | Repair_inventory ->
+      [ Printf.sprintf "repair directory access and %s before restarting; quarantine cannot bypass an unread inventory" run_validate_stores ]
+    | Repair_failed_move ->
+      [ Printf.sprintf "repair the reported quarantine failure and %s before restarting; accepting quarantine does not bypass a failed move" run_validate_stores ]
   in
   String.concat
     "\n"
@@ -363,9 +416,7 @@ let refusal_to_string undecodable =
         (List.length undecodable)
       :: List.map
            (function
-            | Undecodable u ->
-              Printf.sprintf "  %s keeper=%s path=%s: %s"
-                (store_to_string u.store) u.keeper u.path u.rejection
+            | Undecodable u -> undecodable_line u
              | Unreadable failure ->
                Printf.sprintf "  %s keeper=%s path=%s: store unavailable: %s"
                  (store_to_string failure.store) failure.keeper failure.path failure.error
@@ -377,6 +428,22 @@ let refusal_to_string undecodable =
                 (store_to_string failure.store) failure.keeper failure.path failure.error)
            undecodable)
      @ guidance)
+;;
+
+let accepted_quarantine examination =
+  admit ~accept_quarantine:true examination
+  |> Result.map (fun (admitted : examination) ->
+    match admitted.undecodable with
+    | [] -> None
+    | _ :: _ as rows ->
+      Some
+        (String.concat
+           "\n"
+           ((Printf.sprintf
+               "Accepted quarantine: boot moves aside %d store(s) this build cannot read, and those keepers start with empty stores"
+               (List.length rows)
+             :: List.map undecodable_line rows)
+            @ quarantine_reach)))
 ;;
 
 type quarantined =

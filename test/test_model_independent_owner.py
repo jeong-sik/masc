@@ -226,10 +226,15 @@ class OwnerWithoutModel(unittest.TestCase):
                 return False
 
             said = root / 'restart.out'
+            accepted = root / 'accepted-restart.out'
 
-            def replacement():
-                started = re.search(r'Started pid (\d+)', said.read_text() if said.exists() else '')
+            def replacement(output=said):
+                started = re.search(r'Started pid (\d+)', output.read_text() if output.exists() else '')
                 return int(started.group(1)) if started else None
+
+            def command_line(pid):
+                return subprocess.run(['ps', '-ww', '-o', 'command=', '-p', str(pid)],
+                                      capture_output=True, text=True, timeout=30).stdout
 
             with (root / 'server.log').open('wb') as log:
                 process = subprocess.Popen([BINARY, 'start', '--base-path', str(base), '--port', str(port)],
@@ -254,12 +259,33 @@ class OwnerWithoutModel(unittest.TestCase):
                     self.assertIn('Restart left the running server in place', refused.stderr)
                     self.assertIn('keeper_meta', refused.stderr)
                     self.assertIn(str(keeper_meta), refused.stderr)
+                    self.assertIn('run restart again with --accept-store-quarantine', refused.stderr)
                     self.assertIn('Fresh state required', refused.stderr)
                     self.assertEqual(keeper_meta.read_text(), old_meta)
                     self.assertFalse(refused_log.exists())
                     self.assertIsNone(process.poll())
                     self.assertTrue(ready())
                     keeper_meta.unlink()
+                    # A store that cannot be read at all is not the operator's
+                    # to accept. A directory at the file's path is one: restart
+                    # refuses with the flag too, names no flag, and the server
+                    # stays.
+                    keeper_meta.mkdir()
+                    for flags in ([], ['--accept-store-quarantine']):
+                        blocked = subprocess.run(
+                            [BINARY, 'restart', *flags, '--base-path', str(base), '--port', str(port),
+                             '--log', str(refused_log)],
+                            env=env, capture_output=True, text=True, timeout=30,
+                            stdin=subprocess.DEVNULL)
+                        self.assertEqual(blocked.returncode, 1, blocked.stdout + blocked.stderr)
+                        self.assertIn('Restart left the running server in place', blocked.stderr)
+                        self.assertIn('quarantine cannot bypass an unavailable store', blocked.stderr)
+                        self.assertNotIn('--accept-store-quarantine', blocked.stderr)
+                        self.assertNotIn('to stop', blocked.stdout)
+                        self.assertFalse(refused_log.exists())
+                    self.assertIsNone(process.poll())
+                    self.assertTrue(ready())
+                    keeper_meta.rmdir()
                     with said.open('wb') as out:
                         result = subprocess.run([BINARY, 'restart', '--base-path', str(base), '--port', str(port)],
                                                 env=env, stdout=out, stderr=subprocess.PIPE, text=True,
@@ -276,26 +302,55 @@ class OwnerWithoutModel(unittest.TestCase):
                     self.assertIsNotNone(process.wait(timeout=120))
                     self.assertFalse(gone(replacement()), 'the replacement is not running')
                     self.assertTrue(ready())
+                    # Without the flag the replacement is not told to accept
+                    # anything.
+                    self.assertIn('--wait-for-previous-owner', command_line(replacement()))
+                    self.assertNotIn('--accept-store-quarantine', command_line(replacement()))
+                    # The operator accepts the quarantine with the same command.
+                    # The running server is asked to stop and the next one moves
+                    # the file aside as it boots.
+                    keeper_meta.write_text(old_meta)
+                    with accepted.open('wb') as out:
+                        result = subprocess.run(
+                            [BINARY, 'restart', '--accept-store-quarantine',
+                             '--base-path', str(base), '--port', str(port)],
+                            env=env, stdout=out, stderr=subprocess.PIPE, text=True,
+                            timeout=120, stdin=subprocess.DEVNULL)
+                    printed = accepted.read_text()
+                    self.assertEqual(result.returncode, 0, printed + result.stderr)
+                    self.assertIn('moves aside 1 store(s)', printed)
+                    self.assertIn(f'keeper_meta keeper=restart-fixture path={keeper_meta}', printed)
+                    self.assertIn(f'(pid {replacement()}) on port {port} to stop', printed)
+                    self.assertLess(printed.index('moves aside 1 store(s)'), printed.index('to stop'))
+                    self.assertIsNotNone(replacement(accepted), printed)
+                    self.assertNotEqual(replacement(accepted), replacement())
+                    self.assertFalse(keeper_meta.exists(), 'the refused file is still in place')
+                    moved = sorted(keeper_meta.parent.glob(keeper_meta.name + '.rejected-*'))
+                    self.assertEqual(len(moved), 1, [path.name for path in keeper_meta.parent.iterdir()])
+                    self.assertEqual(moved[0].read_text(), old_meta)
+                    self.assertFalse(gone(replacement(accepted)), 'the second replacement is not running')
+                    self.assertTrue(ready())
+                    self.assertIn('--accept-store-quarantine', command_line(replacement(accepted)))
                 finally:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGTERM)
                         try: process.wait(timeout=10)
                         except subprocess.TimeoutExpired:
                             os.killpg(process.pid, signal.SIGKILL); process.wait(timeout=5)
-                    new_pid = replacement()
-                    if new_pid is not None and not gone(new_pid):
-                        try:
-                            os.killpg(new_pid, signal.SIGTERM)
-                        except ProcessLookupError:
-                            pass
-                        deadline = time.monotonic() + 10
-                        while time.monotonic() < deadline and not gone(new_pid):
-                            time.sleep(.1)
-                        if not gone(new_pid):
+                    for new_pid in (replacement(), replacement(accepted)):
+                        if new_pid is not None and not gone(new_pid):
                             try:
-                                os.killpg(new_pid, signal.SIGKILL)
+                                os.killpg(new_pid, signal.SIGTERM)
                             except ProcessLookupError:
                                 pass
+                            deadline = time.monotonic() + 10
+                            while time.monotonic() < deadline and not gone(new_pid):
+                                time.sleep(.1)
+                            if not gone(new_pid):
+                                try:
+                                    os.killpg(new_pid, signal.SIGKILL)
+                                except ProcessLookupError:
+                                    pass
 
 
 if __name__ == '__main__':

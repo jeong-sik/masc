@@ -196,7 +196,7 @@ let host = resolved_host host_argument
 
 (* The spellings of the [masc start] flags a terminal's supervisor hands on
    to the server it starts (RFC-0470 §4.2). *)
-let accept_store_quarantine_flag = "accept-store-quarantine"
+let accept_store_quarantine_flag = Masc.Keeper_store_boot_reconcile.accept_quarantine_flag
 let record_default_flag = "record-default"
 let wait_for_previous_owner_flag = "wait-for-previous-owner"
 let build_provenance_path_flag = "build-provenance-path"
@@ -206,7 +206,9 @@ let build_provenance_inode_flag = "build-provenance-inode"
 
 let accept_store_quarantine =
   let doc =
-    "Let boot move aside every file this build cannot decode in the stores boot refuses on, and start those keepers with empty stores. Without this flag boot refuses to start while such a file exists and prints each path with its rejection (RFC-0420). Files of other stores stay in place, including those only deployment_preflight_helper validate-stores reads. The deployment preflight never passes it: it refuses the same files before the executable is replaced or started."
+    Printf.sprintf
+      "Let boot move aside every file this build cannot decode in the stores boot refuses on, and start those keepers with empty stores. Without this flag boot refuses to start while such a file exists and prints each path with its rejection (RFC-0420). Files of other stores stay in place, including those only %s reads. The deployment preflight never passes it: it refuses the same files before the executable is replaced or started."
+      Masc.Keeper_store_boot_reconcile.validate_stores_command
   in
   Arg.(value & flag & info [ accept_store_quarantine_flag ] ~doc)
 
@@ -1372,8 +1374,9 @@ let mcp_config_cmd =
      neither;
    - the default loopback host — `--host 0.0.0.0` is a deployment asking for a
      server, and the TUI carries no --host to hand it;
-   - no server-deployment flag — build provenance and the store-quarantine
-     override are passed by the deploy path and by nothing else;
+   - no server-deployment flag — build provenance is passed by the deploy
+     path, and the store-quarantine override by an operator who accepts it
+     or by `masc restart` for one; each asks for a server;
    - a `masc-tui` beside this binary or on PATH — the layout install.sh creates.
      A source checkout builds `masc_tui.exe` under a different name and the
      container image ships no TUI at all, so both keep the server they had.
@@ -3224,13 +3227,19 @@ let restart_cmd =
       ~doc:"Append the replacement server's output to $(docv). Defaults to a new \
             masc-start-<UTC time>.log under the workspace's .masc/logs.")
   in
-  let restart base_path port host log_path =
-    Masc_cli_restart.run ~base_path ~port ~host ~log_path
+  let accept_store_quarantine =
+    Arg.(value & flag & info [ accept_store_quarantine_flag ]
+      ~doc:"Start the replacement with this flag: its boot moves aside every file it cannot \
+            decode in the stores boot refuses on, and those keepers start with empty stores. \
+            Without it restart leaves the running server in place while such a file exists.")
+  in
+  let restart base_path port host log_path accept_store_quarantine =
+    Masc_cli_restart.run ~base_path ~port ~host ~log_path ~accept_store_quarantine
   in
   Cmd.v (Cmd.info "restart"
     ~doc:"Ask this workspace's running server to stop gracefully, start the installed build \
           in its place in the background, and wait until it is ready. Nothing is forced down.")
-    Term.(const restart $ base_path $ port $ host $ log_path)
+    Term.(const restart $ base_path $ port $ host $ log_path $ accept_store_quarantine)
 
 let runtime_client_path_cmd =
   let client = Arg.(required & opt (some Masc_cli_client_path.client_arg) None & info ["client"]

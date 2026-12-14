@@ -77,15 +77,15 @@ file:
 ```
 [FATAL] Critical startup failed before readiness; refusing partial BasePath ownership: Keeper persistence preparation failed: boot refused: 1 store(s) this build cannot read
   memory_current keeper=sound path=<base>/.masc/config/keepers/sound.memory-current.json: <path>: invalid JSON: ...
-strip or repair the files and run `deployment_preflight_helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores
+strip or repair the files and run `masc-deployment-preflight-helper validate-stores` against this base path, or start with --accept-store-quarantine to move them aside and start those keepers with empty stores
 --accept-store-quarantine moves aside only files of the stores boot refuses on: keeper meta, official-client session state, memory OS current snapshot, keeper event queue
-the flag leaves in place these stores, which boot does not refuse on; run `deployment_preflight_helper validate-stores` against this base path to read them: gate pending approvals, memory-source current claims, ..., lane-addon bindings, ...
+the flag leaves in place these stores, which boot does not refuse on; run `masc-deployment-preflight-helper validate-stores` against this base path to read them: gate pending approvals, memory-source current claims, ..., lane-addon bindings, ...
 ```
 
 The files are not touched. Two ways forward:
 
 1. Repair or strip the files, then confirm with
-   `deployment_preflight_helper validate-stores --base-path=<base>` and start
+   `masc-deployment-preflight-helper validate-stores --base-path=<base>` and start
    again. This keeps the keeper's memory.
 2. Start with `--accept-store-quarantine`. Each refused file moves to
    `<path>.rejected-<timestamp>` (kept as bytes), and the Keeper starts with an
@@ -94,7 +94,10 @@ The files are not touched. Two ways forward:
    above. A `Preflight_only` store or Lane Add-on record this build cannot
    read stays in place, and its readers meet it after the server starts. Run
    `validate-stores` first to find those. The flag is
-   for one start; do not put it in a launcher. Note: if a store is left in an
+   for one start; do not put it in a launcher. While a server runs,
+   `masc restart --accept-store-quarantine` is that one start: it asks the
+   server to stop, lists the refused files and starts the replacement with the
+   flag. Note: if a store is left in an
    unrecoverable publication state, `--accept-store-quarantine` is also refused;
    repair the store and re-verify with `validate-stores --base-path <base>`
    before starting.
@@ -125,7 +128,7 @@ If `install_persistence` fails, the startup log reports
 reports the `keeper_hitl_gate` section as unavailable with operator action;
 a liveness response alone is not this check. Preserve the pending snapshot and
 log together. With the owning server stopped, repair the reported failure and
-run the same build's `deployment_preflight_helper validate-stores
+run the same build's `masc-deployment-preflight-helper validate-stores
 --base-path=<base>`. An incomplete append-log tail is a refusal requiring owner
 recovery; this read-only command does not trim it. Do not clear an approval
 queue merely to obtain a healthy status: that discards pending authority.

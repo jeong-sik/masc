@@ -148,7 +148,15 @@ let login_client_remedy : Server_account_login.refusal -> string = function
   | Server_account_login.Redirect_not_read _ ->
     "Edit the login client in config.json and run restart again."
 
-let refusal_message ~run_dir ~base_path ~port = function
+(* The start this restart was to make, for an operator who has to make it by
+   hand: with the flag they accepted, [masc start] alone would refuse on the
+   same files. *)
+let start_command ~accept_store_quarantine =
+  if accept_store_quarantine
+  then "masc start " ^ Store_boot.accept_quarantine_argument
+  else "masc start"
+
+let refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine = function
   | Host_not_an_address host ->
     Printf.sprintf "--host %s is not an IP address, and the replacement could not bind it. \
                     Nothing was stopped or started." host
@@ -181,6 +189,13 @@ let refusal_message ~run_dir ~base_path ~port = function
   | Replacement_stores_refused failures ->
     "Restart left the running server in place because the replacement cannot read its stores.\n"
     ^ Store_boot.refusal_to_string failures
+    ^ (if Store_boot.quarantine_offered failures
+       then
+         "\nTo accept the quarantine with this command, run restart again with "
+         ^ Store_boot.accept_quarantine_argument
+         ^ ": the running server is asked to stop, and the replacement moves those files \
+            aside as it starts."
+       else "")
     ^ "\nSee the changelog's Fresh state required entry for the affected store."
   | Replacement_runtime_toml_refused failure ->
     "Restart left the running server in place because the replacement would refuse to \
@@ -210,8 +225,8 @@ let refusal_message ~run_dir ~base_path ~port = function
     Upgrade.departure_sentence listener departure ^ " Nothing was stopped or started."
   | Stop_refused { pid; error = Upgrade.Admin_required } ->
     Printf.sprintf "The stop request was not sent: %s. Stop pid %d yourself (send it SIGTERM \
-                    and wait for it to exit), then run `masc start`."
-      (stop_error_message Upgrade.Admin_required) pid
+                    and wait for it to exit), then run `%s`."
+      (stop_error_message Upgrade.Admin_required) pid (start_command ~accept_store_quarantine)
   | Stop_refused
       { pid = (_ : int);
         error =
@@ -221,10 +236,12 @@ let refusal_message ~run_dir ~base_path ~port = function
     Printf.sprintf "The stop request was not sent: %s." (stop_error_message error)
   | Log_unopenable { path; reason } ->
     Printf.sprintf "The log file %s could not be opened (%s). A server named above as asked \
-                    to stop is shutting down; start one with `masc start`." path reason
+                    to stop is shutting down; start one with `%s`." path reason
+      (start_command ~accept_store_quarantine)
   | Spawn_failed reason ->
     Printf.sprintf "The replacement could not be started (%s). A server named above as asked \
-                    to stop is shutting down; start one with `masc start`." reason
+                    to stop is shutting down; start one with `%s`." reason
+      (start_command ~accept_store_quarantine)
 
 let default_log_path ~base_path =
   let now = Unix.gmtime (Unix.gettimeofday ()) in
@@ -327,11 +344,40 @@ let build_summary ~clock ~port =
   | Some version, None -> "masc " ^ version
   | None, (_ : string option) -> "masc"
 
-let check_replacement_stores ~base_path =
-  Store_boot.examine_refusing_stores ~base_path
-  |> Store_boot.admit ~accept_quarantine:false
-  |> Result.map (fun (_ : Store_boot.examination) -> ())
+(* What the check before the stop found, as the operator's acceptance leaves
+   it. *)
+type store_check =
+  | Stores_read
+  | Quarantine_accepted of string option
+      (* The files the replacement's boot moves aside, as
+         [Store_boot.accepted_quarantine] lists them; none when every store
+         read. *)
+
+let check_replacement_stores ~base_path ~accept_store_quarantine =
+  let examination = Store_boot.examine_refusing_stores ~base_path in
+  (if accept_store_quarantine
+   then
+     Store_boot.accepted_quarantine examination
+     |> Result.map (fun moves -> Quarantine_accepted moves)
+   else
+     Store_boot.admit ~accept_quarantine:false examination
+     |> Result.map (fun (_ : Store_boot.examination) -> Stores_read))
   |> Result.map_error (fun refusals -> Replacement_stores_refused refusals)
+
+(* The lines about an accepted quarantine, each ended. The running server
+   still writes its stores, and the replacement reads them again under the
+   workspace lease, so what it moves can differ from this list. Its log has
+   the list of what it moved. *)
+let accepted_quarantine_lines = function
+  | Stores_read -> ""
+  | Quarantine_accepted (Some moves) ->
+    moves
+    ^ "\nThe replacement reads the stores again as it starts; its log names what it moved.\n"
+  | Quarantine_accepted None ->
+    Printf.sprintf
+      "Accepted quarantine: every store boot refuses on reads now. The replacement starts \
+       with %s all the same; its log names anything it moves aside.\n"
+      Store_boot.accept_quarantine_argument
 
 (* The replacement is spawned with this process's environment and BasePath, so
    the settings loaded here, runtime.toml and the environment it judges, are
@@ -362,18 +408,25 @@ let check_replacement_login_clients ~base_path ~host ~port =
     ~bind_port:port
   |> Result.map_error (fun refusal -> Replacement_login_refused refusal)
 
-let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
+let replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quarantine =
   let open Result.Syntax in
   let* () = check_host host in
   let* incumbent = observe ~clock ~run_dir ~base_path ~port in
   let* wait_flag =
     match incumbent with
     | Nothing_running ->
-      Printf.printf "%s Starting a server on port %d.\n%!"
-        (Upgrade.owner_sentence ~lease_dir:run_dir ~base_path ~port Upgrade.Unowned) port;
+      (* No server holds the stores, so restart reads none of them: boot is
+         the judge, as it is of every start with nothing to replace. *)
+      Printf.printf "%s Starting a server on port %d%s.\n%!"
+        (Upgrade.owner_sentence ~lease_dir:run_dir ~base_path ~port Upgrade.Unowned) port
+        (if accept_store_quarantine
+         then
+           Printf.sprintf " with %s; its log names anything it moves aside"
+             Store_boot.accept_quarantine_argument
+         else "");
       Ok []
     | This_workspace { version; pid } ->
-      let* () = check_replacement_stores ~base_path in
+      let* store_check = check_replacement_stores ~base_path ~accept_store_quarantine in
       let* () = check_replacement_runtime_toml ~base_path in
       let* () = check_replacement_login_clients ~base_path ~host ~port in
       let* () =
@@ -381,11 +434,22 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
         |> Result.map_error (fun error -> Stop_refused { pid; error })
       in
       let named = match version with Some version -> " masc " ^ version | None -> "" in
-      Printf.printf "Asked%s (pid %d) on port %d to stop.\n%!" named pid port;
+      (* One write, after the stop request went out: a quarantine is named
+         only when a replacement follows, and a reader that closes stdout
+         after its first line does not end restart between the stop and the
+         start. *)
+      Printf.printf "%sAsked%s (pid %d) on port %d to stop.\n%!"
+        (accepted_quarantine_lines store_check) named pid port;
       Ok [ "--wait-for-previous-owner" ]
+  in
+  let quarantine_flag =
+    if accept_store_quarantine
+    then [ Store_boot.accept_quarantine_argument ]
+    else []
   in
   let argv =
     (Sys.executable_name :: "start" :: wait_flag)
+    @ quarantine_flag
     @ [ "--base-path"; base_path; "--port"; string_of_int port; "--host"; host ]
   in
   let* log_fd = open_log log_path in
@@ -410,9 +474,21 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
     Printf.eprintf "pid %d %s before it was ready. Last lines of %s:\n%!"
       pid ending log_path;
     List.iter (Printf.eprintf "  %s\n") (log_tail log_path);
+    (* Who holds the workspace now, as the kernel says. This replacement is
+       gone; whether a server asked to stop has exited, or another process
+       took the workspace meanwhile, is read and not assumed. *)
+    prerr_endline
+      (match Upgrade.owner ~run_dir ~base_path ~port with
+       | Ok owner -> Upgrade.owner_sentence ~lease_dir:run_dir ~base_path ~port owner
+       | Error unread ->
+         Printf.sprintf "The owner of %s could not be checked (%s)." base_path
+           (Server_startup_takeover.owner_capture_error_to_string unread));
+    prerr_endline
+      "Run this command again once the reason in the log is resolved: with no server \
+       running it starts one.";
     Ok 1
 
-let run ~base_path ~port ~host ~log_path =
+let run ~base_path ~port ~host ~log_path ~accept_store_quarantine =
   match Unix.realpath base_path with
   | exception Unix.Unix_error (error, _, _) ->
     Printf.eprintf "Workspace %s could not be resolved (%s). Nothing was stopped or started.\n"
@@ -431,14 +507,15 @@ let run ~base_path ~port ~host ~log_path =
       let log_path = Option.value log_path ~default:(default_log_path ~base_path) in
       (match
          Masc_cli_owner_upgrade.with_http (fun _sw clock ->
-           replace ~clock ~run_dir ~base_path ~port ~host ~log_path)
+           replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quarantine)
        with
        | Ok code -> code
        | Error refusal ->
-         prerr_endline (refusal_message ~run_dir ~base_path ~port refusal);
+         prerr_endline
+           (refusal_message ~run_dir ~base_path ~port ~accept_store_quarantine refusal);
          1
        | exception (Unix.Unix_error _ | Sys_error _ as error) ->
          Printf.eprintf "Restart stopped: %s. A server named above as asked to stop is \
-                         shutting down; start one with `masc start`.\n"
-           (Printexc.to_string error);
+                         shutting down; start one with `%s`.\n"
+           (Printexc.to_string error) (start_command ~accept_store_quarantine);
          1)

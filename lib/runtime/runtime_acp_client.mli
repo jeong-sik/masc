@@ -21,6 +21,22 @@ val all_drivers : driver list
 val driver_to_string : driver -> string
 val driver_of_string : string -> driver option
 
+(** Where a host of a driver keeps the sessions it saves. *)
+type session_home =
+  | Server_home
+      (** Under the masc server's own home: Kimi Code under [KIMI_CODE_HOME]
+          or [~/.kimi-code], Mistral Vibe under [VIBE_HOME] or [~/.vibe].
+          Every host of the driver, whoever it ran for, saves there. *)
+  | Home_of_the_host
+      (** In a folder made for the one host and removed with it: Grok
+          Build's [HOME], Antigravity's [--gemini-dir]. *)
+  | Home_from_the_caller
+      (** In the HOME the caller of {!start} passes, else in a folder made
+          for the host (Muse Code). A Keeper's comes from its base path and
+          name. *)
+
+val session_home : driver -> session_home
+
 (** Whether the host may use the content of its sessions to train future
     models. Only [Muse_code] has the setting; the host reads it from the
     operator's settings unless the process is started with
@@ -875,9 +891,30 @@ val create_isolated_workspace
   -> unit
   -> (string, error) result
 (** Create a canonicalized, [0700], PID-tagged empty workspace directory bound
-    to [sw] (removed automatically on switch release). Use as ACP [cwd] for
-    [Native_none] / [Deny_all] turns so official CLIs that auto-allow reads
-    inside [cwd] can never access workspace state or [.masc/]. *)
+    to [sw] (removed automatically on switch release; a removal that fails is
+    logged). Use as ACP [cwd] for [Native_none] / [Deny_all] turns so
+    official CLIs that auto-allow reads inside [cwd] can never access
+    workspace state or [.masc/]. *)
+
+(** A folder made for one host that its removal left, and why. *)
+type folder_left =
+  { path : string
+  ; detail : string
+  }
+
+val folder_left_to_string : folder_left -> string
+
+(** The removal of every folder made for one host: [Error] lists, oldest
+    first, the folders that stayed. *)
+type host_folders = (unit, folder_left * folder_left list) result
+
+(** What one host's process did, as {!start}'s [on_host_event] hears it. *)
+type host_event =
+  | Host_began  (** The fiber that spawns and reaps the child started. *)
+  | Host_ended of host_folders
+      (** That fiber ended: the child was reaped, or never spawned, and the
+          folders made for the host were removed after it, with this
+          result. *)
 
 val start
   :  sw:Eio.Switch.t
@@ -889,6 +926,8 @@ val start
   -> ?native_posture:Runtime_native_tools.posture
   -> ?grok_host_use:Runtime_grok_home.host_use
   -> ?muse_home:string
+  -> ?remove_with_host:string list
+  -> ?on_host_event:(host_event -> unit)
   -> unit
   -> (t, error) result
 (** Spawn the persistent ACP CLI child under [sw], register cleanup on [sw],
@@ -924,7 +963,21 @@ val start
     and {!Runtime_muse_home.prepare} places the links to the operator's
     sign-in in that [HOME] first; a [HOME] it cannot prepare returns
     [Invalid_config] with nothing spawned. Other drivers ignore
-    [muse_home]. *)
+    [muse_home].
+
+    The folders made for one host are its [--gemini-dir] (Antigravity), the
+    [HOME] made for a Grok Build host or a Muse Code host given no
+    [muse_home], and [remove_with_host], folders the caller made for this
+    host alone. Once the host's fiber has reaped the child (or never spawned
+    it), they are removed, the result goes to [on_host_event] as
+    [Host_ended], and only then can {!close_awaiting_reap} return it. A host
+    whose child is never reaped keeps them. A start that fails before it
+    forks that fiber sends no event; the folders it made itself go with
+    [sw], and [remove_with_host] stays the caller's. [on_host_event] runs on
+    that fiber and must not raise. A removal that raises anything but a file
+    system error leaves its folder, with the exception as its detail, and
+    the fiber raises that exception after the reap is resolved, which fails
+    [sw]. *)
 
 val driver : t -> driver
 val mcp_server_isolation : t -> mcp_server_isolation
@@ -1053,8 +1106,24 @@ val prompt
 val cancel : t -> session_id:string -> unit
 (** Send a best-effort [session/cancel] notification for [session_id]. *)
 
+(** How a closed host ended. *)
+type close_outcome =
+  | Closed  (** The child was reaped and every folder made for the host removed. *)
+  | Child_not_reaped
+      (** The child was not reaped within the client's reap grace plus one
+          second. It may still run and write in its folders, which stay
+          until it is reaped. *)
+  | Host_folders_left of folder_left * folder_left list
+      (** The child was reaped, but these folders made for the host stayed. *)
+
 val close : t -> unit
-(** Gracefully close stdin and stop the persistent child process. Idempotent. *)
+(** Gracefully close stdin and stop the persistent child process. Idempotent.
+    Waits for the child as {!close_awaiting_reap} does and logs a child that
+    outlived the wait; a folder left is logged where its removal failed. *)
+
+val close_awaiting_reap : t -> close_outcome
+(** {!close}, and how the host ended. A later call waits for the same child
+    again. *)
 
 (** {1 Pure helpers exposed for testing} *)
 

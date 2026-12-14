@@ -1,0 +1,777 @@
+(** One Slack guest walk (RFC a-keeper-answers-its-slack-guests §3.3, §6) on
+    a fake Claude Code CLI: the answer comes back, the host Keeper's files are
+    the same bytes before and after, and the walk base and its config folders
+    are gone whichever way the walk ends. The fake CLI makes a config folder
+    for its walk base the way an official client's workspace would be made,
+    so the clean-up has something to remove. *)
+
+open Alcotest
+open Masc
+
+module Conversation = Keeper_slack_guest_conversation
+module Parts = Keeper_slack_guest_walk_parts
+module Walk = Keeper_slack_guest_walk
+
+let host_name = "claude-fixture"
+
+let shell_quote value =
+  "'" ^ String.concat "'\"'\"'" (String.split_on_char '\'' value) ^ "'"
+;;
+
+let auth_subscription =
+  {|{"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"team","apiProvider":"firstParty"}|}
+;;
+
+let assistant text =
+  Printf.sprintf
+    {|{"type":"assistant","parent_tool_use_id":null,"session_id":"__SESSION__","uuid":"assistant-guest","message":{"role":"assistant","model":"claude-fixture","content":[{"type":"text","text":%S}]}}|}
+    text
+;;
+
+let result text =
+  Printf.sprintf
+    {|{"type":"result","subtype":"success","is_error":false,"session_id":"__SESSION__","uuid":"turn-guest","result":%S,"api_error_status":null}|}
+    text
+;;
+
+let prompt_too_long_result =
+  {|{"type":"result","subtype":"success","is_error":true,"session_id":"__SESSION__","uuid":"turn-overflow-1","result":"Prompt is too long · the request is ~250000 tokens (limit 200000)","api_error_status":400,"terminal_reason":"prompt_too_long"}|}
+;;
+
+(* What the fake CLI does once it has made the config folder. *)
+type turn =
+  | Answer of string list  (** Answers the turn with these frames. *)
+  | Exit_before_initialize  (** Exits 1 before the turn starts. *)
+  | Sleep_before_initialize  (** Waits, as a client that never answers. *)
+
+(* The fake CLI makes the config folder of its cwd, the walk base, where
+   {!Keeper_native_cwd.base_folder} names it:
+   [<config_dir>/official-clients/<sha256 of the canonical base>]. It writes
+   that folder's path to [cwd_marker] once it is made. The walk removes the
+   folder only if its own name for it is the same. The prompt the CLI reads
+   is appended to [cwd_marker ^ ".prompt"]. The names of the Keepers whose
+   official-client session store lies under its cwd, the name the lane ran
+   it under, go to [cwd_marker ^ ".names"], one a line. *)
+let state_dirname =
+  match Keeper_official_client_paths.state_dir ~base_path:"/" ~keeper_name:host_name with
+  | Ok dir -> Filename.basename dir
+  | Error detail -> failwith detail
+;;
+
+let plant =
+  String.concat
+    "; "
+    [ "import hashlib, os, sys"
+    ; "base = os.path.realpath(os.getcwd())"
+    ; "folder = os.path.join(sys.argv[1], 'official-clients', \
+       hashlib.sha256(base.encode()).hexdigest())"
+    ; "workspace = os.path.join(folder, 'acp-workspaces', 'guest')"
+    ; "os.makedirs(workspace, mode=0o700, exist_ok=True)"
+    ; "open(os.path.join(workspace, 'state'), 'w').write('x')"
+    ; "names = sorted(os.path.basename(root) for root, dirs, _ in os.walk(base) \
+       if " ^ Printf.sprintf "%S" state_dirname ^ " in dirs)"
+    ; "open(sys.argv[2] + '.names', 'w').write('\\n'.join(names))"
+    ; "open(sys.argv[2], 'w').write(folder)"
+    ]
+;;
+
+let fixture_script ~config_dir ~cwd_marker turn =
+  let path = Filename.temp_file "masc-guest-walk-claude-" ".sh" in
+  let lines =
+    [ "#!/bin/sh"
+    ; "set -eu"
+    ; "case \" $* \" in *\" auth status \"*)"
+    ; "  printf '%s\\n' " ^ shell_quote auth_subscription
+    ; "  exit 0"
+    ; "  ;;"
+    ; "esac"
+    ; "session=''"
+    ; "for arg in \"$@\"; do"
+    ; "  case \"$arg\" in"
+    ; "    --session-id=*) session=${arg#--session-id=} ;;"
+    ; "    --resume=*) session=${arg#--resume=} ;;"
+    ; "  esac"
+    ; "done"
+    ; "[ -n \"$session\" ] || exit 94"
+    ; "python3 -c "
+      ^ shell_quote plant
+      ^ " "
+      ^ shell_quote config_dir
+      ^ " "
+      ^ shell_quote cwd_marker
+    ; "emit() { printf '%s\\n' \"$1\" | sed \"s/__SESSION__/$session/g\"; }"
+    ]
+    @ (match turn with
+       | Exit_before_initialize -> [ "exit 1" ]
+       | Sleep_before_initialize -> [ "exec sleep 60" ]
+       | Answer frames ->
+         [ "IFS= read -r initialize"
+         ; "request_id=$(printf '%s' \"$initialize\" | sed -n \
+            's/.*\"request_id\":\"\\([^\"]*\\)\".*/\\1/p')"
+         ; "[ -n \"$request_id\" ] || exit 95"
+         ; "printf \
+            '{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"%s\",\"response\":{}}}\\n' \
+            \"$request_id\""
+         ; "IFS= read -r user_message"
+         ; "printf '%s\\n' \"$user_message\" >> " ^ shell_quote (cwd_marker ^ ".prompt")
+         ]
+         @ List.map (fun frame -> "emit " ^ shell_quote frame) frames
+         @ [ "while IFS= read -r ignored; do :; done" ])
+  in
+  Out_channel.with_open_bin path (fun output ->
+    List.iter (fun line -> output_string output (line ^ "\n")) lines);
+  Unix.chmod path 0o700;
+  path
+;;
+
+let claude_runtime_toml cli_path =
+  Printf.sprintf
+    "[providers.claude]\n\
+     protocol = \"claude-code\"\n\
+     command = %S\n\
+     \n\
+     [models.claude]\n\
+     api-name = \"claude-fixture\"\n\
+     max-context = 200000\n\
+     tools-support = true\n\
+     \n\
+     [claude.claude]\n\
+     \n\
+     [runtime]\n\
+     default = \"claude.claude\"\n"
+    cli_path
+;;
+
+let exists path =
+  match Unix.lstat path with
+  | (_ : Unix.stats) -> true
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
+;;
+
+let read_file path = In_channel.with_open_bin path In_channel.input_all
+
+let contains ~sub text =
+  let n = String.length sub in
+  let rec at i =
+    i + n <= String.length text && (String.equal (String.sub text i n) sub || at (i + 1))
+  in
+  at 0
+;;
+
+let with_temp_dir prefix f =
+  let dir = Filename.temp_dir prefix "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree dir) (fun () -> f dir)
+;;
+
+(* Every path under [root] except [skip] and what is under it, with each
+   file's bytes and each link's target, sorted. *)
+let snapshot ~skip root =
+  let rec walk relative acc =
+    let path = if relative = "" then root else Filename.concat root relative in
+    if String.equal path skip
+    then acc
+    else (
+      match Unix.lstat path with
+      | { Unix.st_kind = Unix.S_DIR; _ } ->
+        Sys.readdir path
+        |> Array.to_list
+        |> List.fold_left
+             (fun acc name ->
+                walk (if relative = "" then name else Filename.concat relative name) acc)
+             ((relative ^ "/", "") :: acc)
+      | { Unix.st_kind = Unix.S_LNK; _ } -> (relative, "-> " ^ Unix.readlink path) :: acc
+      | { Unix.st_kind = Unix.S_REG; _ } -> (relative, read_file path) :: acc
+      | { Unix.st_kind = Unix.S_CHR | Unix.S_BLK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
+        (relative, "special") :: acc)
+  in
+  List.sort compare (walk "" [])
+;;
+
+let key_exn () =
+  match
+    Conversation.key
+      ~engine_name:host_name
+      ~team_id:"T0001"
+      ~channel_id:"C0001"
+      ~thread:(Conversation.Thread "1712345678.000100")
+  with
+  | Ok key -> key
+  | Error error -> failf "key refused: %s" (Conversation.key_error_to_string error)
+;;
+
+let turn_exn ~text ~ts =
+  match Conversation.turn ~text ~ts with
+  | Ok turn -> turn
+  | Error error -> failf "turn refused: %s" (Conversation.turn_error_to_string error)
+;;
+
+let walks_dir ~base_path =
+  Filename.concat (Conversation.guests_dir ~base_path ~engine_name:host_name) "walks"
+;;
+
+let entries dir = if exists dir then Array.to_list (Sys.readdir dir) else []
+
+(* Runs [f] in an Eio context with the runtimes of [toml], by default the
+   fake CLI as runtime [claude.claude]. *)
+let with_runtime ?toml ~cli_path f =
+  let runtime_path = Filename.temp_file "masc-guest-walk-runtime-" ".toml" in
+  Out_channel.with_open_bin runtime_path (fun output ->
+    output_string
+      output
+      (match toml with
+       | Some toml -> toml
+       | None -> claude_runtime_toml cli_path));
+  let runtime_snapshot = Runtime.For_testing.snapshot () in
+  Fun.protect
+    ~finally:(fun () ->
+      Runtime.For_testing.restore runtime_snapshot;
+      Sys.remove runtime_path)
+    (fun () ->
+       Eio_main.run (fun env ->
+         Eio.Switch.run (fun sw ->
+           Eio_context.set_env env;
+           Eio_context.with_test_env
+             ~net:(Eio.Stdenv.net env)
+             ~clock:(Eio.Stdenv.clock env)
+             ~mono_clock:(Eio.Stdenv.mono_clock env)
+             ~sw
+             (fun () ->
+                match Runtime.init_default ~config_path:runtime_path with
+                | Error error -> fail error
+                | Ok () -> f env))))
+;;
+
+let run_walk
+    ~base_path
+    ~config_dir
+    ?(runtime_id = "claude.claude")
+    ?(walk_id = "walk-1")
+    ?(text = "GUEST GOAL")
+    ()
+  =
+  Walk.run
+    ~base_path
+    ~config_dir:(Some config_dir)
+    ~host:(Parts.operator_host ~keeper_name:host_name)
+    ~runtime_id
+    ~persona:"HOST PERSONA"
+    ~key:(key_exn ())
+    ~guest:(turn_exn ~text ~ts:"1712345679.000200")
+    ~walk_id
+;;
+
+(* A host, a config directory, and a fake CLI that makes the walk's config
+   folder and then does [turn]. [f] gets the paths and the marker. *)
+let with_walk_fixture turn f =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      with_temp_dir "masc-guest-walk-marks-" (fun marks ->
+        let cwd_marker = Filename.concat marks "cwd" in
+        let cli_path = fixture_script ~config_dir ~cwd_marker turn in
+        Fun.protect
+          ~finally:(fun () -> Sys.remove cli_path)
+          (fun () -> f ~base_path ~config_dir ~cwd_marker ~cli_path))))
+;;
+
+(* The config folder the fake CLI made for the walk base it ran in. *)
+let planted_folder ~cwd_marker =
+  check bool "the fake CLI made the walk's config folder" true (exists cwd_marker);
+  read_file cwd_marker
+;;
+
+let check_nothing_left ~base_path ~cwd_marker (outcome : Walk.outcome) =
+  (match outcome.cleanup with
+   | Ok () -> ()
+   | Error failure -> failf "clean-up left: %s" (Walk.cleanup_failure_to_string failure));
+  check (list string) "no walk base is left" [] (entries (walks_dir ~base_path));
+  check bool "the walk's config folder is gone" false
+    (exists (planted_folder ~cwd_marker))
+;;
+
+let failure_label = function
+  | Ok answer -> "an answer: " ^ (answer : Walk.answer :> string)
+  | Error failure -> Walk.failure_to_string failure
+;;
+
+(* The host Keeper's stores that a turn of its own writes outside the
+   official-client session: its canonical turns, external attention and turn
+   log. The ones the host's turn did not write get bytes of their own, so
+   each is there to be left alone. *)
+let host_stores ~base_path =
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  let stores =
+    [ Keeper_canonical_turn_store.db_path ~keepers_dir ~keeper_id:host_name
+    ; Keeper_external_attention.attention_path ~base_path ~keeper_name:host_name
+    ; Keeper_turn_log_store.path_for_keepers_dir ~keepers_dir ~keeper_id:host_name
+    ]
+  in
+  let under root path = String.starts_with ~prefix:(root ^ Filename.dir_sep) path in
+  List.iter
+    (fun path ->
+       (* A config dir from the environment would put a store outside the
+          test's folders, and this writes there. *)
+       if not (under base_path path || under (Unix.realpath base_path) path)
+       then failf "a host store outside the test's base path: %s" path;
+       if not (exists path)
+       then (
+         Fs_compat.mkdir_p (Filename.dirname path);
+         Out_channel.with_open_bin path (fun output -> output_string output ("HOST " ^ path))))
+    stores;
+  stores
+;;
+
+(* Every folder that holds a host store, the base path and the config
+   directory, each by its bytes, so a walk that wrote anywhere the host
+   reads shows. The walks folder is the walk's. *)
+let host_snapshot ~skip ~base_path ~config_dir stores =
+  List.sort_uniq String.compare (base_path :: config_dir :: List.map Filename.dirname stores)
+  |> List.map (fun root -> root, snapshot ~skip root)
+;;
+
+let test_a_walk_answers_and_leaves_the_host_as_it_was () =
+  with_walk_fixture
+    (Answer [ assistant "GUEST ANSWER"; result "GUEST ANSWER" ])
+    (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
+       Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
+       (match
+          Conversation.append
+            ~base_path
+            (key_exn ())
+            { guest = turn_exn ~text:"EARLIER GUEST QUESTION" ~ts:"1712345678.000100"
+            ; keeper = turn_exn ~text:"EARLIER KEEPER ANSWER" ~ts:"1712345678.000150"
+            }
+        with
+        | Ok () -> ()
+        | Error error -> failf "append: %s" (Conversation.error_to_string error));
+       let skip = walks_dir ~base_path in
+       let before, config_after, outcome =
+         with_runtime ~cli_path (fun env ->
+           (* The host's own turn first, so its session store, turn records
+              and official-client folders exist for the walk to leave
+              alone. *)
+           (match
+              Eio.Switch.run (fun sw ->
+                Keeper_turn_driver.run_named
+                  ~input_source:(Keeper_request_source.Keeper_history { trace_id = "host-trace" })
+                  ~walk_owner:Keeper_turn_driver.One_shot_walk
+                  ~runtime_id:"claude.claude"
+                  ~keeper_name:host_name
+                  ~base_path
+                  ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+                  ~goal:"HOST TURN"
+                  ~system_prompt:"host system prompt"
+                  ~agent_core_tools:[]
+                  ~raw_trace:None
+                  ~sw
+                  ~net:(Eio.Stdenv.net env)
+                  ())
+            with
+            | Ok (_ : Keeper_turn_driver.named_run_result) -> ()
+            | Error error -> failf "host turn: %s" (Agent_core.Error.to_string error));
+           Sys.remove (cwd_marker ^ ".prompt");
+           check (list string) "the host's turn ran under the host's name" [ host_name ]
+             (String.split_on_char '\n' (read_file (cwd_marker ^ ".names")));
+           let stores = host_stores ~base_path in
+           let snapshot () = host_snapshot ~skip ~base_path ~config_dir stores in
+           let before = snapshot () in
+           let outcome = run_walk ~base_path ~config_dir () in
+           before, snapshot (), outcome)
+       in
+       (match outcome.result with
+        | Ok answer -> check string "the answer" "GUEST ANSWER" (answer :> string)
+        | Error _ as result -> failf "no answer: %s" (failure_label result));
+       check bool "the conversation read to its first row" true
+         (Option.is_none outcome.stopped_at);
+       check_nothing_left ~base_path ~cwd_marker outcome;
+       List.iter2
+         (fun (root, before) (_, after) ->
+            check (list (pair string string)) ("the same bytes under " ^ root) before after)
+         before
+         config_after;
+       let walk_base =
+         match Parts.guest_walk_base ~base_path ~keeper_name:host_name ~walk_id:"walk-1" with
+         | Ok walk_base -> walk_base
+         | Error detail -> failf "walk base: %s" detail
+       in
+       let walk_names = String.split_on_char '\n' (read_file (cwd_marker ^ ".names")) in
+       check (list string) "the walk ran under its throwaway name"
+         [ Parts.throwaway_keeper_name walk_base ] walk_names;
+       check bool "the walk never ran under the host's name" false (List.mem host_name walk_names);
+       let prompt = read_file (cwd_marker ^ ".prompt") in
+       check bool "the walk sent the earlier exchange" true
+         (contains ~sub:"EARLIER GUEST QUESTION" prompt
+          && contains ~sub:"EARLIER KEEPER ANSWER" prompt);
+       check bool "the walk sent the guest's message" true (contains ~sub:"GUEST GOAL" prompt))
+;;
+
+let test_a_failed_walk_still_removes_what_it_made () =
+  with_walk_fixture Exit_before_initialize (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
+    let outcome = with_runtime ~cli_path (fun _env -> run_walk ~base_path ~config_dir ()) in
+    (match outcome.result with
+     | Error (Walk.Walk_failed _) -> ()
+     | result -> failf "expected a walk failure, got %s" (failure_label result));
+    check_nothing_left ~base_path ~cwd_marker outcome)
+;;
+
+let test_a_blank_answer_is_its_own_failure () =
+  with_walk_fixture
+    (Answer [ assistant " \n "; result " \n " ])
+    (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
+       let outcome = with_runtime ~cli_path (fun _env -> run_walk ~base_path ~config_dir ()) in
+       (match outcome.result with
+        | Error Walk.Blank_answer -> ()
+        | result -> failf "expected a blank answer, got %s" (failure_label result));
+       check_nothing_left ~base_path ~cwd_marker outcome)
+;;
+
+let test_a_size_refusal_is_its_own_failure () =
+  with_walk_fixture
+    (Answer [ prompt_too_long_result ])
+    (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
+       let outcome = with_runtime ~cli_path (fun _env -> run_walk ~base_path ~config_dir ()) in
+       (match outcome.result with
+        | Error (Walk.Size_refused _) -> ()
+        | result -> failf "expected a size refusal, got %s" (failure_label result));
+       check_nothing_left ~base_path ~cwd_marker outcome)
+;;
+
+(* The walk is cancelled while its client has not answered: the clean-up
+   still runs, uncancelled, and the cancellation goes on. *)
+let test_a_cancelled_walk_still_removes_what_it_made () =
+  with_walk_fixture Sleep_before_initialize (fun ~base_path ~config_dir ~cwd_marker ~cli_path ->
+    let walk_ended = ref `Still_running in
+    let ended =
+      with_runtime ~cli_path (fun env ->
+        let clock = Eio.Stdenv.clock env in
+        Eio.Fiber.first
+          (fun () ->
+             match run_walk ~base_path ~config_dir () with
+             | (_ : Walk.outcome) ->
+               walk_ended := `Returned;
+               `Walk_returned
+             | exception (Eio.Cancel.Cancelled _ as exn) ->
+               walk_ended := `Raised_cancelled;
+               raise exn)
+          (fun () ->
+             let rec wait tries =
+               if exists cwd_marker
+               then `Cancelled_the_walk
+               else if tries = 0
+               then fail "the fake CLI never started"
+               else (
+                 Eio.Time.sleep clock 0.05;
+                 wait (tries - 1))
+             in
+             wait 600))
+    in
+    (match ended with
+     | `Cancelled_the_walk -> ()
+     | `Walk_returned -> fail "the walk returned before it was cancelled");
+    (match !walk_ended with
+     | `Raised_cancelled -> ()
+     | `Returned -> fail "the cancelled walk returned an outcome"
+     | `Still_running -> fail "the cancelled walk had not ended");
+    check (list string) "no walk base is left" [] (entries (walks_dir ~base_path));
+    check bool "the walk's config folder is gone" false
+      (exists (planted_folder ~cwd_marker)))
+;;
+
+let test_a_used_walk_id_is_refused_and_its_base_kept () =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      let walk_base = Filename.concat (walks_dir ~base_path) "walk-1" in
+      Fs_compat.mkdir_p walk_base;
+      let kept = Filename.concat walk_base "kept" in
+      Out_channel.with_open_bin kept (fun output -> output_string output "x");
+      let outcome = Eio_main.run (fun _env -> run_walk ~base_path ~config_dir ()) in
+      (match outcome.result with
+       | Error (Walk.Walk_base_unmade { path; detail = _ }) ->
+         check string "the base that exists" walk_base path
+       | result -> failf "expected the used base to be refused, got %s" (failure_label result));
+      check bool "nothing to clean" true (Result.is_ok outcome.cleanup);
+      check bool "the other walk's file stays" true (exists kept)))
+;;
+
+let test_a_walk_id_outside_the_walks_folder_is_refused () =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      let outcome =
+        Eio_main.run (fun _env -> run_walk ~base_path ~config_dir ~walk_id:"../escape" ())
+      in
+      (match outcome.result with
+       | Error (Walk.Walk_base_refused _) -> ()
+       | result -> failf "expected the walk id to be refused, got %s" (failure_label result));
+      check (list string) "nothing was made" [] (entries (walks_dir ~base_path))))
+;;
+
+(* A leftover base and the config folder its path names, as a walk the
+   server stopped leaves them. *)
+let plant_leftover ~base_path ~config_dir ~walk_id =
+  let walk_base =
+    match Parts.guest_walk_base ~base_path ~keeper_name:host_name ~walk_id with
+    | Ok walk_base -> (walk_base :> string)
+    | Error detail -> failf "walk base: %s" detail
+  in
+  Fs_compat.mkdir_p walk_base;
+  Out_channel.with_open_bin (Filename.concat walk_base "session") (fun output ->
+    output_string output "x");
+  let folder =
+    match
+      Keeper_native_cwd.base_folder
+        ~config_dir:(Some config_dir)
+        ~canonical_base:(Unix.realpath walk_base)
+    with
+    | Ok (Some folder) -> folder
+    | Ok None -> fail "the config directory makes no config folders"
+    | Error detail -> failf "base_folder refused: %s" detail
+  in
+  let workspace = Filename.concat (Filename.concat folder "acp-workspaces") "guest" in
+  Fs_compat.mkdir_p workspace;
+  Out_channel.with_open_bin (Filename.concat workspace "state") (fun output ->
+    output_string output "x");
+  walk_base, folder
+;;
+
+let test_sweep_removes_a_leftover_and_its_config_folder () =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      let walk_base, folder = plant_leftover ~base_path ~config_dir ~walk_id:"walk-left" in
+      let stray = Filename.concat (walks_dir ~base_path) "not-a-base" in
+      Out_channel.with_open_bin stray (fun output -> output_string output "x");
+      (match
+         Eio_main.run (fun _env ->
+           Walk.sweep_leftovers ~base_path ~keeper_name:host_name ~config_dir:(Some config_dir))
+       with
+       | Ok () -> ()
+       | Error (first, rest) ->
+         failf "sweep left: %s"
+           (String.concat "; " (List.map Walk.sweep_error_to_string (first :: rest))));
+      check bool "the leftover base is gone" false (exists walk_base);
+      check bool "its config folder is gone" false (exists folder);
+      check bool "a file in the walks folder is no base" true (exists stray)))
+;;
+
+(* A config folder the sweep may not touch keeps the walk base too, so a
+   later sweep can still find the folder by the base's path. *)
+let test_sweep_keeps_a_base_whose_config_folder_stays () =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      with_temp_dir "masc-guest-walk-elsewhere-" (fun elsewhere ->
+        Unix.symlink elsewhere (Filename.concat config_dir "official-clients");
+        let walk_base =
+          match Parts.guest_walk_base ~base_path ~keeper_name:host_name ~walk_id:"walk-left" with
+          | Ok walk_base -> (walk_base :> string)
+          | Error detail -> failf "walk base: %s" detail
+        in
+        Fs_compat.mkdir_p walk_base;
+        (match
+           Eio_main.run (fun _env ->
+             Walk.sweep_leftovers ~base_path ~keeper_name:host_name ~config_dir:(Some config_dir))
+         with
+         | Error
+             ( Walk.Leftover_left
+                 { walk_base = left
+                 ; failure = Walk.Config_folders_left (Parts.Not_an_owned_directory _, [])
+                 }
+             , [] ) -> check string "the base the sweep left" walk_base left
+         | Error (first, rest) ->
+           failf "unexpected sweep failure: %s"
+             (String.concat "; " (List.map Walk.sweep_error_to_string (first :: rest)))
+         | Ok () -> fail "the sweep went through a linked config folder");
+        check bool "the base stays for a later sweep" true (exists walk_base))))
+;;
+
+(* A host whose child outlived the reap wait, or whose close raised, may
+   still write in the walk's folders, and a host whose own folders stayed
+   is a failure too: the walk's folders stay with the walk base, for the
+   sweep. Hosts that all ended with their folders removed let the clean-up
+   remove both. *)
+let test_an_unreaped_host_keeps_the_walks_folders () =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      Eio_main.run (fun _env ->
+        let clean_up ~walk_id evict =
+          let walk_base, folder = plant_leftover ~base_path ~config_dir ~walk_id in
+          let resolved =
+            match Parts.guest_walk_base ~base_path ~keeper_name:host_name ~walk_id with
+            | Error detail -> failf "walk base: %s" detail
+            | Ok walk_base ->
+              (match Parts.resolve_walk_base walk_base with
+               | Ok resolved -> resolved
+               | Error error -> failf "walk base: %s" (Parts.removal_error_to_string error))
+          in
+          walk_base, folder, Walk.For_testing.clean_up ~evict ~config_dir:(Some config_dir) resolved
+        in
+        let kept label ~walk_id evict expected =
+          let walk_base, folder, cleanup = clean_up ~walk_id evict in
+          (match cleanup with
+           | Error (Walk.Eviction_failed failure) when expected failure -> ()
+           | Error failure -> failf "%s: %s" label (Walk.cleanup_failure_to_string failure)
+           | Ok () -> failf "%s: the clean-up removed the walk's files" label);
+          check bool (label ^ ": the walk base stays") true (exists walk_base);
+          check bool (label ^ ": the config folder stays") true (exists folder)
+        in
+        kept "a child not reaped" ~walk_id:"walk-unreaped"
+          (fun () -> Runtime_acp_client.Child_not_reaped)
+          (function
+            | Walk.Child_not_reaped -> true
+            | Walk.Close_raised (_ : string) | Walk.Host_folders_left _ -> false);
+        kept "a close that raised" ~walk_id:"walk-raised"
+          (fun () -> failwith "close failed")
+          (function
+            | Walk.Close_raised (_ : string) -> true
+            | Walk.Child_not_reaped | Walk.Host_folders_left _ -> false);
+        let host_folder = Filename.concat base_path "host-folder" in
+        kept "a host folder left" ~walk_id:"walk-host-folder"
+          (fun () ->
+             Runtime_acp_client.Host_folders_left
+               ({ Runtime_acp_client.path = host_folder; detail = "Permission denied" }, []))
+          (function
+            | Walk.Host_folders_left ({ Runtime_acp_client.path; detail = _ }, []) ->
+              String.equal path host_folder
+            | Walk.Host_folders_left (_, _ :: _) | Walk.Close_raised (_ : string) | Walk.Child_not_reaped ->
+              false);
+        let walk_base, folder, cleanup =
+          clean_up ~walk_id:"walk-reaped" (fun () -> Runtime_acp_client.Closed)
+        in
+        (match cleanup with
+         | Ok () -> ()
+         | Error failure -> failf "a reaped host: %s" (Walk.cleanup_failure_to_string failure));
+        check bool "a reaped host: the walk base is gone" false (exists walk_base);
+        check bool "a reaped host: the config folder is gone" false (exists folder))))
+;;
+
+(* An account check that could not decide is not a refusal: the next layer
+   writes the message back as released. Every other account refusal stays
+   one, and a guest walk on a client that saves its sessions in the
+   server's home is refused as such. *)
+let test_an_undecided_account_is_not_a_refusal () =
+  let failure_of refusal =
+    Walk.For_testing.failure_of_error (Keeper_account_refusal.core_error refusal)
+  in
+  List.iter
+    (fun refusal ->
+       match refusal, failure_of refusal with
+       | Keeper_account_refusal.Authorization_zone_uncertain, Walk.Account_undecided Walk.Zone_uncertain
+       | ( Keeper_account_refusal.Authorization_not_bootstrapped
+         , Walk.Account_undecided Walk.Log_not_bootstrapped ) -> ()
+       | ( ( Keeper_account_refusal.Authorization_zone_uncertain
+           | Keeper_account_refusal.Authorization_not_bootstrapped )
+         , failure ) ->
+         failf "%s: %s" (Keeper_account_refusal.to_string refusal) (Walk.failure_to_string failure)
+       | _, Walk.Runtime_refused (Walk.Account_refused refused)
+         when Keeper_account_refusal.equal refused refusal -> ()
+       | _, failure ->
+         failf "%s: %s" (Keeper_account_refusal.to_string refusal) (Walk.failure_to_string failure))
+    Keeper_account_refusal.all;
+  match
+    Walk.For_testing.failure_of_error
+      Keeper_official_client_session_refusal.(core_error Guest_sessions_in_server_home)
+  with
+  | Walk.Runtime_refused Walk.Guest_sessions_in_server_home -> ()
+  | failure -> failf "a session store in the server home: %s" (Walk.failure_to_string failure)
+;;
+
+(* Kimi Code saves its sessions under the server's own home. A guest walk on
+   it is refused before the client starts, and nothing is left. The same
+   client does start for the host's own turn, so the walk's refusal is what
+   kept it from starting. *)
+let test_a_client_saving_in_the_server_home_is_refused () =
+  with_temp_dir "masc-guest-walk-host-" (fun base_path ->
+    with_temp_dir "masc-guest-walk-config-" (fun config_dir ->
+      with_temp_dir "masc-guest-walk-marks-" (fun marks ->
+        let started = Filename.concat marks "started" in
+        let command = Filename.concat marks "kimi" in
+        Out_channel.with_open_bin command (fun output ->
+          output_string output ("#!/bin/sh\ntouch " ^ shell_quote started ^ "\nexit 1\n"));
+        Unix.chmod command 0o700;
+        let toml =
+          Printf.sprintf
+            "[providers.kimi]\n\
+             protocol = \"acp\"\n\
+             driver = \"kimi_code\"\n\
+             command = %S\n\
+             args = [\"acp\"]\n\
+             \n\
+             [models.kimi]\n\
+             api-name = \"k3\"\n\
+             max-context = 262144\n\
+             tools-support = true\n\
+             \n\
+             [kimi.kimi]\n\
+             \n\
+             [runtime]\n\
+             default = \"kimi.kimi\"\n"
+            command
+        in
+        Masc_test_deps.declare_fixture_keeper ~base_path ~sandbox_profile:None host_name;
+        let outcome, started_by_the_walk =
+          with_runtime ~toml ~cli_path:command (fun env ->
+            let outcome = run_walk ~base_path ~config_dir ~runtime_id:"kimi.kimi" () in
+            let started_by_the_walk = exists started in
+            (* The host's own turn on the same client. The script exits at
+               once, so the turn fails; only its start is checked. *)
+            (match
+               Eio.Switch.run (fun sw ->
+                 Keeper_turn_driver.run_named
+                   ~input_source:(Keeper_request_source.Keeper_history { trace_id = "host-trace" })
+                   ~walk_owner:Keeper_turn_driver.One_shot_walk
+                   ~runtime_id:"kimi.kimi"
+                   ~keeper_name:host_name
+                   ~base_path
+                   ~media_store:(Tool_blob_media_store.of_base_path ~base_path)
+                   ~goal:"HOST TURN"
+                   ~system_prompt:"host system prompt"
+                   ~agent_core_tools:[]
+                   ~raw_trace:None
+                   ~sw
+                   ~net:(Eio.Stdenv.net env)
+                   ())
+             with
+             | Ok (_ : Keeper_turn_driver.named_run_result) | Error (_ : Agent_core.Error.t) -> ());
+            outcome, started_by_the_walk)
+        in
+        (match outcome.result with
+         | Error (Walk.Runtime_refused Walk.Guest_sessions_in_server_home) -> ()
+         | result -> failf "expected the client to be refused, got %s" (failure_label result));
+        check bool "the client never started for the walk" false started_by_the_walk;
+        check bool "the client starts for the host's own turn" true (exists started);
+        (match outcome.cleanup with
+         | Ok () -> ()
+         | Error failure -> failf "clean-up left: %s" (Walk.cleanup_failure_to_string failure));
+        check (list string) "no walk base is left" [] (entries (walks_dir ~base_path)))))
+;;
+
+let () =
+  run
+    "keeper_slack_guest_walk"
+    [ ( "walk"
+      , [ test_case "a walk answers and leaves the host as it was" `Quick
+            test_a_walk_answers_and_leaves_the_host_as_it_was
+        ; test_case "a failed walk still removes what it made" `Quick
+            test_a_failed_walk_still_removes_what_it_made
+        ; test_case "a blank answer is its own failure" `Quick
+            test_a_blank_answer_is_its_own_failure
+        ; test_case "a size refusal is its own failure" `Quick
+            test_a_size_refusal_is_its_own_failure
+        ; test_case "a cancelled walk still removes what it made" `Quick
+            test_a_cancelled_walk_still_removes_what_it_made
+        ; test_case "a used walk id is refused and its base kept" `Quick
+            test_a_used_walk_id_is_refused_and_its_base_kept
+        ; test_case "a walk id outside the walks folder is refused" `Quick
+            test_a_walk_id_outside_the_walks_folder_is_refused
+        ; test_case "an unreaped host keeps the walk's folders" `Quick
+            test_an_unreaped_host_keeps_the_walks_folders
+        ; test_case "an undecided account is not a refusal" `Quick
+            test_an_undecided_account_is_not_a_refusal
+        ; test_case "a client saving in the server home is refused" `Quick
+            test_a_client_saving_in_the_server_home_is_refused
+        ] )
+    ; ( "sweep"
+      , [ test_case "a leftover and its config folder are removed" `Quick
+            test_sweep_removes_a_leftover_and_its_config_folder
+        ; test_case "a base whose config folder stays is kept" `Quick
+            test_sweep_keeps_a_base_whose_config_folder_stays
+        ] )
+    ]
+;;

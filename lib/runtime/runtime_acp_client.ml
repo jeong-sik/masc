@@ -43,6 +43,25 @@ type mcp_identifier_syntax = Runtime_acp_driver.(mcp_identifier_syntax) =
   | Grok_use_tool_wrapper
 [@@deriving show]
 
+(* Read from the environment [start] gives each host. Kimi Code reads
+   [KIMI_CODE_HOME] or [HOME] ({!Runtime_kimi_session_log.root_of_environment})
+   and Mistral Vibe [VIBE_HOME] or [HOME], both from the server's environment.
+   Grok Build gets a [HOME] made for the host; Antigravity a [--gemini-dir]
+   made for the host, which keeps its [antigravity-cli] sessions apart from
+   the operator's ([prepare_antigravity_gemini_dir]); both are removed with
+   the host. Muse Code gets the HOME a caller passes, else one made for the
+   host. *)
+type session_home =
+  | Server_home
+  | Home_of_the_host
+  | Home_from_the_caller
+
+let session_home = function
+  | Kimi_code | Mistral_vibe -> Server_home
+  | Antigravity | Grok_build -> Home_of_the_host
+  | Muse_code -> Home_from_the_caller
+;;
+
 let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~configured_mode =
   let profile = profile_of_driver driver in
   let desired_opt =
@@ -85,6 +104,11 @@ let resolve_mode_for_posture ~driver ~(posture : Runtime_native_tools.posture) ~
 let protocol_version = 1
 let cancel_write_timeout_s = 1.0
 let default_reap_grace_seconds = 5.0
+
+(* How long a close waits for the child to be reaped: one second past the
+   default reap grace. *)
+let reap_wait_seconds = default_reap_grace_seconds +. 1.0
+
 let max_ndjson_line_bytes = 16 * 1024 * 1024
 let max_prompt_stream_bytes = 16 * 1024 * 1024
 let max_outbound_queue = 256
@@ -2375,6 +2399,84 @@ let sanitize_temp_prefix raw =
   if cleaned = "" then "acp" else cleaned
 ;;
 
+type folder_left =
+  { path : string
+  ; detail : string
+  }
+
+type host_folders = (unit, folder_left * folder_left list) result
+
+type close_outcome =
+  | Closed
+  | Child_not_reaped
+  | Host_folders_left of folder_left * folder_left list
+
+type host_event =
+  | Host_began
+  | Host_ended of host_folders
+
+let folder_left_to_string { path; detail } = Printf.sprintf "%s: %s" path detail
+
+let close_outcome_of_host_folders = function
+  | Ok () -> Closed
+  | Error (first, rest) -> Host_folders_left (first, rest)
+;;
+
+(* What removing the folders of one host did: the folders that stayed, and
+   the first exception a removal raised that is not a file system error. *)
+type host_folders_removal =
+  { folders : host_folders
+  ; raised : (exn * Printexc.raw_backtrace) option
+  }
+
+(* Removes each folder made for one host, by [lstat]. A folder that stays
+   is logged here, where it happened, and returned. A removal that raises
+   anything else also leaves its folder, with the exception as its detail,
+   and the folders after it are still removed; the caller raises that
+   exception again once it has reported the folders. *)
+let remove_host_folders paths =
+  let left, raised =
+    List.fold_left
+      (fun (left, raised) path ->
+         let stayed detail =
+           Log.Runtime_agent.warn "ACP host folder %s left: %s" path detail;
+           { path; detail } :: left
+         in
+         match Fs_compat.remove_tree path with
+         | () -> left, raised
+         | exception Unix.Unix_error (error, operation, failed) ->
+           stayed (Printf.sprintf "%s %s: %s" operation failed (Unix.error_message error)), raised
+         | exception (Sys_error detail | Invalid_argument detail) -> stayed detail, raised
+         | exception exn ->
+           let backtrace = Printexc.get_raw_backtrace () in
+           ( stayed (Printexc.to_string exn)
+           , match raised with
+             | Some _ -> raised
+             | None -> Some (exn, backtrace) ))
+      ([], None)
+      paths
+  in
+  { folders =
+      (match List.rev left with
+       | [] -> Ok ()
+       | first :: rest -> Error (first, rest))
+  ; raised
+  }
+;;
+
+let raise_removal_exception = function
+  | None -> ()
+  | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
+;;
+
+(* For a folder removed with the switch that made it: a folder left is
+   logged where it stayed, and an exception that is not a file system error
+   goes on. *)
+let remove_host_folders_at_release paths =
+  let { folders = _; raised } = remove_host_folders paths in
+  raise_removal_exception raised
+;;
+
 let create_isolated_workspace ~sw ?(prefix = "acp") () =
   let safe = sanitize_temp_prefix prefix in
   let tag = Printf.sprintf "masc-acp-iso-%s-%d-" safe (Unix.getpid ()) in
@@ -2406,9 +2508,7 @@ let create_isolated_workspace ~sw ?(prefix = "acp") () =
   let cleaned = Atomic.make false in
   Eio.Switch.on_release sw (fun () ->
     if Atomic.compare_and_set cleaned false true
-    then (
-      try Fs_compat.remove_tree dir with
-      | Sys_error _ | Unix.Unix_error _ -> ()));
+    then remove_host_folders_at_release [ dir ]);
   Ok dir
 ;;
 
@@ -2683,7 +2783,7 @@ type t =
   ; clock : float Eio.Time.clock_ty Eio.Resource.t
   ; signal_term : unit -> unit
   ; signal_close : unit -> unit
-  ; await_reaped : unit -> unit
+  ; await_reaped : unit -> close_outcome
   ; to_stdin : Process_eio.stdin_writer
   ; write_mutex : Eio.Mutex.t
   ; outbound_queue : Yojson.Safe.t Eio.Stream.t
@@ -2895,7 +2995,8 @@ let fail_all_pending t reason =
   List.iter (fun u -> Eio.Promise.resolve u (Rpc_closed reason)) waiters
 ;;
 
-let close_internal ~await_reap t =
+(* Closes stdin and signals the child; does not wait for it. *)
+let close_internal t =
   if Atomic.compare_and_set t.closed false true
   then (
     Atomic.set t.alive false;
@@ -2905,11 +3006,24 @@ let close_internal ~await_reap t =
       (try t.signal_term () with
        | Eio.Io _ | Unix.Unix_error _ -> ());
       fail_all_pending t "client closed";
-      t.signal_close ()));
-  if await_reap then t.await_reaped ()
+      t.signal_close ()))
 ;;
 
-let close t = close_internal ~await_reap:true t
+let close_awaiting_reap t =
+  close_internal t;
+  t.await_reaped ()
+;;
+
+(* A folder left is logged where its removal failed. *)
+let close t =
+  match close_awaiting_reap t with
+  | Closed | Host_folders_left _ -> ()
+  | Child_not_reaped ->
+    Log.Runtime_agent.warn
+      "ACP client %s closed; its child was not reaped within %.1fs"
+      (driver_to_string t.driver)
+      reap_wait_seconds
+;;
 
 (* Non-blocking bounded enqueue so the stdout reader daemon never blocks on
    [write_mutex]/[to_stdin] while a large [session/prompt] is writing to stdin. *)
@@ -2930,7 +3044,7 @@ let enqueue_outbound t json =
       Log.Runtime_agent.warn
         "ACP outbound queue saturated (%d); closing client"
         max_outbound_queue;
-      close_internal ~await_reap:false t))
+      close_internal t))
 ;;
 
 let record_turn_tool_call_wire (turn : active_turn_hooks) (incoming : tool_call_wire) =
@@ -3289,7 +3403,7 @@ let send_json_bounded t ~timeout_s json =
   match write_result with
   | Ok res -> res
   | Error `Timeout ->
-    close_internal ~await_reap:false t;
+    close_internal t;
     Error (Timeout (Runtime_timeout_payload.of_acp ~stage:"stdin_write" ~timeout_s))
 ;;
 
@@ -3509,7 +3623,7 @@ let foreground_process_mgr ~clock ?(grace_seconds = default_reap_grace_seconds) 
 ;;
 
 let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_posture ?grok_host_use
-    ?muse_home () =
+    ?muse_home ?(remove_with_host = []) ?(on_host_event = ignore) () =
   let profile = profile_of_driver config.driver in
   if String.trim config.cli_path = ""
   then Error (Invalid_config "cli_path must be non-empty")
@@ -3545,14 +3659,12 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
     let mcp_server_name = Option.map (fun (srv : mcp_http_server) -> srv.name) mcp_server in
     let stderr_secrets = stderr_secrets_of_mcp_server mcp_server in
     let gemini_dir_cleaned = Atomic.make false in
+    (* For a start that ends before its host is spawned, and at [sw]'s end;
+       once a host was spawned, its reaper removes the folder first. *)
     let cleanup_gemini_dir () =
       if Atomic.compare_and_set gemini_dir_cleaned false true
       then
-        Option.iter
-          (fun dir ->
-             try Fs_compat.remove_tree dir with
-             | Sys_error _ | Unix.Unix_error _ -> ())
-          temp_gemini_dir
+        Option.iter (fun dir -> remove_host_folders_at_release [ dir ]) temp_gemini_dir
     in
     Eio.Switch.on_release sw cleanup_gemini_dir;
     let server_env = Unix.environment () in
@@ -3565,7 +3677,8 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
         ?mcp_server
         native_posture
     in
-    let* env, grok_agent_profile, host_saved_media_root =
+    (* [made_home]: a HOME made for this host alone, removed with it. *)
+    let* env, grok_agent_profile, host_saved_media_root, made_home =
       match config.driver with
       | Grok_build ->
         let* isolated_home = create_isolated_workspace ~sw ~prefix:"grok-home" () in
@@ -3584,27 +3697,31 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
              , Some profile_path
              , Option.map
                  (fun grok_home -> Filename.concat grok_home grok_sessions_dir)
-                 (List.assoc_opt grok_home_env entries) )
+                 (List.assoc_opt grok_home_env entries)
+             , Some isolated_home )
          | Error detail, (Ok _ | Error _) | Ok _, Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
       | Muse_code ->
         (* A Keeper's host gets its Keeper's HOME, kept across starts; any
            other host an empty one that goes with it. *)
-        let* home =
+        let* home, made_home =
           match muse_home with
-          | Some home -> Ok home
-          | None -> create_isolated_workspace ~sw ~prefix:"muse-home" ()
+          | Some home -> Ok (home, None)
+          | None ->
+            Result.map
+              (fun home -> home, Some home)
+              (create_isolated_workspace ~sw ~prefix:"muse-home" ())
         in
         (match
            Result.bind (Runtime_muse_home.operator_sign_in ~env:server_env) (fun sign_in ->
              Runtime_muse_home.prepare ~home sign_in)
          with
-         | Ok () -> Ok (Runtime_muse_home.host_environment ~home env, None, None)
+         | Ok () -> Ok (Runtime_muse_home.host_environment ~home env, None, None, made_home)
          | Error detail ->
            cleanup_gemini_dir ();
            Error (Invalid_config detail))
-      | Antigravity | Kimi_code | Mistral_vibe -> Ok (env, None, None)
+      | Antigravity | Kimi_code | Mistral_vibe -> Ok (env, None, None, None)
     in
     let* host_args =
       match grok_agent_profile with
@@ -3685,28 +3802,49 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
       if Atomic.compare_and_set close_signalled false true
       then Eio.Promise.resolve resolve_close ()
     in
+    (* Every folder made for this host: removed once its child is reaped,
+       before the host is told ended, so a caller that waits for the reap
+       also learns what stayed. *)
+    let host_folders =
+      Option.to_list temp_gemini_dir @ Option.to_list made_home @ remove_with_host
+    in
     let reaped_promise, resolve_reaped = Eio.Promise.create () in
-    let mark_reaped () =
-      ignore (Eio.Promise.try_resolve resolve_reaped () : bool)
+    (* The reap is resolved even when [on_host_event] raises, so no close
+       waits out [reap_wait_seconds] for a host that ended. A removal that
+       raised is in [Host_ended] as a folder left; its exception is returned
+       for the host's fiber to raise once this is done. *)
+    let end_host () =
+      let { folders = removed; raised } =
+        Eio.Cancel.protect (fun () ->
+          Atomic.set gemini_dir_cleaned true;
+          remove_host_folders host_folders)
+      in
+      Fun.protect
+        ~finally:(fun () -> ignore (Eio.Promise.try_resolve resolve_reaped removed : bool))
+        (fun () -> on_host_event (Host_ended removed));
+      raised
     in
     let await_reaped () =
       match Eio.Promise.peek reaped_promise with
-      | Some () -> ()
+      | Some removed -> close_outcome_of_host_folders removed
       | None ->
         Eio.Cancel.protect (fun () ->
           match
-            Eio.Time.with_timeout clock (default_reap_grace_seconds +. 1.0) (fun () ->
-              Eio.Promise.await reaped_promise;
-              Ok ())
+            Eio.Time.with_timeout clock reap_wait_seconds (fun () ->
+              Ok (Eio.Promise.await reaped_promise))
           with
-          | Ok () | Error `Timeout -> ())
+          | Ok removed -> close_outcome_of_host_folders removed
+          | Error `Timeout -> Child_not_reaped)
     in
     let spawned_promise, resolve_spawned = Eio.Promise.create () in
     Eio.Fiber.fork_daemon ~sw (fun () ->
-      Fun.protect ~finally:mark_reaped (fun () ->
+      on_host_event Host_began;
+      (* What the host itself raised goes on first; the removal's exception
+         is then only in the log and in [Host_ended]. *)
+      let removal_raised = ref None in
+      Fun.protect ~finally:(fun () -> removal_raised := end_host ()) (fun () ->
         try
           Eio.Switch.run (fun child_sw ->
-            Eio.Switch.on_release child_sw cleanup_gemini_dir;
             if Atomic.get close_signalled
             then (
               match Eio.Promise.peek spawned_promise with
@@ -3773,7 +3911,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
                   ; stderr_mutex = Stdlib.Mutex.create ()
                   }
                 in
-                Eio.Switch.on_release child_sw (fun () -> close_internal ~await_reap:false t);
+                Eio.Switch.on_release child_sw (fun () -> close_internal t);
                 (* Dedicated outbound writer daemon decouples stdout-reader replies
                    (permission responses, unknown-method errors, cancel) from stdin writes. *)
                 Eio.Fiber.fork_daemon ~sw:child_sw (fun () ->
@@ -3849,6 +3987,7 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
                resolve_spawned
                (Error (Protocol_error { stage = "spawn"; detail = Printexc.to_string exn }))
            | Some _ -> ()));
+      raise_removal_exception !removal_raised;
       `Stop_daemon);
     let* t =
       try Eio.Promise.await spawned_promise with
@@ -3858,8 +3997,13 @@ let start ~sw ~proc_mgr ~clock ?fs ~(config : config) ?mcp_server ?native_postur
           match Eio.Promise.peek spawned_promise with
           | Some (Ok t) -> close t
           | Some (Error _) | None ->
-            await_reaped ();
-            cleanup_gemini_dir ());
+            (match await_reaped () with
+             | Closed | Host_folders_left _ -> ()
+             | Child_not_reaped ->
+               Log.Runtime_agent.warn
+                 "ACP client %s start cancelled; its child was not reaped within %.1fs"
+                 (driver_to_string config.driver)
+                 reap_wait_seconds));
         raise exn
     in
     let init_params =

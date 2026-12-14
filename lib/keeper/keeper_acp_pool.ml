@@ -71,7 +71,17 @@ let close_each close entries =
   | Some (exn, backtrace) -> Printexc.raise_with_backtrace exn backtrace
 
 let close_owned_client ~close_client ~stop_owner =
-  close_each (fun release -> release ()) [close_client; stop_owner]
+  let attempt f =
+    match f () with
+    | value -> Ok value
+    | exception exn -> Error (exn, Printexc.get_raw_backtrace ())
+  in
+  let closed = attempt close_client in
+  let stopped = attempt stop_owner in
+  match closed, stopped with
+  | Ok value, Ok () -> value
+  | Error (exn, backtrace), (Ok () | Error _) | Ok _, Error (exn, backtrace) ->
+    Printexc.raise_with_backtrace exn backtrace
 
 let evict_all t ~close =
   let removed =

@@ -738,7 +738,68 @@ let registered_root_switch : Eio.Switch.t option ref = ref None
 let close_pool_entry (entry : pool_entry) =
   Eio.Cancel.protect (fun () ->
     Keeper_acp_pool.close_owned_client
-      ~close_client:(fun () -> Acp.close entry.client) ~stop_owner:entry.stop_owner)
+      ~close_client:(fun () -> Acp.close_awaiting_reap entry.client)
+      ~stop_owner:entry.stop_owner)
+;;
+
+(* For a pool path that only frees the slot. The host's own end reaches
+   {!observe_host} whoever closed it, and a folder left is logged where its
+   removal failed, so only a child that outlived the reap wait is logged
+   here. *)
+let release_pool_entry (entry : pool_entry) =
+  match close_pool_entry entry with
+  | Acp.Closed | Acp.Host_folders_left _ -> ()
+  | Acp.Child_not_reaped ->
+    Log.Keeper.warn
+      "persistent ACP host in %s closed; its child was not reaped in time"
+      entry.acp_cwd
+;;
+
+(* The ACP hosts started under each Keeper name since {!evict_keeper} last
+   took them: how many have not ended, and the first folder removal that
+   left something among those that ended. A name whose hosts all ended with
+   their folders removed has no entry, so the table holds at most one entry
+   per name that has a host running or a removal to report. *)
+type hosts_of_name =
+  { running : int
+  ; folders : Acp.host_folders
+  }
+
+let hosts_by_name : (string, hosts_of_name) Hashtbl.t = Hashtbl.create 16
+let hosts_by_name_mutex = Stdlib.Mutex.create ()
+
+(* Every host a Keeper lane starts reports here, whoever closes it later: a
+   turn error, a rollover, a pool slot taken over, a turn switch that ends. *)
+let observe_host ~keeper_name (event : Acp.host_event) =
+  Stdlib.Mutex.protect hosts_by_name_mutex (fun () ->
+    let held =
+      match Hashtbl.find_opt hosts_by_name keeper_name with
+      | Some held -> held
+      | None -> { running = 0; folders = Ok () }
+    in
+    let next =
+      match event, held.folders with
+      | Acp.Host_began, (Ok () | Error _) -> { held with running = held.running + 1 }
+      | Acp.Host_ended folders, Ok () -> { running = held.running - 1; folders }
+      | Acp.Host_ended (Ok () | Error _), Error _ -> { held with running = held.running - 1 }
+    in
+    match next with
+    | { running = 0; folders = Ok () } -> Hashtbl.remove hosts_by_name keeper_name
+    | { running = _; folders = Ok () | Error _ } -> Hashtbl.replace hosts_by_name keeper_name next)
+;;
+
+(* A host still running may write in its folders, which outweighs a folder
+   another host left. That folder stays recorded until a take reports it. *)
+let take_hosts ~keeper_name =
+  Stdlib.Mutex.protect hosts_by_name_mutex (fun () ->
+    match Hashtbl.find_opt hosts_by_name keeper_name with
+    | None -> Acp.Closed
+    | Some { running = 0; folders } ->
+      Hashtbl.remove hosts_by_name keeper_name;
+      (match folders with
+       | Ok () -> Acp.Closed
+       | Error (first, rest) -> Acp.Host_folders_left (first, rest))
+    | Some { running = _; folders = Ok () | Error _ } -> Acp.Child_not_reaped)
 ;;
 
 let with_slot_lock mutex f =
@@ -753,20 +814,31 @@ let with_slot_lock mutex f =
 ;;
 
 let evict_entry_if_same key (target : pool_entry) =
-  Keeper_acp_pool.evict_if_same pool ~key ~target ~close:close_pool_entry
+  Keeper_acp_pool.evict_if_same pool ~key ~target ~close:release_pool_entry
+;;
+
+(* The host record answers for every host of the name, the evicted one
+   included, so this close logs nothing and the caller says what is left. *)
+let close_for_eviction (entry : pool_entry) =
+  match close_pool_entry entry with
+  | Acp.Closed | Acp.Child_not_reaped | Acp.Host_folders_left _ -> ()
 ;;
 
 let evict_keeper ~keeper_name =
-  Keeper_acp_pool.evict_keeper pool ~keeper_name ~close:close_pool_entry
+  Keeper_acp_pool.evict_keeper pool ~keeper_name ~close:close_for_eviction;
+  take_hosts ~keeper_name
 ;;
 
 let evict_keeper_for_workspace ~base_path ~keeper_name =
-  evict_keeper ~keeper_name;
+  (match evict_keeper ~keeper_name with
+   | Acp.Closed | Acp.Host_folders_left _ -> ()
+   | Acp.Child_not_reaped ->
+     Log.Keeper.warn ~keeper_name "an ACP host of this Keeper has not ended yet");
   clear_rollover_marker ~base_path ~keeper_id:keeper_name
 ;;
 
 let evict_all () =
-  Keeper_acp_pool.evict_all pool ~close:close_pool_entry
+  Keeper_acp_pool.evict_all pool ~close:release_pool_entry
 ;;
 
 let ensure_root_switch_cleanup root_sw =
@@ -899,6 +971,14 @@ let start_unless_stopped ~(stop : unit Eio.Promise.t) start =
     start
 ;;
 
+(* The cwd of a [Native_none] host is an empty folder made for it alone, so
+   it goes with the host, after its child is reaped. *)
+let folders_made_for_host (cwd : Keeper_acp_pool.host_cwd) acp_cwd =
+  match cwd with
+  | Keeper_acp_pool.Isolated_per_spawn -> [ acp_cwd ]
+  | Keeper_acp_pool.Keeper_folder _ -> []
+;;
+
 let spawn_persistent_entry
       ~root_sw
       ~env
@@ -974,6 +1054,8 @@ let spawn_persistent_entry
                    ~mcp_server
                    ~native_posture
                    ?muse_home
+                   ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
+                   ~on_host_event:(observe_host ~keeper_name:key.keeper_name)
                    ())
              with
              | Error err -> Eio.Promise.resolve resolve_ready (Error err)
@@ -1020,7 +1102,7 @@ let spawn_persistent_entry
     Eio.Cancel.protect (fun () ->
       stop_owner ();
       match Eio.Promise.peek ready_promise with
-      | Some (Ok entry) -> close_pool_entry entry
+      | Some (Ok entry) -> release_pool_entry entry
       | Some (Error _) | None -> ());
     raise exn
 ;;
@@ -1047,7 +1129,7 @@ let acquire_persistent_entry
     ~idle_ttl_s
     ~last_used_at:(fun entry -> entry.last_used_at)
     ~is_busy:(fun entry -> Atomic.get entry.in_flight)
-    ~close:close_pool_entry;
+    ~close:release_pool_entry;
   match Keeper_acp_pool.find_opt pool key with
   | Some entry when Acp.is_alive entry.client -> Ok entry
   | previous ->
@@ -1073,7 +1155,7 @@ let acquire_persistent_entry
         ~key
         ~fresh
         ~is_alive:(fun entry -> Acp.is_alive entry.client)
-        ~close:close_pool_entry
+        ~close:release_pool_entry
     in
     Ok winner
 ;;
@@ -3730,6 +3812,8 @@ let run_without_lifecycle
             ~mcp_server
             ~native_posture
             ?muse_home
+            ~remove_with_host:(folders_made_for_host key.cwd acp_cwd)
+            ~on_host_event:(observe_host ~keeper_name)
             ()
           |> Result.map_error (fun err ->
             recovery_failure := recovery_failure_of_acp_error err;
@@ -4376,6 +4460,7 @@ let run
 ;;
 
 module For_testing = struct
+  let observe_host = observe_host
   let prepare_history_update = prepare_history_update
   let acp_error_to_core_error = acp_error_to_core_error
   let should_evict_persistent_child_on_error = should_evict_persistent_child_on_error

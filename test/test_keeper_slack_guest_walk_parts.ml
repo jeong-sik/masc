@@ -42,20 +42,35 @@ let exists path =
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> false
 ;;
 
+(* Each walk of one conversation has its own base, so its own name: two at
+   once never share an ACP host, and one's clean-up never evicts the
+   other's. *)
 let test_the_throwaway_name_is_a_keeper_name () =
   let key = key_exn () in
-  let name = Parts.throwaway_keeper_name key in
-  check string "the prefix and the conversation's stem"
-    ("slack-guest-" ^ Conversation.file_stem key) name;
+  let walk_base walk_id =
+    get "a walk base"
+      (Parts.guest_walk_base ~base_path:"/base" ~keeper_name:key.Conversation.engine_name ~walk_id)
+  in
+  let name = Parts.throwaway_keeper_name (walk_base "walk-1") in
+  check bool "the prefix" true (String.starts_with ~prefix:"slack-guest-" name);
   (match Keeper_id.Keeper_name.of_string name with
    | Ok (_ : Keeper_id.Keeper_name.t) -> ()
    | Error detail -> failf "not a Keeper name: %s" detail);
+  check bool "a portable name" true (Safe_identifier.is_portable_name name);
   ignore
     (get "the official-client state dir"
        (Keeper_official_client_paths.state_dir ~base_path:"/base" ~keeper_name:name)
      : string);
-  check bool "another conversation runs under another name" false
-    (String.equal name (Parts.throwaway_keeper_name (key_exn ~thread:Direct_message ())))
+  check string "one walk base names one name" name
+    (Parts.throwaway_keeper_name (walk_base "walk-1"));
+  check bool "another walk of the same conversation runs under another name" false
+    (String.equal name (Parts.throwaway_keeper_name (walk_base "walk-2")));
+  check bool "the same walk id under another Keeper runs under another name" false
+    (String.equal
+       name
+       (Parts.throwaway_keeper_name
+          (get "another Keeper's walk base"
+             (Parts.guest_walk_base ~base_path:"/base" ~keeper_name:"other" ~walk_id:"walk-1"))))
 ;;
 
 let test_the_system_prompt_is_never_blank () =
@@ -190,7 +205,13 @@ let with_made f =
   f { config_dir; base_path; walk_base; folders }
 ;;
 
-let remove made = Parts.remove_config_folders ~config_dir:(Some made.config_dir) made.walk_base
+let remove_base ~config_dir walk_base =
+  match Parts.resolve_walk_base walk_base with
+  | Error error -> Error (error, [])
+  | Ok resolved -> Parts.remove_config_folders ~config_dir resolved
+;;
+
+let remove made = remove_base ~config_dir:(Some made.config_dir) made.walk_base
 
 let removed label = function
   | Ok () -> ()
@@ -308,13 +329,37 @@ let test_a_missing_walk_base_names_its_path () =
   let gone =
     get "a walk base" (Parts.guest_walk_base ~base_path:made.base_path ~keeper_name:"sangsu" ~walk_id:"gone")
   in
-  match Parts.remove_config_folders ~config_dir:(Some made.config_dir) gone with
-  | Error (Parts.Io_failed { path; detail = (_ : string) }, []) ->
+  match Parts.resolve_walk_base gone with
+  | Error (Parts.Io_failed { path; detail = (_ : string) }) ->
     check string "the error names the walk base" (gone :> string) path
-  | Ok () -> fail "a missing walk base was taken as removed"
-  | Error (first, rest) ->
-    failf "refused for another reason: %s"
-      (String.concat "; " (List.map Parts.removal_error_to_string (first :: rest)))
+  | Ok (_ : Parts.resolved_walk_base) -> fail "a missing walk base was resolved"
+  | Error error -> failf "refused for another reason: %s" (Parts.removal_error_to_string error)
+;;
+
+(* The canonical path is read once, when the walk starts. A walk base that
+   later becomes a link to another walk's base still removes its own
+   folder, and the other walk's stay. *)
+let test_the_removal_uses_the_path_read_at_the_start () =
+  with_eio
+  @@ fun () ->
+  with_made
+  @@ fun made ->
+  let resolved =
+    match Parts.resolve_walk_base made.walk_base with
+    | Ok resolved -> resolved
+    | Error error -> failf "the walk base: %s" (Parts.removal_error_to_string error)
+  in
+  let (_ : Parts.walk_base), others =
+    make_walk ~config_dir:made.config_dir ~base_path:made.base_path ~walk_id:"w2"
+  in
+  let walk_base = (made.walk_base :> string) in
+  Fs_compat.remove_tree walk_base;
+  Unix.symlink (Filename.concat (Filename.dirname walk_base) "w2") walk_base;
+  removed "the removal" (Parts.remove_config_folders ~config_dir:(Some made.config_dir) resolved);
+  check bool "the walk's own folder is removed" false (exists (walk_folder made));
+  List.iter
+    (fun folder -> check bool ("the linked walk's " ^ folder) true (exists folder))
+    (all others)
 ;;
 
 (* What a walk the server stopped left: its base, and its folders in the
@@ -329,7 +374,7 @@ let test_the_sweep_removes_a_leftover_walks_folders () =
   in
   check (list string) "the walk's base is left over" [ (made.walk_base :> string) ]
     (List.map (fun (base : Parts.walk_base) -> (base :> string)) leftovers);
-  List.iter (fun base -> removed "the sweep" (Parts.remove_config_folders ~config_dir:(Some made.config_dir) base)) leftovers;
+  List.iter (fun base -> removed "the sweep" (remove_base ~config_dir:(Some made.config_dir) base)) leftovers;
   check bool "the leftover walk's folder is removed" false (exists (walk_folder made))
 ;;
 
@@ -370,7 +415,7 @@ let test_no_config_dir_removes_nothing () =
   @@ fun () ->
   with_made
   @@ fun made ->
-  removed "no config dir" (Parts.remove_config_folders ~config_dir:None made.walk_base);
+  removed "no config dir" (remove_base ~config_dir:None made.walk_base);
   check bool "the walk's folder stays" true (exists (walk_folder made))
 ;;
 
@@ -394,6 +439,8 @@ let () =
         ; test_case "a link is never followed" `Quick test_a_link_is_never_followed
         ; test_case "a missing walk base names its path" `Quick
             test_a_missing_walk_base_names_its_path
+        ; test_case "the removal uses the path read at the start" `Quick
+            test_the_removal_uses_the_path_read_at_the_start
         ; test_case "the sweep removes a leftover walk's folders" `Quick
             test_the_sweep_removes_a_leftover_walks_folders
         ; test_case "every failure is told" `Quick test_every_failure_is_told

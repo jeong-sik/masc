@@ -6,14 +6,27 @@
     bridge under its own [Eio.Switch.t], amortizing CLI cold start while
     preventing cross-Keeper crash or stall blast radius. *)
 
-val evict_keeper : keeper_name:string -> unit
-(** Stop and remove any persistent ACP child processes owned by [keeper_name].
-    Safe to call when no child is running. *)
+val evict_keeper : keeper_name:string -> Runtime_acp_client.close_outcome
+(** Stop and remove the persistent ACP child owned by [keeper_name], then say
+    how every ACP host started under [keeper_name] since the last call ended,
+    whoever closed it: a turn error, a rollover, a pool slot taken by another
+    host, a turn switch that ended, or this eviction.
+
+    - [Child_not_reaped]: one of them has not ended, here a child that
+      outlived the eviction's reap wait. It may still write in its folders.
+      A folder another of them left is said by a later call. Nothing is
+      logged here; the caller says what is left.
+    - [Host_folders_left]: they all ended, and these folders made for them
+      ({!Runtime_acp_client.start}) stayed; the first host that left any
+      names them.
+    - [Closed]: they all ended with their folders removed, or none was
+      started. *)
 
 val evict_keeper_for_workspace : base_path:string -> keeper_name:string -> unit
 (** Stop and remove any persistent ACP child processes owned by [keeper_name]
     and clear any armed ACP rollover marker under [base_path] so no marker
-    lingers after keeper teardown/purge. *)
+    lingers after keeper teardown/purge. A host of the Keeper that has not
+    ended is logged. *)
 
 val evict_all : unit -> unit
 (** Stop and remove every persistent ACP child process in the pool (used during
@@ -105,6 +118,11 @@ val run :
   Keeper_official_client_attempt.outcome
 
 module For_testing : sig
+  (** What a Keeper lane passes {!Runtime_acp_client.start} as
+      [on_host_event] for a host it starts under [keeper_name]: the record
+      {!evict_keeper} reads. *)
+  val observe_host : keeper_name:string -> Runtime_acp_client.host_event -> unit
+
   val prepare_history_update :
     keepers_dir:string ->
     keeper_name:string ->

@@ -891,6 +891,26 @@ let official_continuation_admission ~continuation_runtime_id ~attempt_runtime_id
             "official-client continuation runtime no longer runs an official client"))
 ;;
 
+(* A Slack guest walk is isolated by its base path and name, which do not
+   reach a client that saves its sessions in the server's own home: the
+   guest's words would stay there after the walk. Claude Code saves nothing
+   of a sessionless input, Codex refuses [Native_none] first, and Agent Core
+   keeps no vendor session. *)
+let guest_sessions_stay_in_server_home
+    (input_source : Keeper_request_source.t)
+    (execution : Runtime_execution.t)
+  =
+  match input_source, execution with
+  | Keeper_request_source.Sessionless Slack_guest, Runtime_execution.Acp { driver; _ } ->
+    (match Runtime_acp_client.session_home driver with
+     | Runtime_acp_client.Server_home -> true
+     | Runtime_acp_client.Home_of_the_host | Runtime_acp_client.Home_from_the_caller -> false)
+  | ( Keeper_request_source.Sessionless Slack_guest
+    , ( Runtime_execution.Agent_core _ | Runtime_execution.Codex_app_server _
+      | Runtime_execution.Claude_code _ ) )
+  | Keeper_request_source.(Keeper_history _ | Sessionless Completion_review), _ -> false
+;;
+
 let lane_should_retry
     ~is_last
     ~allow_retry
@@ -901,8 +921,9 @@ let lane_should_retry
   else if Keeper_required_tools.should_try_next error then
     true
   else if Keeper_official_client_session_refusal.should_try_next error then
-    (* A task reference this candidate's client cannot carry, or a
-       continuation bound to another candidate's runtime; the next candidate
+    (* A task reference this candidate's client cannot carry, a
+       continuation bound to another candidate's runtime, or a guest walk on
+       a client that saves sessions in the server's home; the next candidate
        may take it. Every other session refusal stops the lane,
        and [core_error_to_http_error] below already answers [None] for its
        [Internal_carried] (#38402). *)
@@ -3149,6 +3170,10 @@ let run_named
            && not (Runtime_execution.supports_native_none runtime.Runtime_instance.execution) then
           Error (Keeper_required_tools.to_core_error
             {runtime_id=attempt_runtime_id;reason=Native_tools_cannot_be_disabled})
+        else if guest_sessions_stay_in_server_home input_source runtime.Runtime_instance.execution
+        then
+          Error (Keeper_official_client_session_refusal.core_error
+            Keeper_official_client_session_refusal.Guest_sessions_in_server_home)
         else
           official_continuation_admission
             ~continuation_runtime_id:

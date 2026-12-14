@@ -4,9 +4,8 @@
 
     The writer keeps one value in memory, its view. This module turns the
     view into the vocabulary a request's range uses: the atom the part of
-    the history Memory does not hold starts at. No digest is compared: a
-    purge that rewrites a closed message keeps its number, so the place still
-    resolves after one.
+    the history Memory does not hold starts at. A purge that rewrites a
+    closed message keeps its number. The place still resolves after one.
 
     The view counts closed messages. A [Reset] line of the Keeper's turn log
     starts that count again, so a view taken before one names no place until
@@ -84,7 +83,11 @@ val of_view
     there counts too. A [request] adds its own boundary. Compare
     from the earlier position and require both on [turn_log]. Whole
     units must match the saved next [offset] and [covered] mark. For
-    partial units the reader verifies the restart position. *)
+    partial units the reader verifies the restart position.
+
+    Repeated request comparisons may reuse the validated kind of a
+    neighbouring turn-log row after matching its current SHA-256. The
+    named line and the request boundaries are always checked anew. *)
 val read_unread_lines
   :  turns_path:string
   -> turn_log:Keeper_turn_log.Log_id.t

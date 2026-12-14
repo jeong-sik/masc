@@ -15,10 +15,7 @@ let mode_of_root_attribute = function
      | _ -> Plain)
 
 let mode_of_document html =
-  Markup_document.parse_html html
-  |> Markup_document.first_element_named "html"
-  |> Fun.flip Option.bind (Markup_document.attribute "data-masc-foundation")
-  |> mode_of_root_attribute
+  mode_of_root_attribute (Markup_document.root_html_attribute "data-masc-foundation" html)
 
 type tokens = {
   shared : (string * string) list;
@@ -26,18 +23,17 @@ type tokens = {
   light : (string * string) list;
 }
 
-(* tokens.json is compiled in from the Dashboard source; test_published_artifact
-   forces both stylesheets, so a malformed file stops the build's tests rather
-   than a reader's request. *)
+(* tokens.json is compiled in from the Dashboard source. Both stylesheets are
+   built when the server starts, so a malformed file stops the server and
+   test_server_artifact_foundation, never a reader's request. *)
 let tokens =
-  lazy
-    (let json = Yojson.Safe.from_string Artifact_foundation_source.tokens_json in
-     let group name =
-       Yojson.Safe.Util.(
-         member name json |> to_assoc
-         |> List.map (fun (key, value) -> (key, to_string value)))
-     in
-     { shared = group "shared"; dark = group "dark"; light = group "light" })
+  let json = Yojson.Safe.from_string Artifact_foundation_source.tokens_json in
+  let group name =
+    Yojson.Safe.Util.(
+      member name json |> to_assoc
+      |> List.map (fun (key, value) -> (key, to_string value)))
+  in
+  { shared = group "shared"; dark = group "dark"; light = group "light" }
 
 let declarations ~indent pairs =
   pairs
@@ -59,45 +55,45 @@ let layered body =
 (* The Dashboard bridges its own light or dark theme; a shared link has none, so
    the reader's colour scheme picks the token set. *)
 let themed_stylesheet =
-  lazy
-    (let t = Lazy.force tokens in
-     layered
-       [ "  :root {";
-         "    color-scheme: light;";
-         declarations ~indent:"    " (t.light @ t.shared);
-         "  }";
-         "";
-         "  @media (prefers-color-scheme: dark) {";
-         "    :root {";
-         "      color-scheme: dark;";
-         declarations ~indent:"      " t.dark;
-         "    }";
-         "  }";
-         "";
-         indent_css Artifact_foundation_source.element_css ])
+  layered
+    [ "  :root {";
+      "    color-scheme: light;";
+      declarations ~indent:"    " (tokens.light @ tokens.shared);
+      "  }";
+      "";
+      "  @media (prefers-color-scheme: dark) {";
+      "    :root {";
+      "      color-scheme: dark;";
+      declarations ~indent:"      " tokens.dark;
+      "    }";
+      "  }";
+      "";
+      indent_css Artifact_foundation_source.element_css ]
 
 let plain_stylesheet =
-  lazy
-    (let t = Lazy.force tokens in
-     layered
-       [ "  :root {";
-         declarations ~indent:"    " (t.light @ t.shared);
-         "  }";
-         "";
-         indent_css Artifact_foundation_source.font_css ])
+  layered
+    [ "  :root {";
+      declarations ~indent:"    " (tokens.light @ tokens.shared);
+      "  }";
+      "";
+      indent_css Artifact_foundation_source.font_css ]
 
 let stylesheet = function
   | Off -> None
-  | Themed -> Some (Lazy.force themed_stylesheet)
-  | Plain -> Some (Lazy.force plain_stylesheet)
+  | Themed -> Some themed_stylesheet
+  | Plain -> Some plain_stylesheet
 
 (* The offset after the doctype, or before the first other token when there is
    none, past a byte-order mark and any leading whitespace, comments and bogus
-   comments. This is how the tokenizer reads the start of a document
-   (https://html.spec.whatwg.org/#the-initial-insertion-mode). Inserting before
-   the doctype would put the page in quirks mode. Markup_document finds the
-   doctype too, but writing its tree back out lowercases SVG attributes such as
-   viewBox, so the document is spliced instead. *)
+   comments. The tokenizer reads a comment for "<!--", a doctype for
+   "<!doctype", and a bogus comment up to the next ">" for "<?", for any other
+   "<!", and for "</" not followed by a letter ("</>" is dropped)
+   (https://html.spec.whatwg.org/#tokenization). Inserting before the doctype
+   would put the page in quirks mode. Markup_document finds the doctype too,
+   but writing its tree back out lowercases SVG attributes such as viewBox, so
+   the document is spliced instead. *)
+let is_ascii_letter = function 'a' .. 'z' | 'A' .. 'Z' -> true | _ -> false
+
 let insertion_offset html =
   let len = String.length html in
   let at i prefix =
@@ -133,7 +129,10 @@ let insertion_offset html =
       | ' ' | '\t' | '\n' | '\012' | '\r' -> scan (i + 1)
       | '<' when at i "<!--" -> scan (comment_end (i + 4))
       | '<' when at_ci i "<!doctype" -> after_gt (i + 9)
-      | '<' when at i "<?" -> scan (after_gt (i + 2))
+      | '<' when at i "<?" || at i "<!" -> scan (after_gt (i + 2))
+      | '<' when at i "</>" -> scan (i + 3)
+      | '<' when at i "</" && i + 2 < len && not (is_ascii_letter html.[i + 2]) ->
+        scan (after_gt (i + 2))
       | _ -> i
   in
   scan (if at 0 "\xEF\xBB\xBF" then 3 else 0)

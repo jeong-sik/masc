@@ -17,7 +17,13 @@ val inject : string -> string
       colours stay. The Dashboard also themes a document whose CSS sets no
       colour; the server follows only the declared attribute.
 
+    The attribute is read from the [<html>] tag the parser opens first. An
+    [<html>] tag that comes after other content ([<meta>], text) is merged into
+    the root by browsers, but not by Markup, so its value is not seen here and
+    the document is styled as [Plain].
+
     A [<style>] that comes before [<html>] is placed first in [<head>] by the
     HTML parser, which still applies the attributes of the author's [<html>]
-    tag. So the result matches the Dashboard preview without writing the
-    document out again. *)
+    tag. The author's [<head>] tag is then ignored with its attributes, which
+    the Dashboard preview keeps. Otherwise the result matches the preview
+    without writing the document out again. *)

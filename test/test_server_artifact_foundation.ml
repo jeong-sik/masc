@@ -68,8 +68,20 @@ let test_plain_document () =
   Alcotest.(check bool) "plain sets no colour scheme" false (has "color-scheme" css)
 
 let test_opt_out_is_unchanged () =
-  let source = "<!DOCTYPE html><html data-masc-foundation=\" OFF \"><body>x</body></html>" in
-  Alcotest.(check string) "off is served as stored" source (F.inject source)
+  List.iter
+    (fun source -> Alcotest.(check string) "off is served as stored" source (F.inject source))
+    [ "<!DOCTYPE html><html data-masc-foundation=\" OFF \"><body>x</body></html>";
+      "<!DOCTYPE html>\n<!-- note -->\n<html lang=\"ko\" data-masc-foundation=\"off\">x</html>" ]
+
+(* Markup's full parse took 22 s on this 68 KB input; reading only the root
+   attribute does not depend on what follows. *)
+let test_misnested_input_is_read_quickly () =
+  let body = String.concat "" (List.init 4000 (fun _ -> "<b><i><u><p>x</b>")) in
+  let source = "<!DOCTYPE html><html data-masc-foundation=\"on\"><body>" ^ body in
+  let started = Sys.time () in
+  let css = check_spliced ~label:"misnested" ~at:(String.length "<!DOCTYPE html>") source in
+  Alcotest.(check bool) "themed" true (has "color-scheme: light;" css);
+  Alcotest.(check bool) "under one second of CPU" true (Sys.time () -. started < 1.0)
 
 let test_insertion_point () =
   let bom = "\xEF\xBB\xBF" in
@@ -79,6 +91,8 @@ let test_insertion_point () =
        "<main>x</main>");
       ("abrupt comment then doctype", "<!--><!DOCTYPE html SYSTEM \"about:legacy-compat\">", "<p>x</p>");
       ("bogus comment then doctype", "<?xml version=\"1.0\"?>\n<!DOCTYPE html>", "<p>x</p>");
+      ("other bogus comments then doctype", "<!foo><![CDATA[x]]></!x></><!DOCTYPE html>", "<p>x</p>");
+      ("an end tag is content", "", "</p><p>x</p>");
       ("no doctype", "\n<!-- lead -->\n", "<html><body>x</body></html>");
       ("fragment", "", "<section class=\"masc-section\">x</section>") ]
   in
@@ -93,4 +107,5 @@ let () =
         [ Alcotest.test_case "themed document" `Quick test_themed_document;
           Alcotest.test_case "plain document" `Quick test_plain_document;
           Alcotest.test_case "opt-out" `Quick test_opt_out_is_unchanged;
-          Alcotest.test_case "insertion point" `Quick test_insertion_point ] ) ]
+          Alcotest.test_case "insertion point" `Quick test_insertion_point;
+          Alcotest.test_case "misnested input" `Quick test_misnested_input_is_read_quickly ] ) ]

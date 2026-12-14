@@ -134,6 +134,7 @@ type task =
   | Microvm_guest_sweep
   | Superseded_lane_census
   | Orphan_hygiene_sweep
+  | Evicted_marker_prune
 
 val start_maintenance :
   sw:Eio.Switch.t -> task:task -> run:(unit -> unit) -> unit

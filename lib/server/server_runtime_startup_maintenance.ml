@@ -278,12 +278,14 @@ type task =
   | Microvm_guest_sweep
   | Superseded_lane_census
   | Orphan_hygiene_sweep
+  | Evicted_marker_prune
 
 let task_name = function
   | Jsonl_retention -> "jsonl_prune"
   | Microvm_guest_sweep -> "microvm_guest_sweep"
   | Superseded_lane_census -> "superseded_lane_census"
   | Orphan_hygiene_sweep -> "orphan_hygiene_sweep"
+  | Evicted_marker_prune -> "evicted_marker_prune"
 
 let is_lowercase_sha256_hex s =
   String.length s = 64

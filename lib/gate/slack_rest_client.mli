@@ -17,6 +17,17 @@ type error =
 
 val pp_error : Format.formatter -> error -> unit
 
+val slack_error_may_have_applied : string -> bool
+(** [true] for [fatal_error] and [internal_error], the only [ok=false] codes
+    Slack says may leave a call partly applied. Every other code applied
+    nothing. *)
+
+val response_messages : Yojson.Safe.t -> string list
+(** [response_metadata.messages] of a Slack answer: Slack's own sentences
+    about what it refused, such as
+    ["[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"].
+    Empty when the answer carries none. *)
+
 val http_too_many_requests : int
 (** 429, the status Slack answers when a method is called over its rate
     limit. *)

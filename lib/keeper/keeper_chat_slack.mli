@@ -30,10 +30,20 @@ type session_status = Slack_chat_stream.session_status =
 type error =
   | Network of string
   | Http_status of { code : int; body : string }
-  | Slack_api of { error : string }
+  | Slack_api of { error : string; messages : string list }
+      (** Slack's [ok=false]: its [error] code and its
+          [response_metadata.messages], the sentences that say which part of
+          the request it refused and why. *)
   | Other of string
 
 val pp_error : Format.formatter -> error -> unit
+(** For [Slack_api], the code and then each of Slack's sentences on its own
+    line. This text is what the Keeper reads when a send fails. *)
+
+val slack_api_error : error:string -> Yojson.Safe.t -> error
+(** [slack_api_error ~error json] is the [Slack_api] error for Slack's
+    [ok=false] answer [json] with the code [error], carrying the answer's
+    {!Slack_rest_client.response_messages}. *)
 
 val error_of_rest_error : Slack_rest_client.error -> error
 (** Map a {!Slack_rest_client.error} into {!error}. *)
@@ -45,7 +55,11 @@ val effect_disposition : error -> Tool_result.failure_effect_disposition
     logical refusal of a request Slack fully received and declined to act on
     — the message was not posted. Callers turn this into
     {!Tool_result.Proven_pre_effect} so the refusal stays correctable inside
-    the provider turn instead of reaching the terminal effect boundary. *)
+    the provider turn instead of reaching the terminal effect boundary.
+    The exceptions are [fatal_error] and [internal_error]
+    ({!Slack_rest_client.slack_error_may_have_applied}): Slack says the call
+    may have been partly applied, so they are
+    {!Tool_result.Effect_outcome_unknown}. *)
 
 val send_message_with_blocks :
   ?clock:[> float Eio.Time.clock_ty ] Eio.Resource.t ->

@@ -90,7 +90,8 @@ let classify_refusal ~retry_after_sec = function
   | "stopped_by_user" -> Stopped_by_user
   | "streaming_mode_mismatch" -> Streaming_mode_mismatch
   | "ratelimited" -> Rate_limited { retry_after_sec }
-  | ("fatal_error" | "internal_error") as error -> Server_error { error }
+  | error when Slack_rest_client.slack_error_may_have_applied error ->
+    Server_error { error }
   | error -> Rejected { error }
 
 (* [Ok json] is Slack's [ok=true] answer. *)

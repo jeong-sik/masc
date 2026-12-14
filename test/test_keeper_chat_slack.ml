@@ -577,7 +577,7 @@ let test_native_activity_failure_does_not_affect_delivery () =
     run_adapter
       ~set_activity_status:(fun ~status ->
         statuses := status :: !statuses;
-        Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+        Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope"; messages = [] }))
       [ Masc.Keeper_chat_events.Run_started
           { run_id = "run-activity"; thread_id = "thread-activity" }
       ; Masc.Keeper_chat_events.Tool_call_start
@@ -664,7 +664,7 @@ let test_slack_api_refusal_is_proven_pre_effect () =
   check disposition_testable "invalid_blocks"
     Tool_result.Proven_pre_effect
     (Masc.Keeper_chat_slack.effect_disposition
-       (Masc.Keeper_chat_slack.Slack_api { error = "invalid_blocks" }))
+       (Masc.Keeper_chat_slack.Slack_api { error = "invalid_blocks"; messages = [] }))
 
 let test_unproven_slack_failures_stay_unknown () =
   let unknown = Tool_result.Effect_outcome_unknown in
@@ -680,6 +680,30 @@ let test_unproven_slack_failures_stay_unknown () =
     unknown
     (Masc.Keeper_chat_slack.effect_disposition
        (Masc.Keeper_chat_slack.Other "ok=true but missing 'ts'"))
+  (* Slack says only these two codes may leave a call partly applied. *)
+  List.iter
+    (fun error ->
+      check disposition_testable error unknown
+        (Masc.Keeper_chat_slack.effect_disposition
+           (Masc.Keeper_chat_slack.Slack_api { error; messages = [] })))
+    [ "fatal_error"; "internal_error" ]
+
+(* RFC a-keeper-answers-slack-with-rich-blocks-and-files §3.1: the Keeper
+   reads which block Slack refused and why. The body is Slack's answer to an
+   [alert] block in a chat.postMessage, measured 2026-12-14. *)
+let test_slack_refusal_carries_slack_reason () =
+  let refusal body =
+    Masc.Keeper_chat_slack.slack_api_error ~error:"invalid_blocks"
+      (Yojson.Safe.from_string body)
+    |> Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error
+  in
+  check string "code, then Slack's sentence"
+    "Slack API error: invalid_blocks\n\
+     [ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"
+    (refusal
+       {|{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":["[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"]}}|});
+  check string "no sentences, code only" "Slack API error: invalid_blocks"
+    (refusal {|{"ok":false,"error":"invalid_blocks"}|})
 
 (* #57193 and RFC a-slack-app-is-one-keepers-agent §3.4: the channel keeps
    the turn's answer, and the turn's tool calls show as task cards on one
@@ -2033,7 +2057,7 @@ let test_local_media_uploads_and_fallback () =
        let fallback_blocks, fallback_outcomes =
          run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope"; messages = [] }))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2"; thread_id = "t2" }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Chart" }
@@ -2059,7 +2083,7 @@ let test_local_media_uploads_and_fallback () =
        let rel_fallback_blocks, rel_fallback_outcomes =
          run_with
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope"; messages = [] }))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2b"; thread_id = "t2b" }
            ; Masc.Keeper_chat_events.Image_block
                { url = local_url; caption = Some "Relative only" }
@@ -2075,7 +2099,7 @@ let test_local_media_uploads_and_fallback () =
        let _media_only_blocks, media_only_outcomes =
          run_with
            ~upload_file:(fun ~filename:_ ~title:_ ~content_type:_ ~bytes:_ ->
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope"; messages = [] }))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r2c"; thread_id = "t2c" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
@@ -2088,7 +2112,7 @@ let test_local_media_uploads_and_fallback () =
        in
        check bool "media-only upload failure is not masked as Ok" true
          (media_only_outcomes
-          = [ Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }) ]);
+          = [ Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope"; messages = [] }) ]);
        (* 3. External URL (including matching path on a foreign host) stays a URL
           block without reading the local attachment store or calling upload_file,
           and audio traversal tokens never resolve outside the audio directory. *)
@@ -2133,7 +2157,7 @@ let test_local_media_uploads_and_fallback () =
          run_with ~base_url:"https://masc.example.com"
            ~upload_file:(fun ~filename:_ ~title ~content_type:_ ~bytes:_ ->
              merged_titles := title :: !merged_titles;
-             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope" }))
+             Error (Masc.Keeper_chat_slack.Slack_api { error = "missing_scope"; messages = [] }))
            [ Masc.Keeper_chat_events.Run_started { run_id = "r4"; thread_id = "t4" }
            ; Masc.Keeper_chat_events.Attachment_emitted
                { attachment_id = meta.id
@@ -2574,6 +2598,8 @@ let () =
             test_slack_api_refusal_is_proven_pre_effect
         ; test_case "unproven failures stay unknown" `Quick
             test_unproven_slack_failures_stay_unknown
+        ; test_case "Slack refusal carries Slack's reason" `Quick
+            test_slack_refusal_carries_slack_reason
         ] )
     ; ( "audio-url"
       , [ test_case "uses base URL" `Quick test_public_voice_audio_url_uses_base_url

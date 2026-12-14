@@ -93,7 +93,9 @@ masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이
 - 아직 아무 단계도 적용되지 않았고 현재 호출의 거절(`invalid_blocks` 등)이나 rate limit 으로 메시지가 생기지 않았음을 확인하면 `Proven_pre_effect` 다.
 - `internal_error`·`fatal_error` 와 전송 실패는 `Effect_outcome_unknown` 이다. 메시지가 생겼는지 모른다.
 
-`ok:true` 인데 `warning` 이나 `response_metadata.messages` 가 있으면 그것도 결과에 싣는다.
+`ok:true` 의 `warning` 은 싣지 않는다. `chat.postMessage` 가 문서에 적은 경고는 HTTP charset 알림이라 Keeper 가 고칠 수 없다.
+
+Slack 의 `fatal_error`·`internal_error` 판정은 `Slack_rest_client.slack_error_may_have_applied` 한 곳에 둔다. 반응·스트림·글 올리기가 같이 쓴다.
 
 `keeper_surface_post`, §3.4 의 도구, 승인 뒤 다시 보내기가 모두 이 규칙을 쓴다.
 

@@ -24,6 +24,24 @@ let pp_error fmt = function
   | Slack_api { error } -> Format.fprintf fmt "slack api: %s" error
   | Other msg -> Format.fprintf fmt "other: %s" msg
 
+(* Slack's own rule: of all [ok=false] codes, only these two may leave a call
+   partly applied. *)
+let slack_error_may_have_applied = function
+  | "fatal_error" | "internal_error" -> true
+  | _ -> false
+
+let response_messages (json : Yojson.Safe.t) =
+  match json with
+  | `Assoc fields ->
+    (match List.assoc_opt "response_metadata" fields with
+     | Some (`Assoc metadata) ->
+       (match List.assoc_opt "messages" metadata with
+        | Some (`List items) ->
+          List.filter_map (function `String line -> Some line | _ -> None) items
+        | _ -> [])
+     | _ -> [])
+  | _ -> []
+
 (* Slack's native [markdown_text] field accepts at most 12,000 characters.
    We don't split here (caller responsibility, matching
    Discord_rest_client's stance on overflow) but expose the documented wire
@@ -701,7 +719,7 @@ let parse_add_reaction_response (response : Masc_http_client.response) =
        | Some true, _ -> Ok Reaction_added
        | (Some false | None), Some "already_reacted" -> Ok Reaction_already_present
        | (Some false | None), Some "ratelimited" -> Error (rate_limited ())
-       | (Some false | None), Some (("fatal_error" | "internal_error") as error) ->
+       | (Some false | None), Some error when slack_error_may_have_applied error ->
          Error (Server_error { error })
        | (Some false | None), Some error -> Error (Rejected { error })
        | (Some false | None), None -> Error (Transport (Other "ok=false without an error code")))

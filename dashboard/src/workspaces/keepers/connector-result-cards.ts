@@ -8,7 +8,7 @@ import {
 } from 'lucide-react'
 import { AttachmentGallery } from '../../components/attachments/attachment-gallery'
 import type { AttachmentRef } from '../../api/attachments'
-import { bylines, ConnectorFiles, ConnectorPortrait } from './connector-people'
+import { bylines, ConnectorFiles, itemPortrait } from './connector-people'
 import { AtlassianCard } from './connector-atlassian-card'
 import { ConnectorGallery } from './connector-gallery'
 import { ToolResultGallery } from './tool-result-gallery'
@@ -149,10 +149,8 @@ function cardMetadata(field: Dimension, value: string | undefined) {
 
 function itemMark(item: ConnectorItem, index: number) {
   const { kind, metadata } = item
-  if (kind === 'message' || item.portrait) {
-    const avatar = item.portrait ?? item.people?.[0]?.avatar
-    return html`<${ConnectorPortrait} key=${avatar ?? item.title} avatar=${avatar} name=${item.title} />`
-  }
+  const portrait = itemPortrait(item)
+  if (portrait) return portrait
   if (item.titleEmoji) return html`<span className="connector-icon" aria-hidden="true">${item.titleEmoji}</span>`
   if (kind === 'track' && item.preview?.kind !== 'timeline') {
     return html`<span className="connector-index tnum" aria-hidden="true">${index + 1}</span>`

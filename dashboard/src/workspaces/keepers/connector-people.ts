@@ -77,6 +77,12 @@ export function ConnectorPortrait({ avatar, name }: Pick<ConnectorPerson, 'name'
     onClick=${() => photos.request(avatar)}>${initials}<${Camera} size=${10} aria-hidden="true" /></button>`
 }
 
+export function itemPortrait(item: ConnectorItem) {
+  if (item.kind !== 'message' && !item.portrait) return null
+  const avatar = item.portrait ?? item.people?.[0]?.avatar
+  return html`<${ConnectorPortrait} key=${avatar ?? item.title} avatar=${avatar} name=${item.title} />`
+}
+
 export function ConnectorByline({ person, label = true }: { readonly person: ConnectorPerson; readonly label?: boolean }) {
   return html`<span className="cr-person" title=${columnNames[person.field]}>
     ${label && html`<small>${columnNames[person.field]}</small>`}

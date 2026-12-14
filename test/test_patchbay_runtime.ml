@@ -46,9 +46,14 @@ let receivers =
 let with_workspace_env f =
   Eio_main.run @@ fun env ->
   Fs_compat.set_fs (Eio.Stdenv.fs env);
+  (* The server sets the clock at startup. A routing fiber that finds the
+     backlog lock held waits on it, as the server's does. *)
+  Time_compat.set_clock (Eio.Stdenv.clock env);
   let base_path = temp_dir () in
   Fun.protect
-    ~finally:(fun () -> cleanup_dir base_path)
+    ~finally:(fun () ->
+      Time_compat.clear_clock ();
+      cleanup_dir base_path)
     (fun () ->
       let config = Workspace_utils.default_config base_path in
       ignore (Workspace.init config ~agent_name:None);
@@ -277,6 +282,10 @@ let turn_ref keeper_name =
    a finished turn's routing runs, and returns once that routing finished.
    Puts back the Eio context, and the hooks as [install] left them: the
    runtime stays installed for the rest of this executable. *)
+(* Runs [f] with the runtime installed under a server switch, as the server
+   runs it. Routing runs on fibers of that switch after the caller's next
+   pause, so what it delivered is read after this returns: the switch ends
+   only once they have. *)
 let with_installed_runtime ~config f =
   let eio_snap = Eio_context.snapshot_state () in
   let saved_task = ref None in
@@ -1138,22 +1147,27 @@ let test_install_routes_a_created_task () =
   write_hand_out ~base_path ~config_root;
   with_installed_runtime ~config (fun () ->
       let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
-      Alcotest.(check int) "one worker woken" 1
-        (List.length (woken_keepers ~config workers)))
+      ());
+  Alcotest.(check int) "one worker woken" 1
+    (List.length (woken_keepers ~config workers))
 
 (* A worker the engine does not admit by its owner, such as a definition
    nobody owns, never runs. Under a host-tool access the engine admits no
-   name: the Task the coordinator creates wakes no worker. *)
+   name: the Task the coordinator creates wakes no worker. The access stays
+   published until the routing fiber has run, and the line the routing writes
+   for the group with no member shows that it ran. *)
 let test_a_worker_the_engine_does_not_admit_takes_no_work () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   write_hand_out ~base_path ~config_root;
-  with_installed_runtime ~config (fun () ->
-      Runtime_account_access.For_testing.with_published
-        (Runtime_account_access.Host_tool { base_path })
-        (fun () ->
+  Runtime_account_access.For_testing.with_published
+    (Runtime_account_access.Host_tool { base_path })
+    (fun () ->
+      with_installed_runtime ~config (fun () ->
           let (_ : string) = create_one ~created_by:"coordinator" config "hand out" in
           ()));
-  Alcotest.(check (list string)) "no worker woken" [] (woken_keepers ~config workers)
+  Alcotest.(check (list string)) "no worker woken" [] (woken_keepers ~config workers);
+  Alcotest.(check bool) "the routing wrote its passage line" true
+    (Sys.file_exists (passage_record_dir config))
 
 (* The dataset frames an observer hears while [f] runs, oldest first. *)
 let observed_dataset_frames ~id f =
@@ -2094,25 +2108,27 @@ let test_a_goal_filter_hears_the_moves_of_its_goals_tasks () =
       (submitted_move ~agent_name:"worker-1" ~task_id ()) ()
   in
   let rows keeper_name = List.length (queued_row_ids ~config keeper_name) in
-  with_installed_runtime ~config (fun () ->
-      let linked = create ~goal_id:"goal-1" "under goal-1" in
-      let loose = create "under no Goal" in
-      submit linked;
-      submit loose;
-      Alcotest.(check int)
-        "the planner hears the submission of goal-1's Task only" 1
-        (rows "planner");
-      Alcotest.(check int) "the watcher hears both" 2 (rows "watcher");
-      (* A registry whose rows do not decode is not read; a recovery copy is
-         not consulted for it. *)
-      write_raw
-        (Workspace_goal_index.goal_task_links_path config)
-        {|{"links":"damaged"}|};
-      submit linked;
-      Alcotest.(check int)
-        "with the links unread the planner gets no row" 1 (rows "planner");
-      Alcotest.(check int) "and the watcher still gets its row" 3
-        (rows "watcher"));
+  let linked =
+    with_installed_runtime ~config (fun () ->
+        let linked = create ~goal_id:"goal-1" "under goal-1" in
+        let loose = create "under no Goal" in
+        submit linked;
+        submit loose;
+        linked)
+  in
+  Alcotest.(check int)
+    "the planner hears the submission of goal-1's Task only" 1
+    (rows "planner");
+  Alcotest.(check int) "the watcher hears both" 2 (rows "watcher");
+  (* A registry whose rows do not decode is not read; a recovery copy is not
+     consulted for it. *)
+  write_raw
+    (Workspace_goal_index.goal_task_links_path config)
+    {|{"links":"damaged"}|};
+  with_installed_runtime ~config (fun () -> submit linked);
+  Alcotest.(check int)
+    "with the links unread the planner gets no row" 1 (rows "planner");
+  Alcotest.(check int) "and the watcher still gets its row" 3 (rows "watcher");
   let told cable_id =
     List.filter_map
       (fun (line : Patchbay_passage.t) ->
@@ -2581,7 +2597,9 @@ let test_an_event_routed_again_reaches_the_member_that_took_it () =
 (* A queue storage failure keeps the Task outbox row so the next recovery pass
    delivers it once the store is readable again. A single Keeper's shutdown
    fence is a settled refusal that does not stall the outbox for other
-   receivers. *)
+   receivers. Each step is read after its block has ended, once the routing
+   fiber has run, and the fence is held until the block that routes past it
+   has ended. *)
 let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
   with_workspace @@ fun ~base_path ~config_root ~config ->
   write_carry_patch ~config_root ~name:"task-retry"
@@ -2601,58 +2619,61 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
   with_installed_runtime ~config (fun () ->
       publish_committed_move config
         (submitted_move ~agent_name:"worker-1" ~task_id:"task-retry" ())
-        ();
-      Alcotest.(check bool)
-        "queue storage error leaves the Task outbox row pending" true
-        (Option.is_some (outbox_head ()));
-      Alcotest.(check bool)
-        "the failed delivery is recorded as Refused" true
-        (List.exists
-           (fun (line : Patchbay_passage.t) ->
-             String.equal line.cable_id "c-watch"
-             &&
-             match line.outcome with
-             | Patchbay_passage.Refused _ -> true
-             | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
-             | Patchbay_passage.Not_delivered _ ->
-                 false)
-           (passage_lines ~config));
-      cleanup_dir queue_path;
-      Patchbay_runtime.recover_sources ~config;
-      Alcotest.(check bool)
-        "recover_sources drains the Task outbox once the queue is readable" true
-        (Option.is_none (outbox_head ()));
-      Alcotest.(check int)
-        "the Keeper receives the retried Task event once" 1
-        (List.length (queued_events ~config "watcher"));
-      let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
-      (match
-         Masc.Keeper_shutdown_intake_fence.begin_shutdown ~base_path
+        ());
+  Alcotest.(check bool)
+    "queue storage error leaves the Task outbox row pending" true
+    (Option.is_some (outbox_head ()));
+  Alcotest.(check bool)
+    "the failed delivery is recorded as Refused" true
+    (List.exists
+       (fun (line : Patchbay_passage.t) ->
+         String.equal line.cable_id "c-watch"
+         &&
+         match line.outcome with
+         | Patchbay_passage.Refused _ -> true
+         | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+         | Patchbay_passage.Not_delivered _ ->
+             false)
+       (passage_lines ~config));
+  cleanup_dir queue_path;
+  with_installed_runtime ~config (fun () ->
+      Patchbay_runtime.recover_sources ~config);
+  Alcotest.(check bool)
+    "recover_sources drains the Task outbox once the queue is readable" true
+    (Option.is_none (outbox_head ()));
+  Alcotest.(check int)
+    "the Keeper receives the retried Task event once" 1
+    (List.length (queued_events ~config "watcher"));
+  let operation_id = Masc.Keeper_shutdown_types.Operation_id.generate () in
+  (match
+     Masc.Keeper_shutdown_intake_fence.begin_shutdown ~base_path
+       ~keeper_name:"watcher" ~operation_id
+   with
+  | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
+  | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
+      Alcotest.fail "watcher was already shutting down");
+  Fun.protect
+    ~finally:(fun () ->
+      ignore
+        (Masc.Keeper_shutdown_intake_fence.rollback_shutdown ~base_path
            ~keeper_name:"watcher" ~operation_id
-       with
-      | Masc.Keeper_shutdown_intake_fence.Reserved _ -> ()
-      | Masc.Keeper_shutdown_intake_fence.Already_reserved _ ->
-          Alcotest.fail "watcher was already shutting down");
-      Fun.protect
-        ~finally:(fun () ->
-          ignore
-            (Masc.Keeper_shutdown_intake_fence.rollback_shutdown ~base_path
-               ~keeper_name:"watcher" ~operation_id
-              : Masc.Keeper_shutdown_intake_fence.rollback_result))
-        (fun () ->
+          : Masc.Keeper_shutdown_intake_fence.rollback_result))
+    (fun () ->
+      with_installed_runtime ~config (fun () ->
           publish_committed_move config
             (submitted_move ~agent_name:"worker-1" ~task_id:"task-shutdown" ())
-            ());
-      Alcotest.(check bool)
-        "a Keeper shutdown fence does not stall the Task outbox" true
-        (Option.is_none (outbox_head ()));
-      Alcotest.(check int)
-        "the shutdown-refused event was not queued" 1
-        (List.length (queued_events ~config "watcher")))
+            ()));
+  Alcotest.(check bool)
+    "a Keeper shutdown fence does not stall the Task outbox" true
+    (Option.is_none (outbox_head ()));
+  Alcotest.(check int)
+    "the shutdown-refused event was not queued" 1
+    (List.length (queued_events ~config "watcher"))
 
 (* A Fusion deliberation refusal is recorded on the passage record and does not
    hold the Task outbox head, so a later Task row for an unrelated Keeper still
-   arrives. *)
+   arrives. Each step is read after its block has ended, once the routing
+   fiber has run. *)
 let test_a_fusion_refusal_does_not_stall_later_task_rows () =
   with_workspace @@ fun ~base_path:_ ~config_root ~config ->
   write_raw
@@ -2673,30 +2694,32 @@ let test_a_fusion_refusal_does_not_stall_later_task_rows () =
   with_installed_runtime ~config (fun () ->
       publish_committed_move config
         (submitted_move ~agent_name:"worker-1" ~task_id:"task-fusion-fail" ())
-        ();
-      Alcotest.(check bool)
-        "a Fusion refusal is recorded as Refused on the passage record" true
-        (List.exists
-           (fun (line : Patchbay_passage.t) ->
-             String.equal line.cable_id "c-fusion"
-             &&
-             match line.outcome with
-             | Patchbay_passage.Refused _ -> true
-             | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
-             | Patchbay_passage.Not_delivered _ ->
-                 false)
-           (passage_lines ~config));
-      Alcotest.(check bool)
-        "a Fusion refusal does not leave the Task outbox row stuck at the head"
-        true
-        (Option.is_none (outbox_head ()));
+        ());
+  Alcotest.(check bool)
+    "a Fusion refusal is recorded as Refused on the passage record" true
+    (List.exists
+       (fun (line : Patchbay_passage.t) ->
+         String.equal line.cable_id "c-fusion"
+         &&
+         match line.outcome with
+         | Patchbay_passage.Refused _ -> true
+         | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+         | Patchbay_passage.Not_delivered _ ->
+             false)
+       (passage_lines ~config));
+  Alcotest.(check bool)
+    "a Fusion refusal does not leave the Task outbox row stuck at the head"
+    true
+    (Option.is_none (outbox_head ()));
+  with_installed_runtime ~config (fun () ->
       let (_ : string) = create_one config "after fusion refusal" in
-      Alcotest.(check int)
-        "a later Task event for an unrelated Keeper still arrives" 1
-        (List.length (queued_events ~config "watcher"));
-      Alcotest.(check bool)
-        "the outbox drains cleanly after the later Task event" true
-        (Option.is_none (outbox_head ())))
+      ());
+  Alcotest.(check int)
+    "a later Task event for an unrelated Keeper still arrives" 1
+    (List.length (queued_events ~config "watcher"));
+  Alcotest.(check bool)
+    "the outbox drains cleanly after the later Task event" true
+    (Option.is_none (outbox_head ()))
 
 let () =
   Alcotest.run "Patchbay_runtime"

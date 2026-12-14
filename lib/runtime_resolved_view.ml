@@ -22,6 +22,7 @@ type runtime =
   ; max_output_tokens : int option
   ; is_default : bool
   ; quota_rest : Runtime_quota_window.spent option
+  ; failed_attempt : Runtime_candidate_backpressure.failed_attempt option
   }
 
 type lane =
@@ -75,6 +76,13 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
   let credential_state = Runtime_credential_state.of_runtime rt in
   let quota_scope = Runtime_instance.quota_scope_of_runtime rt in
   let quota_rest = Runtime_quota_window.spent ~scope:quota_scope ~now in
+  let failed_attempt =
+    Option.bind
+      (Runtime_candidate_backpressure.candidate_backpressure ~now
+         ~candidate:rt.candidate_backpressure)
+      (fun (obs : Runtime_candidate_backpressure.candidate_backpressure) ->
+        obs.failed_attempt)
+  in
   let standing, last_answered =
     Runtime_standing.runtime
       ~now
@@ -109,6 +117,7 @@ let runtime_of ~now (rt : Runtime_instance.t) : runtime =
   ; max_output_tokens = Runtime_instance.max_output_tokens_of_runtime rt
   ; is_default = rt.binding.is_default
   ; quota_rest
+  ; failed_attempt
   }
 ;;
 

@@ -1007,7 +1007,11 @@ let test_a_dispatch_that_resumes_the_open_turn_opens_no_turn () =
    [false]. When the caller passes [~opens_turn:true] from request composition,
    both a moved window ([evicted_atoms > 0]) and an unmoved window fold the
    finished turn's growth into [largest] and record the continuation's own
-   [opened_at] so the following turn keeps predictive peak headroom. *)
+   [opened_at] so the following turn keeps predictive peak headroom.
+
+   The moved window's front sits on a block boundary ([first_atom:10], the end
+   of the base block). A front inside a block is a [`Cut]: the ledger restarts
+   and all of its counts start over, which is not this test's subject. *)
 let test_rolled_over_equal_boundary_continuation_opens_turn_when_signaled () =
   let markers = Ledger.Left_as_markers in
   let prior =
@@ -1017,12 +1021,14 @@ let test_rolled_over_equal_boundary_continuation_opens_turn_when_signaled () =
   in
   let moved_req =
     request ~turn_context:true ~turn_boundary:10 ~finished_turn:markers
-      ~first_atom:6 ~atom_count:18 ()
+      ~first_atom:10 ~atom_count:18 ()
   in
   let without_signal =
     Ledger.observe ~digest_at:(history ~atom_count:18) (Some prior) moved_req
       (Some (usage 900))
   in
+  check string "the moved window's front is on a block boundary, so it moves, not cuts"
+    "front_moved_unmeasured" (Ledger.event_to_string without_signal.event);
   check (option int) "without explicit opens_turn, equal-boundary move drops opened_at" None
     (peak_left_as_markers without_signal.ledger);
   let with_signal =

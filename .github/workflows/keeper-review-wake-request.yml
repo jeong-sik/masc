@@ -1,0 +1,33 @@
+name: Keeper review wake request
+
+# First half of the review wake. It runs a pull request's own copy of this
+# file, so it holds no secret and no token: it only waits for a burst of
+# events to settle. "Keeper review wake" runs from the main branch when this
+# job succeeds and sends the signed request.
+#
+# A pull request needs a review or a re-review when it is opened or reopened
+# ready, marked ready, gets new commits while ready, or has a reviewer
+# requested. Turning it into a draft or closing it skips the job, and that
+# skipped run still takes the group below, so a wake still waiting for the
+# same pull request is cancelled and never sent.
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review, synchronize, review_requested, converted_to_draft, closed]
+
+permissions: {}
+
+# One wake per burst. Opening a pull request, requesting its reviewers and the
+# first pushes arrive within seconds of each other. Each event cancels the
+# waiting run of the same pull request, so only the newest one succeeds.
+concurrency:
+  group: keeper-review-wake-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  settle:
+    if: github.event.pull_request.draft == false && github.event.pull_request.state == 'open'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - name: Let the burst settle
+        run: sleep 60

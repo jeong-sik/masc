@@ -365,6 +365,9 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
     ${result && !(gallery && result.kind === 'images') && html`
       <${ConnectorResultCards} result=${result} showLabel=${!inChat && !inTimeline} attachments=${attachments} />
     `}
+    ${!gallery && result?.supplementalImages && html`
+      <${ConnectorGallery} images=${result.supplementalImages} />
+    `}
     ${gallery && html`
       <${ToolResultGallery} gallery=${gallery} inTimeline=${inTimeline} label=${
         !inChat && !inTimeline && template && (!result || result.kind === 'images')

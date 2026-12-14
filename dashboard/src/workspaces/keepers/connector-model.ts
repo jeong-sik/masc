@@ -156,9 +156,11 @@ export type Presentation = SheetResult | ListResult | DocumentResult | MetricsRe
 export interface Template {
   readonly service: Service
   readonly operation: string
-  readonly decode: (value: unknown, envelope: Row | null, input?: unknown) => Presentation | null
+  readonly decode: (value: unknown, envelope: Row | null, input?: unknown, images?: readonly InlineImage[]) => Presentation | null
 }
-export type ConnectorResult = Pick<Template, 'service' | 'operation'> & Presentation
+export type ConnectorResult = Pick<Template, 'service' | 'operation'> & Presentation & {
+  readonly supplementalImages?: readonly InlineImage[]
+}
 export type Registration = readonly [string, Template]
 
 // Exact names from Keeper_identity_tools.model_tool_name. Only the host's

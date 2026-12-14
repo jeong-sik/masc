@@ -1,5 +1,6 @@
 import { redactJsonValue } from '../../components/primitives/structured-payload'
 import { asRecord, asString } from '../../lib/json-coerce'
+import { publicToolOutput } from './connector-mcp'
 import { atlassianTemplates } from './connector-atlassian'
 import {
   collection, date, hasError, isSheetCell, list, meta, nonnegativeInt, operations, serviceLink, single,
@@ -127,34 +128,6 @@ function driveFile(row: Row): ConnectorItem | null {
   }
 }
 
-// Keeper_mcp_content.project joins public text blocks with newlines. A
-// structured value repeated by a text block is kept only there, possibly
-// beside prose. A distinct one has an explicit final line. Never consult
-// the private MCP audit attachment or choose among competing JSON blocks.
-function projectedValue(text: string): unknown {
-  const lines = text.trim().split('\n')
-  const last = lines.at(-1) ?? ''
-  const prefix = 'structuredContent: '
-  try {
-    if (last.startsWith(prefix)) return JSON.parse(last.slice(prefix.length))
-    const first = lines.findIndex(line => {
-      const start = line.trimStart()[0]
-      return start === '{' || start === '['
-    })
-    if (first === -1) return null
-    let end = lines.length
-    while (end > first) {
-      const tail = lines[end - 1]!.trim()
-      if (tail.endsWith('}') || tail.endsWith(']')) break
-      if (tail.startsWith('{') || tail.startsWith('[')) return null
-      end--
-    }
-    return JSON.parse(lines.slice(first, end).join('\n'))
-  } catch {
-    return null
-  }
-}
-
 function hasLaterPage(current: unknown, pages: unknown) {
   return typeof current === 'number' && Number.isSafeInteger(current) && current > 0
     && typeof pages === 'number' && Number.isSafeInteger(pages) && current < pages
@@ -205,10 +178,9 @@ function pageInfo(service: Template['service'], row: Row | null) {
 export function connectorResult(name: string, content: string, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
-  const projected = projectedValue(content)
-  const wrapper = asRecord(projected)
-  if (hasError(wrapper)) return null
-  let value = wrapper && Object.hasOwn(wrapper, 'structuredContent') ? wrapper.structuredContent : projected
+  const output = publicToolOutput(content)
+  if (!output) return null
+  let value = output.value
   const outer = asRecord(value)
   if (hasError(outer)) return null
   // Rovo can wrap the text response in data. Other providers own that key.
@@ -228,8 +200,10 @@ export function connectorResult(name: string, content: string, input?: unknown):
   } catch {
     return null
   }
-  const view = template.decode(masked, asRecord(masked), input)
+  const view = template.decode(masked, asRecord(masked), input, output.images)
   if (!view) return null
   const page = view.kind === 'list' && (view.page ?? pageInfo(template.service, envelope))
-  return { service: template.service, operation: template.operation, ...view, ...(page && { page }) }
+  const supplementary = view.kind !== 'images' && output.images
+  return { service: template.service, operation: template.operation, ...view, ...(page && { page }),
+    ...(supplementary && { supplementalImages: supplementary }) }
 }

@@ -37,24 +37,25 @@ export function matchesRasterHeader(mime: WorkspaceRasterMime, data: string) {
   }
 }
 
+export function userAudience(block: Row): 'show' | 'skip' | 'invalid' {
+  if (block.annotations === undefined) return 'show'
+  const annotations = asRecord(block.annotations)
+  if (!annotations) return 'invalid'
+  const roles = annotations.audience
+  if (roles === undefined) return 'show'
+  if (!Array.isArray(roles) || !roles.every(role => role === 'user' || role === 'assistant')) return 'invalid'
+  return roles.includes('user') ? 'show' : 'skip'
+}
+
 // Only accept whole, already delivered raster data. No URL fetches, SVG,
 // private MCP envelopes, artifact dereferences or local path interpretation.
-function inlineImages(entries: unknown[], drive = false): ImageResult | null {
+export function inlineImages(entries: unknown[], drive = false): ImageResult | null {
   const images: InlineImage[] = []
   let remaining = WORKSPACE_MEDIA_MAX_BYTES
   for (const raw of entries) {
     const row = asRecord(raw)
     if (!row || hasError(row)) return null
-    if (!drive) {
-      if (row.type !== 'image') return null
-      if (row.annotations !== undefined) {
-        const annotations = asRecord(row.annotations)
-        if (!annotations) return null
-        const audience = annotations.audience
-        if (audience !== undefined && (!Array.isArray(audience) || !audience.includes('user')
-          || !audience.every(role => role === 'user' || role === 'assistant'))) return null
-      }
-    }
+    if (!drive && (row.type !== 'image' || userAudience(row) !== 'show')) return null
     const mime = parseWorkspaceRasterMime(row.mimeType)
     const data = drive ? row.content : row.data
     if (!mime || typeof data !== 'string' || !data || data.length > Math.ceil(remaining / 3) * 4) return null
@@ -73,7 +74,8 @@ function inlineImages(entries: unknown[], drive = false): ImageResult | null {
   return images.length ? { kind: 'images', images } : null
 }
 
-const screenshots: Template['decode'] = (value, envelope) => {
+const screenshots: Template['decode'] = (value, envelope, _input, images) => {
+  if (images?.length) return { kind: 'images', images }
   const blocks = Array.isArray(value) ? value : envelope?.content ?? envelope?.images
   return inlineImages(Array.isArray(blocks) ? blocks : [value])
 }

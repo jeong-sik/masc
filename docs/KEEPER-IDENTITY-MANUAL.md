@@ -309,6 +309,14 @@ retains file names, links and precise UTC timestamps. **GitHub** pull
 requests show their author and the share of added and deleted lines.
 **Drive** cards use readable file sizes with exact byte counts in details.
 
+When a recorded [MCP tool result](https://modelcontextprotocol.io/specification/2026-07-28/server/tools)
+contains both structured data and a text copy, the card uses the structured
+value once. A compatible text response can supply a card when structured
+data is absent. A completed result can also include user-visible images,
+including embedded raster resources. The dashboard opens those images from
+the record and never follows a resource URI to fetch them. Errors, requests
+for more input and unrecognized formats stay in **결과 원문**.
+
 **Native MCP images** also work for services without a dedicated view. As an
 administrator, expand a successful call in chat or open the inspector and look
 for **도구 이미지**. The gallery uses images recorded for that execution and

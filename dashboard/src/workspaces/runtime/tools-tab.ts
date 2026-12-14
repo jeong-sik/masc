@@ -37,7 +37,7 @@ import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpCli
 import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
-import { OAuthServiceList } from '../../components/common/oauth-service-list'
+import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
@@ -396,6 +396,9 @@ interface KeeperOAuthProviderRow {
   readonly enabled?: boolean
   readonly switch_problem?: string
   readonly problem?: string
+  /** Every account holding a catalog; the row's own fields are default's. */
+  readonly accounts?: readonly { readonly account: string }[]
+  readonly accounts_problem?: string
   readonly callback?: {
     readonly kind?: string
     readonly url?: string
@@ -1805,7 +1808,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           앱 설정
                         </button>
                       `}
-                      ${!p.problem && (!p.attached
+                      ${!p.problem && (!heldUnderAnyAccount(p)
                         ? html`<button type="button" className="btn-primary" aria-label=${`${p.provider_label ?? p.provider} 연결`}
                             onClick=${() => handleOAuthAttach(p)}>연결</button>`
                         : html`
@@ -1814,10 +1817,20 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                               onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
                               ${p.enabled === false ? '켜기' : '끄기'}
                             </button>
-                            <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} aria-label=${`${p.provider_label ?? p.provider} 연결 해제`}
-                              onClick=${() => void handleOAuthDisconnect(p.provider)}>
-                              연결 해제
-                            </button>
+                            ${hasOtherAccounts(p)
+                              ? html`
+                                <a
+                                  className="btn-ghost"
+                                  aria-label=${`${p.provider_label ?? p.provider} 계정 관리 · Keeper 설정`}
+                                  href=${`#/keepers/${encodeURIComponent(oauthKeeper)}/config`}
+                                >계정 관리 →</a>
+                              `
+                              : html`
+                                <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} aria-label=${`${p.provider_label ?? p.provider} 연결 해제`}
+                                  onClick=${() => void handleOAuthDisconnect(p.provider)}>
+                                  연결 해제
+                                </button>
+                              `}
                           `)}
                     </div>
                 ` : undefined}

@@ -17,7 +17,7 @@ import { readFailureMessage } from '../../lib/read-failure'
 import { ShellIcon } from '../../shell/icons'
 import { hasOtherAccounts, heldUnderAnyAccount, OAuthServiceList } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
-import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type SyntheticEvent } from 'react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { RefreshButton } from '../../components/primitives/refresh-button'
 import { authSession, canAccessMemberWorkspace, currentSessionEpoch, isEpochCurrent } from '../../core/auth'
@@ -171,6 +171,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   /** The service whose new account is being named, before its login opens. */
   const [addingAccountFor, setAddingAccountFor] = useState<string | null>(null)
   const addAccountOpener = useRef<HTMLButtonElement | null>(null)
+  const addAccountFormId = useId()
   /** The account chip whose refresh or detach is under way. */
   const [accountBusy, setAccountBusy] = useState<string | null>(null)
   const oauthFocus = useOAuthFocus(providers, clientDrawer)
@@ -300,8 +301,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
     const res = await refreshKeeperIdentityTools(targetKeeper, prov.provider, account)
-    if (mountedRef.current && account !== undefined) setAccountBusy(null)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+    // Another Keeper's request finishing is not this one's to clear.
+    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
+    if (account !== undefined) setAccountBusy(null)
+    if (!isEpochCurrent(startEpoch)) return
     if (res.ok) {
       setOauthError(null)
       pushShellToast(`${accountLabel(prov, account)} 도구 목록 갱신`, 'success')
@@ -318,8 +321,9 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
     const startEpoch = currentSessionEpoch()
     if (account !== undefined) setAccountBusy(account)
     const res = await disconnectKeeperOAuth(targetKeeper, prov.provider, account)
-    if (mountedRef.current && account !== undefined) setAccountBusy(null)
-    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper || !isEpochCurrent(startEpoch)) return
+    if (!mountedRef.current || activeKeeperRef.current !== targetKeeper) return
+    if (account !== undefined) setAccountBusy(null)
+    if (!isEpochCurrent(startEpoch)) return
     if (res.ok) {
       setOauthError(null)
       pushShellToast(`${accountLabel(prov, account)} 연결 해제됨`, 'success')
@@ -804,6 +808,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                                 className="btn-ghost"
                                 aria-label=${`${prov.provider_label} 계정 추가`}
                                 aria-expanded=${addingAccountFor === prov.provider}
+                                aria-controls=${addingAccountFor === prov.provider ? addAccountFormId : undefined}
                                 onClick=${(event: MouseEvent<HTMLButtonElement>) => {
                                   addAccountOpener.current = event.currentTarget
                                   setAddingAccountFor(addingAccountFor === prov.provider ? null : prov.provider)
@@ -841,9 +846,12 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                     `}
                     ${canMutateOAuth && addingAccountFor === prov.provider && html`
                       <${AddIdentityAccount}
+                        id=${addAccountFormId}
                         providerLabel=${prov.provider_label}
                         onLogin=${(account: string) => {
                           setAddingAccountFor(null)
+                          // The form goes; its button is where the operator was.
+                          addAccountOpener.current?.focus()
                           startLogin(prov, account)
                         }}
                         onCancel=${() => {

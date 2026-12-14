@@ -384,8 +384,16 @@ describe('Keeper connections', () => {
     expect(view.getByText('연결됨 · 계정 3개')).toBeTruthy()
     // The row's own detach would reach default alone, so with several accounts each chip has its own.
     expect(view.queryByRole('button', { name: 'Slack 연결 해제' })).toBeNull()
-    fireEvent.click(view.getByRole('button', { name: 'Slack work 계정 연결 해제' }))
-    fireEvent.click(await view.findByRole('button', { name: 'Slack default 계정 연결 해제' }))
+    const detachWork = view.getByRole('button', { name: 'Slack work 계정 연결 해제' })
+    detachWork.focus()
+    fireEvent.click(detachWork)
+    // While it runs every chip waits, and the pressed one keeps the focus.
+    const detachDefault = view.getByRole('button', { name: 'Slack default 계정 연결 해제' })
+    expect(detachDefault.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(detachDefault)
+    expect(document.activeElement).toBe(detachWork)
+    await waitFor(() => expect(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }).getAttribute('aria-disabled')).toBe('false'))
+    fireEvent.click(view.getByRole('button', { name: 'Slack default 계정 연결 해제' }))
     await waitFor(() => expect(writes).toHaveLength(2))
     expect(writes).toEqual([
       { path: '/api/v1/keepers/oauth/disconnect', body: { keeper: 'alpha', provider: 'slack', account: 'work' } },
@@ -416,8 +424,11 @@ describe('Keeper connections', () => {
     expect(view.queryByRole('list', { name: 'Slack 계정' })).toBeNull()
     const opener = view.getByRole('button', { name: 'Slack 계정 추가' })
     fireEvent.click(opener)
-    const form = within(view.getByRole('form', { name: 'Slack 계정 추가' }))
+    const formElement = view.getByRole('form', { name: 'Slack 계정 추가' })
+    expect(opener.getAttribute('aria-controls')).toBe(formElement.id)
+    const form = within(formElement)
     const name = form.getByLabelText('계정 이름')
+    expect(document.activeElement).toBe(name)
     fireEvent.input(name, { target: { value: 'Work' } })
     fireEvent.click(form.getByRole('button', { name: '로그인' }))
     expect(form.getByRole('alert').textContent).toContain('영문 소문자')
@@ -428,6 +439,7 @@ describe('Keeper connections', () => {
     await waitFor(() => expect(writes).toHaveLength(1))
     expect(writes[0]).toEqual({ path: '/api/v1/keepers/alpha/oauth-login', body: { provider: 'slack', account: 'work' } })
     expect(view.queryByRole('form', { name: 'Slack 계정 추가' })).toBeNull()
+    expect(document.activeElement).toBe(opener)
   })
 
   it('returns focus to the add button when naming an account is cancelled', async () => {

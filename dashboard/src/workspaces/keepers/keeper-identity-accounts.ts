@@ -7,7 +7,7 @@
  * learn which real account the browser signed in as.
  */
 
-import { useId, useState, type ReactElement, type SyntheticEvent } from 'react'
+import { useEffect, useId, useRef, useState, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
 import type { KeeperAttachedAccount } from './types'
 import './keeper-identity-accounts.css'
@@ -27,7 +27,10 @@ export interface IdentityAccountChipsProps {
   readonly accounts: readonly KeeperAttachedAccount[]
   /** Without it the chips only show the accounts. */
   readonly actions?: {
-    /** The account whose refresh or detach is under way. Every button waits for it. */
+    /**
+     * The account whose refresh or detach is under way. Every button waits for it, staying focusable: a disabled
+     * button drops the focus to the page, and the focus could not then come back after the chip goes.
+     */
     readonly busy: string | null
     readonly onRefresh: (account: string) => void
     readonly onDetach: (account: string) => void
@@ -47,18 +50,18 @@ export function IdentityAccountChips({ providerLabel, accounts, actions }: Ident
             <button
               type="button"
               className="btn-ghost"
-              disabled=${actions.busy !== null}
+              aria-disabled=${actions.busy !== null}
               aria-label=${`${providerLabel} ${entry.account} 계정 도구 갱신`}
-              onClick=${() => actions.onRefresh(entry.account)}
+              onClick=${() => { if (actions.busy === null) actions.onRefresh(entry.account) }}
             >
               갱신
             </button>
             <button
               type="button"
               className="kp-btn-danger"
-              disabled=${actions.busy !== null}
+              aria-disabled=${actions.busy !== null}
               aria-label=${`${providerLabel} ${entry.account} 계정 연결 해제`}
-              onClick=${() => actions.onDetach(entry.account)}
+              onClick=${() => { if (actions.busy === null) actions.onDetach(entry.account) }}
             >
               해제
             </button>
@@ -70,6 +73,8 @@ export function IdentityAccountChips({ providerLabel, accounts, actions }: Ident
 }
 
 export interface AddIdentityAccountProps {
+  /** For the opening button's `aria-controls`. */
+  readonly id: string
   readonly providerLabel: string
   /**
    * Called inside the submit's click, so a login window it opens is not blocked. A name already held logs that
@@ -79,14 +84,18 @@ export interface AddIdentityAccountProps {
   readonly onCancel: () => void
 }
 
-export function AddIdentityAccount({ providerLabel, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
+export function AddIdentityAccount({ id, providerLabel, onLogin, onCancel }: AddIdentityAccountProps): ReactElement {
   const [name, setName] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  // The form opens where its button asked for it; the name is the first thing to type.
+  useEffect(() => { input.current?.focus() }, [])
   const [problem, setProblem] = useState<string | null>(null)
   const inputId = useId()
   const hintId = useId()
   const problemId = useId()
   return html`
     <form
+      id=${id}
       className="kp-identity-account-add"
       aria-label=${`${providerLabel} 계정 추가`}
       onSubmit=${(event: SyntheticEvent) => {
@@ -99,6 +108,7 @@ export function AddIdentityAccount({ providerLabel, onLogin, onCancel }: AddIden
     >
       <label htmlFor=${inputId}>계정 이름</label>
       <input
+        ref=${input}
         id=${inputId}
         className="ap-input"
         value=${name}

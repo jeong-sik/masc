@@ -51,3 +51,9 @@
 .kp-identity-account-problem {
   color: var(--warn-fg);
 }
+
+/* An account's refresh or detach is under way: the buttons wait but keep the focus. */
+.kp-identity-account button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: wait;
+}

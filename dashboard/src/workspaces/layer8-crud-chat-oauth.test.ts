@@ -1715,6 +1715,39 @@ candidates = ["safe.model"]
     expect(document.activeElement).toBe(retry)
   })
 
+  it('sends a service held under another account to Keeper settings rather than acting on default', async () => {
+    const held = (account: string) => ({ account, tool_count: 2, discovered_at: 1 })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
+      const url = new URL(String(input), window.location.origin)
+      if (url.pathname === '/api/v1/gate/keepers') return jsonResponse({ keepers: [{ name: 'studio' }] })
+      if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
+        return jsonResponse({ providers: [
+          { provider: 'slack', provider_label: 'Slack', attached: false, enabled: true, accounts: [held('work')] },
+          { provider: 'google', provider_label: 'Google', attached: true, enabled: false, tools: ['a'], accounts: [held('default'), held('work')] },
+          { provider: 'notion', provider_label: 'Notion', attached: true, enabled: true, tools: ['a'], accounts: [held('default')] },
+        ] })
+      }
+      if (url.pathname === '/api/v1/tool-metrics/series') return jsonResponse({ buckets: [], total: {} })
+      return jsonResponse({})
+    }) as typeof fetch
+    render(html`<${RuntimeWorkspace} subroute="tools" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
+    const ui = within(container)
+    fireEvent.click(await ui.findByText('Keeper OAuth'))
+    // Held only under work: connected, with the service's switch, and no login for default.
+    expect(await ui.findByRole('button', { name: 'Slack 끄기' })).toBeTruthy()
+    expect(ui.queryByRole('button', { name: 'Slack 연결' })).toBeNull()
+    expect(ui.queryByRole('button', { name: /미연결 서비스/ })).toBeNull()
+    // Several accounts: detaching is per account, which Keeper settings does.
+    expect(ui.getByRole('button', { name: 'Google 켜기' })).toBeTruthy()
+    expect(ui.queryByRole('button', { name: 'Google 연결 해제' })).toBeNull()
+    for (const label of ['Slack', 'Google']) {
+      expect(ui.getByRole('link', { name: `${label} 계정 관리 · Keeper 설정` }).getAttribute('href')).toBe('#/keepers/studio/config')
+    }
+    // Default alone: as before.
+    expect(ui.getByRole('button', { name: 'Notion 연결 해제' })).toBeTruthy()
+    expect(ui.queryByRole('link', { name: /Notion 계정 관리/ })).toBeNull()
+  })
+
   it('reloads the Keeper list and the new default when Tools stays open across a session change', async () => {
     let roster = ['first-session']
     const reads: string[] = []

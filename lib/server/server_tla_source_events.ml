@@ -113,7 +113,7 @@ let start_with_inventory ~inventory ~after_directory_batch ~sw ~mono_clock ~repo
     match directories with
     | [] -> Ok (topics, false)
     | _ :: _ ->
-      let drift = Eio_unix.run_in_systhread (fun () ->
+      let drift = Systhread_host.run ~label:__FUNCTION__ (fun () ->
         if List.exists needs_inventory directories
         then Result.map (fun after -> after <> plan) (scan ())
         else guards_changed directories) in

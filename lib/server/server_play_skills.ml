@@ -121,7 +121,7 @@ let guide_section ~base = function
 let run_blocking operation =
   match Fs_compat.execution_context () with
   | Fs_compat.Non_eio -> operation ()
-  | Eio_fiber -> Eio_unix.run_in_systhread ~label:"list play skill references" operation
+  | Eio_fiber -> Systhread_host.run ~label:"list play skill references" operation
 ;;
 
 let protect_io operation =

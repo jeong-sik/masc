@@ -33,7 +33,7 @@ let artifact_read_permission = Masc_domain.CanAdmin
 let maximum_artifact_response_bytes = Tool_blob_store.max_served_bytes
 
 let artifact_bytes ~base_path ~sha256 =
-  Eio_unix.run_in_systhread (fun () ->
+  Systhread_host.run ~label:__FUNCTION__ (fun () ->
     Tool_blob_store.fetch_bounded
       (Tool_blob_store.create ~base_path)
       ~sha256
@@ -112,7 +112,7 @@ let add_routes router =
                          ])
                 | Ok () ->
                     let json, status =
-                      Eio_unix.run_in_systhread (fun () ->
+                      Systhread_host.run ~label:__FUNCTION__ (fun () ->
                         blob_response ~base_path ~sha256:raw)
                     in
                     respond_json_value_with_cors ~status request reqd json))

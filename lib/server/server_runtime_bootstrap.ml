@@ -724,7 +724,7 @@ let initialize_owner_state_blocking
      denote the same requested path when the former is absent. *)
   let requested_base_path = Option.value input_base_path ~default:base_path in
   let base_path =
-    match Eio_unix.run_in_systhread ~label:"bootstrap-realpath-base-path" (fun () -> Unix.realpath base_path) with
+    match Systhread_host.run ~label:"bootstrap-realpath-base-path" (fun () -> Unix.realpath base_path) with
     | canonical -> canonical
     | exception (Eio.Cancel.Cancelled _ as exn) -> raise exn
     | exception ((Unix.Unix_error _ | Sys_error _) as exception_) ->

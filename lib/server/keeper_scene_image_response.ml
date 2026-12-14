@@ -15,7 +15,7 @@ let send ~with_current reqd ~mime_type ~bytes =
   | Some "png", Some size ->
     (match int_of_string_opt size with
      | Some max_px when max_px > 0 ->
-       let blocking : Attachment_store.blocking_runner = { run_blocking = (fun f -> Eio_unix.run_in_systhread f) } in
+       let blocking : Attachment_store.blocking_runner = { run_blocking = (fun f -> Systhread_host.run ~label:__FUNCTION__ f) } in
        (match Attachment_store.private_png_thumbnail ~blocking ~max_px ~bytes () with
         | Ok png -> respond `OK "image/png" png
         | Error _ -> error `Service_unavailable "scene_thumbnail_unavailable")

@@ -40,7 +40,7 @@ end) = struct
     Eio.Fiber.fork_daemon ~sw (fun () ->
       let owned = ref None in
       let release () = Option.iter Native.close !owned; owned := None in
-      let inventory () = Eio_unix.run_in_systhread scan in
+      let inventory () = Systhread_host.run ~label:__FUNCTION__ scan in
       let rec apply delay current event =
         match Refresh.decide all current event with
         | Listen (generation, topics) ->

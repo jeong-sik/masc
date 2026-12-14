@@ -23,7 +23,7 @@ let start ~sw ~mono_clock ~report =
     match directories with
     | [] -> Ok (topics, false)
     | _ :: _ ->
-      Eio_unix.run_in_systhread (fun () -> Plan.drift plan directories)
+      Systhread_host.run ~label:__FUNCTION__ (fun () -> Plan.drift plan directories)
       |> Result.map_error filesystem
       |> Result.map (fun drift -> topics, drift)
   in

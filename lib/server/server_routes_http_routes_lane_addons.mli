@@ -98,7 +98,9 @@ val package_catalog_payload : Mcp_server.server_state -> (string * string) list 
 val package_preview_payload : Mcp_server.server_state -> (string * string) list ->
   (Yojson.Safe.t, string) result
 (** Shared H1/H2 payloads. The transport applies its read-auth gate before
-    calling these filesystem readers. *)
+    calling these filesystem readers. The catalog asks the engine about each
+    container package's pinned image only for [images=check]; with no
+    parameter its rows carry no [image] field. *)
 
 val live_workspace_precondition :
   config:Workspace.config -> (string * string) list ->

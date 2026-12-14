@@ -846,6 +846,8 @@ let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path
     Yojson.Safe.Util.(List.hd entries |> member "title" |> to_string);
   check string "catalog root is the packages folder" (Unix.realpath packages)
     Yojson.Safe.Util.(Yojson.Safe.from_string catalog.body |> member "root" |> to_string);
+  check int "H2 catalog accepts images=check" 200
+    (get_h2 ~clock ~handler ~token (catalog_path ^ "?images=check")).status;
   (* The preview reads the installed package's manifest; the root copy is never a catalog row. *)
   let preview = get_h2 ~clock ~handler ~token (query preview_path "manifest_path" manifest) in
   check int "authenticated H2 preview" 200 preview.status;
@@ -853,6 +855,7 @@ let test_package_h2_read_auth_and_payloads () = with_gateway (fun ~fx ~base_path
     Yojson.Safe.Util.(Yojson.Safe.from_string preview.body |> member "package" |> member "title" |> to_string);
   List.iter (fun path -> check int "same strict query contract" 400 (get_h2 ~clock ~handler ~token path).status)
     [catalog_path ^ "?unknown=x";catalog_path ^ "?directory=.&directory=.";catalog_path ^ "?directory=.";
+     catalog_path ^ "?images=yes";catalog_path ^ "?images=check&images=check";
      catalog_path ^ "?directory=" ^ base_path;preview_path;preview_path ^ "?manifest_path=lane.toml&unexpected=x"])
 
 let git root args =
@@ -883,6 +886,13 @@ let test_package_active_worktree_payloads () =
     let installed = Yojson.Safe.Util.(member "entries" catalog |> to_list |> List.hd) in
     check string "catalog lists the package carried by the Lane manager" "Main checkout package"
       Yojson.Safe.Util.(member "title" installed |> to_string);
+    let has_image row = Yojson.Safe.Util.(member "image" row <> `Null) in
+    check bool "a plain catalog read does not ask the engine about the image" false
+      (has_image installed);
+    let checked = Server_routes_http_routes_lane_addons.package_catalog_payload state ["images", "check"]
+      |> Result.get_ok in
+    check bool "images=check answers the container package's image state" true
+      (has_image Yojson.Safe.Util.(member "entries" checked |> to_list |> List.hd));
     check bool "a caller-chosen folder is refused before any read" true
       (Result.is_error (Server_routes_http_routes_lane_addons.package_catalog_payload state ["directory", base_path]));
     let preview fields = Server_routes_http_routes_lane_addons.package_preview_payload state fields in

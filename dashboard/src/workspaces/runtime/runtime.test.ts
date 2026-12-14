@@ -3894,7 +3894,8 @@ describe('workspaces/runtime', () => {
         attachPosts++
         return jsonResponse({ instance_id: 'i-none' })
       }
-      if (url.startsWith('/api/v1/lane-addons/package-catalog')) {
+      // The server answers image state only to a catalog read that asks for it.
+      if (url === '/api/v1/lane-addons/package-catalog?images=check') {
         return jsonResponse({
           root: '/w/.masc/packages',
           entries: [

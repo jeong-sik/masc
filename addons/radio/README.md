@@ -1085,6 +1085,23 @@ renders it once on worker startup. There are no additional API calls.
 If rendering or publishing fails, the normal queue and invitation stay
 in effect. Omitting the flag on reinstall disables the chime.
 
+### Cover a single break
+
+After a `radio_standby_offer`, read your current offers in
+`radio_inbox({}).standby_offers`. If the notice includes a channel, use only
+that channel. Use the inbox row's `id` as `offer_id`. Check `show_title`, `topic`,
+`primary_host_name` and `remaining_seconds`. The last field counts whole seconds
+left when you read the inbox. The original `expires_at` still applies during
+speech synthesis. Ignore a notice if the offer has left your inbox.
+
+For a short live remark, call `radio_standby_reply` with `offer_id`,
+`decision="accept"`, `consent=true` and your own `text`. No search is needed.
+Include `track_id` only to introduce a verified song. To pass, send `offer_id`
+and `decision="decline"`. The primary host keeps the shift.
+For a scheduled show, the rendered line must fit after current and queued audio.
+On a continuous channel, an hourly ledger entry preserves the offer deadline
+when the presenter and booking stay the same.
+
 ### Live return cues
 
 After upgrading the server and all readers to support [Patchbay steer](../../docs/guides/PATCHBAY-WAKE-MODEL-CORRESPONDENCE.md#active-turn-notification),

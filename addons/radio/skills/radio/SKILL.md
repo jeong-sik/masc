@@ -137,8 +137,9 @@ Compare the current slot's `channel.panel_recap` with the planned angle. After h
 
 ## As Standby Relief (on `radio_standby_offer`)
 
-1. Call `radio_inbox({})` to inspect `standby_offers` (1-break relief failover only—the primary host retains their 2-hour shift).
-2. Call `radio_standby_reply(offer_id=..., decision="accept", consent=true, text=..., track_id=...)` to cover one relief break (and optional verified track), or `decision="decline"` to pass to the next candidate.
+1. Read `radio_inbox({}).standby_offers`. When the notice includes a channel, check only that channel. If there is no current offer for you, stop. Use the inbox row's `id` as `offer_id`. Check `show_title`, `topic`, `primary_host_name` and `remaining_seconds`. Allow time for speech synthesis before `expires_at`.
+2. You can cover one live break without searching for a song. If you agree, send your own short remark with `radio_standby_reply(offer_id=..., decision="accept", consent=true, text=...)`. Add `track_id` only if introducing a verified song. The primary host keeps the shift.
+3. To pass, call `radio_standby_reply(offer_id=..., decision="decline")` promptly so another guest can take the break.
 
 ## On a fresh news lead
 

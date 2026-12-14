@@ -1220,6 +1220,169 @@ id = "lounge"''',
         self.assertFalse(spot["isError"], spot)
         self.assertEqual(self.voice.calls[-1][0], "spot:news-ed")
 
+    async def test_relief_inbox_gives_time_and_topic_for_one_live_line_without_a_song(self):
+        import patchbay_signal
+        from worker import deliver_signal
+
+        self._write_station(STATION_TOML.replace('title = "Evening Talk"',
+                                                'title = "Evening Talk"\ntopic = "Last train"'))
+        self.config.reload_strict()
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        signal, = [row for row in self.store.due_signals(self.clock(), limit=50)
+                   if row["kind"] == SignalKind.STANDBY_OFFER and row["binding"] == "mic-relief-e"]
+        sent = []
+
+        class Transport:
+            returncode = 0
+
+            async def communicate(self, config):
+                body = json.loads(json.loads(config.decode().split("data-binary = ", 1)[1]))
+                sent.append(body["payload"])
+                event = patchbay_signal.event_id("radio", signal["binding"], body["delivery_id"])
+                return json.dumps({"state": "retained", "event_id": event}).encode() + b"\n202", b""
+
+        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
+             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
+             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", return_value=Transport()):
+            await deliver_signal(self.air, self.root, 8935, "radio", signal)
+        self.assertEqual(sent, [{"kind": "radio_standby_offer", "channel": "main"}])
+        self.clock.advance(102.25)
+        inbox = (await self._keeper("relief-e", "radio_inbox", {"channel": sent[0]["channel"]}))["structuredContent"]
+        offer, = inbox["standby_offers"]
+        self.assertEqual(offer["channel"], sent[0]["channel"])
+        self.assertEqual(offer["expires_at"], self.clock() + 17.75)
+        self.assertEqual(offer["remaining_seconds"], 17)
+        self.assertEqual(offer["show_title"], "Evening Talk")
+        self.assertEqual(offer["topic"], "Last train")
+        self.assertEqual(offer["primary_host_name"], "Host Alpha")
+        other = await self._keeper("guest-c", "radio_inbox", {"channel": "main"})
+        self.assertFalse(other["structuredContent"]["standby_offers"])
+        reply = {"offer_id": offer["id"], "decision": "accept", "text": "막차를 놓쳐서 처음 걷게 된 길이 있나요?"}
+        self.assertTrue((await self._keeper("relief-e", "radio_standby_reply", reply))["isError"])
+        result = await self._keeper("relief-e", "radio_standby_reply", {**reply, "consent": True})
+        self.assertFalse(result.get("isError"), result)
+        self.assertIsNone(result["structuredContent"]["track_segment"])
+        on_air = self.air.public_on_air("main")["playing"]
+        self.assertTrue(on_air["is_standby"])
+        self.assertEqual(on_air["id"], result["structuredContent"]["voice_segment"]["id"])
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertFalse((await self._keeper("relief-e", "radio_inbox", {}))["structuredContent"]["standby_offers"])
+        self.assertTrue((await self._keeper("relief-e", "radio_standby_reply", {**reply, "consent": True}))["isError"])
+
+    async def test_relief_inbox_uses_the_slot_cutoff_even_without_another_tick(self):
+        self.clock.now = datetime(2026, 12, 13, 19, 57, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        inbox = await self._keeper("relief-e", "radio_inbox", {})
+        offer, = inbox["structuredContent"]["standby_offers"]
+        self.assertEqual(offer["remaining_seconds"], 85)
+        self.clock.advance(85)
+        after = await self._keeper("relief-e", "radio_inbox", {})
+        self.assertFalse(after["structuredContent"]["standby_offers"])
+        late = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "뒤늦은 인사",
+        })
+        self.assertTrue(late["isError"])
+        self.assertFalse(self.voice.calls)
+
+    async def test_relief_offer_survives_hourly_bookkeeping_on_a_continuous_channel(self):
+        self._write_station(STATION_TOML.split("[[channels.shows]]", 1)[0])
+        self.config.reload_strict()
+        self.clock.now = datetime(2026, 12, 13, 18, 58, 20, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer, = (await self._keeper("relief-e", "radio_inbox", {}))["structuredContent"]["standby_offers"]
+        self.assertEqual(offer["remaining_seconds"], 120)
+        self.clock.advance(5)
+        for after_tick in (False, True):
+            if after_tick:
+                await self.air.tick()
+            inbox = await self._keeper("relief-e", "radio_inbox", {})
+            same, = inbox["structuredContent"]["standby_offers"]
+            self.assertEqual((same["id"], same["remaining_seconds"]), (offer["id"], 115))
+        ok = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "곁에 계시죠?",
+        })
+        self.assertFalse(ok["isError"], ok)
+
+    async def _closing_relief(self, remaining):
+        self._editor_reel()
+        cutoff = datetime(2026, 12, 13, 20, tzinfo=ZoneInfo("Asia/Seoul")).timestamp()
+        self.clock.now = cutoff - 100 - remaining
+        for _ in range(9):
+            await self.air.tick()
+            self.clock.advance(10)
+        await self.air.tick()
+        self.assertAlmostEqual(self.store.current_segment("main")["ends_at"], cutoff - remaining)
+
+    async def test_relief_is_not_offered_over_the_last_station_break(self):
+        await self._closing_relief(0)
+        self.assertFalse(self.store.open_standby_offers(channel="main"))
+
+    async def test_relief_exits_the_inbox_when_a_new_notice_occupies_the_remaining_airtime(self):
+        await self._closing_relief(10)
+        offer, = self.store.open_standby_offers(channel="main")
+        self.clock.advance(10)
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["ends_at"], offer["expires_at"])
+        self.assertLess(self.clock(), offer["expires_at"])
+        inbox = await self._keeper("relief-e", "radio_inbox", {})
+        self.assertFalse(inbox["structuredContent"]["standby_offers"])
+        with patch.object(self.voice, "synthesize") as synthesize:
+            result = await self._keeper("relief-e", "radio_standby_reply", {
+                "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "다음에 만나요.",
+            })
+            self.assertTrue(result["isError"])
+            synthesize.assert_not_called()
+
+    async def test_relief_audio_must_fit_after_the_notice_before_acceptance(self):
+        await self._closing_relief(7.9)
+        offer, = self.store.open_standby_offers(channel="main")
+        result = await self._keeper("relief-e", "radio_standby_reply", {
+            "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "마무리할게요.",
+        })
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
+        self.assertFalse(self.store.queued_segments("main"))
+
+    async def test_relief_can_end_on_the_hour_without_a_song(self):
+        await self._closing_relief(8)
+        offer, = self.store.open_standby_offers(channel="main")
+        args = {"offer_id": offer["id"], "decision": "accept", "consent": True}
+        with_song = await self._keeper("relief-e", "radio_standby_reply", {
+            **args, "text": "{song} 듣겠습니다.", "track_id": self.track["id"],
+        })
+        self.assertTrue(with_song["isError"])
+        result = await self._keeper("relief-e", "radio_standby_reply", {**args, "text": "내일 또 만나요."})
+        self.assertFalse(result["isError"], result)
+        self.clock.advance(10)
+        await self.air.tick()
+        line = self.store.current_segment("main")
+        self.assertEqual(line["id"], result["structuredContent"]["voice_segment"]["id"])
+        self.assertEqual(line["ends_at"], offer["expires_at"])
+
+    async def test_relief_starts_after_notice_ends_during_synthesis_before_the_next_tick(self):
+        await self._closing_relief(8)
+        offer, = self.store.open_standby_offers(channel="main")
+        synthesize = self.voice.synthesize
+
+        async def finish_notice(*args, **kwargs):
+            self.clock.advance(10)
+            return await synthesize(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", side_effect=finish_notice):
+            ok = await self._keeper("relief-e", "radio_standby_reply", {
+                "offer_id": offer["id"], "decision": "accept", "consent": True, "text": "막차 조심하세요.",
+            })
+        self.assertFalse(ok["isError"], ok)
+        current = self.air.public_on_air("main")["playing"]
+        self.assertEqual(current["id"], ok["structuredContent"]["voice_segment"]["id"])
+        self.assertEqual(current["ends_at"], offer["expires_at"])
+
     async def test_standby_one_song_relief_failover_consent_and_rotation(self):
         # Main channel goes idle -> advance past standby_failover_seconds (90s)
         await self.air.tick()

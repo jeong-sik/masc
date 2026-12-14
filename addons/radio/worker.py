@@ -28,7 +28,7 @@ HERE = Path(__file__).resolve().parent
 if not (HERE / "protocol.py").is_file():
     sys.path.append(str(HERE.parent))
 
-from air import AirEngine, LocalPlayback
+from air import STANDBY_REPLY_HINT, AirEngine, LocalPlayback
 from editorial import awaiting_refresh, desk_binding, refresh_calendar
 from external_intake import AgentAuthenticator, INTAKE_KINDS, INTAKE_STATUSES, RESOLVE_STATUSES
 from hub import BroadcastHub
@@ -195,8 +195,8 @@ TOOL_SPECS = {
         }, ("track_id",)),
     ),
     "radio_inbox": (
-        "Panel guest tool: read open live or advance questions addressed to you, including thread history "
-        "and current show context. For a follow-up, react to the actual words in thread_history. "
+        "Read standby_offers with remaining_seconds and live or advance panel questions addressed to you. "
+        "For a follow-up, react to the actual words in thread_history and the current show context. "
         "An entry without started_at is still private preparation.",
         closed({"channel": STR, "include_history": BOOL}),
     ),
@@ -224,7 +224,8 @@ TOOL_SPECS = {
     ),
     "radio_standby_reply": (
         "Standby relief tool: accept or decline a 1-break relief failover offer when the primary host is temporarily silent. "
-        "Accept requires explicit consent=true and spoken text (plus optional track_id). Use {song} "
+        "For voice alone, accept with explicit consent=true and spoken text. No search is needed. "
+        "To include a verified song, add track_id. Use {song} "
         "and {previous_song} as in radio_speak. Decline forbids consent=true and text.",
         closed({
             "offer_id": STR,
@@ -1024,7 +1025,18 @@ class RadioWorker:
                 entry["thread_history"] = [keeper_segment(s) for s in history]
             items.append(entry)
         my_shift = self.air.active_shift(actor, now)
-        standby_list = self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10)
+        standby_list = []
+        for offer in self.air.standby_offers(now, channel=cid, relief_host=actor, limit=10):
+            ch = st.channel(offer["channel"])
+            show, _, _ = ch.current_show(now, tz)
+            standby_list.append({
+                **offer,
+                "primary_host_name": st.participant_credit(offer["primary_host"]),
+                "show_title": show.title if show else ch.name,
+                "topic": show.topic if show else "",
+                "remaining_seconds": int(offer["expires_at"] - now),
+                "action_hint": STANDBY_REPLY_HINT,
+            })
         return {
             "guest": actor,
             "outlet": st.outlet or st.name,

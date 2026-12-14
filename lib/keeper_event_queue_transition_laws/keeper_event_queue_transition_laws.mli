@@ -232,3 +232,27 @@ module VerdictArchive :
     history -> bool -> Verdict.evidence -> Verdict.evidence ->
     ReturnedVerdict.plan
  end
+
+module Generation :
+ sig
+  type choice =
+  | Keep
+  | Replace
+  | Conflict
+
+  val select :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> bool -> bool -> (unit -> bool) ->
+    (unit -> bool) -> choice
+ end
+
+module Observation :
+ sig
+  val reusable : ('a1 -> 'a1 -> bool) -> bool -> 'a1 -> 'a1 -> bool
+
+  type 'e failure =
+  | Unavailable of 'e
+  | Inconsistent of 'e
+
+  val resolve :
+    (bool -> ('a1, 'a2 failure) result) -> ('a1, 'a2 failure) result
+ end

@@ -103,3 +103,15 @@ Print Assumptions VerdictArchive.terminal_blocks_reinsertion.
 Print Assumptions VerdictArchive.invalid_withheld.
 Print Assumptions VerdictArchive.returned_iff.
 Print Assumptions VerdictArchive.old_binding_alone.
+Print Assumptions Generation.replace_iff.
+Print Assumptions Generation.cannot_replace_terminal.
+Print Assumptions Generation.same_generation.
+Print Assumptions Generation.order_independent.
+Print Assumptions Generation.late_terminal_conflict.
+Print Assumptions Generation.different_sources.
+Print Assumptions Generation.multiple_returns.
+Print Assumptions Observation.reuse_iff.
+Print Assumptions Observation.stable.
+Print Assumptions Observation.no_retry_for_io.
+Print Assumptions Observation.reread.
+Print Assumptions Observation.confirmed_disagreement.

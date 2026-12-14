@@ -295,122 +295,57 @@ type resolved_occurrence_disposition =
       * Keeper_event_queue_state.occurrence_terminal_evidence
   | Absent_at of string
 
-let terminal_evidence_equal left right =
-  match left, right with
-  | Keeper_event_queue_state.Terminal_evidence_recorded,
-    Keeper_event_queue_state.Terminal_evidence_recorded -> true
-  | Keeper_event_queue_state.Terminal_evidence_pending left,
-    Keeper_event_queue_state.Terminal_evidence_pending right ->
-    String.equal left right
-  | Keeper_event_queue_state.Terminal_evidence_recorded,
-    Keeper_event_queue_state.Terminal_evidence_pending _
-  | Keeper_event_queue_state.Terminal_evidence_pending _,
-    Keeper_event_queue_state.Terminal_evidence_recorded -> false
-;;
-
-let occurrence_state_equal left right =
-  match left, right with
-  | Keeper_event_queue_state.Occurrence_pending,
-    Keeper_event_queue_state.Occurrence_pending -> true
-  | Keeper_event_queue_state.Occurrence_completed left,
-    Keeper_event_queue_state.Occurrence_completed right ->
-    terminal_evidence_equal left right
-  | Keeper_event_queue_state.Occurrence_cancelled (left_reason, left_evidence),
-    Keeper_event_queue_state.Occurrence_cancelled (right_reason, right_evidence) ->
-    String.equal left_reason right_reason
-    && terminal_evidence_equal left_evidence right_evidence
-  | Keeper_event_queue_state.Occurrence_transfer_projecting_to left,
-    Keeper_event_queue_state.Occurrence_transfer_projecting_to right
-  | Keeper_event_queue_state.Occurrence_transferred_to left,
-    Keeper_event_queue_state.Occurrence_transferred_to right -> String.equal left right
-  | ( Keeper_event_queue_state.Occurrence_pending
-    | Keeper_event_queue_state.Occurrence_transfer_projecting_to _
-    | Keeper_event_queue_state.Occurrence_transferred_to _
-    | Keeper_event_queue_state.Occurrence_completed _
-    | Keeper_event_queue_state.Occurrence_cancelled _ )
-    , _ -> false
-;;
-
 let durable_occurrence_index state =
-  let module State = Keeper_event_queue_state in
-  let add acc (row : State.schedule_occurrence) =
-    let choose = function
-      | None -> Some (Ok row)
-      | Some (Error _) as conflict -> conflict
-      | Some (Ok (previous : State.schedule_occurrence)) as existing ->
-        let order = Int64.compare row.occurrence_incarnation previous.occurrence_incarnation in
-        if row.occurrence_state = State.Occurrence_pending
-           && previous.occurrence_state = State.Occurrence_pending
-        then Some (Error ("multiple pending rows for scheduled occurrence " ^ row.occurrence_id))
-        else if order > 0 then Some (Ok row)
-        else if order < 0 then existing
-        else if previous.occurrence_source = row.occurrence_source
-                && occurrence_state_equal previous.occurrence_state row.occurrence_state
-        then existing
-        else Some (Error (Printf.sprintf
-          "conflicting durable queue dispositions for occurrence %s incarnation %Ld"
-          row.occurrence_id row.occurrence_incarnation))
-    in
-    String_map.update row.occurrence_id choose acc
+  let add acc (row : Keeper_event_queue_state.schedule_occurrence) =
+    String_map.update row.occurrence_id
+      (fun rows -> Some (row :: Option.value ~default:[] rows)) acc
   in
-  (* Pending rows precede terminal dispositions. Quarantine a duplicate at
-     its own post, without hiding independent work in the same queue. *)
-  List.fold_left add String_map.empty (State.schedule_occurrences state)
+  state, List.fold_left add String_map.empty (Keeper_event_queue_state.schedule_occurrences state)
 ;;
 
-let owner_index_result cache ~read_state ~base_path keeper_name =
-  match String_map.find_opt keeper_name !cache with
-  | Some result -> result
-  | None ->
+module Observation = Keeper_event_queue_transition_laws.Observation
+
+(* These numbers order reads inside one request. Queue revisions from
+   different Keepers are unrelated. *)
+type 'a observations =
+  { mutable last : int
+  ; mutable by_owner : (int * 'a) String_map.t
+  }
+
+let observations () = { last = 0; by_owner = String_map.empty }
+
+let owner_index_result cache ~fresh ~after ~read_state ~base_path keeper_name =
+  match String_map.find_opt keeper_name cache.by_owner with
+  | Some ((stamp, _) as cached) when Observation.reusable ( < ) fresh after stamp -> cached
+  | None | Some _ ->
     let result =
       let* state =
         read_state ~base_path keeper_name
         |> Result.map_error (fun detail ->
-          Printf.sprintf
-             "scheduled keeper wake durable state read failed keeper=%s: %s"
-             keeper_name
-             detail)
+          Observation.Unavailable (Printf.sprintf
+            "scheduled keeper wake durable state read failed keeper=%s: %s"
+            keeper_name detail))
       in
       Ok (durable_occurrence_index state)
     in
-    cache := String_map.add keeper_name result !cache;
-    result
+    cache.last <- cache.last + 1;
+    let observed = cache.last, result in
+    cache.by_owner <- String_map.add keeper_name observed cache.by_owner;
+    observed
 ;;
 
-let rec resolve_durable_occurrence
-          ~check
-          cache
-          ~read_state
-          ~base_path
-          ~occurrence_id
-          ~visited
-          keeper_name
-  =
+let rec observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
+          ~occurrence_id ~visited keeper_name =
   check ();
   if List.exists (String.equal keeper_name) visited
-  then Error ("durable queue transfer cycle at keeper " ^ keeper_name)
+  then Error (Observation.Inconsistent ("durable queue transfer cycle at keeper " ^ keeper_name))
   else
-    let* index = owner_index_result cache ~read_state ~base_path keeper_name in
-    let resolve_transfer target =
-      let target_was_cached = String_map.mem target !cache in
-      let resolve_target () =
-        resolve_durable_occurrence
-          ~check
-          cache
-          ~read_state
-          ~base_path
-          ~occurrence_id
-          ~visited:(keeper_name :: visited)
-          target
-      in
-      let* target_disposition = resolve_target () in
-      match target_disposition with
-      | Absent_at _ when target_was_cached ->
-        (* A cached target snapshot may predate the transfer commit. *)
-        cache := String_map.remove target !cache;
-        resolve_target ()
-      | (Pending_at _ | Transfer_projecting_at (_, _, _) | Terminal_completed_at (_, _, _) | Terminal_cancelled_at (_, _, _, _) | Absent_at _) as disposition -> Ok disposition
-    in
+    let stamp, observation =
+      owner_index_result cache ~fresh ~after ~read_state ~base_path keeper_name in
+    let* state, index = observation in
+    let* receipt = Keeper_reaction_ledger.schedule_occurrence_receipt_result
+        ~base_path ~keeper_name ~occurrence_id
+      |> Result.map_error (fun detail -> Observation.Unavailable detail) in
     let disposition_of_occurrence
           (occurrence : Keeper_event_queue_state.schedule_occurrence)
       =
@@ -422,7 +357,8 @@ let rec resolve_durable_occurrence
            Ok (Pending_at { owner = keeper_name; source;
                             source_incarnation = occurrence.occurrence_incarnation })
          | Compact_source _ ->
-           Error ("pending schedule occurrence lacks a full queue source: " ^ occurrence_id))
+           Error (Observation.Unavailable
+             ("pending schedule occurrence lacks a full queue source: " ^ occurrence_id)))
       | Keeper_event_queue_state.Occurrence_completed evidence ->
         Ok (Terminal_completed_at (keeper_name, source, evidence))
       | Keeper_event_queue_state.Occurrence_cancelled (reason, evidence) ->
@@ -433,28 +369,31 @@ let rec resolve_durable_occurrence
            pre-commit absence into either false loss or a speculative wake. *)
         Ok (Transfer_projecting_at (keeper_name, target, source))
       | Keeper_event_queue_state.Occurrence_transferred_to target ->
-        resolve_transfer target
+        let after = match receipt with
+          | Some witness when Int64.equal witness.source_incarnation occurrence.occurrence_incarnation ->
+            (* The separate receipt was just read, potentially later than
+               every cached owner. *)
+            cache.last
+          | None | Some _ -> stamp in
+        observe_occurrence ~check cache ~fresh ~after ~read_state ~base_path
+          ~occurrence_id ~visited:(keeper_name :: visited) target
     in
-    match String_map.find_opt occurrence_id index with
-    | Some (Ok occurrence) -> disposition_of_occurrence occurrence
-    | Some (Error detail) -> Error detail
-    | None ->
-      (* A retired queue witness is read by exact occurrence id. A new
-         occurrence does one small file lookup, and a damaged receipt cannot
-         be mistaken for absence and re-executed. *)
-      (match
-        Keeper_reaction_ledger.schedule_occurrence_receipt_result
-          ~base_path ~keeper_name ~occurrence_id
-      with
-      | Error detail -> Error detail
-      | Ok None -> Ok (Absent_at keeper_name)
-      | Ok (Some witness) ->
-        (match Keeper_event_queue_state.schedule_occurrence_of_witness witness with
-         | Some occurrence -> disposition_of_occurrence occurrence
-         | None ->
-           Error
-             ("schedule occurrence receipt is not a scheduled source: "
-              ^ occurrence_id)))
+    (* Projection can finish out of order. A compact receipt may describe a
+       newer completed return even while an older transfer is still visible. *)
+    let rows = Option.value ~default:[] (String_map.find_opt occurrence_id index) in
+    let* occurrence = Keeper_schedule_generation.resolve ~state rows receipt
+      |> Result.map_error (fun detail -> Observation.Inconsistent detail) in
+    match occurrence with
+    | None -> Ok (Absent_at keeper_name)
+    | Some row -> disposition_of_occurrence row
+;;
+
+let resolve_durable_occurrence ~check cache ~read_state ~base_path ~occurrence_id keeper_name =
+  Observation.resolve (fun fresh ->
+    observe_occurrence ~check cache ~fresh ~after:0 ~read_state ~base_path
+      ~occurrence_id ~visited:[] keeper_name)
+  |> Result.map_error (function
+    | Observation.Inconsistent detail | Observation.Unavailable detail -> detail)
 ;;
 
 let resolved_occurrence_owner = function
@@ -468,21 +407,20 @@ let resolved_occurrence_owner = function
 let resolve_keeper_wake_occurrence ~base_path ~keeper_name ~stimulus_id =
   resolve_durable_occurrence
     ~check:ignore
-    (ref String_map.empty)
+    (observations ())
     ~read_state:Keeper_registry_event_queue.durable_state_result
     ~base_path
     ~occurrence_id:stimulus_id
-    ~visited:[]
     keeper_name
 ;;
 
 let resolve_keeper_wake_occurrences_with ?(check = ignore) ~read_state ~base_path occurrences =
-  let cache = ref String_map.empty in
+  let cache = observations () in
   List.map
     (fun (keeper_name, stimulus_id) ->
        keeper_name, stimulus_id,
        resolve_durable_occurrence ~check cache ~read_state ~base_path
-         ~occurrence_id:stimulus_id ~visited:[] keeper_name)
+         ~occurrence_id:stimulus_id keeper_name)
     occurrences
 ;;
 

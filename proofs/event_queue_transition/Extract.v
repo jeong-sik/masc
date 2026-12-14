@@ -30,4 +30,6 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Handoff.authorize Handoff.deliver
   Destination.same_key Destination.decide
   ReturnedVerdict.route
-  VerdictArchive.store VerdictArchive.route.
+  VerdictArchive.store VerdictArchive.route
+  Generation.select
+  Observation.reusable Observation.resolve.

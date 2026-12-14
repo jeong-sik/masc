@@ -166,7 +166,8 @@ val resolve_keeper_wake_occurrences_with :
 (** Request-scoped resolution using caller-supplied owner observations. Shares
     the writer resolver's latest incarnation, conflict, transfer-cycle and exact
     retired-receipt semantics. Each owner index is shared across the request;
-    an already-cached transfer target that appears absent is read again. The
+    a transfer target observed before its source is read again. A cycle or
+    conflicting observations trigger one fresh read of that path. The
     callback must therefore permit a fresh observation on a repeated call.
     [check] is the caller's cancellation checkpoint before each occurrence
     and each transfer hop, including a refresh of a previously cached owner.

@@ -1587,16 +1587,28 @@ class AirEngine:
         # Only read the ordered queue when its total length could cross the boundary.
         if cut + self.store.reserved_seconds(ch.id) + AIR_TICK_SECONDS < end:
             return
+        inserted = None
         offset = 0
         while batch := self.store.queued_segments(ch.id, limit=100, offset=offset):
             for seg in batch:
                 cut += seg["duration"]
+                if inserted is not None:
+                    # Only protect requests which would have finished on time
+                    # without this reply. Earlier tracks keep their position.
+                    if cut - inserted > end:
+                        return
+                    if (cut > end and seg["kind"] == SegmentKind.TRACK
+                            and self.store.has_pending_request(ch.id, seg["id"])):
+                        raise ValueError("The panel reply would cut short a listener request")
                 if seg["id"] == line["id"]:
                     if cut + AIR_TICK_SECONDS >= end:
                         raise ValueError("Not enough airtime for the panel turn before handover")
-                    return
+                    if not seg["is_panel"]:
+                        return
+                    inserted = seg["duration"]
             offset += len(batch)
-        raise ValueError("Panel turn is no longer queued")
+        if inserted is None:
+            raise ValueError("Panel turn is no longer queued")
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
@@ -2312,13 +2324,16 @@ class AirEngine:
 
     def _check_presenter_opening(self, ch: ChannelConfig, now: float, *, duration: float = 0.0,
                                  handoff: bool = False, requested_seconds: float = 0.0):
-        if not ch.shows:
+        if not ch.shows or self.store.mode() != PlaybackMode.LIVE:
             return
-        current = self.current_air(ch, now)
-        if not current or not self._idle_notice(current):
+        # The public deck hides an ended recording before the next tick.
+        # A voice finishing synthesis in that gap still has to fit.
+        current = self.store.current_segment(ch.id)
+        if (not current or not self._idle_notice(current)
+                or not self._matches_programme(current, ch, self._programme_key(ch, now), now)):
             return
         _, _, end = ch.current_show(now, self.config.station.tz())
-        start = current["ends_at"] + self.store.reserved_seconds(ch.id)
+        start = max(now, current["ends_at"]) + self.store.reserved_seconds(ch.id)
         # A goodbye can end on the hour. An introduction or question needs
         # another clock tick for the song or the guest, as in ScriptDesk.
         finish = start + duration

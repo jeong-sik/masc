@@ -2190,6 +2190,12 @@ class RadioStore:
             out.append(d)
         return out
 
+    def has_pending_request(self, channel: str, segment_id: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM listener_requests WHERE reply_segment_id=? AND channel=? AND status=? LIMIT 1",
+            (segment_id, channel, RequestStatus.PENDING.value),
+        ).fetchone() is not None
+
     def check_listener_request(self, req_id: str, channel: str, track_id: str | None) -> dict:
         req = self.get_listener_request(req_id)
         if not req or req["channel"] != channel:

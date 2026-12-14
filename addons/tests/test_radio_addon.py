@@ -3945,7 +3945,23 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(result["structuredContent"]["code"], "no_airtime")
         self.assertFalse(self.store.queued_segments("cinema"))
 
-    async def _request_after_break(self, remaining):
+    async def test_station_fill_checks_the_clock_after_the_recording_ends_before_the_next_tick(self):
+        signoff = _kst_ts(18, 0)
+        self.now = signoff - 9
+        self._add_breaks()
+        await self.air.tick(self.now)
+        revision = self.air.queue_revision("host-b", "cinema", self.now)
+        self.now = signoff - 1.5
+        self.voice.on_before_finish = lambda: setattr(self, "now", signoff - 0.97)
+        result = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "queue_revision": revision, "text": "A listener picked this.",
+            "track_id": self.track["id"], "consent": True,
+        })
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def _request_after_break(self, remaining, **extra):
         self.now = _kst_ts(18, 0) - remaining - 8
         self._add_breaks()
         await self.air.tick(self.now)
@@ -3954,9 +3970,33 @@ models = ["runtime", "eleven_flash_v2_5"]
         )
         result = await self._call_keeper("host-b", "radio_speak", {
             "channel": "cinema", "text": "A listener picked this.", "consent": True,
-            "track_id": self.track["id"], "request_id": request["id"],
+            "track_id": self.track["id"], "request_id": request["id"], **extra,
         })
         return request["id"], result
+
+    async def _answer_before_request(self, slack):
+        rid, result = await self._request_after_break(6 + self.track["seconds"] + slack, ask_guest="guest-c")
+        self.assertFalse(result["isError"], result)
+        aid = result["structuredContent"]["panel_ask"]["ask_id"]
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        self.now += 1
+        answer = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": aid, "decision": "accept", "consent": True, "text": "Listen to the strings.",
+        })
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        return aid, answer, self.store.queued_segments("cinema")
+
+    async def test_station_fill_guest_cannot_clip_a_reserved_listener_request(self):
+        aid, answer, queue = await self._answer_before_request(0)
+        self.assertTrue(answer["isError"])
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "open")
+        self.assertEqual([r["kind"] for r in queue], ["track"])
+
+    async def test_station_fill_guest_can_take_the_last_free_seconds_before_a_request(self):
+        _, answer, queue = await self._answer_before_request(6)
+        self.assertFalse(answer["isError"], answer)
+        self.assertEqual([r["kind"] for r in queue], ["voice", "track"])
 
     async def test_station_fill_keeps_a_request_pending_when_only_one_second_would_play(self):
         rid, result = await self._request_after_break(7)

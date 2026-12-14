@@ -2952,6 +2952,7 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
 
   it('supports 1-click quick connect on Step 1 with preferredKeeper, inline secret replace, and inline patch activation', async () => {
     const provisionedKeys: string[] = []
+    const submittedPorts: string[] = []
     const baseDoc = {
       file_name: 'webhook.toml',
       source_path: multiPortWebhookDecl.sourcePath,
@@ -2971,6 +2972,8 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
         return jsonResponse(baseDoc)
       }
       if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
+        const { change } = JSON.parse(String(init?.body))
+        if (change.kind === 'add_webhook') submittedPorts.push(change.fields.output_id)
         return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
       }
       if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
@@ -3029,8 +3032,11 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     // Click 1 inside wizard -> skips Step 2 and finishes in Step 3 wired directly to @bob.
     await act(async () => { fireEvent.click(quickBtn) })
     expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    // The existing GitHub output belongs to another binding. Both the
+    // edited declaration and the new cable must use the same free port.
+    expect(submittedPorts).toEqual(['github_event_2'])
     expect(wired).toEqual([
-      { fromJack: 'addon:ops/webhook.out.github_event', toJack: 'keeper:bob.in.inbox' },
+      { fromJack: 'addon:ops/webhook.out.github_event_2', toJack: 'keeper:bob.in.inbox' },
     ])
     expect(provisionedKeys).toHaveLength(1)
 

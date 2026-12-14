@@ -317,11 +317,15 @@ let ensure_fact_history_storage_in_tx db =
       ) WITHOUT ROWID;|}
 ;;
 
+let write_generation_counter = Atomic.make 0
+let write_generation () = Atomic.get write_generation_counter
+
 let with_write_tx db f =
   let* () = exec_ok db "begin immediate" "BEGIN IMMEDIATE;" in
   match f db with
   | Ok v ->
     let* () = exec_ok db "commit" "COMMIT;" in
+    Atomic.incr write_generation_counter;
     Ok v
   | Error err ->
     ignore (Sqlite3.exec db "ROLLBACK;" : Sqlite3.Rc.t);

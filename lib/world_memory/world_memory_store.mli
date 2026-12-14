@@ -16,6 +16,8 @@ val error_to_string : store_error -> string
 
 val database_filename : string
 val db_path : base_path:string -> string
+val write_generation : unit -> int
+(** Monotonic counter incremented after each committed write transaction. *)
 
 (** Whether the database file is there to read. [Absent] is no file, or one
     that was created and never written. [Unreadable] is a path that cannot be

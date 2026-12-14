@@ -1314,6 +1314,77 @@ let strip_toml_suffix filename =
   else
     None
 
+type patch_file_version = {
+  dev : int;
+  ino : int;
+  size : int;
+  mtime : float;
+  ctime : float;
+  perm : int;
+  uid : int;
+  gid : int;
+}
+
+let lstat_patch_regular path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_REG; _ } as st ->
+      Some
+        {
+          dev = st.Unix.st_dev;
+          ino = st.Unix.st_ino;
+          size = st.Unix.st_size;
+          mtime = st.Unix.st_mtime;
+          ctime = st.Unix.st_ctime;
+          perm = st.Unix.st_perm;
+          uid = st.Unix.st_uid;
+          gid = st.Unix.st_gid;
+        }
+  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ }
+    ->
+      None
+  | exception Unix.Unix_error _ -> None
+
+let same_patch_file_version a b =
+  a.dev = b.dev
+  && a.ino = b.ino
+  && a.size = b.size
+  && Float.equal a.mtime b.mtime
+  && Float.equal a.ctime b.ctime
+  && a.perm = b.perm
+  && a.uid = b.uid
+  && a.gid = b.gid
+
+type cached_patch_doc = {
+  version : patch_file_version;
+  doc : patch_doc;
+}
+
+let patch_doc_cache_max_entries = 256
+let patch_doc_cache_mu = Stdlib.Mutex.create ()
+let patch_doc_cache : (string, cached_patch_doc) Hashtbl.t = Hashtbl.create 16
+let patch_doc_cache_gen = Atomic.make 0
+
+let forget_cached_patch path =
+  Stdlib.Mutex.protect patch_doc_cache_mu (fun () ->
+      Atomic.incr patch_doc_cache_gen;
+      Hashtbl.remove patch_doc_cache path)
+
+let drop_cached_patch path =
+  Stdlib.Mutex.protect patch_doc_cache_mu (fun () ->
+      Hashtbl.remove patch_doc_cache path)
+
+let find_cached_patch ~path ~id =
+  match lstat_patch_regular path with
+  | None -> None
+  | Some current ->
+      Stdlib.Mutex.protect patch_doc_cache_mu (fun () ->
+          match Hashtbl.find_opt patch_doc_cache path with
+          | Some entry
+            when same_patch_file_version entry.version current
+                 && String.equal entry.doc.id id ->
+              Some entry.doc
+          | Some _ | None -> None)
+
 (* Every [<id>.toml] in the patches directory read and parsed, before the
    cross-patch cycle check. [Error] is a directory that cannot be read. *)
 type patch_dir_read = {
@@ -1358,31 +1429,67 @@ let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
                     :: !invalid_files
               | Ok id -> (
                   let path = patch_file_path ~config_root ~id in
-                  match read_regular_file path with
-                  | File_absent -> ()
-                  | File_not_regular detail ->
-                      refused_ids :=
-                        {
-                          id_or_file = id;
-                          reason = Refused_not_regular_file;
-                          detail;
-                        }
-                        :: !refused_ids
-                  | File_error detail ->
-                      refused_ids :=
-                        { id_or_file = id; reason = Refused_io_error; detail }
-                        :: !refused_ids
-                  | File_contents content -> (
-                      match parse_toml ~id content with
-                      | Ok doc -> docs := doc :: !docs
-                      | Error err ->
+                  match find_cached_patch ~path ~id with
+                  | Some doc -> docs := doc :: !docs
+                  | None -> (
+                      let gen_before = Atomic.get patch_doc_cache_gen in
+                      let before = lstat_patch_regular path in
+                      match read_regular_file path with
+                      | File_absent -> drop_cached_patch path
+                      | File_not_regular detail ->
+                          drop_cached_patch path;
                           refused_ids :=
                             {
                               id_or_file = id;
-                              reason = refused_reason_of_parse_error err;
-                              detail = parse_error_to_string err;
+                              reason = Refused_not_regular_file;
+                              detail;
                             }
-                            :: !refused_ids))))
+                            :: !refused_ids
+                      | File_error detail ->
+                          drop_cached_patch path;
+                          refused_ids :=
+                            { id_or_file = id; reason = Refused_io_error; detail }
+                            :: !refused_ids
+                      | File_contents content -> (
+                          match parse_toml ~id content with
+                          | Ok doc ->
+                              (match before with
+                              | Some v_before
+                                when Int.equal
+                                       (Atomic.get patch_doc_cache_gen)
+                                       gen_before -> (
+                                  match lstat_patch_regular path with
+                                  | Some v_after
+                                    when same_patch_file_version v_before v_after
+                                    ->
+                                      Stdlib.Mutex.protect patch_doc_cache_mu
+                                        (fun () ->
+                                          if
+                                            Int.equal
+                                              (Atomic.get patch_doc_cache_gen)
+                                              gen_before
+                                          then (
+                                            if
+                                              (not
+                                                 (Hashtbl.mem patch_doc_cache
+                                                    path))
+                                              && Hashtbl.length patch_doc_cache
+                                                 >= patch_doc_cache_max_entries
+                                            then Hashtbl.clear patch_doc_cache;
+                                            Hashtbl.replace patch_doc_cache path
+                                              { version = v_after; doc }))
+                                  | Some _ | None -> drop_cached_patch path)
+                              | Some _ | None -> drop_cached_patch path);
+                              docs := doc :: !docs
+                          | Error err ->
+                              drop_cached_patch path;
+                              refused_ids :=
+                                {
+                                  id_or_file = id;
+                                  reason = refused_reason_of_parse_error err;
+                                  detail = parse_error_to_string err;
+                                }
+                                :: !refused_ids)))))
         entries;
       Ok
         {
@@ -1621,8 +1728,12 @@ let save_atomic ~config_root ~caller ~existing ~group_members
                                 let path =
                                   patch_file_path ~config_root ~id:valid_id
                                 in
-                                Result.map_error
-                                  (fun detail ->
-                                    Save_storage_failed
-                                      { step = Write_patch_file; detail })
-                                  (Fs_compat.save_file_atomic path rendered)))))))
+                                forget_cached_patch path;
+                                Fun.protect
+                                  ~finally:(fun () -> forget_cached_patch path)
+                                  (fun () ->
+                                    Result.map_error
+                                      (fun detail ->
+                                        Save_storage_failed
+                                          { step = Write_patch_file; detail })
+                                      (Fs_compat.save_file_atomic path rendered))))))))

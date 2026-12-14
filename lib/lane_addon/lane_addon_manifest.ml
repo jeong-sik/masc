@@ -70,24 +70,30 @@ let output_ports world =
    package, so it is read here and becomes part of the package value. The path is
    package-relative like world.skills.directory and must stay inside the package
    after symlinks resolve. *)
-let exact_outputs ~directory world =
+let exact_outputs ?tracked_files ?tracked_realpaths ~directory world =
   (* The runtime lane key relies on this name rule, so both read it from one place. *)
   let valid_name = Runtime_schema.exact_output_name_valid in
   let read_schema name path =
     let label = "world.exact_outputs." ^ name ^ ".schema" in
     let* relative = Skill_resource_path.of_string path
       |> Result.map_error (fun error -> label ^ ": " ^ Skill_resource_path.error_to_string error) in
+    let raw_path = Skill_resource_path.append_to ~root:directory relative in
     (* A path that does not exist is the package's mistake and names this field;
        any other failure to resolve it stays an I/O failure of the load. *)
-    let* resolved = match Unix.realpath (Skill_resource_path.append_to ~root:directory relative) with
+    let* resolved = match Unix.realpath raw_path with
       | resolved -> Ok resolved
       | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, _, _) ->
           Error (label ^ ": " ^ Unix.error_message error) in
+    Option.iter (fun r -> r := (raw_path, resolved) :: !r) tracked_realpaths;
     let* () = if String.starts_with ~prefix:(directory ^ Filename.dir_sep) resolved then Ok ()
       else Error (label ^ " resolves outside the package directory") in
-    let* () = match (Unix.stat resolved).Unix.st_kind with
-      | Unix.S_REG -> Ok ()
-      | Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK ->
+    let* () = match Unix.stat resolved with
+      | { Unix.st_kind = Unix.S_REG; _ } as st ->
+          Option.iter
+            (fun r -> r := (resolved, File_version_cache.Strict.version_of_stats st) :: !r)
+            tracked_files;
+          Ok ()
+      | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
           Error (label ^ " names something that is not a file") in
     let* schema = try Ok (Yojson.Safe.from_file resolved)
       with Yojson.Json_error detail -> Error (label ^ ": " ^ detail) in
@@ -145,10 +151,61 @@ let check_row_actions ~action_tool (presentation : Lane_addon_presentation.t) =
   match presentation.Lane_addon_presentation.actions, action_tool with
   | [], (Some _ | None) | _ :: _, Some _ -> Ok ()
   | _ :: _, None -> Error "presentation actions require a world.actions.tool"
+type cached_manifest = {
+  resolved_path : string;
+  tracked_realpaths : (string * string) list;
+  tracked_files : (string * File_version_cache.Strict.version) list;
+  package : Lane_addon_types.package;
+}
+
+let manifest_cache_max_entries = 64
+let manifest_cache_mu = Stdlib.Mutex.create ()
+let manifest_cache : (string, cached_manifest) Hashtbl.t = Hashtbl.create 16
+
+let realpaths_still_match pairs =
+  List.for_all
+    (fun (raw, expected) ->
+       match Unix.realpath raw with
+       | resolved -> String.equal resolved expected
+       | exception Unix.Unix_error _ -> false)
+    pairs
+
+let tracked_manifest_files_match files =
+  List.for_all
+    (fun (path, expected) ->
+       match File_version_cache.Strict.stat_regular path with
+       | Some current -> File_version_cache.Strict.same_version expected current
+       | None -> false)
+    files
+
+let cached_manifest_valid ~path (entry : cached_manifest) =
+  (match Unix.realpath path with
+   | resolved -> String.equal resolved entry.resolved_path
+   | exception Unix.Unix_error _ -> false)
+  && realpaths_still_match entry.tracked_realpaths
+  && tracked_manifest_files_match entry.tracked_files
+
 let load ~path =
-  let parse () =
-    let path = Unix.realpath path in
-    let document = Otoml.Parser.from_file path in
+  let cached =
+    Stdlib.Mutex.protect manifest_cache_mu (fun () ->
+      Hashtbl.find_opt manifest_cache path)
+  in
+  match cached with
+  | Some entry when cached_manifest_valid ~path entry -> Ok entry.package
+  | Some _ | None ->
+    let tracked_files = ref [] in
+    let tracked_realpaths = ref [] in
+    let resolved_path_ref = ref None in
+    let manifest_tracked = ref false in
+    let parse () =
+      let path = Unix.realpath path in
+      resolved_path_ref := Some path;
+      (match File_version_cache.Strict.stat_regular path with
+       | Some v ->
+         manifest_tracked := true;
+         tracked_files := (path, v) :: !tracked_files
+       | None -> ());
+      let document = Otoml.Parser.from_file path in
     let read key convert =
       try match Otoml.find_opt document convert key with
         | Some value -> Ok value
@@ -285,7 +342,9 @@ let load ~path =
       | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) -> Error "world.state requires only mode = persistent or ephemeral" in
     let* replacement_check = replacement_check ~tool_invocation ~worker_service ~state_storage ~exported_tools tool_fields in
     let* outputs = output_ports world in
-    let* exact_outputs = exact_outputs ~directory:(Filename.dirname path) world in
+    let* exact_outputs =
+      exact_outputs ~tracked_files ~tracked_realpaths ~directory:(Filename.dirname path) world
+    in
     (* RFC server-carries-its-exact-worker-packages 3.4: a package that
        declares exact outputs is attached only when it was written for the
        protocol this server speaks, so a server never reads an answer it does
@@ -485,14 +544,39 @@ let load ~path =
           Error "world.host_request_pages requires exact_outputs, asks, web_search or shared_storage"
       | One_answer | Pages -> Ok package
   in
-  try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with
-  | Sys_error message -> Error (Io_failure message)
-  | Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, call, arg) ->
-      Error (Invalid_manifest (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
-  | Unix.Unix_error (error, call, arg) ->
-      Error (Io_failure (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
-  | Otoml.Parse_error (_, message) -> Error (Invalid_manifest message)
-  | Otoml.Duplicate_key message -> Error (Invalid_manifest message)
+  let result =
+    try Result.map_error (fun detail -> Invalid_manifest detail) (parse ()) with
+    | Sys_error message -> Error (Io_failure message)
+    | Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR) as error, call, arg) ->
+        Error (Invalid_manifest (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
+    | Unix.Unix_error (error, call, arg) ->
+        Error (Io_failure (call ^ " " ^ arg ^ ": " ^ Unix.error_message error))
+    | Otoml.Parse_error (_, message) -> Error (Invalid_manifest message)
+    | Otoml.Duplicate_key message -> Error (Invalid_manifest message)
+  in
+  (match result, !resolved_path_ref with
+   | Ok package, Some resolved_path
+     when !manifest_tracked ->
+       let entry =
+         { resolved_path
+         ; tracked_realpaths = !tracked_realpaths
+         ; tracked_files = !tracked_files
+         ; package
+         }
+       in
+       if cached_manifest_valid ~path entry then
+         Stdlib.Mutex.protect manifest_cache_mu (fun () ->
+           if not (Hashtbl.mem manifest_cache path)
+              && Hashtbl.length manifest_cache >= manifest_cache_max_entries
+           then Hashtbl.clear manifest_cache;
+           Hashtbl.replace manifest_cache path entry)
+       else
+         Stdlib.Mutex.protect manifest_cache_mu (fun () ->
+           Hashtbl.remove manifest_cache path)
+   | Ok _, (Some _ | None) | Error _, (Some _ | None) ->
+       Stdlib.Mutex.protect manifest_cache_mu (fun () ->
+         Hashtbl.remove manifest_cache path));
+  result
 
 let resolve_in_workspace ~workspace path =
   let absolute =

@@ -169,7 +169,7 @@ let authority_of_fields fields = match List.assoc_opt "operator_authority" field
   | Some (Otoml.TomlTable _) | Some (Otoml.TomlInlineTable _) | Some (Otoml.TomlTableArray _) ->
       Error "operator_authority requires a boolean"
 
-let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
+let decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   let allowed = ["id"; "enabled"; "run_id"; "package"; "manifest_path"; "binding"; "tool_hooks"; "exact_outputs";
     "max_exact_in_flight"; "operator_authority"; "webhooks"] in
   let* () = match List.find_opt (fun (key, _) -> not (List.mem key allowed)) fields with
@@ -196,23 +196,31 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   (* A carried package resolves only to the folder holding exactly this
      binary's copy, so its worker speaks this server's Exact protocol. *)
   let* package_source = package_source_of_fields fields in
-  let* manifest_path = match package_source with
+  let* raw_manifest_path, load_path = match package_source with
     | Carried carried ->
-        Lane_addon_carried.installed_manifest ~packages carried
-        |> Result.map_error (Lane_addon_carried.installation_error_to_string carried)
+        let+ path =
+          Lane_addon_carried.installed_manifest ~packages carried
+          |> Result.map_error (Lane_addon_carried.installation_error_to_string carried)
+        in
+        path, path
     | Manifest_path ->
-        let* manifest_path = text fields "manifest_path" in
-        let manifest_path = absolute_from ~directory manifest_path in
+        let* raw_path = text fields "manifest_path" in
+        let raw_manifest_path = absolute_from ~directory raw_path in
         (* RFC lane-declaration-operator-authority 6.3: only the operator's
            line lets a declaration file point outside the workspace. *)
-        (match manifest_scope, authority with
-         | Declared_authority _, Operator_marked -> Ok manifest_path
-         | Declared_authority workspace, Unmarked
-         | Within_workspace workspace, (Operator_marked | Unmarked) ->
-             Lane_addon_manifest.resolve_in_workspace ~workspace manifest_path
-             |> Option.to_result ~none:Lane_addon_manifest.outside_workspace) in
-  let* package = Lane_addon_manifest.load ~path:manifest_path
+        let+ load_path =
+          match manifest_scope, authority with
+          | Declared_authority _, Operator_marked -> Ok raw_manifest_path
+          | Declared_authority workspace, Unmarked
+          | Within_workspace workspace, (Operator_marked | Unmarked) ->
+              Lane_addon_manifest.resolve_in_workspace ~workspace raw_manifest_path
+              |> Option.to_result ~none:Lane_addon_manifest.outside_workspace
+        in
+        raw_manifest_path, load_path in
+  let* package = Lane_addon_manifest.load ~path:load_path
     |> Result.map_error Lane_addon_manifest.error_to_string in
+  Option.iter (fun f -> f ~raw_manifest_path ~raw_package:package) on_manifest_loaded;
+  let manifest_path = load_path in
   (* RFC server-carries-its-exact-worker-packages 3.3: the worker of a carried
      package starts only from an image built from this server's own copy of
      the image inputs. *)
@@ -276,7 +284,7 @@ let decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields =
   Ok { id; enabled; run_id; package_source; manifest_path; package; binding; revision; source_revision; source_path;
        max_exact_in_flight; authority; webhooks }
 
-let parse_declaration ~packages ~manifest_scope ~source_path bytes =
+let parse_declaration ?on_manifest_loaded ~packages ~manifest_scope ~source_path bytes =
   let failure ?id kind message = Error { source_path; id; kind; message } in
   try
       (match Otoml.Parser.from_string_result bytes with
@@ -287,7 +295,7 @@ let parse_declaration ~packages ~manifest_scope ~source_path bytes =
             | Ok id ->
                 try
                   let source_revision = Agent_core_sha256.(to_hex (digest_string bytes)) in
-                  match decode ~packages ~manifest_scope ~source_path ~source_revision ~id fields with
+                  match decode ?on_manifest_loaded ~packages ~manifest_scope ~source_path ~source_revision ~id fields with
                   | Ok declaration -> Ok declaration
                   | Error message -> failure ~id Invalid_declaration message
                 with (Sys_error _ | Unix.Unix_error _) as exn ->
@@ -298,15 +306,99 @@ let parse_declaration ~packages ~manifest_scope ~source_path bytes =
        | Ok (Otoml.TomlInlineTable _) | Ok (Otoml.TomlTableArray _) -> failure Invalid_declaration "declaration requires a TOML table")
   with Otoml.Duplicate_key message -> failure Invalid_declaration message
 
+type cached_declaration = {
+  source_version : File_version_cache.Strict.version;
+  raw_manifest_path : string;
+  raw_package : Lane_addon_types.package;
+  declaration : declaration;
+}
+
+let declaration_cache_max_entries = 64
+let declaration_cache_mu = Stdlib.Mutex.create ()
+let declaration_cache : (string * string * string, cached_declaration) Hashtbl.t =
+  Hashtbl.create 16
+
+let cached_declaration_valid ~packages ~workspace ~source_path (entry : cached_declaration) =
+  let source_ok =
+    match File_version_cache.Strict.stat_regular source_path with
+    | Some current -> File_version_cache.Strict.same_version entry.source_version current
+    | None -> false
+  in
+  if not source_ok then false
+  else
+    let resolved_load_path =
+      match entry.declaration.package_source with
+      | Carried carried ->
+          (match Lane_addon_carried.installed_manifest ~packages carried with
+           | Ok path when String.equal path entry.raw_manifest_path -> Some path
+           | Ok _ | Error _ -> None)
+      | Manifest_path ->
+          (match entry.declaration.authority with
+           | Operator_marked ->
+               (match Unix.realpath entry.raw_manifest_path with
+                | resolved when String.equal resolved entry.declaration.manifest_path ->
+                    Some entry.raw_manifest_path
+                | _ -> None
+                | exception Unix.Unix_error _ -> None)
+           | Unmarked ->
+               (match Lane_addon_manifest.resolve_in_workspace ~workspace entry.raw_manifest_path with
+                | Some resolved when String.equal resolved entry.declaration.manifest_path ->
+                    Some resolved
+                | Some _ | None -> None))
+    in
+    match resolved_load_path with
+    | None -> false
+    | Some load_path ->
+        match Lane_addon_manifest.load ~path:load_path with
+        | Ok pkg -> pkg == entry.raw_package
+        | Error _ -> false
+
 let load_source ~packages ~manifest_scope ~source_path ~source_text =
   parse_declaration ~packages ~manifest_scope ~source_path:(absolute source_path) source_text
   |> Result.map_error (fun issue -> issue.message)
 
 let read_declaration ~packages ~workspace ~path =
   let source_path = absolute path in
-  match read_document source_path with
-  | Error message -> Error { source_path; id = None; kind = Unreadable; message }
-  | Ok bytes -> parse_declaration ~packages ~manifest_scope:(Declared_authority workspace) ~source_path bytes
+  let key = packages, workspace, source_path in
+  let cached =
+    Stdlib.Mutex.protect declaration_cache_mu (fun () ->
+      Hashtbl.find_opt declaration_cache key)
+  in
+  match cached with
+  | Some entry when cached_declaration_valid ~packages ~workspace ~source_path entry ->
+      Ok entry.declaration
+  | Some _ | None ->
+      let source_before = File_version_cache.Strict.stat_regular source_path in
+      let loaded_manifest = ref None in
+      let result =
+        match read_document source_path with
+        | Error message -> Error { source_path; id = None; kind = Unreadable; message }
+        | Ok bytes ->
+            parse_declaration
+              ~on_manifest_loaded:(fun ~raw_manifest_path ~raw_package ->
+                loaded_manifest := Some (raw_manifest_path, raw_package))
+              ~packages
+              ~manifest_scope:(Declared_authority workspace)
+              ~source_path
+              bytes
+      in
+      (match result, source_before, !loaded_manifest with
+       | Ok declaration, Some source_version, Some (raw_manifest_path, raw_package) ->
+           let entry = { source_version; raw_manifest_path; raw_package; declaration } in
+           if cached_declaration_valid ~packages ~workspace ~source_path entry then
+             Stdlib.Mutex.protect declaration_cache_mu (fun () ->
+               if not (Hashtbl.mem declaration_cache key)
+                  && Hashtbl.length declaration_cache >= declaration_cache_max_entries
+               then Hashtbl.clear declaration_cache;
+               Hashtbl.replace declaration_cache key entry)
+           else
+             Stdlib.Mutex.protect declaration_cache_mu (fun () ->
+               Hashtbl.remove declaration_cache key)
+       | Ok _, (Some _ | None), (Some _ | None)
+       | Error _, (Some _ | None), (Some _ | None) ->
+           Stdlib.Mutex.protect declaration_cache_mu (fun () ->
+             Hashtbl.remove declaration_cache key));
+      result
 
 let load_file ~packages ~workspace ~path =
   read_declaration ~packages ~workspace ~path |> Result.map_error (fun issue -> issue.message)

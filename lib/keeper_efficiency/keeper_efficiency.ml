@@ -815,7 +815,7 @@ let save_cache ~masc_root ~month cache =
 (* ------------------------------------------------------------------ *)
 (* Month fold *)
 
-let fold_day_store ~label ~store ~day ~cursors ~fold_row acc =
+let fold_day_store ?tracked_files ~label ~store ~day ~cursors ~fold_row acc =
   match Dated_jsonl.range_day_file_paths_result store ~since:day ~until:day with
   | Error err -> Error (label ^ Dated_jsonl.read_error_to_string err)
   | Ok paths ->
@@ -831,7 +831,11 @@ let fold_day_store ~label ~store ~day ~cursors ~fold_row acc =
                 (Unix.error_message err))
          | stats when stats.Unix.st_kind <> Unix.S_REG ->
            Error (Printf.sprintf "%snot a regular file: %s" label path)
-         | _stats ->
+         | stats ->
+           Option.iter
+             (fun tbl ->
+               Hashtbl.replace tbl path (File_version_cache.Strict.version_of_stats stats))
+             tracked_files;
            let from =
              match List.assoc_opt path cursors with Some n -> n | None -> 0
            in
@@ -852,7 +856,7 @@ let fold_day_store ~label ~store ~day ~cursors ~fold_row acc =
     loop acc [] paths
 ;;
 
-let compute_month ~costs_store ~tool_store ~month ~cache =
+let compute_month ?tracked_files ~costs_store ~tool_store ~month ~cache () =
   let open Result.Syntax in
   let sections = List.init (days_in_month month) (fun i -> empty_section (i + 1)) in
   let equal_cursor (path, boundary) (other_path, other_boundary) =
@@ -893,11 +897,11 @@ let compute_month ~costs_store ~tool_store ~month ~cache =
         acc
       in
       let* acc, returned_costs =
-        fold_day_store ~label:"costs store: " ~store:costs_store ~day
+        fold_day_store ?tracked_files ~label:"costs store: " ~store:costs_store ~day
           ~cursors:costs_cursors ~fold_row:fold_cost_row acc
       in
       let* acc, returned_tools =
-        fold_day_store ~label:"tool_calls store: " ~store:tool_store ~day
+        fold_day_store ?tracked_files ~label:"tool_calls store: " ~store:tool_store ~day
           ~cursors:tool_cursors ~fold_row:fold_tool_row acc
       in
       let* costs_shrank =
@@ -914,11 +918,11 @@ let compute_month ~costs_store ~tool_store ~month ~cache =
         if costs_shrank || tools_shrank then
           let fresh = empty_day_acc () in
           let* fresh, returned_costs =
-            fold_day_store ~label:"costs store: " ~store:costs_store ~day
+            fold_day_store ?tracked_files ~label:"costs store: " ~store:costs_store ~day
               ~cursors:[] ~fold_row:fold_cost_row fresh
           in
           let* fresh, returned_tools =
-            fold_day_store ~label:"tool_calls store: " ~store:tool_store ~day
+            fold_day_store ?tracked_files ~label:"tool_calls store: " ~store:tool_store ~day
               ~cursors:[] ~fold_row:fold_tool_row fresh
           in
           Ok (fresh, returned_costs, returned_tools)
@@ -1151,29 +1155,170 @@ let open_tool_store ~masc_root =
   | Sys_error detail -> Error ("tool_calls store: " ^ detail)
 ;;
 
+type dir_version =
+  | Dir_absent
+  | Dir_present of File_version_cache.Strict.version
+
+type cached_month = {
+  cache_file_path : string;
+  cache_file_version : File_version_cache.Strict.version option;
+  tracked_dirs : (string * dir_version) list;
+  tracked_files : (string * File_version_cache.Strict.version) list;
+  days_covered : int;
+  keepers : keeper_month list;
+  fleet : fleet;
+}
+
+let memory_cache_max_entries = 8
+let memory_cache : (string * string, cached_month) Hashtbl.t = Hashtbl.create 4
+
+let inspect_tracked_dir path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some Dir_absent
+  | exception Unix.Unix_error _ -> None
+  | { Unix.st_kind = Unix.S_DIR; _ } as stats ->
+    Some (Dir_present (File_version_cache.Strict.version_of_stats stats))
+  | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
+;;
+
+let same_dir_version left right =
+  match left, right with
+  | Dir_absent, Dir_absent -> true
+  | Dir_present a, Dir_present b -> File_version_cache.Strict.same_version a b
+  | Dir_absent, Dir_present _ | Dir_present _, Dir_absent -> false
+;;
+
+let inspect_cache_file path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some None
+  | exception Unix.Unix_error _ -> None
+  | { Unix.st_kind = Unix.S_REG; _ } as stats ->
+    Some (Some (File_version_cache.Strict.version_of_stats stats))
+  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
+;;
+
+let inspect_month_dirs ~masc_root ~month =
+  let costs_root = Filename.concat masc_root "costs" in
+  let tool_root = Filename.concat masc_root "tool_calls" in
+  let paths =
+    [ costs_root
+    ; Filename.concat costs_root month
+    ; tool_root
+    ; Filename.concat tool_root month
+    ]
+  in
+  let rec loop acc = function
+    | [] -> Some (List.rev acc)
+    | path :: rest ->
+      (match inspect_tracked_dir path with
+       | Some v -> loop ((path, v) :: acc) rest
+       | None -> None)
+  in
+  loop [] paths
+;;
+
+let tracked_dirs_match tracked_dirs =
+  List.for_all
+    (fun (path, expected) ->
+       match inspect_tracked_dir path with
+       | Some current -> same_dir_version expected current
+       | None -> false)
+    tracked_dirs
+;;
+
+let tracked_files_match tracked_files =
+  List.for_all
+    (fun (path, expected) ->
+       match File_version_cache.Strict.lstat_regular path with
+       | Some current -> File_version_cache.Strict.same_version expected current
+       | None -> false)
+    tracked_files
+;;
+
+let cached_month_valid (entry : cached_month) =
+  (match inspect_cache_file entry.cache_file_path with
+   | Some current ->
+     Option.equal File_version_cache.Strict.same_version entry.cache_file_version current
+   | None -> false)
+  && tracked_dirs_match entry.tracked_dirs
+  && tracked_files_match entry.tracked_files
+;;
+
 let read_month ~masc_root ~month =
   if not (valid_month month) then Error ("invalid month: " ^ month)
   else begin
     Cross_context_mutex.with_lock compute_mutex
       (fun () ->
-         let open_store label open_ =
-           try Ok (open_ ()) with
-           | Sys_error detail -> Error (label ^ detail)
-           | Unix.Unix_error (err, op, arg) ->
-             Error
-               (Printf.sprintf "%s%s(%s): %s" label op arg
-                  (Unix.error_message err))
-         in
-         match
-           ( open_store "costs store: " (fun () -> Cost_ledger.store_of_masc_root masc_root)
-           , open_tool_store ~masc_root )
-         with
-         | Error detail, _ | _, Error detail -> Error detail
-         | Ok costs_store, Ok tool_store ->
-           let open Result.Syntax in
-           let* cache = load_cache ~masc_root ~month in
-           let* computed, changed = compute_month ~costs_store ~tool_store ~month ~cache in
-           if changed then save_cache ~masc_root ~month computed;
-           Ok (month_view_of_cache ~month ~generated_at:(Unix.time ()) computed))
+         let key = masc_root, month in
+         match Hashtbl.find_opt memory_cache key with
+         | Some entry when cached_month_valid entry ->
+           Ok
+             { month
+             ; generated_at = Unix.time ()
+             ; days_covered = entry.days_covered
+             ; keepers = entry.keepers
+             ; fleet = entry.fleet
+             }
+         | Some _ | None ->
+           Hashtbl.remove memory_cache key;
+           let dirs_before = inspect_month_dirs ~masc_root ~month in
+           let open_store label open_ =
+             try Ok (open_ ()) with
+             | Sys_error detail -> Error (label ^ detail)
+             | Unix.Unix_error (err, op, arg) ->
+               Error
+                 (Printf.sprintf "%s%s(%s): %s" label op arg
+                    (Unix.error_message err))
+           in
+           match
+             ( open_store "costs store: " (fun () -> Cost_ledger.store_of_masc_root masc_root)
+             , open_tool_store ~masc_root )
+           with
+           | Error detail, (Ok _ | Error _) | Ok _, Error detail -> Error detail
+           | Ok costs_store, Ok tool_store ->
+             let open Result.Syntax in
+             let* cache_file_path = cache_path ~masc_root ~month in
+             let cache_before = inspect_cache_file cache_file_path in
+             let* cache = load_cache ~masc_root ~month in
+             let tracked_files_tbl : (string, File_version_cache.Strict.version) Hashtbl.t =
+               Hashtbl.create 32
+             in
+             let* computed, changed =
+               compute_month ~tracked_files:tracked_files_tbl
+                 ~costs_store ~tool_store ~month ~cache ()
+             in
+             if changed then save_cache ~masc_root ~month computed;
+             let view = month_view_of_cache ~month ~generated_at:(Unix.time ()) computed in
+             let tracked_files =
+               Hashtbl.fold (fun path v acc -> (path, v) :: acc) tracked_files_tbl []
+             in
+             let cache_after = inspect_cache_file cache_file_path in
+             let cache_version_ok =
+               match changed, cache_before, cache_after with
+               | true, (Some _ | None), Some v -> Some v
+               | false, Some before, Some after
+                 when Option.equal File_version_cache.Strict.same_version before after ->
+                 Some after
+               | true, (Some _ | None), None
+               | false, (Some _ | None), (Some _ | None) -> None
+             in
+             (match dirs_before, cache_version_ok with
+              | Some tracked_dirs, Some cache_file_version
+                when tracked_dirs_match tracked_dirs
+                     && tracked_files_match tracked_files ->
+                if not (Hashtbl.mem memory_cache key)
+                   && Hashtbl.length memory_cache >= memory_cache_max_entries
+                then Hashtbl.clear memory_cache;
+                Hashtbl.replace memory_cache key
+                  { cache_file_path
+                  ; cache_file_version
+                  ; tracked_dirs
+                  ; tracked_files
+                  ; days_covered = view.days_covered
+                  ; keepers = view.keepers
+                  ; fleet = view.fleet
+                  }
+              | Some _, (Some _ | None) | None, (Some _ | None) -> ());
+             Ok view)
   end
 ;;

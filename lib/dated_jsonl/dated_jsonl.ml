@@ -2638,11 +2638,17 @@ let fold_file_appended path ~incomplete_tail ~cursor ~init ~f =
   in
   let already_read =
     match previous with
-    | [(_, _, boundary)] -> boundary = inspected.Unix.st_size && previous_matches inspected
+    | [(prior_path, prior, boundary)] ->
+      String.equal prior_path path
+      && boundary = inspected.Unix.st_size
+      && Fs_compat.jsonl_append_only_successor prior inspected
+      && prior.Unix.st_perm = inspected.Unix.st_perm
+      && prior.Unix.st_uid = inspected.Unix.st_uid
+      && prior.Unix.st_gid = inspected.Unix.st_gid
     | [] | _ :: _ :: _ -> false
   in
-  if incomplete_tail = Include_private_tail && already_read then
-    Ok (Appended ((init, None), [(path, inspected, inspected.Unix.st_size)]))
+  if already_read then
+    Ok (Appended ((init, None), previous))
   else if incomplete_tail <> Include_private_tail && not (previous_matches inspected) then
     Ok Cursor_invalidated
   else

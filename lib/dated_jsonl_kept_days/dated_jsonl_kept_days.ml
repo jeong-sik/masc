@@ -64,6 +64,18 @@ let read_file ~init ~f ~(previous : 'a file option) path =
      | Ok Dated_jsonl.Cursor_invalidated -> from_start ())
 ;;
 
+let same_kept_files left right =
+  List.equal
+    (fun (a : 'a file) (b : 'a file) ->
+       a.cursor == b.cursor
+       && a.value == b.value
+       && String.equal a.path b.path
+       && String.equal a.day.date b.day.date
+       && Float.equal a.day.starts_at b.day.starts_at)
+    left
+    right
+;;
+
 let refresh store ~days ~init ~f kept =
   let previous path = List.find_opt (fun (file : _ file) -> String.equal file.path path) kept in
   let rec over_files (day : day) acc = function
@@ -74,7 +86,9 @@ let refresh store ~days ~init ~f kept =
        | Ok (cursor, value) -> over_files day ({ path; day; cursor; value } :: acc) rest)
   in
   let rec over_days acc = function
-    | [] -> Ok (List.rev acc)
+    | [] ->
+      let next = List.rev acc in
+      if same_kept_files next kept then Ok kept else Ok next
     | (day : day) :: rest ->
       (match Dated_jsonl.range_day_file_paths_result store ~since:day.date ~until:day.date with
        | Error _ as error -> error

@@ -58,6 +58,10 @@ val window_bounds : window -> float * float
 (** [(since, until)] as given to {!window}. A reader that selects rows
     from a store uses it as the bounds of that selection. *)
 
+val window_shape : window -> float * float * width * int * int * int
+(** [(since, until, width, utc_offset_s, first_index, bucket_count)] for
+    exact bucket-layout and range compatibility checks. *)
+
 val sliding_window :
   span_s:float -> until:float -> width:width -> utc_offset_min:int ->
   (window, string) result

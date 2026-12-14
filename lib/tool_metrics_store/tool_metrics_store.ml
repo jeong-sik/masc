@@ -425,7 +425,48 @@ let with_store ~masc_root f =
            argument
            (Unix.error_message error)))
 
+let write_generation_counter = Atomic.make 0
+let write_generation () = Atomic.get write_generation_counter
+
+type sqlite_fp =
+  { db_stat : File_version_cache.Strict.version
+  ; db_change_counter : string
+  ; wal_stat : File_version_cache.Strict.version option
+  ; wal_salts : string option
+  ; shm_stat : File_version_cache.Strict.version option
+  ; shm_hdr : string option
+  ; journal_stat : File_version_cache.Strict.version option
+  }
+
+type series_fp =
+  | Db_absent
+  | Db_present of sqlite_fp
+
+type series_cache_key =
+  string * Tool_metrics_series.width * int * int * string option * int option
+
+type cached_series =
+  { write_gen : int
+  ; fp : series_fp
+  ; since : float
+  ; until : float
+  ; first_index : int
+  ; bucket_count : int
+  ; oldest_sample : float option
+  ; next_sample : float option
+  ; series : Tool_metrics_series.t
+  }
+
+let series_cache_max_entries = 32
+let series_cache_mu = Stdlib.Mutex.create ()
+let series_cache : (series_cache_key, cached_series) Hashtbl.t = Hashtbl.create 16
+
+let clear_series_cache () =
+  Stdlib.Mutex.protect series_cache_mu (fun () -> Hashtbl.clear series_cache)
+
 let reset_for_testing () =
+  Atomic.incr write_generation_counter;
+  clear_series_cache ();
   drain_ro_pool ();
   Cross_context_mutex.with_lock store_lock close_current_store_locked
 
@@ -437,7 +478,9 @@ let in_transaction db ~operation f =
   match f () with
   | Ok value ->
     (match exec db ~operation:(operation ^ ": commit") "COMMIT" with
-     | Ok () -> Ok value
+     | Ok () ->
+       Atomic.incr write_generation_counter;
+       Ok value
      | Error _ as error ->
        rollback ();
        error)
@@ -934,17 +977,118 @@ let read_series_rows db ~window ?tool_name add =
       add sample))
 ;;
 
-let read_series ~masc_root ~window ?tool_name ?max_callers () =
-  let builder = Tool_metrics_series.builder window in
-  let path = database_path ~masc_root in
-  if not (Sys.file_exists path)
-  then Ok (Tool_metrics_series.finish ?max_callers builder)
-  else (
-    let* _row_count =
-      with_read_only_db ~path (fun db -> read_series_rows db ~window ?tool_name
-        (Tool_metrics_series.add builder))
-    in
-    Ok (Tool_metrics_series.finish ?max_callers builder))
+let same_sqlite_fp a b =
+  File_version_cache.Strict.same_version a.db_stat b.db_stat
+  && String.equal a.db_change_counter b.db_change_counter
+  && Option.equal File_version_cache.Strict.same_version a.wal_stat b.wal_stat
+  && Option.equal String.equal a.wal_salts b.wal_salts
+  && Option.equal File_version_cache.Strict.same_version a.shm_stat b.shm_stat
+  && Option.equal String.equal a.shm_hdr b.shm_hdr
+  && Option.equal File_version_cache.Strict.same_version a.journal_stat b.journal_stat
+;;
+
+let same_series_fp a b =
+  match a, b with
+  | Db_absent, Db_absent -> true
+  | Db_present x, Db_present y -> same_sqlite_fp x y
+  | Db_absent, Db_present _ | Db_present _, Db_absent -> false
+;;
+
+let read_file_slice ~offset ~len path =
+  match Unix.openfile path [ Unix.O_RDONLY; Unix.O_CLOEXEC ] 0 with
+  | exception Unix.Unix_error _ -> None
+  | fd ->
+    Fun.protect
+      ~finally:(fun () -> try Unix.close fd with Unix.Unix_error _ -> ())
+      (fun () ->
+         match Unix.fstat fd with
+         | exception Unix.Unix_error _ -> None
+         | { Unix.st_kind = Unix.S_REG; st_size; _ } ->
+           if st_size < offset + len
+           then Some ""
+           else (
+             match Unix.lseek fd offset Unix.SEEK_SET with
+             | exception Unix.Unix_error _ -> None
+             | _ ->
+               let buf = Bytes.create len in
+               let rec fill pos rem =
+                 if rem = 0
+                 then Some (Bytes.unsafe_to_string buf)
+                 else (
+                   match Unix.read fd buf pos rem with
+                   | 0 -> None
+                   | n -> fill (pos + n) (rem - n)
+                   | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill pos rem
+                   | exception Unix.Unix_error _ -> None)
+               in
+               fill 0 len)
+         | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+           None)
+;;
+
+let inspect_optional_regular path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Some None
+  | exception Unix.Unix_error _ -> None
+  | { Unix.st_kind = Unix.S_REG; _ } as stats ->
+    Some (Some (File_version_cache.Strict.version_of_stats stats))
+  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
+;;
+
+let inspect_series_fp db_path =
+  match Unix.lstat db_path with
+  | exception Unix.Unix_error ((Unix.ENOENT | Unix.ENOTDIR), _, _) -> Some Db_absent
+  | exception Unix.Unix_error _ -> None
+  | { Unix.st_kind = Unix.(S_DIR | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } -> None
+  | { Unix.st_kind = Unix.S_REG; _ } as stats ->
+    let db_stat = File_version_cache.Strict.version_of_stats stats in
+    (match read_file_slice ~offset:24 ~len:4 db_path with
+     | Some db_change_counter when String.length db_change_counter = 4 ->
+       let wal_path = db_path ^ "-wal" in
+       let shm_path = db_path ^ "-shm" in
+       let journal_path = db_path ^ "-journal" in
+       (match
+          ( inspect_optional_regular wal_path
+          , inspect_optional_regular shm_path
+          , inspect_optional_regular journal_path )
+        with
+        | Some wal_stat, Some shm_stat, Some journal_stat ->
+          let wal_salts_ok =
+            match wal_stat with
+            | None -> Some None
+            | Some _ ->
+              (match read_file_slice ~offset:16 ~len:8 wal_path with
+               | Some s -> Some (Some s)
+               | None -> None)
+          in
+          let shm_hdr_ok =
+            match wal_stat, shm_stat with
+            | Some _, None -> None
+            | None, None -> Some None
+            | (Some _ | None), Some _ ->
+              (match read_file_slice ~offset:0 ~len:96 shm_path with
+               | Some s when String.length s = 96 ->
+                 let h1 = String.sub s 0 48 in
+                 let h2 = String.sub s 48 48 in
+                 if String.equal h1 h2 then Some (Some h1) else None
+               | Some "" when Option.is_none wal_stat -> Some (Some "")
+               | Some _ | None -> None)
+          in
+          (match wal_salts_ok, shm_hdr_ok with
+           | Some wal_salts, Some shm_hdr ->
+             Some
+               (Db_present
+                  { db_stat
+                  ; db_change_counter
+                  ; wal_stat
+                  ; wal_salts
+                  ; shm_stat
+                  ; shm_hdr
+                  ; journal_stat
+                  })
+           | (Some _ | None), (Some _ | None) -> None)
+        | (Some _ | None), (Some _ | None), (Some _ | None) -> None)
+     | Some _ | None -> None)
 ;;
 
 type series_observation = {
@@ -970,32 +1114,136 @@ let first_future_sample db ~until ?tool_name () =
     Ok !found)
 ;;
 
-let observe_series ~masc_root ~window ?tool_name () =
-  let builder = Tool_metrics_series.builder window in
-  let oldest = ref None in
-  let finish next_sample =
-    { series = Tool_metrics_series.finish builder
-    ; next_change_at = Tool_metrics_series.next_change_at window
-        ~oldest_sample:!oldest ~next_sample } in
+let observe_series_with_callers ~masc_root ~window ?tool_name ~max_callers () =
+  let since, until, width, utc_offset_s, first_index, bucket_count =
+    Tool_metrics_series.window_shape window
+  in
   let path = database_path ~masc_root in
-  if not (Sys.file_exists path) then Ok (finish None)
-  else with_read_only_db ~path (fun db ->
-    let* () = exec db ~operation:"begin series observation" "BEGIN" in
-    let result =
-      let* _ = read_series_rows db ~window ?tool_name (fun sample ->
-        let* () = Tool_metrics_series.add builder sample in
-        oldest := Some (match !oldest with None -> sample.ts | Some ts -> min ts sample.ts);
-        Ok ()) in
-      let _, until = Tool_metrics_series.window_bounds window in
-      let* next_sample = first_future_sample db ~until ?tool_name () in
-      Ok (finish next_sample) in
-    match result with
-    | Ok _ ->
-        let* () = exec db ~operation:"finish series observation" "COMMIT" in
-        result
-    | Error _ ->
-        ignore (exec db ~operation:"rollback series observation" "ROLLBACK");
-        result)
+  let key : series_cache_key =
+    masc_root, width, utc_offset_s, bucket_count, tool_name, max_callers
+  in
+  let gen_before = Atomic.get write_generation_counter in
+  let fp_before = inspect_series_fp path in
+  let cached =
+    match fp_before with
+    | None -> None
+    | Some fp ->
+      Stdlib.Mutex.protect series_cache_mu (fun () ->
+        match Hashtbl.find_opt series_cache key with
+        | Some entry
+          when Int.equal entry.write_gen gen_before
+               && same_series_fp entry.fp fp
+               && Int.equal entry.first_index first_index
+               && Int.equal entry.bucket_count bucket_count
+               && since >= entry.since
+               && until >= entry.until
+               && (match entry.oldest_sample with
+                   | None -> true
+                   | Some ts -> since <= ts)
+               && (match entry.next_sample with
+                   | None -> true
+                   | Some ts -> until <= ts) ->
+          Some
+            { series = { entry.series with Tool_metrics_series.window }
+            ; next_change_at =
+                Tool_metrics_series.next_change_at
+                  window
+                  ~oldest_sample:entry.oldest_sample
+                  ~next_sample:entry.next_sample
+            }
+        | Some _ | None -> None)
+  in
+  match cached with
+  | Some obs -> Ok obs
+  | None ->
+    let builder = Tool_metrics_series.builder window in
+    let oldest = ref None in
+    let finish next_sample =
+      let series = Tool_metrics_series.finish ~max_callers builder in
+      let oldest_sample = !oldest in
+      ( series
+      , oldest_sample
+      , next_sample
+      , Tool_metrics_series.next_change_at window ~oldest_sample ~next_sample )
+    in
+    let observed =
+      if not (Sys.file_exists path)
+      then Ok (finish None)
+      else
+        with_read_only_db ~path (fun db ->
+          let* () = exec db ~operation:"begin series observation" "BEGIN" in
+          let result =
+            let* _ =
+              read_series_rows db ~window ?tool_name (fun sample ->
+                let* () = Tool_metrics_series.add builder sample in
+                oldest :=
+                  Some (match !oldest with None -> sample.ts | Some ts -> min ts sample.ts);
+                Ok ())
+            in
+            let* next_sample = first_future_sample db ~until ?tool_name () in
+            Ok (finish next_sample)
+          in
+          match result with
+          | Ok _ ->
+            let* () = exec db ~operation:"finish series observation" "COMMIT" in
+            result
+          | Error _ ->
+            ignore (exec db ~operation:"rollback series observation" "ROLLBACK");
+            result)
+    in
+    (match observed with
+     | Error _ as err ->
+       Stdlib.Mutex.protect series_cache_mu (fun () -> Hashtbl.remove series_cache key);
+       err
+     | Ok (series, oldest_sample, next_sample, next_change_at) ->
+       (match fp_before with
+        | Some fp when Int.equal (Atomic.get write_generation_counter) gen_before ->
+          (match inspect_series_fp path with
+           | Some fp_after when same_series_fp fp fp_after ->
+             Stdlib.Mutex.protect series_cache_mu (fun () ->
+               if Int.equal (Atomic.get write_generation_counter) gen_before
+               then (
+                 if not (Hashtbl.mem series_cache key)
+                    && Hashtbl.length series_cache >= series_cache_max_entries
+                 then Hashtbl.clear series_cache;
+                 Hashtbl.replace series_cache key
+                   { write_gen = gen_before
+                   ; fp
+                   ; since
+                   ; until
+                   ; first_index
+                   ; bucket_count
+                   ; oldest_sample
+                   ; next_sample
+                   ; series
+                   }))
+           | Some _ | None -> ())
+        | Some _ | None -> ());
+       Ok { series; next_change_at })
+;;
+
+let read_series ~masc_root ~window ?tool_name ?max_callers () =
+  let effective_max_callers =
+    match max_callers with
+    | None -> Some Tool_metrics_series.top_caller_limit
+    | Some limit -> limit
+  in
+  observe_series_with_callers
+    ~masc_root
+    ~window
+    ?tool_name
+    ~max_callers:effective_max_callers
+    ()
+  |> Result.map (fun obs -> obs.series)
+;;
+
+let observe_series ~masc_root ~window ?tool_name () =
+  observe_series_with_callers
+    ~masc_root
+    ~window
+    ?tool_name
+    ~max_callers:(Some Tool_metrics_series.top_caller_limit)
+    ()
 ;;
 
 let row_to_json ?caller row =

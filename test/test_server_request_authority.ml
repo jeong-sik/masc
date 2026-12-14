@@ -1020,6 +1020,66 @@ let test_admitted_cors_headers_reject_foreign_origin () =
            (deps.cors_headers (deps.get_origin foreign_req))))
 ;;
 
+let test_webhook_tunnel_host_admission_and_revocation () =
+  Fun.protect ~finally:Authority.clear_webhook_tunnel_origin (fun () ->
+    Authority.clear_webhook_tunnel_origin ();
+    let rejected =
+      [ "http://sunny-fox.trycloudflare.com"
+      ; "https://localhost"
+      ; "https://foo.localhost"
+      ; "https://127.0.0.1"
+      ; "https://127.1"
+      ; "https://0.0.0.0"
+      ; "https://203.0.113.10"
+      ; "https://intranet"
+      ; "https://foo..bar"
+      ; "https://a!b.c"
+      ; "https://sunny-fox.trycloudflare.com:0"
+      ; "https://sunny-fox.trycloudflare.com/path"
+      ; "https://user@sunny-fox.trycloudflare.com"
+      ; " https://sunny-fox.trycloudflare.com "
+      ]
+    in
+    List.iter
+      (fun raw ->
+         match Authority.set_webhook_tunnel_origin raw with
+         | Error `Malformed -> ()
+         | Ok _ -> failf "expected webhook tunnel origin %S to be rejected" raw)
+      rejected;
+    check bool "still unset after rejections" true
+      (Option.is_none (Authority.current_webhook_tunnel_origin ()));
+    let origin =
+      match Authority.set_webhook_tunnel_origin "https://sunny-fox.trycloudflare.com" with
+      | Ok origin -> origin
+      | Error `Malformed -> fail "expected public trycloudflare origin to be accepted"
+    in
+    check string "canonical origin" "https://sunny-fox.trycloudflare.com"
+      (Authority.serialized_origin_to_string origin);
+    let h1 = admitted_http1 ~policy:loopback_policy [ "host", "sunny-fox.trycloudflare.com" ] in
+    check_scheme "h1 tunnel scheme" Authority.Https h1;
+    check_trust "h1 tunnel trust" Authority.Webhook_tunnel_host h1;
+    let h1_443 =
+      admitted_http1 ~policy:loopback_policy [ "host", "sunny-fox.trycloudflare.com:443" ]
+    in
+    check_trust "h1 explicit 443 tunnel trust" Authority.Webhook_tunnel_host h1_443;
+    untrusted_http1 ~policy:loopback_policy "sunny-fox.trycloudflare.com:80";
+    let h2 = admitted_h2 ~policy:loopback_policy ~scheme:"https" "sunny-fox.trycloudflare.com" in
+    check_trust "h2 https tunnel trust" Authority.Webhook_tunnel_host h2;
+    untrusted_h2 ~policy:loopback_policy ~scheme:"http" "sunny-fox.trycloudflare.com";
+    (* Explicit trusted host keeps precedence even if it matches the tunnel origin. *)
+    let same_explicit_policy =
+      trust_policy ~explicit_base_url:"https://sunny-fox.trycloudflare.com" ()
+    in
+    let explicit =
+      admitted_http1 ~policy:same_explicit_policy [ "host", "sunny-fox.trycloudflare.com" ]
+    in
+    check_trust "explicit base URL keeps precedence" Authority.Explicit_trusted_host explicit;
+    (* Clearing immediately revokes tunnel admission. *)
+    Authority.clear_webhook_tunnel_origin ();
+    untrusted_http1 ~policy:loopback_policy "sunny-fox.trycloudflare.com";
+    untrusted_h2 ~policy:loopback_policy ~scheme:"https" "sunny-fox.trycloudflare.com")
+;;
+
 let () =
   run
     "server-request-authority"
@@ -1153,6 +1213,12 @@ let () =
             "an IPv6 listener trusts the base URL it writes"
             `Quick
             test_ipv6_listener_base_url_is_its_own_trusted_identity
+        ] )
+    ; ( "webhook tunnel host"
+      , [ test_case
+            "scoped tunnel origin admission and revocation"
+            `Quick
+            test_webhook_tunnel_host_admission_and_revocation
         ] )
     ]
 ;;

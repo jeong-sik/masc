@@ -2833,4 +2833,120 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect(view.getByTestId('pb-trigger-wizard-step2')).not.toBeNull()
     expect(mutated).toEqual([])
   })
+
+  it('starts and stops the scoped HTTPS tunnel in Step 3 and upgrades the displayed endpoint URL and curl snippet', async () => {
+    const baseDoc = {
+      file_name: 'webhook.toml',
+      source_path: '/cfg/lane-addons/webhook.toml',
+      source_text: 'id = "webhook"\nrun_id = "ops"\noperator_authority = true\n',
+      source_revision: 'a'.repeat(64),
+      installation_id: 'webhook',
+      enabled: true,
+      run_id: 'ops',
+      binding: { sources: [] },
+      validation: { valid: true, messages: [] },
+      webhook_ports: [],
+    }
+    const stoppedStatus = {
+      state: 'stopped',
+      provider: null,
+      public_origin: null,
+      configured_public_origin: null,
+      effective_public_origin: null,
+      effective_source: 'none',
+      local_target: null,
+      started_at: null,
+      last_error: null,
+      scope: 'POST /api/v1/lane-webhooks/<installation>/<binding>',
+      available_providers: [
+        { id: 'cloudflared', label: 'Cloudflare Quick Tunnel', installed: true, install_hint: 'brew install cloudflared' },
+        { id: 'tailscale_funnel', label: 'Tailscale Funnel', installed: false, install_hint: 'https://tailscale.com/download' },
+      ],
+    }
+    const runningStatus = {
+      ...stoppedStatus,
+      state: 'running',
+      provider: 'cloudflared',
+      public_origin: 'https://quick-demo-42.trycloudflare.com',
+      effective_public_origin: 'https://quick-demo-42.trycloudflare.com',
+      effective_source: 'tunnel',
+      local_target: 'http://127.0.0.1:8935',
+      started_at: 1734000000,
+    }
+    let tunnelStarted = false
+    let statusUnavailable = false
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
+      if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
+        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
+        return jsonResponse({
+          document: { ...baseDoc, source_revision: 'rev-2' },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as {
+          installation_id: string
+          binding_id: string
+        }
+        return jsonResponse({
+          state: 'provisioned',
+          installation_id: body.installation_id,
+          binding_id: body.binding_id,
+        })
+      }
+      if (method === 'GET' && url.endsWith('/api/v1/lane-addons/webhook-tunnel')) {
+        if (statusUnavailable) return jsonResponse({ error: "unavailable" }, 503)
+        return jsonResponse(tunnelStarted ? runningStatus : stoppedStatus)
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-tunnel/start')) {
+        tunnelStarted = true
+        return jsonResponse(runningStatus)
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-tunnel/stop')) {
+        tunnelStarted = false
+        return jsonResponse(stoppedStatus)
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        keepers=${['alice']}
+        groups=${[]}
+        activePatchName="ops-flow"
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string) => ({ state: 'saved', patchName: 'ops-flow', patchEnabled: true, fromJack, toJack })}
+      />
+    `)
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    expect(view.getByTestId('pb-wiz-tunnel-start')).not.toBeNull()
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
+    expect(view.getByTestId('pb-wiz-command').textContent).toContain('https://quick-demo-42.trycloudflare.com/api/v1/lane-webhooks/webhook/')
+    expect(view.getByTestId('pb-wiz-tunnel-panel').textContent).toContain('대시보드·MCP·관리 API는 차단')
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-stop')) })
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
+    expect(view.getByTestId('pb-wiz-tunnel-start')).not.toBeNull()
+
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-tunnel-start')) })
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-add-another')) })
+    statusUnavailable = true
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-github')) })
+    expect(view.getByTestId('pb-wiz-tunnel-error')).not.toBeNull()
+    expect(view.getByTestId('pb-wiz-endpoint-url').textContent).not.toContain('trycloudflare.com')
+    expect(view.getByTestId('pb-wiz-command').textContent).not.toContain('trycloudflare.com')
+  })
 })

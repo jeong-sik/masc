@@ -34,6 +34,9 @@ export { WEBHOOK_PROTOCOLS }
 export const LANE_ADDON_WEBHOOKS_PATH = '/api/v1/lane-addons/webhooks'
 export const INSTALLATION_WEBHOOK_CREDENTIAL_PATH = '/api/v1/lane-addons/webhook-credentials'
 export const WEBHOOK_POKE_PATH = '/api/v1/lane-addons/webhook-poke'
+export const WEBHOOK_TUNNEL_STATUS_PATH = '/api/v1/lane-addons/webhook-tunnel'
+export const WEBHOOK_TUNNEL_START_PATH = '/api/v1/lane-addons/webhook-tunnel/start'
+export const WEBHOOK_TUNNEL_STOP_PATH = '/api/v1/lane-addons/webhook-tunnel/stop'
 export const DEFAULT_STANDARD_TOLERANCE_SECONDS = 300
 
 export function isDynamicWebhookPackage(packageId: string): boolean {
@@ -369,6 +372,31 @@ export function pokeReceiptLabel(receipt: PokeWebhookReceipt): string {
     case 'retained': return '신호 접수'
     case 'already_retained': return '이미 접수된 신호'
   }
+}
+
+export type WebhookTunnelProviderId = 'cloudflared' | 'tailscale_funnel'
+export type WebhookTunnelState = 'stopped' | 'starting' | 'running'
+export type WebhookTunnelEffectiveSource = 'tunnel' | 'configured' | 'none'
+
+export interface WebhookTunnelProviderAvailability {
+  readonly id: WebhookTunnelProviderId
+  readonly label: string
+  readonly installed: boolean
+  readonly installHint: string
+}
+
+export interface WebhookTunnelStatus {
+  readonly state: WebhookTunnelState
+  readonly provider: WebhookTunnelProviderId | null
+  readonly publicOrigin: string | null
+  readonly configuredPublicOrigin: string | null
+  readonly effectivePublicOrigin: string | null
+  readonly effectiveSource: WebhookTunnelEffectiveSource
+  readonly localTarget: string | null
+  readonly startedAt: number | null
+  readonly lastError: string | null
+  readonly scope: string
+  readonly availableProviders: readonly WebhookTunnelProviderAvailability[]
 }
 
 export type SignalTriggerKind =
@@ -1231,6 +1259,98 @@ export function pokeInboundWebhook(
     ...(req.payload !== undefined ? { payload: req.payload } : {}),
   }, {
     decode: (raw) => decodePokeReceipt(raw, `POST ${WEBHOOK_POKE_PATH}`),
+  })
+}
+
+function expectNullableString(rec: Record<string, unknown>, field: string, context: string): string | null {
+  const value = rec[field]
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'string') {
+    throw new Error(`${context}: "${field}" 필드는 문자열 또는 null 이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  return value
+}
+
+function expectNullableNumber(rec: Record<string, unknown>, field: string, context: string): number | null {
+  const value = rec[field]
+  if (value === null || value === undefined) return null
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new Error(`${context}: "${field}" 필드는 숫자 또는 null 이어야 합니다 (${describeWireType(value)} 수신).`)
+  }
+  return value
+}
+
+function expectTunnelProviderId(raw: string, context: string): WebhookTunnelProviderId {
+  if (raw === 'cloudflared' || raw === 'tailscale_funnel') return raw
+  throw new Error(`${context}: 지원하지 않는 터널 공급자 "${raw}" 입니다.`)
+}
+
+export function decodeWebhookTunnelStatus(
+  raw: unknown,
+  context = `GET ${WEBHOOK_TUNNEL_STATUS_PATH}`,
+): WebhookTunnelStatus {
+  const rec = expectWireRecord(raw, context)
+  const stateRaw = expectRequiredStringField(rec, 'state', context)
+  if (stateRaw !== 'stopped' && stateRaw !== 'starting' && stateRaw !== 'running') {
+    throw new Error(`${context}: 예상치 못한 터널 상태 "${stateRaw}" 입니다.`)
+  }
+  const providerRaw = expectNullableString(rec, 'provider', context)
+  const provider = providerRaw !== null ? expectTunnelProviderId(providerRaw, context) : null
+  const effectiveSourceRaw = expectRequiredStringField(rec, 'effective_source', context)
+  if (effectiveSourceRaw !== 'tunnel' && effectiveSourceRaw !== 'configured' && effectiveSourceRaw !== 'none') {
+    throw new Error(`${context}: 예상치 못한 공개 주소 출처 "${effectiveSourceRaw}" 입니다.`)
+  }
+  const providersRaw = expectRequiredArrayField<unknown>(rec, 'available_providers', context)
+  const availableProviders: WebhookTunnelProviderAvailability[] = providersRaw.map((entry, idx) => {
+    const itemCtx = `${context}.available_providers[${idx}]`
+    const item = expectWireRecord(entry, itemCtx)
+    const installed = item.installed
+    if (typeof installed !== 'boolean') {
+      throw new Error(`${itemCtx}: "installed" 필드는 불리언이어야 합니다 (${describeWireType(installed)} 수신).`)
+    }
+    return {
+      id: expectTunnelProviderId(expectRequiredStringField(item, 'id', itemCtx), itemCtx),
+      label: expectRequiredStringField(item, 'label', itemCtx),
+      installed,
+      installHint: expectRequiredStringField(item, 'install_hint', itemCtx),
+    }
+  })
+  return {
+    state: stateRaw,
+    provider,
+    publicOrigin: expectNullableString(rec, 'public_origin', context),
+    configuredPublicOrigin: expectNullableString(rec, 'configured_public_origin', context),
+    effectivePublicOrigin: expectNullableString(rec, 'effective_public_origin', context),
+    effectiveSource: effectiveSourceRaw,
+    localTarget: expectNullableString(rec, 'local_target', context),
+    startedAt: expectNullableNumber(rec, 'started_at', context),
+    lastError: expectNullableString(rec, 'last_error', context),
+    scope: expectRequiredStringField(rec, 'scope', context),
+    availableProviders,
+  }
+}
+
+export function fetchWebhookTunnelStatus(
+  signal?: AbortSignal,
+): Promise<Result<WebhookTunnelStatus, ApiError>> {
+  return apiGet<WebhookTunnelStatus>(WEBHOOK_TUNNEL_STATUS_PATH, {
+    signal,
+    decode: (raw) => decodeWebhookTunnelStatus(raw, `GET ${WEBHOOK_TUNNEL_STATUS_PATH}`),
+  })
+}
+
+export function startWebhookTunnel(
+  provider?: WebhookTunnelProviderId | null,
+): Promise<Result<WebhookTunnelStatus, ApiError>> {
+  const body = provider ? { provider } : {}
+  return apiMutate<WebhookTunnelStatus>('POST', WEBHOOK_TUNNEL_START_PATH, body, {
+    decode: (raw) => decodeWebhookTunnelStatus(raw, `POST ${WEBHOOK_TUNNEL_START_PATH}`),
+  })
+}
+
+export function stopWebhookTunnel(): Promise<Result<WebhookTunnelStatus, ApiError>> {
+  return apiMutate<WebhookTunnelStatus>('POST', WEBHOOK_TUNNEL_STOP_PATH, {}, {
+    decode: (raw) => decodeWebhookTunnelStatus(raw, `POST ${WEBHOOK_TUNNEL_STOP_PATH}`),
   })
 }
 

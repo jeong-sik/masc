@@ -106,6 +106,7 @@ let https_redirect_uri ?request_authority () =
     (match configured_https_base_url () with
      | Some base_url -> Ok (base_url ^ callback_path)
      | None -> Ok local_https_url)
+  | Some (Server_request_authority.Webhook_tunnel_host, _)
   | None ->
     (match configured_https_base_url () with
      | Some base_url -> Ok (base_url ^ callback_path)
@@ -116,8 +117,11 @@ let https_redirect_uri ?request_authority () =
 
 let redirect_uri ?request_authority () =
   match request_authority with
-  | Some authority -> Ok (origin_of_authority authority ^ callback_path)
-  | None ->
+  | Some authority
+    when Server_request_authority.trust_class authority
+         <> Server_request_authority.Webhook_tunnel_host ->
+    Ok (origin_of_authority authority ^ callback_path)
+  | Some _ | None ->
     (match Env_config_core.masc_http_base_url_opt () with
      | Some base_url -> Ok (base_url ^ callback_path)
      | None ->

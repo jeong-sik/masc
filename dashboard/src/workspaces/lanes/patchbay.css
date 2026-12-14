@@ -3850,6 +3850,56 @@
   align-items: center;
   gap: var(--sp-2);
 }
+.pb-wiz-tunnel-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin-top: var(--sp-1);
+  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--line-1);
+  background: color-mix(in srgb, var(--warn-fg) 6%, var(--bg-1));
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+.pb-wiz-tunnel-panel[data-state="running"] {
+  border-color: color-mix(in srgb, var(--ok-fg) 42%, var(--line-1));
+  background: color-mix(in srgb, var(--ok-fg) 8%, var(--bg-1));
+}
+.pb-wiz-tunnel-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.pb-wiz-tunnel-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  font-weight: 600;
+  color: var(--fg-1);
+}
+.pb-wiz-tunnel-badge[data-tone="ok"] {
+  color: var(--ok-fg);
+}
+.pb-wiz-tunnel-actions,
+.pb-wiz-tunnel-providers {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.pb-wiz-tunnel-scope {
+  font-size: var(--fs-11);
+  color: var(--fg-3);
+  line-height: 1.4;
+}
+.pb-wiz-tunnel-missing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
 .pb-wiz-optin {
   display: inline-flex;
   align-items: center;

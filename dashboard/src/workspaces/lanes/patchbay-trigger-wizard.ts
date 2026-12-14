@@ -38,6 +38,7 @@ import {
   EyeOff,
   FileJson,
   KeyRound,
+  Link2,
   RefreshCw,
   Search,
   Sparkles,
@@ -67,6 +68,7 @@ import {
   signalTransportForBinding,
   buildWebhookCurlExample,
   DEFAULT_STANDARD_TOLERANCE_SECONDS,
+  fetchWebhookTunnelStatus,
   fullEndpointUrl,
   generateBridgeToken,
   generateWebhookKey,
@@ -79,6 +81,8 @@ import {
   provisionKeeperWebhookKey,
   SIGNAL_TRIGGER_CATEGORIES,
   SIGNAL_TRIGGER_TRANSPORTS,
+  startWebhookTunnel,
+  stopWebhookTunnel,
   validateWebhookDraft,
   validateWebhookKey,
   WEBHOOK_PROTOCOL_INFO,
@@ -86,6 +90,8 @@ import {
   type SignalTriggerCategory,
   type SignalTriggerKind,
   type WebhookDeclarationInventory,
+  type WebhookTunnelProviderId,
+  type WebhookTunnelStatus,
 } from '../runtime/addon-webhooks'
 import { fetchWebhookReceipt, type WebhookReceiptEvidence } from '../keepers/external-activity'
 import { formatPayloadPreview } from './patchbay-trigger-logs'
@@ -735,6 +741,12 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const [pokeEvidence, setPokeEvidence] = useState<WebhookReceiptEvidence | null>(null)
   const [pokeEvidenceError, setPokeEvidenceError] = useState<string | null>(null)
   const [retryKeyBusy, setRetryKeyBusy] = useState(false)
+  const [tunnelStatus, setTunnelStatus] = useState<WebhookTunnelStatus | null>(null)
+  const [tunnelLoading, setTunnelLoading] = useState(false)
+  const [tunnelBusy, setTunnelBusy] = useState(false)
+  const [tunnelError, setTunnelError] = useState<string | null>(null)
+  const [tunnelLegacyUnsupported, setTunnelLegacyUnsupported] = useState(false)
+  const [tunnelProvider, setTunnelProvider] = useState<WebhookTunnelProviderId>('cloudflared')
 
   const epoch = sessionEpoch.value
   const lastEpochRef = useRef(epoch)
@@ -749,6 +761,10 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const credentialWriteGenRef = useRef(0)
   const patchActionInFlightRef = useRef(false)
   const patchActionGenRef = useRef(0)
+  const tunnelAbortRef = useRef<AbortController | null>(null)
+  const tunnelFetchGenRef = useRef(0)
+  const tunnelMutInFlightRef = useRef(false)
+  const tunnelMutGenRef = useRef(0)
   const lastAppliedPreferredKeeperRef = useRef<string | null>(
     props.preferredKeeper ?? null,
   )
@@ -767,15 +783,19 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const resetForEpochChangeRef = useRef<() => void>(() => {})
   resetForEpochChangeRef.current = () => {
     pokeEvidenceAbortRef.current?.abort()
+    tunnelAbortRef.current?.abort()
     submitGenRef.current += 1
     pokeGenRef.current += 1
     pokeEvidenceGenRef.current += 1
     credentialWriteGenRef.current += 1
     patchActionGenRef.current += 1
+    tunnelFetchGenRef.current += 1
+    tunnelMutGenRef.current += 1
     submitInFlightRef.current = false
     pokeInFlightRef.current = false
     credentialWriteInFlightRef.current = false
     patchActionInFlightRef.current = false
+    tunnelMutInFlightRef.current = false
     setBusyStage(null)
     setQuickConnectChoiceId(null)
     setPokeBusy(false)
@@ -787,6 +807,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setReplaceSecretOpen(false)
     setPatchActionBusy(false)
     setPatchActionError(null)
+    setTunnelStatus(null)
+    setTunnelLoading(false)
+    setTunnelBusy(false)
+    setTunnelError(null)
+    setTunnelLegacyUnsupported(false)
     clearEphemeralSecrets()
     setSelectedChoice(null)
     setUserPickedInstall(false)
@@ -830,15 +855,19 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     return () => {
       mountedRef.current = false
       pokeEvidenceAbortRef.current?.abort()
+      tunnelAbortRef.current?.abort()
       submitInFlightRef.current = false
       pokeInFlightRef.current = false
       credentialWriteInFlightRef.current = false
       patchActionInFlightRef.current = false
+      tunnelMutInFlightRef.current = false
       submitGenRef.current += 1
       pokeGenRef.current += 1
       pokeEvidenceGenRef.current += 1
       credentialWriteGenRef.current += 1
       patchActionGenRef.current += 1
+      tunnelFetchGenRef.current += 1
+      tunnelMutGenRef.current += 1
       window.removeEventListener('pagehide', clearEphemeralSecrets)
       clearEphemeralSecrets()
     }
@@ -853,6 +882,132 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     handleEpochAdvance(epoch)
     return sessionEpoch.subscribe(handleEpochAdvance)
   }, [epoch])
+
+  const refreshTunnelStatus = useCallback(async (preserveError = false) => {
+    tunnelAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    tunnelAbortRef.current = ctrl
+    const startEpoch = currentSessionEpoch()
+    const gen = ++tunnelFetchGenRef.current
+    setTunnelLoading(true)
+    if (!preserveError) setTunnelError(null)
+    try {
+      const res = await fetchWebhookTunnelStatus(ctrl.signal)
+      if (!mountedRef.current || ctrl.signal.aborted || !isEpochCurrent(startEpoch) || tunnelFetchGenRef.current !== gen) {
+        return
+      }
+      if (!res.ok) {
+        if (res.error.status === 404) {
+          setTunnelLegacyUnsupported(true)
+          setTunnelStatus(null)
+          return
+        }
+        setTunnelError(res.error.message)
+        return
+      }
+      setTunnelLegacyUnsupported(false)
+      setTunnelStatus(res.value)
+      if (res.value.provider !== null) {
+        setTunnelProvider(res.value.provider)
+      } else {
+        const installed = res.value.availableProviders.find((p) => p.installed)
+        if (installed !== undefined) {
+          setTunnelProvider((cur) => {
+            const curInstalled = res.value.availableProviders.some((p) => p.id === cur && p.installed)
+            return curInstalled ? cur : installed.id
+          })
+        }
+      }
+    } finally {
+      if (mountedRef.current && tunnelFetchGenRef.current === gen) {
+        setTunnelLoading(false)
+      }
+    }
+  }, [])
+
+  const shouldCheckTunnel =
+    step === 3
+    && completion !== null
+    && completion.direction === 'inbound'
+    && completion.choice.source === 'webhook'
+
+  useEffect(() => {
+    if (!shouldCheckTunnel) {
+      tunnelAbortRef.current?.abort()
+      setTunnelLoading(false)
+      return
+    }
+    void refreshTunnelStatus()
+    return () => {
+      tunnelAbortRef.current?.abort()
+      setTunnelLoading(false)
+    }
+  }, [shouldCheckTunnel, completion?.bindingId, completion?.installationId, refreshTunnelStatus])
+
+  const handleStartTunnel = async (explicitProvider?: WebhookTunnelProviderId) => {
+    if (tunnelMutInFlightRef.current || tunnelBusy) return
+    tunnelAbortRef.current?.abort()
+    tunnelFetchGenRef.current += 1
+    setTunnelLoading(false)
+    const startEpoch = currentSessionEpoch()
+    const gen = ++tunnelMutGenRef.current
+    tunnelMutInFlightRef.current = true
+    setTunnelBusy(true)
+    setTunnelError(null)
+    try {
+      const chosen = explicitProvider ?? tunnelProvider
+      const res = await startWebhookTunnel(chosen)
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || tunnelMutGenRef.current !== gen) return
+      if (!res.ok) {
+        if (res.error.status === 404) {
+          setTunnelLegacyUnsupported(true)
+          return
+        }
+        setTunnelError(res.error.message)
+        void refreshTunnelStatus(true)
+        return
+      }
+      setTunnelLegacyUnsupported(false)
+      setTunnelStatus(res.value)
+      if (res.value.provider !== null) setTunnelProvider(res.value.provider)
+      if (res.value.publicOrigin !== null) {
+        pushShellToast(`공개 HTTPS 터널을 열었습니다: ${res.value.publicOrigin}`, 'success')
+      }
+    } finally {
+      if (tunnelMutGenRef.current === gen) {
+        tunnelMutInFlightRef.current = false
+        if (mountedRef.current) setTunnelBusy(false)
+      }
+    }
+  }
+
+  const handleStopTunnel = async () => {
+    if (tunnelMutInFlightRef.current || tunnelBusy) return
+    tunnelAbortRef.current?.abort()
+    tunnelFetchGenRef.current += 1
+    setTunnelLoading(false)
+    const startEpoch = currentSessionEpoch()
+    const gen = ++tunnelMutGenRef.current
+    tunnelMutInFlightRef.current = true
+    setTunnelBusy(true)
+    setTunnelError(null)
+    try {
+      const res = await stopWebhookTunnel()
+      if (!mountedRef.current || !isEpochCurrent(startEpoch) || tunnelMutGenRef.current !== gen) return
+      if (!res.ok) {
+        setTunnelError(res.error.message)
+        void refreshTunnelStatus(true)
+        return
+      }
+      setTunnelStatus(res.value)
+      pushShellToast('공개 HTTPS 터널을 닫았습니다.', 'info')
+    } finally {
+      if (tunnelMutGenRef.current === gen) {
+        tunnelMutInFlightRef.current = false
+        if (mountedRef.current) setTunnelBusy(false)
+      }
+    }
+  }
 
   // Reconcile if the selected installation disappears while the user is on Step 2,
   // or if declarations finish loading after a cold deep-link started on CREATE_NEW_INSTALLATION.
@@ -1025,15 +1180,19 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   const handleResetToStep1 = () => {
     // Cancel any in-flight Step 2/3 async effects so stale resolutions cannot touch the next trigger.
     pokeEvidenceAbortRef.current?.abort()
+    tunnelAbortRef.current?.abort()
     submitGenRef.current += 1
     pokeGenRef.current += 1
     pokeEvidenceGenRef.current += 1
     credentialWriteGenRef.current += 1
     patchActionGenRef.current += 1
+    tunnelFetchGenRef.current += 1
+    tunnelMutGenRef.current += 1
     submitInFlightRef.current = false
     pokeInFlightRef.current = false
     credentialWriteInFlightRef.current = false
     patchActionInFlightRef.current = false
+    tunnelMutInFlightRef.current = false
     setBusyStage(null)
     setQuickConnectChoiceId(null)
     setPokeBusy(false)
@@ -1041,6 +1200,11 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
     setRetryKeyBusy(false)
     setReplaceSecretBusy(false)
     setReplaceSecretOpen(false)
+    setTunnelStatus(null)
+    setTunnelLegacyUnsupported(false)
+    setTunnelBusy(false)
+    setTunnelLoading(false)
+    setTunnelError(null)
     setPatchActionBusy(false)
     setPatchActionError(null)
     clearEphemeralSecrets()
@@ -2602,13 +2766,24 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
   if (completion === null) return null
 
   const cleanEphemeralSecret = ephemeralSecret.trim()
-  const endpointUrl = completion.endpointPath !== null ? fullEndpointUrl(completion.endpointPath) : null
+  const rawEndpointUrl = completion.endpointPath !== null ? fullEndpointUrl(completion.endpointPath) : null
+  const activePublicOrigin =
+    completion.choice.source === 'webhook' && completion.direction === 'inbound'
+      ? (tunnelStatus?.effectivePublicOrigin ?? null)
+      : null
+  const endpointUrl =
+    completion.endpointPath !== null
+      ? activePublicOrigin !== null
+        ? `${activePublicOrigin}${completion.endpointPath}`
+        : rawEndpointUrl
+      : null
   const isLocal = endpointUrl !== null && isLocalhostUrl(endpointUrl)
   const localOrigin = (() => {
-    if (!endpointUrl) return null
-    try { return new URL(endpointUrl).origin } catch { return null }
+    if (!rawEndpointUrl) return null
+    try { return new URL(rawEndpointUrl).origin } catch { return null }
   })()
   const tunnelCommand = localOrigin !== null ? `cloudflared tunnel --url ${shellSingleQuote(localOrigin)}` : null
+  const installedTunnelProviders = tunnelStatus?.availableProviders.filter((p) => p.installed) ?? []
 
   const commandText = endpointUrl !== null
     ? completion.choice.signalKind !== undefined
@@ -2828,7 +3003,129 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
             ><${Copy} size=${13} aria-hidden="true" /> URL 복사</button>
           </div>
           <code className="pb-wiz-code-line mono" data-testid="pb-wiz-endpoint-url">${endpointUrl}</code>
-          ${isLocal && completion.choice.source === 'webhook' && tunnelCommand !== null && html`
+          ${completion.choice.source === 'webhook' && completion.direction === 'inbound' && !tunnelLegacyUnsupported && tunnelStatus !== null && (isLocal || tunnelStatus.state === 'running' || tunnelStatus.state === 'starting' || tunnelStatus.effectiveSource === 'configured') && html`
+            <div className="pb-wiz-tunnel-panel" data-testid="pb-wiz-tunnel-panel" data-state=${tunnelStatus.state}>
+              ${tunnelStatus.state === 'running' && tunnelStatus.publicOrigin !== null && html`
+                <div className="pb-wiz-tunnel-head">
+                  <span className="pb-wiz-tunnel-badge" data-tone="ok">
+                    <${CheckCircle2} size=${13} aria-hidden="true" />
+                    공개 HTTPS 터널 실행 중 (${tunnelStatus.provider === 'tailscale_funnel' ? 'Tailscale Funnel' : 'Cloudflare Quick Tunnel'})
+                  </span>
+                  <button
+                    type="button"
+                    className="pb-btn pb-btn--sm pb-btn--quiet"
+                    data-testid="pb-wiz-tunnel-stop"
+                    disabled=${tunnelBusy}
+                    onClick=${() => void handleStopTunnel()}
+                  >${tunnelBusy ? '닫는 중...' : '터널 닫기'}</button>
+                </div>
+                <span className="pb-wiz-tunnel-scope">
+                  안전 범위: 서명된 Webhook 수신(<code className="mono">${tunnelStatus.scope}</code>)만 허용하며 대시보드·MCP·관리 API는 차단합니다.
+                </span>
+              `}
+              ${tunnelStatus.state !== 'running' && tunnelStatus.effectiveSource === 'configured' && tunnelStatus.effectivePublicOrigin !== null && html`
+                <div className="pb-wiz-tunnel-head">
+                  <span className="pb-wiz-tunnel-badge" data-tone="ok">
+                    <${CheckCircle2} size=${13} aria-hidden="true" />
+                    설정된 공개 HTTPS 주소(${tunnelStatus.effectivePublicOrigin})가 적용됐습니다.
+                  </span>
+                </div>
+              `}
+              ${tunnelStatus.state !== 'running' && tunnelStatus.effectiveSource === 'none' && html`
+                <div className="pb-wiz-tunnel-head">
+                  <span>외부 서비스(GitHub·Stripe·Slack·Linear)가 이 로컬 MASC로 이벤트를 보낼 수 있게 Webhook 전용 임시 HTTPS 주소를 1클릭으로 엽니다.</span>
+                  ${installedTunnelProviders.length > 0 && html`
+                    <div className="pb-wiz-tunnel-actions">
+                      ${installedTunnelProviders.length > 1 && html`
+                        <div className="pb-wiz-tunnel-providers" role="group" aria-label="터널 공급자 선택">
+                          ${installedTunnelProviders.map((p) => html`
+                            <button
+                              key=${p.id}
+                              type="button"
+                              className="pb-wiz-chip"
+                              data-active=${tunnelProvider === p.id ? 'true' : 'false'}
+                              aria-pressed=${tunnelProvider === p.id}
+                              disabled=${tunnelBusy}
+                              onClick=${() => setTunnelProvider(p.id)}
+                            >${p.label}</button>
+                          `)}
+                        </div>
+                      `}
+                      <button
+                        type="button"
+                        className="pb-btn pb-btn--sm pb-btn--primary"
+                        data-testid="pb-wiz-tunnel-start"
+                        disabled=${tunnelBusy || tunnelStatus.state === 'starting'}
+                        onClick=${() => void handleStartTunnel()}
+                      >
+                        <${Link2} size=${13} aria-hidden="true" />
+                        ${tunnelBusy || tunnelStatus.state === 'starting' ? 'HTTPS 터널 여는 중...' : '공개 HTTPS 터널 열기'}
+                      </button>
+                      ${tunnelStatus.state === 'starting' && html`
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn--sm pb-btn--quiet"
+                          disabled=${tunnelLoading || tunnelBusy}
+                          onClick=${() => void refreshTunnelStatus()}
+                        >
+                          <${RefreshCw} size=${12} aria-hidden="true" />
+                          다시 확인
+                        </button>
+                        <button
+                          type="button"
+                          className="pb-btn pb-btn--sm pb-btn--quiet"
+                          data-testid="pb-wiz-tunnel-stop"
+                          disabled=${tunnelBusy}
+                          onClick=${() => void handleStopTunnel()}
+                        >중단</button>
+                      `}
+                    </div>
+                  `}
+                </div>
+                ${installedTunnelProviders.length > 0
+                  ? html`
+                      <span className="pb-wiz-tunnel-scope">
+                        안전 범위: 서명된 Webhook 수신(<code className="mono">${tunnelStatus.scope}</code>)만 통과시키며 대시보드·MCP·관리 API는 차단합니다.
+                      </span>
+                    `
+                  : html`
+                      <div className="pb-wiz-tunnel-missing" data-testid="pb-wiz-tunnel-missing">
+                        <span>호스트 PATH에 터널 도구가 아직 없습니다. 설치 후 다시 확인하면 1클릭으로 열 수 있습니다:</span>
+                        <div className="pb-wiz-tunnel-row">
+                          ${tunnelStatus.availableProviders.map((p) => html`
+                            <code key=${p.id} className="mono">${p.installHint}</code>
+                          `)}
+                          <button
+                            type="button"
+                            className="pb-btn pb-btn--sm pb-btn--quiet"
+                            disabled=${tunnelLoading}
+                            onClick=${() => void refreshTunnelStatus()}
+                          >
+                            <${RefreshCw} size=${12} aria-hidden="true" />
+                            ${tunnelLoading ? '확인 중...' : '다시 확인'}
+                          </button>
+                        </div>
+                        ${tunnelCommand !== null && html`
+                          <div className="pb-wiz-tunnel-row">
+                            <code className="mono">${tunnelCommand}</code>
+                            <button
+                              type="button"
+                              className="pb-btn pb-btn--sm pb-btn--quiet"
+                              onClick=${() => void copyText('터널 명령', tunnelCommand)}
+                            ><${Copy} size=${12} aria-hidden="true" /> 복사</button>
+                          </div>
+                        `}
+                      </div>
+                    `}
+              `}
+              ${(tunnelError ?? tunnelStatus.lastError) !== null && html`
+                <div className="ap-error" role="alert" data-testid="pb-wiz-tunnel-error">
+                  ${tunnelError ?? tunnelStatus.lastError}
+                </div>
+              `}
+            </div>
+          `}
+          ${isLocal && completion.choice.source === 'webhook' && tunnelCommand !== null && (tunnelLegacyUnsupported || tunnelStatus === null) && html`
             <div className="pb-wiz-tunnel-note">
               <span>외부 서비스(GitHub·Stripe·Slack 등)는 로컬 주소에 직접 접속할 수 없습니다. 터널을 열어 공개 HTTPS 주소를 연결하세요:</span>
               <div className="pb-wiz-tunnel-row">
@@ -2840,6 +3137,9 @@ export function PatchbayTriggerWizard(props: PatchbayTriggerWizardProps) {
                 ><${Copy} size=${12} aria-hidden="true" /> 복사</button>
               </div>
             </div>
+          `}
+          ${completion.choice.source === 'webhook' && completion.direction === 'inbound' && !tunnelLegacyUnsupported && tunnelStatus === null && tunnelError !== null && html`
+            <div className="ap-error" role="alert" data-testid="pb-wiz-tunnel-error">${tunnelError}</div>
           `}
         </div>
       `}

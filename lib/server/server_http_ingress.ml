@@ -48,28 +48,38 @@ let respond_rate_limited reqd ~body ~rl_headers ~scope =
     ~scope
 ;;
 
-(* True when the client address is over its limit and the request was refused
-   with a 429 on [reqd]. *)
-let try_client_rate_limit_block ~exempt ~client_addr reqd =
+(* True when the client address (or explicit tunnel bucket key) is over its
+   limit and the request was refused with a 429 on [reqd]. *)
+let try_client_rate_limit_block_with_key ~exempt ~rl_key reqd =
   if exempt
   then false
+  else if Rate_limit.check_global ~key:rl_key
+  then false
   else (
-    let rl_key = Rate_limit.key_of_sockaddr client_addr in
-    if Rate_limit.check_global ~key:rl_key
-    then false
-    else (
-      respond_rate_limited
-        reqd
-        ~body:(Rate_limit.too_many_requests_body ())
-        ~rl_headers:(Rate_limit.headers_global ~key:rl_key)
-        ~scope:Transport_metrics.Client_ip;
-      true))
+    respond_rate_limited
+      reqd
+      ~body:(Rate_limit.too_many_requests_body ())
+      ~rl_headers:(Rate_limit.headers_global ~key:rl_key)
+      ~scope:Transport_metrics.Client_ip;
+    true)
+;;
+
+let try_client_rate_limit_block ~exempt ~client_addr reqd =
+  try_client_rate_limit_block_with_key
+    ~exempt
+    ~rl_key:(Rate_limit.key_of_sockaddr client_addr)
+    reqd
 ;;
 
 (* True when the request was refused with a 429 on [reqd]. *)
-let try_rate_limit_block ~is_mcp_transport ~path ~client_addr ~request reqd =
+let try_rate_limit_block ~is_mcp_transport ~path ~client_addr ?rl_key_override ~request reqd =
   let exempt = health_probe_exempt ~path request in
-  if try_client_rate_limit_block ~exempt ~client_addr reqd
+  let blocked_client =
+    match rl_key_override with
+    | Some rl_key -> try_client_rate_limit_block_with_key ~exempt ~rl_key reqd
+    | None -> try_client_rate_limit_block ~exempt ~client_addr reqd
+  in
+  if blocked_client
   then true
   else if exempt || not (charges_agent_bucket ~is_mcp_transport request)
   then false
@@ -187,6 +197,60 @@ let respond_request_authority_bad_request ~error_code ~message reqd =
     reqd
 ;;
 
+let webhook_tunnel_prefix = "/api/v1/lane-webhooks/"
+
+let valid_webhook_tunnel_segment raw =
+  if raw = "" || String.equal raw "." || String.equal raw ".."
+  then false
+  else (
+    let decoded = Uri.pct_decode raw in
+    decoded <> ""
+    && not (String.equal decoded ".")
+    && not (String.equal decoded "..")
+    && not (String.contains decoded '/')
+    && not (String.contains decoded '\\')
+    && not (String.contains decoded '\x00'))
+;;
+
+let is_webhook_tunnel_allowed_request (request : Httpun.Request.t) =
+  match request.Httpun.Request.meth with
+  | `POST ->
+    let target = request.Httpun.Request.target in
+    if String.contains target '?'
+       || String.contains target '#'
+       || String.contains target '\\'
+       || not (String.starts_with ~prefix:webhook_tunnel_prefix target)
+    then false
+    else (
+      let uri = Uri.of_string target in
+      let path = Uri.path uri in
+      if Uri.query uri <> []
+         || Option.is_some (Uri.fragment uri)
+         || not (String.equal path target)
+      then false
+      else (
+        let prefix_len = String.length webhook_tunnel_prefix in
+        let rest = String.sub target prefix_len (String.length target - prefix_len) in
+        match String.split_on_char '/' rest with
+        | [ installation_id; binding_id ] ->
+          valid_webhook_tunnel_segment installation_id
+          && valid_webhook_tunnel_segment binding_id
+        | [] | [ _ ] | _ :: _ :: _ :: _ -> false))
+  | _ -> false
+;;
+
+let respond_webhook_tunnel_scope_refused reqd =
+  Http.Response.json_value
+    ~status:`Forbidden
+    (`Assoc
+      [ "error_code", `String "webhook_tunnel_scope_refused"
+      ; ( "error"
+        , `String
+            "webhook tunnel host only admits signed POST /api/v1/lane-webhooks/<installation>/<binding> requests" )
+      ])
+    reqd
+;;
+
 (* Runs the steps of an admitted request and answers what they raise. *)
 let answering_failures reqd steps =
   try steps () with
@@ -202,37 +266,70 @@ let answering_failures reqd steps =
 (* Authority admission precedes rate limiting, auth, and routing so no
    credential I/O or URL projection can observe an untrusted Host or an
    ambiguous/malformed Origin field set. *)
+let tunnel_rate_limit_key request_authority =
+  "webhook-tunnel:" ^ Server_request_authority.host request_authority
+;;
+
 let admitted ~routes ~client_addr ~request_authority request reqd =
-  let peer_is_loopback = Server_request_authority.is_loopback_sockaddr client_addr in
+  let is_tunnel =
+    Server_request_authority.trust_class request_authority
+    = Server_request_authority.Webhook_tunnel_host
+  in
+  let peer_is_loopback =
+    (not is_tunnel) && Server_request_authority.is_loopback_sockaddr client_addr
+  in
   Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
-    let path = Http.Request.path request in
-    let is_mcp_transport = Common.is_mcp_transport_request routes request in
-    if try_rate_limit_block ~is_mcp_transport ~path ~client_addr ~request reqd
-    then ()
-    else
-      answering_failures reqd (fun () ->
-        let session_id_for_version = Transport.get_session_id_any request in
-        let protocol_version =
-          Transport.get_protocol_version_for_session ?session_id:session_id_for_version request
-        in
-        if try_mcp_validation_block ~is_mcp_transport ~request_authority ~request ~protocol_version reqd
-        then ()
-        else
-          Server_workspace_precondition.guard ~path request reqd ~admitted:(fun () ->
-            dispatch_route ~router:routes ~request reqd)))
+    if is_tunnel && not (is_webhook_tunnel_allowed_request request)
+    then (
+      let rl_key = tunnel_rate_limit_key request_authority in
+      if try_client_rate_limit_block_with_key ~exempt:false ~rl_key reqd
+      then ()
+      else respond_webhook_tunnel_scope_refused reqd)
+    else (
+      let path = Http.Request.path request in
+      let is_mcp_transport = Common.is_mcp_transport_request routes request in
+      let rl_key_override =
+        if is_tunnel then Some (tunnel_rate_limit_key request_authority) else None
+      in
+      if try_rate_limit_block ~is_mcp_transport ~path ~client_addr ?rl_key_override ~request reqd
+      then ()
+      else
+        answering_failures reqd (fun () ->
+          let session_id_for_version = Transport.get_session_id_any request in
+          let protocol_version =
+            Transport.get_protocol_version_for_session ?session_id:session_id_for_version request
+          in
+          if try_mcp_validation_block ~is_mcp_transport ~request_authority ~request ~protocol_version reqd
+          then ()
+          else
+            Server_workspace_precondition.guard ~path request reqd ~admitted:(fun () ->
+              dispatch_route ~router:routes ~request reqd))))
 ;;
 
 (* The whole surface is the table: no agent bucket, no MCP check, no
    workspace precondition, and no arm outside the router. *)
 let admitted_to_table ~table ~client_addr ~request_authority request reqd =
-  let peer_is_loopback = Server_request_authority.is_loopback_sockaddr client_addr in
+  let is_tunnel =
+    Server_request_authority.trust_class request_authority
+    = Server_request_authority.Webhook_tunnel_host
+  in
+  let peer_is_loopback =
+    (not is_tunnel) && Server_request_authority.is_loopback_sockaddr client_addr
+  in
   Server_request_authority.with_current ~peer_is_loopback request_authority (fun () ->
-    let path = Http.Request.path request in
-    if try_client_rate_limit_block ~exempt:(is_rate_limit_exempt path) ~client_addr reqd
-    then ()
-    else
-      answering_failures reqd (fun () ->
-        Server_account_table.dispatch table request reqd))
+    if is_tunnel
+    then (
+      let rl_key = tunnel_rate_limit_key request_authority in
+      if try_client_rate_limit_block_with_key ~exempt:false ~rl_key reqd
+      then ()
+      else respond_webhook_tunnel_scope_refused reqd)
+    else (
+      let path = Http.Request.path request in
+      if try_client_rate_limit_block ~exempt:(is_rate_limit_exempt path) ~client_addr reqd
+      then ()
+      else
+        answering_failures reqd (fun () ->
+          Server_account_table.dispatch table request reqd)))
 ;;
 
 let serve_admitted ~admitted classification reqd =
@@ -358,4 +455,29 @@ let http1_handler ~trust_policy routes client_addr gluten_reqd =
 
 let http1_table_handler ~trust_policy table client_addr gluten_reqd =
   http1 ~trust_policy ~serve:(serve_table ~table) client_addr gluten_reqd
+;;
+
+(* The provider connects to a separate socket. Its only handler is the
+   signed webhook receiver, even for an otherwise trusted server name. *)
+let webhook_http1_handler ~trust_policy ~receive =
+  let admitted ~request_authority request reqd =
+    let rl_key = tunnel_rate_limit_key request_authority in
+    if try_client_rate_limit_block_with_key ~exempt:false ~rl_key reqd
+    then ()
+    else if
+      Server_request_authority.trust_class request_authority
+      <> Server_request_authority.Webhook_tunnel_host
+      || not (is_webhook_tunnel_allowed_request request)
+    then respond_webhook_tunnel_scope_refused reqd
+    else
+      Server_request_authority.with_current ~peer_is_loopback:false request_authority (fun () ->
+        answering_failures reqd (fun () ->
+          let path = Http.Request.path request in
+          Server_workspace_precondition.guard ~path request reqd ~admitted:(fun () ->
+            receive request reqd)))
+  in
+  let serve ~client_addr:_ classification reqd =
+    serve_owned ~stays_with_connection:(fun () -> false) ~admitted classification reqd
+  in
+  http1 ~trust_policy ~serve
 ;;

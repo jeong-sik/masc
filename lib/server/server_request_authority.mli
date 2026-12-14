@@ -14,6 +14,7 @@ type scheme =
 type trust_class =
   | Configured_bind
   | Explicit_trusted_host
+  | Webhook_tunnel_host
 
 type authority
 (** The admitted request context: typed scheme + admitted host/port + trust
@@ -111,9 +112,28 @@ val parse_serialized_origin :
     trailing bytes, and non-HTTP(S) schemes. *)
 
 val serialized_origin_host : serialized_origin -> string
+val serialized_origin_to_string : serialized_origin -> string
+(** Render a parsed serialized origin as ["http(s)://host[:port]"], omitting
+    the scheme's standard default port. *)
+
 val serialized_origin_equal :
   serialized_origin -> serialized_origin -> bool
 (** Exact scheme/normalized-host/effective-port equality. *)
+
+val is_public_dns_host : string -> bool
+(** Whether a parsed host is a public DNS name suitable for a webhook URL. *)
+
+val set_webhook_tunnel_origin :
+  string -> (serialized_origin, [ `Malformed ]) result
+(** Register the active scoped HTTPS tunnel origin for inbound webhooks.
+    Accepts only a public [https://] multi-label DNS origin (rejecting
+    [http://], loopback, unspecified, raw IP literals, userinfo, path, query,
+    fragment, and surrounding whitespace). Requests admitted by this origin
+    carry {!Webhook_tunnel_host} and are restricted at HTTP ingress to signed
+    inbound webhook POSTs. *)
+
+val current_webhook_tunnel_origin : unit -> serialized_origin option
+val clear_webhook_tunnel_origin : unit -> unit
 
 val serialized_origin_matches_authority :
   serialized_origin -> authority -> bool

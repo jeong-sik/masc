@@ -20,6 +20,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import socket
 import stat
 import subprocess
 import sys
@@ -382,6 +383,9 @@ def _installed_text(path: Path) -> str | None:
         return None
 
 
+STATION_PROBE_SECONDS = 1.0
+
+
 def _live_station_socket(declaration: Path) -> Path | None:
     """The socket the live controller connects to, or None for an embedded clock."""
     installed = _installed_text(declaration)
@@ -389,33 +393,73 @@ def _live_station_socket(declaration: Path) -> Path | None:
         return None
     manifest = tomllib.loads(installed).get("manifest_path")
     if not isinstance(manifest, str):
-        raise ValueError("The live radio declaration names no manifest_path")
-    text = _installed_text(Path(manifest))
+        raise ValueError("the live declaration names no manifest_path")
+    # MASC resolves a relative manifest_path against the declaration directory.
+    manifest_path = Path(manifest) if Path(manifest).is_absolute() else declaration.parent / manifest
+    text = _installed_text(manifest_path)
     if text is None:
-        raise ValueError(f"The live radio manifest is missing: {manifest}")
+        raise ValueError(f"the live manifest is missing: {manifest_path}")
     command = tomllib.loads(text).get("command")
     if not isinstance(command, list):
-        raise ValueError(f"The live radio manifest has no command: {manifest}")
+        raise ValueError(f"the live manifest has no command: {manifest_path}")
     if "--station-socket" not in command:
         return None
     at = command.index("--station-socket") + 1
     if at >= len(command) or not isinstance(command[at], str):
-        raise ValueError(f"The live radio manifest names no station socket: {manifest}")
+        raise ValueError(f"the live manifest names no station socket: {manifest_path}")
     return Path(command[at])
 
 
-def _keep_clock_owner(live_socket: Path | None, station_socket: Path | None, *, embedded_clock: bool):
+def _station_listens(path: Path) -> bool:
+    """Whether a station still accepts connections on its socket."""
+    with socket.socket(socket.AF_UNIX) as probe:
+        probe.settimeout(STATION_PROBE_SECONDS)
+        try:
+            probe.connect(str(path))
+        except (FileNotFoundError, ConnectionRefusedError):
+            return False
+        except (TimeoutError, BlockingIOError):
+            return True
+    return True
+
+
+def _keep_clock_owner(declaration: Path, station_socket: Path | None, *, embedded_clock: bool):
     """An update never moves the clock implicitly.
 
     A separate station keeps the clock lock. A controller published without
     its socket starts an embedded clock instead, which cannot take that lock and
-    exits at every attach while Keepers lose the radio tools.
+    exits at every attach while Keepers lose the radio tools. Either explicit
+    flag states the owner, so a missing live manifest blocks only an update
+    that names neither.
     """
-    if live_socket is not None and station_socket is None and not embedded_clock:
+    if embedded_clock:
+        return
+    try:
+        live_socket = _live_station_socket(declaration)
+    except (OSError, ValueError) as exc:
+        if station_socket is not None:
+            # The flag names the owner. Without a readable live socket there is
+            # no running link this update could point away from.
+            return
+        raise ValueError(
+            f"Cannot tell whether the live installation drives a separate station: {exc}. "
+            "Pass --station-socket with its socket to keep one, or --embedded-clock for a clock in MASC."
+        ) from exc
+    if live_socket is None:
+        return
+    if station_socket is None:
         raise ValueError(
             f"The live installation drives the separate station at {live_socket}. "
             f"Pass --station-socket {shlex.quote(str(live_socket))} to keep it. To return the clock to MASC, "
             "stop and disable that station service first, then pass --embedded-clock."
+        )
+    # The station reads its socket from its own package, so a running station
+    # keeps the old one until its service restarts with the new package.
+    if station_socket != live_socket and _station_listens(live_socket):
+        raise ValueError(
+            f"A station is still listening at {live_socket}, not at {station_socket}. "
+            f"Pass --station-socket {shlex.quote(str(live_socket))} to keep it, or stop that station "
+            "service before moving its socket."
         )
 
 
@@ -874,8 +918,7 @@ def install_radio(args) -> dict:
                 raise ValueError("The station roster changed during preparation. Preview again.")
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
-            _keep_clock_owner(_live_station_socket(decl_path), station_socket,
-                              embedded_clock=bool(getattr(args, "embedded_clock", False)))
+            _keep_clock_owner(decl_path, station_socket, embedded_clock=args.embedded_clock)
             release = None if args.dry_run else _release_source(staging, manifest_source)
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)

@@ -947,7 +947,10 @@ station recordings and check the next host break before a maintenance window.
    and publish steps above, preserving all other options. Allow up to 103
    bytes for the resolved socket path on macOS and 107 on Linux. Keep that option
    for subsequent updates. The publisher refuses an update without it while the
-   live installation uses a separate station, and names the socket to pass.
+   live installation uses a separate station, and names the socket to pass. It
+   also refuses a different socket while a station still listens on the old one.
+   The station reads its socket from its own package, so stop its service before
+   moving the socket.
 3. Plan a one-time cutover. Stop the former embedded worker and confirm it
    has released both listener ports before starting the service. An older
    embedded worker may predate the clock lock. Do not start a second writer.

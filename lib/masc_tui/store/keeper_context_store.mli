@@ -674,10 +674,11 @@ val identity_row_index : rows:identity_row list -> identity_row option -> int op
     picked, [None] when the picked row is not among them. *)
 
 val move_identity_selection :
-  keeper:string -> rows:identity_row list -> delta:int -> t -> t
-(** Moves from the selected row by [delta] within [rows] and keeps the row it
-    lands on, not its position. From a row that went, a key lands on the
-    first row and scrolls back to the top. *)
+  keeper:string -> rows:identity_row list -> ?max_scroll:int -> delta:int -> t -> t
+(** Moves from the selected row by [delta] within [rows], keeps the row it
+    lands on, not its position, and scrolls by [delta] within [max_scroll]
+    (default 0). From a row that went, a key lands on the first row and
+    scrolls back to the top. *)
 
 val select_identity_row : keeper:string -> identity_row -> t -> t
 val move_identity_scroll :

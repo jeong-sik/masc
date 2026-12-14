@@ -6724,21 +6724,26 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
             | [] -> p.provider
             | _ :: _ -> p.provider ^ " · " ^ Wire_keeper_context.default_account
           in
+          let push_problem ~label problem =
+            push_all ~tone:Line_warn
+              (wrap_prefixed_lines ~width:w ~prefix:("  [" ^ label ^ " problem]: ") problem)
+          in
+          (* The row's own problem is default's, so it comes first, as
+             default's row does. *)
+          Option.iter (push_problem ~label:owner) p.problem;
           (match p.accounts with
           | Wire_keeper_context.Accounts_unlisted pr ->
-              push ~tone:Line_warn ("  [" ^ p.provider ^ " accounts problem]: " ^ pr)
+              push_problem ~label:(p.provider ^ " accounts") pr
           | Wire_keeper_context.Accounts_listed accounts ->
               (* An account's row cuts its reason to the width; here it wraps
-                 whole. The row's own problem, below, is default's. *)
+                 whole. *)
               List.iter
                 (function
                   | Wire_keeper_context.Account_unreadable { account; problem }
                     when not (String.equal account Wire_keeper_context.default_account) ->
-                      push_all ~tone:Line_warn
-                        (wrap_lines ~width:w
-                           (Printf.sprintf "  [%s problem]: %s"
-                              (Wire_keeper_context.account_scoped ~provider:p.provider ~account)
-                              problem))
+                      push_problem
+                        ~label:(Wire_keeper_context.account_scoped ~provider:p.provider ~account)
+                        problem
                   | Wire_keeper_context.Account_unreadable _
                   | Wire_keeper_context.Account_held _ ->
                       ())
@@ -6747,12 +6752,7 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
             push_all
               (wrap_lines ~width:w
                  (Printf.sprintf "  [%s tools (%d)]: %s" owner
-                    (List.length p.tools) (String.concat ", " p.tools)));
-          Option.iter
-            (fun pr ->
-              push_all ~tone:Line_warn
-                (wrap_lines ~width:w ("  [" ^ owner ^ " problem]: " ^ pr)))
-            p.problem)
+                    (List.length p.tools) (String.concat ", " p.tools))))
         att.providers
   | None -> ());
   push ~tone:Line_section "GitHub Identity Detail";

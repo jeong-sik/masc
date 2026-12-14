@@ -1733,22 +1733,9 @@ let apply_move (m : Model.t) dir =
                                       ~delta:(scroll_delta dir) m.keeper_context
                                 | Keymap.Up | Keymap.Down | Keymap.Home
                                 | Keymap.End | Keymap.Left | Keymap.Right ->
-                                    (* From a row that went the move restarts at
-                                       the top, scroll included; only a move from
-                                       a row on the tab carries the scroll along. *)
-                                    let from_a_row =
-                                      Option.is_some (selected_identity_entry m ~name)
-                                    in
-                                    let moved =
-                                      Keeper_context_store.move_identity_selection
-                                        ~keeper:name ~rows ~delta:(move_delta dir)
-                                        m.keeper_context
-                                    in
-                                    if from_a_row then
-                                      Keeper_context_store.move_identity_scroll
-                                        ~keeper:name ~max_scroll
-                                        ~delta:(scroll_delta dir) moved
-                                    else moved
+                                    Keeper_context_store.move_identity_selection
+                                      ~keeper:name ~rows ~max_scroll
+                                      ~delta:(move_delta dir) m.keeper_context
                               in
                               ({ m with keeper_context }, [])
                           | Nav.Keeper_memory ->

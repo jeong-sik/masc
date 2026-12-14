@@ -9592,10 +9592,18 @@ let test_part2_keymap_consistency_spatial_overlays_and_safe_space () =
     List.map Update_nav.identity_row_of_entry
       (Update_nav.keeper_identity_entries m_zoom_gone ~name:"alpha")
   in
-  Alcotest.(check int) "a move from a row that went scrolls back to the top" 0
+  let offset_after_down kc =
     (Keeper_context_store.get_keeper ~keeper:"alpha"
-       (Keeper_context_store.move_identity_selection ~keeper:"alpha" ~rows ~delta:1 scrolled))
-      .identity_scroll_offset;
+       (Keeper_context_store.move_identity_selection ~keeper:"alpha" ~rows ~max_scroll:10
+          ~delta:1 kc))
+      .identity_scroll_offset
+  in
+  Alcotest.(check int) "a move from a row that went scrolls back to the top" 0
+    (offset_after_down scrolled);
+  Alcotest.(check int) "a move from a row on the tab scrolls with it" 6
+    (offset_after_down
+       (Keeper_context_store.select_identity_row ~keeper:"alpha"
+          (Keeper_context_store.Identity_row_service "anthropic") scrolled));
   Alcotest.(check (list string)) "a service held under work alone says default is not held"
     [ "service:per-account:no-default"; "work"; "github" ]
     (row_names (with_accounts (Wire_keeper_context.Accounts_listed [ held "work" 2 ])));

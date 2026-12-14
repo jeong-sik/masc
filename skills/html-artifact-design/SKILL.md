@@ -16,10 +16,10 @@ description: "Designs self-contained HTML artifacts for keeper_artifact_publish 
 |---|---|---|---|
 | 대시보드 프리뷰 | 붙는다 | SVG로 합성된다 | 대시보드 테마를 따른다 |
 | 대시보드 「다운로드」 | 프리뷰와 같은 HTML을 받는다 | 합성된 SVG가 들어 있다 | 받을 때의 대시보드 테마 |
-| 공유 링크(`/shared/artifacts/…`) | 붙는다 | 합성하지 않아 표로 보인다 | 읽는 사람의 OS 설정 |
+| 공유 링크(`/shared/artifacts/…`) | 붙는다 | 합성하지 않아 표로 보인다 | `on` 선언 문서는 읽는 사람의 OS 설정, 그 밖은 라이트 |
 | 대시보드 「본문 복사」 | 붙지 않는다(원본) | — | — |
 
-공유 링크는 `<html data-masc-foundation="on">`을 선언한 문서에만 테마 색을 입힌다. 선언이 없으면 글꼴과 `.masc-*` 부품만 받는다.
+공유 링크는 `<html data-masc-foundation="on">`(또는 `"theme"`)을 선언한 문서에만 테마 색을 입힌다. 이 속성은 문서의 첫 요소인 `<html>` 태그에 둔다. 선언이 없으면 글꼴과 `.masc-*` 부품만 받는다.
 
 | 구분 | 항목 | 이유 |
 |---|---|---|

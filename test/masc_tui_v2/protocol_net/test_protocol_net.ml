@@ -1068,21 +1068,36 @@ let test_wire_knowledge () =
   let board_json =
     parse_json
       {|{
-        "posts": [
-          {
-            "id": "p-2", "title": "Release check", "body": "All pass", "author": "k1",
-            "hearth": "ops", "created_at_unix": 1795252000.0, "votes": 4, "comment_count": 3,
-            "author_karma": 42, "succession_chain_root_id": "p-root-1", "chain_depth": 3, "is_signal": true
+        "data": {
+          "boardPosts": {
+            "posts": [
+              {
+                "postId": "p-2", "title": "Release check", "body": "All pass", "author": "k1",
+                "authorKarma": 42, "postKind": "HUMAN", "visibility": "PUBLIC", "audience": null,
+                "isSignal": true, "hearth": "ops", "pinned": false, "votes": 4, "replyCount": 3,
+                "createdAt": 1795252000.0, "updatedAt": 1795252010.0,
+                "closed": null, "flair": null, "reactions": [], "attachments": [],
+                "metaJson": null, "successionChainRootId": "p-root-1", "chainDepth": 3
+              }
+            ],
+            "count": 1, "hasMore": false, "sortBy": "RECENT", "signalOnly": true,
+            "filteredOutCount": 0, "signalScanTruncated": false
           }
-        ],
-        "count": 1, "sort_by": "recent", "signal_only": true
+        }
       }|}
   in
   let feed = expect_ok "board feed" (Wire_knowledge.decode_board_feed ~observed_at:t0 board_json) in
   let p = List.hd feed.posts in
-  (* Absent post_kind/visibility stay None instead of silent fabrication *)
-  Alcotest.(check bool) "absent post_kind is None" true (Option.is_none p.post_kind);
-  Alcotest.(check bool) "absent visibility is None" true (Option.is_none p.visibility);
+  Alcotest.(check bool) "board_list_path uses GET /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" (Wire_knowledge.board_list_path ()));
+  Alcotest.(check bool) "board_post_path uses GET /graphql" true
+    (String.starts_with ~prefix:"/graphql?query=" (Wire_knowledge.board_post_path ~post_id:"p-2" ()));
+  Alcotest.(check bool) "HUMAN postKind -> Human_post" true
+    (p.post_kind = Some Wire_knowledge.Human_post);
+  Alcotest.(check bool) "PUBLIC visibility -> Vis_public" true
+    (p.visibility = Some Wire_knowledge.Vis_public);
+  Alcotest.(check int) "replyCount -> comment_count" 3 p.comment_count;
+  Alcotest.(check (option int)) "chain_depth" (Some 3) p.chain_depth;
   (* The index as the GraphQL field answers: a count row for every lint kind *)
   let wiki_index_json ?(pages_total = 2) ?(first_kind = "BROKEN_LINK") () =
     let counts =
@@ -2691,54 +2706,81 @@ let test_worker_and_voice_runner () =
     (List.mem "ptt_transcribe.wav" !cleaned_transcribe)
 
 let test_live_round1_wire_payloads () =
-  (* P1-1: Live /api/v1/board emits "post_kind": "direct" for Human_post *)
+  (* P1-1: Live GraphQL Query.boardPosts emits uppercase BoardPostKind & BoardVisibility *)
   let live_board_json =
     parse_json
       {|{
-        "posts": [
-          {
-            "id": "p-live-direct-1",
-            "author": "operator",
-            "author_karma": 12,
-            "title": "Direct human post",
-            "body": "Body text",
-            "post_kind": "direct",
-            "visibility": "internal",
-            "created_at": 1795252000.0,
-            "updated_at": 1795252010.0,
-            "votes": 3,
-            "score": 3,
-            "comment_count": 1,
-            "hearth": "ops",
-            "succession_chain_root_id": null,
-            "chain_depth": null
-          },
-          {
-            "id": "p-live-auto-2",
-            "author": "keeper-a",
-            "title": "Automation post",
-            "body": "Report",
-            "post_kind": "automation",
-            "visibility": "public",
-            "created_at": 1795252020.0,
-            "score": 1,
-            "comment_count": 0
+        "data": {
+          "boardPosts": {
+            "posts": [
+              {
+                "postId": "p-live-direct-1",
+                "author": "operator",
+                "authorKarma": 12,
+                "title": "Direct human post",
+                "body": "Body text",
+                "postKind": "HUMAN",
+                "visibility": "INTERNAL",
+                "audience": null,
+                "isSignal": true,
+                "hearth": "ops",
+                "pinned": false,
+                "votes": 3,
+                "replyCount": 1,
+                "createdAt": 1795252000.0,
+                "updatedAt": 1795252010.0,
+                "closed": null,
+                "flair": null,
+                "reactions": [],
+                "attachments": [],
+                "metaJson": null,
+                "successionChainRootId": null,
+                "chainDepth": 0
+              },
+              {
+                "postId": "p-live-auto-2",
+                "author": "keeper-a",
+                "authorKarma": 0,
+                "title": "Automation post",
+                "body": "Report",
+                "postKind": "AUTOMATION",
+                "visibility": "PUBLIC",
+                "audience": null,
+                "isSignal": true,
+                "hearth": null,
+                "pinned": false,
+                "votes": 1,
+                "replyCount": 0,
+                "createdAt": 1795252020.0,
+                "updatedAt": 1795252020.0,
+                "closed": null,
+                "flair": null,
+                "reactions": [],
+                "attachments": [],
+                "metaJson": null,
+                "successionChainRootId": null,
+                "chainDepth": 0
+              }
+            ],
+            "count": 2,
+            "hasMore": false,
+            "sortBy": "RECENT",
+            "signalOnly": true,
+            "filteredOutCount": 0,
+            "signalScanTruncated": false
           }
-        ],
-        "count": 2,
-        "sort_by": "recent",
-        "signal_only": true
+        }
       }|}
   in
   let feed =
-    expect_ok "live board with post_kind=direct"
+    expect_ok "live board with postKind=HUMAN"
       (Wire_knowledge.decode_board_feed ~observed_at:t0 live_board_json)
   in
   Alcotest.(check int) "2 board posts decoded" 2 (List.length feed.posts);
   (match (List.hd feed.posts).post_kind with
   | Some Wire_knowledge.Human_post -> ()
   | Some (Wire_knowledge.Automation_post | Wire_knowledge.System_post) | None ->
-      Alcotest.fail "expected post_kind=direct -> Human_post");
+      Alcotest.fail "expected postKind=HUMAN -> Human_post");
 
   (* P1-2: Live GraphQL Query.planning with criterionReview.state,
      GoalMeasure union variants, and taskBacklog counts object *)
@@ -3714,9 +3756,9 @@ let test_v25_data_pipeline_decoders () =
        (Wire_work.decode_planning_graphql ~observed_at:t0
           (parse_json {|{ "data": null, "errors": [ { "message": "boom" } ] }|}))
       : string);
-  Alcotest.(check bool) "board_list_path includes exclude_system=true" true
+  Alcotest.(check bool) "board_list_path sends excludeSystem=true via GraphQL variables" true
     (let p = Wire_knowledge.board_list_path ~signal_only:true () in
-     let needle = "exclude_system=true" in
+     let needle = "%22excludeSystem%22%3Atrue" in
      let plen = String.length p in
      let nlen = String.length needle in
      let rec find i =
@@ -3724,15 +3766,32 @@ let test_v25_data_pipeline_decoders () =
        else if String.equal (String.sub p i nlen) needle then true
        else find (i + 1)
      in
-     find 0);
+     String.starts_with ~prefix:"/graphql?query=" p && find 0);
   let verify_feed =
-    expect_ok "decode Verify: post without is_signal"
+    expect_ok "decode Verify: post with isSignal=false"
       (Wire_knowledge.decode_board_feed ~observed_at:t0
          (parse_json
-            {|{ "posts": [{ "id": "p-v", "author": "masc-verifier", "title": "Verify: task-123", "body": "ok", "hearth": "verification", "post_kind": "automation", "created_at": 1795250000.0 }] }|}))
+            {|{
+              "data": {
+                "boardPosts": {
+                  "posts": [{
+                    "postId": "p-v", "author": "masc-verifier", "authorKarma": 0,
+                    "title": "Verify: task-123", "body": "ok",
+                    "postKind": "AUTOMATION", "visibility": "PUBLIC", "audience": null,
+                    "isSignal": false, "hearth": "verification", "pinned": false,
+                    "votes": 0, "replyCount": 0,
+                    "createdAt": 1795250000.0, "updatedAt": 1795250000.0,
+                    "closed": null, "flair": null, "reactions": [], "attachments": [],
+                    "metaJson": null, "successionChainRootId": null, "chainDepth": 0
+                  }],
+                  "count": 1, "hasMore": false, "sortBy": "RECENT", "signalOnly": false,
+                  "filteredOutCount": 0, "signalScanTruncated": false
+                }
+              }
+            }|}))
   in
   let verify_post = List.hd verify_feed.posts in
-  Alcotest.(check bool) "Verify: post filtered as non-signal" false verify_post.is_signal;
+  Alcotest.(check bool) "Verify: post classified as non-signal" false verify_post.is_signal;
   let mk_cfg_field table key : Wire_config.schema_field =
     {
       table;
@@ -10109,22 +10168,46 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
      | Some sc -> sc.available && sc.behind = 2 && sc.ahead = 1
      | None -> false);
 
-  (* 3. Board feed & thread sidecar metadata *)
+  (* 3. Board feed & thread sidecar metadata (GraphQL Query.boardPosts / Query.boardPost) *)
   let feed_json =
     parse_json
       {|{
-        "has_more": true,
-        "filtered_out_count": 7,
-        "signal_scan_truncated": true,
-        "posts": [
-          {
-            "id": "p-1",
-            "audience": { "kind": "targets", "targets": ["alpha", "beta"] },
-            "closed": { "closed_by": "leader", "closed_at": 1795253000.0, "successor_id": "p-2" },
-            "flair": { "name": "decision", "emoji": "📌", "label": "Decision" },
-            "reactions": [{ "emoji": "👍", "count": 3 }, { "emoji": "🚀", "count": 1 }]
+        "data": {
+          "boardPosts": {
+            "hasMore": true,
+            "filteredOutCount": 7,
+            "signalScanTruncated": true,
+            "count": 1,
+            "sortBy": "RECENT",
+            "signalOnly": true,
+            "posts": [
+              {
+                "postId": "p-1",
+                "author": "leader",
+                "authorKarma": 5,
+                "title": "Decision",
+                "body": "Body",
+                "postKind": "HUMAN",
+                "visibility": "PUBLIC",
+                "audience": { "__typename": "BoardAudienceTargets", "targets": ["alpha", "beta"] },
+                "isSignal": true,
+                "hearth": "ops",
+                "pinned": false,
+                "votes": 2,
+                "replyCount": 0,
+                "createdAt": 1795252000.0,
+                "updatedAt": 1795253000.0,
+                "closed": { "closedBy": "leader", "successorId": "p-2" },
+                "flair": { "name": "decision", "emoji": "📌", "label": "Decision" },
+                "reactions": [{ "emoji": "👍", "count": 3 }, { "emoji": "🚀", "count": 1 }],
+                "attachments": [],
+                "metaJson": null,
+                "successionChainRootId": null,
+                "chainDepth": 0
+              }
+            ]
           }
-        ]
+        }
       }|}
   in
   let fm =
@@ -10139,17 +10222,59 @@ let test_layer3_repos_pulls_observation_and_board_meta () =
   Alcotest.(check (option string)) "audience targets" (Some "@alpha, @beta")
     ex.audience_label;
   Alcotest.(check (option string)) "closed_by" (Some "leader") ex.closed_by;
+  Alcotest.(check (option string)) "closed_successor_id" (Some "p-2")
+    ex.closed_successor_id;
+  Alcotest.(check (option string)) "flair_label" (Some "Decision")
+    ex.flair_label;
   Alcotest.(check (option string)) "reactions mapped safely without raw wide emojis"
     (Some "+1:3 ship:1") ex.reaction_summary;
 
   let thread_json =
     parse_json
       {|{
-        "id": "p-1",
-        "comment_page": { "offset": 0, "returned": 40, "total": 95, "next_offset": 40 },
-        "comments": [
-          { "id": "c-1", "audience": { "kind": "broadcast" } }
-        ]
+        "data": {
+          "boardPost": {
+            "__typename": "BoardPostFound",
+            "post": {
+              "postId": "p-1",
+              "author": "leader",
+              "authorKarma": 5,
+              "title": "Decision",
+              "body": "Body",
+              "postKind": "HUMAN",
+              "visibility": "PUBLIC",
+              "audience": null,
+              "isSignal": true,
+              "hearth": "ops",
+              "pinned": false,
+              "votes": 2,
+              "replyCount": 95,
+              "createdAt": 1795252000.0,
+              "updatedAt": 1795253000.0,
+              "closed": null,
+              "flair": null,
+              "reactions": [],
+              "attachments": [],
+              "metaJson": null,
+              "successionChainRootId": null,
+              "chainDepth": 0
+            },
+            "commentPage": { "offset": 0, "returned": 40, "total": 95, "nextOffset": 40 },
+            "comments": [
+              {
+                "commentId": "c-1",
+                "postId": "p-1",
+                "parentId": null,
+                "author": "alice",
+                "content": "ping",
+                "audience": { "__typename": "BoardAudienceBroadcast", "broadcast": true },
+                "createdAt": 1795252100.0,
+                "votes": 1,
+                "attachments": []
+              }
+            ]
+          }
+        }
       }|}
   in
   let tm =

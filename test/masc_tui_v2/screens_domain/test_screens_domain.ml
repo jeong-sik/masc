@@ -1667,13 +1667,54 @@ let test_knowledge_all_tabs_and_dives () =
 let test_fusion_tool_output_preview () =
   let model = make_rich_model ~lang:Say.Lang_en ~cols:140 ~rows:40 in
   let run = Option.get (Runtime_store.selected_fusion_run model.runtime) in
+  let meta_json_str =
+    Yojson.Safe.to_string
+      (`Assoc
+         [
+           ( "tool_trace",
+             `Assoc
+               [
+                 ( "events",
+                   `List
+                     [
+                       `Assoc
+                         [
+                           ("event", `String "completed");
+                           ( "output",
+                             `Assoc
+                               [
+                                 ( "text",
+                                   `String
+                                     "/* **look** */\nBearer secret_tok_999" );
+                                 ("truncated", `Bool false);
+                               ] );
+                         ];
+                     ] );
+               ] );
+         ])
+  in
   let post =
-    Yojson.Safe.from_string
-      {|{"post_id":"fusion-post","meta":{"tool_trace":{"events":[
-        {"event":"completed","output":{
-          "text":"/* **look** */\nBearer secret_tok_999",
-          "truncated":false}}
-      ]}}}|}
+    `Assoc
+      [
+        ( "data",
+          `Assoc
+            [
+              ( "boardPost",
+                `Assoc
+                  [
+                    ("__typename", `String "BoardPostFound");
+                    ( "post",
+                      `Assoc
+                        [
+                          ("postId", `String "fusion-post");
+                          ("title", `String "Fusion evidence");
+                          ("author", `String "fusion");
+                          ("body", `String "");
+                          ("metaJson", `String meta_json_str);
+                        ] );
+                  ] );
+            ] );
+      ]
     |> Wire_runtime.decode_fusion_board_evidence
     |> Result.get_ok
   in

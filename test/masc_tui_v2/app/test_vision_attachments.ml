@@ -455,30 +455,82 @@ let test_wire_knowledge_board_attachments () =
     Yojson.Safe.from_string
       (Printf.sprintf
          {|{
-           "id": "post-img",
-           "title": "Design Review",
-           "body": "Attached mockup",
-           "author": "alice",
-           "created_at": 1795252000.0,
-           "votes": 3,
-           "comment_count": 1,
-           "attachments": [
-             {"attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "image/png", "kind": "image", "bytes": 4096, "width": 800, "height": 600, "filename": "mock.png"}
-           ],
-           "comments": [
-             {
-               "id": "c-1",
-               "post_id": "post-img",
-               "author": "bob",
-               "body": "Updated crop",
-               "created_at": 1795252100.0,
-               "votes_up": 1,
-               "votes_down": 0,
-               "attachments": [
-                 {"attachment_id": "%s", "url": "/api/v1/attachments/%s", "mime_type": "application/pdf", "kind": "document", "bytes": 8192, "filename": "spec.pdf"}
-               ]
+           "data": {
+             "boardPost": {
+               "__typename": "BoardPostFound",
+               "post": {
+                 "postId": "post-img",
+                 "title": "Design Review",
+                 "body": "Attached mockup",
+                 "author": "alice",
+                 "authorKarma": 0,
+                 "postKind": "HUMAN",
+                 "visibility": "PUBLIC",
+                 "audience": null,
+                 "isSignal": true,
+                 "hearth": null,
+                 "pinned": false,
+                 "createdAt": 1795252000.0,
+                 "updatedAt": 1795252000.0,
+                 "votes": 3,
+                 "replyCount": 1,
+                 "closed": null,
+                 "flair": null,
+                 "reactions": [],
+                 "metaJson": null,
+                 "successionChainRootId": null,
+                 "chainDepth": 0,
+                 "attachments": [
+                   {
+                     "attachmentId": "%s",
+                     "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                     "url": "/api/v1/attachments/%s",
+                     "mimeType": "image/png",
+                     "kind": "IMAGE",
+                     "bytes": 4096,
+                     "width": 800,
+                     "height": 600,
+                     "filename": "mock.png",
+                     "origin": "USER_UPLOAD",
+                     "retention": "durable"
+                   }
+                 ]
+               },
+               "comments": [
+                 {
+                   "commentId": "c-1",
+                   "postId": "post-img",
+                   "parentId": null,
+                   "author": "bob",
+                   "content": "Updated crop",
+                   "audience": null,
+                   "createdAt": 1795252100.0,
+                   "votes": 1,
+                   "attachments": [
+                     {
+                       "attachmentId": "%s",
+                       "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                       "url": "/api/v1/attachments/%s",
+                       "mimeType": "application/pdf",
+                       "kind": "DOCUMENT",
+                       "bytes": 8192,
+                       "width": null,
+                       "height": null,
+                       "filename": "spec.pdf",
+                       "origin": "USER_UPLOAD",
+                       "retention": "durable"
+                     }
+                   ]
+                 }
+               ],
+               "commentPage": {
+                 "offset": 0,
+                 "returned": 1,
+                 "total": 1,
+                 "nextOffset": null
+               }
              }
-           ]
+           }
          }|}
          sample_att_id sample_att_id sample_att_id sample_att_id)
   in

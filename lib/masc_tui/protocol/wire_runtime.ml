@@ -5613,7 +5613,7 @@ let fusion_run_detail_path ~run_id =
 let fusion_config_path = "/api/v1/runtime/config/fusion"
 
 let fusion_board_post_path ~post_id =
-  "/api/v1/board/" ^ percent_encode post_id
+  Fusion_board_post_graphql_query.get_path ~id:post_id
 
 (* The catalog is the installed package list; it takes no directory (#56655). *)
 let lane_addon_package_catalog_path () = "/api/v1/lane-addons/package-catalog"
@@ -6160,13 +6160,54 @@ let decode_fusion_run_detail json =
   Ok { run; evidence }
 
 let decode_fusion_board_evidence json =
-  let* _, body = unwrap_v2_or_raw json in
-  let post_obj =
-    match optional_object_field body "post" with
-    | Ok (Some p) -> p
-    | Ok None | Error _ -> body
+  let* data = Planning_graphql_normalize.extract_normalized_data json in
+  let* (root : Fusion_board_post_graphql_t.query_root) =
+    try
+      Ok
+        (Fusion_board_post_graphql_j.query_root_of_string
+           (Yojson.Safe.to_string data))
+    with
+    | Atdgen_runtime.Oj_run.Error msg ->
+        Error ("boardPost GraphQL decode failed: " ^ msg)
+    | Yojson.Json_error msg ->
+        Error ("boardPost GraphQL JSON error: " ^ msg)
   in
-  decode_fusion_evidence_post post_obj
+  match root.Fusion_board_post_graphql_t.board_post with
+  | Fusion_board_post_graphql_t.BoardPostNotFound { post_id } ->
+      Error (Printf.sprintf "board post %S not found" post_id)
+  | Fusion_board_post_graphql_t.BoardPostInvalidPage { detail } ->
+      Error ("board comment page invalid: " ^ detail)
+  | Fusion_board_post_graphql_t.BoardPostUnavailable { detail } ->
+      Error ("board post unavailable: " ^ detail)
+  | Fusion_board_post_graphql_t.BoardPostFound { post } ->
+      let post_id = String.trim post.post_id in
+      if String.equal post_id "" then
+        Error "field \"boardPost.post.postId\" must not be blank"
+      else
+        let* meta_json =
+          match post.meta_json with
+          | None -> Ok `Null
+          | Some raw -> (
+              try
+                match Yojson.Safe.from_string raw with
+                | (`Assoc _ | `Null) as obj -> Ok obj
+                | bad ->
+                    field_type_error "boardPost.post.metaJson"
+                      "a JSON object or null" bad
+              with Yojson.Json_error msg ->
+                Error ("boardPost.post.metaJson invalid JSON: " ^ msg))
+        in
+        let post_obj =
+          `Assoc
+            [
+              ("id", `String post_id);
+              ("title", `String post.title);
+              ("author", `String post.author);
+              ("body", `String post.body);
+              ("meta", meta_json);
+            ]
+        in
+        decode_fusion_evidence_post post_obj
 
 let decode_fusion_panel_group_label = function
   | `String s -> Ok s

@@ -1229,50 +1229,114 @@ let test_chat_submit_admission_roundtrip () =
   | Error detail ->
       Alcotest.failf "server rejected the autonomous steer: %s" detail
 
-(* GET /api/v1/board/<id>?format=flat: the route appends the comment rows to
-   the post's own fields. A comment row carries its vote tallies and no
-   score. *)
+(* Query.boardPost: the server runs the TUI's generated query and returns
+   [BoardComment.votes] as [votes_up - votes_down], which [decode_board_thread]
+   reads into [board_comment.score]. *)
 let test_board_comment_votes_roundtrip () =
-  let post_id = "p-0123456789abcdef0123456789abcdef" in
-  let comment : Masc.Board.comment =
-    { patchbay_work = None;
-      id =
-        Masc.Board.Comment_id.of_string "c-0123456789abcdef0123456789abcdef"
-        |> Result.get_ok;
-      post_id = Masc.Board.Post_id.of_string post_id |> Result.get_ok;
-      parent_id = None;
-      author = Masc.Board.Agent_id.of_string "analyst" |> Result.get_ok;
-      content = "Measured twice";
-      audience = None;
-      created_at = 1795252000.0;
-      expires_at = 1795338400.0;
-      votes_up = 3;
-      votes_down = 1;
-      attachment_ids = [];
-    }
-  in
-  let thread =
-    `Assoc
-      [
-        ("id", `String post_id);
-        ("title", `String "Release notes");
-        ("body", `String "Ship the fix");
-        ("author", `String "e-masc-the-leader");
-        ("created_at", `Float 1795251000.0);
-        ("votes", `Int 2);
-        ("comment_count", `Int 1);
-        ("author_karma", `Int 5);
-        ( "comments",
-          `List [ Masc.Server_utils.board_comment_dashboard_json comment ] );
-      ]
-  in
-  match Wire_knowledge.decode_board_thread ~observed_at thread with
-  | Error e -> Alcotest.fail ("board thread decode failed: " ^ e)
-  | Ok (_, [ c ]) ->
-      Alcotest.(check int) "comment score is votes_up - votes_down" 2 c.score
-  | Ok (_, comments) ->
-      Alcotest.fail
-        (Printf.sprintf "expected one comment, got %d" (List.length comments))
+  with_workspace (fun config _ ->
+      let base_path =
+        try Unix.realpath config.Workspace.base_path
+        with Unix.Unix_error _ -> config.Workspace.base_path
+      in
+      let prev_base = Sys.getenv_opt "MASC_BASE_PATH" in
+      let every_name =
+        Masc.Recipient_lookup.make (fun candidate ->
+            Ok
+              (Result.to_option
+                 (Masc.Board.Agent_id.parse
+                    (Masc.Recipient_lookup.Candidate.to_string candidate))))
+      in
+      Fun.protect
+        ~finally:(fun () ->
+          Masc.Board.reset_global_for_test ();
+          Masc.Board_dispatch.reset_for_test ();
+          match prev_base with
+          | None -> Unix.unsetenv "MASC_BASE_PATH"
+          | Some v -> Unix.putenv "MASC_BASE_PATH" v)
+        (fun () ->
+          Unix.putenv "MASC_BASE_PATH" base_path;
+          Masc.Board.reset_global_for_test ();
+          Masc.Board_dispatch.reset_for_test ();
+          (match
+             Masc.Board_dispatch.init_jsonl ~base_path
+               ~recipient_lookup:every_name ()
+           with
+           | Ok () -> ()
+           | Error
+               ( Masc.Board_dispatch.Workspace_mismatch _
+               | Masc.Board_dispatch.Workspace_binding_refused _ ) ->
+               Alcotest.fail "Board_dispatch.init_jsonl refused workspace");
+          let post_id =
+            match
+              Masc.Board_dispatch.create_post ~author:"e-masc-the-leader"
+                ~title:"Release notes" ~content:"Ship the fix"
+                ~post_kind:Masc.Board.Human_post ()
+            with
+            | Ok p -> Masc.Board.Post_id.to_string p.Masc.Board.id
+            | Error err ->
+                Alcotest.fail (Masc.Board.Post_publication_failure.to_string err)
+          in
+          let reader = Masc_board_handlers.Board_access.Operator in
+          let comment_id =
+            match
+              Masc.Board_dispatch.add_comment ~reader ~post_id ~author:"analyst"
+                ~content:"Measured twice" ()
+            with
+            | Ok c -> Masc.Board.Comment_id.to_string c.Masc.Board.id
+            | Error err -> Alcotest.fail (Masc.Board.show_board_error err)
+          in
+          List.iter
+            (fun (voter, direction) ->
+              match
+                Masc.Board_dispatch.vote_comment ~reader ~voter ~comment_id
+                  ~direction
+              with
+              | Ok (_ : int) -> ()
+              | Error err -> Alcotest.fail (Masc.Board.show_board_error err))
+            [
+              ("v1", Masc.Board.Up);
+              ("v2", Masc.Board.Up);
+              ("v3", Masc.Board.Up);
+              ("v4", Masc.Board.Down);
+            ];
+          let id_ok label = function
+            | Ok v -> v
+            | Error err -> failwith (label ^ ": " ^ Authz_id.error_to_string err)
+          in
+          let caller : Masc.Auth_gate.authenticated =
+            {
+              Masc.Auth_gate.principal =
+                Authz_types.Principal.Human
+                  (id_ok "user id" (Authz_types.User_id.of_string "test-operator"));
+              binding =
+                Masc.Auth_gate.Session
+                  (id_ok "session id"
+                     (Authz_types.Session_id.of_string "test-operator-session"));
+              pat_binding = Authz_types.Pat_binding.Not_pat;
+              role = Masc_domain.Admin;
+              narrowing = Auth.Unnarrowed;
+            }
+          in
+          let response =
+            Masc.Graphql_api.handle_query ~config ~caller ~board_reader:reader
+              ~allow_mutations:false
+              ~variables_json:(`Assoc [ ("id", `String post_id) ])
+              ~query:Masc_tui_protocol.Board_post_graphql_query.compact_query ()
+          in
+          (match response.status with
+           | `OK -> ()
+           | `Bad_request ->
+               Alcotest.failf "expected HTTP 200 OK, got 400: %s" response.body);
+          let thread = Yojson.Safe.from_string response.body in
+          match Wire_knowledge.decode_board_thread ~observed_at thread with
+          | Error e -> Alcotest.fail ("board thread decode failed: " ^ e)
+          | Ok (_, [ c ]) ->
+              Alcotest.(check int) "comment score is votes_up - votes_down" 2
+                c.score
+          | Ok (_, comments) ->
+              Alcotest.fail
+                (Printf.sprintf "expected one comment, got %d"
+                   (List.length comments))))
 
 (* GET /api/v1/published-artifacts: each row is the latest revision's summary
    and its body is a content-addressed [_blob] reference. *)

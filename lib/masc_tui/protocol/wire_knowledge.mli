@@ -15,9 +15,11 @@ val board_list_path :
   ?offset:int ->
   unit ->
   string
+(** [GET /graphql] path of [Query.boardPosts] for the Board feed. *)
 
 val board_post_path :
   post_id:string -> ?comment_offset:int -> ?comment_limit:int -> unit -> string
+(** [GET /graphql] path of [Query.boardPost] for a Board thread. *)
 
 val board_hearths_path : string
 val board_comment_path : string
@@ -115,11 +117,15 @@ type board_feed = {
 
 val decode_board_feed :
   observed_at:Clock.Mono.t -> Yojson.Safe.t -> (board_feed, string) result
+(** Decodes a GraphQL [Query.boardPosts] response via
+    {!Planning_graphql_normalize} and {!Board_posts_graphql_j}. *)
 
 val decode_board_thread :
   observed_at:Clock.Mono.t ->
   Yojson.Safe.t ->
   (board_post * board_comment list, string) result
+(** Decodes a GraphQL [Query.boardPost] response via
+    {!Planning_graphql_normalize} and {!Board_post_graphql_j}. *)
 
 type board_post_extras = {
   audience_label : string option;
@@ -151,7 +157,12 @@ type board_thread_meta = {
 }
 
 val decode_board_feed_meta : Yojson.Safe.t -> (board_feed_meta, string) result
+(** Decodes feed pagination and post-extras metadata from a GraphQL
+    [Query.boardPosts] response. *)
+
 val decode_board_thread_meta : Yojson.Safe.t -> (board_thread_meta, string) result
+(** Decodes thread post-extras, comment pagination, and comment audiences from
+    a GraphQL [Query.boardPost] response. *)
 
 type board_hearth_entry = {
   name : string;

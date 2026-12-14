@@ -1,0 +1,55 @@
+(* TUI read model for Fusion board evidence via GraphQL [Query.boardPost].
+
+   Source of truth for the fields TUI selects from [schema.graphql].
+   Run [python3 scripts/gen_tui_graphql_query.py] after editing this file to
+   regenerate [fusion_board_post_graphql_query.ml] and
+   [fusion_board_post_graphql_query.mli].
+
+   [query_variables] carries the required [id] argument of [Query.boardPost].
+   Only the five [BoardPost] fields used by [Wire_runtime.decode_fusion_board_evidence]
+   are selected so fusion evidence reads avoid serializing comments, reactions,
+   and attachments over the wire.
+
+   Do NOT attach an [adapter.ocaml] to union types here:
+   [Planning_graphql_normalize] rewrites GraphQL union objects
+   [{"__typename":"T", ...}] into atdgen's native [["T", {...}]] form before
+   decoding (RFC #57418 §3.4). *)
+
+type board_post = {
+  post_id <json name="postId"> : string;
+  title : string;
+  author : string;
+  body : string;
+  meta_json <json name="metaJson"> : string nullable;
+}
+
+type board_post_found = {
+  post : board_post;
+}
+
+type board_post_not_found = {
+  post_id <json name="postId"> : string;
+}
+
+type board_post_invalid_page = {
+  detail : string;
+}
+
+type board_post_unavailable = {
+  detail : string;
+}
+
+type board_post_result = [
+  | BoardPostFound <json name="BoardPostFound"> of board_post_found
+  | BoardPostNotFound <json name="BoardPostNotFound"> of board_post_not_found
+  | BoardPostInvalidPage <json name="BoardPostInvalidPage"> of board_post_invalid_page
+  | BoardPostUnavailable <json name="BoardPostUnavailable"> of board_post_unavailable
+] <ocaml repr="classic">
+
+type query_variables = {
+  id : string;
+}
+
+type query_root = {
+  board_post <json name="boardPost"> : board_post_result;
+}

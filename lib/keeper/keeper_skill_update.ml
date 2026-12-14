@@ -127,6 +127,22 @@ let audit_fields = function
   | Update.Audit_unconfirmed -> [ "audit_status", `String "unconfirmed" ]
 ;;
 
+let previous_fields = function
+  | None -> []
+  | Some (previous : Update.previous_body) ->
+    [ "previous_content_revision", `String previous.content_revision
+    ; "previous_body_path", `String previous.path
+    ]
+;;
+
+let current_fields = function
+  | None -> []
+  | Some (current : Update.current_document) ->
+    [ "current_content_revision", `String current.content_revision
+    ; "current_source_text", `String current.source_text
+    ]
+;;
+
 let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
   match request ~config ~capability_surface ~keeper_name args with
   | Error error ->
@@ -175,13 +191,13 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
         in
         Error
           (Update.Refused
-             { code; message; cause = Update.Request_refused; audit = None })
+             { code; message; cause = Update.Request_refused; audit = None; current = None })
     in
     match editing with
-    | Ok { Update.update = Updated_and_published { reference; snapshot_revision; kind; diagnostics }; audit } ->
+    | Ok { Update.update = Updated_and_published { reference; snapshot_revision; kind; diagnostics }; audit; previous } ->
       Keeper_tool_execution.success_data
         (`Assoc
-            (identity @ audit_fields audit
+            (identity @ audit_fields audit @ previous_fields previous
              @ [ "ok", `Bool true
                ; "status", `String "updated_and_published"
                ; "reference", Skill_reference.to_yojson reference
@@ -189,7 +205,7 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
                ; "kind", `String (Update.skill_kind_to_string kind)
                ; "diagnostics", `List (List.map (fun value -> `String value) diagnostics)
                ]))
-    | Ok { Update.update = Unchanged { reference; snapshot_revision; kind; diagnostics }; audit } ->
+    | Ok { Update.update = Unchanged { reference; snapshot_revision; kind; diagnostics }; audit; previous = _ } ->
       (* Nothing was written: the replacement matched the file byte for byte.
          Saying so is the point — a Keeper that re-sends its own text learns
          the edit is already in place instead of hunting a failure. *)
@@ -206,13 +222,13 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
                  , `String
                      "The file already held exactly this text, so no write happened." )
                ]))
-    | Ok { Update.update = Updated_but_unpublished { reference; reason; kind; diagnostics }; audit } ->
+    | Ok { Update.update = Updated_but_unpublished { reference; reason; kind; diagnostics }; audit; previous } ->
       failure
         ~class_:Tool_result.Runtime_failure
         ~effect_disposition:Tool_result.Proven_post_effect
         ~code:"updated_but_unpublished"
         ~message:reason
-        (identity @ audit_fields audit
+        (identity @ audit_fields audit @ previous_fields previous
          @ [ "status", `String "updated_but_unpublished"
            ; "reference", Skill_reference.to_yojson reference
            ; "reason", `String reason
@@ -226,8 +242,9 @@ let handle ~descriptors ~capability_surface ~config ~keeper_name ~args =
         ~code:"skill_update_not_installed"
         ~message:"Skill editing is not installed in this process"
         identity
-    | Error (Update.Refused { code; message; cause; audit }) ->
+    | Error (Update.Refused { code; message; cause; audit; current }) ->
       let class_, effect_disposition = refusal_class_and_effect cause in
       let audit_fields = match audit with None -> [] | Some value -> audit_fields value in
-      failure ~class_ ~effect_disposition ~code ~message (identity @ audit_fields)
+      failure ~class_ ~effect_disposition ~code ~message
+        (identity @ audit_fields @ current_fields current)
 ;;

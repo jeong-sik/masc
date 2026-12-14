@@ -3,10 +3,16 @@ name = "keeper_skill_update"
 description = """
 Replace the body of an existing Skill in the workspace's project-agents \
 source; no other source can be edited. Say which package, the name in its frontmatter, and the exact \
-content_revision you read with keeper_skill; the editor re-reads the file under \
+content_revision you read; the editor re-reads the file under \
 its write lock and refuses when that revision is no longer current, so an edit \
 built on an older copy never overwrites a newer one. Pass the complete \
-replacement SKILL.md as source_text. A body identical to the file already on \
+replacement SKILL.md as source_text. A normal keeper_skill read returns the body \
+without frontmatter, so read the whole file with keeper_skill file=\"SKILL.md\" and \
+keep every frontmatter field you do not mean to change. That read does not show a \
+revision: take it from keeper_capability_search or from an earlier result of this \
+tool. A stale refusal returns current_source_text with current_content_revision; \
+redo the edit on that text. The overwritten text is kept in the workspace and \
+named by previous_body_path. A body identical to the file already on \
 disk answers unchanged and writes nothing. This tool cannot create a package and \
 cannot delete one; keeper_skill_publish creates (and refuses an existing \
 package), and an operator deletes. After a write or an uncertain write, an audit \
@@ -33,7 +39,7 @@ description = "The Skill name in the frontmatter; with package_id and source_id 
 name = "expected_content_revision"
 type = "string"
 required = true
-description = "The content revision you read (64 lowercase hex characters, from keeper_skill or a previous call). A stale value is refused before any write."
+description = "The content revision you read (64 lowercase hex characters, from keeper_capability_search or an earlier result of this tool). A stale value is refused before any write."
 
 [[params]]
 name = "source_text"

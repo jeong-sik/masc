@@ -24,11 +24,16 @@ let subject_fields = function
     [ "attempted", `Assoc [ "source_id", `String source_id; "package_id", `String package_id ] ]
 ;;
 
-let record config ~agent_id ~subject ~source_text ~status ?evidence ~outcome () =
+let record config ~agent_id ~subject ~source_text ~status ?evidence ?previous_revision ~outcome () =
   let evidence_field =
     match evidence with
     | None -> []
     | Some entries -> [ "evidence", `List (List.map (fun entry -> `String entry) entries) ]
+  in
+  let previous_field =
+    match previous_revision with
+    | None -> []
+    | Some revision -> [ "previous_revision", `String revision ]
   in
   try
     Audit_log.log_action
@@ -46,7 +51,8 @@ let record config ~agent_id ~subject ~source_text ~status ?evidence ~outcome () 
               ; "lines", `Int (line_count source_text)
               ; "status", `String status
               ]
-            @ evidence_field))
+            @ evidence_field
+            @ previous_field))
       ~outcome
       ();
     Workspace_skill_publish.Audit_call_returned

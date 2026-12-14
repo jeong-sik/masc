@@ -57,9 +57,20 @@ type update_outcome =
       ; diagnostics : string list
       }
 
+type previous_body =
+  { content_revision : string
+  ; path : string
+  }
+
 type outcome =
   { update : update_outcome
   ; audit : audit_observation
+  ; previous : previous_body option
+  }
+
+type current_document =
+  { content_revision : string
+  ; source_text : string
   }
 
 type refusal_cause =
@@ -75,6 +86,7 @@ type error =
       ; message : string
       ; cause : refusal_cause
       ; audit : audit_observation option
+      ; current : current_document option
       }
 
 let reference_of_parts ~source_id ~package_id ~name ~content_revision =

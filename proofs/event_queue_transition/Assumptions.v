@@ -135,3 +135,10 @@ Print Assumptions Claim.vacancy.
 Print Assumptions Claim.ownership.
 Print Assumptions Claim.interleavings.
 Print Assumptions Claim.first_visible.
+Print Assumptions VerdictProducer.absent_iff.
+Print Assumptions VerdictProducer.legacy_held.
+Print Assumptions VerdictProducer.rejection_needs_time.
+Print Assumptions VerdictProducer.exact_iff.
+Print Assumptions VerdictProducer.deliver_iff.
+Print Assumptions VerdictProducer.approval_iff.
+Print Assumptions VerdictProducer.approved_projection.

@@ -179,10 +179,9 @@ let plan_incoming ~owner ~directory ~retained_verdict ~current ~next ~inserted
   let open Result.Syntax in
   let source = transfer.source in
   let unchanged () = Ok () in
+  let* () = Keeper_verdict_input.check source in
   match kind source with
   | None -> Ok unchanged
-  | Some (_, post_id) when not (String.equal post_id source.post_id) ->
-    Error "transferred verdict post does not match its payload"
   | Some (source_kind, post_id) ->
     let* digest = receipt ~owner ~directory source in
     let pending, past, candidate = inspect source_kind source next in
@@ -224,10 +223,9 @@ let plan_incoming ~owner ~directory ~retained_verdict ~current ~next ~inserted
 let classify ?(sync_receipt = Fs_compat.sync_file_and_parent_strict)
       ~owner ~directory (source : Q.stimulus) state =
   let open Result.Syntax in
+  let* () = Keeper_verdict_input.check source in
   match kind source with
   | None -> Error "Task verdict required"
-  | Some (_, post_id) when not (String.equal post_id source.post_id) ->
-    Error "verdict post does not match its payload"
   | Some (source_kind, _) ->
     let* prior = receipt ~owner ~directory source in
     let pending, past, candidate = inspect source_kind source state in

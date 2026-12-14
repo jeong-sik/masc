@@ -286,3 +286,22 @@ module Claim :
     (unit -> (bool, 'a2) result) -> (unit -> ('a1, 'a2) result) -> ('a1
     option, 'a2) result
  end
+
+module VerdictProducer :
+ sig
+  type spelling =
+  | Exact
+  | Padded
+  | Blank
+
+  val classify : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 -> 'a1 -> spelling
+
+  type 'name route =
+  | Deliver of 'name
+  | No_queue
+  | Ambiguous
+
+  val resolve : spelling -> 'a1 option -> 'a1 route
+
+  val admissible : bool -> spelling option -> bool
+ end

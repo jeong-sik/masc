@@ -435,6 +435,40 @@ let place ?(history = empty_history) base_path (transfer : P.accepted_transfer) 
     ~base_path ~keeper_name:transfer.to_keeper ~transfer
     ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())
 
+let test_invalid_verdict_input () =
+  let approval = approved "task-alias" and rejection = rejected "needs work" in
+  let edit f = match approval.payload with
+    | Q.Task_outcome row -> {approval with payload=Q.Task_outcome (f row)}
+    | _ -> Alcotest.fail "expected approval" in
+  let inputs =
+    [ edit (fun row -> {row with to_producer = " " ^ keeper_name})
+    ; edit (fun row -> {row with to_producer = ""})
+    ; edit (fun row -> {row with to_verification_id = ""})
+    ; edit (fun row -> {row with to_authority = Masc_domain.Human_operator {operator_id=" "}}) ]
+    @ List.concat_map (fun arrived_at ->
+         [{approval with arrived_at}; {rejection with arrived_at}])
+        [Float.nan; Float.infinity; Float.neg_infinity]
+  in
+  List.iter (fun source ->
+    with_workspace (fun base_path ->
+      let original = prepare_transfer base_path in
+      let before = pending base_path in
+      let transfer = {original with source} in
+      let target = transfer.to_keeper in
+      Alcotest.(check bool) "direct verdict refused" true (Result.is_error (send base_path source));
+      Alcotest.(check bool) "original pending source unchanged" true (before = pending base_path);
+      Alcotest.(check bool) "transfer preflight refused" true
+        (Result.is_error (P.check_fresh_transfer_result ~history:empty_history ~base_path
+                            ~keeper_name:target ~transfer));
+      Alcotest.(check bool) "target commit refused" true (Result.is_error (place base_path transfer));
+      Alcotest.(check bool) "no target state installed" false
+        (ok (P.durable_state_exists_result ~base_path ~keeper_name:target));
+      ignore (ok (place base_path original));
+      Alcotest.(check bool) "a different recipient can accept a valid approval" true
+        (List.map (fun (s : S.pending_selection) -> s.source)
+           (S.pending_selections (ok (P.load_state_result ~base_path ~keeper_name:target)))
+         = [original.source]))) inputs
+
 let test_reverse_before_ledger_repair verdict () =
   with_workspace (fun base_path ->
     let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
@@ -877,6 +911,8 @@ let () =
           test_archived_completion
       ; Alcotest.test_case "operation ids belong to the sending keeper" `Quick test_operation_owner
       ; Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
+      ; Alcotest.test_case "unusable verdict cannot authorize publication or transfer"
+          `Quick test_invalid_verdict_input
       ; Alcotest.test_case "invalid outgoing identity" `Quick test_bad_transfer_sender
       ; Alcotest.test_case "target rename needs independent confirmation" `Quick test_transfer_directory_barrier ]
     ; "owner",

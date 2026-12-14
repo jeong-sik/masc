@@ -625,6 +625,11 @@ let test_private_jsonl_window_matches_the_whole_read () =
   test_window_prefix ();
   List.iter compare_window_with_rows
     [ ""; "\n"; "{\"torn\":"; "a\n\n \nb\n"; String.make 70_000 'c' ^ "\n" ^ "d\n" ];
+  List.iter
+    (fun size ->
+       let line = String.make size 'x' in
+       compare_window_with_rows (line ^ "\na\nlast\n" ^ line))
+    [ 4095; 4096; 4097; 65_535; 65_536; 65_537 ];
   let state = Random.State.make [| 43_413 |] in
   for _ = 1 to 40 do
     compare_window_with_rows (random_window_store state)

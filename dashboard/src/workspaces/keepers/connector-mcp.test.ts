@@ -35,18 +35,26 @@ describe('Recorded MCP tool results', () => {
     resetAuthStateForTests()
   })
 
-  it('offers a comparison only for a complete successful text diff in the Keeper inspector', () => {
+  it('compares a completed SDK text diff without promoting an unmarked Keeper projection', () => {
     const patch = 'diff --git a/guide.md b/guide.md\n--- a/guide.md\n+++ b/guide.md\n@@ -1 +1 @@\n-Old\n+New\n'
     const call = { tool: 'github_pull_request_read', input: { method: 'get_diff', pullNumber: 78 } }
-    const view = inspect(patch, call)
+    const block = { type: 'text', text: patch, annotations: { audience: ['user'] } }
+    const result = { content: [block] }
+    const view = inspect(result, call)
     fireEvent.click(view.getByRole('button', { name: '나란히 보기' }))
     expect(view.getByText('변경 전')).toBeTruthy()
     expect(view.getByText('변경 후')).toBeTruthy()
     expect(view.getByText('guide.md')).toBeTruthy()
     view.unmount()
-    for (const fields of [{ result_bytes: patch.length + 1 }, { disposition: 'failed' }] as const) {
-      const skipped = inspect(patch, { ...call, ...fields })
+    for (const [output, fields] of [
+      [patch, {}],
+      [{ content: [{ ...block, annotations: { audience: ['assistant'] } }] }, {}],
+      [JSON.stringify(result), { result_bytes: JSON.stringify(result).length + 1 }],
+      [result, { disposition: 'failed' }],
+    ] as const) {
+      const skipped = inspect(output, { ...call, ...fields })
       expect(skipped.queryByRole('button', { name: '나란히 보기' })).toBeNull()
+      expect(skipped.queryByRole('button', { name: 'Diff 복사' })).toBeNull()
       skipped.unmount()
     }
   })

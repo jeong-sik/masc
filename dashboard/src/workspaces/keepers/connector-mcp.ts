@@ -27,8 +27,9 @@ function projectedValue(text: string, options: ProjectionOptions): unknown {
   const prefix = 'structuredContent: '
   try {
     if (last.startsWith(prefix)) return JSON.parse(last.slice(prefix.length))
-    const native = options.plainText?.(text)
-    if (native) return native
+    // A bare Keeper projection has lost the block's audience. Do not
+    // promote it or parse a line of code as a separate JSON response.
+    if (options.plainText?.(text)) return null
     const first = lines.findIndex(line => {
       const trimmed = line.trim()
       return trimmed.startsWith('{') || (trimmed.startsWith('[') && !keeperSummary(trimmed))

@@ -56,13 +56,15 @@ describe('Reviewing a recorded GitHub change', () => {
       expect(result).toMatchObject({ kind: 'changes', files: [{ filename: 'show.ts', patch: text }] })
       expect(result?.kind === 'changes' && result.files).toHaveLength(1)
     }
-    check(text)
-    check(JSON.stringify({ jsonrpc: '2.0', id: 1, result: sdk }))
+    expect(connectorResult('github_pull_request_read', text, request)).toBeNull()
+    const payload = JSON.stringify({ jsonrpc: '2.0', id: 1, result: sdk })
+    check(payload)
     check(JSON.stringify({ ...sdk, structuredContent: { diff: text } }))
     check(text + '\nstructuredContent: ' + JSON.stringify({ diff: text }))
-    expect(connectorResult('github_get_pr_diff', text)).toMatchObject({ kind: 'changes' })
-    expect(connectorResult('github_pull_request_read', text, '{"method":"get_reviews"}')).toBeNull()
-    expect(connectorResult('github_get_pr_info', text)).toBeNull()
+    expect(connectorResult('github_get_pr_diff', text)).toBeNull()
+    expect(connectorResult('github_get_pr_diff', payload)).toMatchObject({ kind: 'changes' })
+    expect(connectorResult('github_pull_request_read', payload, '{"method":"get_reviews"}')).toBeNull()
+    expect(connectorResult('github_get_pr_info', payload)).toBeNull()
     expect(connectorResult('github_pull_request_read', '@@ -1 +1 @@\n-a', request)).toBeNull()
     expect(connectorResult('github_pull_request_read', text + '\nstructuredContent: {}', request)).toBeNull()
     expect(connectorResult('github_pull_request_read', 'MCP resource reference: {"uri":"note:a"}\n' + text, request)).toBeNull()
@@ -259,7 +261,8 @@ describe('Reviewing a recorded GitHub change', () => {
     const first = mail('a')
     const second = mail('b')
     const diff = first + '\r\n' + second + '-- \r\n2.50.0\r\n\r\n'
-    expect(connectorResult('github_get_pr_diff', diff)).toMatchObject({
+    const sdk = JSON.stringify({ content: [{ type: 'text', text: diff }] })
+    expect(connectorResult('github_get_pr_diff', sdk)).toMatchObject({
       files: [{ patch: first.slice(first.indexOf('diff --git')) }, { patch: second.slice(second.indexOf('diff --git')) }],
     })
     const writeText = vi.fn().mockResolvedValue(undefined)

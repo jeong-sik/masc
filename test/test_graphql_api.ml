@@ -317,6 +317,12 @@ let test_enum_exhaustiveness () =
       , [ "STEER"; "NOW"; "AT_TICK"; "CARRY" ] )
     ; ( "RuntimeAssignmentSource"
       , [ "EXPLICIT"; "DEFAULT" ] )
+    ; ( "RuntimeAttemptFailure"
+      , [ "SERVER_ERROR"
+        ; "PROVIDER_CAPACITY"
+        ; "NETWORK_TRANSIENT"
+        ; "PROVIDER_TIMEOUT"
+        ] )
     ; ( "RuntimeQuotaRestCause"
       , [ "PAYMENT_REFUSED"; "PROVIDER_QUOTA_REFUSED"; "USAGE_READ" ] )
     ; ( "RuntimeStorePartialReason"
@@ -2374,7 +2380,13 @@ let test_runtime_resolved_query () =
            Runtime_quota_window.note_exhausted
              ~scope:(Runtime_instance.quota_scope_of_runtime rt)
              ~source:Runtime_quota_window.Provider_quota_refused
-             ~resets_at
+             ~resets_at;
+           Runtime_candidate_backpressure.note_failed_attempt
+             ~candidate:rt.candidate_backpressure
+             ~failure:Runtime_candidate_backpressure.Provider_timeout
+             ~recorded_by:
+               (Runtime_candidate_backpressure.keeper_recorder
+                  ~keeper_name:"assigned")
        | None -> Alcotest.fail "rr_codex.sol should be loaded");
       let query =
         {|{
@@ -2402,6 +2414,7 @@ let test_runtime_resolved_query () =
                 isDefault
                 lastAnsweredAt
                 quotaRest { cause resetStated until }
+                failedAttempt { notedAt failure recordedBy }
               }
               lanes { laneId runtimeIds declared }
               media { visionReader imageGenerator }
@@ -2496,6 +2509,8 @@ let test_runtime_resolved_query () =
         (Option.is_some (claude_row |> member "lastAnsweredAt" |> to_float_option));
       Alcotest.(check bool) "rr_claude.sonnet has no quotaRest" true
         (member "quotaRest" claude_row = `Null);
+      Alcotest.(check bool) "rr_claude.sonnet has no failedAttempt" true
+        (member "failedAttempt" claude_row = `Null);
       let codex_row =
         List.find
           (fun x -> member "runtimeId" x |> to_string = "rr_codex.sol")
@@ -2515,6 +2530,16 @@ let test_runtime_resolved_query () =
         (quota_rest |> member "resetStated" |> to_bool);
       Alcotest.(check (float 0.001)) "rr_codex.sol quotaRest until" resets_at
         (quota_rest |> member "until" |> to_float);
+      let failed_attempt = member "failedAttempt" codex_row in
+      Alcotest.(check bool) "rr_codex.sol failedAttempt notedAt is positive"
+        true
+        (failed_attempt |> member "notedAt" |> to_float > 0.0);
+      Alcotest.(check string) "rr_codex.sol failedAttempt failure"
+        "PROVIDER_TIMEOUT"
+        (failed_attempt |> member "failure" |> to_string);
+      Alcotest.(check string) "rr_codex.sol failedAttempt recordedBy"
+        "assigned"
+        (failed_attempt |> member "recordedBy" |> to_string);
       let exact_typename =
         resolved |> member "exactLanes" |> member "__typename" |> to_string
       in

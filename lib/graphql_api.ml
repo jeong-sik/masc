@@ -9594,6 +9594,61 @@ let runtime_quota_rest_typ =
             | Runtime_quota_window.Observed_until at -> at)
       ]
 
+type runtime_attempt_failure =
+  | Runtime_attempt_server_error
+  | Runtime_attempt_provider_capacity
+  | Runtime_attempt_network_transient
+  | Runtime_attempt_provider_timeout
+[@@deriving enumerate]
+
+let runtime_attempt_failure = function
+  | Runtime_candidate_backpressure.Server_error -> Runtime_attempt_server_error
+  | Runtime_candidate_backpressure.Provider_capacity ->
+      Runtime_attempt_provider_capacity
+  | Runtime_candidate_backpressure.Network_transient ->
+      Runtime_attempt_network_transient
+  | Runtime_candidate_backpressure.Provider_timeout ->
+      Runtime_attempt_provider_timeout
+
+let runtime_attempt_failure_name = function
+  | Runtime_attempt_server_error -> "SERVER_ERROR"
+  | Runtime_attempt_provider_capacity -> "PROVIDER_CAPACITY"
+  | Runtime_attempt_network_transient -> "NETWORK_TRANSIENT"
+  | Runtime_attempt_provider_timeout -> "PROVIDER_TIMEOUT"
+
+let runtime_attempt_failure_typ =
+  Schema.enum "RuntimeAttemptFailure"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_attempt_failure_name v) ~value:v)
+         all_of_runtime_attempt_failure)
+
+let runtime_failed_attempt_typ =
+  Schema.obj "RuntimeFailedAttempt"
+    ~fields:
+      [ Schema.field "notedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _
+            (Runtime_candidate_backpressure.Failed_attempt
+               { noted_at; failure = _; recorded_by = _ }) ->
+            noted_at)
+      ; Schema.field "failure"
+          ~typ:(Schema.non_null runtime_attempt_failure_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _
+            (Runtime_candidate_backpressure.Failed_attempt
+               { noted_at = _; failure; recorded_by = _ }) ->
+            runtime_attempt_failure failure)
+      ; Schema.field "recordedBy"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _
+            (Runtime_candidate_backpressure.Failed_attempt
+               { noted_at = _; failure = _; recorded_by }) ->
+            Runtime_candidate_backpressure.recorder_keeper_name recorded_by)
+      ]
+
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
     ~fields:
@@ -9680,6 +9735,11 @@ let runtime_resolved_runtime_typ =
           ~typ:runtime_quota_rest_typ
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.quota_rest)
+      ; Schema.field "failedAttempt"
+          ~typ:runtime_failed_attempt_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.failed_attempt)
       ]
 
 let runtime_resolved_lane_typ =

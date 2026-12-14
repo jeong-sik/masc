@@ -2952,6 +2952,13 @@ type RuntimeAssignmentUnavailable {
   modelId: String!
 }
 
+enum RuntimeAttemptFailure {
+  SERVER_ERROR
+  PROVIDER_CAPACITY
+  NETWORK_TRANSIENT
+  PROVIDER_TIMEOUT
+}
+
 type RuntimeConfigRaw {
   path: String!
   sourceRevision: String!
@@ -3020,6 +3027,12 @@ union RuntimeExactLanesResult = RuntimeExactLanesRead | RuntimeExactLanesUnavail
 
 type RuntimeExactLanesUnavailable {
   reason: String!
+}
+
+type RuntimeFailedAttempt {
+  notedAt: Float!
+  failure: RuntimeAttemptFailure!
+  recordedBy: String!
 }
 
 type RuntimeFdMetrics {
@@ -3299,6 +3312,7 @@ type RuntimeResolvedRuntime {
   isDefault: Boolean!
   lastAnsweredAt: Float
   quotaRest: RuntimeQuotaRest
+  failedAttempt: RuntimeFailedAttempt
 }
 
 type RuntimeStanding {

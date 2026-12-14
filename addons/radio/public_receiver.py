@@ -38,6 +38,8 @@ HOP_HEADERS = {
     "trailer", "transfer-encoding", "upgrade",
 }
 DISCONNECT = (ClientError, TimeoutError, OSError)
+BREAKS_CHECKED = web.AppKey("radio.receiver.breaks_checked", asyncio.Event)
+SCHEDULE_CHECKED = web.AppKey("radio.receiver.schedule_checked", asyncio.Event)
 
 
 def _response_headers(headers):
@@ -66,6 +68,8 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
         hosts.add(authority + (":443" if public.scheme == "https" else ":80"))
     upstream = f"http://127.0.0.1:{port}"
     app = web.Application(client_max_size=MAX_AGENT_BODY * 2, handler_args={"auto_decompress": False})
+    app[BREAKS_CHECKED] = asyncio.Event()
+    app[SCHEDULE_CHECKED] = asyncio.Event()
     session: ClientSession
     fallback = Continuity()
     observations = count()
@@ -77,8 +81,11 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
         fallback.replace(None)
         try:
             fallback.replace(await asyncio.to_thread(Reserve.load, data))
+            LOG.info("Verified %d station break recordings", len(fallback.reserve.clips))
         except (ValueError, OSError, KeyError):
             LOG.warning("Waiting for approved station breaks")
+        finally:
+            app[BREAKS_CHECKED].set()
 
     async def refresh():
         # The public schedule also warms channels with no listeners. Disabled
@@ -109,11 +116,13 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
             pass
         except (ValueError, KeyError, TypeError):
             LOG.warning("No usable station schedule")
+        finally:
+            app[SCHEDULE_CHECKED].set()
 
-    async def run():
+    async def run(update):
         while True:
+            await update()
             await asyncio.sleep(5)
-            await asyncio.gather(refresh(), load_library())
 
     async def lifespan(_app):
         nonlocal session
@@ -121,14 +130,17 @@ def build_receiver(*, origin: str, port: int, data: Path, clock=time.time):
             connector=TCPConnector(limit=0), cookie_jar=DummyCookieJar(), auto_decompress=False,
             skip_auto_headers={"Content-Type", "Accept-Encoding"}, trust_env=False,
         ) as session:
-            await asyncio.gather(refresh(), load_library())
-            job = asyncio.create_task(run())
+            # Serving the producer and noticing a signoff must not wait for
+            # a full FFmpeg pass through the station's master recordings.
+            jobs = [asyncio.create_task(run(update)) for update in (refresh, load_library)]
             try:
                 yield
             finally:
-                job.cancel()
-                with suppress(asyncio.CancelledError):
-                    await job
+                for job in jobs:
+                    job.cancel()
+                for job in jobs:
+                    with suppress(asyncio.CancelledError):
+                        await job
 
     app.cleanup_ctx.append(lifespan)
 

@@ -124,7 +124,7 @@ class Continuity:
             for cid in set(self.playing) | set(self.tracks) | set(self.last_content):
                 if self.air_at.get(cid, -1) <= seq:
                     self._forget(cid)
-        if seq > self.mode_at:
+        if seq >= self.mode_at:
             self.mode_at = seq
             self.station["mode"] = mode
 
@@ -190,47 +190,56 @@ class Continuity:
     def live(self):
         return self.station.get("mode") == "live"
 
+    def _stop(self, mode, seq, sampled):
+        # A slower origin request can sample AFTER a later request. Only
+        # compare producer clocks where both replies supply one.
+        latest = max(self.sampled_at.values(), default=None)
+        if sampled is not None:
+            self.stopped_at = max(self.stopped_at, sampled)
+            for key in self.channels:
+                if self.sampled_at.get(key, float("-inf")) < sampled:
+                    self._forget(key)
+            if latest is not None and sampled < latest:
+                return False
+            if latest is not None and sampled > latest:
+                seq = max(seq, self.mode_at)
+        self._mode(mode, seq)
+        return self.station.get("mode") == mode and seq >= self.revoked_at
+
     def observe_air(self, data, seq):
         cid = data["channel"]["id"]
         mode = data["mode"]
         sampled = data.get("now")
-        if mode != "live":
-            if sampled is not None:
-                self.stopped_at = max(self.stopped_at, sampled)
-                # Requests on separate connections can reach the producer in
-                # reverse order. Keep newer live samples even from earlier requests.
-                if self.live and any(t > sampled for t in self.sampled_at.values()):
-                    for key in self.channels:
-                        if self.sampled_at.get(key, float("-inf")) <= sampled:
-                            self._forget(key)
-                    return False
-            self._mode(mode, seq)
-        elif sampled is not None and sampled < self.stopped_at:
+        if seq <= self.retired_at.get(cid, -1):
             return False
-        if seq < self.revoked_at or seq <= self.retired_at.get(cid, -1):
+        if mode != "live":
+            return self._stop(mode, seq, sampled)
+        if seq <= self.revoked_at or (sampled is not None and sampled < self.stopped_at):
             return False
         # Two listeners can finish identical requests in either order.
         item = data.get("playing") or {}
         digest = _air_content(data)
-        if (seq <= self.air_at.get(cid, -1)
-                or (sampled is not None and sampled < self.sampled_at.get(cid, float("-inf")))):
-            return (self.station.get("mode") == mode and cid in self.channels and cid not in self.playing
+        last = self.air_at.get(cid, -1)
+        previous = self.sampled_at.get(cid)
+        newer = seq > last
+        if sampled is not None and previous is not None and sampled != previous:
+            newer = sampled > previous
+        if not newer:
+            return (self.live and cid in self.channels and cid not in self.playing
                     and self.last_content.get(cid) == digest)
-        if mode == "live":
-            self._mode(mode, seq)
-        if self.station["mode"] != mode:
+        self._mode(mode, seq)
+        if not self.live:
             return False
         if cid not in self.channels:
             # A live origin can add a channel before the next schedule refresh.
             return seq > self.roster_at
         if sampled is not None:
             self.sampled_at[cid] = sampled
+        seq = max(seq, last)
         self.air_at[cid] = seq
         self.last_content[cid] = digest
         self.playing.pop(cid, None)
         self.tracks.pop(cid, None)
-        if not self.live:
-            return True
         channel = data["channel"]
         if channel.get("enabled") is False:
             self._retire(cid, seq)

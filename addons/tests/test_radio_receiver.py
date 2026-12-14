@@ -18,7 +18,7 @@ for p in (ADDONS, ADDONS / "radio"):
 try:
     from aiohttp import web
     from aiohttp.test_utils import TestClient, TestServer
-    from public_receiver import build_receiver
+    from public_receiver import BREAKS_CHECKED, SCHEDULE_CHECKED, build_receiver
     from receiver_breaks import Continuity, Reserve
 except ModuleNotFoundError as exc:
     if exc.name != "aiohttp":
@@ -71,6 +71,11 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.client = TestClient(TestServer(app))
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
+        await self.ready(app)
+
+    async def ready(self, app):
+        for key in (SCHEDULE_CHECKED, BREAKS_CHECKED):
+            await asyncio.wait_for(app[key].wait(), 5)
 
     def source(self):
         application = web.Application()
@@ -88,6 +93,18 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                     "capabilities": {"sse": True},
                 })
             if req.path == "/on-air":
+                if req.query.get("delay") == "before":
+                    self.pending.set()
+                    await self.release.wait()
+                if req.query.get("song"):
+                    return web.json_response({
+                        "channel": {"id": ch}, "mode": "live", "state": "live", "now": self.now,
+                        "playing": {"kind": "track", "id": "older-song", "track": {"source": "youtube"},
+                                    "started_at": self.start - 1, "ends_at": self.start + 35},
+                    })
+                if req.query.get("cancel"):
+                    return web.json_response({"channel": {"id": ch, "on_schedule": False}, "mode": self.mode,
+                                              "state": "off_schedule", "now": self.now, "playing": None})
                 result = web.json_response({"channel": {"id": ch}, "mode": self.mode, "state": "live",
                                           "now": self.now, "playing": {"kind": "voice", "id": "spoken",
                                           "text": "one live sentence", "ends_at": self.start + 35,
@@ -224,6 +241,33 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         await self.origin.close()
         self.assertIsNone((await (await self.get()).json())["playing"])
 
+    async def test_newer_producer_sample_wins_when_the_first_request_reads_audio_slowly(self):
+        for cancel in (True, False):
+            self.pending.clear()
+            self.release.clear()
+            query = "/on-air?delay=before" + ("&cancel=yes" if cancel else "")
+            slow = asyncio.create_task(self.get(query))
+            try:
+                await asyncio.wait_for(self.pending.wait(), 2)
+                current = await (await self.get("/on-air?song=yes")).json()
+                self.assertEqual(current["playing"]["id"], "older-song")
+                self.now += .25
+                if not cancel:
+                    self.mode = "off"
+            finally:
+                self.release.set()
+            self.assertEqual((await slow).status, 200)
+            await self.origin.close()
+            stopped = await (await self.get()).json()
+            self.assertIsNone(stopped["playing"])
+            self.assertEqual(stopped["state"], "off_schedule" if cancel else "off")
+            if cancel:
+                self.origin = TestServer(self.source(), port=self.port)
+                await self.origin.start_server()
+                self.addAsyncCleanup(self.origin.close)
+                self.now += 1
+                self.assertEqual((await self.get("/station")).status, 200)
+
     async def test_library_parser_measures_exact_approval_snapshot(self):
         import station_breaks
         original_read = station_breaks.read_private_file
@@ -335,11 +379,41 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
                                                      data=self.home, clock=lambda: self.now)))
         await other.start_server()
         self.addAsyncCleanup(other.close)
+        await self.ready(other.app)
         res = await other.get("/on-air", headers=self.address)
         self.assertEqual((await res.json())["playing"]["id"], "spoken")
         await self.origin.close()
         res = await other.get("/on-air", headers=self.address)
         self.assertIsNone((await res.json())["playing"])
+
+    async def test_live_origin_and_schedule_do_not_wait_for_the_audio_probe(self):
+        started, release = threading.Event(), threading.Event()
+        load = Reserve.load
+
+        def slow(path):
+            started.set()
+            if not release.wait(8):
+                raise AssertionError("Audio check blocked the public receiver")
+            return load(path)
+
+        with patch.object(Reserve, "load", side_effect=slow):
+            app = build_receiver(origin="https://radio.example", port=self.port, data=self.home, clock=lambda: self.now)
+            other = TestClient(TestServer(app))
+            self.addAsyncCleanup(other.close)
+            try:
+                await asyncio.wait_for(other.start_server(), 3)
+                self.assertTrue(await asyncio.to_thread(started.wait, 3))
+                await asyncio.wait_for(app[SCHEDULE_CHECKED].wait(), 3)
+                res = await other.get("/on-air", headers=self.address)
+                self.assertEqual((await res.json())["playing"]["id"], "spoken")
+                await self.origin.close()
+                res = await other.get("/on-air", headers=self.address)
+                self.assertIsNone((await res.json())["playing"])
+            finally:
+                release.set()
+            await self.ready(app)
+            res = await other.get("/on-air", headers=self.address)
+            self.assertEqual((await res.json())["playing"]["kind"], "spot")
 
     async def test_live_recovery_during_disk_read_cannot_publish_a_dead_url(self):
         await self.origin.close()

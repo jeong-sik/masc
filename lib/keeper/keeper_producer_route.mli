@@ -16,13 +16,12 @@ type t =
       (** The Keeper's name: the live registry entry's, or the assignee's
           own when only its meta file exists (a stopped Keeper). *)
   | No_keeper
-      (** No live registry entry, and nothing at the Keeper meta path. *)
+      (** No live registry entry, and either the producer cannot name a
+          Keeper or its metadata is absent. *)
 
 val resolve :
   config:Workspace_utils_backend_setup.config -> string -> (t, string) result
-(** [Error] when a file is at the meta path but this binary does not decode
-    it, or the read fails. That Keeper exists and the boot path
-    re-materialises its meta, so the answer is "not now", never
-    {!No_keeper}. The read writes no meta file, so a caller holding a lock may
-    ask it; finding the meta path still creates the keepers folder when it is
-    missing. *)
+(** A registered Keeper in this workspace wins. Only an exact Keeper name
+    can name a metadata file. A file with unreadable contents, an unexpected
+    file type or a different name gives [Error]. The read never creates
+    directories or repairs metadata, including during a locked recheck. *)

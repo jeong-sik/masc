@@ -14,21 +14,21 @@ let resolve ~(config : Workspace_utils_backend_setup.config) producer =
   with
   | Some entry -> Ok (Keeper entry.name)
   | None ->
-    let name = String.trim producer in
-    if String.equal name ""
-    then Ok No_keeper
-    else (
-      match
-        Keeper_meta_store.read_meta_file_path_presence
-          (Keeper_types_profile.keeper_meta_path config name)
-      with
-      | Ok (Keeper_meta_store.Meta_present _) -> Ok (Keeper name)
-      | Ok Keeper_meta_store.Meta_absent -> Ok No_keeper
-      | Ok (Keeper_meta_store.Meta_not_current detail) ->
-        Error
-          (Printf.sprintf
-             "keeper meta for %s is present but this binary does not decode it: %s"
-             name
-             detail)
-      | Error detail -> Error detail)
+    match Keeper_id.Keeper_name.of_string producer with
+    | Error _ -> Ok No_keeper
+    | Ok keeper ->
+      let name = Keeper_id.Keeper_name.to_string keeper in
+      let path =
+        Filename.concat (Workspace.keepers_runtime_dir config)
+          (Keeper_runtime_root_entry.keeper_basename
+             ~keeper_name:name Keeper_runtime_root_entry.Metadata)
+      in
+      match Keeper_meta_store.read_meta_file_path_read_only
+              ~ownership_root:config.base_path path with
+      | Ok None -> Ok No_keeper
+      | Ok (Some meta) when String.equal meta.Keeper_meta_contract.name name ->
+        Ok (Keeper name)
+      | Ok (Some _) -> Error ("keeper metadata name does not match producer " ^ name)
+      | Error (Keeper_meta_store.Unreadable detail | Invalid_json detail | Not_current detail) ->
+        Error (Printf.sprintf "keeper metadata unavailable for producer %s: %s" name detail)
 ;;

@@ -449,8 +449,14 @@ let test_an_undecodable_meta_that_appears_before_the_lock_keeps_the_task () =
        Alcotest.fail "the first routing read must find no Keeper");
     let meta_path = Masc.Keeper_types_profile.keeper_meta_path config producer in
     Fs_compat.mkdir_p (Filename.dirname meta_path);
-    Out_channel.with_open_text meta_path (fun out -> output_string out "[]");
     let before = only_task config in
+    Unix.symlink "missing.json" meta_path;
+    Alcotest.(check bool) "unreadable path blocks release" true
+      (Result.is_error (Wake.release_unroutable_task ~config item));
+    check_pending config 1;
+    Alcotest.(check bool) "no release for unreadable metadata" true (only_task config = before);
+    Unix.unlink meta_path;
+    Out_channel.with_open_text meta_path (fun out -> output_string out "[]");
     (match Wake.release_unroutable_task ~config item with
      | Error _ -> ()
      | Ok (`Superseded | `Release_refused | `Released _) ->
@@ -793,6 +799,29 @@ let test_confirm_exact_approval () =
     Alcotest.(check bool) "other Task survives" true (after.pending_completion_approvals = [other]);
     Alcotest.(check bool) "duplicate confirmation" true (ok (confirm ()) = Approval.Already_retired);
     Alcotest.(check bool) "duplicate confirmation writes nothing" true (read () = after))
+
+let test_unreadable_route_retains_approval () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-malformed-route" in
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id D.Verdict_approved;
+    let pending = approvals config in
+    let path = Masc.Keeper_types_profile.keeper_meta_path config producer in
+    let retained () =
+      reconcile config ~delivered:0 ~retained:1;
+      Alcotest.(check bool) "approval still pending" true (approvals config = pending);
+      Alcotest.(check int) "no delivery to a different Keeper" 0 (List.length (queue config));
+      check_done config
+    in
+    Unix.symlink "missing-meta.json" path;
+    retained ();
+    Unix.unlink path;
+    let other = ok (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String "other"])) in
+    ok (Masc.Keeper_fs.save_json_atomic path (Masc.Keeper_meta_json.meta_to_json other));
+    retained ();
+    persist_producer config;
+    reconcile config ~delivered:1 ~retained:0;
+    check_approved config ~verification_ids:[verification_id] ~authority:system)
 
 let test_approval_route_changes () =
   with_workspace (fun config ->
@@ -1296,6 +1325,8 @@ let () =
       ; Alcotest.test_case "deletion retires an approval snapshot" `Quick test_deleted_approval_snapshot
       ; Alcotest.test_case "acknowledgment retires an approval snapshot" `Quick test_retired_approval_snapshot
       ; Alcotest.test_case "approval confirmation requires the entire verdict" `Quick test_confirm_exact_approval
+      ; Alcotest.test_case "unreadable or mismatched routes retain approval" `Quick
+          test_unreadable_route_retains_approval
       ; Alcotest.test_case "an approval route can appear before confirmation" `Quick test_approval_route_changes
       ; Alcotest.test_case "contradictory tasks retain an approval" `Quick test_approval_task_conflicts
       ; Alcotest.test_case "approval boot recovery" `Quick

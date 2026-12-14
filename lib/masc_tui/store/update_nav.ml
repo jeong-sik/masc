@@ -4078,11 +4078,30 @@ let code_fuzzy_matches ~query (m : Model.t) : string list =
            if c <> 0 then c else String.compare p1 p2)
     |> List.map snd
 
+(* A service held under an account other than [default], or with an account
+   whose catalog does not read, lists each of its accounts on a row of its own
+   under the service's row. Refreshing and disconnecting then happen on an
+   account's row, since the service's row reaches [default] alone. The switch
+   is the service's on every row. *)
+type identity_service_accounts =
+  | Default_only  (** The service's row acts on [default]. *)
+  | Account_rows_follow
+      (** Refresh and disconnect on the service's row reach no account; a
+          login there still starts [default], the account it names. *)
+  | Accounts_unlisted of string
+      (** The service's row acts on [default]; the account folders did not list. *)
+
 type keeper_identity_entry =
   | Identity_oauth of {
       provider : string;
       label : string;
       attached : bool;
+      enabled : bool option;
+      accounts : identity_service_accounts;
+    }
+  | Identity_oauth_account of {
+      provider : string;
+      account : Wire_keeper_context.oauth_attached_account;
       enabled : bool option;
     }
   | Identity_github
@@ -4102,6 +4121,19 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
   | None -> ());
   let seen = Hashtbl.create 8 in
   let acc = ref [] in
+  let push_service ~provider ~label ~attached ~enabled ~accounts =
+    let apart = Wire_keeper_context.accounts_apart accounts in
+    let accounts =
+      match accounts, apart with
+      | Wire_keeper_context.Accounts_unlisted problem, _ -> Accounts_unlisted problem
+      | Wire_keeper_context.Accounts_listed _, [] -> Default_only
+      | Wire_keeper_context.Accounts_listed _, _ :: _ -> Account_rows_follow
+    in
+    acc := Identity_oauth { provider; label; attached; enabled; accounts } :: !acc;
+    List.iter
+      (fun account -> acc := Identity_oauth_account { provider; account; enabled } :: !acc)
+      apart
+  in
   (match Observed.to_option m.keeper_context.oauth_providers with
   | Some snap ->
       List.iter
@@ -4113,10 +4145,12 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
               match att with Some a -> a.attached | None -> false
             in
             let enabled = Option.bind att (fun a -> a.enabled) in
-            acc :=
-              Identity_oauth
-                { provider = p.id; label = p.label; attached; enabled }
-              :: !acc))
+            let accounts =
+              match att with
+              | Some a -> a.accounts
+              | None -> Wire_keeper_context.Accounts_listed []
+            in
+            push_service ~provider:p.id ~label:p.label ~attached ~enabled ~accounts))
         snap.providers
   | None -> ());
   (match Observed.to_option ks.oauth_attached with
@@ -4125,15 +4159,8 @@ let keeper_identity_entries (m : Model.t) ~name : keeper_identity_entry list =
         (fun (a : Wire_keeper_context.oauth_attached_provider) ->
           if not (Hashtbl.mem seen a.provider) then (
             Hashtbl.add seen a.provider ();
-            acc :=
-              Identity_oauth
-                {
-                  provider = a.provider;
-                  label = a.provider_label;
-                  attached = a.attached;
-                  enabled = a.enabled;
-                }
-              :: !acc))
+            push_service ~provider:a.provider ~label:a.provider_label
+              ~attached:a.attached ~enabled:a.enabled ~accounts:a.accounts))
         snap.providers
   | None -> ());
   List.rev (Identity_github :: !acc)
@@ -4263,7 +4290,9 @@ let keeper_enter_plan ~name ~tab (m : Model.t) : enter_plan =
         List.nth_opt entries
           (clamp_index (List.length entries) ks.identity_selected_idx)
       with
-      | Some (Identity_oauth { provider; enabled; _ }) ->
+      | Some
+          ( Identity_oauth { provider; enabled; _ }
+          | Identity_oauth_account { provider; enabled; _ } ) ->
           let next_enabled = not (Option.value ~default:false enabled) in
           Enter_keeper_action
             [
@@ -6590,8 +6619,14 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
       let mark = if is_sel then ">" else " " in
       let tone = if is_sel then Line_selected else Line_plain in
       match entry with
-      | Identity_oauth { provider; label; attached; enabled } ->
-          let st = if attached then "attached" else "unattached" in
+      | Identity_oauth { provider; label; attached; enabled; accounts } ->
+          let held = if attached then "attached" else "unattached" in
+          let st =
+            match accounts with
+            | Default_only -> held
+            | Account_rows_follow -> "per account"
+            | Accounts_unlisted _ -> held ^ " · ⚠ accounts unlisted"
+          in
           let en =
             match enabled with
             | Some true -> "enabled"
@@ -6601,6 +6636,15 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
           push ~tone
             (Printf.sprintf "%s [OAuth] %s (%s) · %s · %s" mark label provider st
                en)
+      | Identity_oauth_account { account; _ } -> (
+          match account with
+          | Wire_keeper_context.Account_held { account; tool_count } ->
+              push ~tone
+                (Printf.sprintf "%s     └ %s · tools: %d" mark account tool_count)
+          | Wire_keeper_context.Account_unreadable { account; problem } ->
+              push
+                ~tone:(if is_sel then Line_selected else Line_warn)
+                (Printf.sprintf "%s     └ %s · ⚠ %s" mark account problem))
       | Identity_github ->
           let gh_s =
             if ks.github_auth_denied then "CanAdmin required (401/403)"
@@ -6643,10 +6687,20 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
   | Some att ->
       List.iter
         (fun (p : Wire_keeper_context.oauth_attached_provider) ->
+          (* [tools] are the default account's catalog. *)
+          let owner =
+            match Wire_keeper_context.accounts_apart p.accounts with
+            | [] -> p.provider
+            | _ :: _ -> p.provider ^ " · " ^ Wire_keeper_context.default_account
+          in
+          (match p.accounts with
+          | Wire_keeper_context.Accounts_unlisted pr ->
+              push ~tone:Line_warn ("  [" ^ p.provider ^ " accounts problem]: " ^ pr)
+          | Wire_keeper_context.Accounts_listed _ -> ());
           if p.tools <> [] then
             push_all
               (wrap_lines ~width:w
-                 (Printf.sprintf "  [%s tools (%d)]: %s" p.provider
+                 (Printf.sprintf "  [%s tools (%d)]: %s" owner
                     (List.length p.tools) (String.concat ", " p.tools)));
           Option.iter
             (fun pr ->

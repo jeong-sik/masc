@@ -3515,15 +3515,16 @@ let execute_post t ~epoch req =
                 ~decode:Wire_keeper_context.decode_oauth_login_result
             in
             Some (Msg.Reply_oauth_login { keeper; result })
-        | Cmd.Post_oauth_identity_refresh { keeper; _ } ->
+        | Cmd.Post_oauth_identity_refresh { keeper; provider; account } ->
             let result = post_ack t ~path ~body in
+            let target = Wire_keeper_context.account_scoped ~provider ~account in
             Some
               (Msg.Reply_oauth_mutation
                  {
                    keeper;
                    label =
-                     Say.make ~ko:"OAuth 도구 새로고침 완료"
-                       ~en:"OAuth tools refreshed";
+                     Say.make ~ko:("OAuth 도구 새로고침 완료: " ^ target)
+                       ~en:("OAuth tools refreshed: " ^ target);
                    result;
                  })
         | Cmd.Post_oauth_identity_switch { keeper; _ } ->
@@ -3537,14 +3538,16 @@ let execute_post t ~epoch req =
                        ~en:"OAuth provider toggled";
                    result;
                  })
-        | Cmd.Post_oauth_disconnect { keeper; _ } ->
+        | Cmd.Post_oauth_disconnect { keeper; provider; account } ->
             let result = post_ack t ~path ~body in
+            let target = Wire_keeper_context.account_scoped ~provider ~account in
             Some
               (Msg.Reply_oauth_mutation
                  {
                    keeper;
                    label =
-                     Say.make ~ko:"OAuth 연결 해제됨" ~en:"OAuth disconnected";
+                     Say.make ~ko:("OAuth 연결 해제됨: " ^ target)
+                       ~en:("OAuth disconnected: " ^ target);
                    result;
                  })
         | Cmd.Post_github_token { keeper; _ } ->

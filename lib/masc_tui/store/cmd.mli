@@ -438,13 +438,17 @@ type post_request =
     }
   | Post_browser_tabs of { client_id : string }
   | Post_oauth_login of { keeper : string; provider : string }
-  | Post_oauth_identity_refresh of { keeper : string; provider : string }
+  | Post_oauth_identity_refresh of {
+      keeper : string;
+      provider : string;
+      account : string;  (** {!Wire_keeper_context.default_account} is sent as no account. *)
+    }
   | Post_oauth_identity_switch of {
       keeper : string;
       provider : string;
       enabled : bool;
     }
-  | Post_oauth_disconnect of { keeper : string; provider : string }
+  | Post_oauth_disconnect of { keeper : string; provider : string; account : string }
   | Post_memory_scene of Wire_wardrobe.scene_request * string
   | Post_keeper_personal_memory_retraction of
       Wire_personal_memory.retraction_request

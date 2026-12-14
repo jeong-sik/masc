@@ -295,6 +295,16 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
   const accountLabel = (prov: KeeperAttachedProvider, account?: string) =>
     account === undefined || account === DEFAULT_ACCOUNT ? prov.provider_label : `${prov.provider_label} ${account} 계정`
 
+  // The accounts known to be held: the listed ones, and `default` when the row
+  // says it is attached, which holds even when the list did not read.
+  const heldAccountsOf = (prov: KeeperAttachedProvider): readonly string[] => [
+    ...new Set([...(prov.attached ? [DEFAULT_ACCOUNT] : []), ...prov.accounts.map(entry => entry.account)]),
+  ]
+
+  // A chip's failure names its account: with several chips the alert alone does not say which one failed.
+  const failureOf = (prov: KeeperAttachedProvider, account: string | undefined, message: string) =>
+    account === undefined ? message : `${accountLabel(prov, account)}: ${message}`
+
   const refreshIdentity = async (prov: KeeperAttachedProvider, account?: string) => {
     const cur = authSession.peek()
     if (!canAdminOperatorKeeper(ownership, cur)) return
@@ -310,7 +320,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       setOauthError(null)
       pushShellToast(`${accountLabel(prov, account)} 도구 목록 갱신`, 'success')
     } else {
-      setOauthError(res.error.message)
+      setOauthError(failureOf(prov, account, res.error.message))
     }
     void loadProviders()
   }
@@ -329,7 +339,7 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
       setOauthError(null)
       pushShellToast(`${accountLabel(prov, account)} 연결 해제됨`, 'success')
     } else {
-      setOauthError(res.error.message)
+      setOauthError(failureOf(prov, account, res.error.message))
     }
     void loadProviders()
   }
@@ -855,6 +865,10 @@ function OperatorKeeperConfigTab(props: KeeperConfigTabProps) {
                       <${AddIdentityAccount}
                         id=${addAccountFormId}
                         providerLabel=${prov.provider_label}
+                        held=${heldAccountsOf(prov)}
+                        heldProblem=${prov.accounts_problem}
+                        apps=${prov.apps}
+                        appsProblem=${prov.apps_problem}
                         onLogin=${(account: string) => {
                           setAddingAccountFor(null)
                           // The form goes; its button is where the operator was.

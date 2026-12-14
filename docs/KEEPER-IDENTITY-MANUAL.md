@@ -434,7 +434,10 @@ A Keeper can hold more than one account of a service, each under a name of
 lowercase letters, digits and `-` (1–24 characters). The first login is the
 `default` account. To add another, open the Keeper's settings → the
 **OAuth 연결** card, press **계정 추가** on the service's row, name the account and
-press **로그인**. Google asks which account to sign in as. Once a service has
+press **로그인**. The name field offers first the names that have an app filed
+but no login yet. A typed name shows which app it logs in with; a name already
+held logs that account in again and replaces its connection. Google asks which
+account to sign in as. Once a service has
 an account besides `default`, each account is a chip on the row with its tool
 count and its own **갱신** (list the tools again) and **해제** (detach).
 

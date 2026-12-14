@@ -130,17 +130,40 @@ let refresh ~now (m : Model.t) =
                  ks.identity_selected_idx)
           with
           | Some
-              (Update_nav.Identity_oauth { provider; attached = true; _ }) ->
+              (Update_nav.Identity_oauth
+                 {
+                   provider;
+                   attached = true;
+                   accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
+                   _;
+                 }) ->
               [
                 Cmd.Http_post
                   {
                     epoch = next.epoch;
                     req =
-                      Cmd.Post_oauth_identity_refresh { keeper; provider };
+                      Cmd.Post_oauth_identity_refresh
+                        { keeper; provider; account = Wire_keeper_context.default_account };
                   };
               ]
+          | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+              [
+                Cmd.Http_post
+                  {
+                    epoch = next.epoch;
+                    req =
+                      Cmd.Post_oauth_identity_refresh
+                        {
+                          keeper;
+                          provider;
+                          account = Wire_keeper_context.oauth_account_name account;
+                        };
+                  };
+              ]
+          (* A service with account rows refreshes on each account's row. *)
           | Some
               ( Update_nav.Identity_oauth { attached = false; _ }
+              | Update_nav.Identity_oauth { accounts = Update_nav.Account_rows_follow; _ }
               | Update_nav.Identity_github )
           | None ->
               [])
@@ -438,6 +461,20 @@ let launch_fusion (m : Model.t) =
       | Nav.Infra ->
           (m, [])
 
+let unbind_oauth ~now ~keeper ~provider ~account ~named m =
+  unbind_on_second_press ~now
+    ~target:(Model.Unbind_oauth_provider { keeper; provider; account })
+    ~ask:
+      (Say.make
+         ~ko:(Printf.sprintf "한 번 더 [U]를 누르면 %s OAuth 연결을 끊습니다" named)
+         ~en:(Printf.sprintf "Press [U] again to disconnect OAuth %s" named))
+    ~sent:
+      (Say.make
+         ~ko:("OAuth 연결 해제 요청: " ^ named)
+         ~en:("Disconnecting OAuth: " ^ named))
+    ~req:(Cmd.Post_oauth_disconnect { keeper; provider; account })
+    m
+
 let unbind_connector ~now (m : Model.t) =
   match active_keeper_for_tab Nav.Keeper_identity m with
   | Some keeper -> (
@@ -453,24 +490,35 @@ let unbind_connector ~now (m : Model.t) =
           (Update_nav.clamp_index (List.length entries)
              ks.identity_selected_idx)
       with
-      | Some (Update_nav.Identity_oauth { provider; _ }) ->
-          unbind_on_second_press ~now
-            ~target:(Model.Unbind_oauth_provider { keeper; provider })
-            ~ask:
+      | Some
+          (Update_nav.Identity_oauth
+             {
+               provider;
+               accounts = Update_nav.Default_only | Update_nav.Accounts_unlisted _;
+               _;
+             }) ->
+          unbind_oauth ~now ~keeper ~provider
+            ~account:Wire_keeper_context.default_account ~named:provider m
+      | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+          let account = Wire_keeper_context.oauth_account_name account in
+          unbind_oauth ~now ~keeper ~provider ~account
+            ~named:(Wire_keeper_context.account_scoped ~provider ~account) m
+      (* The service's row reaches [default] alone: with account rows, each
+         account is disconnected from its own row. *)
+      | Some
+          (Update_nav.Identity_oauth
+             { provider; accounts = Update_nav.Account_rows_follow; _ }) ->
+          ( Model.with_toast ~now ~level:Model.Toast_info
               (Say.make
                  ~ko:
                    (Printf.sprintf
-                      "한 번 더 [U]를 누르면 %s OAuth 연결을 끊습니다" provider)
+                      "%s 은 계정 줄에서 끊습니다. 아래 계정 줄을 골라 [U]를 누르세요" provider)
                  ~en:
                    (Printf.sprintf
-                      "Press [U] again to disconnect OAuth provider %s"
+                      "%s is disconnected per account: pick an account row below and press [U]"
                       provider))
-            ~sent:
-              (Say.make
-                 ~ko:("OAuth 연결 해제 요청: " ^ provider)
-                 ~en:("Disconnecting OAuth provider: " ^ provider))
-            ~req:(Cmd.Post_oauth_disconnect { keeper; provider })
-            m
+              m
+          , [] )
       | Some Update_nav.Identity_github | None -> (m, []))
   | None ->
   if Option.is_some m.nav.overlay || Option.is_some (Model.active_inspector m)
@@ -561,7 +609,9 @@ let entity_approve_or_assign ~now (m : Model.t) =
             (Update_nav.clamp_index (List.length entries)
                ks.identity_selected_idx)
         with
-        | Some (Update_nav.Identity_oauth { provider; enabled; _ }) -> (
+        | Some
+            ( Update_nav.Identity_oauth { provider; enabled; _ }
+            | Update_nav.Identity_oauth_account { provider; enabled; _ } ) -> (
             match
               Rbac.decide m.auth_session Rbac.Admin_only
             with
@@ -822,24 +872,42 @@ let account_login ~now (m : Model.t) =
         Keeper_context_store.get_keeper ~keeper m.keeper_context
       in
       let entries = Update_nav.keeper_identity_entries m ~name:keeper in
+      let default_login provider =
+        ( Model.with_toast ~now ~level:Model.Toast_info
+            (Say.make
+               ~ko:("OAuth 로그인 시작: " ^ provider)
+               ~en:("Starting OAuth login: " ^ provider))
+            m
+        , [
+            Cmd.Http_post
+              { epoch = m.epoch; req = Cmd.Post_oauth_login { keeper; provider } };
+          ] )
+      in
       match
         List.nth_opt entries
           (Update_nav.clamp_index (List.length entries)
              ks.identity_selected_idx)
       with
-      | Some (Update_nav.Identity_oauth { provider; _ }) ->
-          ( Model.with_toast ~now ~level:Model.Toast_info
-              (Say.make
-                 ~ko:("OAuth 로그인 시작: " ^ provider)
-                 ~en:("Starting OAuth login: " ^ provider))
-              m
-          , [
-              Cmd.Http_post
-                {
-                  epoch = m.epoch;
-                  req = Cmd.Post_oauth_login { keeper; provider };
-                };
-            ] )
+      | Some (Update_nav.Identity_oauth { provider; _ }) -> default_login provider
+      | Some (Update_nav.Identity_oauth_account { provider; account; _ }) ->
+          let account = Wire_keeper_context.oauth_account_name account in
+          if String.equal account Wire_keeper_context.default_account then
+            default_login provider
+          else
+            (* The pending login and its status reads carry no account yet, so
+               a login under another account starts from the dashboard. *)
+            ( Model.with_toast ~now ~level:Model.Toast_info
+                (Say.make
+                   ~ko:
+                     (Printf.sprintf
+                        "%s 로그인은 대시보드 Keeper 설정의 OAuth 연결에서 합니다"
+                        (Wire_keeper_context.account_scoped ~provider ~account))
+                   ~en:
+                     (Printf.sprintf
+                        "Log in %s from the OAuth card of the Keeper's settings in the dashboard"
+                        (Wire_keeper_context.account_scoped ~provider ~account)))
+                m
+            , [] )
       | Some Update_nav.Identity_github ->
           let keeper_context =
             Keeper_context_store.start_github_login ~keeper m.keeper_context

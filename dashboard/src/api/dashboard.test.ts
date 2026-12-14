@@ -1726,40 +1726,16 @@ describe('runtime.toml raw config API', () => {
     }
   }
 
-  it('fetches and normalizes the raw runtime.toml source', async () => {
+  it('fetches and normalizes the raw runtime.toml source via Query.runtimeConfigRaw', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({
-        ok: true,
-        path: '/tmp/.masc/config/runtime.toml',
-        file_name: 'runtime.toml',
-        source_text: '[runtime]\ndefault = "runpod_mtp.qwen"\n',
-        source_revision: 'a'.repeat(64),
-        application: {
-          operation: 'read',
-          routing: { status: 'active', requires_restart: false, applied_at: null },
-          keeper_overlay: {
-            status: 'not_configured',
-            requires_restart: false,
-            applied_at: null,
-            configured_count: 0,
-            pending_keys: [],
-            applied_keys: [],
-            preempted_keys: [],
+        data: {
+          runtimeConfigRaw: {
+            path: '/tmp/.masc/config/runtime.toml',
+            sourceText: '[runtime]\ndefault = "runpod_mtp.qwen"\n',
+            sourceRevision: 'a'.repeat(64),
           },
         },
-        keeper_settings: [{
-          key: 'memory_os.librarian_enabled',
-          env: 'MASC_KEEPER_MEMORY_OS_LIBRARIAN',
-          configured_value: 'invalid',
-          source: 'env',
-          effective_value: null,
-          effective_error: 'expected a boolean',
-          applied_at: null,
-          application_status: 'invalid',
-          consumers: ['Keeper_memory_os'],
-        }],
-        provider_protocols: providerProtocols,
-        reserved_provider_ids: [...runtimeReservedProviderIdsFixture],
       }), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
@@ -1769,18 +1745,13 @@ describe('runtime.toml raw config API', () => {
 
     const result = await fetchRuntimeTomlConfig()
 
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/api/v1/runtime/config/raw')
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost')
+    expect(url.pathname).toBe('/graphql')
+    expect(url.searchParams.get('operationName')).toBe('dashboardRuntimeConfigRawQuery')
     expect(result.path).toBe('/tmp/.masc/config/runtime.toml')
     expect(result.file_name).toBe('runtime.toml')
     expect(result.source_text).toContain('[runtime]')
-    expect(result.application?.routing.status).toBe('active')
-    expect(result.application?.keeper_overlay.requires_restart).toBe(false)
-    expect(result.keeper_settings?.[0]).toMatchObject({
-      effective_value: null,
-      effective_error: 'expected a boolean',
-    })
-    expect(result.provider_protocols).toEqual(providerProtocols)
-    expect(result.reserved_provider_ids).toEqual(runtimeReservedProviderIdsFixture)
+    expect(result.source_revision).toBe('a'.repeat(64))
   })
 
   it.each([
@@ -1789,23 +1760,23 @@ describe('runtime.toml raw config API', () => {
     ['non-string id', ['voice', 7]],
     ['empty id', ['voice', '']],
     ['duplicate id', ['voice', 'voice']],
-  ])('rejects %s of reserved provider ids', async (_label, reserved) => {
-    const payload: Record<string, unknown> = {
+  ])('rejects %s of reserved provider ids on save receipt', async (_label, reserved) => {
+    const payload: Record<string, unknown> = committedPayload({
       ok: true,
       path: '/tmp/.masc/config/runtime.toml',
       file_name: 'runtime.toml',
       source_text: '[runtime]\n',
       source_revision: 'a'.repeat(64),
-      reloaded: false,
       provider_protocols: providerProtocols,
-    }
-    if (reserved !== undefined) payload.reserved_provider_ids = reserved
+    })
+    if (reserved === undefined) delete payload.reserved_provider_ids
+    else payload.reserved_provider_ids = reserved
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })))
 
-    await expect(fetchRuntimeTomlConfig()).rejects.toThrow(/reserved provider id/)
+    await expect(saveRuntimeTomlConfig('[runtime]\n', 'a'.repeat(64), { expectedSourcePath: '/tmp/.masc/config/runtime.toml' })).rejects.toThrow(/reserved provider id/)
   })
 
   it.each([
@@ -1820,22 +1791,22 @@ describe('runtime.toml raw config API', () => {
       ...providerProtocols[0],
       client_owned: true,
     }]],
-  ])('rejects %s from the backend protocol inventory', async (_label, inventory) => {
-    const payload: Record<string, unknown> = {
+  ])('rejects %s from the backend protocol inventory on save receipt', async (_label, inventory) => {
+    const payload: Record<string, unknown> = committedPayload({
       ok: true,
       path: '/tmp/.masc/config/runtime.toml',
       file_name: 'runtime.toml',
       source_text: '[runtime]\n',
       source_revision: 'a'.repeat(64),
-      reloaded: false,
-    }
-    if (inventory !== undefined) payload.provider_protocols = inventory
+    })
+    if (inventory === undefined) delete payload.provider_protocols
+    else payload.provider_protocols = inventory
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify(payload), {
       status: 200,
       headers: { 'Content-Type': 'application/json' },
     })))
 
-    await expect(fetchRuntimeTomlConfig()).rejects.toThrow(/runtime provider protocol/)
+    await expect(saveRuntimeTomlConfig('[runtime]\n', 'a'.repeat(64), { expectedSourcePath: '/tmp/.masc/config/runtime.toml' })).rejects.toThrow(/runtime provider protocol/)
   })
 
   it('posts the full raw TOML source through source_text', async () => {
@@ -2620,83 +2591,94 @@ describe('fetchRuntimeProviders', () => {
 
 describe('fetchRuntimeModelMetrics', () => {
   it.each([
-    { input_tokens: 1000, cache_read_tokens: 900, sample_count: 1 },
+    { inputTokens: 1000, cacheReadTokens: 900, sampleCount: 1 },
     null,
-    { input_tokens: 0, cache_read_tokens: 0, sample_count: 1 },
-    { input_tokens: 1000, cache_read_tokens: 1001, sample_count: 1 },
+    { inputTokens: 0, cacheReadTokens: 0, sampleCount: 1 },
+    { inputTokens: 1000, cacheReadTokens: 1001, sampleCount: 1 },
   ])('decodes paired cache evidence independently of totals: %j', async (paired) => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
-      models: [{ model_id: 'paired', total_input_tokens: 2000, total_cache_read_tokens: 950, cached_input: paired }],
+      data: {
+        modelsMetrics: {
+          windowMinutes: 30,
+          bucketMinutes: 5,
+          totalEntries: 1,
+          totalErrorEntries: 0,
+          models: [{
+            modelId: 'paired',
+            entryCount: 1,
+            successCount: 1,
+            errorCount: 0,
+            avgTokPerSec: null,
+            p50LatencyMs: null,
+            p95LatencyMs: null,
+            totalInputTokens: 2000,
+            totalOutputTokens: null,
+            totalCacheReadTokens: 950,
+            totalCacheCreationTokens: null,
+            cachedInput: paired,
+            totalCostUsd: null,
+            totalToolCalls: 0,
+            buckets: [],
+          }],
+        },
+      },
     }), { status: 200, headers: { 'Content-Type': 'application/json' } })))
     const result = await fetchRuntimeModelMetrics()
     expect(result.models[0]?.total_input_tokens).toBe(2000)
     expect(result.models[0]?.total_cache_read_tokens).toBe(950)
-    expect(result.models[0]?.cached_input).toEqual(paired?.input_tokens === 1000 && paired.cache_read_tokens === 900 ? paired : null)
+    expect(result.models[0]?.cached_input).toEqual(
+      paired?.inputTokens === 1000 && paired.cacheReadTokens === 900
+        ? { input_tokens: 1000, cache_read_tokens: 900, sample_count: 1 }
+        : null,
+    )
   })
 
-  it('preserves null telemetry fields instead of coercing them to zero', async () => {
-    const rawResponse = {
-      window_minutes: 30,
-      bucket_minutes: 5,
-      total_entries: 1,
-      total_error_entries: 0,
-      models: [
-        {
-          model_id: 'runtime_lane_a1b2c3d4e5f6',
-          entry_count: 1,
-          success_count: 1,
-          usage_sample_count: 0,
-          telemetry_sample_count: 0,
-          usage_missing_count: 1,
-          telemetry_missing_count: 1,
-          coverage_status: 'none',
-          primary_coverage_stage: 'agentCore',
-          primary_coverage_reason: 'missing_usage_and_inference',
-          coverage_reason_counts: [
-            { reason: 'missing_usage_and_inference', count: 1 },
-          ],
-          avg_latency_ms: null,
-          total_input_tokens: null,
-          total_cost_usd: null,
-          recent_entries: [
+  it('preserves null telemetry fields instead of coercing them to zero via Query.modelsMetrics', async () => {
+    const gqlResponse = {
+      data: {
+        modelsMetrics: {
+          windowMinutes: 30,
+          bucketMinutes: 5,
+          totalEntries: 1,
+          totalErrorEntries: 0,
+          models: [
             {
-              ts_unix: 1,
-              outcome: 'success',
-              stop_reason: 'completed',
-              turn_lane: 'text_only',
-              input_tokens: null,
-              output_tokens: null,
-              cache_read_tokens: null,
-              cache_creation_tokens: null,
-              latency_ms: null,
-              cost_usd: null,
-              tools_count: 0,
-              usage_reported: false,
-              telemetry_reported: false,
-              coverage_reason: 'missing_usage_and_inference',
-              coverage_stage: 'agentCore',
-            },
-          ],
-          buckets: [
-            {
-              ts_start: 1,
-              entry_count: 1,
-              success_count: 1,
-              error_count: 0,
-              p50_latency_ms: null,
-              p95_latency_ms: null,
-              error_rate: 0,
-              total_cost_usd: null,
-              cache_hit_ratio: null,
-              cached_input: { input_tokens: 100, cache_read_tokens: 0, sample_count: 2 },
+              modelId: 'runtime_lane_a1b2c3d4e5f6',
+              entryCount: 1,
+              successCount: 1,
+              errorCount: 0,
+              avgTokPerSec: null,
+              p50LatencyMs: null,
+              p95LatencyMs: null,
+              totalInputTokens: null,
+              totalOutputTokens: null,
+              totalCacheReadTokens: null,
+              totalCacheCreationTokens: null,
+              cachedInput: null,
+              totalCostUsd: null,
+              totalToolCalls: 0,
+              buckets: [
+                {
+                  tsStart: 1,
+                  entryCount: 1,
+                  successCount: 1,
+                  errorCount: 0,
+                  p50LatencyMs: null,
+                  p95LatencyMs: null,
+                  errorRate: 0,
+                  totalCostUsd: null,
+                  cacheHitRatio: null,
+                  cachedInput: { inputTokens: 100, cacheReadTokens: 0, sampleCount: 2 },
+                },
+              ],
             },
           ],
         },
-      ],
+      },
     }
 
     const fetchMock = vi.fn().mockResolvedValue(
-      new Response(JSON.stringify(rawResponse), {
+      new Response(JSON.stringify(gqlResponse), {
         status: 200,
         headers: { 'Content-Type': 'application/json' },
       }),
@@ -2704,32 +2686,18 @@ describe('fetchRuntimeModelMetrics', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     const result = await fetchRuntimeModelMetrics()
+    const url = new URL(String(fetchMock.mock.calls[0]?.[0]), 'http://localhost')
+    expect(url.pathname).toBe('/graphql')
+    expect(url.searchParams.get('operationName')).toBe('dashboardRuntimeModelsMetricsQuery')
     const metric = result.models[0]!
 
     expect(metric.model_id).toBe('runtime_lane_a1b2c3d4e5f6')
-    expect(metric.usage_sample_count).toBe(0)
-    expect(metric.telemetry_sample_count).toBe(0)
-    expect(metric.usage_missing_count).toBe(1)
-    expect(metric.telemetry_missing_count).toBe(1)
-    expect(metric.coverage_status).toBe('none')
-    expect(metric.primary_coverage_stage).toBe('agentCore')
-    expect(metric.primary_coverage_reason).toBe('missing_usage_and_inference')
-    expect(metric.coverage_reason_counts).toEqual([
-      { reason: 'missing_usage_and_inference', count: 1 },
-    ])
+    expect(metric.entry_count).toBe(1)
+    expect(metric.success_count).toBe(1)
     expect(metric.total_input_tokens).toBeNull()
+    expect(metric.total_output_tokens).toBeNull()
     expect(metric.total_cost_usd).toBeNull()
-    expect(metric.recent_entries?.[0]?.outcome).toBe('success')
-    expect(metric.recent_entries?.[0]?.stop_reason).toBe('completed')
-    expect(metric.recent_entries?.[0]?.turn_lane).toBe('text_only')
-    expect(metric.recent_entries?.[0]?.input_tokens).toBeNull()
-    expect(metric.recent_entries?.[0]?.cache_read_tokens).toBeNull()
-    expect(metric.recent_entries?.[0]?.cache_creation_tokens).toBeNull()
-    expect(metric.recent_entries?.[0]?.latency_ms).toBeNull()
-    expect(metric.recent_entries?.[0]?.usage_reported).toBe(false)
-    expect(metric.recent_entries?.[0]?.telemetry_reported).toBe(false)
-    expect(metric.recent_entries?.[0]?.coverage_reason).toBe('missing_usage_and_inference')
-    expect(metric.recent_entries?.[0]?.coverage_stage).toBe('agentCore')
+    expect(metric.buckets?.[0]?.p50_latency_ms).toBeNull()
     expect(metric.buckets?.[0]?.p95_latency_ms).toBeNull()
     expect(metric.buckets?.[0]?.cache_hit_ratio).toBeNull()
     expect(metric.buckets?.[0]?.cached_input).toEqual({

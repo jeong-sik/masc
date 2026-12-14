@@ -22,6 +22,14 @@
 import { html } from '../../lib/html'
 import { useManualTabs } from '../../components/primitives/use-manual-tabs'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { graphql } from 'relay-runtime'
+import type {
+  QuotasTabKeeperCostsQuery,
+  QuotasTabKeeperCostsQuery$data,
+} from '../../__generated__/QuotasTabKeeperCostsQuery.graphql'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import {
   apiGet,
   authSession,
@@ -67,7 +75,6 @@ import { loadRunningLaneRuns, readRunningLaneRuns } from './use-running-lane-run
 import { QuotasUsageView } from './quotas-usage-view'
 import { freshnessText, tabFreshness } from './quotas-freshness'
 import {
-  decodeKeeperCostsPayload,
   loadRuntimeResolved,
   RUNTIME_RESOLVED_KEY,
   RUNTIME_RESOLVED_TOPICS,
@@ -81,6 +88,64 @@ import {
   type WorkspaceViewProps,
 } from './types'
 import { parseQuotasView, QUOTAS_VIEWS, quotasPath, ROUTE, type QuotasView } from '../../routes/paths'
+
+/** Distinct from Efficiency's REST `'runtime:keeper-costs:24h'` cache key so
+ *  Quotas's GraphQL `Query.keeperCosts` read (which does not carry `p95_latency_ms`
+ *  yet) never overwrites Efficiency's REST entry. */
+const QUOTAS_KEEPER_COSTS_KEY = 'runtime:quotas:keeper-costs:24h'
+
+const quotasTabKeeperCostsQuery = graphql`
+  query QuotasTabKeeperCostsQuery($windowMinutes: Int!) {
+    keeperCosts(windowMinutes: $windowMinutes) {
+      windowMinutes
+      generatedAt
+      keepers {
+        keeperName
+        sampleCount
+        totalTokens
+        totalCostUsd
+        tokensSamples {
+          reported
+        }
+        costSamples {
+          reported
+          unreported
+        }
+      }
+    }
+  }
+`
+
+function mapQuotasKeeperCosts(
+  data: QuotasTabKeeperCostsQuery$data['keeperCosts'] | null | undefined,
+): Result<KeeperCostsPayload, ApiError> {
+  if (!data || !Array.isArray(data.keepers)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_keeper_costs',
+      message: 'Query.keeperCosts: "keepers" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    window_minutes: data.windowMinutes,
+    generated_at: data.generatedAt,
+    keepers: data.keepers.map((k) => ({
+      keeper_name: k.keeperName,
+      sample_count: k.sampleCount,
+      total_tokens: k.totalTokens ?? null,
+      total_cost_usd: k.totalCostUsd ?? null,
+      total_input_tokens: null,
+      total_output_tokens: null,
+      tokens_reported_samples: k.tokensSamples.reported,
+      cost_reported_samples: k.costSamples.reported,
+      cost_unreported_samples: k.costSamples.unreported,
+      p50_latency_ms: null,
+      p95_latency_ms: null,
+    })),
+  })
+}
 
 const QUOTAS_VIEW_LABEL: Readonly<Record<QuotasView, string>> = {
   now: '지금',
@@ -165,7 +230,7 @@ export function QuotasTab(props: WorkspaceViewProps) {
   const accountsAdminOnly = !canReadOperatorAccounts(session)
   const historyObs = readProviderUsageHistory(providerDays)
   const runtimeMetricsObs = resourceCache.observeKeepingLastValue<RuntimeMetrics24hSnapshot>('runtime:metrics:24h').value
-  const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>('runtime:keeper-costs:24h').value
+  const keeperCostsObs = resourceCache.observe<KeeperCostsPayload>(QUOTAS_KEEPER_COSTS_KEY).value
   const hostInventoryObs = resourceCache.observe<SetupInventoryPayload>(SETUP_INVENTORY_KEY).value
   const laneRunsObs = readRunningLaneRuns()
 
@@ -210,11 +275,16 @@ export function QuotasTab(props: WorkspaceViewProps) {
           { ttlMs: 30_000, topics: ['runtime_metrics', 'model_metrics', 'telemetry'], reason },
         ),
         resourceCache.fetch<KeeperCostsPayload>(
-          'runtime:keeper-costs:24h',
-          (signal) => apiGet<KeeperCostsPayload>('/api/v1/dashboard/keeper-costs?window=1440', {
-            signal,
-            decode: decodeKeeperCostsPayload,
-          }),
+          QUOTAS_KEEPER_COSTS_KEY,
+          async (signal) => {
+            const res = await fetchRelayQuery<QuotasTabKeeperCostsQuery>(
+              quotasTabKeeperCostsQuery,
+              { windowMinutes: 1440 },
+              { signal },
+            )
+            if (!res.ok) return res
+            return mapQuotasKeeperCosts(res.value.keeperCosts)
+          },
           {
             ttlMs: 20_000,
             topics: ['keeper_costs', 'model_metrics', 'keeper_turn_complete', 'cost'],

@@ -1,22 +1,29 @@
 /**
  * Runtime → Tools → 호출 품질
  *
- * Reads `GET /api/v1/dashboard/tool-quality` (lib/dashboard_http_tool_quality.ml)
+ * Reads `Query.toolQuality` via Relay GraphQL (lib/dashboard_http_tool_quality.ml)
  * and shows which tools fail, how often, and why. The TUI shows the same
  * summary on its Quality · Gate · Waiting tab; the dashboard had no view of it.
  */
 
 import { html } from '../../lib/html'
 import { useEffect } from 'react'
+import { graphql } from 'relay-runtime'
+import type {
+  ToolQualityQuery,
+  ToolQualityQuery$data,
+} from '../../__generated__/ToolQualityQuery.graphql'
 import {
-  apiGet,
   authSession,
   canAccessMemberWorkspace,
   resourceCache,
   sessionEpoch,
+  type ApiError,
   type Observed,
   type TimeWindow,
 } from '../../core'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { err, ok, type Result } from '../../lib/result'
 import { DataTable, RefreshButton, type DataTableColumn } from '../../components/primitives'
 import {
   expectOptionalNumberField,
@@ -129,15 +136,130 @@ export function toolQualityCacheKey(win: TimeWindow): string {
   return `runtime:tool-quality:${toolQualityWindowHours(win)}h`
 }
 
+const toolQualityQuery = graphql`
+  query ToolQualityQuery($windowHours: Float) {
+    toolQuality(windowHours: $windowHours) {
+      generatedAt
+      sampling
+      total
+      success
+      failure
+      deferred
+      unsettled
+      malformed
+      successRate
+      byTool {
+        name
+        calls
+        successPct
+        avgMs
+        outputTruncatedCount
+        avgOutputChars
+      }
+      byKeeper {
+        name
+        calls
+        successPct
+      }
+      byRuntime {
+        name
+        calls
+        successPct
+      }
+      failureCategories {
+        category
+        count
+      }
+    }
+  }
+`
+
+function mapToolQualityData(
+  data: ToolQualityQuery$data['toolQuality'] | null | undefined,
+  requestedHours: number,
+): Result<ToolQualityPayload, ApiError> {
+  if (
+    !data
+    || !Array.isArray(data.byTool)
+    || !Array.isArray(data.byKeeper)
+    || !Array.isArray(data.byRuntime)
+    || !Array.isArray(data.failureCategories)
+  ) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_tool_quality',
+      message: 'Query.toolQuality 응답 형식이 올바르지 않습니다.',
+      retryable: false,
+    })
+  }
+  let window_hours: number | null
+  switch (data.sampling) {
+    case 'WINDOW_HOURS':
+      window_hours = requestedHours
+      break
+    case 'RECENT_N':
+      window_hours = null
+      break
+    default:
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_tool_quality',
+        message: `알 수 없는 toolQuality.sampling 값: ${String(data.sampling)}`,
+        retryable: false,
+      })
+  }
+  return ok({
+    generated_at: data.generatedAt,
+    window_hours,
+    sample_limit: null,
+    total: data.total,
+    success: data.success,
+    failure: data.failure,
+    deferred: data.deferred,
+    unsettled: data.unsettled,
+    malformed: data.malformed,
+    success_rate: data.successRate,
+    by_tool: data.byTool.map((row) => ({
+      name: row.name,
+      calls: row.calls,
+      success_pct: row.successPct,
+      avg_ms: row.avgMs,
+      output_truncated_count: row.outputTruncatedCount,
+      avg_output_chars: row.avgOutputChars,
+    })),
+    by_keeper: data.byKeeper.map((row) => ({
+      name: row.name,
+      calls: row.calls,
+      success_pct: row.successPct,
+    })),
+    by_runtime: data.byRuntime.map((row) => ({
+      name: row.name,
+      calls: row.calls,
+      success_pct: row.successPct,
+    })),
+    failure_categories: data.failureCategories.map((row) => ({
+      category: row.category,
+      count: row.count,
+    })),
+  })
+}
+
 export function loadToolQuality(win: TimeWindow, reason: 'mount' | 'sse' | 'manual' = 'mount') {
   if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
   const hours = toolQualityWindowHours(win)
   return resourceCache.fetch<ToolQualityPayload>(
     toolQualityCacheKey(win),
-    (signal) => apiGet<ToolQualityPayload>(
-      `/api/v1/dashboard/tool-quality?window_hours=${hours}`,
-      { signal, decode: decodeToolQualityPayload },
-    ),
+    async (signal) => {
+      const res = await fetchRelayQuery<ToolQualityQuery>(
+        toolQualityQuery,
+        { windowHours: hours },
+        { signal },
+      )
+      if (!res.ok) return res
+      return mapToolQualityData(res.value.toolQuality, hours)
+    },
     // The server keeps its own answer for 30 s; asking sooner returns the same.
     { ttlMs: 30_000, topics: ['tool_metrics', 'tools'], reason },
   )

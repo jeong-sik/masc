@@ -17,6 +17,7 @@ import {
   stripAnsi,
   type ActiveKeeperOAuthFlow,
 } from '../core'
+import { resetRelayEnvironmentForTest } from '../core/relay-environment'
 import {
   buildLaneUnifiedDiff,
   deleteLaneFromToml,
@@ -67,6 +68,67 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+function graphqlOp(url: string): string | null {
+  if (!url.includes('/graphql?')) return null
+  return new URL(url, 'http://localhost').searchParams.get('operationName')
+}
+
+function emptyProbeGql() {
+  return {
+    data: {
+      runtimeProbe: {
+        generatedAt: '2026-12-01T00:00:00Z',
+        cacheTtlSec: 30,
+        cacheAgeSec: 0,
+        cacheHit: true,
+        refreshState: 'FRESH',
+        probe: {
+          status: 'OK',
+          probeOk: true,
+          summary: { runtimes: 0, probed: 0, reachable: 0, failed: 0, skipped: 0, defaultRuntimeId: null },
+          providers: [],
+          errors: [],
+          observations: [],
+          limitations: [],
+        },
+      },
+    },
+  }
+}
+
+function configRawGql(path: string, sourceRevision: string, sourceText: string) {
+  return {
+    data: {
+      runtimeConfigRaw: {
+        path,
+        sourceRevision,
+        sourceText,
+      },
+    },
+  }
+}
+
+function setupInventoryCodexGql(displayName: string) {
+  return {
+    data: {
+      setupInventory: {
+        defaultRuntimeId: null,
+        integrations: [{
+          integrationId: 'codex_subscription',
+          displayName,
+          protocol: null,
+          origin: 'RUNTIME_CONFIG',
+          setupSupport: 'EXISTING_BINDING',
+          enabled: true,
+          credentialKind: 'FILE',
+          configuredRuntimeIds: [],
+        }],
+        accountEmails: [],
+      },
+    },
+  }
 }
 
 function sseResponse(events: readonly { event: string; data: unknown }[]): Response {
@@ -155,6 +217,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
   beforeEach(() => {
     originalFetch = globalThis.fetch
     resetAuthStateForTests()
+    resetRelayEnvironmentForTest()
     authSession.value = makeSignedInSession({
       role: 'admin',
       authMethods: { google: false, github: false, local_operator: true },
@@ -174,6 +237,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
     container.remove()
     releaseAllViewStreams()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
   })
@@ -195,8 +259,12 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
         requests.push(url)
         return jsonResponse({ error: 'runtime write fixture' }, status)
       }
-      if (url === '/api/v1/runtime/config/raw') {
-        return jsonResponse({ path: '/fixture/runtime.toml', source_revision: revision, source_text: SAMPLE_RUNTIME_TOML })
+      const op = graphqlOp(url)
+      if (op === 'LanesTabRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/fixture/runtime.toml', revision, SAMPLE_RUNTIME_TOML))
+      }
+      if (op === 'LanesTabRuntimeProbeQuery') {
+        return jsonResponse(emptyProbeGql())
       }
       if (url === '/api/v1/runtime/resolved') {
         return jsonResponse({ config_path: '/fixture/runtime.toml', default_route: 'coding', default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, runtimes: [], assignments: [] })
@@ -276,16 +344,12 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
           assignments: [],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ refresh_state: 'fresh', cache_hit: true, probe: { providers: [] } })
+      const op = graphqlOp(url)
+      if (op === 'LanesTabRuntimeProbeQuery') {
+        return jsonResponse(emptyProbeGql())
       }
-      if (url === '/api/v1/runtime/config/raw' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({
-          ok: true,
-          source_revision: shaRev,
-          path: '/ws/masc/.masc/runtime.toml',
-          source_text: SAMPLE_RUNTIME_TOML,
-        })
+      if (op === 'LanesTabRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/ws/masc/.masc/runtime.toml', shaRev, SAMPLE_RUNTIME_TOML))
       }
       if (url === '/api/v1/runtime/config/raw/preview' && init?.method === 'POST') {
         previewBodies.push(JSON.parse(String(init.body)))
@@ -441,11 +505,12 @@ candidates = ["safe.model"]
       if (url === '/api/v1/runtime/resolved') {
         return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ refresh_state: 'fresh', cache_hit: true, probe: { providers: [] } })
+      const op = graphqlOp(url)
+      if (op === 'LanesTabRuntimeProbeQuery') {
+        return jsonResponse(emptyProbeGql())
       }
-      if (url === '/api/v1/runtime/config/raw' && (!init?.method || init.method === 'GET')) {
-        return jsonResponse({ ok: true, source_revision: shaRev, path: '/ws/runtime.toml', source_text: SAMPLE_RUNTIME_TOML })
+      if (op === 'LanesTabRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/ws/runtime.toml', shaRev, SAMPLE_RUNTIME_TOML))
       }
       if (url === '/api/v1/runtime/config/raw/preview' && init?.method === 'POST') {
         return jsonResponse({
@@ -504,23 +569,24 @@ candidates = ["safe.model"]
     let readUnavailable = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      const op = graphqlOp(url)
       if (url === '/api/v1/runtime/config/raw/preview') {
         return new Promise<Response>((resolve) => { previewResponses.push(resolve) })
       }
-      if (url === '/api/v1/runtime/config/raw') {
-        if (init?.method === 'POST') {
-          saves.push(JSON.parse(String(init.body)))
-          return jsonResponse({ ok: true })
-        }
+      if (url === '/api/v1/runtime/config/raw' && init?.method === 'POST') {
+        saves.push(JSON.parse(String(init.body)))
+        return jsonResponse({ ok: true })
+      }
+      if (op === 'LanesTabRuntimeConfigRawQuery') {
         if (readUnavailable) return jsonResponse({ error: 'fixture source offline' }, 503)
         if (delayRead) return new Promise<Response>((resolve) => { pendingReads.push(resolve) })
-        return jsonResponse(source)
+        return jsonResponse(configRawGql(source.path, source.source_revision, source.source_text))
       }
       if (url === '/api/v1/runtime/resolved') {
         return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ probe: { providers: [] } })
+      if (op === 'LanesTabRuntimeProbeQuery') {
+        return jsonResponse(emptyProbeGql())
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -571,7 +637,7 @@ candidates = ["safe.model"]
     delayRead = false
     button('강제 프로브').click()
     await vi.waitFor(() => expect(container.textContent).toContain(source.source_revision.slice(0, 12)))
-    pendingReads.shift()!(jsonResponse(old))
+    pendingReads.shift()!(jsonResponse(configRawGql(old.path, old.source_revision, old.source_text)))
     finishPreview(valid())
     await flushUi()
     expect(diff()).toBeNull()
@@ -620,15 +686,19 @@ candidates = ["safe.model"]
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
+      const op = graphqlOp(url)
       if (url === '/api/v1/runtime/config/raw' && init?.method === 'POST') {
         saves.push(JSON.parse(String(init.body)))
         return jsonResponse({ error: 'stale write dispatched' }, 409)
       }
-      if (url === '/api/v1/runtime/config/raw') {
+      if (op === 'LanesTabRuntimeConfigRawQuery' || op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         reads.push(revision)
         const source_text = revision === originalRevision
           ? SAMPLE_RUNTIME_TOML : SAMPLE_RUNTIME_TOML + '# external change\n'
-        return jsonResponse({ path, source_revision: revision, source_text })
+        return jsonResponse(configRawGql(path, revision, source_text))
+      }
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse({ data: { setupInventory: { defaultRuntimeId: null, integrations: [], accountEmails: [] } } })
       }
       if (url === '/api/v1/runtime/config/raw/preview') {
         previews.push(JSON.parse(String(init?.body)))
@@ -648,8 +718,8 @@ candidates = ["safe.model"]
       if (url === '/api/v1/runtime/resolved') {
         return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) {
-        return jsonResponse({ probe: { providers: [] } })
+      if (op === 'LanesTabRuntimeProbeQuery') {
+        return jsonResponse(emptyProbeGql())
       }
       return jsonResponse({})
     })
@@ -752,8 +822,9 @@ candidates = ["safe.model"]
     const priorToast = shellToasts.peek().at(-1)?.id
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/runtime/config/raw') {
-        return jsonResponse({ path: '/fixture/runtime.toml', source_revision, source_text: SAMPLE_RUNTIME_TOML })
+      const op = graphqlOp(url)
+      if (op === 'LanesTabRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/fixture/runtime.toml', source_revision, SAMPLE_RUNTIME_TOML))
       }
       if (url === '/api/v1/runtime/config/assignment') {
         requests.push(JSON.parse(String(init?.body)))
@@ -767,7 +838,7 @@ candidates = ["safe.model"]
           assignments: [{ keeper: 'fixture-keeper', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } }],
         })
       }
-      if (url.startsWith('/api/v1/dashboard/runtime-probe')) return jsonResponse({ probe: { providers: [] } })
+      if (op === 'LanesTabRuntimeProbeQuery') return jsonResponse(emptyProbeGql())
       return jsonResponse({})
     })
     render(html`<${RuntimeWorkspace} subroute="lanes" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
@@ -994,10 +1065,9 @@ candidates = ["safe.model"]
           assignments: [],
         })
       }
-      if (url === '/api/v1/setup/inventory') {
-        return jsonResponse({
-          integrations: [{ id: 'codex_subscription', display_name: 'Codex Subscription', enabled: true, credential_kind: 'login' }],
-        })
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(setupInventoryCodexGql('Codex Subscription'))
       }
       if (url === '/api/v1/auth/provider-accounts') {
         return jsonResponse({
@@ -1010,8 +1080,8 @@ candidates = ["safe.model"]
           integrations: [{ integration_id: 'codex_subscription', display_name: 'Codex Subscription', connect: ['login'], models: ['gpt-5-codex'] }],
         })
       }
-      if (url === '/api/v1/runtime/config/raw') {
-        return jsonResponse({ source_revision: 'b'.repeat(64) })
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/fixture/runtime.toml', 'b'.repeat(64), ''))
       }
       if (
         (url === '/api/v1/setup/host-accounts/login?auth_hints=1' || url === '/api/v1/setup/accounts/login?auth_hints=1')
@@ -1235,12 +1305,12 @@ candidates = ["safe.model"]
       if (url === '/api/v1/runtime/resolved') {
         return jsonResponse({ default_route: 'default', runtimes: [], lanes: [], assignments: [] })
       }
-      if (url === '/api/v1/setup/inventory') {
-        return jsonResponse({
-          integrations: [{
-            id: 'codex_subscription', display_name: 'Codex', enabled: true, credential_kind: 'login',
-          }],
-        })
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(setupInventoryCodexGql('Codex'))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/fixture/runtime.toml', 'b'.repeat(64), ''))
       }
       if (url === '/api/v1/setup/host-accounts/login?auth_hints=1') {
         const signal = init!.signal!
@@ -1319,12 +1389,12 @@ candidates = ["safe.model"]
       if (url === '/api/v1/runtime/resolved') {
         return jsonResponse({ default_route: 'default', runtimes: [], lanes: [], assignments: [] })
       }
-      if (url === '/api/v1/setup/inventory') {
-        return jsonResponse({
-          integrations: [{
-            id: 'codex_subscription', display_name: 'Codex', enabled: true, credential_kind: 'login',
-          }],
-        })
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(setupInventoryCodexGql('Codex'))
+      }
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
+        return jsonResponse(configRawGql('/fixture/runtime.toml', 'b'.repeat(64), ''))
       }
       if (url === '/api/v1/setup/host-accounts/login?auth_hints=1') {
         const body = new ReadableStream<Uint8Array>({

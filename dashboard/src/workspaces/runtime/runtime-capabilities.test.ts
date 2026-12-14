@@ -186,46 +186,48 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }), { headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.pathname === '/api/v1/dashboard/runtime-probe') {
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeProbeQuery') {
         return new Response(JSON.stringify({
-          generated_at: '2026-11-27T01:00:00Z',
-          cache_ttl_sec: 30,
-          cache_age_sec: 1,
-          cache_hit: false,
-          refresh_state: 'fresh',
-          probe: {
-            status: 'ok',
-            probe_ok: true,
-            checked_at: '2026-11-27T01:00:00Z',
-            summary: { runtimes: 2, probed: 2, reachable: 2, failed: 0, skipped: 0, default_runtime_id: 'openai.gpt-4o' },
-            providers: [
-              {
-                runtime_id: 'openai.gpt-4o',
-                provider_id: 'openai',
-                provider_display_name: 'OpenAI',
-                model_id: 'gpt-4o',
-                protocol: 'openai',
-                runtime_kind: 'http',
-                transport: 'http',
-                status: 'reachable',
-                reachable: true,
-                http_status: 200,
-                latency_ms: 120,
-                error: null,
-                checked_at: '2026-11-27T01:00:00Z',
+          data: {
+            runtimeProbe: {
+              generatedAt: '2026-11-27T01:00:00Z',
+              cacheTtlSec: 30,
+              cacheAgeSec: 1,
+              cacheHit: false,
+              refreshState: 'FRESH',
+              probe: {
+                status: 'OK',
+                probeOk: true,
+                summary: { runtimes: 2, probed: 2, reachable: 2, failed: 0, skipped: 0, defaultRuntimeId: 'openai.gpt-4o' },
+                providers: [
+                  {
+                    runtimeId: 'openai.gpt-4o',
+                    transport: 'HTTP',
+                    status: 'REACHABLE',
+                    reachable: true,
+                    httpStatus: 200,
+                    latencyMs: 120,
+                    error: null,
+                    checkedAt: '2026-11-27T01:00:00Z',
+                  },
+                ],
+                errors: [],
+                observations: [],
+                limitations: [],
               },
-            ],
-            errors: [],
-            observations: [],
-            limitations: [],
+            },
           },
         }), { headers: { 'Content-Type': 'application/json' } })
       }
-      if (url.pathname === '/api/v1/runtime/config/raw') {
+      if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeConfigRawQuery') {
         return new Response(JSON.stringify({
-          path: '/cfg/runtime.toml',
-          source_revision: 'rev-media-1',
-          source_text: rawToml,
+          data: {
+            runtimeConfigRaw: {
+              path: '/cfg/runtime.toml',
+              sourceRevision: 'rev-media-1',
+              sourceText: rawToml,
+            },
+          },
         }), { headers: { 'Content-Type': 'application/json' } })
       }
       if (url.pathname === '/api/v1/runtime/config/raw/preview' && init?.method === 'POST') {

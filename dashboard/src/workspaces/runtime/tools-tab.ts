@@ -5,7 +5,7 @@
  *   on /api/v1/tool-metrics/series/stream (snapshot on 7d | 30d).
  * - Unified Plug-in sub-sections (keeps DOM < 600):
  *   1. Tools Catalog (/api/v1/dashboard/tools)
- *   2. Skills (SKILL.md viewer/editor + preview/save/refresh via /api/v1/skills*)
+ *   2. Skills (catalog via GraphQL Query.skills; SKILL.md viewer/editor via /api/v1/skills/editor/*)
  *   3. Gate Connectors bind/unbind (/api/v1/gate/connectors*)
  *   4. Keeper OAuth Tools attach/switch/refresh/disconnect (/api/v1/keepers/oauth/*)
  *   5. MCP Clients (GraphQL Query.mcpClients via Relay)
@@ -36,6 +36,13 @@ import { graphql } from 'relay-runtime'
 import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpClientsQuery.graphql'
 import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
+import type {
+  ToolsTabSkillsQuery,
+  ToolsTabSkillsQuery$data,
+} from '../../__generated__/ToolsTabSkillsQuery.graphql'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import type { ApiError } from '../../core/transport'
+import { err, ok, type Result } from '../../lib/result'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
 import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
@@ -377,7 +384,7 @@ interface SkillSummaryItem {
   readonly identity: { readonly source_id: string; readonly package_id: string; readonly name: string }
   readonly content_revision: string
   readonly description: string
-  readonly body_bytes: number
+  readonly body_bytes: number | null
 }
 
 interface SkillsApiPayload {
@@ -387,6 +394,165 @@ interface SkillsApiPayload {
     readonly skills: readonly SkillSummaryItem[]
     readonly rejections?: readonly unknown[]
   }
+}
+
+const toolsTabSkillsQuery = graphql`
+  query ToolsTabSkillsQuery {
+    skills {
+      __typename
+      ... on SkillCatalogReady {
+        snapshotRevision
+        surfaces {
+          __typename
+          ... on SkillInstructionSurface {
+            reference {
+              identity {
+                sourceId
+                packageId
+                name
+              }
+              contentRevision
+            }
+            bodyBytes
+          }
+          ... on SkillUnavailableSurface {
+            reference {
+              identity {
+                sourceId
+                packageId
+                name
+              }
+              contentRevision
+            }
+            error
+          }
+        }
+        rejections {
+          sourceId
+          packageId
+          kind
+        }
+      }
+      ... on SkillCatalogUnready {
+        state
+      }
+    }
+  }
+`
+
+function mapSkillsCatalogData(
+  data: ToolsTabSkillsQuery$data['skills'] | null | undefined,
+): Result<SkillsApiPayload, ApiError> {
+  if (!data) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_skills_catalog',
+      message: 'Query.skills 응답이 비었습니다.',
+      retryable: false,
+    })
+  }
+  switch (data.__typename) {
+    case 'SkillCatalogReady': {
+      if (!Array.isArray(data.surfaces)) {
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'invalid_skills_catalog',
+          message: 'Query.skills: "surfaces" 는 배열이어야 합니다.',
+          retryable: false,
+        })
+      }
+      const skills: SkillSummaryItem[] = []
+      for (const surface of data.surfaces) {
+        switch (surface.__typename) {
+          case 'SkillInstructionSurface':
+            skills.push({
+              identity: {
+                source_id: surface.reference.identity.sourceId,
+                package_id: surface.reference.identity.packageId,
+                name: surface.reference.identity.name,
+              },
+              content_revision: surface.reference.contentRevision,
+              description: '',
+              body_bytes: surface.bodyBytes,
+            })
+            break
+          case 'SkillUnavailableSurface':
+            skills.push({
+              identity: {
+                source_id: surface.reference.identity.sourceId,
+                package_id: surface.reference.identity.packageId,
+                name: surface.reference.identity.name,
+              },
+              content_revision: surface.reference.contentRevision,
+              description: surface.error,
+              body_bytes: null,
+            })
+            break
+          default: {
+            const _: '%other' = surface.__typename
+            return err({
+              kind: 'decode',
+              status: 200,
+              code: 'invalid_skills_catalog',
+              message: `알 수 없는 SkillSurface 분기: ${String(_)}`,
+              retryable: false,
+            })
+          }
+        }
+      }
+      return ok({
+        state: 'ready',
+        snapshot: {
+          snapshot_revision: data.snapshotRevision,
+          skills,
+          rejections: data.rejections,
+        },
+      })
+    }
+    case 'SkillCatalogUnready': {
+      let state: string
+      switch (data.state) {
+        case 'INVALID_WORKSPACE':
+          state = 'invalid_workspace'
+          break
+        case 'NOT_REGISTERED':
+          state = 'not_registered'
+          break
+        case 'UNINITIALIZED':
+          state = 'uninitialized'
+          break
+        default: {
+          const _: '%future added value' = data.state
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'invalid_skills_catalog',
+            message: `알 수 없는 SkillCatalogUnreadyState 값: ${String(_)}`,
+            retryable: false,
+          })
+        }
+      }
+      return ok({ state })
+    }
+    default: {
+      const _: '%other' = data.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_skills_catalog',
+        message: `알 수 없는 SkillCatalog 분기: ${String(_)}`,
+        retryable: false,
+      })
+    }
+  }
+}
+
+async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApiPayload, ApiError>> {
+  const res = await fetchRelayQuery<ToolsTabSkillsQuery>(toolsTabSkillsQuery, {}, { signal })
+  if (!res.ok) return res
+  return mapSkillsCatalogData(res.value.skills)
 }
 
 interface KeeperOAuthProviderRow {
@@ -752,7 +918,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     if (targetSection === 'skills') {
       return resourceCache.fetch<SkillsApiPayload>(
         'runtime:skills',
-        (signal) => apiGet<SkillsApiPayload>('/api/v1/skills', { signal }),
+        fetchSkillsCatalog,
         { ttlMs: 20_000, topics: ['skills', 'skill_usage', 'skill_activations'], reason },
       )
     }
@@ -1188,7 +1354,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     pushShellToast(`SKILL.md 저장 완료 (${res.value.status ?? 'saved'}).`, 'success')
     const refreshed = await resourceCache.fetch<SkillsApiPayload>(
       'runtime:skills',
-      (signal) => apiGet<SkillsApiPayload>('/api/v1/skills', { signal }),
+      fetchSkillsCatalog,
       { reason: 'manual' },
     )
     if (!mountedRef.current || sessionEpoch.peek() !== startEpoch) return
@@ -1488,7 +1654,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
               <${RefreshButton}
                 onRefresh=${() => resourceCache.fetch<SkillsApiPayload>(
                   'runtime:skills',
-                  (signal) => apiGet<SkillsApiPayload>('/api/v1/skills', { signal }),
+                  fetchSkillsCatalog,
                   { reason: 'manual' },
                 )}
               />
@@ -1512,7 +1678,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                     onClick=${() => void handleOpenSkill(s)}
                   >
                     <span className="mono" title=${s.identity.name} style=${{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>${s.identity.name}</span>
-                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes}B</span>
+                    <span className="mono tnum" style=${{ fontSize: 'var(--fs-11)', color: 'var(--fg-3)', flexShrink: 0 }}>${s.body_bytes !== null ? `${s.body_bytes}B` : '오류'}</span>
                   </button>
                 `)}
           </div>

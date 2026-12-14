@@ -29,8 +29,14 @@
 import { announceRuntimeTomlWritten, announceRuntimeTomlWriteUncertain } from '../../lib/runtime-toml-source-generation'
 import { html } from '../../lib/html'
 import { useEffect, useLayoutEffect, useState, type SyntheticEvent } from 'react'
-import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
-import type { Result } from '../../lib/result'
+import { graphql } from 'relay-runtime'
+import type {
+  PresetsPanelListingQuery,
+  PresetsPanelListingQuery$data,
+} from '../../__generated__/PresetsPanelListingQuery.graphql'
+import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
@@ -53,7 +59,6 @@ import { fieldStyle } from './prompt-styles'
 import {
   AUTOSAVE_PRESET,
   decodePresetDeleted,
-  decodePresetListing,
   decodePresetRestored,
   decodePresetSaved,
   isValidPresetName,
@@ -70,10 +75,66 @@ export const PRESET_LISTING_CACHE_KEY = 'runtime:presets'
 /** Added to a success toast when a list read after the write failed. */
 const LISTS_UNREAD = ' 목록은 다시 읽지 못했어요.'
 
+const presetsPanelListingQuery = graphql`
+  query PresetsPanelListingQuery {
+    presets {
+      presets {
+        name
+        description
+        createdAt
+        overrideCount
+        overrideKeys
+        keepers
+        assignmentCount
+        laneCount
+      }
+      unreadable {
+        name
+        reason
+      }
+    }
+  }
+`
+
+function mapPresetListingData(
+  data: PresetsPanelListingQuery$data['presets'] | null | undefined,
+): Result<PresetListing, ApiError> {
+  if (!data || !Array.isArray(data.presets) || !Array.isArray(data.unreadable)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_preset_listing',
+      message: '프리셋 목록 응답에 presets 또는 unreadable 배열이 없습니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    ok: true,
+    presets: data.presets.map((p) => ({
+      name: p.name,
+      description: p.description,
+      created_at: p.createdAt,
+      override_count: p.overrideCount,
+      override_keys: [...p.overrideKeys],
+      keepers: [...p.keepers],
+      assignment_count: p.assignmentCount,
+      lane_count: p.laneCount,
+    })),
+    unreadable: data.unreadable.map((u) => ({
+      name: u.name,
+      reason: u.reason,
+    })),
+  })
+}
+
 function loadPresetListing(reason: 'mount' | 'manual') {
   return resourceCache.fetch<PresetListing>(
     PRESET_LISTING_CACHE_KEY,
-    (signal) => apiGet<PresetListing>('/api/v1/presets', { signal, decode: decodePresetListing }),
+    async (signal) => {
+      const res = await fetchRelayQuery<PresetsPanelListingQuery>(presetsPanelListingQuery, {}, { signal })
+      if (!res.ok) return res
+      return mapPresetListingData(res.value.presets)
+    },
     { ttlMs: 30_000, topics: ['presets'], reason },
   )
 }

@@ -9,6 +9,7 @@ import {
   resetObserverStateForTests,
   resourceCache,
 } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import * as observer from '../../core/observer'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { HostProvidersPanel } from './host-providers-panel'
@@ -18,6 +19,39 @@ function jsonResponse(body: unknown, status = 200): Response {
     status,
     headers: { 'Content-Type': 'application/json' },
   })
+}
+
+function graphqlOp(url: string): string | null {
+  if (!url.includes('/graphql?')) return null
+  return new URL(url, 'http://localhost').searchParams.get('operationName')
+}
+
+function gqlIntegration(
+  id: string,
+  displayName: string,
+  opts: { readonly enabled?: boolean; readonly setupSupport?: string } = {},
+) {
+  return {
+    integrationId: id,
+    displayName,
+    protocol: null,
+    origin: 'RUNTIME_CONFIG',
+    setupSupport: opts.setupSupport ?? 'EXISTING_BINDING',
+    enabled: opts.enabled ?? true,
+    credentialKind: null,
+    configuredRuntimeIds: [],
+  }
+}
+
+function gqlSetupInventory(
+  integrations: unknown = [gqlIntegration('openai', 'OpenAI')],
+  accountEmails: readonly unknown[] = [],
+) {
+  return { data: { setupInventory: { defaultRuntimeId: null, integrations, accountEmails } } }
+}
+
+function gqlConfigRaw(sourceRevision: string | null) {
+  return { data: { runtimeConfigRaw: { sourceRevision } } }
 }
 
 async function flushUi(ms = 25): Promise<void> {
@@ -37,6 +71,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     resetObserverStateForTests()
     releaseAllViewStreams()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     container = document.createElement('div')
     document.body.appendChild(container)
   })
@@ -46,6 +81,7 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     container.remove()
     releaseAllViewStreams()
     resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
   })
@@ -60,13 +96,14 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         adminPosts.push(url)
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) {
+      const op = graphqlOp(url)
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         hostRawConfigRead = true
-        return jsonResponse({})
+        return jsonResponse(gqlConfigRaw(''))
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
+      if (op === 'SetupInventoryReadQuery') {
         hostInventoryRead = true
-        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full' }] })
+        return jsonResponse(gqlSetupInventory())
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -119,14 +156,12 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         })
         return new Response(stream, { status: 200, headers: { 'Content-Type': 'text/event-stream' } })
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
         inventoryLoaded = true
-        return jsonResponse({
-          integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
-          account_emails: [],
-        })
+        return jsonResponse(gqlSetupInventory())
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-1', content: '' })
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
     }) as typeof fetch
 
@@ -144,12 +179,13 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     expect(loginUrls).toEqual(['/api/v1/setup/host-accounts/login?auth_hints=1'])
   })
 
-  it('surfaces a malformed /api/v1/setup/inventory payload as an alert instead of an empty inventory', async () => {
+  it('surfaces a malformed Query.setupInventory payload as an alert instead of an empty inventory', async () => {
     let integrations: unknown = 'oops'
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/setup/inventory') return jsonResponse({ integrations, account_emails: [] })
-      if (url === '/api/v1/runtime/config/raw') return jsonResponse({ source_revision: 'rev-1' })
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') return jsonResponse(gqlSetupInventory(integrations, []))
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-1'))
       return jsonResponse({})
     }) as typeof fetch
 
@@ -173,18 +209,16 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
   })
 
   it('gives an Admin the host inventory with a CLI login per provider, and sends no admin read for a Worker', async () => {
-    const seenUrls: string[] = []
+    const seenOps: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      seenUrls.push(url)
-      if (url.startsWith('/api/v1/runtime/config/raw')) {
-        return jsonResponse({ source_revision: 'rev-admin-1', content: '[runtime]\n' })
+      const op = graphqlOp(url)
+      if (op) seenOps.push(op)
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
+        return jsonResponse(gqlConfigRaw('rev-admin-1'))
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({
-          integrations: [{ id: 'openai', display_name: 'OpenAI', setup_support: 'full', enabled: true }],
-          account_emails: [],
-        })
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory())
       }
       return jsonResponse({ error: 'unexpected route' }, 404)
     }) as typeof fetch
@@ -198,16 +232,16 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     })
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(true)
-      expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(true)
+      expect(seenOps).toContain('SetupInventoryReadQuery')
+      expect(seenOps).toContain('HostProvidersPanelRuntimeConfigRawQuery')
       expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).not.toBeNull()
       expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).not.toBeNull()
     })
     // The host panel holds no personal accounts: those are Account → 제공자 계정.
     expect(container.querySelector('[data-testid="personal-provider-accounts-section"]')).toBeNull()
 
-    // A Worker skips the CanAdmin setup/inventory and raw config reads and gets no host login.
-    seenUrls.length = 0
+    // A Worker skips the CanAdmin setupInventory and runtimeConfigRaw reads and gets no host login.
+    seenOps.length = 0
     render(null, { container })
     resourceCache.clearAll()
     authSession.value = makeSignedInSession({
@@ -219,8 +253,8 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     })
     render(html`<${HostProvidersPanel} onNavigate=${vi.fn()} onSaved=${vi.fn()} />`, { container })
     await flushUi(50)
-    expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory'))).toBe(false)
-    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw'))).toBe(false)
+    expect(seenOps).not.toContain('SetupInventoryReadQuery')
+    expect(seenOps).not.toContain('HostProvidersPanelRuntimeConfigRawQuery')
     expect(container.querySelector('[data-testid="host-cli-oauth-openai"]')).toBeNull()
     // Nothing of the host panel shows, not even its key button.
     expect(container.querySelector('[data-testid="host-provider-inventory-section"]')).toBeNull()
@@ -235,9 +269,10 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         credentialBodies.push(JSON.parse(String(init.body)))
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-save-1' })
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
+      const op = graphqlOp(url)
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-save-1'))
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory())
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -271,9 +306,10 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
         await pending
         return jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-a' })
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: ['alpha', 'beta'].map((id) => ({ id, display_name: id, enabled: true })), account_emails: [] })
+      const op = graphqlOp(url)
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-a'))
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory(['alpha', 'beta'].map((id) => gqlIntegration(id, id))))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -314,16 +350,14 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
     let revisionReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/setup/inventory')) {
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
         inventoryReads += 1
-        return jsonResponse({
-          integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: inventoryReads === 1 }],
-          account_emails: [],
-        })
+        return jsonResponse(gqlSetupInventory([gqlIntegration('openai', 'OpenAI', { enabled: inventoryReads === 1 })]))
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) {
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         revisionReads += 1
-        return jsonResponse({ source_revision: `rev-sse-${revisionReads}` })
+        return jsonResponse(gqlConfigRaw(`rev-sse-${revisionReads}`))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -363,12 +397,13 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
           ? jsonResponse({ error: 'Connection settings changed. Refresh before applying an API key.' }, 400)
           : jsonResponse({ ok: true })
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) {
+      const op = graphqlOp(url)
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') {
         revisionReads += 1
-        return jsonResponse({ source_revision: revisionReads === 1 ? 'rev-old' : 'rev-new' })
+        return jsonResponse(gqlConfigRaw(revisionReads === 1 ? 'rev-old' : 'rev-new'))
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory())
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -417,10 +452,11 @@ describe('Settings → Providers & Models (HostProvidersPanel)', () => {
       if (url.startsWith('/api/v1/setup/host-accounts/login/host-cancel-1/')) {
         return new Promise<Response>((resolve) => { pending.push(resolve) })
       }
-      if (url.startsWith('/api/v1/setup/inventory')) {
-        return jsonResponse({ integrations: [{ id: 'openai', display_name: 'OpenAI', enabled: true }], account_emails: [] })
+      const op = graphqlOp(url)
+      if (op === 'SetupInventoryReadQuery') {
+        return jsonResponse(gqlSetupInventory())
       }
-      if (url.startsWith('/api/v1/runtime/config/raw')) return jsonResponse({ source_revision: 'rev-cancel-1' })
+      if (op === 'HostProvidersPanelRuntimeConfigRawQuery') return jsonResponse(gqlConfigRaw('rev-cancel-1'))
       return jsonResponse({})
     }) as typeof fetch
 

@@ -1,7 +1,7 @@
 /**
  * Runtime L1 Tab: Prompts
  *
- * - Lists the prompt catalog (`GET /api/v1/prompts`). The prompts an operator
+ * - Lists the prompt catalog (`Query.prompts` via Relay GraphQL). The prompts an operator
  *   writes whole (`primary`) are shown; the pieces the server fills into a
  *   larger text (`fragment`) join the list behind a switch. The Keeper world's
  *   value system (`keeper.worldview`) is one of the primary prompts, and the
@@ -31,7 +31,14 @@
 
 import { html } from '../../lib/html'
 import { useEffect, useMemo, useState, type SyntheticEvent } from 'react'
-import { apiGet, apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type Observed } from '../../core'
+import { graphql } from 'relay-runtime'
+import type {
+  PromptsTabCatalogQuery,
+  PromptsTabCatalogQuery$data,
+} from '../../__generated__/PromptsTabCatalogQuery.graphql'
+import { apiMutate, authSession, canAccessAdmin, canAccessMemberWorkspace, resourceCache, sessionEpoch, type ApiError, type Observed } from '../../core'
+import { fetchRelayQuery } from '../../core/relay-environment'
+import { err, ok, type Result } from '../../lib/result'
 import { MasterDetail } from '../../components/primitives/master-detail'
 import { RefreshButton } from '../../components/primitives'
 import { pushShellToast } from '../../shell/shell-state'
@@ -51,11 +58,11 @@ import { PresetFeedback } from './preset-writes'
 import { fieldStyle } from './prompt-styles'
 import {
   decodeOverrideApplied,
-  decodePromptCatalog,
   type OverrideApplied,
   type PromptCatalog,
   type PromptEntry,
   type PromptOverrideRequest,
+  type PromptSource,
 } from './prompts-wire'
 import type { WorkspaceViewProps } from './types'
 import { failureOutcome } from './write-outcome'
@@ -71,10 +78,149 @@ const SECTIONS: readonly (readonly [Section, string])[] = [
   ['presets', '프리셋'],
 ]
 
+const promptsTabCatalogQuery = graphql`
+  query PromptsTabCatalogQuery {
+    prompts {
+      prompts {
+        key
+        overrideDefaultMoved
+        category
+        operatorSurface
+        authoringIssues {
+          code
+          field
+          value
+          sourceFile
+        }
+        description
+        effective
+        fileValue
+        overrideValue
+        filePath
+        fileExists
+        source
+        hasOverride
+        charCount
+        requiredFile
+        templateVariables
+      }
+      heldBack {
+        key
+        bytes
+        reason
+      }
+    }
+  }
+`
+
+function promptCatalogDecodeError(detail: string): ApiError {
+  return {
+    kind: 'decode',
+    status: 200,
+    code: 'invalid_prompt_catalog',
+    message: `프롬프트 목록 응답이 올바르지 않습니다: ${detail}`,
+    retryable: false,
+  }
+}
+
+function mapPromptOperatorSurface(
+  raw: PromptsTabCatalogQuery$data['prompts']['prompts'][number]['operatorSurface'],
+): PromptEntry['operator_surface'] | null {
+  switch (raw) {
+    case 'PRIMARY':
+      return 'primary'
+    case 'FRAGMENT':
+      return 'fragment'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapPromptSource(
+  raw: PromptsTabCatalogQuery$data['prompts']['prompts'][number]['source'],
+): PromptSource | null {
+  switch (raw) {
+    case 'OVERRIDE':
+      return 'override'
+    case 'FILE':
+      return 'file'
+    case 'MISSING':
+      return 'missing'
+    default: {
+      const _: '%future added value' = raw
+      void _
+      return null
+    }
+  }
+}
+
+function mapPromptCatalogData(
+  data: PromptsTabCatalogQuery$data['prompts'] | null | undefined,
+): Result<PromptCatalog, ApiError> {
+  if (!data || !Array.isArray(data.prompts) || !Array.isArray(data.heldBack)) {
+    return err(promptCatalogDecodeError('prompts 또는 heldBack 배열이 누락되었습니다.'))
+  }
+  const prompts: PromptEntry[] = []
+  for (const item of data.prompts) {
+    const operator_surface = mapPromptOperatorSurface(item.operatorSurface)
+    if (operator_surface === null) {
+      return err(promptCatalogDecodeError(`알 수 없는 operatorSurface: ${String(item.operatorSurface)}`))
+    }
+    const source = mapPromptSource(item.source)
+    if (source === null) {
+      return err(promptCatalogDecodeError(`알 수 없는 source: ${String(item.source)}`))
+    }
+    const authoring_issues: PromptEntry['authoring_issues'][number][] = []
+    for (const issue of item.authoringIssues) {
+      if (issue.code !== 'INVALID_OPERATOR_SURFACE') {
+        return err(promptCatalogDecodeError(`알 수 없는 authoring issue code: ${String(issue.code)}`))
+      }
+      if (issue.field !== 'operator_surface') {
+        return err(promptCatalogDecodeError(`알 수 없는 authoring issue field: ${issue.field}`))
+      }
+      authoring_issues.push({
+        code: 'invalid_operator_surface',
+        field: issue.field,
+        value: issue.value,
+        source_file: issue.sourceFile,
+      })
+    }
+    prompts.push({
+      key: item.key,
+      category: item.category,
+      description: item.description,
+      operator_surface,
+      source,
+      effective: item.effective,
+      file_value: item.fileValue ?? null,
+      override_value: item.overrideValue ?? null,
+      file_path: item.filePath ?? null,
+      override_default_moved: item.overrideDefaultMoved,
+      required_file: item.requiredFile,
+      char_count: item.charCount,
+      template_variables: [...item.templateVariables],
+      authoring_issues,
+    })
+  }
+  const held_back = data.heldBack.map((entry) => ({
+    key: entry.key,
+    bytes: entry.bytes,
+    reason: entry.reason,
+  }))
+  return ok({ prompts, held_back })
+}
+
 function loadPromptCatalog(reason: FetchReason) {
   return resourceCache.fetch<PromptCatalog>(
     PROMPT_CATALOG_CACHE_KEY,
-    (signal) => apiGet<PromptCatalog>('/api/v1/prompts', { signal, decode: decodePromptCatalog }),
+    async (signal) => {
+      const res = await fetchRelayQuery<PromptsTabCatalogQuery>(promptsTabCatalogQuery, {}, { signal })
+      if (!res.ok) return res
+      return mapPromptCatalogData(res.value.prompts)
+    },
     { ttlMs: 30_000, topics: ['prompts'], reason },
   )
 }

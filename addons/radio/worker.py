@@ -53,6 +53,7 @@ from models import (
     TrackSource,
     apple_song_id,
     handle,
+    identity,
     keeper_segment,
     keeper_track,
     load_spotify_toml,
@@ -233,12 +234,13 @@ TOOL_SPECS = {
         "list pending items, approve, air or dismiss an item. Airing requires consent=true. "
         "Use delivery=scripted with air_now=true to send prepared copy to Patchbay for review. "
         "Newsroom members can read calendar with channel and month (YYYY-MM) for dated station material. "
-        "Use read_source with item_id for the publisher's untrusted summary. "
+        "Use leads with channel and pending or approved status for stories in deadline order, "
+        "then read_source with item_id for the publisher's untrusted summary. "
         "The assigned news editor can resolve a checked lead with status=approved, "
         "verified_source=true and an optional recommend_from / recommend_until window in Unix seconds. "
         "Wire leads require checking the source, verified_source=true and original spoken_text.",
         closed({
-            "action": {"type": "string", "enum": ["submit", "list", "calendar", "read_source", "resolve"]},
+            "action": {"type": "string", "enum": ["submit", "list", "calendar", "leads", "read_source", "resolve"]},
             "month": {**STR, "maxLength": 7},
             "edition": {**STR, "maxLength": 64},
             "offset": {"type": "integer", "minimum": 0},
@@ -1341,8 +1343,34 @@ class RadioWorker:
             "items": page, "total": len(rows), "next_offset": after if after < len(rows) else None,
         }
 
+    def _lead_deadlines(self, actor: str | None, args: dict) -> dict:
+        fields(args, ("action", "channel"), ("status", "offset", "limit", "edition"))
+        st = self.config.station
+        ch = st.channel(slug(args["channel"], "channel"))
+        status = require_enum(args.get("status", "pending"), "status", {"pending", "approved"})
+        offset = require_int(args.get("offset", 0), "offset", minimum=0)
+        limit = require_int(args.get("limit", 10), "limit", minimum=1, maximum=100)
+        now = float(self.air.clock())
+        if actor is not None and not st.is_newsroom(actor) and actor != self.air.effective_host(ch, now, st.tz())[0]:
+            raise Refusal("unauthorized_host", "Only the current presenter and newsroom can read leads")
+        feeds = active_sources(self.config.data_dir)
+        if self.config.last_error or not ch.enabled or feeds is None:
+            raise Refusal("source_unavailable", "Check the active channel and news feeds")
+        rows = self.store.lead_deadlines(ch.id, status, now, sources_for_channel(feeds, ch.id))
+        edition = identity("radio-news-leads", ch.id, status, rows)
+        if (offset or "edition" in args) and args.get("edition") != edition:
+            raise Refusal("leads_changed", "Refresh the first page of news leads")
+        page = rows[offset:offset + limit]
+        after = offset + len(page)
+        return {
+            "channel": ch.id, "status": status, "edition": edition, "checked_at": now,
+            "leads": page, "total": len(rows), "next_offset": after if after < len(rows) else None,
+        }
+
     async def _handle_newsroom(self, actor: str | None, args: dict, mark_effect) -> dict:
-        action = require_enum(args["action"], "action", {"submit", "list", "calendar", "read_source", "resolve"})
+        action = require_enum(args["action"], "action", {"submit", "list", "calendar", "leads", "read_source", "resolve"})
+        if action == "leads":
+            return self._lead_deadlines(actor, args)
         recommend = (action == "resolve" and not args.get("air_now", False)
                      and args.get("status") == "approved"
                      and require_bool(args.get("verified_source", False), "verified_source"))
@@ -1354,7 +1382,7 @@ class RadioWorker:
         if action == "calendar":
             return self._calendar_materials(actor, args)
         if {"month", "edition", "offset"}.intersection(args):
-            raise Refusal("invalid_fields", "month, edition and offset are for calendar reads only")
+            raise Refusal("invalid_fields", "month is for calendar reads and only calendar and leads accept pages")
         delivery = None
         if "delivery" in args:
             if action in ("list", "read_source") or args.get("air_now") is not True:

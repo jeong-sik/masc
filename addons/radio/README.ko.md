@@ -103,6 +103,8 @@ python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 893
 radio=(python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-port 8935)
 "${radio[@]}" editorial --channel main
 "${radio[@]}" calendar --channel main --month 2027-01
+"${radio[@]}" news-leads --channel main
+"${radio[@]}" news-leads --channel main --status approved
 "${radio[@]}" news-source --channel main --item-id "$ITEM_ID"
 ```
 
@@ -120,7 +122,14 @@ radio=(python3 scripts/radio-ctl.py --base-path /path/to/masc-workspace --masc-p
   회차가 끝나면 `shift-report`에서 실제 곡과 광고의 송출 횟수를 확인하세요.
 - `channel.news.refresh`가 `null`이면 아직 조회 기록이 없습니다. `unavailable`과 조회 시각도 확인하세요.
   피드 설정을 읽지 못하면 저장된 제목이 보여도 새 출처 확인은 보류됩니다. 설정 복구 후 다시 조회하세요.
-  `leads`에서 고른 기사의 `id`를 `ITEM_ID`에 넣습니다. `news-source`가 `checking`을 반환하면
+- `editorial`에 보이는 최신 기사 세 건보다 먼저 마감되는 소식이 있을 수 있습니다.
+  워커를 업데이트한 다음 `news-leads`로 검토 대기 기사를 마감이 빠른 순서로 확인하세요.
+  검토를 마친 기사는 `--status approved`로 따로 확인합니다.
+  기본 10건, 최대 100건씩 보입니다. `next_offset`이 숫자이면 같은 채널과 상태에서
+  `--offset`과 함께 응답의 `edition`을 `--edition`에 넣습니다.
+  새 기사가 들어오거나 마감이 지나 목록이 바뀌면 첫 페이지부터 확인하세요.
+  조회만으로 기사가 승인되거나 송출되지는 않습니다.
+- `leads`에서 고른 기사의 `id`를 `ITEM_ID`에 넣습니다. `news-source`가 `checking`을 반환하면
   몇 초 뒤 다시 조회하세요. 요약은 발행처가 제공한 참고 자료입니다. 원문에서 발행일과 행사일을
   확인하고, 기사 만료 시각(`expires_at`)이 지나기 전에 진행자가 보도 여부를 결정합니다.
 

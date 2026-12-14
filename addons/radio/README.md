@@ -558,15 +558,27 @@ The `editorial` command displays rotation and news from a single channel
 snapshot. It leaves queued scripts out of the output. Check `channel.enabled`
 when available. A disabled channel can still list saved headlines until the
 next sync, but new source reads stop immediately. An enabled channel can have
-no current host. Choose `MONTH` from `channel.station_calendar.months` and
-`ITEM_ID` from `channel.news.leads`.
+no current host. Choose `MONTH` from `channel.station_calendar.months`.
+Use an `id` from `channel.news.leads` or the `news-leads` output for `ITEM_ID`.
 
 ```bash
 radio=(python3 scripts/radio-ctl.py --base-path "$BASE_PATH" --masc-port "$MASC_PORT")
 "${radio[@]}" editorial --channel main
 "${radio[@]}" calendar --channel main --month "$MONTH"
+"${radio[@]}" news-leads --channel main
+"${radio[@]}" news-leads --channel main --status approved
 "${radio[@]}" news-source --channel main --item-id "$ITEM_ID"
 ```
+
+The overview lists the three newest stories. An older story may expire
+first. Upgrade the worker before using `news-leads`. It lists pending stories
+in deadline order. Pass `--status approved` for approved stories.
+Only the current presenter, newsroom and operator can request these pages
+with `radio_newsroom(action="leads", channel="main")`. A page contains up to
+100 stories (10 by default). Use `next_offset` as `--offset` with the same
+channel, status and returned `--edition` until it is null. If a story expires
+or changes, start again on the first page. Use `news-source` to check a link
+and its publisher summary before deciding whether to air anything.
 
 The overview shows data available on the installed worker. A missing
 forecast or a null news refresh time leaves that check outstanding.

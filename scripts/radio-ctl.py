@@ -202,12 +202,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     calendar.add_argument("--channel", required=True)
     calendar.add_argument("--month", required=True, help="YYYY-MM from editorial")
-    calendar.add_argument("--edition", help="Month edition from editorial or the preceding page")
-    calendar.add_argument("--offset", type=int, help="Use next_offset with its matching edition")
-    calendar.add_argument("--limit", type=int, help="Recordings per page (1 to 100, default 10)")
+    leads = sub.add_parser("news-leads", help="Show sourced stories, earliest deadline first")
+    leads.add_argument("--channel", required=True)
+    leads.add_argument("--status", choices=("pending", "approved"), default="pending")
+    for pages in (calendar, leads):
+        pages.add_argument("--edition", help="Edition from the preceding page")
+        pages.add_argument("--offset", type=int, help="Use next_offset with its matching edition")
+        pages.add_argument("--limit", type=int, help="Items per page (1 to 100, default 10)")
     source = sub.add_parser("news-source", help="Read a publisher summary for a current lead without airing it")
     source.add_argument("--channel", required=True)
-    source.add_argument("--item-id", required=True, help="Lead ID from editorial")
+    source.add_argument("--item-id", required=True, help="Lead ID from editorial or news-leads")
 
     shifts = sub.add_parser("shifts", help="Find shift IDs in the station's local timetable")
     shifts.add_argument("--channel")
@@ -341,11 +345,16 @@ def main():
                 "channel": {k: current[k] for k in ("id", "enabled", "active_host", "station_calendar", "news")
                             if k in current},
             }
-        elif args.cmd == "calendar":
+        elif args.cmd in ("calendar", "news-leads"):
+            channel = _slug(args.channel, "channel")
+            selection = ({"action": "calendar", "month": args.month} if args.cmd == "calendar"
+                         else {"action": "leads", "status": args.status})
             out = client.invoke("radio_newsroom", {
-                "action": "calendar", "channel": _slug(args.channel, "channel"), "month": args.month,
+                **selection, "channel": channel,
                 **{k: getattr(args, k) for k in ("edition", "offset", "limit") if getattr(args, k) is not None},
             })
+            if args.cmd == "news-leads" and (out.get("channel") != channel or out.get("status") != args.status):
+                raise RadioCtlError("Newsroom returned a different channel or status")
         elif args.cmd == "news-source":
             out = client.invoke("radio_newsroom", {
                 "action": "read_source", "channel": _slug(args.channel, "channel"), "item_id": args.item_id,

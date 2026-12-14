@@ -559,6 +559,30 @@ class InstallerAndCliTests(unittest.TestCase):
         })
         self.assertEqual(result, server.invoke.return_value)
 
+    def test_news_leads_forward_the_selection_and_check_the_response(self):
+        server = Mock()
+        edition = "b" * 64
+        page = {"channel": "main", "status": "pending", "edition": edition, "leads": []}
+        server.invoke.return_value = page
+        self.assertEqual(self._run_ctl(server, "news-leads", "--channel", "main"), page)
+        server.invoke.assert_called_once_with("radio_newsroom", {
+            "action": "leads", "channel": "main", "status": "pending",
+        })
+        server.reset_mock()
+        server.invoke.return_value = {**page, "status": "approved"}
+        result = self._run_ctl(server, "news-leads", "--channel", "main", "--status", "approved",
+                               "--offset", "10", "--limit", "5", "--edition", edition)
+        self.assertEqual(result, server.invoke.return_value)
+        server.invoke.assert_called_once_with("radio_newsroom", {
+            "action": "leads", "channel": "main", "status": "approved",
+            "offset": 10, "limit": 5, "edition": edition,
+        })
+        for other in ({"channel": "cinema"}, {"status": "approved"}):
+            server.invoke.return_value = {**page, **other}
+            with self.assertRaises(SystemExit) as refused:
+                self._run_ctl(server, "news-leads", "--channel", "main")
+            self.assertEqual(refused.exception.code, 1)
+
     def test_site_assets_and_js_player_behavior(self):
         css = (RADIO_DIR / "site" / "dial.css").read_text(encoding="utf-8")
         html = (RADIO_DIR / "site" / "index.html").read_text(encoding="utf-8")

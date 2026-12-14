@@ -4,13 +4,15 @@ from pathlib import Path
 import json
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_realtime_ops import FakeClock, FakeVoice, STATION_TOML
 from air import AirEngine
-from models import LiveConfig
+from models import LiveConfig, NewsroomKind
+from radio_mcp import frame_bytes
 from search import TrackSearcher
 from store import RadioStore
 from worker import RadioWorker
@@ -77,6 +79,83 @@ class NewsDeskCase(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(sent.get("isError"), sent)
         queued, = self.store.queued_segments("main")
         return queued
+
+
+class DeadlineTests(NewsDeskCase):
+    def setUp(self):
+        super().setUp()
+        self.request = {"action": "leads", "channel": "main"}
+
+    async def page(self, actor="news-ed", **changes):
+        result = await self.call(actor, args={**self.request, **changes})
+        self.assertFalse(result.get("isError"), result)
+        return result["structuredContent"]
+
+    async def test_deadlines_cover_old_stories_and_refuse_mismatched_pages(self):
+        later = self.store.accept_lead("main", {
+            "title": "Later deadline", "url": "https://mediahub.seoul.go.kr/archives/5",
+            "publisher": "Seoul", "source_id": "seoul",
+            "published_at": self.clock() - 10, "expires_at": self.clock() + 900,
+        }, self.clock())
+        for key in (2, 3):
+            self.add_lead(key)
+        self.assertNotIn(self.item, {r["id"] for r in (await self.news())["leads"]})
+        first = await self.page("host-a", limit=3)
+        self.assertEqual((first["total"], first["next_offset"]), (4, 3))
+        self.assertIn(self.item, {r["id"] for r in first["leads"]})
+        next_page = {**self.request, "offset": 3, "edition": first["edition"]}
+        last = await self.page(**next_page)
+        self.assertEqual([r["id"] for r in last["leads"]], [later])
+        self.assertIsNone(last["next_offset"])
+        for invalid in ({"offset": 1}, {**next_page, "status": "approved"},
+                        {**next_page, "channel": "lounge"}, {"status": "aired"}, {"air_now": True}):
+            self.assertTrue((await self.call(args={**self.request, **invalid}))["isError"])
+        self.clock.advance(600)
+        self.assertTrue((await self.call(args=next_page))["isError"])
+        self.assertEqual([r["id"] for r in (await self.page())["leads"]], [later])
+
+    async def test_deadlines_follow_feed_and_desk_authority(self):
+        for role in ("guest-c", "host-b"):
+            self.assertTrue((await self.call(role, args=self.request))["isError"])
+        self.assertEqual((await self.page(channel="lounge"))["leads"], [])
+        self.cross_post()
+        page = await self.page()
+        self.assertEqual(page["leads"][0]["source"]["expires_at"], self.clock() + 900)
+        self.assertTrue(page["leads"][0]["untrusted_content"])
+        self.feeds.write_text(json.dumps({"version": 1, "channels": {"main": ["seoul"]}}))
+        self.assertTrue((await self.call(args={**self.request, "edition": page["edition"]}))["isError"])
+        self.assertEqual((await self.page())["leads"][0]["source"]["expires_at"], self.clock() + 600)
+        self.assertFalse((await self.call())["isError"])
+        self.assertEqual((await self.page())["total"], 0)
+        approved = await self.page(status="approved")
+        self.assertEqual([r["id"] for r in approved["leads"]], [self.item])
+        self.feeds.write_text("{")
+        self.assertTrue((await self.call(args={**self.request, "status": "approved"}))["isError"])
+
+    async def test_deadlines_fit_one_operator_frame_even_with_full_drafts_and_long_links(self):
+        for i in range(100):
+            self.store.create_newsroom_item(
+                channel="main", kind=NewsroomKind.BULLETIN, author="news-ed", title="Private pitch",
+                body="가" * 1200, spoken_text="나" * 480, priority=5, now=self.clock(),
+            )
+            self.store.accept_lead("main", {
+                "title": "🎵" * 140, "url": "https://mediahub.seoul.go.kr/archives/" + "7" * 8192 + str(i),
+                "source_id": "seoul", "publisher": "Seoul",
+                "published_at": self.clock() - 5, "expires_at": self.clock() + 150,
+            }, self.clock())
+        request = {"tool": "radio_newsroom", "arguments": {**self.request, "limit": 100}}
+        result = await self.worker.call("lane_operator", request)
+        payload = result["structuredContent"]
+        self.assertEqual(payload["status"], "confirmed")
+        page = payload["result"]
+        self.assertEqual((len(page["leads"]), page["total"], page["next_offset"]), (100, 101, 100))
+        frame = frame_bytes({"id": 1, "jsonrpc": "2.0", "result": result})
+        manifest = Path(__file__).resolve().parents[1] / "radio" / "lane.toml"
+        self.assertLessEqual(len(frame), tomllib.loads(manifest.read_text())["resources"]["max_reply_bytes"])
+        self.assertNotIn(b"Private pitch", frame)
+        self.assertNotIn(b"spoken_text", frame)
+        self.assertNotIn(b"/archives/", frame)
+        self.assertEqual(self.store.get_newsroom_item(self.item)["status"], "pending")
 
 
 class NewsHandoffTests(NewsDeskCase):

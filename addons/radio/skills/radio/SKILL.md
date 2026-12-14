@@ -179,7 +179,12 @@ for the relevant local date. Keep publication and event dates explicit so
   Prepare a dated proposal for the operator. Keep
   music introductions, ownership and campaign limits intact. Check existing
   notes before sending anything. Leave actual play counts to the air log.
-- For `news_review`, verify dates and facts in the original sources. If you
+- For `news_review`, check beyond the three latest headlines. When available,
+  use `radio_newsroom(action="leads", channel=...)` for pending stories by
+  deadline. Pass `status="approved"` for approved leads. Follow `next_offset`
+  with the same channel, status and edition. Restart on `leads_changed`.
+  Use `read_source` with the lead ID to check the publisher.
+  Verify dates and facts in the original sources. If you
   are the assigned editor and a story fits a programme, recommend it using
   `radio_newsroom(action="resolve", channel=..., item_id=..., status="approved",
   verified_source=true, recommend_from=..., recommend_until=...)`.

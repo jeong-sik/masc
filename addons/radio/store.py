@@ -3004,26 +3004,35 @@ class RadioStore:
         return dict(row) if row else None
 
     def unreported_leads(self, channel: str, now: float, limit: int = 3, *, selected=None) -> list[dict]:
-        if (selected is not None and not selected) or limit <= 0:
-            return []
+        rows = self._active_leads(channel, now, selected)
+        return [dict(id=r["id"], title=r["title"], publisher=r["publisher"], url=r["url"],
+                     published_at=r["published_at"], expires_at=r["expires_at"], untrusted_content=True)
+                for r in islice(rows, max(limit, 0))]
+
+    def lead_deadlines(self, channel: str, status: str, now: float, selected) -> list[dict]:
+        """Keep scripts and unbounded publisher URLs out of the deadline pages."""
+        leads = [
+            {"id": r["id"], "title": r["title"], "untrusted_content": True,
+             "source": {k: r[k] for k in ("publisher", "published_at", "expires_at", "verified_at")}}
+            for r in self._active_leads(channel, now, selected) if r["status"] == status
+        ]
+        return sorted(leads, key=lambda lead: (lead["source"]["expires_at"], lead["id"]))
+
+    def _active_leads(self, channel, now, selected):
+        if selected is not None and not selected:
+            return
         rows = self.db.execute(
-            """SELECT n.id, n.title, s.publisher, s.url, s.published_at, s.expires_at, s.source_id
+            """SELECT n.id, n.title, n.status, s.publisher, s.url, s.published_at,
+                      s.expires_at, s.source_id, s.verified_at
                  FROM newsroom_items n JOIN news_sources s ON n.id=s.item_id
                 WHERE n.channel=? AND n.status IN ('pending','approved')
                   AND s.published_at<=?
                 ORDER BY s.published_at DESC, n.id DESC""", (channel, now),
         )
-        leads = []
         for row in rows:
             source = self.selected_feed(row["id"], row, selected)
-            if not source or now >= source["expires_at"]:
-                continue
-            lead = dict(source, untrusted_content=True)
-            del lead["source_id"]
-            leads.append(lead)
-            if len(leads) == limit:
-                break
-        return leads
+            if source and now < source["expires_at"]:
+                yield source
 
     def pending_lead_ids(self, channel: str, now: float) -> list[str]:
         """Assignment handoff covers the entire queue, independent of the status page limit."""

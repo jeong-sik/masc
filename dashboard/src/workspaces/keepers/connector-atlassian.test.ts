@@ -147,4 +147,42 @@ describe('Atlassian work items', () => {
     expect(show(doc, { id: '42', title: 'Another page' }, { contentUrl: link }).queryByRole('link')).toBeNull()
     expect(connectorResult(issue, JSON.stringify({ issues: { nodes: [{ key, fields }, { key, fields }] } }))).toBeNull()
   })
+
+  it('renders accessible Atlassian resources from Rovo data and hides internal cloud ids', () => {
+    const tool = 'atlassian_getAccessibleAtlassianResources'
+    const card = show(tool, {
+      data: {
+        resources: [{
+          cloudId: 'a871e594-b0d0-49f5-b4ea-e1b5eb1e7320',
+          url: site,
+          products: [
+            { id: 'jira', access: 'read-write' },
+            { id: 'confluence', access: 'read-write' },
+            { id: 'code-search', access: 'read-only' },
+          ],
+        }],
+      },
+    })
+    expect(card.getByRole('link', { name: 'studio.atlassian.net' }).getAttribute('href')).toBe(site + '/')
+    expect(card.getByText('jira')).toBeTruthy()
+    expect(card.getByText('confluence')).toBeTruthy()
+    expect(card.getByText('code-search (읽기 전용)')).toBeTruthy()
+    expect(card.queryByText(/a871e594/)).toBeNull()
+    fireEvent.click(card.getByRole('button', { name: /여기서 보기/ }))
+    expect(card.getByText('읽기·쓰기 2 · 읽기 전용 1')).toBeTruthy()
+  })
+
+  it('renders bare array accessible resources with scopes and rejects non-Atlassian hosts', () => {
+    const tool = 'atlassian_getAccessibleAtlassianResources'
+    const card = show(tool, [
+      { id: 'site-1', name: 'Studio', url: site, scopes: ['read:jira-work', 'write:jira-work'] },
+    ])
+    expect(card.getByRole('link', { name: 'Studio' }).getAttribute('href')).toBe(site + '/')
+    fireEvent.click(card.getByRole('button', { name: /여기서 보기/ }))
+    expect(card.getByText('권한 2개')).toBeTruthy()
+    cleanup()
+    expect(connectorResult(tool, JSON.stringify({
+      data: { resources: [{ cloudId: 'x', url: 'https://evil.example' }] },
+    }))).toBeNull()
+  })
 })

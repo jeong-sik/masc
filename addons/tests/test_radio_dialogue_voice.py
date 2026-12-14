@@ -255,8 +255,13 @@ dialect = "경남"
             self.assertEqual(calls, ["F2", "F4"])
 
     def test_invalid_profiles_never_turn_into_an_unrequested_model_or_executable(self):
+        custom = "voice-".ljust(255 - len(".json"), "x")
+        profile = SpeechProfile.parse({"models": ["supertonic"], "supertonic_voice": custom})
+        self.assertEqual(profile.supertonic_voice, custom)
         for item in ({"models": []}, {"models": ["runtime", "runtime"]}, {"models": ["unknown"]},
                      {"models": ["supertonic"], "supertonic_voice": "../voice"},
+                     {"models": ["supertonic"], "supertonic_voice": "--help"},
+                     {"models": ["supertonic"], "supertonic_voice": custom + "x"},
                      {"models": ["runtime"], "supertonic_voice": "M2"}, {"direction": "[stage]"}):
             with self.subTest(profile=item), self.assertRaises(ValueError):
                 SpeechProfile.parse(item)

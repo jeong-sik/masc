@@ -965,8 +965,10 @@ external station TOML can set a private `dialect` and `direction` and an
 ordered `models` list of dialogue model IDs. The list is exhaustive for that
 speaker's own introductions, relief shifts, named news bulletins and dialogue.
 These explicit lists work even without a station-wide model. Each listed ElevenLabs model
-requires a direct speaker mapping in `voices.json`. The local model accepts
-`supertonic_voice` such as `F2`. The workspace controls routing within
+requires a direct speaker mapping in `voices.json`. For `supertonic_voice`,
+use the name of an installed `voice_styles/<name>.json` preset such as `F2`.
+Use up to 250 ASCII letters, digits, underscores or hyphens, with no leading
+hyphen. The workspace controls routing within
 `runtime`. Profiles without a model list keep the installed defaults.
 Before trying another provider, the station rechecks the speaker's plan,
 authority and any applicable script or bulletin. A request already sent

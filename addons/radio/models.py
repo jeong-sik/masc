@@ -38,6 +38,9 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+# Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
+# suffix within a 255-byte filesystem component. Presets are ASCII below.
+MAX_SUPERTONIC_PRESET = 255 - len(".json")
 AIR_TICK_SECONDS = 0.2
 TIMED_WINDOW_SECONDS = 8 * 60
 VOICE_LOOKAHEAD_SECONDS = 20
@@ -739,10 +742,12 @@ class SpeechProfile:
             raise ValueError("A speech model can only be tried once per turn")
         preset = item.get("supertonic_voice")
         if preset is not None and (
-            not isinstance(preset, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", preset)
+            not isinstance(preset, str) or len(preset) > MAX_SUPERTONIC_PRESET
+            or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", preset)
             or DialogueModel.SUPERTONIC not in models
         ):
-            raise ValueError("supertonic_voice requires a local preset name and supertonic in models")
+            raise ValueError("supertonic_voice requires a local preset name without a leading dash "
+                             f"(up to {MAX_SUPERTONIC_PRESET} characters) and supertonic in models")
         return cls(
             spoken(item["dialect"], 80) if "dialect" in item else None,
             spoken(item["direction"], 480) if "direction" in item else None,

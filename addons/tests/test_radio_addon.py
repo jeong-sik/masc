@@ -2488,6 +2488,73 @@ models = ["runtime", "eleven_flash_v2_5"]
                 self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], NewsroomStatus.PENDING)
                 self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
 
+    async def test_stop_blocks_fallback_for_anonymous_news_and_station_spots(self):
+        from models import NewsroomKind, NewsroomStatus
+
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+        loop = asyncio.get_running_loop()
+
+        def stop_during_render(*args, **options):
+            stop = self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+            asyncio.run_coroutine_threadsafe(stop, loop).result()
+            return False
+
+        for kind, actor in ((NewsroomKind.BULLETIN, None), (NewsroomKind.SPOT, None),
+                            (NewsroomKind.SPOT, "host-a")):
+            with self.subTest(kind=kind, actor=actor):
+                item = self.store.create_newsroom_item(kind=kind, author="host-a", title="소식",
+                                                       body="다음 방송은 내일입니다.", now=self.now)
+                with (
+                    patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=stop_during_render) as first,
+                    patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as runtime,
+                    patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+                    patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+                ):
+                    with self.assertRaises(ValueError):
+                        await self.air.air_newsroom_item(item=item, actor=actor, consent=True)
+                    first.assert_called_once()
+                    self.assertEqual(first.call_args.kwargs["spot_kind"],
+                                     "promo" if kind == NewsroomKind.SPOT else None)
+                    runtime.assert_not_called()
+                self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], NewsroomStatus.PENDING)
+                self.assertFalse(self.store.queued_segments("main"))
+
+    async def test_standby_cleanup_allows_other_channels_to_play_and_preserves_new_work(self):
+        for command in (ControlCommand.STOP, ControlCommand.PAUSE, None):
+            with self.subTest(command=command):
+                started, draining, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+                async def pending_spot():
+                    started.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        draining.set()
+                        await release.wait()
+
+                old = self.air._buffer("main")
+                old.pending = asyncio.create_task(pending_spot())
+                await started.wait()
+                stopping = asyncio.create_task(
+                    self.air.close_channel_runtime("main") if command is None
+                    else self.air.control(actor=None, command=command, channel="main")
+                )
+                await draining.wait()
+                try:
+                    self.assertFalse(self.air._tick_lock.locked())
+                    self.assertNotIn("main", self.air._standby)
+                    if command == ControlCommand.PAUSE:
+                        await self.air.control(actor=None, command=ControlCommand.RESUME, channel="main")
+                    await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+                    await self.air.speak(actor="host-b", channel="cinema", text="영화 이야기입니다.", consent=True)
+                    self.assertEqual(self.store.current_segment("cinema")["speaker"], "host-b")
+                    new = self.air._buffer("main")
+                    self.assertIsNot(new, old)
+                finally:
+                    release.set()
+                    await stopping
+                self.assertIs(self.air._standby["main"], new)
+
     async def test_stopping_revokes_the_invitation_before_waiting_for_background_audio(self):
         aid = await self._profiled_guest()
         started, resume = asyncio.Event(), asyncio.Event()

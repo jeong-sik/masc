@@ -752,7 +752,8 @@ class AirEngine:
             return interval
         return min(interval, max(0.0, self._next_boundary - float(self.clock())))
 
-    async def _discard_standby(self, channels):
+    def _discard_standby(self, channels) -> asyncio.Future:
+        """Detach and cancel this generation now, then wait for only its tasks."""
         tasks = []
         for channel in channels:
             if self.breaks:
@@ -761,8 +762,7 @@ class AirEngine:
             if buffer:
                 buffer.clear()
                 tasks.extend(t for t in (buffer.pending, buffer.track_task) if t)
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        return asyncio.gather(*tasks, return_exceptions=True)
 
     async def _apply_local_action(self, action: tuple[str, dict | None] | None):
         if action is None:
@@ -2377,6 +2377,8 @@ class AirEngine:
             return await renderer.synthesize(speaker, words, key=key, language=station.language,
                                              timing=timing or SpeechTiming.NORMAL, eligible=current)
         # Older single-renderer adapters only accept timing on the dialogue path.
+        if not current():
+            return None, 0.0
         options = {} if timing is None else {"timing": timing}
         return await renderer.synthesize(speaker, words, key=key, language=station.language, **options)
 
@@ -3108,10 +3110,11 @@ class AirEngine:
                 if channel_id == self.local.playing_channel:
                     stop_local = True
             result = {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
-            await self._discard_standby([channel_id])
+            drained = self._discard_standby([channel_id])
         if stop_local:
             await self._apply_local_action(("stop", None))
         self.notify_change(None, "channel_config", category="config")
+        await drained
         return result
 
     async def standby_reply(
@@ -3391,15 +3394,20 @@ class AirEngine:
         audio_key = f"newsroom:{src.get('id', 'new')}:{os.urandom(6).hex()}"
         seg_kind = SegmentKind.SPOT if kind == NewsroomKind.SPOT else SegmentKind.VOICE
         if kind == NewsroomKind.SPOT and callable(getattr(type(self.voice), "synthesize_spot", None)):
+            # Single-provider adapters predate the between-provider check.
+            options = {}
+            if type(self.voice).synthesize_spot is VoiceSynthesizer.synthesize_spot:
+                options["eligible"] = eligible
+            else:
+                eligible()
             audio_file, dur = await self.voice.synthesize_spot(
-                speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright",
-            )
-        elif actor and kind == NewsroomKind.BULLETIN:
-            audio_file, dur = await self.render_speech(
-                self.speaker_voice(speaker) or self.voice, speaker, words, key=audio_key, station=st, eligible=eligible,
+                speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright", **options,
             )
         else:
-            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+            personal = self.speaker_voice(speaker) if actor and kind == NewsroomKind.BULLETIN else None
+            audio_file, dur = await self.render_speech(
+                personal or self.voice, speaker, words, key=audio_key, station=st, eligible=eligible,
+            )
         post_ts = float(self.clock()) if now is None else now
 
         try:
@@ -3638,6 +3646,7 @@ class AirEngine:
 
         local_action: tuple[str, dict | None] | None = None
         result: dict | None = None
+        drained = None
         async with self._tick_lock:
             ts = float(self.clock()) if now is None else now
             st = self.config.station
@@ -3654,7 +3663,7 @@ class AirEngine:
                     self.store.cancel_open_standby_offers(station_ch.id, reason="paused", now=ts)
                 self._fallback_channels.clear()
                 self._retire_fallbacks()
-                await self._discard_standby(list(self._standby))
+                drained = self._discard_standby(list(self._standby))
                 local_action = ("stop", None)
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
             elif command == ControlCommand.RESUME:
@@ -3691,7 +3700,7 @@ class AirEngine:
                 result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
                 # A panel or relief renderer may resume while standby drains.
                 # Close its invitation before yielding to another producer.
-                await self._discard_standby([ch.id])
+                drained = self._discard_standby([ch.id])
         if result is None:
             raise ValueError(f"Unknown control command: {command}")
         await self._apply_local_action(local_action)
@@ -3700,4 +3709,6 @@ class AirEngine:
             f"control:{command.value}",
             category="config",
         )
+        if drained is not None:
+            await drained
         return result

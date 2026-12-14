@@ -862,6 +862,16 @@ class VoiceSynthesizer:
     def _synthesize_sync(self, *args, **options) -> tuple[str | None, float]:
         return next(result for result in self._attempts(*args, **options) if result is not None)
 
+    async def _render(self, *args, eligible: Callable[[], bool] | None, **options) -> tuple[str | None, float]:
+        if eligible is None:
+            return await asyncio.to_thread(self._synthesize_sync, *args, **options)
+        attempts = self._attempts(*args, **options)
+        while eligible():
+            result = await asyncio.to_thread(next, attempts, (None, 0.0))
+            if result is not None:
+                return result
+        return None, 0.0
+
     async def synthesize(
         self,
         speaker: str,
@@ -872,14 +882,7 @@ class VoiceSynthesizer:
         timing: SpeechTiming = SpeechTiming.NORMAL,
         eligible: Callable[[], bool] | None = None,
     ) -> tuple[str | None, float]:
-        if eligible is not None:
-            attempts = self._attempts(speaker, words, key, language, timing=timing)
-            while eligible():
-                result = await asyncio.to_thread(next, attempts, (None, 0.0))
-                if result is not None:
-                    return result
-            return None, 0.0
-        return await asyncio.to_thread(self._synthesize_sync, speaker, words, key, language, timing=timing)
+        return await self._render(speaker, words, key, language, timing=timing, eligible=eligible)
 
     async def synthesize_spot(
         self,
@@ -890,11 +893,14 @@ class VoiceSynthesizer:
         language: str = "ko",
         kind: str = "ad",
         mood: str = "funk",
+        eligible: Callable[[], bool] | None = None,
     ) -> tuple[str | None, float]:
         if type(self).synthesize is not VoiceSynthesizer.synthesize:
+            if eligible is not None and not eligible():
+                return None, 0.0
             return await self.synthesize(speaker, words, key=key, language=language)
-        return await asyncio.to_thread(
-            self._synthesize_sync, speaker, words, key, language, spot_kind=kind, spot_mood=mood,
+        return await self._render(
+            speaker, words, key, language, spot_kind=kind, spot_mood=mood, eligible=eligible,
         )
 
 

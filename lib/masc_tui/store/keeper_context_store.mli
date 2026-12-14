@@ -677,7 +677,7 @@ val move_identity_selection :
   keeper:string -> rows:identity_row list -> delta:int -> t -> t
 (** Moves from the selected row by [delta] within [rows] and keeps the row it
     lands on, not its position. From a row that went, a key lands on the
-    first row. *)
+    first row and scrolls back to the top. *)
 
 val select_identity_row : keeper:string -> identity_row -> t -> t
 val move_identity_scroll :

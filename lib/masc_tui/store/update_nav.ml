@@ -6728,16 +6728,20 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
           | Wire_keeper_context.Accounts_unlisted pr ->
               push ~tone:Line_warn ("  [" ^ p.provider ^ " accounts problem]: " ^ pr)
           | Wire_keeper_context.Accounts_listed accounts ->
-              (* An account's row cuts its reason to the width; here it wraps whole. *)
+              (* An account's row cuts its reason to the width; here it wraps
+                 whole. The row's own problem, below, is default's. *)
               List.iter
                 (function
-                  | Wire_keeper_context.Account_unreadable { account; problem } ->
+                  | Wire_keeper_context.Account_unreadable { account; problem }
+                    when not (String.equal account Wire_keeper_context.default_account) ->
                       push_all ~tone:Line_warn
                         (wrap_lines ~width:w
                            (Printf.sprintf "  [%s problem]: %s"
                               (Wire_keeper_context.account_scoped ~provider:p.provider ~account)
                               problem))
-                  | Wire_keeper_context.Account_held _ -> ())
+                  | Wire_keeper_context.Account_unreadable _
+                  | Wire_keeper_context.Account_held _ ->
+                      ())
                 accounts);
           if p.tools <> [] then
             push_all
@@ -6746,7 +6750,8 @@ let keeper_identity_lines ~width ~name (m : Model.t) : styled_line list =
                     (List.length p.tools) (String.concat ", " p.tools)));
           Option.iter
             (fun pr ->
-              push ~tone:Line_warn ("  [" ^ p.provider ^ " problem]: " ^ pr))
+              push_all ~tone:Line_warn
+                (wrap_lines ~width:w ("  [" ^ owner ^ " problem]: " ^ pr)))
             p.problem)
         att.providers
   | None -> ());

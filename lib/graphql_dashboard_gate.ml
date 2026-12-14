@@ -1,7 +1,7 @@
 (** Read-only GraphQL projection of the non-hierarchical Keeper Gate
     ([Query.dashboardGate], backing [/api/v1/dashboard/gate]). *)
 
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Rules = Keeper_approval_queue_rules
 module Rules_types = Keeper_approval_queue_rules_types
@@ -856,7 +856,7 @@ let read_snapshot ~base_path ~limit ~window_minutes ~force : gate_snapshot =
 
 let make_fields (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, string) result) :
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) :
     (ctx, unit) Schema.field list =
   let gate_mode_enum =
     Schema.enum "DashboardGateMode"

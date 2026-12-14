@@ -34,7 +34,7 @@ function relativeDocumentLink(target: string, base: string | null) {
   if (!blob) return target.startsWith('/') ? parseUrl(target, base)?.href : undefined
   const root = blob[0]
   const link = parseUrl(target.startsWith('/') ? root + target.slice(1) : target, base)
-  if (link?.origin === origin.origin && link.pathname.startsWith(root)) return link.href
+  return link?.origin === origin.origin && link.pathname.startsWith(root) ? link.href : undefined
 }
 
 function destination(target: string | null, base: string | null) {

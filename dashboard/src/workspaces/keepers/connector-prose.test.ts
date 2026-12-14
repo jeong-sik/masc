@@ -73,6 +73,16 @@ describe('Reading connector documents', () => {
     expect(wrapped.getAllByRole('group', { name: '코드 변경' })).toHaveLength(1)
   })
 
+  it('loads a review portrait only on request and keeps the comment on the same PR', () => {
+    const avatar = 'https://avatars.githubusercontent.com/u/123'
+    const view = read('github_fetch_pr_comments', { comments: [
+      { user: { login: 'sol', avatar_url: avatar }, body: 'Ready' },
+    ] })
+    expect(view.container.querySelector('img.cr-avatar')).toBeNull()
+    fireEvent.click(view.getByRole('button', { name: '@sol 프로필 사진 불러오기' }))
+    expect(view.container.querySelector('img.cr-avatar')?.getAttribute('src')).toBe(avatar)
+  })
+
   it('reads a returned review comment with its own code, author and location', () => {
     const view = read('github_fetch_pr_comments', { comments: [
       { user: { login: 'sol' }, body: 'Use **East**.', path: 'app.ts', line: 4, created_at: '2026-03-01T00:00:00Z' },
@@ -120,7 +130,9 @@ describe('GitHub discussion and change provenance', () => {
     expect(view.getByText('guide').tagName).toBe('STRONG')
     expect(view.getByText('APPROVED')).toBeTruthy()
     expect(view.getByText('CHANGES_REQUESTED')).toBeTruthy()
-    expect(view.getByText('2026-03-01 04:30 UTC')).toBeTruthy()
+    const approvalTime = view.getByText('APPROVED').closest('li')?.querySelector('time')
+    expect(approvalTime?.dateTime).toBe('2026-03-01T04:30:00.000Z')
+    expect(approvalTime?.textContent).toBeTruthy()
     fireEvent.click(view.getByRole('radio', { name: '표' }))
     const table = within(view.getByRole('table'))
     expect(table.getByText('See **guide**')).toBeTruthy()

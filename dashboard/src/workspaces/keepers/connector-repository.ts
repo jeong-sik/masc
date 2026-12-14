@@ -1,4 +1,5 @@
 import { languageTagOfPath } from '../../components/common/source-payload'
+import { portraitSource, resultImage } from './connector-media'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
   collection, hasError, meta, operations, serviceLink, type ConnectorItem, type Registration, type Row, type Template,
@@ -71,12 +72,16 @@ function comment(row: Row, envelope: Row | null): ConnectorItem | null {
   const body = markdownBody(row.body)
   if (!body && !status) return null
   const account = asRecord(row.user) ?? asRecord(review?.user)
-  const author = !hasError(account) && asString(account?.login)
+  const login = asString(account?.login)
+  const author = !hasError(account) && login !== '[REDACTED]' ? login : undefined
+  const avatar = author && account ? portraitSource([account.avatar_url, account.avatarUrl],
+    raw => resultImage(raw, 'avatars.githubusercontent.com')) : undefined
   const path = asString(row.path)
   const line = typeof row.line === 'number' && Number.isSafeInteger(row.line) && row.line > 0 ? row.line : undefined
   const time = asString(row.submitted_at ?? review?.submitted_at ?? row.created_at)
   return {
     kind: 'message', title: author ? '@' + author : status ? '리뷰' : '댓글', href: commentLink(row, envelope),
+    people: author ? [{ field: 'sender', name: '@' + author, avatar }] : [],
     metadata: meta({ status, path: path && path + (line ? ':' + line : '') }),
     bodyFormat: 'markdown', bodyText: body,
     timestamp: time && Number.isFinite(Date.parse(time)) ? new Date(time).toISOString() : undefined,

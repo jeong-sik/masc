@@ -24,6 +24,7 @@
   const VOICE_FETCH_TIMEOUT_MS = 12000;
   const VOICE_CACHE_MAX = 4;
   const PROVIDER_READY_MS = 8000;
+  const MEDIA_ERR_NETWORK = 2;
 
   let tuned = false;
   let awaitingTuneAt = null;
@@ -2741,6 +2742,9 @@
         snapshotBeforeReturn = null;
       }
       const force = restartDirect || restartProvider || Boolean(opts && opts.force);
+      // A single missed poll can coincide with a failed media request.
+      // Retry that element alone, without disturbing a healthy overlay or song.
+      const retryNetwork = fresh && opts?.retryNetwork;
       syncCue(onAir);
       const segHasVoice = Boolean(
         seg && (seg.kind === "voice" || seg.kind === "spot") && seg.audio_url
@@ -2813,7 +2817,7 @@
           playbackClock(stage),
           muteVaultForAudio,
           keepEmbedForStageOrSeg,
-          force,
+          force || (retryNetwork && vaultVideo?.error?.code === MEDIA_ERR_NETWORK),
         );
       } else {
         stopVaultVideo();
@@ -2922,7 +2926,8 @@
       // The next poll then has a connected route for the song already playing.
       const sameApplePlayer = route?.provider === "apple_music" && route.connected && mkOwner === seq;
       const continuing = !restartDirect && directAnnounced && directAudioPlaying && !directAudio.paused && !directAudio.ended;
-      if ((!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
+      const retryDirect = retryNetwork && directAudioActive && directAudio?.error?.code === MEDIA_ERR_NETWORK;
+      if (!retryDirect && (!force || continuing || paused || keepStation) && (!directAnnounced || directAnnounced.channel === activeChannelId)
           && seg.id === activeSegId && stageYtKey === activeStageYtId
           && desiredDeckKey === activeDeckKey && (activeRoute === (route?.key || null) || sameApplePlayer)) {
         activeRoute = route?.key || null;

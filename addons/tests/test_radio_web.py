@@ -975,6 +975,9 @@ async function runAppTest() {
   assert.strictEqual(syncCalls.length, playing + 1);
   assert.strictEqual(syncCalls.at(-1).segId, "song-C");
   assert.ok(!syncCalls.at(-1).opts?.force, "one 503 must not restart a playing song");
+  assert.strictEqual(syncCalls.at(-1).opts?.retryNetwork, true);
+  await onAirIntervalFn();
+  assert.ok(!syncCalls.at(-1).opts?.retryNetwork);
 }
 
 runAppTest().then(() => console.log("APP_JS_OK")).catch((e) => { console.error(e); process.exit(1); });

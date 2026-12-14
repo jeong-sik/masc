@@ -550,13 +550,13 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     expect((pokeCalls[0]?.payload as Record<string, unknown>)?.source).toBe('patchbay_canvas')
   })
 
-  it('indexes all 31 triggers (9 HTTP webhooks + 22 signal triggers) with search & category filtering', () => {
-    expect(WIZARD_TRIGGER_CHOICES).toHaveLength(31)
-    expect(filterWizardTriggers('', 'all')).toHaveLength(31)
-    expect(filterWizardTriggers('', 'http_webhook')).toHaveLength(9)
+  it('indexes all 32 triggers (10 HTTP webhooks + 22 signal triggers) with search & category filtering', () => {
+    expect(WIZARD_TRIGGER_CHOICES).toHaveLength(32)
+    expect(filterWizardTriggers('', 'all')).toHaveLength(32)
+    expect(filterWizardTriggers('', 'http_webhook')).toHaveLength(10)
     expect(filterWizardTriggers('', '개발/시스템')).toHaveLength(5)
     expect(filterWizardTriggers('', 'popular').length).toBeGreaterThanOrEqual(10)
-    // Searching while on 'popular' tab searches across all 31 triggers so non-popular triggers like MQTT/MIDI/process_watch are found.
+    // Searching while on 'popular' tab searches across all 32 triggers so non-popular triggers like MQTT/MIDI/process_watch are found.
     const mqttHits = filterWizardTriggers('mqtt', 'popular')
     expect(mqttHits.map((c) => c.id)).toContain('sig-mqtt')
     const midiHits = filterWizardTriggers('건반 midi', 'popular')
@@ -564,6 +564,15 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     const procHits = filterWizardTriggers('dune 프로세스', 'popular')
     expect(procHits.map((c) => c.id)).toContain('sig-process_watch')
     expect(filterWizardTriggers('깃헙', 'http_webhook').map((c) => c.id)).toEqual(['wh-github'])
+  })
+
+  it('finds the Apps Script sender by what a person wants to send', () => {
+    for (const query of ['캘린더', '메일', '단축어']) {
+      expect(filterWizardTriggers(query, 'popular').map((c) => c.id)).toContain('wh-apps-script')
+    }
+    const choice = WIZARD_TRIGGER_CHOICES.find((c) => c.id === 'wh-apps-script')!
+    expect(choice.defaultProtocol).toBe('bearer_v1')
+    expect(choice.example).toBe('apps_script')
   })
 
   it('runs the full 3-step Wizard inside PatchbayRack: declaration save + key provision + real auto-cable + instant poke + secret wipe', async () => {
@@ -3071,6 +3080,70 @@ describe('Patchbay first-class Webhook cards and inline drawer', () => {
     await act(async () => { fireEvent.submit(view.getByTestId('pb-wiz-replace-secret-form')) })
     expect(provisionedKeys).toHaveLength(2)
     expect(provisionedKeys[1]).toBe('rev-2:gh_vendor_secret_123456')
+  })
+
+  it('ends a quick Apps Script connection with code to paste, holding the new token only when asked', async () => {
+    const provisionedKeys: string[] = []
+    const baseDoc = {
+      file_name: 'webhook.toml',
+      source_path: multiPortWebhookDecl.sourcePath,
+      source_revision: multiPortWebhookDecl.sourceRevision,
+      source_text: 'id = "webhook"\nrun_id = "ops"\nmanifest_path = "packages/webhook-0.1.0/lane.toml"\nenabled = true\noperator_authority = true\n',
+      installation_id: 'webhook',
+      enabled: true,
+      run_id: 'ops',
+      binding: { sources: [] },
+      validation: { valid: true, messages: [] },
+      webhook_ports: [],
+    }
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      const method = (init?.method ?? 'GET').toUpperCase()
+      if (method === 'GET' && url.includes('/api/v1/lane-addons/declaration?')) return jsonResponse(baseDoc)
+      if (method === 'POST' && url.includes('/api/v1/lane-addons/declaration/edit')) {
+        return jsonResponse({ source_text: baseDoc.source_text + '\n[[webhooks]]\n' })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/declaration')) {
+        return jsonResponse({
+          document: { ...baseDoc, source_revision: 'rev-2' },
+          write: { state: 'saved', durability: 'durable', detail: null },
+        })
+      }
+      if (method === 'POST' && url.endsWith('/api/v1/lane-addons/webhook-credentials')) {
+        const body = JSON.parse(String(init?.body ?? '{}')) as { key: string; installation_id: string; binding_id: string }
+        provisionedKeys.push(body.key)
+        return jsonResponse({ state: 'provisioned', installation_id: body.installation_id, binding_id: body.binding_id })
+      }
+      return jsonResponse({}, 404)
+    }) as typeof fetch
+
+    const view = render(html`
+      <${PatchbayTriggerWizard}
+        declarations=${[multiPortWebhookDecl]}
+        loading=${false}
+        preferredInstallationId="webhook"
+        preferredKeeper="bob"
+        keepers=${['bob']}
+        groups=${[]}
+        activePatchName="ops-flow"
+        onSelectInstallation=${vi.fn()}
+        onRefreshAll=${vi.fn()}
+        onWireCable=${async (fromJack: string, toJack: string) =>
+          ({ state: 'saved', patchName: 'ops-flow', patchEnabled: true, fromJack, toJack })}
+        onActivatePatch=${vi.fn()}
+      />
+    `)
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-quick-wh-apps-script')) })
+    expect(view.getByTestId('pb-trigger-wizard-done')).not.toBeNull()
+    expect(provisionedKeys).toHaveLength(1)
+    const code = () => view.getByTestId('pb-wiz-command').textContent ?? ''
+    expect(view.getByText('Apps Script 에 붙여 넣을 코드')).not.toBeNull()
+    expect(code()).toContain('function installTriggers()')
+    expect(code()).toContain('/api/v1/lane-webhooks/webhook/google-apps-script')
+    expect(code()).toContain('<저장한-토큰>')
+    expect(code()).not.toContain(provisionedKeys[0])
+    await act(async () => { fireEvent.click(view.getByTestId('pb-wiz-fill-secret')) })
+    expect(code()).toContain(JSON.stringify(provisionedKeys[0]))
   })
 
   it('hides redundant signing-key input for URL-token outbound webhooks (Discord) and auto-opens secret replace for Stripe inbound', async () => {

@@ -53,11 +53,11 @@ let load_artifact ~config ~(meta : Keeper_meta_contract.keeper_meta) handle =
           Error
             (load_error (Keeper_blob_lookup_failure.Absent, "artifact_not_found")
                (Printf.sprintf
-                  "%s; the history media store holds no blob %s. A lane \
-                   observation's receipt.output_sha256 digests the whole \
-                   observation, not its image: pass the attachment_id \
-                   (att_<sha256>) or artifact that your own screen tool \
-                   result returned for the image."
+                  "%s; the history media store holds no blob %s. If this \
+                   sha256 is a lane observation's receipt.output_sha256, it \
+                   digests the whole observation, not its image: pass the \
+                   attachment_id that a screen tool result named as stored \
+                   media instead."
                   (Store.load_error_to_string missing) sha256))
         | Error (Tool_blob_store.Too_large _ as error) ->
           Error

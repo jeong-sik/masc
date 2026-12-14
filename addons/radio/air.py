@@ -2500,7 +2500,7 @@ class AirEngine:
                     mark_effect()
                 return result
 
-        def check_inputs(at: float):
+        def check_inputs(current: ChannelConfig, at: float, *, duration: float = 1.0):
             self.check_queue(actor, ch.id, at, queue_revision)
             self._check_intro(ch.id, track, previous_id, now=at)
             if req_row:
@@ -2512,8 +2512,14 @@ class AirEngine:
                     self.scripts.check_unreserved(ch.id, track_id, at)
                 if req_row:
                     self.scripts.check_request_available(ch.id, req_row["id"], at)
+            # Every provider needs room for at least the playout minimum.
+            # The commit checks the measured recording against the same opening.
+            self._check_presenter_opening(
+                current, at, duration=duration, handoff=track is not None or clean_guest is not None,
+                requested_seconds=track["seconds"] if track and req_row else 0.0,
+            )
 
-        check_inputs(ts)
+        check_inputs(ch, ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         renderer = self.speaker_voice(speaker, dialogue=effective_thread_id is not None)
@@ -2537,8 +2543,8 @@ class AirEngine:
 
         def eligible():
             at = float(self.clock()) if now is None else now
-            check_presenter(at)
-            check_inputs(at)
+            _, current = check_presenter(at)
+            check_inputs(current, at)
             # The host may prepare an introduction while the channel is paused.
             return self.store.mode() != PlaybackMode.REHEARSAL
 
@@ -2567,11 +2573,7 @@ class AirEngine:
                 }
 
             with self.store.transaction():
-                check_inputs(post_ts)
-                self._check_presenter_opening(
-                    ch_post, post_ts, duration=max(1.0, dur), handoff=track is not None or clean_guest is not None,
-                    requested_seconds=track["seconds"] if track and req_row else 0.0,
-                )
+                check_inputs(ch_post, post_ts, duration=max(1.0, dur))
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,

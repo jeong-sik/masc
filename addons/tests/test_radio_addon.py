@@ -2688,11 +2688,11 @@ models = ["supertonic"]
             first.assert_called_once()
             runtime.assert_not_called()
 
-    def _enable_speaker_fallback(self):
+    def _enable_speaker_fallback(self, host="host-a"):
         from voice import DialogueVoices
 
-        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
-[participants.speech.host-a]
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + f"""
+[participants.speech.{host}]
 models = ["runtime", "eleven_flash_v2_5"]
 [participants.speech.guest-c]
 models = ["runtime", "eleven_flash_v2_5"]
@@ -2909,6 +2909,51 @@ models = ["runtime", "eleven_flash_v2_5"]
             synth.assert_awaited_once()
         self.assertEqual(result["structuredContent"]["code"], "queue_changed")
         self.assertEqual([seg["kind"] for seg in self.store.queued_segments("main")], [SegmentKind.SPOT])
+
+    async def _presenter_fallback_across_fill(self, seconds_left, *, revision=False, **options):
+        self._enable_speaker_fallback("host-b")
+        self._add_breaks()
+        self.now = _kst_ts(18, 0) - seconds_left
+        await self.air.tick(self.now)
+        if revision:
+            options["queue_revision"] = self.air.queue_revision("host-b", "cinema", self.now)
+
+        async def unavailable(*args, **kwargs):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=unavailable) as synth:
+            result = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "One more note.", "consent": True, **options,
+            })
+            synth.assert_awaited_once()
+        self.assertFalse(self.store.queued_segments("cinema"))
+        return result["structuredContent"]["code"]
+
+    async def test_fallback_skips_a_request_that_no_longer_fits_after_the_station_recording(self):
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        code = await self._presenter_fallback_across_fill(
+            210, revision=True, track_id=self.track["id"], request_id=request["id"],
+        )
+        self.assertEqual(code, "no_airtime")
+        self.assertEqual(_kst_ts(18, 0) - self.store.current_segment("cinema")["ends_at"], 165)
+        pending = self.store.get_listener_request(request["id"])
+        self.assertEqual(pending["status"], "pending")
+        self.assertIsNone(pending["reply_segment_id"])
+
+    async def test_fallback_without_revision_stops_at_a_final_notice(self):
+        self.assertEqual(await self._presenter_fallback_across_fill(13), "no_airtime")
+
+    async def test_fallback_reports_the_changed_revision_before_the_final_notice(self):
+        self.assertEqual(await self._presenter_fallback_across_fill(13, revision=True), "queue_changed")
+
+    async def test_fallback_needs_time_after_the_question_for_its_guest(self):
+        # The 8-second ID and 37-second recording leave one second for the host alone.
+        self.assertEqual(await self._presenter_fallback_across_fill(46, ask_guest="guest-c"), "no_airtime")
+        self.assertFalse(self.store.count_open_panel_asks("cinema"))
 
     async def test_fallback_stops_if_a_listener_request_was_handled(self):
         self._enable_speaker_fallback()
@@ -3947,11 +3992,12 @@ models = ["runtime", "eleven_flash_v2_5"]
 
     async def test_station_fill_checks_the_clock_after_the_recording_ends_before_the_next_tick(self):
         signoff = _kst_ts(18, 0)
-        self.now = signoff - 9
+        # The line fits before synthesis. The break then ends before the clock retires it.
+        self.now = signoff - 15
         self._add_breaks()
         await self.air.tick(self.now)
         revision = self.air.queue_revision("host-b", "cinema", self.now)
-        self.now = signoff - 1.5
+        self.now = signoff - 8
         self.voice.on_before_finish = lambda: setattr(self, "now", signoff - 0.97)
         result = await self._call_keeper("host-b", "radio_speak", {
             "channel": "cinema", "queue_revision": revision, "text": "A listener picked this.",
@@ -3959,6 +4005,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         })
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertEqual(len(self.voice.calls), 1)
         self.assertFalse(self.store.queued_segments("cinema"))
 
     async def _request_after_break(self, remaining, **extra):
@@ -4002,6 +4049,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         rid, result = await self._request_after_break(7)
         self.assertTrue(result["isError"])
         self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertFalse(self.voice.calls)
         self.assertFalse(self.store.queued_segments("cinema"))
         self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
         self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])

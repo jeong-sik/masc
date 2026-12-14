@@ -151,6 +151,7 @@ const slidePage: Template['decode'] = (_, envelope, input) => {
   if (text === null || hasError(page)) return null
   const title = asString(page.title) ?? '슬라이드'
   const deck = asString(args?.presentationId)
+  if (deck && [envelope?.presentationId, page.presentationId].some(value => value != null && value !== deck)) return null
   const href = deck && id && target === id && /^[\w-]+$/.test(deck) && /^[\w-]+$/.test(id)
     ? 'https://docs.google.com/presentation/d/' + deck + '/edit#slide=id.' + id : null
   return { kind: 'document', layout: 'slides', title, href, pages: [{ title, text }] }

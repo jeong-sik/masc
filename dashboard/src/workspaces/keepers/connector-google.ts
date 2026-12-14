@@ -9,7 +9,7 @@ export function googleRows(row: Row | null, key: string, companions: readonly st
   if (!row) return null
   const items = row[key]
   if (Object.hasOwn(row, key)) return Array.isArray(items) ? items : null
-  return Object.keys(row).every(field => (field === 'nextPageToken' && asString(row[field]))
+  return Object.keys(row).every(field => ((field === 'nextPageToken' || field === 'next_page_token') && asString(row[field]))
     || companions.includes(field)) ? [] : null
 }
 

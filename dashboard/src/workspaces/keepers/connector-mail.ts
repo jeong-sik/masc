@@ -281,8 +281,10 @@ function draft(row: Row, envelope: Row | null) {
 const drafts: Template['decode'] = (_, row) => {
   if (!row) return null
   const excluded = gmailExclusions(row)
-  const entries = list(googleRows(row, 'drafts', excluded ? ['omittedContent'] : []), draft)
   const missing = row.unavailable_draft_count
+  const entries = list(googleRows(row, 'drafts', [
+    ...(excluded ? ['omittedContent'] : []), ...(isCount(missing) ? ['unavailable_draft_count'] : []),
+  ]), draft)
   const note = isCount(missing) && missing > 0 ? '임시 메일 ' + missing + '건의 요약을 읽지 못했습니다.' : undefined
   return entries && { ...entries, note, page: excluded || note ? {
     more: false, incomplete: false, excluded: excluded ? { ...excluded, drafts: true } : undefined,

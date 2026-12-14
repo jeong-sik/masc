@@ -82,6 +82,9 @@ describe('Google Workspace reads', () => {
     expect(read('googleslides_read_slide_page', { content }, input))
       .toMatchObject({ pages: [{ text: '이미지 · Spring\nPlan' }], href: expect.stringContaining('/deck/edit#slide=id.p1') })
     expect(read('googleslides_read_slide_page', { content }, { pageId: 'p2' })).toBeNull()
+    for (const page of [{ presentationId: 'other', content }, { content: { ...content, presentationId: 'other' } }]) {
+      expect(read('googleslides_read_slide_page', page, input)).toBeNull()
+    }
     const tool = 'googleslides_read_slide_page_thumbnail'
     const data = { contentUrl: 'https://lh3.googleusercontent.com/slide', widthPx: 400, heightPx: 240 }
     const view = open(tool, data)
@@ -100,6 +103,9 @@ describe('Google Workspace reads', () => {
       unavailable_draft_count: 1, next_page_token: 'next' })).toMatchObject({
       items: [{ title: 'Saved' }], note: expect.stringContaining('1건'), page: { more: true },
     })
+    expect(read('gmail_list_drafts', { unavailable_draft_count: 3, next_page_token: 'next' }))
+      .toMatchObject({ items: [], note: expect.stringContaining('3건'), page: { more: true } })
+    expect(read('gmail_list_drafts', { unavailable_draft_count: -1 })).toBeNull()
     expect(read('gmail_list_drafts', { drafts: [{ message_id: 'another' }] })).toBeNull()
     const view = open('gmail_list_drafts', { drafts: [{ id, toRecipients: ['one@example.org'] }],
       omittedContent: { omittedReasonCounts: [{ reason: 'SPAM', omittedCount: 2 }] } })

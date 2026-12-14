@@ -52,7 +52,8 @@ export interface DataTableColumn<T> {
   readonly formatValue?: (value: unknown) => string
   readonly numeric?: boolean
   readonly sortable?: boolean
-  readonly sortValue?: (row: T) => string | number
+  readonly sortValue?: (row: T) => string | number | undefined
+  readonly sortUndefined?: 'first' | 'last'
   /**
    * The column's width, as CSS: `'8rem'`, `'30%'`.
    *
@@ -193,6 +194,7 @@ export function DataTable<T extends object>(props: DataTableProps<T>) {
           id: col.id,
           header: col.header,
           enableSorting: col.sortable ?? false,
+          ...(col.sortUndefined && { sortUndefined: col.sortUndefined }),
           cell: (ctx) => renderCellContent(col, ctx.row.original),
         },
       ),

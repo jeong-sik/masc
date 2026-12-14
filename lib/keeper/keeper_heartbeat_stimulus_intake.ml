@@ -462,7 +462,10 @@ let observe_single_heartbeat_stimulus
 ;;
 
 let stimulus_ready_for_intake ~base_path (stimulus : Keeper_event_queue.stimulus) =
-  match stimulus.payload with
+  (* Check before opening a HITL batch or promoting a scheduled wake.
+     Damaged historical rows remain in the queue for inspection. *)
+  Keeper_event_queue_time.finite stimulus
+  && match stimulus.payload with
   (* Nothing else has to settle first: the answer is already durable when the
      wake is enqueued. *)
   | Keeper_event_queue.Ask_answered _ -> true

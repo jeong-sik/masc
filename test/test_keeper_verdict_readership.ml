@@ -58,6 +58,71 @@ let pocket id sources : Context.pocket =
   {id; merge_contexts=[]; sources=List.map (fun (s : Context.source) -> s.reference) sources;
    context=id; next_steps=[]; completeness=Current}
 
+let test_clock value () =
+  with_workspace @@ fun ~base_path ~keepers_dir config ->
+  let valid = approval "task-finite" keeper_name in
+  let bootstrap : Q.stimulus = {post_id="next"; urgency=Low; arrived_at=4.; payload=Bootstrap} in
+  let damaged = {bootstrap with post_id="bad-arrival"; arrived_at=value} in
+  let occurrence_id = "bad-schedule" in
+  let schedule : Q.stimulus =
+    {post_id=occurrence_id; urgency=Low; arrived_at=3.;
+     payload=Schedule_due {occurrence_id; schedule_instance_id="instance"; schedule_id="schedule";
+       due_at=value; title=None; message="wake"; payload_digest="digest";
+       result_delivery=None; patchbay=None}} in
+  let signal : Q.board_stimulus =
+    {kind=Post_created; author="alice"; title="clock"; content="text"; hearth=None;
+     updated_at=Some value; audience=Audience_discoverable} in
+  let board = {bootstrap with post_id="bad-board"; payload=Board_signal signal} in
+  let attention = {bootstrap with post_id="bad-attention";
+      payload=Board_attention {candidate_id="candidate"; signal; admission=Judged_relevant}} in
+  List.iter (enqueue ~base_path) [valid; schedule; damaged; board; attention; bootstrap];
+  Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
+  let before = pending ~base_path in
+  let input = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name in
+  let prompt = Context.prompt_json input |> Yojson.Safe.to_string |> Yojson.Safe.from_string in
+  let visible = [valid.post_id; bootstrap.post_id] in
+  let posted = Yojson.Safe.Util.(prompt |> member "sources" |> to_list
+      |> List.map (fun row -> row |> member "content" |> member "post_id" |> to_string)) in
+  check (list string) "healthy prompt sources in queue order" visible posted;
+  check (list string) "each damaged row is identified before display"
+    (List.init 4 (fun _ -> "Nonfinite event timestamp")) input.withheld;
+  check (list string) "same healthy sources visible in tools" visible (ids (preview config));
+  let all = List.map Context.source_of_event before in
+  let independent, mixed = List.partition (fun (s : Context.source) ->
+      match Context.stimulus_of_source s with
+      | Some (Ok row) -> String.equal row.post_id bootstrap.post_id
+      | _ -> false) all in
+  let standalone = pocket "valid" independent in
+  let saved : Context.snapshot =
+    {generation="prior"; revision=1; execution_basis=None; sources=all;
+     pockets=[pocket "mixed" mixed; standalone]} in
+  let file = Context.path ~keepers_dir ~keeper_id:keeper_name in
+  let bytes = Context.snapshot_json saved |> Yojson.Safe.pretty_to_string in
+  ok (Fs_compat.save_file_atomic file bytes);
+  let loaded = ok (Context.read ~keepers_dir ~keeper_id:keeper_name) |> Option.get in
+  let shown, _ = Readership.shown (Readership.reader ~base_path ~keeper_name) loaded in
+  check bool "recall withholds only mixed text" true (shown.pockets = [standalone]);
+  let reopened = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name in
+  ignore (Context.prompt_json reopened |> Yojson.Safe.to_string);
+  check bool "capture reopens the same independent pocket" true
+    ((Option.get reopened.previous).pockets = [standalone]);
+  check string "retained bytes unchanged" bytes (In_channel.with_open_bin file In_channel.input_all);
+  check int "legacy queue has six entries" 6 (List.length before);
+  check int "observers never ACK or rewrite input" 0 (Stdlib.compare before (pending ~base_path))
+
+let test_board_times () =
+  let board : Q.board_stimulus =
+    { kind = Post_updated {content_updated_at=1.}; updated_at=Some 1.
+    ; author="alice"; title="clock"; content="text"; hearth=None; audience=Audience_discoverable } in
+  let readable signal =
+    Keeper_event_queue_time.finite
+      {post_id="clock"; urgency=Low; arrived_at=3.;
+       payload=Board_attention {candidate_id="candidate"; signal; admission=Judged_relevant}} in
+  check bool "a finite Board update is readable" true (readable board);
+  check bool "nested update time" false (readable {board with updated_at=Some Float.nan});
+  check bool "post edit time" false
+    (readable {board with kind=Post_updated {content_updated_at=Float.infinity}})
+
 let test_old_approval () =
   with_workspace @@ fun ~base_path ~keepers_dir config ->
   let legacy = approval "task-old" (" " ^ keeper_name) in
@@ -143,5 +208,9 @@ let test_superseded_rejection () =
 let () =
   run "verdict readership"
     ["model inputs",
-     [test_case "original spelling and transfer" `Quick test_old_approval
+     [test_case "NaN times" `Quick (test_clock Float.nan)
+     ;test_case "positive infinity" `Quick (test_clock Float.infinity)
+     ;test_case "negative infinity" `Quick (test_clock Float.neg_infinity)
+     ;test_case "Board edit and attention timestamps" `Quick test_board_times
+     ;test_case "original spelling and transfer" `Quick test_old_approval
      ;test_case "current, unavailable and superseded rejection" `Quick test_superseded_rejection]]

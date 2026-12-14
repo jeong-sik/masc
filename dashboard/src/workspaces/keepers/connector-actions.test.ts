@@ -98,6 +98,24 @@ describe('Recorded workflow results', () => {
     expect(table.getByText('2026-12-14T10:02:00+09:00')).toBeTruthy()
   })
 
+  it('keeps pending runs after measured elapsed times even in descending order', () => {
+    const start = '2026-12-14T01:00:00Z'
+    const view = read('github_list_workflow_runs', { workflow_runs: [
+      { ...run, name: 'Queued', status: 'queued', conclusion: null },
+      { ...run, id: 124, name: 'Zero', run_started_at: start, completed_at: start },
+      { ...run, id: 125, name: 'Long', run_started_at: start, completed_at: '2026-12-14T01:00:09Z' },
+    ] })
+    fireEvent.click(view.getByRole('radio', { name: '표' }))
+    const table = within(view.getByRole('table'))
+    const button = table.getByText('소요 시간').closest('button')!
+    for (let i = 0; i < 2; i++) {
+      fireEvent.click(button)
+      const descending = button.closest('th')?.getAttribute('aria-sort') === 'descending'
+      const names = table.getAllByRole('row').slice(1).map(row => within(row).getAllByRole('cell')[0]?.textContent)
+      expect(names).toEqual(descending ? ['Long', 'Zero', 'Queued'] : ['Zero', 'Long', 'Queued'])
+    }
+  })
+
   it('keeps Sentry users and teams with the same name distinct across cards, assignee groups and filtered rows', () => {
     const issue = (id: string, type: string, owner: string) =>
       ({ id, title: 'Delay', assignedTo: { type, name: 'Studio', id: owner } })

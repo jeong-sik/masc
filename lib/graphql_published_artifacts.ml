@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Store = Published_artifact_store
 module Share = Published_artifact_share
@@ -138,7 +138,10 @@ let decode_listing_artifacts rows =
 
 let require_human_member (auth : authorized) =
   if Auth_gate.is_human_member auth.caller then Ok ()
-  else Error "service and player credentials do not read member artifacts"
+  else
+    Error
+      (Gql_field_error.Forbidden
+         "service and player credentials do not read member artifacts")
 
 let read_published_artifacts ~(auth : authorized) =
   let* () = require_human_member auth in

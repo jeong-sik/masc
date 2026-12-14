@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
@@ -351,7 +351,10 @@ let authority_kind_name = function
 let authority_kind_of_stored_string = function
   | "system_llm_agent" -> Ok Ak_system_llm_agent
   | "human_operator" -> Ok Ak_human_operator
-  | other -> Error (Printf.sprintf "unknown stored authority_kind: %s" other)
+  | other ->
+      Error
+        (Gql_field_error.Failed
+           (Printf.sprintf "unknown stored authority_kind: %s" other))
 
 let goal_phase_kind_name = function
   | Goal_phase.Kind.Executing -> "EXECUTING"
@@ -1564,14 +1567,15 @@ let make_live_ctx ~(config : Workspace_utils.config) ~caller ?read_cache_stats
 let max_entity_edge_resolutions = 2000
 
 let consume_entity_edge_budget (live : live_ctx) (count : int) :
-    (unit, string) result =
+    (unit, Gql_field_error.t) result =
   let charge = max 1 count in
   let next = !(live.entity_edge_resolutions) + charge in
   if next > max_entity_edge_resolutions then
     Error
-      (Printf.sprintf
-         "GraphQL entity edge resolution limit exceeded (max %d per request)"
-         max_entity_edge_resolutions)
+      (Gql_field_error.Failed
+         (Printf.sprintf
+            "GraphQL entity edge resolution limit exceeded (max %d per request)"
+            max_entity_edge_resolutions))
   else (
     live.entity_edge_resolutions := next;
     Ok ())
@@ -1727,7 +1731,7 @@ let timing_for_confirmed ~(goal : Goal_store.goal)
        | Goal_phase.Blocked _ -> None)
 
 let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
-    (unit, string) result =
+    (unit, Gql_field_error.t) result =
   let admitted =
     match gate with
     | Holds perm -> Auth_gate.holds caller perm
@@ -1736,10 +1740,11 @@ let authorize_caller (caller : Auth_gate.authenticated) (gate : field_gate) :
   in
   match admitted with
   | Ok _ -> Ok ()
-  | Error reason -> Error (Auth_gate.reason_to_string reason)
+  | Error reason ->
+      Error (Gql_field_error.Forbidden (Auth_gate.reason_to_string reason))
 
 let authorize_caller_entry (caller : Auth_gate.authenticated) ~parent ~field :
-    (unit, string) result =
+    (unit, Gql_field_error.t) result =
   match
     List.find_opt
       (fun (p, f, _) -> String.equal p parent && String.equal f field)
@@ -1747,12 +1752,15 @@ let authorize_caller_entry (caller : Auth_gate.authenticated) ~parent ~field :
   with
   | None ->
       Error
-        (Printf.sprintf "Missing permission declaration for %s.%s" parent field)
+        (Gql_field_error.Failed
+           (Printf.sprintf "Missing permission declaration for %s.%s" parent
+              field))
   | Some (_, _, gate) -> authorize_caller caller gate
 
 let authorize_entry (ctx : ctx) ~parent ~field =
   match ctx with
-  | Introspection_only -> Error "introspection-only context"
+  | Introspection_only ->
+      Error (Gql_field_error.Failed "introspection-only context")
   | Live live ->
       Result.map (fun () -> live)
         (authorize_caller_entry live.caller ~parent ~field)
@@ -2859,9 +2867,10 @@ let keyset_connection_field ~doc ~name ~codec ~key_of ~map_node
         ; Arg.arg "before" ~typ:Arg.string
         ]
     ~resolve:(fun _ (src : 'src) first after last before ->
-      Result.map (map_connection_nodes map_node)
-        (Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
-           ?last ?before (items src)))
+      Graphql_relay_connection.slice_by_key ~codec ~key_of ?first ?after
+        ?last ?before (items src)
+      |> Result.map (map_connection_nodes map_node)
+      |> Result.map_error Gql_field_error.failed)
 
 (* ------------------------------------------------------------------------- *)
 (* Verification run & Task leaf types (shared by Schema.fix entity graph)    *)
@@ -3043,7 +3052,7 @@ let wrap_verification_outcome = function
            (verification_infrastructure_stage_of stage, detail))
   | Verification_run_registry.Not_reviewed { gate; detail } -> (
       match harness_evaluation_gate_of_stored_string gate with
-      | Error detail -> Error detail
+      | Error detail -> Error (Gql_field_error.Failed detail)
       | Ok gate -> Ok (vo_as_not_reviewed (gate, detail)))
   | Verification_run_registry.Commit_failed { detail } ->
       Ok (vo_as_commit_failed detail)
@@ -3702,15 +3711,15 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (t : Masc_domain.task) ->
                   let live = require_live info.ctx in
-                  Result.map
-                    (fun task_goal_map ->
-                      match
-                        Workspace_goal_index.goals_for_task_in_map
-                          task_goal_map ~task_id:t.id
-                      with
-                      | goal_id :: _ -> Some goal_id
-                      | [] -> None)
-                    (load_task_goal_map_memoized live))
+                  load_task_goal_map_memoized live
+                  |> Result.map (fun task_goal_map ->
+                         match
+                           Workspace_goal_index.goals_for_task_in_map
+                             task_goal_map ~task_id:t.id
+                         with
+                         | goal_id :: _ -> Some goal_id
+                         | [] -> None)
+                  |> Result.map_error Gql_field_error.failed)
             ; Schema.field "lifecycle"
                 ~typ:(Schema.non_null task_lifecycle_typ)
                 ~args:Arg.[]
@@ -3734,7 +3743,7 @@ let entity_graph : entity_graph_types =
                        | Error msg -> Error msg
                        | Ok () ->
                            (match load_task_goal_map_memoized live with
-                            | Error detail -> Error detail
+                            | Error detail -> Error (Gql_field_error.Failed detail)
                             | Ok task_goal_map ->
                                 (match
                                    Workspace_goal_index.goals_for_task_in_map
@@ -3745,8 +3754,9 @@ let entity_graph : entity_graph_types =
                                      (match load_goals_memoized live with
                                       | Error unavailable ->
                                           Error
-                                            (Goal_store.unavailable_to_string
-                                               unavailable)
+                                            (Gql_field_error.Failed
+                                               (Goal_store.unavailable_to_string
+                                                  unavailable))
                                       | Ok mg ->
                                           Ok (StringMap.find_opt goal_id mg.mg_by_id))))))
             ; Schema.io_field "unansweredRejection"
@@ -3754,10 +3764,10 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (t : Masc_domain.task) ->
                   let live = require_live info.ctx in
-                  Result.map
-                    (fun mt ->
-                      StringMap.find_opt t.id mt.mt_unanswered_by_task_id)
-                    (load_tasks_memoized live))
+                  load_tasks_memoized live
+                  |> Result.map (fun mt ->
+                         StringMap.find_opt t.id mt.mt_unanswered_by_task_id)
+                  |> Result.map_error Gql_field_error.failed)
             ; Schema.field "handoff"
                 ~typ:task_handoff_typ
                 ~args:Arg.[]
@@ -3888,7 +3898,8 @@ let entity_graph : entity_graph_types =
                            (match load_goals_memoized live with
                             | Error unavailable ->
                                 Error
-                                  (Goal_store.unavailable_to_string unavailable)
+                                  (Gql_field_error.Failed
+                                     (Goal_store.unavailable_to_string unavailable))
                             | Ok mg ->
                                 Ok (StringMap.find_opt r.goal_id mg.mg_by_id))))
             ])
@@ -4237,40 +4248,40 @@ let entity_graph : entity_graph_types =
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
-                  Result.map
-                    (fun table -> (links_for_goal table g.id).summary)
-                    (Lazy.force live.goal_links_lookup))
+                  Lazy.force live.goal_links_lookup
+                  |> Result.map (fun table -> (links_for_goal table g.id).summary)
+                  |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "pendingApprovalCount"
                 ~typ:(Schema.non_null Schema.int)
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
-                  Result.map
-                    (fun table ->
-                      (links_for_goal table g.id).pending_approval_count)
-                    (Lazy.force live.goal_links_lookup))
+                  Lazy.force live.goal_links_lookup
+                  |> Result.map (fun table ->
+                         (links_for_goal table g.id).pending_approval_count)
+                  |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "linkedKeeperNames"
                 ~typ:
                   (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
-                  Result.map
-                    (fun table ->
-                      (links_for_goal table g.id).linked_keeper_names)
-                    (Lazy.force live.goal_links_lookup))
+                  Lazy.force live.goal_links_lookup
+                  |> Result.map (fun table ->
+                         (links_for_goal table g.id).linked_keeper_names)
+                  |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "activity"
                 ~typ:(Schema.non_null goal_activity_typ)
                 ~args:Arg.[]
                 ~resolve:(fun info (g : Goal_store.goal) ->
                   let live = require_live info.ctx in
-                  Result.map
-                    (fun lookup ->
-                      match lookup g with
-                      | Activity_observed obs -> activity_as_observed obs
-                      | Activity_unavailable detail ->
-                          activity_as_unavailable detail)
-                    (Lazy.force live.goal_activity_lookup))
+                  Lazy.force live.goal_activity_lookup
+                  |> Result.map (fun lookup ->
+                         match lookup g with
+                         | Activity_observed obs -> activity_as_observed obs
+                         | Activity_unavailable detail ->
+                             activity_as_unavailable detail)
+                  |> Result.map_error Gql_field_error.failed)
             ; Schema.io_field "tasks"
                 ~typ:
                   (Schema.non_null (Schema.list (Schema.non_null self.eg_task_typ)))
@@ -4283,7 +4294,7 @@ let entity_graph : entity_graph_types =
                   | Error msg -> Error msg
                   | Ok live ->
                       (match Lazy.force live.goal_links_lookup with
-                       | Error detail -> Error detail
+                       | Error detail -> Error (Gql_field_error.Failed detail)
                        | Ok table ->
                            let tasks = (links_for_goal table g.id).linked_tasks in
                            Result.map (fun () -> tasks)
@@ -4310,7 +4321,7 @@ let entity_graph : entity_graph_types =
                   | Error msg -> Error msg
                   | Ok live ->
                       (match Lazy.force live.goal_links_lookup with
-                       | Error detail -> Error detail
+                       | Error detail -> Error (Gql_field_error.Failed detail)
                        | Ok table ->
                            let tasks =
                              sort_tasks_for_connection
@@ -4323,7 +4334,7 @@ let entity_graph : entity_graph_types =
                                   (t.created_at, t.id))
                                 ?first ?after ?last ?before tasks
                             with
-                            | Error detail -> Error detail
+                            | Error detail -> Error (Gql_field_error.Failed detail)
                             | Ok conn ->
                                 Result.map (fun () -> conn)
                                   (consume_entity_edge_budget live
@@ -4356,7 +4367,7 @@ let entity_graph : entity_graph_types =
                            ?after
                            (goal_review_runs live ~goal_id:g.id)
                        with
-                       | Error detail -> Error detail
+                       | Error detail -> Error (Gql_field_error.Failed detail)
                        | Ok conn ->
                            Result.map (fun () -> conn)
                              (consume_entity_edge_budget live
@@ -4430,9 +4441,10 @@ let entity_graph : entity_graph_types =
                       (match consume_entity_edge_budget live 1 with
                        | Error msg -> Error msg
                        | Ok () ->
-                           Result.map
-                             (fun mt -> StringMap.find_opt r.task_id mt.mt_by_id)
-                             (load_tasks_memoized live)))
+                           load_tasks_memoized live
+                           |> Result.map (fun mt ->
+                                  StringMap.find_opt r.task_id mt.mt_by_id)
+                           |> Result.map_error Gql_field_error.failed))
             ])
       in
       let verification_run_as_result =
@@ -6879,7 +6891,7 @@ let async_observation_as_unavailable =
    show a person another person's Keeper. *)
 let visible_keeper_tool_approvals (live : live_ctx) =
   match live.reads_keeper with
-  | None -> Error "Keeper read judge is not configured"
+  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
   | Some reads_keeper ->
       Ok
         (List.filter
@@ -6961,7 +6973,7 @@ let keeper_tool_approval_modes_typ =
    judge fails the read, as [visible_keeper_tool_approvals] does. *)
 let visible_keeper_tool_approval_modes (live : live_ctx) =
   match live.reads_keeper with
-  | None -> Error "Keeper read judge is not configured"
+  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
   | Some reads_keeper ->
       let store = Keeper_tool_approval_mode.shared () in
       Ok
@@ -6993,10 +7005,12 @@ let board_hearth_typ =
 
 let read_board_hearths (live : live_ctx) =
   if not (Auth_gate.is_human_member live.caller) then
-    Error "member access requires an active workspace member"
+    Error
+      (Gql_field_error.Forbidden
+         "member access requires an active workspace member")
   else
     match live.board_reader with
-    | None -> Error "Board reader is not configured"
+    | None -> Error (Gql_field_error.Failed "Board reader is not configured")
     | Some reader ->
         Ok
           (Domain_pool_ref.submit_cpu_or_inline ~name:__FUNCTION__ (fun () ->
@@ -8656,12 +8670,14 @@ let keeper_board_attention_typ =
 let read_readable_keeper ?(submit = Domain_pool_ref.submit_io_or_inline) ~name
     (live : live_ctx) keeper read =
   match live.reads_keeper with
-  | None -> Error "Keeper read judge is not configured"
+  | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
   | Some reads_keeper ->
       if not (reads_keeper keeper) then
-        Error "caller is not authorized for this Keeper"
+        Error
+          (Gql_field_error.Forbidden
+             "caller is not authorized for this Keeper")
       else if not (Keeper_config.validate_name keeper) then
-        Error (Keeper_config.invalid_name_error keeper)
+        Error (Gql_field_error.Failed (Keeper_config.invalid_name_error keeper))
       else Ok (submit ~name read)
 
 (* One Keeper's waiting inventory: the rows the Keeper waits on beside the
@@ -13822,7 +13838,8 @@ let read_tool_quality sampling =
           store_tool_quality ~now:(Time_compat.now ()) ~key summary;
           Ok summary
       | Error (Keeper_tool_call_log.Index_unavailable detail) ->
-          Error ("tool call ledger unavailable: " ^ detail))
+          Error
+            (Gql_field_error.Failed ("tool call ledger unavailable: " ^ detail)))
 
 let patchbay_read_access_of_live (live : live_ctx) : Lane_addon_sources.access =
   let caller = live.caller in
@@ -13922,7 +13939,7 @@ let keeper_identity_connections_field =
       | Error msg -> Error msg
       | Ok live ->
           (match live.reads_keeper with
-           | None -> Error "Keeper read judge is not configured"
+           | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
            | Some reads_keeper ->
                (* The judge comes first, as in [read_readable_keeper]: a name
                   the caller may not read gets no row and no word about its
@@ -13934,13 +13951,17 @@ let keeper_identity_connections_field =
                     (fun keeper -> not (Keeper_config.validate_name keeper))
                     readable
                 with
-                | Some invalid -> Error (Keeper_config.invalid_name_error invalid)
+                | Some invalid ->
+                    Error
+                      (Gql_field_error.Failed
+                         (Keeper_config.invalid_name_error invalid))
                 | None ->
                     let base_path = live.workspace_config.base_path in
                     Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
                       (fun () ->
                         Graphql_keeper_identity_connections.read ~base_path
-                          ~keepers:readable))))
+                          ~keepers:readable
+                        |> Result.map_error Gql_field_error.failed))))
 
 (* Each row is judged by the caller's per-Keeper read right, as
    [keeper_identity_connections_field] judges its names. The file read hops to
@@ -13952,10 +13973,11 @@ let keeper_addon_subscriptions_field =
     | Error msg -> Error msg
     | Ok live ->
         (match live.reads_keeper with
-         | None -> Error "Keeper read judge is not configured"
+         | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
          | Some reads_keeper ->
              Graphql_keeper_addon_subscriptions.read
-               ~config:live.workspace_config ~reads_keeper))
+               ~config:live.workspace_config ~reads_keeper
+             |> Result.map_error Gql_field_error.failed))
 
 let dashboard_shell_field =
   Graphql_dashboard_shell.make_field ~authorize:(fun ctx ->
@@ -13972,7 +13994,8 @@ let shared_storage_field =
         let base_path = live.workspace_config.base_path in
         Keeper_storage.inspect ~base_path ~reads_keeper
         |> Result.map (fun folders -> base_path, folders)
-        |> Result.map_error Keeper_storage.error_message)
+        |> Result.map_error (fun e ->
+               Gql_field_error.Failed (Keeper_storage.error_message e)))
 
 let storage_candidate_fields, storage_mutation_fields =
   Graphql_shared_storage.make_grant_fields ~authorize:(fun ctx ~parent ~field ->
@@ -13991,10 +14014,12 @@ let board_query_fields =
     | Error msg -> Error msg
     | Ok live ->
         if not (Auth_gate.is_human_member live.caller) then
-          Error "member access requires an active workspace member"
+          Error
+            (Gql_field_error.Forbidden
+               "member access requires an active workspace member")
         else
           match live.board_reader with
-          | None -> Error "Board reader is not configured"
+          | None -> Error (Gql_field_error.Failed "Board reader is not configured")
           | Some reader ->
               Ok
                 { Graphql_board.base_path = live.workspace_config.base_path
@@ -15779,8 +15804,9 @@ let schema : ctx Schema.schema =
                                        (StringMap.find_opt domain_id mg.mg_by_id))
                               | Error unavailable ->
                                   Error
-                                    (Goal_store.unavailable_to_string
-                                       unavailable))
+                                    (Gql_field_error.Failed
+                                       (Goal_store.unavailable_to_string
+                                          unavailable)))
                          | Mcp_client_node ->
                              let rows, read_failures =
                                Domain_pool_ref.submit_io_or_inline
@@ -15799,10 +15825,12 @@ let schema : ctx Schema.schema =
                                   (match read_failures with
                                    | [] -> Ok None
                                    | failures ->
-                                       Error (String.concat "; " failures)))
+                                       Error
+                                         (Gql_field_error.Failed
+                                            (String.concat "; " failures))))
                          | Task_node ->
                              (match load_tasks_memoized live with
-                              | Error detail -> Error detail
+                              | Error detail -> Error (Gql_field_error.Failed detail)
                               | Ok mt ->
                                   Ok
                                     (Option.map task_as_node
@@ -15936,7 +15964,8 @@ let schema : ctx Schema.schema =
                 | Error _ -> Error "Verification clock outside RFC 3339 range"
                 | Ok stamp ->
                   Ok { vsp_now = now; vsp_generated_at = stamp;
-                       vsp_external = ref None; vsp_rocq = ref None }))
+                       vsp_external = ref None; vsp_rocq = ref None })
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "verificationTlcResults"
         ~typ:(Schema.non_null verification_tlc_results_snapshot_typ)
         ~args:Arg.[]
@@ -15981,7 +16010,8 @@ let schema : ctx Schema.schema =
                     ~operator_id:
                       (Auth_gate.actor_of_principal
                          live.caller.Auth_gate.principal)
-                    ~task_id ~verification_id))
+                    ~task_id ~verification_id)
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "verificationSummary"
         ~typ:(Schema.non_null verification_summary_result_typ)
         ~args:Arg.[]
@@ -16029,7 +16059,8 @@ let schema : ctx Schema.schema =
               match offset with
               | Some n when n < 0 ->
                   Error
-                    (Printf.sprintf "offset %d must be a non-negative integer" n)
+                    (Gql_field_error.Failed
+                       (Printf.sprintf "offset %d must be a non-negative integer" n))
               | Some _ | None ->
                   let config = live.workspace_config in
                   let task_id =
@@ -16049,7 +16080,9 @@ let schema : ctx Schema.schema =
                             Verification_requests_page.queue_view ~config view)
                   in
                   Result.map_error
-                    (fun detail -> "verification requests unavailable: " ^ detail)
+                    (fun detail ->
+                      Gql_field_error.Failed
+                        ("verification requests unavailable: " ^ detail))
                     (Verification_requests_page.read_page
                        ~base_path:config.base_path ?task_id ?limit ?offset
                        ~view:resolved_view ())))
@@ -16096,14 +16129,15 @@ let schema : ctx Schema.schema =
               let base_path = live.workspace_config.base_path in
               (* Reads the repository store file. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Result.map
-                    (List.map (fun repository ->
-                         {
-                           repository;
-                           repository_resolved_local_path =
-                             Repo_store.local_path ~base_path repository;
-                         }))
-                    (Repo_store.load_all ~base_path)))
+                  Repo_store.load_all ~base_path
+                  |> Result.map
+                       (List.map (fun repository ->
+                            {
+                              repository;
+                              repository_resolved_local_path =
+                                Repo_store.local_path ~base_path repository;
+                            }))
+                  |> Result.map_error Gql_field_error.failed))
     ; Schema.io_field "mcpClients"
         ~typ:(Schema.non_null mcp_clients_snapshot_typ)
         ~args:Arg.[]
@@ -16241,9 +16275,9 @@ let schema : ctx Schema.schema =
                             Ok (view, stamp))
                   in
                   match loaded with
-                  | Error _ as err ->
+                  | Error err ->
                       taint_response_cache live;
-                      err
+                      Error (Gql_field_error.Failed err)
                   | Ok (view, Some stamp) ->
                       record_backing_stamp live stamp;
                       Ok view
@@ -16367,7 +16401,10 @@ let schema : ctx Schema.schema =
               (* Reads the in-memory Dashboard_cache snapshot; no file is read. *)
               (match live.read_cache_stats with
                | Some read -> Ok (read ())
-               | None -> Error "Dashboard cache stats reader is not configured"))
+               | None ->
+                   Error
+                     (Gql_field_error.Failed
+                        "Dashboard cache stats reader is not configured")))
     ; Schema.io_field "runtimeDefaults"
         ~typ:(Schema.non_null runtime_defaults_snapshot_typ)
         ~args:Arg.[]
@@ -16412,7 +16449,8 @@ let schema : ctx Schema.schema =
               (* Reads runtime.toml, as the REST route does; an unreadable file
                  is the error, as it is that route's 503. *)
               Person_integrations_view.load
-                ~base_path:live.workspace_config.base_path)
+                ~base_path:live.workspace_config.base_path
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "personalKeepers"
         ~typ:
           (Schema.non_null (Schema.list (Schema.non_null personal_keeper_typ)))
@@ -16429,9 +16467,10 @@ let schema : ctx Schema.schema =
               (match live.authz_state, live.caller.Auth_gate.principal with
                | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
                    Error
-                     "Query.personalKeepers needs the authorization state, which this entry point did not supply"
+                     (Gql_field_error.Failed
+                        "Query.personalKeepers needs the authorization state, which this entry point did not supply")
                | Some _, Authz_types.Principal.Service _ ->
-                   Error "only a person owns Keepers"
+                   Error (Gql_field_error.Forbidden "only a person owns Keepers")
                | Some state, Authz_types.Principal.Human user_id ->
                    Ok (Personal_keepers_view.load state user_id)))
     ; Schema.io_field "providerAccounts"
@@ -16449,9 +16488,12 @@ let schema : ctx Schema.schema =
               (match live.authz_state, live.caller.Auth_gate.principal with
                | None, (Authz_types.Principal.Human _ | Authz_types.Principal.Service _) ->
                    Error
-                     "Query.providerAccounts needs the authorization state, which this entry point did not supply"
+                     (Gql_field_error.Failed
+                        "Query.providerAccounts needs the authorization state, which this entry point did not supply")
                | Some _, Authz_types.Principal.Service _ ->
-                   Error "only a person owns provider accounts"
+                   Error
+                     (Gql_field_error.Forbidden
+                        "only a person owns provider accounts")
                | Some state, Authz_types.Principal.Human user_id ->
                    (match
                       Provider_accounts_view.load_of_person
@@ -16459,7 +16501,9 @@ let schema : ctx Schema.schema =
                     with
                     | Ok view -> Ok view
                     | Error error ->
-                        Error (Provider_accounts_view.error_message error))))
+                        Error
+                          (Gql_field_error.Failed
+                             (Provider_accounts_view.error_message error)))))
     ; Schema.io_field "runtimeAccounts"
         ~typ:(Schema.non_null (Schema.list (Schema.non_null runtime_account_typ)))
         ~args:Arg.[]
@@ -16567,10 +16611,13 @@ let schema : ctx Schema.schema =
           | Ok live -> (
               (* The route reads the name as a lowercase id. *)
               let connector = String.lowercase_ascii (String.trim connector) in
-              if String.equal connector "" then Error "connector is required"
+              if String.equal connector "" then
+                Error (Gql_field_error.Failed "connector is required")
               else
                 match Channel_gate_connector.find connector with
-                | None -> Error ("unknown connector: " ^ connector)
+                | None ->
+                    Error
+                      (Gql_field_error.Failed ("unknown connector: " ^ connector))
                 | Some _ ->
                     let base_dir = live.workspace_config.base_path in
                     let scope = keeper_scope_of_gate_connector_name_scope scope in
@@ -16598,12 +16645,17 @@ let schema : ctx Schema.schema =
               (* The route judges the Keeper's private-read right before it
                  looks at the name. *)
               match live.reads_keeper with
-              | None -> Error "Keeper read judge is not configured"
+              | None ->
+                  Error (Gql_field_error.Failed "Keeper read judge is not configured")
               | Some reads_keeper ->
                   if not (reads_keeper keeper) then
-                    Error "caller is not authorized for this Keeper"
+                    Error
+                      (Gql_field_error.Forbidden
+                         "caller is not authorized for this Keeper")
                   else if not (Keeper_config.validate_name keeper) then
-                    Error (Keeper_config.invalid_name_error keeper)
+                    Error
+                      (Gql_field_error.Failed
+                         (Keeper_config.invalid_name_error keeper))
                   else
                     Ok
                       (Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
@@ -16670,7 +16722,10 @@ let schema : ctx Schema.schema =
                       ~keeper_name:keeper ~limit)
               with
               | Error msg -> Error msg
-              | Ok (Error error) -> Error (Keeper_tool_call_view.error_message error)
+              | Ok (Error error) ->
+                  Error
+                    (Gql_field_error.Failed
+                       (Keeper_tool_call_view.error_message error))
               | Ok (Ok page) -> Ok page))
     ; Schema.io_field "keeperToolCallsByExecutionIds"
         ~typ:
@@ -16696,7 +16751,10 @@ let schema : ctx Schema.schema =
                       ~execution_ids)
               with
               | Error msg -> Error msg
-              | Ok (Error error) -> Error (Keeper_tool_call_view.error_message error)
+              | Ok (Error error) ->
+                  Error
+                    (Gql_field_error.Failed
+                       (Keeper_tool_call_view.error_message error))
               | Ok (Ok rows) -> Ok rows))
     ; Schema.io_field "keeperTurnRecords"
         ~typ:(Schema.non_null keeper_turn_records_typ)
@@ -16725,7 +16783,10 @@ let schema : ctx Schema.schema =
                          live.workspace_config keeper
                      in
                      match Server_keeper_turn_records.read ~store ~limit with
-                     | Error error -> Error (Dated_jsonl.read_error_to_string error)
+                     | Error error ->
+                         Error
+                           (Gql_field_error.Failed
+                              (Dated_jsonl.read_error_to_string error))
                      | Ok (records, skipped_rows) ->
                          Ok { keeper; skipped_rows; records })))
     ; Schema.io_field "keeperCheckpoints"
@@ -16745,9 +16806,11 @@ let schema : ctx Schema.schema =
                      with
                      | Ok inventory -> Ok { keeper; inventory }
                      | Error (Keeper_checkpoint_inventory.Meta_unreadable msg)
-                       -> Error msg
+                       -> Error (Gql_field_error.Failed msg)
                      | Error Keeper_checkpoint_inventory.Keeper_not_found ->
-                         Error (Printf.sprintf "keeper %S not found" keeper))))
+                         Error
+                           (Gql_field_error.Failed
+                              (Printf.sprintf "keeper %S not found" keeper)))))
     ; Schema.io_field "keeperPromptCaptures"
         ~typ:(Schema.non_null prompt_capture_index_typ)
         ~args:
@@ -16776,7 +16839,9 @@ let schema : ctx Schema.schema =
                      with
                      | Ok page -> Ok page
                      | Error error ->
-                         Error (Keeper_prompt_capture.read_error_to_string error))))
+                         Error
+                           (Gql_field_error.Failed
+                              (Keeper_prompt_capture.read_error_to_string error)))))
     ; Schema.io_field "publishedArtifactChecks"
         ~typ:(Schema.non_null artifact_checks_result_typ)
         ~args:Arg.[]
@@ -16809,7 +16874,8 @@ let schema : ctx Schema.schema =
           | Ok _live ->
               (* Resolves the runtime.toml path and reads the file. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__
-                (fun () -> Runtime.load_config_observation ()))
+                (fun () -> Runtime.load_config_observation ())
+              |> Result.map_error Gql_field_error.failed)
     ; Schema.io_field "workspaceMemoryContext"
         ~typ:(Schema.non_null workspace_memory_context_typ)
         ~args:Arg.[]
@@ -16938,11 +17004,12 @@ let schema : ctx Schema.schema =
                      with
                      | Ok metrics -> Ok { keeper; metrics }
                      | Error (Keeper_metrics_window.Store_unavailable detail) ->
-                         Error detail
+                         Error (Gql_field_error.Failed detail)
                      | Error Keeper_metrics_window.Projection_disagrees ->
                          Error
-                           "metrics projection row count disagrees with the \
-                            read window")))
+                           (Gql_field_error.Failed
+                              "metrics projection row count disagrees with the \
+                               read window"))))
     ; Schema.io_field "taskLoop"
         ~typ:(Schema.non_null task_loop_result_typ)
         ~args:
@@ -16966,10 +17033,16 @@ let schema : ctx Schema.schema =
               (* Reads runtime.toml and the clients' login files. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
                   match Runtime_setup_batch.observe_inventory ~base_path with
-                  | Error _ -> Error "Runtime configuration is unavailable."
+                  | Error _ ->
+                      Error
+                        (Gql_field_error.Failed
+                           "Runtime configuration is unavailable.")
                   | Ok (_revision, observation) -> (
                       match Runtime_toml.parse_string observation.source_text with
-                      | Error _ -> Error "Runtime configuration needs correction."
+                      | Error _ ->
+                          Error
+                            (Gql_field_error.Failed
+                               "Runtime configuration needs correction.")
                       | Ok config ->
                           Ok
                             {
@@ -16999,7 +17072,7 @@ let schema : ctx Schema.schema =
               match validate_harness_health_window ~since ~until with
               | Error msg ->
                   taint_response_cache live;
-                  Error msg
+                  Error (Gql_field_error.Failed msg)
               | Ok (since, until) -> (
                   let base_path = live.workspace_config.base_path in
                   let key : Harness_health_cache_key.t =
@@ -17144,12 +17217,16 @@ let schema : ctx Schema.schema =
                 Keeper_efficiency.month_of_unix_time (Unix.time ())
               in
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  try Keeper_efficiency.read_month ~masc_root ~month with
-                  | Sys_error detail -> Error detail
+                  try
+                    Keeper_efficiency.read_month ~masc_root ~month
+                    |> Result.map_error Gql_field_error.failed
+                  with
+                  | Sys_error detail -> Error (Gql_field_error.Failed detail)
                   | Unix.Unix_error (err, op, arg) ->
                       Error
-                        (Printf.sprintf "%s(%s): %s" op arg
-                           (Unix.error_message err))))
+                        (Gql_field_error.Failed
+                           (Printf.sprintf "%s(%s): %s" op arg
+                              (Unix.error_message err)))))
     ; Schema.io_field "keeperCosts"
         ~typ:(Schema.non_null keeper_cost_window_typ)
         ~args:Arg.[ Arg.arg "windowMinutes" ~typ:(Arg.non_null Arg.int) ]
@@ -17160,8 +17237,12 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (match live.keeper_costs with
-               | None -> Error "Keeper costs reader is not configured"
-               | Some read -> read ~window_minutes))
+               | None ->
+                   Error
+                     (Gql_field_error.Failed
+                        "Keeper costs reader is not configured")
+               | Some read ->
+                   read ~window_minutes |> Result.map_error Gql_field_error.failed))
     ; Schema.io_field "runtimeProbe"
         ~typ:(Schema.non_null runtime_probe_typ)
         ~args:Arg.[ Arg.arg "force" ~typ:Arg.bool ]
@@ -17172,7 +17253,10 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (match live.runtime_probe with
-               | None -> Error "Runtime probe reader is not configured"
+               | None ->
+                   Error
+                     (Gql_field_error.Failed
+                        "Runtime probe reader is not configured")
                | Some read ->
                    Ok (read ~force:(Option.value force ~default:false))))
     ; Schema.io_field "toolSeries"
@@ -17191,14 +17275,18 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (match live.tool_series with
-               | None -> Error "Tool series reader is not configured"
+               | None ->
+                   Error
+                     (Gql_field_error.Failed
+                        "Tool series reader is not configured")
                | Some read ->
                    read
                      ~since_hours:
                        (Float.of_int
                           (Option.value since_hours
                              ~default:tool_series_default_since_hours))
-                     ~width ?utc_offset_min ?tool_name ()))
+                     ~width ?utc_offset_min ?tool_name ()
+                   |> Result.map_error Gql_field_error.failed))
     ; Schema.io_field "modelsMetrics"
         ~typ:(Schema.non_null models_metrics_typ)
         ~args:
@@ -17213,10 +17301,14 @@ let schema : ctx Schema.schema =
           | Error msg -> Error msg
           | Ok live ->
               (match live.models_metrics with
-               | None -> Error "Models metrics reader is not configured"
+               | None ->
+                   Error
+                     (Gql_field_error.Failed
+                        "Models metrics reader is not configured")
                | Some read ->
                    read ~window_minutes
-                     ~bucket_minutes:(Option.value bucket_minutes ~default:0)))
+                     ~bucket_minutes:(Option.value bucket_minutes ~default:0)
+                   |> Result.map_error Gql_field_error.failed))
     ; Schema.io_field "tasks"
         ~typ:(Schema.non_null tasks_result_typ)
         ~args:Arg.[]
@@ -17258,7 +17350,8 @@ let schema : ctx Schema.schema =
                with
                | Ok index -> Ok index
                | Error (Wiki_index_page.Unavailable msg) ->
-                   Error ("wiki index unavailable: " ^ msg)))
+                   Error
+                     (Gql_field_error.Failed ("wiki index unavailable: " ^ msg))))
     ; Schema.io_field "wikiLog"
         ~typ:(Schema.non_null wiki_log_typ)
         ~args:Arg.[ Arg.arg "limit" ~typ:Arg.int ]
@@ -17269,7 +17362,8 @@ let schema : ctx Schema.schema =
               let base_path = live.workspace_config.base_path in
               (* Reads log.md from disk. *)
               Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-                  Wiki_log_page.read ?limit ~base_path ()))
+                  Wiki_log_page.read ?limit ~base_path ()
+                  |> Result.map_error Gql_field_error.failed))
     ; Schema.io_field "wikiLint"
         ~typ:(Schema.non_null wiki_lint_typ)
         ~args:Arg.[]
@@ -17284,9 +17378,11 @@ let schema : ctx Schema.schema =
                    (fun () -> Wiki_lint_page.read ~base_path ())
                with
                | Ok lint -> Ok lint
-               | Error (Wiki_lint_page.Invalid_page msg) -> Error msg
+               | Error (Wiki_lint_page.Invalid_page msg) ->
+                   Error (Gql_field_error.Failed msg)
                | Error (Wiki_lint_page.Unavailable msg) ->
-                   Error ("wiki lint unavailable: " ^ msg)))
+                   Error
+                     (Gql_field_error.Failed ("wiki lint unavailable: " ^ msg))))
     ; Schema.io_field "wikiPage"
         ~typ:(Schema.non_null wiki_page_typ)
         ~args:Arg.[ Arg.arg "slug" ~typ:(Arg.non_null Arg.string) ]
@@ -17302,12 +17398,15 @@ let schema : ctx Schema.schema =
                with
                | Ok page -> Ok page
                | Error (Wiki_detail_page.Unavailable detail) ->
-                   Error ("wiki page unavailable: " ^ detail)
+                   Error
+                     (Gql_field_error.Failed ("wiki page unavailable: " ^ detail))
                | Error
                    (( Wiki_detail_page.Invalid_slug _
                     | Wiki_detail_page.Not_found _
                     | Wiki_detail_page.Unreadable _ ) as refused) ->
-                   Error (Wiki_detail_page.error_message refused)))
+                   Error
+                     (Gql_field_error.Failed
+                        (Wiki_detail_page.error_message refused))))
     ; Schema.io_field "wikiSearch"
         ~typ:(Schema.non_null wiki_search_typ)
         ~args:
@@ -17326,9 +17425,12 @@ let schema : ctx Schema.schema =
                    (fun () -> Wiki_search.search ?limit ~base_path ~query ())
                with
                | Ok found -> Ok found
-               | Error Wiki_search.Blank_query -> Error "query must not be blank"
+               | Error Wiki_search.Blank_query ->
+                   Error (Gql_field_error.Failed "query must not be blank")
                | Error (Wiki_search.Pages_unavailable detail) ->
-                   Error ("wiki pages unavailable: " ^ detail)))
+                   Error
+                     (Gql_field_error.Failed
+                        ("wiki pages unavailable: " ^ detail))))
     ; Schema.io_field "worldMemory"
         ~typ:(Schema.non_null world_memory_typ)
         ~args:Arg.[]
@@ -17340,7 +17442,8 @@ let schema : ctx Schema.schema =
                  caller's per-Keeper read right; an entry point without a
                  judge fails the read rather than listing every Keeper. *)
               match live.reads_keeper with
-              | None -> Error "Keeper read judge is not configured"
+              | None ->
+                  Error (Gql_field_error.Failed "Keeper read judge is not configured")
               | Some visible ->
                   let config = live.workspace_config in
                   (* Reads world_memory.db, and each writer's turn log. *)
@@ -17359,8 +17462,9 @@ let schema : ctx Schema.schema =
                    | Ok read -> Ok read
                    | Error err ->
                        Error
-                         ("world memory db unavailable: "
-                          ^ World_memory_store.error_to_string err))))
+                         (Gql_field_error.Failed
+                            ("world memory db unavailable: "
+                             ^ World_memory_store.error_to_string err)))))
     ]
     @ patchbay_query_fields
     @ [ keeper_identity_connections_field

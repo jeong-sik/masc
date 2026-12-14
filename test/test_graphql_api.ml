@@ -9990,6 +9990,139 @@ let test_response_cache_fastpath_authz_invalidation_and_exclusions () =
     Alcotest.(check int) "GoalStoreUnavailable never hits response cache"
       (hits_p0 + 1) (Graphql_api.For_testing.response_cache_hit_count ()))
 
+let test_forbidden_extensions_code_and_non_permission_failures () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let open Yojson.Safe.Util in
+  let first_error json =
+    match json |> member "errors" |> to_list with
+    | err :: _ -> err
+    | [] ->
+        Alcotest.failf "expected at least one GraphQL error, got %s"
+          (Yojson.Safe.to_string json)
+  in
+  let extension_code err =
+    match err |> member "extensions" with
+    | `Null -> None
+    | ext -> ext |> member "code" |> to_string_option
+  in
+  let check_forbidden label ?allow_mutations ?reads_keeper ~caller query =
+    let resp =
+      Graphql_api.handle_query ~config ~caller ?allow_mutations ?reads_keeper
+        ~query ()
+    in
+    Alcotest.(check bool) (label ^ " stays HTTP 200") true (resp.status = `OK);
+    let err = first_error (Yojson.Safe.from_string resp.body) in
+    Alcotest.(check (option string))
+      (label ^ " carries extensions.code = FORBIDDEN")
+      (Some "FORBIDDEN") (extension_code err);
+    let msg = err |> member "message" |> to_string in
+    Alcotest.(check bool)
+      (label ^ " preserves non-empty message")
+      true (String.length (String.trim msg) > 0);
+    msg
+  in
+  let check_failed_no_extensions label ?reads_keeper ~caller query =
+    let resp =
+      Graphql_api.handle_query ~config ~caller ?reads_keeper ~query ()
+    in
+    Alcotest.(check bool) (label ^ " stays HTTP 200") true (resp.status = `OK);
+    let err = first_error (Yojson.Safe.from_string resp.body) in
+    Alcotest.(check bool)
+      (label ^ " omits extensions")
+      true
+      (err |> member "extensions" = `Null)
+  in
+  let operator = Masc_test_deps.operator_caller () in
+  let worker = make_worker_caller ~narrowing:Auth.Unnarrowed () in
+  let player = { worker with Auth_gate.role = Masc_domain.Player } in
+  let service =
+    {
+      worker with
+      Auth_gate.principal =
+        Authz_types.Principal.Service
+          (id_or_fail "service_id"
+             (Authz_types.Service_id.of_string "svc-gql-forbidden"));
+    }
+  in
+  let ps_id =
+    id_or_fail "ps_id"
+      (Authz_types.Permission_set_id.of_string "ps-no-read-state-ext")
+  in
+  let narrowed =
+    make_worker_caller
+      ~narrowing:
+        (Auth.Narrowed_by
+           {
+             permission_set_id = ps_id;
+             name = "narrowed-no-read";
+             permissions =
+               Authz_permission_set_event.Permissions.of_list
+                 [ Masc_domain.CanAddTask ];
+           })
+      ()
+  in
+  (* 1. Role / capability / principal denials carry extensions.code = "FORBIDDEN".
+     Warm the response cache with an authorized caller on planning first so we
+     also prove the response-cache fast path never bypasses FORBIDDEN. *)
+  let warm_planning =
+    Graphql_api.handle_query ~config ~caller:operator ~allow_mutations:false
+      ~query:"{ planning { __typename } }" ()
+  in
+  Alcotest.(check bool) "warm planning succeeds" true (warm_planning.status = `OK);
+  ignore
+    (check_forbidden "worker on CanAdmin runtimeAccounts" ~caller:worker
+       "{ runtimeAccounts { label } }");
+  ignore
+    (check_forbidden "player on cached planning" ~allow_mutations:false
+       ~caller:player "{ planning { __typename } }");
+  ignore
+    (check_forbidden "narrowed worker on cached planning" ~allow_mutations:false
+       ~caller:narrowed "{ planning { __typename } }");
+  ignore
+    (check_forbidden "service on boardHearths" ~caller:service
+       "{ boardHearths { name } }");
+  ignore
+    (check_forbidden "service on boardSubBoards" ~caller:service
+       "{ boardSubBoards { __typename } }");
+  ignore
+    (check_forbidden "service on publishedArtifacts" ~caller:service
+       "{ publishedArtifacts { __typename } }");
+  ignore
+    (check_forbidden "service on publishedArtifact" ~caller:service
+       "{ publishedArtifact(artifactId: \"doc-1\") { __typename } }");
+  (* 2. Per-Keeper read denials for an Admin carry extensions.code = "FORBIDDEN". *)
+  let deny_all_keepers (_ : string) = false in
+  let ck_msg =
+    check_forbidden "admin denied on unshared Keeper keeperCheckpoints"
+      ~reads_keeper:deny_all_keepers ~caller:operator
+      "{ keeperCheckpoints(keeper: \"unshared-keeper\") { keeper } }"
+  in
+  Alcotest.(check string)
+    "keeperCheckpoints denial preserves message"
+    "caller is not authorized for this Keeper" ck_msg;
+  ignore
+    (check_forbidden "admin denied on unshared Keeper keeperBoardAttention"
+       ~reads_keeper:deny_all_keepers ~caller:operator
+       "{ keeperBoardAttention(keeper: \"unshared-keeper\") { keepers { keeperName } } }");
+  ignore
+    (check_forbidden "admin denied on unshared Keeper sharedStorageEntries"
+       ~reads_keeper:deny_all_keepers ~caller:operator
+       "{ sharedStorageEntries(keeperName: \"unshared-keeper\", storage: \"docs\") { storage } }");
+  ignore
+    (check_forbidden "admin denied on unshared Keeper keeperAsks"
+       ~reads_keeper:deny_all_keepers ~caller:operator
+       "{ keeperAsks(keeper: \"unshared-keeper\") { __typename } }");
+  (* 3. Server misconfiguration, input validation, and store errors omit extensions. *)
+  check_failed_no_extensions "unconfigured cacheStats reader" ~caller:operator
+    "{ cacheStats { entries } }";
+  check_failed_no_extensions "unconfigured reads_keeper judge" ~caller:operator
+    "{ keeperCheckpoints(keeper: \"alpha\") { keeper } }";
+  check_failed_no_extensions "keeper_not_found store error"
+    ~reads_keeper:(fun _ -> true) ~caller:operator
+    "{ keeperCheckpoints(keeper: \"missing-keeper\") { keeper } }";
+  check_failed_no_extensions "input validation blank connector" ~caller:operator
+    "{ gateConnectorNames(connector: \"\", scope: CHANNEL) { connectorId } }"
+
 let () =
   let open Alcotest in
   run "Graphql_api"
@@ -10133,6 +10266,8 @@ let () =
             test_goals_player_denied_worker_allowed
         ; test_case "player denied and worker allowed on Query.keeperGroups" `Quick
             test_keeper_groups_player_denied_worker_allowed
+        ; test_case "permission denials carry extensions.code=FORBIDDEN while other failures omit extensions" `Quick
+            test_forbidden_extensions_code_and_non_permission_failures
         ] )
     ; ( "verificationSummary"
       , [ test_case "counts the request store, refuses a Player"

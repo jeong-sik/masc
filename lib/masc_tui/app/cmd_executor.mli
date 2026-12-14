@@ -87,6 +87,20 @@ val try_local_login_refresh :
 
 val msg_error_of_http : Http_client.http_error -> Msg.http_error
 
+val is_graphql_path : string -> bool
+(** [true] iff [path] targets the GraphQL endpoint ([/graphql] or
+    [/graphql?...]). *)
+
+val decode_raw_json_body :
+  ?is_graphql:bool ->
+  decode:(Yojson.Safe.t -> ('a, string) result) ->
+  string ->
+  ('a, Msg.http_error) result
+(** Parse [raw_body] and decode it. When [is_graphql] is [true] and the JSON
+    body carries an [errors] entry with [extensions.code = "FORBIDDEN"],
+    return [Error (Msg.Http_error { status = 403; body = <message>; api_error = None })]
+    before running [decode], discarding any partial [data]. *)
+
 val chat_stream_header_timeout_sec : float
 (** Streaming HTTP response header timeout ([45.0]s) for keeper chat & [/btw]
     submissions. *)

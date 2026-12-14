@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Storage = Keeper_storage
 module Name = Keeper_id.Keeper_name
@@ -252,8 +252,10 @@ let outcome = function
   | Error Storage.Keeper_changed -> Ok Keeper_changed
   | Error Storage.Folder_unavailable -> Ok Directory_unavailable
   | Error Storage.Change_unconfirmed -> Ok Unconfirmed
-  | Error ((Storage.Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable | Denied) as error) ->
-      Error (Storage.error_message error)
+  | Error Storage.Denied ->
+      Error (Gql_field_error.Forbidden (Storage.error_message Storage.Denied))
+  | Error ((Storage.Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable) as error) ->
+      Error (Gql_field_error.Failed (Storage.error_message error))
 ;;
 
 let registration_outcome = function
@@ -265,7 +267,7 @@ let registration_outcome = function
   | Error (Storage.Storage Storage.Folder_unavailable) -> Ok Register_directory_unavailable
   | Error (Storage.Storage Storage.Change_unconfirmed) -> Ok Register_unconfirmed
   | Error (Storage.Storage ((Storage.Invalid_grants | Invalid_config | Registry_unavailable | Registration_changed | Keeper_changed | Denied) as error)) ->
-      Error (Storage.error_message error)
+      Error (Gql_field_error.Failed (Storage.error_message error))
 ;;
 
 let remove_outcome = function
@@ -273,7 +275,7 @@ let remove_outcome = function
   | Error Storage.Registration_changed -> Ok Remove_registration_changed
   | Error Storage.Change_unconfirmed -> Ok Remove_unconfirmed
   | Error ((Storage.Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable | Keeper_changed | Folder_unavailable | Denied) as error) ->
-      Error (Storage.error_message error)
+      Error (Gql_field_error.Failed (Storage.error_message error))
 ;;
 
 let s3_connect_reply = function
@@ -299,7 +301,7 @@ let s3_connect_reply = function
   | Error (Storage.S3_storage ((Storage.Invalid_name | Invalid_grants | Invalid_config
                                | Registry_unavailable | Registration_changed
                                | Keeper_changed | Folder_unavailable | Denied) as error)) ->
-      Error (Storage.error_message error)
+      Error (Gql_field_error.Failed (Storage.error_message error))
 ;;
 
 let s3_probe_reply = function
@@ -322,7 +324,7 @@ let s3_probe_reply = function
                                   | Registry_unavailable | Change_unconfirmed
                                   | Registration_changed | Keeper_changed
                                   | Folder_unavailable | Denied) as error)) ->
-      Error (Storage.error_message error)
+      Error (Gql_field_error.Failed (Storage.error_message error))
 ;;
 
 type authorized =
@@ -373,7 +375,7 @@ let grant_outcome_audit = function
   | Ok Addon_changed -> "addon_changed", Audit_log.Failure "addon_changed"
   | Ok Directory_unavailable -> "directory_unavailable", Audit_log.Failure "directory_unavailable"
   | Ok Unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure (audit_text msg)
+  | Error err -> "error", Audit_log.Failure (audit_text (Gql_field_error.message_of_field_error err))
 ;;
 
 let registration_outcome_audit = function
@@ -385,7 +387,7 @@ let registration_outcome_audit = function
   | Ok Register_directory_unavailable ->
       "directory_unavailable", Audit_log.Failure "directory_unavailable"
   | Ok Register_unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure (audit_text msg)
+  | Error err -> "error", Audit_log.Failure (audit_text (Gql_field_error.message_of_field_error err))
 ;;
 
 let remove_outcome_audit = function
@@ -393,7 +395,7 @@ let remove_outcome_audit = function
   | Ok Remove_registration_changed ->
       "registration_changed", Audit_log.Failure "registration_changed"
   | Ok Remove_unconfirmed -> "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure (audit_text msg)
+  | Error err -> "error", Audit_log.Failure (audit_text (Gql_field_error.message_of_field_error err))
 ;;
 
 let s3_connect_outcome_audit = function
@@ -414,7 +416,7 @@ let s3_connect_outcome_audit = function
       "connection_failed", Audit_log.Failure "connection_failed"
   | Ok { connect_outcome = S3_outcome_unconfirmed; _ } ->
       "unconfirmed", Audit_log.Failure "unconfirmed"
-  | Error msg -> "error", Audit_log.Failure (audit_text msg)
+  | Error err -> "error", Audit_log.Failure (audit_text (Gql_field_error.message_of_field_error err))
 ;;
 
 let s3_probe_outcome_audit = function
@@ -431,7 +433,7 @@ let s3_probe_outcome_audit = function
       "bucket_not_found", Audit_log.Failure "bucket_not_found"
   | Ok { probe_outcome = S3_probe_connection_failed; _ } ->
       "connection_failed", Audit_log.Failure "connection_failed"
-  | Error msg -> "error", Audit_log.Failure (audit_text msg)
+  | Error err -> "error", Audit_log.Failure (audit_text (Gql_field_error.message_of_field_error err))
 ;;
 
 (* Short-TTL cache for [sharedStoragePresets] so repeated Settings -> Storage
@@ -552,7 +554,7 @@ let make_grant_fields ~authorize =
   let keeper_authority ctx ~parent ~field =
     let* auth = authorize ctx ~parent ~field in
     match auth.reads_keeper with
-    | None -> Error "Keeper read judge is not configured"
+    | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
     | Some reads -> Ok (auth.config, reads, auth.actor)
   in
   let candidate =
@@ -572,7 +574,7 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () ->
         let* config, reads_keeper, _actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
         Storage.candidates ~base_path:config.Workspace.base_path ~reads_keeper
-        |> Result.map_error Storage.error_message)
+        |> Result.map_error (fun e -> Gql_field_error.Failed (Storage.error_message e)))
   in
   let addon =
     Schema.obj "SharedStorageAddon"
@@ -632,7 +634,7 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field in
         cached_presets ~base_path:auth.config.Workspace.base_path
-        |> Result.map_error Storage.error_message)
+        |> Result.map_error (fun e -> Gql_field_error.Failed (Storage.error_message e)))
   in
   let file_entry =
     Schema.obj "SharedStorageFileEntry"
@@ -692,13 +694,16 @@ let make_grant_fields ~authorize =
                 ; arg "storage" ~typ:(non_null string) ]
       ~resolve:(fun info () raw_directory keeper_name storage ->
         let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
-        let* keeper = Name.of_string keeper_name in
+        let* keeper = Name.of_string keeper_name |> Result.map_error Gql_field_error.failed in
         let* () =
           if reads_keeper keeper_name then Ok ()
-          else Error "Keeper is not readable by this caller."
+          else Error (Gql_field_error.Forbidden "Keeper is not readable by this caller.")
         in
-        let* () = Storage.validate_name storage |> Result.map_error Storage.error_message in
-        let* directory = validate_directory raw_directory in
+        let* () =
+          Storage.validate_name storage
+          |> Result.map_error (fun e -> Gql_field_error.Failed (Storage.error_message e))
+        in
+        let* directory = validate_directory raw_directory |> Result.map_error Gql_field_error.failed in
         let base_path = config.Workspace.base_path in
         let uid = Storage.current_uid ~base_path keeper in
         let max_bytes = Env_config_keeper.KeeperPeerArtifact.max_bytes () in
@@ -726,7 +731,7 @@ let make_grant_fields ~authorize =
                  | Change_unconfirmed | Registration_changed | Keeper_changed | Folder_unavailable)
              | Invalid_name | Unavailable | Unsupported_file | Too_large | Different_file
              | Publication_incomplete | Publication_uncertain -> ());
-            Error (browse_error_message ~preview_limit:max_bytes err)
+            Error (Gql_field_error.Failed (browse_error_message ~preview_limit:max_bytes err))
         | Ok listing ->
             Ok
               { listing_storage = storage
@@ -748,16 +753,19 @@ let make_grant_fields ~authorize =
                 ; arg "storage" ~typ:(non_null string) ]
       ~resolve:(fun info () raw_directory keeper_name name storage ->
         let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Query" ~field in
-        let* keeper = Name.of_string keeper_name in
+        let* keeper = Name.of_string keeper_name |> Result.map_error Gql_field_error.failed in
         let* () =
           if reads_keeper keeper_name then Ok ()
-          else Error "Keeper is not readable by this caller."
+          else Error (Gql_field_error.Forbidden "Keeper is not readable by this caller.")
         in
-        let* () = Storage.validate_name storage |> Result.map_error Storage.error_message in
-        let* directory = validate_directory raw_directory in
+        let* () =
+          Storage.validate_name storage
+          |> Result.map_error (fun e -> Gql_field_error.Failed (Storage.error_message e))
+        in
+        let* directory = validate_directory raw_directory |> Result.map_error Gql_field_error.failed in
         let* () =
           if Keeper_host_exchange.valid_leaf name then Ok ()
-          else Error "Invalid shared storage file name."
+          else Error (Gql_field_error.Failed "Invalid shared storage file name.")
         in
         let base_path = config.Workspace.base_path in
         let uid = Storage.current_uid ~base_path keeper in
@@ -784,7 +792,7 @@ let make_grant_fields ~authorize =
                 ; "name", `String (audit_text name)
                 ])
               ~outcome:(Audit_log.Failure code);
-            Error (browse_error_message ~preview_limit err)
+            Error (Gql_field_error.Failed (browse_error_message ~preview_limit err))
         | Ok content ->
             let bytes = String.length content in
             let sha256 = Agent_core_sha256.(to_hex (digest_string content)) in
@@ -843,8 +851,8 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () name expected_revision raw action keeper_revision ->
         let* config, reads_keeper, actor = keeper_authority info.Schema.ctx ~parent:"Mutation" ~field in
         let reply =
-          let* keeper = Name.of_string raw in
-          let* change = parse_action action keeper_revision in
+          let* keeper = Name.of_string raw |> Result.map_error Gql_field_error.failed in
+          let* change = parse_action action keeper_revision |> Result.map_error Gql_field_error.failed in
           Storage.change_grant ~base_path:config.Workspace.base_path
             ~name ~expected_revision ~reads_keeper ~keeper change
           |> outcome
@@ -880,8 +888,10 @@ let make_grant_fields ~authorize =
         let reply =
           match action, worker_revision with
           | Revoke, None -> apply (Revoke_lane installation_id)
-          | Revoke, Some _ -> Error "Omit workerRevision when revoking a saved grant."
-          | (Allow_read | Allow_read_write), None -> Error "Select a running installation before assigning access."
+          | Revoke, Some _ ->
+              Error (Gql_field_error.Failed "Omit workerRevision when revoking a saved grant.")
+          | (Allow_read | Allow_read_write), None ->
+              Error (Gql_field_error.Failed "Select a running installation before assigning access.")
           | (Allow_read | Allow_read_write), Some worker_revision ->
               let lane = Storage.{installation_id; worker_revision} in
               if List.mem lane (Lane_addon_runtime.storage_installations ~config) then

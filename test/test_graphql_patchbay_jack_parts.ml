@@ -9,7 +9,7 @@
 
 module Parts = Masc.Graphql_patchbay_jack_parts
 module FC = Patchbay_first_class
-module Schema = Graphql.Schema
+module Schema = Masc.Gql_field_error.Schema
 
 type module_seen = {
   kind : string;

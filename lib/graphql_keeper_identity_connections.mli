@@ -46,7 +46,8 @@ val read :
     show that Keeper as attached to nothing. *)
 
 val make_field :
-  read:('ctx -> keepers:string list -> (keeper_connections list, string) result) ->
-  ('ctx, unit) Graphql.Schema.field
+  read:
+    ('ctx -> keepers:string list -> (keeper_connections list, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field
 (** A [read] that returns [Error] is answered with a GraphQL error. [read]
     decides which of the asked names the caller may see. *)

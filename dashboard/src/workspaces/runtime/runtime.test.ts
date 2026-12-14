@@ -61,6 +61,11 @@ import { MCP_CLIENTS_TTL_MS, mcpClientsRead, preloadToolsTabMcpClients } from '.
 import { EfficiencyTab } from './efficiency-tab'
 import { CACHE_STATS_TTL_MS, cacheStatsRead } from './cache-stats-reads'
 import { loadRuntimeAccounts, OPERATOR_ACCOUNTS_ADMIN_ONLY } from './operator-accounts-read'
+import {
+  isRuntimeAccountsGqlUrl,
+  runtimeAccountsForbiddenGqlBody,
+  runtimeAccountsGqlBody,
+} from '../../test-support/runtime-accounts-graphql'
 import { formatQuotaInstant } from './quotas-freshness'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 import { standingCauseLabel, standingShortLabel, standingStateLabel } from './standing-view'
@@ -253,15 +258,6 @@ function runtimeRow(id: string, providerId: string, overrides: Partial<RuntimeRe
     standing: UNVERIFIED,
     last_success: null,
     ...overrides,
-  }
-}
-
-function accountsBody(rows: readonly ProviderUsageScope[]) {
-  return {
-    generated_at_iso: '2026-12-03T00:00:00Z',
-    source: 'runtime.toml',
-    provider_usage_windows_since: 1_700_000_000,
-    provider_usage_windows: rows,
   }
 }
 
@@ -682,7 +678,7 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
+      if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({
           state: 'unavailable',
@@ -725,7 +721,7 @@ describe('workspaces/runtime', () => {
     // The limits tab draws from the same reads without reading again. The
     // accounts read waits on its schema import before it sends, so count
     // after it has gone out.
-    const accountReads = () => seenUrls.filter((u) => u.startsWith('/api/v1/runtime/accounts')).length
+    const accountReads = () => seenUrls.filter((u) => isRuntimeAccountsGqlUrl(u)).length
     await vi.waitFor(() => {
       expect(accountReads()).toBeGreaterThan(0)
     })
@@ -855,7 +851,7 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
+      if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody(scopes))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({
           days: 7,
@@ -4453,8 +4449,13 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
-        return jsonResponse({ error: 'admin only' }, 403)
+      if (isRuntimeAccountsGqlUrl(url) || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+        return jsonResponse(
+          isRuntimeAccountsGqlUrl(url)
+            ? runtimeAccountsForbiddenGqlBody('admin only')
+            : { error: 'admin only' },
+          isRuntimeAccountsGqlUrl(url) ? 200 : 403,
+        )
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -4495,7 +4496,7 @@ describe('workspaces/runtime', () => {
     )
     expect(settingsBtns).toHaveLength(0)
     // The operator accounts and their history are Admin reads: no tab sent either request.
-    expect(seenUrls.some((u) => u.startsWith('/api/v1/runtime/accounts'))).toBe(false)
+    expect(seenUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.startsWith('/api/v1/runtime/accounts'))).toBe(false)
     expect(seenUrls.some((u) => u.startsWith('/api/v1/dashboard/provider-usage-history'))).toBe(false)
     // A worker has the now tab alone: no tab bar, and a link to limits or
     // usage opens now.
@@ -4819,7 +4820,7 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
+      if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
       }
@@ -5284,9 +5285,9 @@ describe('workspaces/runtime', () => {
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) {
+      if (isRuntimeAccountsGqlUrl(url)) {
         // Each account lists the runtimes that use it: two accounts of one provider stay apart.
-        return jsonResponse(accountsBody([
+        return jsonResponse(runtimeAccountsGqlBody([
           account({
             scope: 'account:1', scope_id: 'scope-quota', runtime_ids: ['quota.one', 'quota.two'],
             providers: [{ id: 'quota_plan', display_name: 'Quota Plan' }],
@@ -5378,7 +5379,10 @@ describe('workspaces/runtime', () => {
     if (isRuntimeResolvedGqlUrl(url)) {
       return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
-    if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
+    if (isRuntimeAccountsGqlUrl(url)) {
+      return jsonResponse(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
+    }
+    if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
       return jsonResponse({ error: ACCOUNTS_REFUSAL }, 403)
     }
     if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
@@ -5423,7 +5427,7 @@ describe('workspaces/runtime', () => {
           expect(container.textContent).toContain(OPERATOR_ACCOUNTS_ADMIN_ONLY)
         }
       })
-      expect(seen.some((u) => u.startsWith('/api/v1/runtime/accounts') || u.startsWith('/api/v1/dashboard/provider-usage-history')))
+      expect(seen.some((u) => isRuntimeAccountsGqlUrl(u) || u.startsWith('/api/v1/dashboard/provider-usage-history')))
         .toBe(true)
       expect(container.textContent).not.toContain(ACCOUNTS_REFUSAL)
       if (subroute === 'quotas') {
@@ -5443,9 +5447,9 @@ describe('workspaces/runtime', () => {
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) {
+      if (isRuntimeAccountsGqlUrl(url)) {
         if (accountsDown) return jsonResponse({ error: 'accounts store restarting' }, 503)
-        return jsonResponse(accountsBody([account({
+        return jsonResponse(runtimeAccountsGqlBody([account({
           scope: 'account:1',
           runtime_ids: ['acme.coder'],
           providers: [{ id: 'acme', display_name: 'Acme Coding' }],
@@ -5501,8 +5505,8 @@ describe('workspaces/runtime', () => {
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) {
-        return jsonResponse(accountsBody([account({
+      if (isRuntimeAccountsGqlUrl(url)) {
+        return jsonResponse(runtimeAccountsGqlBody([account({
           scope: 'account:1', runtime_ids: ['acme.coder'], providers: [{ id: 'acme', display_name: 'Acme' }],
           state: 'not_reported_since_start', windows: [],
         })]))
@@ -5548,7 +5552,9 @@ describe('workspaces/runtime', () => {
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse({ error: 'accounts body did not parse' }, 400)
+      if (isRuntimeAccountsGqlUrl(url)) {
+        return jsonResponse({ errors: [{ message: 'accounts body did not parse' }] }, 400)
+      }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()
@@ -5656,8 +5662,8 @@ describe('workspaces/runtime', () => {
       // deferral it sets are in them until its end.
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/runtime/accounts')) {
-          return jsonResponse(accountsBody([account({
+        if (isRuntimeAccountsGqlUrl(url)) {
+          return jsonResponse(runtimeAccountsGqlBody([account({
             scope: 'account:1', runtime_ids: ['acme.coder'], providers: [{ id: 'acme_coding', display_name: 'Acme Coding' }],
             standing: resting() ? standingOf('deferred', 'window', restEndUnix) : UNVERIFIED,
             state: 'not_reported_since_start', windows: [],
@@ -5737,8 +5743,8 @@ describe('workspaces/runtime', () => {
       let down = false
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
         const url = String(input)
-        if (url.startsWith('/api/v1/runtime/accounts')) {
-          return jsonResponse(accountsBody([account({
+        if (isRuntimeAccountsGqlUrl(url)) {
+          return jsonResponse(runtimeAccountsGqlBody([account({
             scope: 'account:1', runtime_ids: ['acme.coder'], providers: [{ id: 'acme', display_name: 'Acme' }],
             standing: standingOf('deferred', 'window', restEndUnix),
             state: 'not_reported_since_start', windows: [],
@@ -7185,7 +7191,7 @@ describe('workspaces/runtime', () => {
       if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
-      if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
+      if (isRuntimeAccountsGqlUrl(url)) return jsonResponse(runtimeAccountsGqlBody([]))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
       if (isGraphqlOp(url, 'QuotasTabKeeperCostsQuery')) return emptyQuotasKeeperCostsGql()

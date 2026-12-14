@@ -25,7 +25,7 @@ val read :
     inspection says it to an operator. *)
 
 val make_field :
-  read:('ctx -> (Lane_addon_subscription.subscription list, string) result) ->
-  ('ctx, unit) Graphql.Schema.field
+  read:('ctx -> (Lane_addon_subscription.subscription list, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field
 (** A [read] that returns [Error] is answered with a GraphQL error. [read]
     decides which rows the caller may see. *)

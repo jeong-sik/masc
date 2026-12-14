@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module StringMap = Map.Make (String)
 module StringSet = Set.Make (String)
@@ -3152,37 +3152,37 @@ let announce_stored () =
 
 let make_fields (type ctx)
     ~(authorize_read :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
     ~(authorize_patch_write :
        ctx ->
        ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
-         string )
+         Gql_field_error.t )
        result)
     ~(authorize_patch_delete :
-       ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result)
-    ~(authorize_group_write : ctx -> (Workspace_utils.config, string) result)
-    ~(authorize_group_delete : ctx -> (Workspace_utils.config, string) result)
+       ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result)
+    ~(authorize_group_write : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
+    ~(authorize_group_delete : ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_keeper_group_assign :
-       ctx -> (Workspace_utils.config, string) result)
+       ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_cover_generate :
-       ctx -> (Workspace_utils.config, string) result)
+       ctx -> (Workspace_utils.config, Gql_field_error.t) result)
     ~(authorize_dock :
        ctx ->
        ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller
          * Keeper_access.caller,
-         string )
+         Gql_field_error.t )
        result)
     ~(authorize_dock_targets :
        ctx ->
        ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
-         string )
+         Gql_field_error.t )
        result)
     ~(authorize_draft :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
     ~(authorize_reseat :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
     ~(authorize_cable_passages :
-       ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result)
+       ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result)
     :
     (ctx, unit) Schema.field list * (ctx, unit) Schema.field list =
   let jack_parts : ctx Graphql_patchbay_jack_parts.types =
@@ -3706,7 +3706,9 @@ let make_fields (type ctx)
             ~typ:rack_layout_typ
             ~args:Arg.[]
             ~resolve:(fun _ (p : patch_view) ->
-              Result.map Option.some p.layout)
+              p.layout
+              |> Result.map Option.some
+              |> Result.map_error Gql_field_error.failed)
         ; Schema.field "selfRunningLoop"
             ~typ:(Schema.list (Schema.non_null loop_step_typ))
             ~args:Arg.[]
@@ -4422,16 +4424,18 @@ let make_fields (type ctx)
           ; arg "limit" ~typ:(non_null int)
           ]
       ~resolve:(fun info () patch_id cable_id from_jack to_jack limit ->
-        if limit < 1 then Error "limit must be at least 1"
+        if limit < 1 then Error (Gql_field_error.Failed "limit must be at least 1")
         else
           match authorize_cable_passages info.ctx with
-          | Error msg -> Error msg
+          | Error err -> Error err
           | Ok (config, access) -> (
               match Patchbay_first_class.parse_out_jack from_jack with
-              | Error detail -> Error ("invalid fromJack: " ^ detail)
+              | Error detail ->
+                  Error (Gql_field_error.Failed ("invalid fromJack: " ^ detail))
               | Ok from_end -> (
                   match Patchbay_first_class.parse_in_jack to_jack with
-                  | Error detail -> Error ("invalid toJack: " ^ detail)
+                  | Error detail ->
+                      Error (Gql_field_error.Failed ("invalid toJack: " ^ detail))
                   | Ok to_end ->
                       let ends = { Patchbay_signal.from_end; to_end } in
                       Ok
@@ -4614,7 +4618,9 @@ let make_fields (type ctx)
               | Save_group_created_sync_failed reason ->
                   announce_stored ();
                   Log.Keeper.warn "group %s created, directory sync failed: %s" id reason;
-                  Error "Group created but directory sync failed. Refresh the group list."))
+                  Error
+                    (Gql_field_error.Failed
+                       "Group created but directory sync failed. Refresh the group list.")))
     ; Schema.io_field "deleteKeeperGroup"
         ~typ:(Schema.non_null delete_keeper_group_result_typ)
         ~args:Arg.[ arg "id" ~typ:(non_null string) ]

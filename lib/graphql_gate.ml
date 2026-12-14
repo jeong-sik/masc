@@ -2,7 +2,7 @@
    [Schedule_runner_status], [Keeper_event_queue_persistence], and
    [Keeper_reaction_ledger]. No durable mutations or dispatches occur here. *)
 
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module String_map = Map.Make (String)
 module String_set = Set.Make (String)
@@ -1687,7 +1687,7 @@ let load_scheduled_automation_detail ~config ~schedule_id =
 
 let make_fields (type ctx)
     ~(authorize :
-       ctx -> parent:string -> field:string -> (authorized, string) result) =
+       ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) =
   (* --- Keeper Asks types --- *)
   let keeper_ask_scope_enum =
     Schema.enum "KeeperAskScope"
@@ -1919,16 +1919,19 @@ let make_fields (type ctx)
       ~resolve:(fun info () include_resolved keeper ->
         let* auth = authorize info.Schema.ctx ~parent:"Query" ~field:"keeperAsks" in
         match auth.reads_keeper with
-        | None -> Error "Keeper read judge is not configured"
+        | None -> Error (Gql_field_error.Failed "Keeper read judge is not configured")
         | Some reads_keeper ->
             let include_resolved = Option.value ~default:false include_resolved in
             let base_path = auth.config.Workspace.base_path in
             (match keeper with
             | Some raw ->
                 let keeper_name = String.trim raw in
-                if keeper_name = "" then Error "keeper must be non-empty"
+                if keeper_name = "" then
+                  Error (Gql_field_error.Failed "keeper must be non-empty")
                 else if not (reads_keeper keeper_name) then
-                  Error "caller is not authorized for this Keeper"
+                  Error
+                    (Gql_field_error.Forbidden
+                       "caller is not authorized for this Keeper")
                 else
                   let read =
                     Domain_pool_ref.submit_io_or_inline
@@ -3054,7 +3057,8 @@ let make_fields (type ctx)
               || Option.is_some payload_target
             then
               Error
-                "scheduleId cannot be combined with activeOnly, payloadTarget, or cursor"
+                (Gql_field_error.Failed
+                   "scheduleId cannot be combined with activeOnly, payloadTarget, or cursor")
             else
               let outcome =
                 Domain_pool_ref.submit_io_or_inline

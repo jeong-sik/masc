@@ -1349,6 +1349,110 @@ let test_delete_rules_for_keeper_preserves_other_keepers_and_receipts () =
        | Error error -> fail (Rule_types.rule_store_error_to_string error))
 ;;
 
+let test_gate_mode_rules_and_audit_settled_caches () =
+  let base_path = temp_dir () in
+  Fun.protect
+    ~finally:(fun () ->
+      Keeper_approval.Audit.For_testing.reset_store ();
+      cleanup_dir base_path)
+    (fun () ->
+       let config = Masc.Workspace.default_config base_path in
+       (* 1. Keeper_gate_mode settled cache + write/corruption invalidation *)
+       (match Gate_mode.set config ~actor:"test" Gate_mode.Manual with
+        | Ok _ -> ()
+        | Error reason -> fail reason);
+       (match Gate_mode.set_external config ~actor:"test" Gate_mode.Always_allow with
+        | Ok _ -> ()
+        | Error reason -> fail reason);
+       Unix.sleepf 0.07;
+       check bool "settled read returns Manual" true
+         (Gate_mode.read ~base_path = Ok Gate_mode.Manual);
+       check bool "second settled read returns Manual" true
+         (Gate_mode.read ~base_path = Ok Gate_mode.Manual);
+       check bool "settled external read returns Always_allow" true
+         (Gate_mode.read_external ~base_path = Ok Gate_mode.Always_allow);
+       (match Gate_mode.set config ~actor:"test" Gate_mode.Always_allow with
+        | Ok _ -> ()
+        | Error reason -> fail reason);
+       check bool "set invalidates gate mode cache immediately" true
+         (Gate_mode.read ~base_path = Ok Gate_mode.Always_allow);
+       Unix.sleepf 0.07;
+       ignore (Gate_mode.read ~base_path);
+       Out_channel.with_open_text (Gate_mode.path ~base_path) (fun ch ->
+         output_string ch "{broken");
+       check bool "external mode corruption invalidates settled cache" true
+         (Result.is_error (Gate_mode.read ~base_path));
+       (match Gate_mode.set config ~actor:"test" Gate_mode.Auto_judge with
+        | Ok _ -> ()
+        | Error reason -> fail reason);
+       check bool "repaired gate mode is not hidden by prior error" true
+         (Gate_mode.read ~base_path = Ok Gate_mode.Auto_judge);
+       (* 2. Keeper_approval_queue_rules settled cache + delete/corruption invalidation *)
+       let input = `Assoc [ "target", `String "/workspace/cache.md" ] in
+       let rule, _ = upsert_exn ~base_path ~resolution_sequence:1 ~input in
+       Unix.sleepf 0.07;
+       let list_ok label =
+         match Rules.list_rules ~base_path () with
+         | Ok rs -> rs
+         | Error err -> fail (label ^ ": " ^ Rule_types.rule_store_error_to_string err)
+       in
+       let r1 = list_ok "first settled rules list" in
+       let r2 = list_ok "second settled rules list" in
+       check bool "settled list_rules reuses cached rules list" true (r1 == r2);
+       check int "one rule loaded" 1 (List.length r1);
+       (match Rules.delete_rule ~base_path ~id:rule.id () with
+        | Ok _ -> ()
+        | Error err -> fail (Rule_types.rule_store_error_to_string err));
+       check int "delete_rule invalidates settled rules cache immediately" 0
+         (List.length (list_ok "after delete"));
+       let _rule2, _ = upsert_exn ~base_path ~resolution_sequence:2 ~input in
+       Unix.sleepf 0.07;
+       let r3 = list_ok "re-settled rules 1" in
+       let r4 = list_ok "re-settled rules 2" in
+       check bool "re-settled list_rules caches again" true (r3 == r4);
+       write_rules ~base_path (`Assoc [ "invalid", `Bool true ]);
+       check bool "external rule corruption invalidates settled cache" true
+         (Result.is_error (Rules.list_rules ~base_path ()));
+       (* 3. Audit.record_resolved invalidates settled Audit.list_recent_resolved tail *)
+       let now_ts = Unix.gettimeofday () in
+       let record id ts =
+         match
+           Keeper_approval.Audit.record_resolved
+             ~base_path
+             ~attempt:Keeper_approval.Audit.First_resolved_append
+             ~resolved_at:ts
+             ~id
+             ~keeper_name:"alpha"
+             ~tool_name:"tool_execute"
+             ~decision_source:Rule_types.Human_operator
+             ~decision:Rule_types.Decision.Approve
+             ~summary_status:Rule_types.Summary_not_requested
+             ~exact_attempt:Rule_types.Exact_unbound
+             ~extra_fields:[]
+             ()
+         with
+         | Keeper_approval.Audit.Resolved_append_attempted { write_result = Ok (); _ }
+         | Keeper_approval.Audit.Resolved_row_already_present -> ()
+         | Keeper_approval.Audit.Resolved_append_attempted { write_result = Error f; _ } ->
+           fail ("record_resolved failed: " ^ f.detail)
+       in
+       record "cache-r1" (now_ts -. 10.0);
+       Unix.sleepf 0.07;
+       let list_resolved () =
+         match
+           Keeper_approval.Audit.list_recent_resolved
+             ~base_path ~now_ts:(now_ts +. 1.0) ~limit:10 ~window_minutes:60 ()
+         with
+         | Ok history -> history
+         | Error err -> fail (Keeper_approval.Audit.read_error_to_string err)
+       in
+       check int "first settled audit tail has 1 row" 1 (List.length (list_resolved ()).resolved_rows);
+       check int "second settled audit tail has 1 row" 1 (List.length (list_resolved ()).resolved_rows);
+       record "cache-r2" now_ts;
+       check int "record_resolved invalidates settled audit tail immediately" 2
+         (List.length (list_resolved ()).resolved_rows))
+;;
+
 let () =
   run
     "Keeper_approval_queue_rules"
@@ -1444,6 +1548,10 @@ let () =
             "delete_rules_for_keeper removes one Keeper's rules and keeps receipts"
             `Quick
             test_delete_rules_for_keeper_preserves_other_keepers_and_receipts
+        ; test_case
+            "settled caches for gate mode, approval rules, and audit resolved tail invalidate immediately"
+            `Quick
+            test_gate_mode_rules_and_audit_settled_caches
         ] )
     ]
 ;;

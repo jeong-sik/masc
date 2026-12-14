@@ -120,6 +120,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "harnessHealth", Holds Masc_domain.CanReadState)
   ; ("Query", "gateToolEvents", Holds Masc_domain.CanReadState)
   ; ("Query", "setupInventory", Holds Masc_domain.CanAdmin)
+  ; ("Query", "dashboardShell", Holds Masc_domain.CanReadState)
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageCandidates", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageAddons", Holds Masc_domain.CanAdmin)
@@ -13821,6 +13822,12 @@ let keeper_addon_subscriptions_field =
              Graphql_keeper_addon_subscriptions.read
                ~config:live.workspace_config ~reads_keeper))
 
+let dashboard_shell_field =
+  Graphql_dashboard_shell.make_field ~authorize:(fun ctx ->
+    match authorize_entry ctx ~parent:"Query" ~field:"dashboardShell" with
+    | Error msg -> Error msg
+    | Ok live -> Ok live.workspace_config)
+
 let shared_storage_field =
   Graphql_shared_storage.make_field ~read:(fun ctx ->
     match authorize_entry ctx ~parent:"Query" ~field:"sharedStorage" with
@@ -17062,6 +17069,7 @@ let schema : ctx Schema.schema =
     @ patchbay_query_fields
     @ [ keeper_identity_connections_field
       ; keeper_addon_subscriptions_field
+      ; dashboard_shell_field
       ; shared_storage_field
       ]
     @ storage_candidate_fields

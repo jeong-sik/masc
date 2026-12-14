@@ -98,6 +98,7 @@ let current_for_config config =
   Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.latest))
 let shell_for_config config =
   Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.shell))
+let () = Graphql_dashboard_shell.install_published_shell_reader shell_for_config
 let tools_for_config config =
   Option.bind (publisher_for_config config) (fun publisher -> read_publisher publisher (fun state -> state.tools))
 let telemetry_prepared_for_config config =

@@ -449,6 +449,167 @@ type DashboardCacheStats {
   entriesConnection(after: String, before: String, first: Int, last: Int): DashboardCacheEntryConnection!
 }
 
+type DashboardShell {
+  generatedAt: String!
+  light: Boolean!
+  source: DashboardShellSource!
+  status: DashboardShellStatus!
+  paths: DashboardShellPaths!
+  counts: DashboardShellCounts!
+  scorecard24h: DashboardShellScorecard
+  groups: [DashboardShellGroup!]!
+  capabilities: [String!]!
+  configResolution: DashboardShellConfigResolution
+  diskObservation: DashboardShellDiskObservation
+}
+
+type DashboardShellConfigPathItem {
+  path: String!
+  exists: Boolean!
+  source: DashboardShellConfigSource!
+}
+
+type DashboardShellConfigResolution {
+  status: DashboardShellConfigStatus!
+  warnings: [String!]!
+  configRoot: DashboardShellConfigPathItem!
+  prompts: DashboardShellConfigPathItem!
+  keepers: DashboardShellConfigPathItem!
+}
+
+enum DashboardShellConfigSource {
+  ENV
+  LOCAL_MASC
+  INVALID_ENV
+  MISSING
+}
+
+enum DashboardShellConfigStatus {
+  READY
+  WARN
+  INVALID_ENV
+  MISSING
+}
+
+type DashboardShellCounts {
+  agents: Int!
+  tasks: Int!
+  tasksDone24h: Int!
+  keepers: Int!
+  persistedKeepers: Int
+  configuredKeepers: Int!
+  totalRuntimes: Int!
+}
+
+union DashboardShellDiskFilesystem = DashboardShellDiskFilesystemMeasured | DashboardShellDiskFilesystemProbeError
+
+type DashboardShellDiskFilesystemMeasured {
+  path: String!
+  filesystem: String!
+  mountedOn: String!
+  totalBytes: String!
+  usedBytes: String!
+  availableBytes: String!
+  capacityPercent: Float!
+  availablePercent: Float!
+}
+
+type DashboardShellDiskFilesystemProbeError {
+  error: String!
+}
+
+enum DashboardShellDiskHealthStatus {
+  HEALTHY
+  LOW_SPACE
+  CRITICAL_SPACE
+  EXHAUSTED_ENOSPC
+  PROBE_UNAVAILABLE
+}
+
+type DashboardShellDiskObservation {
+  mascRoot: String!
+  snapshotTtlSec: Float!
+  status: DashboardShellDiskStatus!
+  healthStatus: DashboardShellDiskHealthStatus!
+  statusReasons: [DashboardShellDiskStatusReason!]!
+  operatorActionRequired: Boolean!
+  exhaustionTotal: Int!
+  lastExhaustionTs: Float
+  filesystem: DashboardShellDiskFilesystem!
+}
+
+enum DashboardShellDiskStatus {
+  OK
+  WARNING
+  CRITICAL
+  ERROR
+  UNAVAILABLE
+}
+
+enum DashboardShellDiskStatusReason {
+  LOW_DISK_SPACE
+  CRITICAL_DISK_SPACE
+  DISK_PROBE_UNAVAILABLE
+  STORAGE_SPACE_EXHAUSTED_ENOSPC
+}
+
+type DashboardShellGroup {
+  group: String
+  keeperCount: Int!
+  keepers: [String!]!
+}
+
+type DashboardShellPaths {
+  processCwd: String!
+  effectiveBasePath: String!
+  effectiveMascRoot: String!
+  currentTaskPath: String!
+  currentTaskShape: String!
+  currentTaskError: String
+  inputBasePath: String
+  envMascBasePath: String
+  resolutionSource: String
+  effectiveHasMascDir: Boolean!
+  rootsDiverge: Boolean!
+  strictModeRequested: Boolean!
+  startupRejected: Boolean!
+  startupAbortEligible: Boolean!
+  warning: String
+}
+
+type DashboardShellScorecard {
+  tasksDone24h: Int!
+  tasksDoneTotal: Int!
+  tasksInProgress: Int!
+  tasksClaimed: Int!
+  tasksAwaitingVerification: Int!
+  tasksTodo: Int!
+  tasksCancelled: Int!
+  unansweredRejections: Int!
+  oldestUnansweredRejectionAt: String
+  turns24h: Int
+  verificationsPassed24h: Int
+  verificationsRejected24h: Int
+  boardPosts24h: Int
+  cost24hUsd: Float
+  goalsCompleted24h: Int
+}
+
+enum DashboardShellSource {
+  SNAPSHOT
+  LIVE_FALLBACK
+}
+
+type DashboardShellStatus {
+  basePath: String!
+  workspaceRoot: String!
+  workspacePath: String!
+  workspaceDiffers: Boolean!
+  project: String!
+  tempoIntervalS: Float
+  version: String
+}
+
 union DeleteKeeperGroupResult = DeleteKeeperGroupSuccess | GroupHasMembers | KeeperGroupNotFound | KeeperGroupValidationFailure
 
 type DeleteKeeperGroupSuccess {
@@ -2810,6 +2971,7 @@ type Query {
   patchbayCablePassages(cableId: String!, fromJack: String!, limit: Int!, patchId: String!, toJack: String!): PatchbayCablePassageLinesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
+  dashboardShell(light: Boolean): DashboardShell!
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!
   sharedStorageAddons: [SharedStorageAddon!]!

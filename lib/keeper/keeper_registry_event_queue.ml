@@ -333,6 +333,8 @@ type verdict_publication =
 let enqueue_verdict_deferred_notifications_result ~intake_token ~base_path name stimulus =
   let publish () =
     Keeper_event_queue_persistence.enqueue_verdict_result
+      ~previously_settled:(Keeper_reaction_ledger.retained_verdict_result
+                             ~base_path ~keeper_name:name)
       ~base_path ~keeper_name:name
       ~after_commit:(Keeper_event_queue_cells.publish ~base_path name) stimulus
     |> Result.map (function

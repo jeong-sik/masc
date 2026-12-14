@@ -23,9 +23,10 @@ val wake_rejected_producer :
   authority:Masc_domain.completion_authority ->
   rejection_outcome
 (** Publishes only a still-pending current rejection. The Keeper intake lock
-    precedes the backlog lock and lease fence. Queue observers and the live
-    wake run after both locks are released. Already delivered or superseded
-    identities produce [Rejection_superseded] without a queue write. *)
+    precedes the backlog lock and lease fence. The queue cell is updated at
+    commit. Inventory and working-context notifications and the live wake
+    run after both locks are released, only for pending stimuli. Retired
+    Workspace identities produce [Rejection_superseded] without a queue write. *)
 
 val release_unroutable_task :
   config:Workspace_utils_backend_setup.config ->

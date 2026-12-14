@@ -224,3 +224,38 @@ module Coverage =
   | [] -> false
   | _ :: _ -> forallb (fun row -> covered (certificate row)) rows
  end
+
+module Retained =
+ struct
+  type 'a evidence =
+  | Exact of 'a
+  | Conflict
+
+  type result =
+  | Import
+  | Missing
+  | Disagrees
+  | Incomplete
+
+  (** val combine :
+      ('a1 -> 'a1 -> bool) -> 'a1 evidence -> 'a1 evidence -> 'a1 evidence **)
+
+  let combine eqb left right =
+    match left with
+    | Exact x ->
+      (match right with
+       | Exact y -> if eqb x y then left else Conflict
+       | Conflict -> Conflict)
+    | Conflict -> Conflict
+
+  (** val lookup :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 evidence option -> bool -> result **)
+
+  let lookup eqb requested entry complete =
+    match entry with
+    | Some y ->
+      (match y with
+       | Exact x -> if eqb x requested then Import else Disagrees
+       | Conflict -> Disagrees)
+    | None -> if complete then Missing else Incomplete
+ end

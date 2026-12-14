@@ -12,6 +12,14 @@ val classify :
 
 val is_verdict : Keeper_event_queue_state.transition_receipt -> bool
 
+val fingerprint : Keeper_event_queue.stimulus -> string
+(** Binds the typed payload and post independently of timing. *)
+
+val import_terminal :
+  owner:Keeper_event_queue_owner_lock.t -> directory:string ->
+  Keeper_event_queue.stimulus -> (unit, string) result
+(** Save an exact older terminal receipt before acknowledging its handoff. *)
+
 val record :
   owner:Keeper_event_queue_owner_lock.t ->
   directory:string ->

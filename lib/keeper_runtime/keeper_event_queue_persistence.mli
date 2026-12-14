@@ -267,14 +267,22 @@ val observe_snapshot_with_errors :
 
 type verdict_admission = Verdict_pending | Verdict_settled
 
+val verdict_fingerprint : Keeper_event_queue.stimulus -> string
+(** Digest of a typed verdict without its urgency or arrival time.
+    Compare the Keeper and post identity separately. *)
+
 val enqueue_verdict_result :
+  previously_settled:(Keeper_event_queue.stimulus -> (bool, string) result) ->
   ?after_commit:(Keeper_event_queue.t -> unit) ->
   base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
   (verdict_admission, string) result
 (** Resolve all evidence for one approval or rejection under the owner lock.
     [Verdict_pending] covers a new or still-pending source. [Verdict_settled]
     confirms an earlier handoff without enqueueing or waking. Both require
-    strict snapshot durability. Any conflict or unreadable receipt is an error. *)
+    strict snapshot durability. Check [previously_settled] only before
+    insertion, under the owner lock, to recover an older full terminal
+    receipt displaced before digest retention. An unavailable answer,
+    a conflict or an unreadable receipt is an error. *)
 
 module For_testing : sig
   val checkpoint_with_sync :
@@ -386,10 +394,11 @@ val load_state_result :
   base_path:string -> keeper_name:string -> (Keeper_event_queue_state.t, string) result
 (** Strict state read used by tests and operator projection. A malformed
     current envelope or unknown schema is an [Error], never an empty
-    queue. Committed current-schema WAL rows are replayed idempotently. A row
-    already represented by the durable projected witness is compacted; an
-    unprojected source-bearing row remains authoritative until the reaction
-    projector records and retires it. *)
+    queue. Committed current-schema WAL rows are replayed idempotently.
+    The log can retire after strict confirmation when the original snapshot
+    covers every row by projection evidence or an exact outbox copy. A row
+    recovered only from the WAL needs a new checkpoint. Pending outbox copies
+    must still be projected and retired. *)
 
 val durable_state_exists_result :
   base_path:string -> keeper_name:string -> (bool, string) result

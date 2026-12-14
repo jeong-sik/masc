@@ -1599,7 +1599,9 @@ let enqueue_stimulus_once_result
 
 type verdict_admission = Verdict_pending | Verdict_settled
 
-let enqueue_verdict_with ?confirm_snapshot ~after_commit ~base_path ~keeper_name stimulus =
+let verdict_fingerprint = Keeper_verdict_receipt.fingerprint
+
+let enqueue_verdict_with ?confirm_snapshot ~previously_settled ~after_commit ~base_path ~keeper_name stimulus =
   let open Result.Syntax in
   let* owner = resolve_owner ~base_path ~keeper_name in
   let directory = keeper_runtime_dir_of_owner owner in
@@ -1610,16 +1612,21 @@ let enqueue_verdict_with ?confirm_snapshot ~after_commit ~base_path ~keeper_name
       | Keeper_verdict_receipt.Confirm -> Ok (state, Verdict_settled)
       | Keeper_verdict_receipt.Resume -> Ok (state, Verdict_pending)
       | Keeper_verdict_receipt.Insert ->
-        let* plan = State.plan_admission Unique_post_id stimulus state in
-        match plan with
-        | State.Accounted_for -> Error "Task verdict conflicts with queue admission"
-        | State.Admit insert ->
-          let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
-          next, Verdict_pending)
+        let* settled = previously_settled stimulus in
+        if settled then (
+          let+ () = Keeper_verdict_receipt.import_terminal ~owner ~directory stimulus in
+          state, Verdict_settled)
+        else
+          let* plan = State.plan_admission Unique_post_id stimulus state in
+          match plan with
+          | State.Accounted_for -> Error "Task verdict conflicts with queue admission"
+          | State.Admit insert ->
+            let+ next = insert ~admitted_at:(Unix.gettimeofday ()) in
+            next, Verdict_pending)
 ;;
 
-let enqueue_verdict_result ?(after_commit = ignore) ~base_path ~keeper_name stimulus =
-  enqueue_verdict_with ~after_commit ~base_path ~keeper_name stimulus
+let enqueue_verdict_result ~previously_settled ?(after_commit = ignore) ~base_path ~keeper_name stimulus =
+  enqueue_verdict_with ~previously_settled ~after_commit ~base_path ~keeper_name stimulus
 ;;
 
 type 'authorization_error guarded_transfer_projection_result =
@@ -2197,7 +2204,7 @@ module For_testing = struct
   ;;
 
   let enqueue_verdict_with_confirmation ~confirm_snapshot ~base_path ~keeper_name stimulus =
-    enqueue_verdict_with ~confirm_snapshot ~after_commit:ignore ~base_path ~keeper_name stimulus
+    enqueue_verdict_with ~confirm_snapshot ~previously_settled:(fun _ -> Ok false) ~after_commit:ignore ~base_path ~keeper_name stimulus
   ;;
 
   let verdict_receipt_path owner ~post_id =

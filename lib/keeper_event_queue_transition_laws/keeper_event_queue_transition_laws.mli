@@ -110,3 +110,22 @@ module Coverage :
 
   val may_retire : ('a1 -> evidence) -> 'a1 list -> bool
  end
+
+module Retained :
+ sig
+  type 'a evidence =
+  | Exact of 'a
+  | Conflict
+
+  type result =
+  | Import
+  | Missing
+  | Disagrees
+  | Incomplete
+
+  val combine :
+    ('a1 -> 'a1 -> bool) -> 'a1 evidence -> 'a1 evidence -> 'a1 evidence
+
+  val lookup :
+    ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 evidence option -> bool -> result
+ end

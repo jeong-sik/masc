@@ -249,6 +249,7 @@
   masc.keeper_approval
   masc.keeper_hooks_agent_core_types
   masc.keeper_runtime
+  masc.keeper_event_queue_transition_laws
   masc.keeper_toml
   masc.keeper_tooling
   masc.keeper_portrait

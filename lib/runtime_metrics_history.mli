@@ -6,6 +6,7 @@
     read after a [runtime_metrics] push reads only the rows written since. *)
 
 val window_minutes : int
+val bucket_minutes : int
 
 val read : base_path:string -> now:float -> Yojson.Safe.t
 (** The history of the day that ends at [now], read through the shared

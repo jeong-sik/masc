@@ -158,6 +158,7 @@ type group_view = {
   group_description : string;
   group_instructions : string;
   group_goals : string list;
+  group_required_identities : string list;
   members : group_member_view list;
   group_out_jacks : out_jack_view list;
 }
@@ -767,6 +768,7 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
     group_description = group.description;
     group_instructions = group.instructions;
     group_goals = group.goals;
+    group_required_identities = group.required_identities;
     members;
     group_out_jacks =
       (* A group's ports name no add-on, so no installation decides them. *)
@@ -2820,8 +2822,51 @@ let check_group_goals ~(config : Workspace_utils.config) goals =
           | [] -> Group_goals_exist
           | missing -> Group_goals_missing missing))
 
+(* RFC a-production-template-brings-qualified-desks-and-typed-checks D2: a
+   group write refuses an identity id no [config/identity/<id>.toml] declares,
+   so a typo is not stored as a requirement nobody can meet. A declaration that
+   does not read still names its id, so it is not refused here. *)
+let unknown_group_identities required =
+  let declared =
+    Keeper_oauth_declarations.all () |> List.map Keeper_oauth_declarations.id_of
+  in
+  required
+  |> List.map String.trim
+  |> List.filter (fun id -> not (String.equal id "" || List.mem id declared))
+  |> List.sort_uniq String.compare
+
+let unknown_group_identities_message unknown =
+  Printf.sprintf "%s names services that are not declared: %s"
+    Keeper_group_config.required_identities_field (String.concat ", " unknown)
+
+(* What a save stores in [[requires]]. A save that passes no list keeps what
+   the file it replaces holds, so a client that edits a group without knowing
+   the table does not erase it. A file that is there and does not read cannot
+   be kept from, so that save has to pass the list. Only a list the caller
+   passes is checked against the declared services: a kept one was checked
+   when it was written, and a service a later release stops shipping must not
+   block a rename. *)
+let required_identities_to_store ~config_root ~create_only ~id
+    required_identities =
+  match required_identities with
+  | Some required -> (
+      match unknown_group_identities required with
+      | [] -> Ok required
+      | _ :: _ as unknown -> Error (unknown_group_identities_message unknown))
+  | None when create_only -> Ok []
+  | None -> (
+      match Keeper_group_config.load_one ~config_root ~id with
+      | Ok None -> Ok []
+      | Ok (Some (existing : Keeper_group_config.t)) ->
+          Ok existing.required_identities
+      | Error err ->
+          Error
+            (Printf.sprintf
+               "the group file does not read, so its [requires] cannot be kept; pass requiredIdentities to replace it (%s)"
+               (Keeper_group_config.read_error_to_string err)))
+
 let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name ~description
-    ~instructions ~goals : save_group_outcome =
+    ~instructions ~goals ~required_identities : save_group_outcome =
   let base_path = config.base_path in
   let config_root = config_root_of config in
   match Patchbay_first_class.validate_slug id with
@@ -2837,39 +2882,51 @@ let save_keeper_group ~(config : Workspace_utils.config) ~create_only ~id ~name 
             (Printf.sprintf "[group].goals names goal ids that do not exist: %s"
                (String.concat ", " missing))
       | Group_goals_exist -> (
-          let group =
-            {
-              Keeper_group_config.id = valid_id;
-              name;
-              description;
-              instructions;
-              goals;
-            }
-          in
-          let saved =
-            if create_only then Keeper_group_config.create_atomic ~config_root group
-            else
-              Keeper_group_config.save_atomic ~config_root group
-              |> Result.map_error (fun reason -> Keeper_group_config.Write_refused reason)
-          in
-          match saved with
-          | Error (Keeper_group_config.Write_refused reason) ->
-              Save_group_validation_failure reason
-          | Error (Keeper_group_config.Created_sync_failed reason) ->
-              Save_group_created_sync_failed reason
-          | Ok () ->
-              let normalized =
+          match
+            required_identities_to_store ~config_root ~create_only ~id:valid_id
+              required_identities
+          with
+          | Error reason -> Save_group_validation_failure reason
+          | Ok required_identities -> (
+              let group =
                 {
-                  group with
-                  Keeper_group_config.name = String.trim name;
-                  goals = List.map String.trim goals;
+                  Keeper_group_config.id = valid_id;
+                  name;
+                  description;
+                  instructions;
+                  goals;
+                  required_identities;
                 }
               in
-              let member_names, _ =
-                keeper_references_for_group ~exact_slug:true ~base_path valid_id
+              let saved =
+                if create_only then
+                  Keeper_group_config.create_atomic ~config_root group
+                else
+                  Keeper_group_config.save_atomic ~config_root group
+                  |> Result.map_error (fun reason ->
+                         Keeper_group_config.Write_refused reason)
               in
-              Save_group_ok
-                (project_group ~base_path ~member_names normalized)))
+              match saved with
+              | Error (Keeper_group_config.Write_refused reason) ->
+                  Save_group_validation_failure reason
+              | Error (Keeper_group_config.Created_sync_failed reason) ->
+                  Save_group_created_sync_failed reason
+              | Ok () ->
+                  let normalized =
+                    {
+                      group with
+                      Keeper_group_config.name = String.trim name;
+                      goals = List.map String.trim goals;
+                      required_identities =
+                        List.map String.trim required_identities;
+                    }
+                  in
+                  let member_names, _ =
+                    keeper_references_for_group ~exact_slug:true ~base_path
+                      valid_id
+                  in
+                  Save_group_ok
+                    (project_group ~base_path ~member_names normalized))))
 
 let delete_keeper_group ~(config : Workspace_utils.config) ~id :
     delete_group_outcome =
@@ -3144,6 +3201,12 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
             ~args:Arg.[]
             ~resolve:(fun _ (g : group_view) -> g.group_goals)
+        ; Schema.field "requiredIdentities"
+            ~doc:
+              "Ids of the identity services a member of this group should be connected to, from the group file's [requires].identity. Shown, never enforced."
+            ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (g : group_view) -> g.group_required_identities)
         ; Schema.field "members"
             ~typ:
               (Schema.non_null (Schema.list (Schema.non_null group_member_typ)))
@@ -4440,8 +4503,12 @@ let make_fields (type ctx)
             ; arg "goals" ~typ:(non_null (list (non_null string)))
             ; arg "createOnly" ~typ:bool
                 ~doc:"Refuse to replace any existing group file. Omit or pass false to edit a group."
+            ; arg "requiredIdentities" ~typ:(list (non_null string))
+                ~doc:
+                  "Identity service ids a member should be connected to, stored as [requires].identity. Omit to keep what the group file holds; pass [] to clear it."
             ]
-        ~resolve:(fun info () id name description instructions goals create_only ->
+        ~resolve:(fun info () id name description instructions goals create_only
+                      required_identities ->
           match authorize_group_write info.ctx with
           | Error msg -> Error msg
           | Ok config ->
@@ -4450,7 +4517,7 @@ let make_fields (type ctx)
                   (fun () ->
                     save_keeper_group ~config ~create_only:(Option.value create_only ~default:false)
                       ~id ~name ~description
-                      ~instructions ~goals)
+                      ~instructions ~goals ~required_identities)
               in
               (match outcome with
               | Save_group_ok group ->

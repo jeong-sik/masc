@@ -71,6 +71,7 @@ let test_group_toml_round_trip () =
       description = "PR with \"quotes\" and \\backslash\\";
       instructions = "줄 1\n줄 2\t탭 포함";
       goals = [ "goal-0193"; "goal-0194" ];
+      required_identities = [ "cloudflare"; "github" ];
     }
   in
   let rendered = Keeper_group_config.to_toml_string sample in
@@ -88,7 +89,65 @@ let test_group_toml_round_trip () =
       Alcotest.(check string) "description" sample.description parsed.description;
       Alcotest.(check string)
         "instructions" sample.instructions parsed.instructions;
-      Alcotest.(check (list string)) "goals" sample.goals parsed.goals
+      Alcotest.(check (list string)) "goals" sample.goals parsed.goals;
+      Alcotest.(check (list string))
+        "required identities" sample.required_identities
+        parsed.required_identities;
+      let asks_nothing = { sample with required_identities = [] } in
+      let plain = Keeper_group_config.to_toml_string asks_nothing in
+      Alcotest.(check bool)
+        "a group that asks for nothing is written without [requires]" false
+        (List.exists
+           (String.equal "[requires]")
+           (String.split_on_char '\n' plain))
+
+(* RFC a-production-template-brings-qualified-desks-and-typed-checks D2: a
+   [requires] table beside [group] holds only [identity]. *)
+let test_group_toml_requires_table () =
+  let id = must_id "publish" in
+  let required toml =
+    match Keeper_group_config.parse_toml ~id toml with
+    | Ok group -> group.Keeper_group_config.required_identities
+    | Error err ->
+        Alcotest.failf "expected Ok for %S, got %s" toml
+          (Keeper_group_config.read_error_to_string err)
+  in
+  Alcotest.(check (list string))
+    "no [requires] asks for nothing" [] (required "[group]\nname = \"A\"\n");
+  Alcotest.(check (list string))
+    "an empty [requires] asks for nothing" []
+    (required "[group]\nname = \"A\"\n\n[requires]\n");
+  Alcotest.(check (list string))
+    "[requires] may come first, and ids are trimmed" [ "github"; "cloudflare" ]
+    (required
+       "[requires]\nidentity = [\" github \", \"cloudflare\"]\n\n[group]\nname = \"A\"\n");
+  Alcotest.(check (list string))
+    "an id is not checked against the declared services here"
+    [ "not-shipped-anymore" ]
+    (required
+       "[group]\nname = \"A\"\n\n[requires]\nidentity = [\"not-shipped-anymore\"]\n");
+  let expect_schema label toml =
+    match Keeper_group_config.parse_toml ~id toml with
+    | Error (Keeper_group_config.Invalid_schema _) -> ()
+    | Error other ->
+        Alcotest.failf "%s: expected Invalid_schema, got %s" label
+          (Keeper_group_config.read_error_to_string other)
+    | Ok _ -> Alcotest.failf "%s: expected failure, got Ok" label
+  in
+  expect_schema "[requires] without [group]"
+    "[requires]\nidentity = [\"github\"]\n";
+  expect_schema "unknown key in [requires]"
+    "[group]\nname = \"A\"\n[requires]\nmodel = \"opus\"\n";
+  expect_schema "[requires].identity not an array"
+    "[group]\nname = \"A\"\n[requires]\nidentity = \"github\"\n";
+  expect_schema "non-string identity"
+    "[group]\nname = \"A\"\n[requires]\nidentity = [1]\n";
+  expect_schema "duplicate identity"
+    "[group]\nname = \"A\"\n[requires]\nidentity = [\"github\", \"github\"]\n";
+  expect_schema "blank identity"
+    "[group]\nname = \"A\"\n[requires]\nidentity = [\"  \"]\n";
+  expect_schema "[requires] not a table"
+    "requires = 1\n[group]\nname = \"A\"\n"
 
 let test_group_toml_strict_rejections () =
   let id = must_id "builders" in
@@ -127,6 +186,7 @@ let test_group_membership_resolution () =
       description = "";
       instructions = "";
       goals = [];
+      required_identities = [];
     }
   in
   let groups = Hashtbl.create 4 in
@@ -177,6 +237,7 @@ let test_group_membership_loaded_for_one_keeper () =
           description = "";
           instructions = "Take the task the signal names.";
           goals = [];
+          required_identities = [];
         }
       in
       (match Keeper_group_config.save_atomic ~config_root group with
@@ -224,7 +285,14 @@ let test_stored_group_resolves_only_to_a_group_file () =
   with_temp_dir (fun config_root ->
       let reviewers = must_id "reviewers" in
       let group : Keeper_group_config.t =
-        { id = reviewers; name = "Reviewers"; description = ""; instructions = ""; goals = [] }
+        {
+          id = reviewers;
+          name = "Reviewers";
+          description = "";
+          instructions = "";
+          goals = [];
+          required_identities = [];
+        }
       in
       (match Keeper_group_config.save_atomic ~config_root group with
       | Ok () -> ()
@@ -260,8 +328,14 @@ let test_group_create_preserves_existing_file () =
   with_temp_dir (fun config_root ->
       let id = must_id "builders" in
       let group : Keeper_group_config.t =
-        { id; name = "Builders"; description = ""; instructions = "Keep this.";
-          goals = [ "goal-1" ] }
+        {
+          id;
+          name = "Builders";
+          description = "";
+          instructions = "Keep this.";
+          goals = [ "goal-1" ];
+          required_identities = [];
+        }
       in
       let path = Keeper_group_config.group_file_path ~config_root ~id in
       let create = Keeper_group_config.create_atomic ~config_root in
@@ -300,6 +374,7 @@ let test_group_store_and_delete_guard () =
           description = "Code review pool";
           instructions = "Cite exact lines.";
           goals = [ "goal-1" ];
+          required_identities = [];
         }
       in
       (match Keeper_group_config.save_atomic ~config_root group with
@@ -3659,6 +3734,8 @@ let () =
         [
           Alcotest.test_case "id validation" `Quick test_group_id_validation;
           Alcotest.test_case "toml round-trip" `Quick test_group_toml_round_trip;
+          Alcotest.test_case "toml [requires] table" `Quick
+            test_group_toml_requires_table;
           Alcotest.test_case "toml strict rejections" `Quick
             test_group_toml_strict_rejections;
           Alcotest.test_case "membership resolution 5 cases" `Quick

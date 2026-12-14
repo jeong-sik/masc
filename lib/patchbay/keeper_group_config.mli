@@ -10,6 +10,12 @@ type t = {
   description : string;
   instructions : string;
   goals : string list;
+  required_identities : string list;
+      (** [[requires].identity]: ids of [config/identity/<id>.toml] services a
+          member should be connected to. A screen shows which members are not;
+          nothing refuses a member for it (RFC
+          a-production-template-brings-qualified-desks-and-typed-checks D2).
+          [[]] when the file has no [[requires]] table. *)
 }
 
 type read_error =
@@ -34,16 +40,26 @@ val resolve_membership :
     [None] maps to [No_group]. Any [Some raw] that fails {!Patchbay_first_class.validate_slug} maps to
     [Invalid_group_reference raw], preserving the exact stored text. *)
 
+val required_identities_field : string
+(** ["[requires].identity"], as messages about {!t.required_identities} name it. *)
+
 val parse_toml : id:Patchbay_first_class.slug -> string -> (t, read_error) result
 (** Strictly parse a group TOML document via [Otoml_strings.parse].
     Requires a single top-level [[group]] table containing only [name]
     (required non-blank string), [description] (optional string),
     [instructions] (optional string), and [goals] (optional unique non-blank
-    string array). Rejects embedded [id] and any unknown key. *)
+    string array). Rejects embedded [id] and any unknown key.
+
+    An optional [[requires]] table may sit beside it, holding only [identity]
+    (unique non-blank string array). Any other top-level key is refused.
+    Whether each identity id is a declared service is not checked here: the
+    write paths check it, so a stored file still reads when a later release
+    stops shipping a service. *)
 
 val to_toml_string : t -> string
 (** Render a canonical TOML 1.0 document that round-trips through
-    {!parse_toml}. *)
+    {!parse_toml}. [[requires]] is rendered only when
+    [required_identities] is not empty. *)
 
 val groups_dir : config_root:string -> string
 val group_file_path : config_root:string -> id:Patchbay_first_class.slug -> string
@@ -90,7 +106,8 @@ val scan_dir : config_root:string -> directory_scan
     [dir_error = None]. *)
 
 val save_atomic : config_root:string -> t -> (unit, string) result
-(** Validate non-blank [name] and unique non-blank [goals], ensure
+(** Validate non-blank [name], and unique non-blank [goals] and
+    [required_identities], ensure
     [<config_root>/groups] exists, and write via [Fs_compat.save_file_atomic]. *)
 
 type create_error =

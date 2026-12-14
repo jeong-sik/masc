@@ -7003,6 +7003,77 @@ let test_patchbay_save_keeper_group_refuses_unknown_goal () =
     "SaveKeeperGroupSuccess"
     (gql_string (gql_member "__typename" empty))
 
+(* 16c. RFC a-production-template-brings-qualified-desks-and-typed-checks D2:
+        a group names the identity services a member should be connected to.
+        A declared id is stored, an undeclared one is refused, a save that
+        passes no list keeps the stored one, and [] clears it. *)
+let test_patchbay_save_keeper_group_requires_identities () =
+  with_workspace @@ fun ~base_path:_ ~config ->
+  let admin = make_admin_caller ~narrowing:Auth.Unnarrowed () in
+  let save_group_mut =
+    {|mutation SaveGroup($id: String!, $name: String!, $description: String!,
+                         $instructions: String!, $goals: [String!]!,
+                         $requiredIdentities: [String!]) {
+        saveKeeperGroup(id: $id, name: $name, description: $description,
+                        instructions: $instructions, goals: $goals,
+                        requiredIdentities: $requiredIdentities) {
+          __typename
+          ... on SaveKeeperGroupSuccess { group { id requiredIdentities } }
+          ... on KeeperGroupValidationFailure { reason }
+        }
+      }|}
+  in
+  let save ?(name = "Publish") requires =
+    exec_ok ~config ~caller:admin
+      ~variables_json:
+        (`Assoc
+          [ ("id", `String "publish")
+          ; ("name", `String name)
+          ; ("description", `String "")
+          ; ("instructions", `String "")
+          ; ("goals", `List [])
+          ; ( "requiredIdentities",
+              match requires with
+              | None -> `Null
+              | Some ids -> `List (List.map (fun id -> `String id) ids) )
+          ])
+      save_group_mut
+    |> gql_member "data" |> gql_member "saveKeeperGroup"
+  in
+  let stored () =
+    exec_ok ~config ~caller:admin "{ patchbay { groups { id requiredIdentities } } }"
+    |> gql_member "data" |> gql_member "patchbay" |> gql_member "groups"
+    |> gql_list
+    |> List.find (fun g -> gql_string (gql_member "id" g) = "publish")
+    |> gql_member "requiredIdentities" |> gql_list |> List.map gql_string
+  in
+  let typename result = gql_string (gql_member "__typename" result) in
+  Alcotest.(check string)
+    "declared services are accepted" "SaveKeeperGroupSuccess"
+    (typename (save (Some [ "cloudflare"; "github" ])));
+  Alcotest.(check (list string))
+    "the group reads back what it asks for" [ "cloudflare"; "github" ] (stored ());
+  let refused = save (Some [ "cloudflare"; "no-such-service" ]) in
+  Alcotest.(check string)
+    "an undeclared service id is refused" "KeeperGroupValidationFailure"
+    (typename refused);
+  Alcotest.(check string)
+    "the refusal names the undeclared id"
+    "[requires].identity names services that are not declared: no-such-service"
+    (gql_string (gql_member "reason" refused));
+  Alcotest.(check (list string))
+    "the refused save leaves the stored list unchanged" [ "cloudflare"; "github" ]
+    (stored ());
+  Alcotest.(check string)
+    "a save that passes no list is accepted" "SaveKeeperGroupSuccess"
+    (typename (save ~name:"Publish renamed" None));
+  Alcotest.(check (list string))
+    "a save that passes no list keeps the stored one" [ "cloudflare"; "github" ]
+    (stored ());
+  Alcotest.(check string)
+    "an empty list is accepted" "SaveKeeperGroupSuccess" (typename (save (Some [])));
+  Alcotest.(check (list string)) "an empty list clears it" [] (stored ())
+
 (* 17. Patchbay field_permissions, RBAC narrowing, and GET mutation rejection. *)
 let test_patchbay_rbac_and_get_mutation_rejection () =
   with_workspace @@ fun ~base_path:_ ~config ->
@@ -8768,6 +8839,8 @@ let () =
             `Quick test_patchbay_keeper_group_mutations
         ; test_case "saveKeeperGroup refuses a goal id the Goal store does not hold"
             `Quick test_patchbay_save_keeper_group_refuses_unknown_goal
+        ; test_case "saveKeeperGroup stores, refuses, keeps and clears requires"
+            `Quick test_patchbay_save_keeper_group_requires_identities
         ; test_case "patchbay field_permissions, RBAC narrowing, GET mutation rejection"
             `Quick test_patchbay_rbac_and_get_mutation_rejection
         ; test_case "configuredKeeperNames, setKeeperGroup"

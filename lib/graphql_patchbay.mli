@@ -43,6 +43,15 @@ val check_group_goals : config:Workspace_utils.config -> string list -> group_go
     read, so nothing can show the ids exist. A list that names no goal reads
     nothing. *)
 
+val unknown_group_identities : string list -> string list
+(** RFC a-production-template-brings-qualified-desks-and-typed-checks D2, for
+    every write that stores a group's [[requires].identity]: the trimmed,
+    non-blank ids no [config/identity/<id>.toml] declares, sorted and each once.
+    [[]] means every id is declared. *)
+
+val unknown_group_identities_message : string list -> string
+(** The refusal a write gives for {!unknown_group_identities}. *)
+
 val make_fields :
   authorize_read:
     ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->

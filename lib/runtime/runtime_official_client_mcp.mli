@@ -16,8 +16,20 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
+(** The message [handle_message] just answered, as this module decoded it.
+    [Other_notification] is a notification it ignores; [Unsupported_request]
+    is a request it answered with -32601. *)
+type request =
+  | Initialize
+  | Initialized_notification
+  | Tools_list
+  | Tools_call
+  | Other_notification
+  | Unsupported_request
+
 type dispatch =
-  { response : Yojson.Safe.t option
+  { request : request
+  ; response : Yojson.Safe.t option
   ; tool_called : bool
   }
 

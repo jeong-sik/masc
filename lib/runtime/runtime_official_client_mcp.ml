@@ -9,8 +9,17 @@ type tool_result =
   ; content_blocks : Llm_provider.Types.content_block list option
   }
 
+type request =
+  | Initialize
+  | Initialized_notification
+  | Tools_list
+  | Tools_call
+  | Other_notification
+  | Unsupported_request
+
 type dispatch =
-  { response : Yojson.Safe.t option
+  { request : request
+  ; response : Yojson.Safe.t option
   ; tool_called : bool
   }
 
@@ -216,7 +225,8 @@ let tools_call ~id ~params ~call_tool =
   match call_tool ~name ~call_id ~arguments with
   | None ->
     Ok
-      { response =
+      { request = Tools_call
+      ; response =
           Some
             (Mcp_transport_protocol.make_error
                ~id
@@ -225,7 +235,11 @@ let tools_call ~id ~params ~call_tool =
       ; tool_called = false
       }
   | Some result ->
-    Ok { response = Some (tool_result_json ~id result); tool_called = true }
+    Ok
+      { request = Tools_call
+      ; response = Some (tool_result_json ~id result)
+      ; tool_called = true
+      }
 ;;
 
 (* TEL-OK: pure fail-closed protocol decoder; the runtime caller owns terminal
@@ -306,14 +320,16 @@ let dispatch_message
             }
       in
       Ok
-        { response = Some initialize_response
+        { request = Initialize
+        ; response = Some initialize_response
         ; tool_called = false
         }
     | "tools/list", Some request_id ->
       let* () = require_phase session ~stage:"MCP tools/list" Ready in
       let id = Mcp_transport_protocol.request_id_to_yojson request_id in
       Ok
-        { response =
+        { request = Tools_list
+        ; response =
             Some
               (Mcp_transport_protocol.make_response
                  ~id
@@ -352,7 +368,11 @@ let dispatch_message
           ~expected
           ~next:{ expected with phase = Ready }
       in
-      Ok { response = None; tool_called = false }
+      Ok
+        { request = Initialized_notification
+        ; response = None
+        ; tool_called = false
+        }
     (* A notification carries no id, so there is nothing to answer and JSON-RPC
        forbids answering it. Returning a transport error here ended the session
        instead: agy sends [notifications/roots/list_changed] immediately after
@@ -362,11 +382,13 @@ let dispatch_message
        Notifications: "The receiver MUST NOT send a response." Unrecognized
        notifications are ignored; unrecognized *requests* still answer -32601
        below, because those do carry an id and do expect a reply. *)
-    | _, None -> Ok { response = None; tool_called = false }
+    | _, None ->
+      Ok { request = Other_notification; response = None; tool_called = false }
     | _, Some request_id ->
       let id = Mcp_transport_protocol.request_id_to_yojson request_id in
       Ok
-        { response =
+        { request = Unsupported_request
+        ; response =
             Some
               (Mcp_transport_protocol.make_error
                  ~id

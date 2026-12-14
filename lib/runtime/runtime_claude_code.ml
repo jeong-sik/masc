@@ -1040,8 +1040,55 @@ let send_control_response
             { stage; tool_effect_attempted; detail }))
 ;;
 
+let control_phase_label = function
+  | Before_turn_admission -> "before_turn_admission"
+  | Turn_admitted -> "turn_admitted"
+;;
+
+(* Claude Code reconnects its SDK MCP server on the first message of a turn and
+   gives the initialize, notifications/initialized and tools/list round trips
+   30 seconds. Past that it runs the turn without MASC tools and records
+   TOOLS_LIST_FAILED only in its own transcript (#59455). One line per handshake
+   step carries two wall-clock milliseconds: read_at_ms, once the request line
+   has been read and parsed, and answered_at_ms, once the answer has been
+   written to the client's stdin pipe. Laid next to the client transcript's
+   enqueue and dequeue times, a late read_at_ms puts the wait before MASC
+   reached the request, and a large handler_ms puts it inside the answer. Tool
+   calls are not handshake steps. *)
+let handshake_step_label = function
+  | Runtime_official_client_mcp.Initialize -> Some "initialize"
+  | Runtime_official_client_mcp.Initialized_notification ->
+    Some "notifications/initialized"
+  | Runtime_official_client_mcp.Tools_list -> Some "tools/list"
+  | Runtime_official_client_mcp.Tools_call
+  | Runtime_official_client_mcp.Other_notification
+  | Runtime_official_client_mcp.Unsupported_request -> None
+;;
+
+let log_handshake_step
+      ~session_id
+      ~control_phase
+      ~request
+      ~read_at_ms
+      ~answered_at_ms
+  =
+  match handshake_step_label request with
+  | None -> ()
+  | Some step ->
+    Log.Runtime_agent.info
+      "Claude Code SDK MCP handshake step: session=%s step=%s phase=%s \
+       read_at_ms=%d answered_at_ms=%d handler_ms=%d"
+      session_id
+      step
+      (control_phase_label control_phase)
+      read_at_ms
+      answered_at_ms
+      (answered_at_ms - read_at_ms)
+;;
+
 let handle_control_request
       io
+      ~session_id
       ~control_phase
       ~mcp_session
       ~tools
@@ -1050,6 +1097,7 @@ let handle_control_request
       ~on_stream_event
       fields
   =
+  let read_at_ms = Time_compat.now_ms () in
   let stage = "control request" in
   let* request_id = required_string stage "request_id" fields in
   let* request = required_member stage "request" fields in
@@ -1146,6 +1194,12 @@ let handle_control_request
           ~tool_effect_attempted:dispatch.tool_called
           (fun () -> send_control_success io ~request_id control_payload)
       in
+      log_handshake_step
+        ~session_id
+        ~control_phase
+        ~request:dispatch.request
+        ~read_at_ms
+        ~answered_at_ms:(Time_compat.now_ms ());
       Runtime_official_client_tool.notify_response_sent !on_response_sent;
       (match !abort_turn with
        | None -> Ok ()
@@ -2506,6 +2560,7 @@ let rec await_initialize io ~mcp_session ~tools ~tool_call_count ~assistant_usag
     let* () =
       handle_control_request
         io
+        ~session_id
         ~control_phase:Before_turn_admission
         ~mcp_session
         ~tools
@@ -2837,6 +2892,7 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
     let* () =
       handle_control_request
         io
+        ~session_id:expected_session_id
         ~control_phase:Turn_admitted
         ~mcp_session
         ~tools

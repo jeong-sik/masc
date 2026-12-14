@@ -131,6 +131,22 @@ describe('KeeperSourcePayload', () => {
     await waitFor(() => expect(container.querySelector('.rich-code-row.is-marked')?.getAttribute('data-row')).toBe('11'))
   })
 
+  it.each(['keeper', 'file', 'input', 'access'])('forgets a picked symbol and panel after a change of %s', async change => {
+    answer(200, { ok: true, data: tree })
+    const payload = readPayload(1)
+    const view = render(html`<${KeeperSourcePayload} keeper="one" payload=${payload} offerOutline=${true} />`)
+    fireEvent.click(view.getByTestId('code-outline-toggle'))
+    await waitFor(() => expect(view.getByTestId('code-outline-list')).toBeTruthy())
+    fireEvent.click(view.container.querySelectorAll<HTMLButtonElement>('.kp-outline-row')[1]!)
+    await waitFor(() => expect(view.container.querySelector('.is-marked')).toBeTruthy())
+    if (change === 'access') resetAuthStateForTests()
+    const next = change === 'file' ? { ...payload, source: { ...payload.source, path: 'lib/b.ml' } } : payload
+    view.rerender(html`<${KeeperSourcePayload} keeper=${change === 'keeper' ? 'two' : 'one'}
+      payload=${next} offerOutline=${change !== 'input'} />`)
+    expect(view.container.querySelector('.kp-outline, .is-marked, .kp-source-outline.is-open')).toBeNull()
+    expect(asked).toHaveLength(1)
+  })
+
   it('says there are no symbols when the server found none', async () => {
     answer(200, { ok: true, data: { question: 'symbols', symbols: [] } })
     const { getByTestId } = render(html`<${KeeperSourcePayload} keeper="ocaml-dev" payload=${readPayload(1)} offerOutline=${true} />`)

@@ -29,3 +29,9 @@
 .udiff-row.source-edit-row {
   grid-template-columns: 1.5rem minmax(0, 1fr);
 }
+
+.source-edit .udiff-pair .source-edit-row { grid-template-columns: 1.5rem minmax(0, 1fr); }
+.source-edit .udiff-pair > span { min-width: 0; }
+.source-edit .udiff-pair .udiff-code { min-width: 0; }
+.source-edit-empty { padding-inline: var(--sp-2); color: var(--fg-2); }
+.source-edit .rich-code-btn[aria-pressed="true"] { background: var(--info-soft); color: var(--info-fg); }

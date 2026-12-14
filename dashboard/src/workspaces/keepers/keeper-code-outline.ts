@@ -13,7 +13,8 @@
 import { html } from '../../lib/html'
 import { useState } from 'react'
 import { SourcePayloadView } from '../../components/common/source-payload-view'
-import type { DecodedSourcePayload } from '../../components/common/source-payload'
+import { ConnectorProse } from './connector-prose'
+import { languageTagOfPath, type DecodedSourcePayload } from '../../components/common/source-payload'
 import {
   apiRequest,
   authSession,
@@ -220,28 +221,52 @@ export function OutlinePanel(props: {
  * now, which a preview read earlier may not be: the panel says so. A pick
  * marks the line in the text when the preview numbers its rows.
  */
-export function KeeperSourcePayload(props: {
+interface KeeperSourceProps {
   readonly keeper: string
   readonly payload: DecodedSourcePayload
   /** A tool result's text; a tool's input (Write) carries text that was
    *  not read from the file. */
   readonly offerOutline: boolean
-}) {
+}
+
+// The outline query is addressed by Keeper and path. Do not carry an open
+// panel or a picked line into another file, tool input or access context.
+export function KeeperSourcePayload(props: KeeperSourceProps) {
   const { source } = props.payload
+  const offered = props.offerOutline && source.kind === 'file_text' && canAccessAdmin(authSession.value)
+  const key = JSON.stringify([props.keeper, source.kind, source.path, props.offerOutline, offered])
+  return html`<${FileView} key=${key} ...${props} offered=${offered} />`
+}
+
+function FileView(props: KeeperSourceProps & { readonly offered: boolean }) {
+  const { source } = props.payload
+  const { offered } = props
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState<number | null>(null)
-  const offered = props.offerOutline && source.kind === 'file_text' && canAccessAdmin(authSession.value)
+  const [formatted, setFormatted] = useState(false)
+  const lang = languageTagOfPath(source.path)
+  const markdown = source.kind === 'file_text' && !!source.text.trim() && (lang === 'md' || lang === 'markdown')
   const toggle = () => {
-    if (!open) void loadOutline(props.keeper, source.path, 'mount')
+    if (!open) {
+      setFormatted(false)
+      void loadOutline(props.keeper, source.path, 'mount')
+    }
     setOpen(!open)
   }
-  const view = html`<${SourcePayloadView} payload=${props.payload} highlightLine=${picked} />`
-  if (!offered) return view
+  const view = html`<${SourcePayloadView} payload=${props.payload} highlightLine=${picked}
+    formatted=${markdown && formatted && source.kind === 'file_text'
+      ? html`<div className="cp-paper" tabIndex=${0}><${ConnectorProse} source=${source.text} /></div>`
+      : undefined} />`
+  if (!offered && !markdown) return view
   const canJump = source.kind === 'file_text' && source.firstLine !== null
   return html`
-    <div className=${`kp-source-outline${open ? ' is-open' : ''}`} data-testid="keeper-source-outline">
+    <div className=${`kp-source-outline${offered && open ? ' is-open' : ''}`} data-testid="keeper-source-outline">
       <div className="kp-source-outline-bar">
-        <button
+        ${markdown && html`<button type="button" className="rich-code-btn" aria-pressed=${formatted}
+          onClick=${() => { setOpen(false); setFormatted(!formatted) }}>
+          ${formatted ? '소스 보기' : '서식 보기'}
+        </button>`}
+        ${offered && html`<button
           type="button"
           className=${`rich-code-btn${open ? ' is-active' : ''}`}
           aria-expanded=${open ? 'true' : 'false'}
@@ -249,14 +274,14 @@ export function KeeperSourcePayload(props: {
           onClick=${toggle}
         >
           개요
-        </button>
-        ${open && !canJump && html`
+        </button>`}
+        ${offered && open && !canJump && html`
           <span className="kp-outline-note">이 미리보기는 줄 번호가 없어서 개요에서 줄로 갈 수 없어요.</span>
         `}
       </div>
       <div className="kp-source-outline-body">
         ${view}
-        ${open && html`
+        ${offered && open && html`
           <section className="kp-outline" aria-label="파일 개요">
             <p className="kp-outline-note" data-testid="code-outline-now">지금 파일의 개요예요. 미리보기는 그때 읽은 내용이라 줄이 다를 수 있어요.</p>
             <${OutlinePanel}

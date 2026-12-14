@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from 'react'
 import { html } from '../../lib/html'
 import { HighlightedCodeBlock } from './rich-code-preview'
 import {
@@ -42,9 +43,30 @@ function EditDiffBlock(props: {
   const newBody = editBody(props.newText)
   const oldTokens = useCodeTokens(oldBody, props.rawLang)
   const newTokens = useCodeTokens(newBody, props.rawLang)
+  const [split, setSplit] = useState(false)
+  const [wrap, setWrap] = useState(false)
+  const removed = editRows('del', oldBody, oldTokens)
+  const added = editRows('add', newBody, newTokens)
   return html`
-    <div className="udiff-shell">
-      <pre className="udiff-pre mono" data-testid="source-edit-diff">${editRows('del', oldBody, oldTokens)}${editRows('add', newBody, newTokens)}</pre>
+    <div className=${`udiff-shell source-edit${wrap ? ' is-wrapped' : ''}`}>
+      <div className="udiff-toolbar">
+        <span className="udiff-stat-badge">편집 입력</span>
+        <div className="udiff-actions">
+          <button type="button" className="rich-code-btn" aria-pressed=${split}
+            onClick=${() => setSplit(!split)}>나란히 보기</button>
+          <button type="button" className="rich-code-btn" aria-pressed=${wrap}
+            onClick=${() => setWrap(!wrap)}>줄바꿈</button>
+        </div>
+      </div>
+      <pre className="udiff-pre mono" data-testid="source-edit-diff">${split
+        ? html`<span className="udiff-pairing">
+            <span className="udiff-pair udiff-pair-label"><span>변경 전</span><span>변경 후</span></span>
+            <span className="udiff-pair">
+              <span>${removed.length ? removed : html`<span className="source-edit-empty">빈 문자열</span>`}</span>
+              <span>${added.length ? added : html`<span className="source-edit-empty">빈 문자열</span>`}</span>
+            </span>
+          </span>`
+        : html`${removed}${added}`}</pre>
     </div>
   `
 }
@@ -56,6 +78,7 @@ function EditDiffBlock(props: {
  */
 export function SourcePayloadView(props: {
   readonly payload: DecodedSourcePayload
+  readonly formatted?: ReactNode
   /** A file line to show and mark in a file's text; an edit has no lines. */
   readonly highlightLine?: number | null
 }) {
@@ -71,7 +94,7 @@ export function SourcePayloadView(props: {
         </div>
       `}
       ${source.kind === 'file_text'
-        ? html`<${HighlightedCodeBlock}
+        ? props.formatted ?? html`<${HighlightedCodeBlock}
             source=${sourceBody(source.text)}
             rawLang=${rawLang ?? ''}
             firstLine=${source.firstLine}

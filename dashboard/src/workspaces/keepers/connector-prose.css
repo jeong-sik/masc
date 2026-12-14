@@ -17,7 +17,7 @@
 .cp-prose h3 { font-size: 1.15em; }
 .cp-prose h1, .cp-prose h2 { border-block-end: 1px solid var(--line-1); padding-block-end: .35em; }
 .cp-prose :is(h4, h5, h6) { font-size: 1em; }
-.connector-results .cp-prose p {
+:is(.connector-results, .source-payload) .cp-prose p {
   display: block;
   margin: .45em 0;
   color: inherit;
@@ -26,7 +26,7 @@
   -webkit-line-clamp: unset;
 }
 .cp-prose :is(a, a:visited) { color: var(--info-fg); text-decoration: underline; text-underline-offset: .15em; }
-.connector-results .cp-prose :is(ul, ol) {
+:is(.connector-results, .source-payload) .cp-prose :is(ul, ol) {
   margin: .35em 0;
   padding-inline-start: 1.6em;
   background: none;

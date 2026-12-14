@@ -907,7 +907,8 @@
 
 .udiff-pairing {
   display: grid;
-  grid-template-columns: repeat(2, minmax(50%, max-content));
+  /* Each unwrapped side needs room for its own longest line. */
+  grid-template-columns: repeat(2, auto);
   min-width: 100%;
   width: max-content;
 }

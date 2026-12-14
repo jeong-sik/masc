@@ -147,6 +147,7 @@ CREATE TABLE IF NOT EXISTS segments (
     thread_id TEXT,
     duration REAL NOT NULL,
     programme_key TEXT,
+    station_fill INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     started_at REAL,
     ends_at REAL
@@ -514,7 +515,21 @@ class RadioStore:
             columns = {row["name"] for row in self.db.execute("PRAGMA table_info(panel_asks)")}
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
-            if "programme_key" not in {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}:
+            segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
+            if "station_fill" not in segment_columns:
+                self.db.execute("ALTER TABLE segments ADD COLUMN station_fill INTEGER NOT NULL DEFAULT 0")
+                # Older releases only recorded the reel. Do not infer automatic
+                # playout from a station name, voice filename or spot title.
+                self.db.execute(
+                    """UPDATE segments SET station_fill = 1
+                       WHERE kind = 'spot' AND speaker = 'station' AND started_at IS NOT NULL
+                         AND id IN (SELECT segment_id FROM station_plays WHERE slot IS NULL)"""
+                )
+            self.db.execute(
+                """CREATE INDEX IF NOT EXISTS idx_segments_decision ON segments(channel)
+                   WHERE station_fill = 0 OR status NOT IN ('playing', 'finished')"""
+            )
+            if "programme_key" not in segment_columns:
                 # Workers without programme ownership signed only the kind.
                 # A crash after the receiver stored a webhook may leave zero
                 # recorded attempts. Retry the identical body with the same ID.
@@ -1152,6 +1167,7 @@ class RadioStore:
         if row is None:
             return None
         seg = dict(row)
+        seg.pop("station_fill", None)
         if seg["started_at"] is not None and seg["ends_at"] is not None:
             seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])
@@ -1218,31 +1234,24 @@ class RadioStore:
         return [self._row_to_segment(r) for r in rows]
 
     def playout_identity(self, channel: str) -> list[tuple]:
-        """Include the full queue and last insertion, even when the queue drains."""
-        # Look up both sets of rowids separately. IN includes an active last
-        # insertion only once, without walking finished history on every check.
+        """Preserve the last deliberate insertion even after the queue drains."""
+        # Only an actual, untimed station play can fill a gap without
+        # invalidating a DJ decision. Keep queued spots, timed notices, failed
+        # or interrupted plays, newsroom speech and unregistered station items.
+        # Keep the two lookups indexed and deduplicate an active last insertion.
         rows = self.db.execute(
             """SELECT id, status, started_at, ends_at FROM segments
                WHERE rowid IN (
                    SELECT rowid FROM segments WHERE channel = ?1 AND status IN ('playing', 'queued')
+                     AND (station_fill = 0 OR status = 'queued')
                    UNION ALL
-                   SELECT MAX(rowid) FROM segments WHERE channel = ?1
+                   SELECT MAX(rowid) FROM segments INDEXED BY idx_segments_decision
+                     WHERE channel = ?1 AND (station_fill = 0 OR status NOT IN ('playing', 'finished'))
                )
                ORDER BY created_at, id""",
             (channel,),
         )
         return [tuple(row) for row in rows]
-
-    def last_station_fill(self, channel: str, segment_id: str, status: SegmentStatus) -> dict | None:
-        """Match only the latest insertion, never an older recording before a cancelled item."""
-        row = self.db.execute(
-            """SELECT s.* FROM segments s JOIN station_plays p ON p.segment_id=s.id
-               WHERE s.rowid=(SELECT MAX(rowid) FROM segments WHERE channel=?)
-                 AND s.id=? AND s.status=? AND s.kind='spot' AND p.slot IS NULL
-                 AND p.category IN ('bumper','promo','original')""",
-            (channel, segment_id, status.value),
-        ).fetchone()
-        return self._row_to_segment(row) if row else None
 
     def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0,
                         only_ids: tuple[str, ...] | None = None) -> list[dict]:
@@ -1290,13 +1299,16 @@ class RadioStore:
     def next_queued(self, channel: str = "main") -> dict | None:
         return next(iter(self.queued_segments(channel, limit=1)), None)
 
-    def start_segment(self, seg_id: str, now: float, *, until: float | None = None) -> dict | None:
+    def start_segment(self, seg_id: str, now: float, *, until: float | None = None,
+                      station_fill: bool = False) -> dict | None:
         with self.transaction():
             row = self.db.execute(
                 "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
+            if station_fill and (row["kind"] != SegmentKind.SPOT or row["speaker"] != "station"):
+                raise ValueError("Only automatic station spots can fill a gap")
             ends_at = now + max(1.0, float(row["duration"]))
             if until is not None:
                 if until <= now:
@@ -1304,9 +1316,9 @@ class RadioStore:
                 ends_at = min(ends_at, until)
             try:
                 cur = self.db.execute(
-                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ? "
+                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ? "
                     "WHERE id = ? AND status = ?",
-                    (SegmentStatus.PLAYING.value, now, ends_at, seg_id, SegmentStatus.QUEUED.value),
+                    (SegmentStatus.PLAYING.value, now, ends_at, int(station_fill), seg_id, SegmentStatus.QUEUED.value),
                 )
             except sqlite3.IntegrityError:
                 return None
@@ -2166,6 +2178,12 @@ class RadioStore:
             d["track"] = self.get_track(d["track_id"]) if d.get("track_id") else None
             out.append(d)
         return out
+
+    def has_pending_request(self, channel: str, segment_id: str) -> bool:
+        return self.db.execute(
+            "SELECT 1 FROM listener_requests WHERE reply_segment_id=? AND channel=? AND status=? LIMIT 1",
+            (segment_id, channel, RequestStatus.PENDING.value),
+        ).fetchone() is not None
 
     def check_listener_request(self, req_id: str, channel: str, track_id: str | None) -> dict:
         req = self.get_listener_request(req_id)

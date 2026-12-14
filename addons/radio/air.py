@@ -320,9 +320,6 @@ class AirEngine:
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, str] = {}
-        # Current automatic recording and the first playout identity in the
-        # same uninterrupted opening for a presenter, one pair per channel.
-        self._station_runs: dict[str, tuple[str, tuple]] = {}
         self._fallback_tasks: dict[str, asyncio.Task] = {}
         self._fallback_channels: dict[str, set[str]] = {}
         self._fallback_retry_after: dict[str, float] = {}
@@ -863,25 +860,14 @@ class AirEngine:
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
-        # At the boundary the public player must hide expired audio, even
-        # before the clock has retired it. Keep the same empty opening for
-        # a decision made in this interval, only for the actual station reel.
-        if (not current and key and len(entries) == 1 and self.store.mode() == PlaybackMode.LIVE
-                and entries[0][1] == SegmentStatus.PLAYING):
-            item = self.store.last_station_fill(channel, entries[0][0], SegmentStatus.PLAYING)
-            if (item and item["programme_key"] == key and item["started_at"] is not None
-                    and item["ends_at"] is not None and item["started_at"] < item["ends_at"] <= now
-                    and self._audio_ready(item) and self._matches_programme(item, ch, key, now)):
-                current = item
-        current_id = current["id"] if current else None
-        run = self._station_runs.get(channel)
-        if run and run[0] == current_id and len(entries) == 1 and entries[0][0] == current_id:
-            # Only the live recording has changed. A new insertion, even
-            # one already cancelled, remains visible in playout_identity.
-            entries = [run[1]]
-            current_id = run[1][0]
+        # Automatic fill leaves the next opening unchanged unless it runs
+        # all the way to signoff. Unscheduled channels have no signoff.
+        current_id = None
+        if current and ((ch.shows and current["ends_at"] >= end)
+                        or any(row[0] == current["id"] for row in entries)):
+            current_id = current["id"]
         revision = identity(
-            "radio-queue-v2", self._incarnation.get(), st.revision, self.store.mode().value,
+            "radio-queue-v3", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
             key, current_id, eligible,
         )
@@ -1598,16 +1584,28 @@ class AirEngine:
         # Only read the ordered queue when its total length could cross the boundary.
         if cut + self.store.reserved_seconds(ch.id) + AIR_TICK_SECONDS < end:
             return
+        inserted = None
         offset = 0
         while batch := self.store.queued_segments(ch.id, limit=100, offset=offset):
             for seg in batch:
                 cut += seg["duration"]
+                if inserted is not None:
+                    # Only protect requests which would have finished on time
+                    # without this reply. Earlier tracks keep their position.
+                    if cut - inserted > end:
+                        return
+                    if (cut > end and seg["kind"] == SegmentKind.TRACK
+                            and self.store.has_pending_request(ch.id, seg["id"])):
+                        raise ValueError("The panel reply would cut short a listener request")
                 if seg["id"] == line["id"]:
                     if cut + AIR_TICK_SECONDS >= end:
                         raise ValueError("Not enough airtime for the panel turn before handover")
-                    return
+                    if not seg["is_panel"]:
+                        return
+                    inserted = seg["duration"]
             offset += len(batch)
-        raise ValueError("Panel turn is no longer queued")
+        if inserted is None:
+            raise ValueError("Panel turn is no longer queued")
 
     def _next_air(self, ch: ChannelConfig, key: str | None, now: float, end: int,
                   host: str | None, start: int) -> dict | None:
@@ -2219,20 +2217,14 @@ class AirEngine:
         with self.store.transaction():
             if self.store.current_segment(ch.id) or (not timed_only and self.store.next_queued(ch.id)):
                 return None
-            anchor = None
-            if (ended and ended["kind"] == SegmentKind.SPOT and ended["programme_key"] == key
-                    and clip.rotation.minute is None
-                    and self.store.last_station_fill(ch.id, ended["id"], SegmentStatus.FINISHED)):
-                previous = self._station_runs.get(ch.id)
-                anchor = (previous[1] if previous and previous[0] == ended["id"] else
-                          (ended["id"], SegmentStatus.PLAYING.value, ended["started_at"], ended["ends_at"]))
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
                 seg_id=plan.segment_id if plan and plan.clip == clip else None,
                 duration=clip.duration, speaker="station", speaker_name=st.name,
                 text=clip.notice, title=clip.title, audio_file=clip.filename, now=now,
             )
-            started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None)
+            started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None,
+                                               station_fill=clip.rotation.minute is None)
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None
@@ -2240,10 +2232,6 @@ class AirEngine:
                                            clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
-        if anchor and (not ch.shows or started["ends_at"] < slot_end):
-            self._station_runs[ch.id] = (started["id"], anchor)
-        else:
-            self._station_runs.pop(ch.id, None)
         if clip.music_after is not None:
             self._station_intros[ch.id] = started["id"]
         reel.started(ch.id, clip)
@@ -2319,6 +2307,27 @@ class AirEngine:
     def _check_turn(self, channel: str, turn: _Booth):
         if self._shutting_down or self._host_turns.get(channel) is not turn:
             raise ValueError("Channel stopped while preparing the broadcast")
+
+    def _check_presenter_opening(self, ch: ChannelConfig, now: float, *, duration: float = 0.0,
+                                 handoff: bool = False, requested_seconds: float = 0.0):
+        if not ch.shows or self.store.mode() != PlaybackMode.LIVE:
+            return
+        # The public deck hides an ended recording before the next tick.
+        # A voice finishing synthesis in that gap still has to fit.
+        current = self.store.current_segment(ch.id)
+        if (not current or not self._idle_notice(current)
+                or not self._matches_programme(current, ch, self._programme_key(ch, now), now)):
+            return
+        _, _, end = ch.current_show(now, self.config.station.tz())
+        start = max(now, current["ends_at"]) + self.store.reserved_seconds(ch.id)
+        # A goodbye can end on the hour. An introduction or question needs
+        # another clock tick for the song or the guest, as in ScriptDesk.
+        finish = start + duration
+        # A request is credited at the first note. Don't accept it when
+        # the known end of this break would cut the requested recording.
+        if (start >= end or finish + requested_seconds > end
+                or (handoff and finish + AIR_TICK_SECONDS >= end)):
+            raise Refusal("no_airtime", "There is no room for this turn after the station break.")
 
     async def speak(
         self,
@@ -2419,6 +2428,7 @@ class AirEngine:
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
         self.check_queue(actor, ch.id, ts, queue_revision)
+        self._check_presenter_opening(ch, ts)
 
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         issued = self._programme_key(ch, ts)
@@ -2490,7 +2500,7 @@ class AirEngine:
                     mark_effect()
                 return result
 
-        def check_inputs(at: float):
+        def check_inputs(current: ChannelConfig, at: float, *, duration: float = 1.0):
             self.check_queue(actor, ch.id, at, queue_revision)
             self._check_intro(ch.id, track, previous_id, now=at)
             if req_row:
@@ -2502,8 +2512,14 @@ class AirEngine:
                     self.scripts.check_unreserved(ch.id, track_id, at)
                 if req_row:
                     self.scripts.check_request_available(ch.id, req_row["id"], at)
+            # Every provider needs room for at least the playout minimum.
+            # The commit checks the measured recording against the same opening.
+            self._check_presenter_opening(
+                current, at, duration=duration, handoff=track is not None or clean_guest is not None,
+                requested_seconds=track["seconds"] if track and req_row else 0.0,
+            )
 
-        check_inputs(ts)
+        check_inputs(ch, ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
         renderer = self.speaker_voice(speaker, dialogue=effective_thread_id is not None)
@@ -2527,8 +2543,8 @@ class AirEngine:
 
         def eligible():
             at = float(self.clock()) if now is None else now
-            check_presenter(at)
-            check_inputs(at)
+            _, current = check_presenter(at)
+            check_inputs(current, at)
             # The host may prepare an introduction while the channel is paused.
             return self.store.mode() != PlaybackMode.REHEARSAL
 
@@ -2557,7 +2573,7 @@ class AirEngine:
                 }
 
             with self.store.transaction():
-                check_inputs(post_ts)
+                check_inputs(ch_post, post_ts, duration=max(1.0, dur))
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,
@@ -2753,6 +2769,7 @@ class AirEngine:
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():
             self.check_queue(actor, ch.id, ts, queue_revision)
+            self._check_presenter_opening(ch, ts, requested_seconds=track["seconds"] if req_row else 0.0)
             if req_row:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
             seg = self.store.enqueue_segment(

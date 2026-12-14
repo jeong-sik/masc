@@ -282,6 +282,31 @@ class RadioStoreLookupTests(unittest.TestCase):
         store.cancel_queued("main")
         self.assertEqual(store.playout_identity("main"), last)
 
+    def test_station_fill_upgrade_recovers_only_recorded_automatic_plays(self):
+        store = self.store
+        with store.transaction():
+            for n, name in enumerate(("announced", "unregistered", "campaign", "interlude", "current")):
+                at = 100 + n * 10
+                seg = store.enqueue_segment(seg_id=name, speaker="station", kind=SegmentKind.SPOT,
+                                            title="Same title", duration=10, now=at)
+                store.start_segment(name, at)
+                if name != "unregistered":
+                    timed = name == "campaign"
+                    store.record_station_play(seg, "campaign" if timed else "bumper", at if timed else None, None)
+                if name != "current":
+                    store.finish_segment(name, now=at + 10)
+        store.db.executescript("""
+            DROP INDEX idx_segments_decision;
+            ALTER TABLE segments DROP COLUMN station_fill;
+        """)
+        reopened = RadioStore(store.state_dir)
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.playout_identity("main"), [("campaign", "finished", 120, 130)])
+        self.assertNotIn("station_fill", reopened.current_segment("main"))
+        reopened.finish_segment("current", SegmentStatus.SKIPPED, now=141)
+        self.assertEqual(reopened.playout_identity("main"), [("current", "skipped", 140, 141)])
+        self.assertEqual(reopened.get_segment("unregistered")["title"], "Same title")
+
     def test_recent_track_ids_include_cutoff_and_all_pending_tracks_on_one_channel(self):
         store = self.store
         for tid in ("song0000001", "song0000002", "song0000003", "song0000004", "song0000005"):
@@ -2663,11 +2688,11 @@ models = ["supertonic"]
             first.assert_called_once()
             runtime.assert_not_called()
 
-    def _enable_speaker_fallback(self):
+    def _enable_speaker_fallback(self, host="host-a"):
         from voice import DialogueVoices
 
-        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
-[participants.speech.host-a]
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + f"""
+[participants.speech.{host}]
 models = ["runtime", "eleven_flash_v2_5"]
 [participants.speech.guest-c]
 models = ["runtime", "eleven_flash_v2_5"]
@@ -2884,6 +2909,51 @@ models = ["runtime", "eleven_flash_v2_5"]
             synth.assert_awaited_once()
         self.assertEqual(result["structuredContent"]["code"], "queue_changed")
         self.assertEqual([seg["kind"] for seg in self.store.queued_segments("main")], [SegmentKind.SPOT])
+
+    async def _presenter_fallback_across_fill(self, seconds_left, *, revision=False, **options):
+        self._enable_speaker_fallback("host-b")
+        self._add_breaks()
+        self.now = _kst_ts(18, 0) - seconds_left
+        await self.air.tick(self.now)
+        if revision:
+            options["queue_revision"] = self.air.queue_revision("host-b", "cinema", self.now)
+
+        async def unavailable(*args, **kwargs):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=unavailable) as synth:
+            result = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "One more note.", "consent": True, **options,
+            })
+            synth.assert_awaited_once()
+        self.assertFalse(self.store.queued_segments("cinema"))
+        return result["structuredContent"]["code"]
+
+    async def test_fallback_skips_a_request_that_no_longer_fits_after_the_station_recording(self):
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        code = await self._presenter_fallback_across_fill(
+            210, revision=True, track_id=self.track["id"], request_id=request["id"],
+        )
+        self.assertEqual(code, "no_airtime")
+        self.assertEqual(_kst_ts(18, 0) - self.store.current_segment("cinema")["ends_at"], 165)
+        pending = self.store.get_listener_request(request["id"])
+        self.assertEqual(pending["status"], "pending")
+        self.assertIsNone(pending["reply_segment_id"])
+
+    async def test_fallback_without_revision_stops_at_a_final_notice(self):
+        self.assertEqual(await self._presenter_fallback_across_fill(13), "no_airtime")
+
+    async def test_fallback_reports_the_changed_revision_before_the_final_notice(self):
+        self.assertEqual(await self._presenter_fallback_across_fill(13, revision=True), "queue_changed")
+
+    async def test_fallback_needs_time_after_the_question_for_its_guest(self):
+        # The 8-second ID and 37-second recording leave one second for the host alone.
+        self.assertEqual(await self._presenter_fallback_across_fill(46, ask_guest="guest-c"), "no_airtime")
+        self.assertFalse(self.store.count_open_panel_asks("cinema"))
 
     async def test_fallback_stops_if_a_listener_request_was_handled(self):
         self._enable_speaker_fallback()
@@ -3804,6 +3874,225 @@ models = ["runtime", "eleven_flash_v2_5"]
         await self.air.tick(self.now)
         self.assertIsNone(self.store.current_segment("cinema"))
 
+    async def test_host_search_and_live_intro_survive_automatic_station_fill(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        info = await self._call_keeper("host-a", "radio_status", {"channel": "main"})
+        revision = info["structuredContent"]["queue_revision"]
+        first = self.store.current_segment("main")
+        self.now = first["ends_at"]
+        await self.air.tick(self.now)
+        current = self.store.current_segment("main")
+        self.assertNotEqual(first["id"], current["id"])
+        query = {"channel": "main", "query": "Cinema", "source": "catalog", "queue_revision": revision}
+        found = await self._call_keeper("host-a", "radio_search", query)
+        self.assertFalse(found["isError"], found)
+        self.assertGreater(found["structuredContent"]["count"], 0)
+        self.now = current["ends_at"]
+        await self.air.tick(self.now)
+        before = self.store.current_segment("main")
+        args = {"channel": "main", "text": "Listen to the piano.", "consent": True,
+                "track_id": self.track["id"], "queue_revision": revision}
+        intro = await self._call_keeper("host-a", "radio_speak", args)
+        self.assertFalse(intro["isError"], intro)
+        self.assertEqual(self.store.current_segment("main")["id"], before["id"])
+        self.assertEqual([r["kind"] for r in self.store.queued_segments("main")], ["voice", "track"])
+        duplicate = await self._call_keeper("host-a", "radio_speak", args)
+        self.assertEqual(duplicate["structuredContent"]["code"], "queue_changed")
+        self.now = before["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(self.store.current_segment("main")["speaker"], "host-a")
+        self.assertEqual(self.store.next_queued("main")["track_id"], self.track["id"])
+
+    async def test_final_station_id_closes_the_presenter_opening_before_the_hour(self):
+        signoff = _kst_ts(18, 0)
+        self.now = signoff - 13
+        self._add_breaks()
+        await self.air.tick(self.now)
+        info = await self._call_keeper("host-b", "radio_status", {"channel": "cinema"})
+        previous = info["structuredContent"]["queue_revision"]
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        last = self.store.current_segment("cinema")
+        self.assertEqual(last["ends_at"], signoff)
+        answer = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "queue_revision": previous, "consent": True, "text": "One more thing.",
+        })
+        self.assertTrue(answer["isError"])
+        self.assertEqual(answer["structuredContent"]["code"], "queue_changed")
+        latest = self.air.queue_revision("host-b", "cinema", self.now)
+        self.assertNotEqual(latest, previous)
+        retry = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "queue_revision": latest, "consent": True, "text": "One more thing.",
+        })
+        self.assertTrue(retry["isError"])
+        self.assertEqual(retry["structuredContent"]["code"], "no_airtime")
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def test_signoff_during_synthesis_cannot_reserve_a_song_without_an_opening(self):
+        self.now = _kst_ts(18, 0) - 13
+        self._add_breaks()
+        await self.air.tick(self.now)
+        synthesize = self.voice.synthesize
+
+        async def synthesize_during_signoff(*args, **kwargs):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+            return await synthesize(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", synthesize_during_signoff):
+            message = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "One last song.", "track_id": self.track["id"], "consent": True,
+            })
+        self.assertTrue(message["isError"])
+        self.assertEqual(message["structuredContent"]["code"], "no_airtime")
+        self.assertEqual(len(self.voice.calls), 1)
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def test_station_fill_reserves_the_full_line_and_any_promised_handoff(self):
+        signoff = _kst_ts(18, 0)
+        self.now = signoff - 51  # Eight-second ID, 37 seconds of music, six seconds left.
+        self._add_breaks()
+        await self.air.tick(self.now)
+        revision = self.air.queue_revision("host-b", "cinema", self.now)
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        current = self.store.current_segment("cinema")
+        self.assertEqual(current["ends_at"], signoff - 6)
+        request = self.store.add_listener_request(channel="cinema", listener_name="L", query_text="OST", now=self.now)
+        line = {"channel": "cinema", "text": "One last thing.", "consent": True, "queue_revision": revision}
+        for followup in ({"track_id": self.track["id"], "request_id": request["id"]},
+                         {"ask_guest": "guest-c"}):
+            result = await self._call_keeper("host-b", "radio_speak", {**line, **followup})
+            self.assertTrue(result["isError"])
+            self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+            self.assertFalse(self.store.queued_segments("cinema"))
+            self.assertFalse(self.store.count_open_panel_asks("cinema"))
+            self.assertEqual(self.store.get_listener_request(request["id"])["status"], "pending")
+        closing = await self._call_keeper("host-b", "radio_speak", line)
+        self.assertFalse(closing["isError"], closing)
+        self.now = current["ends_at"]
+        await self.air.tick(self.now)
+        aired = self.store.current_segment("cinema")
+        self.assertEqual((aired["speaker"], aired["ends_at"]), ("host-b", signoff))
+
+    async def test_station_fill_cannot_leave_only_the_first_second_of_a_closing_line(self):
+        self.now = _kst_ts(18, 0) - 46
+        self._add_breaks()
+        await self.air.tick(self.now)
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        result = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "Thanks for listening.", "consent": True,
+        })
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def test_station_fill_checks_the_clock_after_the_recording_ends_before_the_next_tick(self):
+        signoff = _kst_ts(18, 0)
+        # The line fits before synthesis. The break then ends before the clock retires it.
+        self.now = signoff - 15
+        self._add_breaks()
+        await self.air.tick(self.now)
+        revision = self.air.queue_revision("host-b", "cinema", self.now)
+        self.now = signoff - 8
+        self.voice.on_before_finish = lambda: setattr(self, "now", signoff - 0.97)
+        result = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "queue_revision": revision, "text": "A listener picked this.",
+            "track_id": self.track["id"], "consent": True,
+        })
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertEqual(len(self.voice.calls), 1)
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def _request_after_break(self, remaining, **extra):
+        self.now = _kst_ts(18, 0) - remaining - 8
+        self._add_breaks()
+        await self.air.tick(self.now)
+        request = self.store.add_listener_request(
+            channel="cinema", listener_name="L", query_text="OST", track_id=self.track["id"], now=self.now,
+        )
+        result = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "text": "A listener picked this.", "consent": True,
+            "track_id": self.track["id"], "request_id": request["id"], **extra,
+        })
+        return request["id"], result
+
+    async def _answer_before_request(self, slack):
+        rid, result = await self._request_after_break(6 + self.track["seconds"] + slack, ask_guest="guest-c")
+        self.assertFalse(result["isError"], result)
+        aid = result["structuredContent"]["panel_ask"]["ask_id"]
+        self.now = self.store.current_segment("cinema")["ends_at"]
+        await self.air.tick(self.now)
+        self.now += 1
+        answer = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": aid, "decision": "accept", "consent": True, "text": "Listen to the strings.",
+        })
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        return aid, answer, self.store.queued_segments("cinema")
+
+    async def test_station_fill_guest_cannot_clip_a_reserved_listener_request(self):
+        aid, answer, queue = await self._answer_before_request(0)
+        self.assertTrue(answer["isError"])
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "open")
+        self.assertEqual([r["kind"] for r in queue], ["track"])
+
+    async def test_station_fill_guest_can_take_the_last_free_seconds_before_a_request(self):
+        _, answer, queue = await self._answer_before_request(6)
+        self.assertFalse(answer["isError"], answer)
+        self.assertEqual([r["kind"] for r in queue], ["voice", "track"])
+
+    async def test_station_fill_keeps_a_request_pending_when_only_one_second_would_play(self):
+        rid, result = await self._request_after_break(7)
+        self.assertTrue(result["isError"])
+        self.assertEqual(result["structuredContent"]["code"], "no_airtime")
+        self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments("cinema"))
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "pending")
+        self.assertIsNone(self.store.get_listener_request(rid)["reply_segment_id"])
+
+    async def test_station_fill_allows_a_requested_song_ending_at_signoff(self):
+        rid, result = await self._request_after_break(6 + self.track["seconds"])
+        self.assertFalse(result["isError"], result)
+        for _ in range(2):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+        song = self.store.current_segment("cinema")
+        self.assertEqual(song["track_id"], self.track["id"])
+        self.assertEqual(song["ends_at"], _kst_ts(18, 0))
+        self.assertEqual(song["duration"], self.track["seconds"])
+        self.assertEqual(self.store.get_listener_request(rid)["status"], "played")
+
+    async def test_station_fill_does_not_hide_a_cancelled_insert_or_a_timed_notice(self):
+        self._add_breaks()
+        await self.air.tick(self.now)
+        def revision():
+            return self.air.queue_revision("host-a", "main", self.now)
+
+        initial = revision()
+        row = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station",
+                                         duration=8, title="Not automatic", now=self.now)
+        self.store.finish_segment(row["id"], SegmentStatus.CANCELLED, self.now)
+        cancelled = revision()
+        self.assertNotEqual(cancelled, initial)
+        self.now = self.store.current_segment("main")["ends_at"]
+        await self.air.tick(self.now)
+        self.assertEqual(revision(), cancelled)
+        current = self.store.current_segment("main")
+        self.now = current["ends_at"]
+        self.store.finish_segment(current["id"], now=self.now)
+        timed = self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, speaker="station",
+                                           duration=8, title="Timed campaign", now=self.now)
+        self.store.start_segment(timed["id"], self.now)
+        self.store.record_station_play(timed, "campaign", self.now, self.now + 300)
+        self.assertNotEqual(revision(), cancelled)
+        self.now += 8
+        await self.air.tick(self.now)
+        self.assertNotEqual(revision(), cancelled)
+
     async def test_library_and_recently_aired_cache_survive_seven_day_retirement(self):
         self._add_breaks()
         for name in ("old.mp3", "reused.mp3", "station-original.mp3"):
@@ -4003,6 +4292,8 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertTrue(self.air.uses_station_breaks)
         await self.air.tick(self.now)
         self.assertIsNone(self.store.current_segment("main"))
+        self.worker = RadioWorker(self.store, self.config, self.search, self.air)
+        revision = self.air.queue_revision("host-a", "main", self.now)
         self.now += self.config.station.idle_spot_delay_seconds
         await self.air.tick(self.now)
         await self.air._standby["main"].pending
@@ -4010,6 +4301,11 @@ models = ["runtime", "eleven_flash_v2_5"]
         item = self.store.current_segment("main")
         self.assertEqual(item["kind"], "spot")
         self.assertEqual(item["text"], self.config.station.name)
+        result = await self._call_keeper("host-a", "radio_search", {
+            "query": "Cinema", "channel": "main", "source": "catalog", "queue_revision": revision,
+        })
+        self.assertFalse(result["isError"], result)
+        self.assertGreater(result["structuredContent"]["count"], 0)
 
     async def test_station_breaks_fallback_respects_delay_panel_cooldown_and_clock(self):
         self._add_substitute()

@@ -3713,12 +3713,20 @@ class RadioStore:
             (signal_id,),
         ).fetchone() is not None
 
-    def unsent_fill_call(self, signal_id: str) -> bool:
-        """An expired clip can retire an undelivered call before the next tick."""
+    def needs_fill_call(self, signal_id: str, channel: str, host: str, programme: str) -> bool:
+        """An expired notice may still need coverage until a later track call reaches this presenter."""
         return self.db.execute(
-            """SELECT 1 FROM signals WHERE id=? AND delivered_at IS NULL AND kind=?
-               AND json_extract(payload_json, '$.reason')='station_fill'""",
-            (signal_id, SignalKind.BREAK_DUE.value),
+            """SELECT 1 FROM signals AS notice
+               WHERE notice.id=? AND notice.delivered_at IS NULL AND notice.kind=?
+                 AND json_extract(notice.payload_json, '$.reason')='station_fill'
+                 AND NOT EXISTS (
+                     SELECT 1 FROM signals AS cue
+                     WHERE cue.coalesce_key=? AND cue.rowid > notice.rowid
+                       AND cue.delivered_at IS NOT NULL AND cue.terminal_error IS NULL
+                       AND json_extract(cue.payload_json, '$.programme_key')=?
+                       AND json_extract(cue.payload_json, '$.track_segment_id') IS NOT NULL
+                 )""",
+            (signal_id, SignalKind.BREAK_DUE.value, f"break:{channel}:{host}", programme),
         ).fetchone() is not None
 
     def mark_signal_delivered(self, signal_id: str, receipt_id: str, now: float):

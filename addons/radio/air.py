@@ -2066,7 +2066,8 @@ class AirEngine:
         # against the next clip without restarting the standby deadline.
         needs_host = in_fill and (
             ch.id not in self._host_silent_since
-            or (started_fill and previous_call is not None and self.store.unsent_fill_call(previous_call[1]))
+            or (started_fill and previous_call is not None
+                and self.store.needs_fill_call(previous_call[1], ch.id, active_host, key))
         )
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)

@@ -201,6 +201,11 @@ let reconcile_rejections ~config =
       | Ok `Release_refused ->
         (* Already logged as an error with the reason at the refusal. *)
         { report with unroutable = report.unroutable + 1 }
+      | Error detail when Workspace_task_rejection_outbox.is_retired config ~item ->
+        Log.Misc.warn
+          "completion rejection retired during recovery task_id=%s verification_id=%s detail=%s"
+          item.task_id item.verification_id detail;
+        report
       | Error detail ->
         Log.Misc.error
           "completion repair remains pending task_id=%s verification_id=%s producer=%s detail=%s"
@@ -250,6 +255,11 @@ let reconcile_approvals ~config =
       Log.Misc.warn "completion approval has no producer Keeper task_id=%s verification_id=%s producer=%s"
         item.task_id item.verification_id item.producer;
       { report with unroutable = report.unroutable + 1 }
+    | Error detail when Workspace_task_approval_outbox.is_retired config ~item ->
+      Log.Misc.warn
+        "completion approval retired during recovery task_id=%s verification_id=%s detail=%s"
+        item.task_id item.verification_id detail;
+      report
     | Error detail ->
       Log.Misc.error
         "completion approval remains pending task_id=%s verification_id=%s producer=%s detail=%s"

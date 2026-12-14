@@ -1380,6 +1380,52 @@ let test_rejection_alias () =
     ok (Workspace_task_id.append_archive_tasks config original.tasks);
     blocked empty)
 
+let test_retirement_during_delivery approval retire () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-observed-first" and other_id = "task-002" in
+    let other_name = "peer-producer" in
+    persist_producer config;
+    let meta = ok (Masc_test_deps.meta_of_json_fixture (`Assoc ["name", `String other_name])) in
+    let path = Masc.Keeper_types_profile.keeper_meta_path config other_name in
+    ok (Masc.Keeper_fs.save_json_atomic path (Masc.Keeper_meta_json.meta_to_json meta));
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id
+      (if approval then D.Verdict_approved else D.Verdict_rejected {reason});
+    let backlog = ok (Workspace_backlog.read_backlog_r config) and task = only_task config in
+    let other_status = match task.task_status with
+      | D.InProgress r -> D.InProgress {r with assignee=other_name}
+      | D.Done r -> D.Done {r with assignee=other_name}
+      | _ -> Alcotest.fail "expected a settled submission" in
+    let tasks = [task; {task with id=other_id; task_status=other_status}] in
+    let confirm =
+      if approval then (
+        let first = List.hd (approvals config) in
+        let item = {first with task_id=other_id; producer=other_name; verification_id="vrf-peer"} in
+        W.write_backlog config {backlog with tasks; pending_completion_approvals = [first;item]};
+        ignore (dispatch_approval config item);
+        fun () -> ok (Approval.acknowledge config ~item ~delivery:Queued) = Acknowledged)
+      else (
+        let first = one_rejection config in
+        let item = {first with task_id=other_id; producer=other_name; verification_id="vrf-peer"} in
+        W.write_backlog config {backlog with tasks; pending_completion_rejections = [first;item]};
+        ignore (Wake.wake_rejected_producer ~config ~item);
+        fun () -> ok (Outbox.acknowledge config ~item ~delivery:Queued) = Acknowledged)
+    in
+    let receiver = ok (Queue.load_result ~base_path:config.W.base_path ~keeper_name:other_name) in
+    Alcotest.(check int) "the peer really queued the other verdict" 1
+      (Keeper_event_queue.length receiver);
+    ok (Fs_compat.save_file_atomic path "{invalid");
+    let observed = ref false in
+    Fun.protect
+      ~finally:(fun () -> Masc.Keeper_working_context_signal.install (fun ~base_path:_ ~keeper_name:_ -> ()))
+      (fun () ->
+        Masc.Keeper_working_context_signal.install (fun ~base_path:_ ~keeper_name ->
+          if String.equal keeper_name producer then observed := not retire || confirm ());
+        reconcile config ~delivered:1 ~retained:(if retire then 0 else 1));
+    Alcotest.(check bool) "interleaving executed" true !observed;
+    let remains = if approval then List.length (approvals config) else List.length (pending config) in
+    Alcotest.(check int) "retry exactly the surviving obligation" (if retire then 0 else 1) remains)
+
 let test_snapshot_before_resubmit_cannot_enqueue () =
   with_workspace (fun config ->
     persist_producer config;
@@ -1693,6 +1739,14 @@ let () =
       ; Alcotest.test_case "resubmission and stale acknowledgement" `Quick test_resubmit_supersedes_and_stale_ack_preserves_new_rejection
       ; Alcotest.test_case "rejection confirmation rechecks every field and Task"
           `Quick test_rejection_confirmation
+      ; Alcotest.test_case "do not retry a retired rejection on route failure"
+          `Quick (test_retirement_during_delivery false true)
+      ; Alcotest.test_case "do not retry a retired approval on route failure"
+          `Quick (test_retirement_during_delivery true true)
+      ; Alcotest.test_case "route failure retains a current rejection"
+          `Quick (test_retirement_during_delivery false false)
+      ; Alcotest.test_case "route failure retains a current approval"
+          `Quick (test_retirement_during_delivery true false)
       ; Alcotest.test_case "concurrent recovery counts a delivery once"
           `Quick test_competing_rejection_ack
       ; Alcotest.test_case "stale rejection cannot confirm a replacement"

@@ -3,7 +3,7 @@ rfc: "main-domain-scheduler-latency"
 title: "Main domain scheduler latency: measure it, then remove what makes it wait"
 status: Draft
 created: 2026-09-05
-updated: 2026-12-03
+updated: 2026-12-14
 author: vincent
 related: ["0204", "0239", "0302"]
 ---
@@ -243,6 +243,66 @@ fiber 12개가 "파일 읽기 → JSON 파싱 → 한 줄 append → fsync" 를 
 - 클로저를 고치지 않는다. S1·S2 는 호출부도 고치지 않는다. S2b 는 호출부에서 부르는 함수만 바꾼다.
 - systhread 수나 동시 실행 수에 상한을 두지 않는다. `Systhread_host` 는 지금처럼 받은 작업마다 바로 스레드를 준다.
 - `auth-credential-io` 가 요청마다 인증 파일을 읽는 것(45초에 2,071번)은 이 절에서 줄이지 않는다. 인증 코드라 따로 설계하고 사람이 리뷰한다.
+
+### 7.7 S2b 를 끝낸다 — Claude Code Keeper 가 masc 도구 목록을 못 받는다 (2026-12-14)
+
+#### 증상
+
+Claude Code Keeper 턴이 가끔 masc 도구 없이 돈다(#59455). CLI 는 SDK MCP 서버 `masc` 의 도구 목록을 30초 안에 못 받으면 `TOOLS_LIST_FAILED` 로 넘어간다. 12-14 17:00–17:50 KST 에는 세션 시작 245번 가운데 26번이 그랬다.
+
+#### 측정
+
+- 실제 CLI(2.1.346)는 프롬프트를 받은 뒤 SDK 서버 연결을 새로 연다. `initialize` → `notifications/initialized` → `tools/list` 세 왕복이 모두 프롬프트 뒤에 일어난다. masc 에서는 턴 흐름이 main domain 에서 이 세 왕복에 답한다. 재현은 #59455 댓글에 있다.
+- 최근 10시간 안에 쓰인 세션 파일 기준, 성공 1,637건 가운데 229건이 1~29.9초를 기다렸다(10~20초 63건, 20~29.9초 52건). 실패 145건 가운데 94건은 29.9~30.5초에 끝났다. 성공 쪽 대기가 30초 바로 앞까지 끊김 없이 이어지고 실패가 30초 한도에 몰려 있으니, 실패는 같은 대기가 한도를 넘은 경우로 본다. 이것은 분포에서 끌어낸 추정이고, 실패 하나하나의 원인을 본 것은 아니다.
+- 감시 스크립트로 실패하는 대기 한가운데에서 `sample` 12초를 떴다. 재시작 직후 실패가 없던 20초와 나란히 놓았다. 두 표본은 길이도, 재시작 뒤 지난 시간도 다르다. 한 번씩만 뜬 것이라 비율은 방향만 보여 준다.
+
+| main domain | 실패 없는 20초 | 실패 대기 중 12초 |
+|---|---|---|
+| `poll` 에서 쉼 | 63% | 0% |
+| 도메인 락 대기 (`caml_thread_leave_blocking_section`·`thread_yield` → `__psynch_cvwait`) | 1% | 15% |
+
+- 실패 대기 중 바빴던 system thread 는 Chat operation store 의 sqlite, 체크포인트 객체 읽기, `Keeper_tool_call_index` 해시, 턴 로그 스캔이었다. 이 가운데 main domain 의 스레드에서 돈 것은 Chat operation store 하나다. `Keeper_owner.run_operation_store` 가 `Eio_unix.run_in_systhread` 를 직접 부른다. 나머지 셋은 S2 로 이미 `Systhread_host.run` 을 거친다(`Fs_compat` 파일 읽기, `keeper_tool_call_index.ml` 의 `blocking`, `Fs_compat` 의 비공개 JSONL 트랜잭션).
+- main domain 의 `poll` 이 0%라는 것은 그 12초 동안 main domain 이 거의 쉬지 않았다는 뜻이다. 15%가 잠금 대기였고, 나머지는 main domain 자신의 일이었다. 그 가운데 큰 것은 Yojson 읽기와 `Safe_ops` 였다. S2b 가 줄일 수 있는 것은 이 잠금 대기 15%까지다. main domain 자신의 일은 S2b 가 옮기지 않는다.
+
+#### 남은 범위
+
+S1·S2 는 끝났다. `Eio_guard.run_in_systhread` 와 `Fs_compat` 은 `Systhread_host.run` 을 부른다. S2b 는 끝나지 않았고 다시 늘었다. `Eio_unix.run_in_systhread` 가 나오는 줄은 7.6 때 122줄, main `859cc603e87` 에서 130줄이다. 주석을 뺀 호출은 113곳이다.
+
+| 묶음 | 호출 | 파일 | 처리 |
+|---|---|---|---|
+| `lib/keeper/` | 11 | 10 | 옮긴다 |
+| `lib/server/` | 41 | 15 | 옮긴다 |
+| `lib/` 최상위 `browser_*`·`metrics_store_eio`·`mcp_server_eio_resource` | 16 | 6 | 옮긴다 |
+| 그 밖의 `lib/` 라이브러리 | 10 | 9 | 옮긴다 |
+| `lib/fs_compat/systhread_host.ml` | 2 | 1 | 호스트 자신이다. 남긴다 |
+| `lib/masc_tui/` | 33 | 3 | 남긴다. TUI 프로세스는 호스트를 띄우지 않는다(`Systhread_host.start` 는 `server_runtime_bootstrap.ml` 한 곳). 옮겨도 부른 도메인에서 돈다 |
+
+`lib/` 밖에도 서버가 링크하는 직접 호출이 셋 있다. `packages/agent_core` 의 실행 사건 저장소가 `fsync`·`realpath`·`lockf` 를 부른다. `agent_core` 는 `masc_core` 아래 라이브러리라서 `Systhread_host` 를 볼 수 없다. 옮기려면 실행기를 밖에서 넘겨받아야 하므로 S2b 에 넣지 않는다. 셋 다 syscall 하나라 잠금은 결과를 돌려줄 때만 잡는다.
+
+#### 결정 (2026-12-14 운영자)
+
+1. 옮기는 78곳은 묶음마다 한 층으로 `Systhread_host.run ~label` 을 부른다. 순서는 keeper, server, 나머지다. 라벨이 없던 호출은 함수 이름으로 라벨을 단다.
+2. 맨 위 층은 다시 늘지 않게 막는다. `dune build @check` 가 도는 규칙 하나(`tools/direct-systhread-check/`)가 `lib/` 의 OCaml 소스를 파싱한다. 그리고 `Eio_unix.run_in_systhread` 와 그 아래 thread pool 을 가리키는 식별자, `Eio_unix` 를 여는 `open`·`include`·별칭을 찾는다. 허용하는 곳은 `lib/fs_compat/systhread_host.ml` 과 `lib/masc_tui/` 다. 이 규칙은 이미 도는 `type-check` 작업 안에서 돈다. 새 CI 작업은 만들지 않는다(`apps/apple/dune` 의 `(alias check)` 규칙과 같은 꼴).
+3. 각 층 PR 본문에는 7.6 「검사」대로 클로저가 닿는 도메인 의존 코드를 적는다. 여기서 특히 보는 것은 `Eio_context.run_on_owner_domain` 이다. 메인 도메인의 system thread 에서는 소유 도메인이 같아 바로 돌았다. 호스트의 스레드에서는 소유 도메인으로 넘기려고 Eio 효과를 내고, Eio handler 가 없어 `Effect.Unhandled` 로 실패한다. `Keeper_lane`·`Keeper_memory_lane` 의 `owner_domain` 비교도 같은 이유로 본다.
+
+#### 성공 기준
+
+배포 뒤 24시간 동안 세 값을 잰다. 호스트 load1 을 함께 적는다.
+
+- Claude Code 세션 기록의 `TOOLS_LIST_FAILED` 비율
+- 같은 감시 스크립트로 잡은 실패 대기 중 main domain 의 도메인 락 대기 비율. 15%에서 내려가기를 기대한다. 0 이 되지는 않는다. eio_posix 가 파일 호출(`openat`·`fstat`·`mkdir`·`realpath`)마다 스스로 띄우는 스레드(S3)와 `Thread.create` 스레드(로그 기록기)는 main domain 에 남는다. 그래서 대기를 스택으로 나눠, eio_posix 몫과 나머지를 따로 적는다.
+- 같은 표본에서 host domain 의 도메인 락 대기. S2b 는 호출 78곳을 host domain 에 더한다. host 의 스레드끼리 잠금을 기다리는 것은 main domain 에 닿지 않지만, host 의 일이 늦어지면 그 결과를 기다리는 fiber 가 늦어진다.
+
+잠금 대기가 없어졌는데도 `TOOLS_LIST_FAILED` 가 남으면, 남은 원인은 main domain 자신의 일이다.
+
+`TOOLS_LIST_FAILED` 가 남으면 그때 #59455 의 다른 방향을 정한다. MCP 연결 응답을 main domain 밖에서 하는 방향이다.
+
+#### 하지 않는 것
+
+- 클로저 본문을 고치지 않는다. 호출부의 함수 이름과 라벨만 바꾼다.
+- MCP 연결 응답 경로를 바꾸지 않는다.
+- `masc_tui` 의 33곳과 `packages/agent_core` 의 3곳은 옮기지 않는다.
+- 7.6 「검사」의 ThreadSanitizer 실행은 이 stack 에서 하지 않았다. 서버 전체를 TSan switch 로 빌드해야 하는데, 코딩 에이전트 세션은 로컬 전체 빌드를 하지 않는다(헌법 `execution_protocol`). 대신 클로저마다 도메인 의존 코드와 공유 상태의 잠금을 읽어서 확인했고, 그 목록을 각 층 PR 본문에 적었다.
 
 ## 8. Phase 4 표적 — Memprof 실측 (2026-09-05 19:15 KST, build `c94f057edc`)
 

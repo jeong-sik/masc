@@ -541,6 +541,39 @@ let test_scheduled_continuation_withdrawal_and_reinsertion () =
       (Batch.selections admitted = current && withdrawn = []))
 ;;
 
+let test_clock_after_settlement () =
+  let module Loop = Keeper_heartbeat_loop.For_testing in
+  let module Queue = Keeper_registry_event_queue in
+  let require = function Ok x -> x | Error detail -> fail detail in
+  with_ctx "retained-clock" (fun ~base_path ~keeper_name ~meta ~ctx ->
+    let schedule = scheduled_wake_stimulus ~occurrence:1 ~arrived_at:Float.infinity in
+    let wake = { schedule with arrived_at = 1. } in
+    let damaged = { wake with post_id = "damaged"; arrived_at = Float.nan; payload = Q.Bootstrap } in
+    let valid = { damaged with post_id = "ready"; arrived_at = 3. } in
+    let row : Q.task_outcome =
+      { to_task_id = "old"; to_verification_id = "verification"; to_producer = " old "
+      ; to_authority = Masc_domain.Human_operator {operator_id = "judge"} } in
+    let legacy = { valid with post_id = Q.task_outcome_post_id row; payload = Q.Task_outcome row } in
+    List.iter (enqueue_exn ~base_path keeper_name) [wake; damaged; legacy; valid];
+    let decisions () =
+      Loop.pending_stimulus_remains ~ctx ~keeper_name,
+      Loop.pending_at_tick_stimulus_remains ~ctx ~keeper_name
+    in
+    check (pair bool bool) "a healthy Immediate input still wakes" (true, true) (decisions ());
+    let intake = Keeper_heartbeat_stimulus_intake.heartbeat_event_intake
+        ~ctx ~meta_after_triage:meta ~pending_board_events:[] in
+    let selection = match Keeper_heartbeat_source_batch.selections intake.source_batch with
+      | [entry] when entry.source = valid -> entry
+      | _ -> fail "expected the only healthy input" in
+    ignore (require (Queue.terminalize_pending_turn_completed_result
+                       ~base_path keeper_name ~selection ~applied_at:4.));
+    Keeper_event_queue_persistence.For_testing.reset_snapshot_cache_for_testing ();
+    check (pair bool bool) "damaged inputs cannot request a follow-up or a tick"
+      (false, false) (decisions ());
+    check int "bad times and the ambiguous producer stay durable" 3
+      (List.length (require (Queue.pending_selections_result ~base_path keeper_name))))
+;;
+
 let test_checkpoint_releases_a_withdrawn_schedule () =
   let module Loop = Keeper_heartbeat_loop in
   let module Batch = Keeper_heartbeat_source_batch in
@@ -2065,6 +2098,8 @@ let () =
             test_scheduled_continuation_withdrawal_and_reinsertion
         ; test_case "checkpoint survives schedule supersession and preserves live sources" `Quick
             test_checkpoint_after_schedule_supersession_preserves_live_sources
+        ; test_case "retained invalid clocks cannot request another cycle" `Quick
+            test_clock_after_settlement
         ; test_case "withdrawal during a checkpoint releases the immediate follow-up" `Quick
             test_checkpoint_releases_a_withdrawn_schedule
         ; test_case "checkpoint yields preserve requests until exact settlement" `Quick

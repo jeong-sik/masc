@@ -9,6 +9,7 @@ import { resourceCache } from '../../core/resource-cache'
 import { resetTimeWindowForTests, setTimeWindow, timeWindow } from '../../core/time-window'
 import { navigate, resetRouterForTests } from '../../routes/router'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isWorldMemoryGraphql, worldMemoryGraphqlBody } from '../../test-support/world-memory-graphql'
 import * as memoryDependencyLayout from './memory-dependency-layout'
 import { MemoryTab } from './memory-tab'
 import * as graphModel from './memory-graph-model'
@@ -76,8 +77,8 @@ function stubDirectPicker(
         requests: [{ operation_id: `from-${peer}-to-${receiver}`, created_at: 1_796_200_000, ...readRequest() }],
       })
     }
-    if (url.pathname === '/api/v1/memory/world') {
-      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', ledger_state: 'available', claims } })
+    if (isWorldMemoryGraphql(input)) {
+      return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: { source: 'world_memory_db', ledger_state: 'available', claims } }))
     }
     return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
   })
@@ -151,7 +152,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     ] }
     globalThis.fetch = vi.fn<typeof fetch>(async input => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: world })
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: world }))
       return jsonResponse({ ...envelope, data: {
         range: { window: url.searchParams.get('window') },
         updated: [change('stable', 4, 'Latest revision', 'Earlier wording'), change('stable', 3, 'Earlier wording')],
@@ -195,9 +196,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     })
     globalThis.fetch = vi.fn<typeof fetch>(async input => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available', claims: [], edges: [],
-      } })
+      } }))
       return jsonResponse({ ...envelope, data: {
         range: { window: url.searchParams.get('window') },
         added: [
@@ -238,9 +239,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const envelope = { schema_version: 1, instance_id: 'test', generated_at_unix: 1000 }
     globalThis.fetch = vi.fn<typeof fetch>(async input => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available', claims: [], edges: [],
-      } })
+      } }))
       const period = url.searchParams.get('window')
       const added = period === '7d' ? [{ fact_id: 'earlier', claim_text: '지난주에 기록한 문장', seq: 1, ts: 10 }] : []
       return jsonResponse({ ...envelope, data: { ...diff, range: { window: period }, added } })
@@ -271,9 +272,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let blockedLookup: Promise<void> | undefined
     const request = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available', claims: [current],
-      } })
+      } }))
       const period = url.searchParams.get('window')
       const seq = period ? 37 : Number(url.searchParams.get('from_rev'))
       if (!period && (seq === 37 || seq === 36) && blockedLookup) await blockedLookup
@@ -347,7 +348,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     await vi.waitFor(() => expect(view.queryByRole('region', { name: '연결된 변경 기록' })).toBeNull())
     expect(view.queryByRole('region', { name: '연결된 월드 메모리' })).toBeNull()
 
-    const worldReads = () => request.mock.calls.filter(([url]) => String(url).endsWith('/memory/world')).length
+    const worldReads = () => request.mock.calls.filter(([url]) => isWorldMemoryGraphql(url)).length
     const previousWorldReads = worldReads()
     resourceCache.invalidateKey('kn:memory:world')
     navigate('/knowledge/memory?claim=wf-retired&claim_revision=1&claim_seq=12')
@@ -373,10 +374,10 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let historyPending = new Promise<void>((resolve) => { releaseHistory = resolve })
     globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname.endsWith('/world')) return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available', claims: [{ ...origin, revision: currentRevision }, neighbor],
         edges: [{ from_fact_id: origin.claim_id, to_fact_id: neighbor.claim_id, kind: 'refines', created_seq: 50 }],
-      } })
+      } }))
       const period = url.searchParams.get('window')
       if (period) return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: period } } })
       historyReads += 1
@@ -461,10 +462,13 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const envelope = { schema_version: 1, instance_id: 'world-demand', generated_at_unix: 1_796_200_000 }
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), window.location.origin)
-      return jsonResponse({ ...envelope, data: url.pathname.endsWith('/world') ? {
-        source: 'world_memory_db', ledger_state: 'available', claims,
-        edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
-      } : { source: 'world_memory_db', range: { window: url.searchParams.get('window') } } })
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
+          source: 'world_memory_db', ledger_state: 'available', claims,
+          edges: [{ from_fact_id: 'wf-result', to_fact_id: 'wf-source', kind: 'refines', created_seq: 42 }],
+        } }))
+      }
+      return jsonResponse({ ...envelope, data: { source: 'world_memory_db', range: { window: url.searchParams.get('window') } } })
     })
     await renderDive(container)
     const view = within(container)
@@ -500,9 +504,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const world = new Promise<void>((resolve) => { releaseWorld = resolve })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') {
+      if (isWorldMemoryGraphql(input)) {
         await world
-        return jsonResponse({ ...envelope, data: published })
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: published }))
       }
       return jsonResponse({ ...envelope, data: { range: { window: url.searchParams.get('window') }, revisions: [] } })
     })
@@ -565,10 +569,9 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let snapshotClaims = claims
     const envelope = { schema_version: 1, instance_id: 'world', generated_at_unix: 1_796_200_000 }
     globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
-      const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
-      } })
+      } }))
       return jsonResponse({ ...envelope, data: { scope: { kind: 'world' }, revisions: [] } })
     })
     await renderDive(container)
@@ -648,15 +651,20 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     authSession.value = makeSignedInSession({ role: 'admin', contentAccess: 'shared_read_only' })
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
-      const data = url.pathname === '/api/v1/memory/world'
-        ? {
-            source: 'world_memory_db',
-            ledger_state: 'available',
-            inventory: { claims_count: 0 },
-            librarian_writers: { writers: 'running', error: 1, keepers: [{ keeper: 'atlas', state: 'stopped' }] },
-          }
-        : { range: { window: url.searchParams.get('window') }, added: [], updated: [], retracted: [] }
-      return jsonResponse({ schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_795_000_000, data })
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({
+          source: 'world_memory_db',
+          ledger_state: 'available',
+          inventory: { claims_count: 0 },
+          librarian_writers: { writers: 'running', error: 1, keepers: [{ keeper: 'atlas', state: 'stopped' }] },
+        }))
+      }
+      return jsonResponse({
+        schema_version: 1,
+        instance_id: 'inst-1',
+        generated_at_unix: 1_795_000_000,
+        data: { range: { window: url.searchParams.get('window') }, added: [], updated: [], retracted: [] },
+      })
     })
     globalThis.fetch = fetchMock
 
@@ -752,8 +760,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
       const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
-      if (url.pathname === '/api/v1/memory/world') {
-        return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available',
           inventory: { claims_count: 1, facts_count: 1 },
           claims: [{
@@ -762,7 +770,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             revision: 4, scope: 'workspace', facets: [],
           }],
           edges: [], active_conflicts: [],
-        } })
+        } }))
       }
       if (url.pathname === '/api/v1/memory/diff') {
         const window = url.searchParams.get('window')
@@ -838,12 +846,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_796_200_000 }
     globalThis.fetch = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') {
-        return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available',
           claims: ['source-claim', 'same-name'].map((claim_id) => ({ claim_id, claim, category: 'fact', stage: 'canonical' })),
           edges: [], active_conflicts: [],
-        } })
+        } }))
       }
       if (url.pathname === '/api/v1/memory/diff') {
         return jsonResponse({ ...envelope, data: {
@@ -923,8 +931,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
       const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: now }
-      if (url.pathname === '/api/v1/memory/world') {
-        return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available',
           inventory: { claims_count: facts.length, facts_count: facts.length },
           claims: facts.map((fact) => ({
@@ -932,7 +940,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             has_source_bound: false, scope: 'workspace', revision: 1, facets: [],
           })),
           edges: [], active_conflicts: [],
-        } })
+        } }))
       }
       if (url.pathname === '/api/v1/memory/diff') {
         return jsonResponse({ ...envelope, data: {
@@ -1093,8 +1101,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let priorIsPublic = true
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') {
-        return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available',
           claims: [
             { claim_id: 'wf-after', claim: 'Verified finding' },
@@ -1102,7 +1110,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
           ].map((claim) => ({ ...claim, category: 'fact', stage: 'canonical' })),
           edges: priorIsPublic ? [{ from_fact_id: 'wf-after', to_fact_id: 'wf-before', kind: 'supersedes', created_seq: 48 }] : [],
           active_conflicts: [],
-        } })
+        } }))
       }
       if (url.pathname === '/api/v1/memory/diff') {
         return jsonResponse({ ...envelope, data: {
@@ -1153,12 +1161,12 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let includeReplacement = true
     const request = vi.fn<typeof fetch>(async (input) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
         source: 'world_memory_db', ledger_state: 'available',
         claims: [{ claim_id: 'wf-after', claim: 'Independently verified finding', category: 'fact', stage: 'canonical' }],
         recent_batches: { status: 'available', last_committed_seq: worldRev },
         edges: [],
-      } })
+      } }))
       if (url.pathname === '/api/v1/memory/diff') return jsonResponse({ ...envelope, data: {
         source: 'world_memory_db', observed_rev: includeReplacement ? 49 : worldRev,
         range: { window: url.searchParams.get('window') },
@@ -1221,8 +1229,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     const periodRefresh = new Promise<void>((resolve) => { releasePeriod = resolve })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
-      if (url.pathname === '/api/v1/memory/world') {
-        return jsonResponse({ ...envelope, data: {
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({ ...envelope, data: {
           source: 'world_memory_db', ledger_state: 'available',
           claims: resultIsPublic ? claims : [claims[1]],
           edges: resultIsPublic ? [{
@@ -1230,7 +1238,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             reason: 'Explains relation evidence',
           }] : [],
           active_conflicts: [],
-        } })
+        } }))
       }
       if (url.pathname === '/api/v1/memory/diff') {
         const win = url.searchParams.get('window')
@@ -1324,8 +1332,8 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     let sourceIsPublic = true
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
-      if (url.includes('/api/v1/memory/world')) {
-        return jsonResponse({
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({
           schema_version: 1,
           instance_id: 'inst-1',
           generated_at_unix: 1_794_700_000,
@@ -1374,7 +1382,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             recent_batches: { status: 'available', error: null, last_committed_seq: 17, committed_changes_count: 1, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
             librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
           },
-        })
+        }))
       }
       if (url.includes('/api/v1/memory/diff')) {
         const params = new URL(url, window.location.origin).searchParams
@@ -1591,10 +1599,16 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(input instanceof Request ? input.url : input.toString(), window.location.origin)
       const diffScope = url.searchParams.get('scope')
-      requestedPaths.add(url.pathname === '/api/v1/memory/diff' ? `${url.pathname}?scope=${diffScope}` : url.pathname)
+      requestedPaths.add(
+        isWorldMemoryGraphql(input)
+          ? '/graphql?operationName=MemoryTabWorldMemoryQuery'
+          : url.pathname === '/api/v1/memory/diff'
+            ? `${url.pathname}?scope=${diffScope}`
+            : url.pathname,
+      )
       const envelope = { schema_version: 1, instance_id: 'inst-1', generated_at_unix: 1_794_700_000 }
-      if (url.pathname === '/api/v1/memory/world') {
-        return jsonResponse({
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({
           ...envelope,
           data: {
             source: 'world_memory_db', ledger_state: 'available', claims: snapshotClaims,
@@ -1602,7 +1616,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             edges: [{ from_fact_id: 'wf-shared', to_fact_id: 'wf-source', kind: 'refines' }],
             active_conflicts: [],
           },
-        })
+        }))
       }
       if (url.pathname === '/api/v1/memory/diff' && diffScope === 'world') {
         return jsonResponse({ ...envelope, data: { scope: { kind: 'world' } } })
@@ -1695,15 +1709,15 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
       expect(treeRow('Atlas-only claim')).toBeUndefined()
       expect(treeRow('Unrelated claim')).toBeDefined()
     })
-    expect([...requestedPaths].sort()).toEqual(['/api/v1/memory/diff?scope=world', '/api/v1/memory/world'])
+    expect([...requestedPaths].sort()).toEqual(['/api/v1/memory/diff?scope=world', '/graphql?operationName=MemoryTabWorldMemoryQuery'])
   })
 
   it.each([null, 3])('aligns World flow chart brushing by bucket key for Temporal Diff with end count %s', async endTotal => {
     stubWorldFlowCanvas()
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = typeof input === 'string' ? input : input.toString()
-      if (url.includes('/api/v1/memory/world')) {
-        return jsonResponse({
+      if (isWorldMemoryGraphql(input)) {
+        return jsonResponse(worldMemoryGraphqlBody({
           schema_version: 1,
           instance_id: 'inst-1',
           generated_at_unix: 1_794_700_000,
@@ -1721,7 +1735,7 @@ describe('knowledge/memory-tab multi-node graph and structured diffs', () => {
             recent_batches: { status: 'available', error: null, last_committed_seq: 3, committed_changes_count: 3, incomplete_batches_count: 0, aborted_batches_count: 0, recent_changes: [] },
             librarian_writers: { writers: 'running', error: 0, warn: 0, keepers: [] },
           },
-        })
+        }))
       }
       if (url.includes('/api/v1/memory/diff')) {
         return jsonResponse({

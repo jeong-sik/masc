@@ -736,10 +736,19 @@ let test_provider_paths_waiting_keeps_retained_review_rotating () =
     ; Masc.Keeper_attempt_dispatch.Rejected_before_dispatch
     ]
 
-(* A CLI slot whose start-up step timed out was never sent the turn. The
-   retained walk moves on. The same timeout after a dispatch stays unknown and
-   stops the walk (#59302). *)
-let test_unsent_cli_timeout_keeps_retained_review_rotating () =
+(* Walk contract with the dispatch evidence the official-client adapter
+   produces. [run_attempt] receives the [dispatch] value directly, so this test
+   passes whichever way the adapter classifies a failure; it is not the
+   regression test for that classification. The classification is exercised at
+   the adapter boundary, where the runtime reports the failure:
+   [test_keeper_codex_blank_system_prompt] ("admission timeout before
+   turn/start is pre-dispatch", "exit before turn/start is pre-dispatch") and
+   [test_keeper_claude_code_runtime]
+   ([test_admission_timeout_before_the_user_write_is_pre_dispatch]).
+
+   A slot that was never sent the turn lets the retained walk move on. The
+   same time-out after a dispatch stays unknown and stops the walk (#59302). *)
+let test_rejected_before_dispatch_keeps_retained_review_rotating () =
   let timeout =
     Agent_core.Error.Api
       (Agent_core.Retry.Timeout
@@ -1638,7 +1647,7 @@ let () =
     Alcotest.test_case "commit unknown recovers original" `Quick test_commit_unknown_recovers_exact_original;
     Alcotest.test_case "actual inner walk respects retained disposition" `Quick test_actual_inner_walk_respects_retained_disposition;
     Alcotest.test_case "Provider_paths_waiting keeps retained review rotating" `Quick test_provider_paths_waiting_keeps_retained_review_rotating;
-    Alcotest.test_case "an unsent CLI timeout keeps retained review rotating" `Quick test_unsent_cli_timeout_keeps_retained_review_rotating;
+    Alcotest.test_case "a slot never sent the turn keeps retained review rotating (walk contract)" `Quick test_rejected_before_dispatch_keeps_retained_review_rotating;
     Alcotest.test_case "pre-admission configuration repair reuses original" `Quick test_pre_admission_configuration_reenters_same_original;
     Alcotest.test_case "calibration uses the original on re-admission" `Quick test_calibration_uses_original_on_readmission;
     Alcotest.test_case "invalid inventory refuses allocation" `Quick test_bad_inventory_is_not_partial_authority;

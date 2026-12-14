@@ -4789,6 +4789,52 @@ let response_tests = [
   "make_error", `Quick, test_make_error;
 ]
 
+let test_posted_message_resources () =
+  let module Resource = Masc.Mcp_server_eio_resource in
+  let base_path = temp_dir () in
+  Fun.protect ~finally:(fun () -> cleanup_dir base_path) @@ fun () ->
+  Eio_main.run @@ fun env ->
+  Fs_compat.set_fs (Eio.Stdenv.fs env);
+  let state = Mcp_eio.For_testing.create_state ~base_path () in
+  let config = Mcp_server.workspace_config state in
+  ignore (Masc.Workspace.init config ~agent_name:None);
+  let send ?sender_origin audience =
+    let msg = Masc.Workspace.broadcast ?sender_origin ~audience config
+        ~from_agent:"alpha" ~content:"update" |> Result.get_ok in
+    msg.seq
+  in
+  let post () =
+    send ~sender_origin:Masc_domain.External_request Workspace_broadcast.Fleet_conversation
+  in
+  let first = post () in
+  ignore (send Workspace_broadcast.System_record);
+  let second = post () in
+  let last = send Workspace_broadcast.System_record in
+  let read uri =
+    Resource.handle_read_resource_eio ~caller:Resource.Operator_admin state (`Int 1)
+      (Some (`Assoc [ "uri", `String uri ]))
+    |> Yojson.Safe.Util.(fun response ->
+         response |> member "result" |> member "contents" |> to_list |> List.hd
+         |> member "text" |> to_string)
+  in
+  let json query =
+    read ("masc://messages.json?limit=1" ^ query)
+    |> Yojson.Safe.from_string |> Yojson.Safe.Util.to_list
+    |> List.map Yojson.Safe.Util.(fun row -> member "seq" row |> to_int)
+  in
+  let next seq =
+    read (Printf.sprintf "masc://messages?posted_only=true&limit=1&since_seq=%d" seq)
+    |> String.split_on_char '\n' |> List.find (String.starts_with ~prefix:"[seq=")
+    |> fun row -> Scanf.sscanf row "[seq=%d]" Fun.id
+  in
+  Alcotest.(check int) "text starts with the first post" first (next 0);
+  Alcotest.(check int) "text cursor skips activity" second (next first);
+  Alcotest.(check (list int)) "full JSON snapshot" [ last ] (json "");
+  Alcotest.(check (list int)) "newest post above the bound" [ second ]
+    (json "&posted_only=true&since_seq=0");
+  Alcotest.(check (list int)) "no later post" []
+    (json (Printf.sprintf "&posted_only=true&since_seq=%d" second))
+
 let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
   let module Resource = Masc.Mcp_server_eio_resource in
   let module WM_types = Masc.World_memory_types in
@@ -5084,6 +5130,8 @@ let test_world_memory_mcp_auth_active_only_and_limit_clamps () =
     (List.length events_json <= 500)
 
 let eio_tests = [
+  "message resources filter posts before the limit", `Quick,
+    test_posted_message_resources;
   "world memory MCP auth, active-only filtering, and limit clamps", `Quick,
     test_world_memory_mcp_auth_active_only_and_limit_clamps;
   "handle initialize", `Quick, test_handle_request_initialize;

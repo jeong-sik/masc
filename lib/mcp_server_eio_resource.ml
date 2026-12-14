@@ -1228,6 +1228,11 @@ let max_messages_resource_limit = 500
 let max_events_resource_limit = 500
 let clamp_resource_limit ~max_limit raw = min max_limit (max 0 raw)
 
+let posted_only uri =
+  Option.bind (Uri.get_query_param uri "posted_only") String_util.bool_of_word
+  |> Option.value ~default:false
+;;
+
 let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state id params =
   match params with
   | None -> make_error_typed ~id Mcp_error_code.Invalid_params "Missing params"
@@ -1551,6 +1556,7 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
               let statuses = Session.get_agent_statuses registry in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string (`List statuses))))
           | Messages_markdown ->
+              let posted_only = posted_only uri in
               let since_seq =
                 Option.bind (Uri.get_query_param uri "since_seq") int_of_string_opt
                 |> Option.map (max 0)
@@ -1560,14 +1566,24 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                   (Mcp_server.int_query_param uri "limit" ~default:10)
               in
               run_blocking_resource_result (fun () ->
-                Ok (Some (`Text ("text/markdown", Workspace.get_messages config ~since_seq ~limit))))
+                let text = Workspace.get_messages ~posted_only config ~since_seq ~limit in
+                Ok (Some (`Text ("text/markdown", text))))
           | Messages_json ->
               let since_seq = max 0 (Mcp_server.int_query_param uri "since_seq" ~default:0) in
               let limit =
                 clamp_resource_limit ~max_limit:max_messages_resource_limit
                   (Mcp_server.int_query_param uri "limit" ~default:10)
               in
-              let json = read_messages_json ~since_seq ~limit in
+              (* JSON is a newest-first snapshot even with a lower bound.
+                 Only committed posts count towards the filtered window. *)
+              let json =
+                if posted_only uri then
+                  run_blocking_resource_io (fun () ->
+                    let posts = Workspace.get_messages_matching config ~since_seq ~limit
+                        ~keep:Workspace.is_posted_message in
+                    `List (List.map Masc_domain.message_to_yojson posts))
+                else read_messages_json ~since_seq ~limit
+              in
               Ok (Some (`Text ("application/json", Yojson.Safe.pretty_to_string json)))
           | Events_markdown ->
               let limit =

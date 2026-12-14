@@ -531,6 +531,10 @@ activity and rows of unknown origin.
 To read forward, add `"since_seq":0` for the first page and use the last
 displayed sequence on each subsequent call. Keep the same filter across pages.
 
+MCP readers can use `masc://messages?posted_only=true` for the same text view
+and forward paging. The snapshot at `masc://messages.json?posted_only=true`
+returns the newest matching posts first, even with a `since_seq` lower bound.
+
 ### `board_interests` is targetless discovery, not an address
 
 ```toml

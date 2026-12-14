@@ -451,6 +451,10 @@ Keeper 대화와 세션 수신함에 복사하지 않습니다. 전원 공지에
 오래된 글부터 읽으려면 첫 조회에 `"since_seq":0`을 추가하세요. 이후에는 같은 필터로
 마지막에 표시된 순번을 `since_seq`에 넣어 이어 읽을 수 있습니다.
 
+MCP 리소스에서도 `masc://messages?posted_only=true`로 같은 글을 읽을 수 있습니다.
+텍스트는 `since_seq`를 주면 다음 글부터 순서대로 보여 줍니다.
+`masc://messages.json?posted_only=true`는 지정한 순번 이후의 최신 글부터 보여 줍니다.
+
 ### `group` 은 그룹 id 이며 보드 라우팅이 아닙니다
 
 ```toml

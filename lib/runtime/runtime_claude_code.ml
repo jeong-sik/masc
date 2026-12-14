@@ -3253,22 +3253,28 @@ let rec await_terminal io ~mcp_session ~tools ~tool_call_count ~assistant_usage
       (Printf.sprintf "unsupported stream message type %S" tag)
 ;;
 
+(* The whole MCP server set of a launch, passed with [--strict-mcp-config] on
+   every launch. Without that flag the client also loads the MCP servers and
+   claude.ai connectors registered on the account the Runtime spends (for a
+   person's Keeper, the Keeper owner's own account): [dontAsk] may refuse
+   their calls, but their tool names and server instructions still enter the
+   model's context. [--tools] closes only the built-ins and
+   [--setting-sources=] only the settings files, so a launch masc gives no
+   tool passes the set too, empty. Measured 2026-12-14
+   on Claude Code 2.1.346 signed in to claude.ai, sending only initialize and
+   [mcp_status]: without the two flags (and with [--setting-sources=])
+   [mcp_status] listed the account's claude.ai connectors, and with
+   [{"mcpServers":{}}] and [--strict-mcp-config] it listed none. *)
 let mcp_config tools =
-  match tools with
-  | [] -> None
-  | _ ->
-    Some
-      (Yojson.Safe.to_string
-         (`Assoc
-            [ ( "mcpServers"
-              , `Assoc
-                  [ ( mcp_server_name
-                    , `Assoc
-                        [ "type", `String "sdk"
-                        ; "name", `String mcp_server_name
-                        ] )
-                  ] )
-            ]))
+  let servers =
+    match tools with
+    | [] -> []
+    | _ :: _ ->
+      [ ( mcp_server_name
+        , `Assoc [ "type", `String "sdk"; "name", `String mcp_server_name ] )
+      ]
+  in
+  Yojson.Safe.to_string (`Assoc [ "mcpServers", `Assoc servers ])
 ;;
 
 (* Claude Code's CLI ladder is low/medium/high/xhigh/max. The canonical
@@ -3353,9 +3359,7 @@ let command ~system_prompt_file ~prompt_notations config ~dynamic_tools ~reasoni
     @ (match session_mode with
        | Start -> [ "--session-id=" ^ session_id ]
        | Resume { session_id } -> [ "--resume=" ^ session_id ])
-    @ (match mcp_config dynamic_tools with
-       | None -> []
-       | Some value -> [ "--mcp-config"; value; "--strict-mcp-config" ])
+    @ [ "--mcp-config"; mcp_config dynamic_tools; "--strict-mcp-config" ]
     @ [ Runtime_native_tools.claude_setting_sources_arg ]
     @ prompt_notation_args prompt_notations
     @ reasoning_args

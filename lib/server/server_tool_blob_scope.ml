@@ -128,7 +128,8 @@ let workspace =
       (* The folder of the persons of a multi-account installation holds their
          logins, keys, Keeper conversations and the homes of their official
          clients. None writes a reference. A person's turn gives its client no
-         tool of masc (no --mcp-config, test_server_preview_keeper_turn), so no
+         tool of masc (an empty strict --mcp-config,
+         test_server_preview_keeper_turn), so no
          output of a masc tool is stored for it. The person MCP answers with
          the text of its routes. *)
     ; no_reference Runtime_account_home_layout.accounts_dir

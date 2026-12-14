@@ -22,6 +22,8 @@ type t =
 val resolve :
   config:Workspace_utils_backend_setup.config -> string -> (t, string) result
 (** A registered Keeper in this workspace wins. Only an exact Keeper name
-    can name a metadata file. A file with unreadable contents, an unexpected
-    file type or a different name gives [Error]. The read never creates
+    authorize delivery. A padded legacy spelling gives [Error] if the
+    trimmed destination exists or is unreadable. It never grants a route.
+    A file with unreadable contents, an unexpected file type or a
+    different name also gives [Error]. The read never creates
     directories or repairs metadata, including during a locked recheck. *)

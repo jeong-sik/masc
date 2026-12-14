@@ -6,6 +6,7 @@
     and answers [Error], never {!Masc.Keeper_producer_route.No_keeper}. *)
 module Route = Masc.Keeper_producer_route
 module W = Workspace_core
+module Fresh = Masc_test_deps.Fresh_process
 
 let () = Mirage_crypto_rng_unix.use_default ()
 
@@ -87,9 +88,6 @@ let test_route_requires_matching_regular_file () =
     let path = meta_path config producer in
     let unavailable label =
       Alcotest.(check bool) label true (Result.is_error (Route.resolve ~config producer)) in
-    Unix.mkfifo path 0o600;
-    unavailable "a pipe is not Keeper metadata";
-    Unix.unlink path;
     Unix.symlink "unavailable.json" path;
     unavailable "a dangling link is not absence";
     Unix.unlink path;
@@ -97,10 +95,29 @@ let test_route_requires_matching_regular_file () =
     Unix.rename (meta_path config "different-keeper") path;
     unavailable "the file names a different Keeper";
     persist_meta config producer;
+    Alcotest.(check bool) "a different producer does not take this queue" true
+      (is_no_keeper (Route.resolve ~config (String.uppercase_ascii producer))))
+
+let test_legacy_spelling () =
+  with_workspace (fun config ->
+    let resolve name = Route.resolve ~config name in
+    Alcotest.(check bool) "an external client still has no queue" true
+      (is_no_keeper (resolve (" " ^ producer)));
+    persist_meta config producer;
     List.iter (fun name ->
-      Alcotest.(check bool) "a different producer does not take this queue" true
-        (is_no_keeper (Route.resolve ~config name)))
-      [" " ^ producer; String.uppercase_ascii producer])
+      match resolve name with
+      | Error _ -> ()
+      | Ok Route.No_keeper -> Alcotest.fail "legacy destination silently discarded"
+      | Ok (Route.Keeper _) -> Alcotest.fail "alias authorised a queue write")
+      [" " ^ producer; producer ^ "\t"; "\n" ^ producer ^ " "])
+
+let fifo () =
+  with_workspace (fun config ->
+    Unix.mkfifo (meta_path config producer) 0o600;
+    Alcotest.(check bool) "a pipe is not Keeper metadata" true
+      (Result.is_error (Route.resolve ~config producer)))
+
+let cases = { Fresh.all = [()]; name = (fun () -> "fifo"); run = fifo }
 
 let test_a_meta_file_is_a_keeper () =
   with_workspace (fun config ->
@@ -136,6 +153,7 @@ let test_an_unreadable_meta_is_not_no_keeper () =
     Alcotest.(check string) "and it is left alone" "{not json" (read_bytes path))
 
 let () =
+  Fresh.run_requested_case cases;
   Alcotest.run "keeper_producer_route"
     [ ( "resolve writes nothing"
       , [ Alcotest.test_case "no entry and no file is no Keeper" `Quick
@@ -144,6 +162,10 @@ let () =
             test_route_read_does_not_create_metadata_directory
         ; Alcotest.test_case "only the matching regular metadata file can route" `Quick
             test_route_requires_matching_regular_file
+        ; Alcotest.test_case "a pipe cannot stall route recovery" `Quick
+            (fun () -> Fresh.check cases () ~within_s:20.
+              ~contract:"route recovery must reject a pipe without opening it for reading")
+        ; Alcotest.test_case "a legacy alias is ambiguous" `Quick test_legacy_spelling
         ; Alcotest.test_case "a meta file is a Keeper" `Quick test_a_meta_file_is_a_keeper
         ; Alcotest.test_case "an off-canon meta is not rewritten" `Quick
             test_an_off_canon_meta_is_not_rewritten

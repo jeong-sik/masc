@@ -1380,6 +1380,38 @@ let test_rejection_alias () =
     ok (Workspace_task_id.append_archive_tasks config original.tasks);
     blocked empty)
 
+let test_legacy_producer_alias approval () =
+  with_workspace (fun config ->
+    let verification_id = "vrf-legacy-producer" in
+    persist_producer config;
+    prepare_submission config verification_id;
+    commit config ~authority:system ~verification_id
+      (if approval then D.Verdict_approved else D.Verdict_rejected {reason});
+    let read () = ok (Workspace_backlog.read_backlog_r config) in
+    let original = read () and task = only_task config in
+    let alias = " " ^ producer ^ " " in
+    let task_status = match task.task_status with
+      | D.InProgress r -> D.InProgress {r with assignee=alias}
+      | D.Done r -> D.Done {r with assignee=alias}
+      | _ -> Alcotest.fail "expected a settled submission" in
+    let tasks = [{task with task_status}] in
+    W.write_backlog config
+      { original with tasks
+      ; pending_completion_approvals = List.map (fun (row : D.pending_completion_approval) ->
+          {row with producer=alias}) original.pending_completion_approvals
+      ; pending_completion_rejections = List.map (fun (row : D.pending_completion_rejection) ->
+          {row with producer=alias}) original.pending_completion_rejections };
+    let before = read () in
+    reconcile config ~delivered:0 ~retained:1;
+    Alcotest.(check bool) "no release or acknowledgement" true (before = read ());
+    Alcotest.(check bool) "no delivery to the trimmed name" true (queue config = []);
+    (* Repair the authoritative Task and pending row together. *)
+    W.write_backlog config original;
+    reconcile config ~delivered:1 ~retained:0;
+    reconcile config ~delivered:0 ~retained:0;
+    if approval then check_approved config ~verification_ids:[verification_id] ~authority:system
+    else check_rejection config ~verification_id ~authority:system)
+
 let test_retirement_during_delivery approval retire () =
   with_workspace (fun config ->
     let verification_id = "vrf-observed-first" and other_id = "task-002" in
@@ -1882,6 +1914,10 @@ let () =
           `Quick (check_progress true Busy_memory)
       ; Alcotest.test_case "rejection yields intake to a busy Memory writer"
           `Quick (check_progress false Busy_memory)
+      ; Alcotest.test_case "keep an approval for a legacy producer alias"
+          `Quick (test_legacy_producer_alias true)
+      ; Alcotest.test_case "keep a rejection for a legacy producer alias"
+          `Quick (test_legacy_producer_alias false)
       ; Alcotest.test_case "do not retry a retired rejection on route failure"
           `Quick (test_retirement_during_delivery false true)
       ; Alcotest.test_case "do not retry a retired approval on route failure"

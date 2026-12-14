@@ -403,7 +403,8 @@ let test_an_unchanged_observation_announces_no_output () =
           await clock (fun () -> number "observation_seq" (instance config id) >= seq)) [2; 3];
         check (list (triple string int (list string)))
           "the output is announced once, by the observation that brought its rows"
-          ["observer", 1, ["frames"]] (List.rev !announced)))
+          ["observer", 1, ["frames"]] (List.rev !announced);
+        detach clock config id))
 
 let test_install_idempotence_rename_and_public_detach () =
   with_fixture (fun env _ config directory packages state ->

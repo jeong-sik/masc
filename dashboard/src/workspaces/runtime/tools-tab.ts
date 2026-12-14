@@ -37,9 +37,11 @@ import type { ToolsTabMcpClientsQuery } from '../../__generated__/ToolsTabMcpCli
 import type { ToolsTabMcpClients_snapshot$key } from '../../__generated__/ToolsTabMcpClients_snapshot.graphql'
 import type { ToolsTabMcpClientRow_client$key } from '../../__generated__/ToolsTabMcpClientRow_client.graphql'
 import { fetchConfiguredKeeperGroups } from '../../api/dashboard-shell-groups'
-import { OAuthServiceList } from '../../components/common/oauth-service-list'
+import { OAuthServiceList, hasOtherAccounts, heldUnderAnyAccount } from '../../components/common/oauth-service-list'
 import { OAuthClientForm, useOAuthFocus, type OAuthClientDraft } from '../../components/common/oauth-client'
 import { decodeOAuthClientSetup } from '../../lib/oauth-client-setup'
+import { decodeProviderApps } from '../../lib/oauth-provider-apps'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { MarkdownContent } from '../../components/common/markdown-renderer'
 import { useStoreRead, type UnansweredRead } from '../../core/relay-store-read'
 import { StoreReadBoundary } from '../../core/store-read-boundary'
@@ -87,7 +89,7 @@ import {
   emptyBindForm,
   type BindForm,
 } from './connector-bindings'
-import { ROUTE } from '../../routes/paths'
+import { keeperToolsPath, ROUTE } from '../../routes/paths'
 import { currentRoute } from '../../routes/router'
 import { pushShellToast } from '../../shell/shell-state'
 import {
@@ -396,6 +398,12 @@ interface KeeperOAuthProviderRow {
   readonly enabled?: boolean
   readonly switch_problem?: string
   readonly problem?: string
+  /** Every account holding a catalog; the row's own fields are default's. */
+  readonly accounts?: readonly { readonly account: string; readonly problem?: string }[]
+  readonly accounts_problem?: string
+  /** Read through decodeProviderApps: the operator apps filed per account. */
+  readonly apps?: unknown
+  readonly apps_problem?: string
   readonly callback?: {
     readonly kind?: string
     readonly url?: string
@@ -1290,6 +1298,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     setClientBusy(true)
     const res = await saveKeeperOAuthClient({
       provider: clientDrawer.provider,
+      account: clientDrawer.account,
       clientId: clientDrawer.clientId,
       clientSecret: clientDrawer.clientSecret,
       scopes: clientDrawer.scopes,
@@ -1791,6 +1800,13 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                             setClientDrawer({
                               provider: p.provider,
                               providerLabel: p.provider_label ?? p.provider,
+                              account: DEFAULT_ACCOUNT,
+                              accountChoices: [...new Set([
+                                DEFAULT_ACCOUNT,
+                                ...(p.accounts ?? []).map(entry => entry.account),
+                                ...decodeProviderApps(p.apps).map(app => app.account),
+                              ])],
+                              accountsProblem: p.apps_problem,
                               clientId: '',
                               clientSecret: '',
                               scopes: '',
@@ -1805,7 +1821,7 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                           앱 설정
                         </button>
                       `}
-                      ${!p.problem && (!p.attached
+                      ${!p.problem && (!heldUnderAnyAccount(p)
                         ? html`<button type="button" className="btn-primary" aria-label=${`${p.provider_label ?? p.provider} 연결`}
                             onClick=${() => handleOAuthAttach(p)}>연결</button>`
                         : html`
@@ -1814,10 +1830,20 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
                               onClick=${() => void handleOAuthSwitch(p.provider, p.enabled === false)}>
                               ${p.enabled === false ? '켜기' : '끄기'}
                             </button>
-                            <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} aria-label=${`${p.provider_label ?? p.provider} 연결 해제`}
-                              onClick=${() => void handleOAuthDisconnect(p.provider)}>
-                              연결 해제
-                            </button>
+                            ${hasOtherAccounts(p)
+                              ? html`
+                                <a
+                                  className="btn-ghost"
+                                  aria-label=${`${p.provider_label ?? p.provider} 계정 관리 · Keeper 설정`}
+                                  href=${'#' + keeperToolsPath(oauthKeeper, p.provider)}
+                                >계정 관리 →</a>
+                              `
+                              : html`
+                                <button type="button" className="btn-ghost" style=${{ color: 'var(--err-fg)' }} aria-label=${`${p.provider_label ?? p.provider} 연결 해제`}
+                                  onClick=${() => void handleOAuthDisconnect(p.provider)}>
+                                  연결 해제
+                                </button>
+                              `}
                           `)}
                     </div>
                 ` : undefined}

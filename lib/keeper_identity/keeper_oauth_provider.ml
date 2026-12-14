@@ -391,12 +391,15 @@ let places (provider : t) ~account =
       Keeper_oauth_account.container_path account ~declared:provider.refresh_token_file
   }
 
-let accepts_account (provider : t) account =
+let takes_several_accounts (provider : t) =
   match provider.credential_source with
-  | Oauth_exchange -> Ok ()
-  | Github_cli _ ->
-    if Keeper_oauth_account.is_default account then Ok ()
-    else
-      Error
-        (Printf.sprintf "%s uses the Keeper's gh login, which is one account; only %s can attach"
-           provider.label (Keeper_oauth_account.to_string Keeper_oauth_account.default))
+  | Oauth_exchange -> true
+  | Github_cli _ -> false
+;;
+
+let accepts_account (provider : t) account =
+  if takes_several_accounts provider || Keeper_oauth_account.is_default account then Ok ()
+  else
+    Error
+      (Printf.sprintf "%s uses the Keeper's gh login, which is one account; only %s can attach"
+         provider.label (Keeper_oauth_account.to_string Keeper_oauth_account.default))

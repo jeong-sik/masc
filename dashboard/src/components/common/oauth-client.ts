@@ -8,6 +8,16 @@ import './oauth-client.css'
 export interface OAuthClientDraft {
   readonly provider: string
   readonly providerLabel: string
+  /**
+   * The account name the app is filed under. A Google app in personal mode
+   * signs in only the account that made it, so each Google account gets its
+   * own; an account without one logs in with the `default` account's app.
+   */
+  readonly account: string
+  /** Account names the screen already knows, offered while typing. */
+  readonly accountChoices?: readonly string[]
+  /** Why the apps filed under other accounts could not be listed. */
+  readonly accountsProblem?: string
   readonly clientId: string
   readonly clientSecret: string
   readonly scopes: string
@@ -169,13 +179,15 @@ interface ClientFormProps {
 
 export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose }: ClientFormProps) {
   const scopeId = useId()
+  const accountHintId = useId()
+  const accountListId = useId()
   const [copyResult, setCopyResult] = useState('')
   const close = () => {
     if (busy) return
     focus.restoreOnClose()
     onClose()
   }
-  const edit = (key: 'clientId' | 'clientSecret' | 'scopes') => (event: SyntheticEvent<HTMLInputElement>) => {
+  const edit = (key: 'account' | 'clientId' | 'clientSecret' | 'scopes') => (event: SyntheticEvent<HTMLInputElement>) => {
     if (!busy) onEdit({ ...draft, [key]: event.currentTarget.value })
   }
   return html`
@@ -195,7 +207,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
         <button type="button" className="btn-ghost" onClick=${close} disabled=${busy}>닫기</button>
       </div>
       <p id=${scopeId} className="ap-service-note">
-        같은 클라이언트 그룹의 모든 서비스와 Keeper에 적용됩니다.
+        같은 클라이언트 그룹의 모든 서비스와 Keeper가 아래 계정으로 로그인할 때 씁니다.
         Client Secret을 비워 저장하면 기존 값이 삭제됩니다.
         Scopes를 비우면 다음 인증에서 서비스가 공개한 권한 전체를 요청할 수 있습니다.
       </p>
@@ -217,6 +229,21 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       `}
       ${draft.setup && html`
         <${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} callbackUrl=${draft.callbackUrl} />
+      `}
+      <label className="ap-field">
+        <span>계정</span>
+        <input className="ap-input mono" required readOnly=${busy} list=${accountListId}
+          autoComplete="off" spellCheck=${false}
+          aria-describedby=${accountHintId} value=${draft.account} onInput=${edit('account')} />
+        <datalist id=${accountListId}>
+          ${(draft.accountChoices ?? []).map(name => html`<option key=${name} value=${name} />`)}
+        </datalist>
+      </label>
+      <p id=${accountHintId} className="ap-service-note">
+        계정마다 앱이 따로 있어야 할 때만 바꾸세요. 자기 앱이 없는 계정은 default 앱으로 로그인합니다.
+      </p>
+      ${draft.accountsProblem && html`
+        <div className="ap-error" role="alert">다른 계정의 앱 목록을 읽지 못했습니다 · ${draft.accountsProblem}</div>
       `}
       <label className="ap-field">
         <span>OAuth Client ID</span>

@@ -2,7 +2,7 @@
 import { fireEvent, render, within } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import { html } from '../../lib/html'
-import { OAuthServiceList } from './oauth-service-list'
+import { heldUnderAnyAccount, OAuthServiceList } from './oauth-service-list'
 
 const providers = [
   { provider: 'googlecalendar', provider_label: 'Google Calendar', keywords: ['구글', '캘린더', '일정'] },
@@ -29,5 +29,23 @@ describe('OAuthServiceList search', () => {
 
     fireEvent.input(search, { target: { value: '구글 linear' } })
     expect(shown()).toEqual([])
+  })
+})
+
+describe('OAuthServiceList accounts', () => {
+  it('counts a service held under another account alone as held', () => {
+    expect(heldUnderAnyAccount({ provider: 'slack', attached: false, accounts: [{ account: 'work' }] })).toBe(true)
+    expect(heldUnderAnyAccount({ provider: 'slack', attached: false, accounts: [] })).toBe(false)
+  })
+
+  it('warns on a row when one of its accounts does not read, where no chip shows it', () => {
+    const view = render(html`<${OAuthServiceList} providers=${[{
+      provider: 'slack',
+      provider_label: 'Slack',
+      attached: true,
+      tools: ['a'],
+      accounts: [{ account: 'default' }, { account: 'work', problem: 'catalog unreadable' }],
+    }]} />`)
+    expect(within(view.container).getByRole('group', { name: 'Slack' }).textContent).toContain('⚠ 계정 확인 필요')
   })
 })

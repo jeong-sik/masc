@@ -44,7 +44,16 @@ val within : t -> dir:string -> string
     its subdirectory [dir/name]. A name has no [.], so the subdirectory never
     meets a [<provider>.json] beside it. *)
 
-val filed : dir:string -> file:string -> t list
+val entries : string -> (string list, string) result
+(** The names in a directory. [Ok []] when it is not there, which is nothing
+    filed yet. An [Error] when it is there and cannot be listed, is not a
+    directory, or cannot be reached (a parent that denies the search). The
+    reason names no path, because it reaches a dashboard. *)
+
+val filed : dir:string -> file:string -> (t list, string) result
 (** The accounts with [file] in their {!within} directory of [dir]: {!default}
-    first when [dir/file] exists, then the others by name. An entry of [dir]
-    that is not an account name is not one masc wrote, and is not listed. *)
+    first when [dir/file] is there, then the others by name. An entry of [dir]
+    that is not an account name is not one masc wrote, and is not listed. A
+    [file] that cannot be checked is listed, so that its reader says why
+    rather than the account going missing. An [Error] when [dir] cannot be
+    listed, as {!entries} says. *)

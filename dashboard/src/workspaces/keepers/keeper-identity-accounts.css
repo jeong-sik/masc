@@ -1,0 +1,59 @@
+/* The accounts of one attached service (keeper-identity-accounts.ts). */
+
+.kp-identity-accounts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  margin: var(--sp-1) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.kp-identity-account {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-1);
+  min-width: 0;
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--line-1);
+  border-radius: 999px;
+  font-size: var(--fs-12);
+}
+
+.kp-identity-account[data-state="unreadable"] {
+  border-color: var(--warn-border);
+  background: var(--warn-soft);
+}
+
+.kp-identity-account-name {
+  color: var(--fg-1);
+  font-weight: 600;
+}
+
+.kp-identity-account-note {
+  color: var(--fg-2);
+}
+
+.kp-identity-account-add {
+  display: grid;
+  gap: var(--sp-1);
+  margin-top: var(--sp-2);
+  max-width: 28rem;
+}
+
+.kp-identity-account-hint,
+.kp-identity-account-problem {
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+}
+
+.kp-identity-account-problem {
+  color: var(--warn-fg);
+}
+
+/* An account's refresh or detach is under way: the buttons wait but keep the focus. */
+.kp-identity-account button[aria-disabled="true"] {
+  opacity: 0.6;
+  cursor: wait;
+}

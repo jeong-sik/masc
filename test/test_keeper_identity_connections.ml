@@ -46,8 +46,14 @@ let write_file path contents =
   ensure_dir (Filename.dirname path);
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents)
 
-let catalog_file ?(provider_id = provider_id) ~base_path ~keeper_name () =
-  Masc.Keeper_identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id
+let catalog_file ?(account = Keeper_oauth_account.default) ?(provider_id = provider_id) ~base_path
+    ~keeper_name () =
+  Masc.Keeper_identity_tools.catalog_path ~account ~base_path ~keeper_name ~provider_id
+
+let work () =
+  match Keeper_oauth_account.of_string "work" with
+  | Ok account -> account
+  | Error problem -> Alcotest.failf "work is not an account name: %s" problem
 
 let readable_catalog =
   {|{"provider_id":"atlassian","provider_label":"Atlassian","discovered_at":1786000000.0,"tools":[]}|}
@@ -131,6 +137,27 @@ let test_a_name_asked_twice_has_one_row () =
   check_lines "one row, where the name was first asked"
     [ "acme-daycare: atlassian(Atlassian)=on"; "acme-nursery: " ]
     (lines (read ~base_path [ attached_keeper; bare_keeper; attached_keeper ]))
+
+(* A turn offers every account's tools, so a service attached only under
+   another account is attached. *)
+let test_a_service_attached_under_another_account_is_on () =
+  let base_path = temp_base () in
+  write_file
+    (catalog_file ~account:(work ()) ~base_path ~keeper_name:attached_keeper ())
+    readable_catalog;
+  check_lines "the row lists it"
+    [ "acme-daycare: atlassian(Atlassian)=on" ]
+    (lines (read ~base_path [ attached_keeper ]))
+
+let test_another_accounts_unreadable_catalog_is_not_on () =
+  let base_path = temp_base () in
+  write_file (catalog_file ~base_path ~keeper_name:attached_keeper ()) readable_catalog;
+  write_file
+    (catalog_file ~account:(work ()) ~base_path ~keeper_name:attached_keeper ())
+    "not json";
+  check_lines "the row says unreadable"
+    [ "acme-daycare: atlassian(Atlassian)=unreadable" ]
+    (lines (read ~base_path [ attached_keeper ]))
 
 (* A file sits where the other Keeper's catalog directory would be. *)
 let block_catalog_directory ~base_path ~keeper_name =
@@ -272,6 +299,10 @@ let () =
     [ ( "fleet read",
         [ Alcotest.test_case "each Keeper reads its own attachments and switch"
             `Quick test_each_keeper_reads_its_own_attachments_and_switch;
+          Alcotest.test_case "a service attached under another account is on" `Quick
+            test_a_service_attached_under_another_account_is_on;
+          Alcotest.test_case "another account's unreadable catalog is not on" `Quick
+            test_another_accounts_unreadable_catalog_is_not_on;
           Alcotest.test_case "a catalog that does not read is not on" `Quick
             test_a_catalog_that_does_not_read_is_not_on;
           Alcotest.test_case "a switch list that does not read is not on" `Quick

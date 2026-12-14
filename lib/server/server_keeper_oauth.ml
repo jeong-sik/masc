@@ -275,21 +275,28 @@ let client_setup_fields (provider : Provider.t) =
 (* Every account name with an app filed for this provider's group, and the
    default account's whatever its state, so a screen can tell an account
    with its own app from one that logs in with the default app. Apps are the
-   install's, like this list. *)
-let apps_json ~base_path ~provider =
-  let accounts =
-    match Store.app_accounts ~identity_dir:(identity_dir ~base_path) ~provider with
+   install's, like this list. When the apps directory cannot be listed the
+   default account is still there and [apps_problem] says why the others
+   may be missing. *)
+let apps_fields ~base_path ~provider =
+  let with_default = function
     | first :: _ as filed when Keeper_oauth_account.is_default first -> filed
     | filed -> Keeper_oauth_account.default :: filed
   in
-  `List
-    (List.map
-       (fun account ->
-         `Assoc
-           [ "account", `String (Keeper_oauth_account.to_string account)
-           ; "app_state", app_state ~base_path ~provider ~account |> app_state_to_json
-           ])
-       accounts)
+  let apps accounts =
+    ( "apps"
+    , `List
+        (List.map
+           (fun account ->
+             `Assoc
+               [ "account", `String (Keeper_oauth_account.to_string account)
+               ; "app_state", app_state ~base_path ~provider ~account |> app_state_to_json
+               ])
+           (with_default accounts)) )
+  in
+  match Store.app_accounts ~identity_dir:(identity_dir ~base_path) ~provider with
+  | Ok accounts -> [ apps accounts ]
+  | Error problem -> [ apps []; "apps_problem", `String problem ]
 ;;
 
 (* The listing a screen reads before any Keeper is picked. It carries the
@@ -305,8 +312,8 @@ let declarations_json ?request_authority ~base_path () =
               ; ( "app_state"
                 , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
                   |> app_state_to_json )
-              ; "apps", apps_json ~base_path ~provider
               ]
+              @ apps_fields ~base_path ~provider
               @ client_setup_fields provider
               @ row_callback_fields ?request_authority provider)
          | Declarations.Unreadable { id; problem } ->
@@ -483,40 +490,82 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
            `Assoc [ "provider", `String id; "problem", `String problem ]
          | Declarations.Declared provider ->
            (* The row's tools and state are the default account's. [accounts]
-              names every account holding a catalog, so a login made under
-              another name is not invisible. *)
+              has every account holding a catalog, each with its tool count
+              or why its catalog does not read, so a login made under another
+              name is not invisible and can be detached by name. *)
+           let listed =
+             Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
+               ~provider_id:provider.Provider.id
+           in
            let accounts =
-             match
-               Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
-                 ~provider_id:provider.Provider.id
-             with
+             match listed with
              | Ok accounts ->
                ( "accounts"
                , `List
-                   (List.map
-                      (fun account -> `String (Keeper_oauth_account.to_string account))
+                   (List.filter_map
+                      (fun account ->
+                        let name = "account", `String (Keeper_oauth_account.to_string account) in
+                        match
+                          Keeper_identity_tools.load ~base_path ~keeper_name:keeper
+                            ~provider_id:provider.Provider.id ~account
+                        with
+                        | Ok (Some catalog) ->
+                          Some
+                            (`Assoc
+                              [ name
+                              ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
+                              ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
+                              ])
+                        (* Detached between the listing and this read. *)
+                        | Ok None -> None
+                        | Error problem -> Some (`Assoc [ name; "problem", `String problem ]))
                       accounts) )
              | Error problem -> "accounts_problem", `String problem
+           in
+           (* The switch is the service's, not an account's: off drops every
+              account's tools from turns. So a row held under any account
+              says where the switch stands, even when default is not held. *)
+           let held_by_another =
+             match listed with
+             | Ok (_ :: _) -> true
+             | Ok [] | Error _ -> false
+           in
+           (* What every row of a declared service says about its accounts and
+              their apps, whether or not the default catalog reads. *)
+           let account_fields =
+             [ ( "app_state"
+               , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
+                 |> app_state_to_json )
+             ; accounts
+             ; "several_accounts", `Bool (Provider.takes_several_accounts provider)
+             ]
+             @ apps_fields ~base_path ~provider
            in
            (match
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper
                 ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
             with
+            (* The default account's catalog does not read. The other
+               accounts are still listed, so they can be seen and detached. *)
             | Error problem ->
-              `Assoc [ "provider", `String id; "problem", `String problem ]
+              `Assoc
+                ([ "provider", `String id
+                 ; "provider_label", `String provider.Provider.label
+                 ; "problem", `String problem
+                 ]
+                 @ account_fields
+                 @ switch_fields provider.Provider.id)
             | Ok None ->
               `Assoc
                 ([ "provider", `String id
                  ; "provider_label", `String provider.Provider.label
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool false
-                 ; ( "app_state"
-                   , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
-                     |> app_state_to_json )
-                 ; accounts
                  ]
+                 @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
+                 @ (if held_by_another then switch_fields provider.Provider.id else [])
                  @ [ ( "also_on"
                   , `List
                       (List.map
@@ -531,11 +580,8 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "provider_label", `String provider.Provider.label
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool true
-                 ; ( "app_state"
-                   , app_state ~base_path ~provider ~account:Keeper_oauth_account.default
-                     |> app_state_to_json )
-                 ; accounts
                  ]
+                 @ account_fields
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
                  @ switch_fields provider.Provider.id

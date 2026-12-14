@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactElement, type SyntheticEvent } from 'react'
 import { html } from '../../lib/html'
+import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 import { isDismissEscape, isUnmodifiedKeyDown } from '../../lib/keyboard'
 import { IdentityMark } from './identity-mark'
 import { ShellIcon } from '../../shell/icons'
@@ -11,6 +12,9 @@ interface Service {
   readonly enabled?: boolean
   readonly tools?: readonly string[]
   readonly attached?: boolean
+  /** Every account holding a catalog; [attached] and [tools] are `default`'s. */
+  readonly accounts?: readonly { readonly account: string; readonly problem?: string }[]
+  readonly accounts_problem?: string
   readonly problem?: string
   readonly switch_problem?: string
 }
@@ -19,11 +23,23 @@ interface Props<T extends Service> {
   readonly providers: readonly T[]
   readonly preferredProvider?: string
   readonly renderActions?: (provider: T) => ReactElement
+  /** Drawn under the service's name and state, such as its accounts. */
+  readonly renderDetail?: (provider: T) => ReactElement | null
+}
+
+/** Whether any account of the service is attached, `default` or another. */
+export function heldUnderAnyAccount(service: Service): boolean {
+  return service.attached === true || (service.accounts?.length ?? 0) > 0
+}
+
+/** Whether the service has an account other than `default`. */
+export function hasOtherAccounts(service: Service): boolean {
+  return (service.accounts ?? []).some(entry => entry.account !== DEFAULT_ACCOUNT)
 }
 
 // A connection that needs attention must remain visible even while the
 // operator is searching for an unrelated service.
-export function OAuthServiceList<T extends Service>({ providers, preferredProvider, renderActions }: Props<T>) {
+export function OAuthServiceList<T extends Service>({ providers, preferredProvider, renderActions, renderDetail }: Props<T>) {
   const [expanded, setExpanded] = useState(false)
   const [query, setQuery] = useState('')
   const toggle = useRef<HTMLButtonElement>(null)
@@ -34,7 +50,9 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
   const available: T[] = []
   for (const provider of providers) {
     if (provider === preferred) continue
-    if (provider.attached || provider.problem || provider.switch_problem) current.push(provider)
+    if (heldUnderAnyAccount(provider) || provider.problem || provider.switch_problem || provider.accounts_problem) {
+      current.push(provider)
+    }
     else available.push(provider)
   }
   useEffect(() => {
@@ -58,13 +76,18 @@ export function OAuthServiceList<T extends Service>({ providers, preferredProvid
           <${IdentityMark} providerId=${prov.provider} providerLabel=${prov.provider_label ?? prov.provider} />
           <div className="ap-service-name">${prov.provider_label ?? prov.provider}</div>
         </div>
-        ${(prov.attached || prov.problem || prov.switch_problem) && html`
+        ${(heldUnderAnyAccount(prov) || prov.problem || prov.switch_problem || prov.accounts_problem) && html`
           <div className="ap-service-note">
-            ${prov.problem || prov.switch_problem
-              ? `⚠ ${prov.problem || prov.switch_problem}`
-              : `${prov.enabled === false ? '꺼짐' : '연결됨'} · 도구 ${prov.tools?.length ?? 0}개`}
+            ${prov.problem || prov.switch_problem || prov.accounts_problem
+              ? `⚠ ${prov.problem || prov.switch_problem || prov.accounts_problem}`
+              : `${prov.enabled === false ? '꺼짐' : '연결됨'} · ${hasOtherAccounts(prov)
+                ? `계정 ${prov.accounts?.length ?? 0}개`
+                : `도구 ${prov.tools?.length ?? 0}개`}${(prov.accounts ?? []).some(entry => entry.problem !== undefined)
+                ? ' · ⚠ 계정 확인 필요'
+                : ''}`}
           </div>
         `}
+        ${renderDetail?.(prov)}
       </div>
       ${renderActions?.(prov)}
     </div>

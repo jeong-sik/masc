@@ -37,8 +37,12 @@ type error =
   | Other of string
 
 val pp_error : Format.formatter -> error -> unit
-(** For [Slack_api], the code and then each of Slack's sentences on its own
-    line. This text is what the Keeper reads when a send fails. *)
+(** One line. For [Slack_api], the code only: log lines and delivery records
+    read this. *)
+
+val keeper_reason : error -> string
+(** What the Keeper reads when a send fails: {!pp_error}, and for [Slack_api]
+    each of Slack's sentences on its own line under it. *)
 
 val slack_api_error : error:string -> Yojson.Safe.t -> error
 (** [slack_api_error ~error json] is the [Slack_api] error for Slack's

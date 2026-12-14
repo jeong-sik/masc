@@ -6,18 +6,22 @@ type error =
   | Slack_api of { error : string; messages : string list }
   | Other of string
 
-(* Slack's sentences go on their own lines under the code, so a Keeper reads
-   which block Slack refused and why:
-   Slack API error: invalid_blocks
-   [ERROR] Block type is not supported in this container [json-pointer:/blocks/0] *)
+(* One line, code only: log lines and delivery records read this. *)
 let pp_error fmt = function
   | Network msg -> Format.fprintf fmt "Network: %s" msg
   | Http_status { code; body } ->
       Format.fprintf fmt "HTTP %d: %s" code body
-  | Slack_api { error; messages } ->
-      Format.fprintf fmt "Slack API error: %s" error;
-      List.iter (Format.fprintf fmt "\n%s") messages
+  | Slack_api { error; messages = _ } -> Format.fprintf fmt "Slack API error: %s" error
   | Other msg -> Format.fprintf fmt "Other: %s" msg
+
+(* Slack's sentences go on their own lines under the code, so a Keeper reads
+   which block Slack refused and why:
+   Slack API error: invalid_blocks
+   [ERROR] Block type is not supported in this container [json-pointer:/blocks/0] *)
+let keeper_reason = function
+  | Slack_api { messages; _ } as error ->
+    String.concat "\n" (Format.asprintf "%a" pp_error error :: messages)
+  | (Network _ | Http_status _ | Other _) as error -> Format.asprintf "%a" pp_error error
 
 let slack_api_error ~error json =
   Slack_api { error; messages = Slack_rest_client.response_messages json }

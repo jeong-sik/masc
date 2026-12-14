@@ -1959,7 +1959,7 @@ let replay_connector_post_with_senders
                 fail
                   Keeper_surface_post.slack_label
                   ~effect_disposition:(Keeper_chat_slack.effect_disposition send_error)
-                  (Format.asprintf "%a" Keeper_chat_slack.pp_error send_error)
+                  (Keeper_chat_slack.keeper_reason send_error)
               | Ok (Ok message_id) ->
                 observe Confirmed;
                 let surface, conversation_id =

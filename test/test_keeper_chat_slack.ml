@@ -692,18 +692,35 @@ let test_unproven_slack_failures_stay_unknown () =
    reads which block Slack refused and why. The body is Slack's answer to an
    [alert] block in a chat.postMessage, measured 2026-12-14. *)
 let test_slack_refusal_carries_slack_reason () =
+  let sentence =
+    "[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"
+  in
   let refusal body =
     Masc.Keeper_chat_slack.slack_api_error ~error:"invalid_blocks"
       (Yojson.Safe.from_string body)
-    |> Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error
   in
-  check string "code, then Slack's sentence"
-    "Slack API error: invalid_blocks\n\
-     [ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"
-    (refusal
-       {|{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":["[ERROR] Block type is not supported in this container [json-pointer:/blocks/0]"]}}|});
-  check string "no sentences, code only" "Slack API error: invalid_blocks"
-    (refusal {|{"ok":false,"error":"invalid_blocks"}|})
+  let measured =
+    refusal
+      (Printf.sprintf
+         {|{"ok":false,"error":"invalid_blocks","response_metadata":{"messages":[%S]}}|}
+         sentence)
+  in
+  (match measured with
+   | Masc.Keeper_chat_slack.Slack_api { error; messages } ->
+     check string "code" "invalid_blocks" error;
+     check (list string) "Slack's sentences" [ sentence ] messages
+   | Masc.Keeper_chat_slack.Network _ | Http_status _ | Other _ ->
+     fail "a Slack refusal is Slack_api");
+  check bool "the Keeper reads Slack's sentence" true
+    (List.mem sentence
+       (String.split_on_char '\n' (Masc.Keeper_chat_slack.keeper_reason measured)));
+  check bool "the log line stays one line" false
+    (String.contains (Format.asprintf "%a" Masc.Keeper_chat_slack.pp_error measured) '\n');
+  match refusal {|{"ok":false,"error":"invalid_blocks"}|} with
+  | Masc.Keeper_chat_slack.Slack_api { messages; _ } ->
+    check (list string) "no sentences" [] messages
+  | Masc.Keeper_chat_slack.Network _ | Http_status _ | Other _ ->
+    fail "a Slack refusal is Slack_api"
 
 (* #57193 and RFC a-slack-app-is-one-keepers-agent §3.4: the channel keeps
    the turn's answer, and the turn's tool calls show as task cards on one

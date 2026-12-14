@@ -675,9 +675,33 @@ let test_post_ephemeral_request_and_response () =
    | Error (R.Slack_api { error = "user_not_in_channel" }) -> ()
    | Ok () | Error _ -> fail "expected Slack_api user_not_in_channel")
 
+(* Slack says only fatal_error and internal_error may leave a call partly
+   applied; every other ok=false code applied nothing. *)
+let test_parse_add_reaction_response_splits_partial_codes () =
+  let parse body =
+    R.parse_add_reaction_response
+      { Masc_http_client.status = 200; headers = []; body }
+  in
+  List.iter
+    (fun code ->
+      match parse (Printf.sprintf {|{"ok":false,"error":%S}|} code) with
+      | Error (R.Server_error { error }) -> check string "code" code error
+      | Ok _ | Error (R.Rate_limited _ | R.Rejected _ | R.Transport _) ->
+        failf "%s may have applied, so it is Server_error" code)
+    [ "fatal_error"; "internal_error" ];
+  match parse {|{"ok":false,"error":"channel_not_found"}|} with
+  | Error (R.Rejected { error }) -> check string "code" "channel_not_found" error
+  | Ok _ | Error (R.Rate_limited _ | R.Server_error _ | R.Transport _) ->
+    fail "any other code applied nothing, so it is Rejected"
+
 let () =
   run "Slack_rest_client"
     [
+      ( "add_reaction",
+        [
+          test_case "fatal and internal codes may have applied" `Quick
+            test_parse_add_reaction_response_splits_partial_codes;
+        ] );
       ( "conversations_history",
         [
           test_case "percent-encodes base64 cursor" `Quick

@@ -1269,7 +1269,8 @@ export function snapshotUnavailableReason(obs: Observed<unknown>): string | null
 export function localUtcOffsetMin(): number {
   const raw = -new Date().getTimezoneOffset()
   if (!Number.isFinite(raw)) return 0
-  return Math.max(-840, Math.min(840, Math.trunc(raw)))
+  const clamped = Math.max(-840, Math.min(840, Math.trunc(raw)))
+  return clamped === 0 ? 0 : clamped
 }
 
 // ── Strict Wire Decoders (distinguish omitted optional fields from malformed non-arrays) ──

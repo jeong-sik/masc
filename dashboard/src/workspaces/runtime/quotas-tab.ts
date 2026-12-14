@@ -13,7 +13,7 @@
  *   that a re-read failed and when the last one succeeded (D11,
  *   quotas-freshness.ts). Operator accounts (GET /api/v1/runtime/accounts), their
  *   usage history (GET /api/v1/dashboard/provider-usage-history?days=1|7|14)
- *   and the metrics are Admin reads (operator-accounts-read.ts), so a member
+ *   and the metrics (GraphQL Query.runtimeMetrics) are Admin reads (operator-accounts-read.ts), so a member
  *   has the now tab alone.
  * - Keys and CLI logins are not managed here: a member's own in Account →
  *   제공자 계정, the host's in Settings → Providers & Models (credentialsPath).
@@ -27,11 +27,14 @@ import type {
   QuotasTabKeeperCostsQuery,
   QuotasTabKeeperCostsQuery$data,
 } from '../../__generated__/QuotasTabKeeperCostsQuery.graphql'
+import type {
+  QuotasTabRuntimeMetricsQuery,
+  QuotasTabRuntimeMetricsQuery$data,
+} from '../../__generated__/QuotasTabRuntimeMetricsQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import {
-  apiGet,
   authSession,
   canAccessAdmin,
   canAccessMemberWorkspace,
@@ -62,9 +65,11 @@ import {
   RUNTIME_ACCOUNTS_TOPICS,
 } from './operator-accounts-read'
 import {
-  decodeRuntimeMetrics24h,
   enrichQuotaScopes,
   type EnrichedQuotaScope,
+  type PairedCacheInput,
+  type RuntimeCallMetricRow,
+  type RuntimeMetricBucket,
   type RuntimeMetrics24hSnapshot,
 } from './quota-scope-view'
 import type { QuotasOverviewProps } from './quotas-overview'
@@ -89,9 +94,9 @@ import {
 } from './types'
 import { parseQuotasView, QUOTAS_VIEWS, quotasPath, ROUTE, type QuotasView } from '../../routes/paths'
 
-/** Distinct from Efficiency's REST `'runtime:keeper-costs:24h'` cache key so
- *  Quotas's GraphQL `Query.keeperCosts` read (which does not carry `p95_latency_ms`
- *  yet) never overwrites Efficiency's REST entry. */
+/** Distinct from Efficiency's `'runtime:keeper-costs:24h'` cache key so
+ *  Quotas's narrower `Query.keeperCosts` selection (without `p95_latency_ms`)
+ *  never overwrites Efficiency's full entry. */
 const QUOTAS_KEEPER_COSTS_KEY = 'runtime:quotas:keeper-costs:24h'
 
 const quotasTabKeeperCostsQuery = graphql`
@@ -145,6 +150,185 @@ function mapQuotasKeeperCosts(
       p95_latency_ms: null,
     })),
   })
+}
+
+const quotasTabRuntimeMetricsQuery = graphql`
+  query QuotasTabRuntimeMetricsQuery {
+    runtimeMetrics {
+      __typename
+      ... on RuntimeMetricsReady {
+        observedAt
+        windowMinutes
+        bucketMinutes
+        attributedEntries
+        attributedReadings
+        unattributedEntries
+        runtimes {
+          runtimeId
+          entryCount
+          readingCount
+          errorCount
+          totalInputTokens
+          totalOutputTokens
+          cachedInput {
+            inputTokens
+            cacheReadTokens
+            sampleCount
+          }
+          totalCostUsd
+          p50LatencyMs
+          p95LatencyMs
+          buckets {
+            tsStart
+            entryCount
+            errorCount
+            inputTokens
+            outputTokens
+            cacheReadTokens
+            cachedInput {
+              inputTokens
+              cacheReadTokens
+              sampleCount
+            }
+          }
+        }
+      }
+      ... on RuntimeMetricsUnavailable {
+        cause
+      }
+    }
+  }
+`
+
+function nonNegativeInt(val: number | null | undefined): number {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : 0
+}
+
+function countOrNull(val: number | null | undefined): number | null {
+  return typeof val === 'number' && Number.isFinite(val) && val >= 0 ? Math.trunc(val) : null
+}
+
+function finiteOrNull(val: number | null | undefined): number | null {
+  return typeof val === 'number' && Number.isFinite(val) ? val : null
+}
+
+function mapRelayPairedCacheInput(
+  raw: { readonly inputTokens: number; readonly cacheReadTokens: number; readonly sampleCount: number } | null | undefined,
+): PairedCacheInput | null {
+  if (!raw) return null
+  const input = countOrNull(raw.inputTokens)
+  const cacheRead = countOrNull(raw.cacheReadTokens)
+  const samples = countOrNull(raw.sampleCount)
+  if (input === null || cacheRead === null || samples === null) return null
+  return { input_tokens: input, cache_read_tokens: cacheRead, sample_count: samples }
+}
+
+function mapQuotasRuntimeMetrics(
+  data: QuotasTabRuntimeMetricsQuery$data['runtimeMetrics'] | null | undefined,
+): Result<RuntimeMetrics24hSnapshot, ApiError> {
+  if (!data) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_runtime_metrics',
+      message: 'Query.runtimeMetrics 응답이 비었습니다.',
+      retryable: false,
+    })
+  }
+  switch (data.__typename) {
+    case 'RuntimeMetricsReady': {
+      if (!Array.isArray(data.runtimes)) {
+        return err({
+          kind: 'decode',
+          status: 200,
+          code: 'invalid_runtime_metrics',
+          message: 'Query.runtimeMetrics: "runtimes" 는 배열이어야 합니다.',
+          retryable: false,
+        })
+      }
+      const runtimes: RuntimeCallMetricRow[] = []
+      for (const item of data.runtimes) {
+        const runtimeId = typeof item.runtimeId === 'string' && item.runtimeId.trim().length > 0
+          ? item.runtimeId.trim()
+          : null
+        if (!runtimeId) continue
+        const buckets: RuntimeMetricBucket[] = []
+        if (Array.isArray(item.buckets)) {
+          for (const b of item.buckets) {
+            const start = finiteOrNull(b.tsStart)
+            if (start === null) continue
+            buckets.push({
+              ts_start: start,
+              entry_count: nonNegativeInt(b.entryCount),
+              error_count: nonNegativeInt(b.errorCount),
+              input_tokens: countOrNull(b.inputTokens),
+              output_tokens: countOrNull(b.outputTokens),
+              cache_read_tokens: countOrNull(b.cacheReadTokens),
+              cached_input: mapRelayPairedCacheInput(b.cachedInput),
+            })
+          }
+        }
+        runtimes.push({
+          runtime_id: runtimeId,
+          entry_count: nonNegativeInt(item.entryCount),
+          reading_count: nonNegativeInt(item.readingCount),
+          error_count: nonNegativeInt(item.errorCount),
+          total_input_tokens: finiteOrNull(item.totalInputTokens),
+          total_output_tokens: finiteOrNull(item.totalOutputTokens),
+          cached_input: mapRelayPairedCacheInput(item.cachedInput),
+          total_cost_usd: finiteOrNull(item.totalCostUsd),
+          p50_latency_ms: finiteOrNull(item.p50LatencyMs),
+          p95_latency_ms: finiteOrNull(item.p95LatencyMs),
+          buckets,
+        })
+      }
+      return ok({
+        state: 'ready',
+        windowMinutes: nonNegativeInt(data.windowMinutes) || 1440,
+        bucketMinutes: nonNegativeInt(data.bucketMinutes),
+        observedAt: finiteOrNull(data.observedAt) ?? 0,
+        attributedEntries: nonNegativeInt(data.attributedEntries),
+        attributedReadings: nonNegativeInt(data.attributedReadings),
+        unattributedEntries: nonNegativeInt(data.unattributedEntries),
+        runtimes,
+      })
+    }
+    case 'RuntimeMetricsUnavailable': {
+      let reason: string
+      switch (data.cause) {
+        case 'DIRECTORY_UNAVAILABLE':
+          reason = 'directory_unavailable'
+          break
+        case 'FILES_UNREADABLE':
+          reason = 'files_unreadable'
+          break
+        case 'ROWS_INVALID':
+          reason = 'rows_invalid'
+          break
+        default: {
+          const _: '%future added value' = data.cause
+          return err({
+            kind: 'decode',
+            status: 200,
+            code: 'invalid_runtime_metrics',
+            message: `알 수 없는 RuntimeMetricsUnavailableCause 값: ${String(_)}`,
+            retryable: false,
+          })
+        }
+      }
+      return ok({ state: 'unavailable', reason })
+    }
+    default: {
+      const _: '%other' = data.__typename
+      return err({
+        kind: 'decode',
+        status: 200,
+        code: 'invalid_runtime_metrics',
+        message: `알 수 없는 RuntimeMetricsObservation 분기: ${String(_)}`,
+        retryable: false,
+      })
+    }
+  }
 }
 
 const QUOTAS_VIEW_LABEL: Readonly<Record<QuotasView, string>> = {
@@ -268,10 +452,15 @@ export function QuotasTab(props: WorkspaceViewProps) {
         loadSetupInventory(reason),
         resourceCache.fetch<RuntimeMetrics24hSnapshot>(
           'runtime:metrics:24h',
-          (signal) => apiGet<RuntimeMetrics24hSnapshot>('/api/v1/runtime/metrics', {
-            signal,
-            decode: decodeRuntimeMetrics24h,
-          }),
+          async (signal) => {
+            const res = await fetchRelayQuery<QuotasTabRuntimeMetricsQuery>(
+              quotasTabRuntimeMetricsQuery,
+              {},
+              { signal },
+            )
+            if (!res.ok) return res
+            return mapQuotasRuntimeMetrics(res.value.runtimeMetrics)
+          },
           { ttlMs: 30_000, topics: ['runtime_metrics', 'model_metrics', 'telemetry'], reason },
         ),
         resourceCache.fetch<KeeperCostsPayload>(

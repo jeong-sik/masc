@@ -40,6 +40,10 @@ import type {
   ToolsTabSkillsQuery,
   ToolsTabSkillsQuery$data,
 } from '../../__generated__/ToolsTabSkillsQuery.graphql'
+import type {
+  ToolsTabToolSeriesQuery,
+  ToolsTabToolSeriesQuery$data,
+} from '../../__generated__/ToolsTabToolSeriesQuery.graphql'
 import { fetchRelayQuery } from '../../core/relay-environment'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
@@ -110,6 +114,7 @@ import {
   snapshotUnavailableReason,
   toObservedNumber,
   type DashboardToolRow,
+  type ToolMetricStat,
   type ToolMetricsSeriesPayload,
   type WorkspaceViewProps,
 } from './types'
@@ -555,6 +560,134 @@ async function fetchSkillsCatalog(signal: AbortSignal): Promise<Result<SkillsApi
   return mapSkillsCatalogData(res.value.skills)
 }
 
+const toolsTabToolSeriesQuery = graphql`
+  query ToolsTabToolSeriesQuery(
+    $bucket: ToolSeriesWidth!
+    $sinceHours: Int
+    $utcOffsetMin: Int
+  ) {
+    toolSeries(
+      bucket: $bucket
+      sinceHours: $sinceHours
+      utcOffsetMin: $utcOffsetMin
+    ) {
+      generatedAt
+      windowSince
+      total {
+        callCount
+        failureCount
+        failureClasses {
+          dependencyUnavailable
+          policyRejection
+          runtimeFailure
+          workflowRejection
+          operatorCancelled
+        }
+        failureUnclassifiedCount
+        deferredCount
+        totalMs
+        p50Ms
+        p95Ms
+        maxMs
+      }
+      buckets {
+        start
+        callCount
+        failureCount
+        failureClasses {
+          dependencyUnavailable
+          policyRejection
+          runtimeFailure
+          workflowRejection
+          operatorCancelled
+        }
+        failureUnclassifiedCount
+        deferredCount
+        totalMs
+        p50Ms
+        p95Ms
+        maxMs
+      }
+      topByTime {
+        name
+        usage {
+          callCount
+          failureCount
+          failureClasses {
+            dependencyUnavailable
+            policyRejection
+            runtimeFailure
+            workflowRejection
+            operatorCancelled
+          }
+          failureUnclassifiedCount
+          deferredCount
+          totalMs
+          p50Ms
+          p95Ms
+          maxMs
+        }
+      }
+    }
+  }
+`
+
+type RelayToolsToolStat = ToolsTabToolSeriesQuery$data['toolSeries']['total']
+
+function mapToolsToolStat(s: RelayToolsToolStat): ToolMetricStat {
+  return {
+    call_count: s.callCount,
+    failure_count: s.failureCount,
+    failure_classes: {
+      dependency_unavailable: s.failureClasses.dependencyUnavailable,
+      policy_rejection: s.failureClasses.policyRejection,
+      runtime_failure: s.failureClasses.runtimeFailure,
+      workflow_rejection: s.failureClasses.workflowRejection,
+      operator_cancelled: s.failureClasses.operatorCancelled,
+    },
+    failure_unclassified_count: s.failureUnclassifiedCount,
+    deferred_count: s.deferredCount,
+    total_ms: s.totalMs,
+    p50_ms: s.p50Ms ?? null,
+    p95_ms: s.p95Ms ?? null,
+    max_ms: s.maxMs ?? null,
+  }
+}
+
+function mapToolsToolSeries(
+  data: ToolsTabToolSeriesQuery$data['toolSeries'] | null | undefined,
+  bucket: 'hour' | 'day',
+): Result<ToolMetricsSeriesPayload, ApiError> {
+  if (!data || !data.total || !Array.isArray(data.buckets) || !Array.isArray(data.topByTime)) {
+    return err({
+      kind: 'decode',
+      status: 200,
+      code: 'invalid_tool_series',
+      message: 'Query.toolSeries: "buckets" 는 배열이어야 합니다.',
+      retryable: false,
+    })
+  }
+  return ok({
+    generated_at: data.generatedAt,
+    window: {
+      since: data.windowSince,
+      until: data.generatedAt,
+      bucket,
+      bucket_seconds: bucket === 'hour' ? 3600 : 86_400,
+    },
+    tool: null,
+    total: mapToolsToolStat(data.total),
+    buckets: data.buckets.map((b) => ({
+      start: b.start,
+      ...mapToolsToolStat(b),
+    })),
+    top_by_time: data.topByTime.map((row) => ({
+      name: row.name,
+      ...mapToolsToolStat(row.usage),
+    })),
+  })
+}
+
 interface KeeperOAuthProviderRow {
   readonly provider: string
   readonly provider_label?: string
@@ -894,10 +1027,19 @@ export function ToolsTab({ onInspect }: WorkspaceViewProps) {
     if (!canAccessMemberWorkspace(authSession.peek())) return Promise.resolve(null)
     return resourceCache.fetch<ToolMetricsSeriesPayload>(
       seriesKey,
-      (signal) => apiGet<ToolMetricsSeriesPayload>(
-        `/api/v1/tool-metrics/series?since_hours=${sinceHours}&bucket=${bucket}&utc_offset_min=${utcOffsetMin}`,
-        { signal, decode: decodeToolMetricsSeriesPayload },
-      ),
+      async (signal) => {
+        const res = await fetchRelayQuery<ToolsTabToolSeriesQuery>(
+          toolsTabToolSeriesQuery,
+          {
+            bucket: bucket === 'hour' ? 'HOUR' : 'DAY',
+            sinceHours,
+            utcOffsetMin,
+          },
+          { signal },
+        )
+        if (!res.ok) return res
+        return mapToolsToolSeries(res.value.toolSeries, bucket)
+      },
       { ttlMs: 15_000, topics: ['tool_metrics', 'tools'], reason },
     )
   }

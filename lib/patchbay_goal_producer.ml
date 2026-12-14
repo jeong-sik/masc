@@ -6,13 +6,7 @@ module StringMap = Set_util.StringMap
 (* Every log line of this module starts with its name. *)
 let warn fmt = Log.Keeper.warn ("patchbay_goal_producer: " ^^ fmt)
 
-type refused_row = {
-  event_id : string;
-  error : Patchbay_runtime.emit_error;
-}
-
 type hold_reason =
-  | Engine_refused_row of refused_row
   | Ledger_unreadable of string
   | Pass_raised of string
 
@@ -23,13 +17,11 @@ type held = {
 
 (* The tag a held reason is written under. *)
 type hold_kind =
-  | Kind_engine_refused_row
   | Kind_ledger_unreadable
   | Kind_pass_raised
 [@@deriving enumerate]
 
 let hold_kind_to_string = function
-  | Kind_engine_refused_row -> "engine_refused_row"
   | Kind_ledger_unreadable -> "ledger_unreadable"
   | Kind_pass_raised -> "pass_raised"
 
@@ -37,14 +29,12 @@ let hold_kind_of_string raw =
   List.find_opt (fun kind -> String.equal (hold_kind_to_string kind) raw) all_of_hold_kind
 
 let hold_kind = function
-  | Engine_refused_row _ -> Kind_engine_refused_row
   | Ledger_unreadable _ -> Kind_ledger_unreadable
   | Pass_raised _ -> Kind_pass_raised
 
 (* What the producer has read. [goals] holds what [Source.route] carries from
-   row to row for each Goal; [held] says why the last pass stopped: the row
-   the engine refused, the one the cursor stands before, or a ledger read or
-   a pass that failed. *)
+   row to row for each Goal; [held] says why the last pass stopped: a ledger
+   read or a pass that failed. *)
 type file = {
   cursor : Cursor.t;
   goals : Source.memory StringMap.t;
@@ -54,14 +44,10 @@ type file = {
 type error =
   | File_unusable of string
   | Ledger_unusable of Source.error
-  | Engine_refused of { event_id : string; error : Patchbay_runtime.emit_error }
 
 let error_to_string = function
   | File_unusable detail -> detail
   | Ledger_unusable error -> Source.error_to_string error
-  | Engine_refused { event_id; error } ->
-      Printf.sprintf "the engine refused the event of %s: %s" event_id
-        (Patchbay_runtime.emit_error_to_string error)
 
 let equal_memory (a : Source.memory) (b : Source.memory) =
   a.last_measurement = b.last_measurement
@@ -74,12 +60,8 @@ let equal_memory (a : Source.memory) (b : Source.memory) =
 
 let equal_reason a b =
   match (a, b) with
-  | Engine_refused_row a, Engine_refused_row b ->
-      String.equal a.event_id b.event_id
-      && Patchbay_runtime.equal_emit_refusal a.error.refusal b.error.refusal
-      && String.equal a.error.detail b.error.detail
   | Ledger_unreadable a, Ledger_unreadable b | Pass_raised a, Pass_raised b -> String.equal a b
-  | (Engine_refused_row _ | Ledger_unreadable _ | Pass_raised _), _ -> false
+  | (Ledger_unreadable _ | Pass_raised _), _ -> false
 
 let equal_held a b = equal_reason a.reason b.reason && Float.equal a.since b.since
 
@@ -105,8 +87,6 @@ module Field = struct
   let content_digest = "content_digest"
   let criterion_revision = "criterion_revision"
   let verdict = "verdict"
-  let event_id = "event_id"
-  let refusal = "refusal"
   let detail = "detail"
   let since = "since"
 end
@@ -132,19 +112,13 @@ let memory_to_yojson ({ outside_move; last_review; last_measurement } : Source.m
     ] @ observation)
 
 let held_to_yojson { reason; since } : Yojson.Safe.t =
-  let fields =
-    match reason with
-    | Engine_refused_row { event_id; error } ->
-        [
-          (Field.event_id, `String event_id);
-          (Field.refusal, `String (Patchbay_runtime.emit_refusal_to_string error.refusal));
-          (Field.detail, `String error.detail);
-        ]
-    | Ledger_unreadable detail | Pass_raised detail -> [ (Field.detail, `String detail) ]
-  in
+  let (Ledger_unreadable detail | Pass_raised detail) = reason in
   `Assoc
-    (((Field.kind, `String (hold_kind_to_string (hold_kind reason))) :: fields)
-    @ [ (Field.since, `Float since) ])
+    [
+      (Field.kind, `String (hold_kind_to_string (hold_kind reason)));
+      (Field.detail, `String detail);
+      (Field.since, `Float since);
+    ]
 
 let file_to_yojson { cursor; goals; held } : Yojson.Safe.t =
   `Assoc
@@ -259,18 +233,12 @@ let string_field ~what : Yojson.Safe.t -> (string, string) result = function
   | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `List _ | `Assoc _ ->
       Error (what ^ " must be a string")
 
-let refusal_of_yojson json =
-  let* raw = string_field ~what:Field.refusal json in
-  match Patchbay_runtime.emit_refusal_of_string raw with
-  | Some refusal -> Ok refusal
-  | None -> Error (Printf.sprintf "%s %S is not an engine refusal" Field.refusal raw)
-
 let since_of_yojson : Yojson.Safe.t -> (float, string) result = function
   | `Float since when Float.is_finite since -> Ok since
   | `Float _ | `Null | `Bool _ | `Int _ | `Intlit _ | `String _ | `List _ | `Assoc _ ->
       Error (Field.since ^ " must be a finite number")
 
-(* Each kind has its own fields, and only those. *)
+(* A held reason has exactly these fields. *)
 let held_of_yojson (json : Yojson.Safe.t) =
   let* raw_kind =
     match json with
@@ -295,20 +263,6 @@ let held_of_yojson (json : Yojson.Safe.t) =
         Ok { reason = make detail; since })
   in
   match kind with
-  | Kind_engine_refused_row ->
-      object_with ~what:Field.held
-        [ Field.kind; Field.event_id; Field.refusal; Field.detail; Field.since ]
-        json
-        (fun field ->
-          let* event_id = Result.bind (field Field.event_id) (event_id_of ~what:Field.event_id) in
-          let* refusal = Result.bind (field Field.refusal) refusal_of_yojson in
-          let* detail = detail field in
-          let* since = since field in
-          Ok
-            {
-              reason = Engine_refused_row { event_id; error = { Patchbay_runtime.refusal; detail } };
-              since;
-            })
   | Kind_ledger_unreadable -> with_detail (fun detail -> Ledger_unreadable detail)
   | Kind_pass_raised -> with_detail (fun detail -> Pass_raised detail)
 
@@ -403,13 +357,11 @@ let envelope_of (signal : Source.signal) =
        })
 
 (* The same stop again keeps the time it began, so a pass that meets it again
-   finds nothing new to write: a refusal of the same row, or another failure
-   of the same kind. *)
+   finds nothing new to write: another failure of the same kind. *)
 let continues previous reason =
   match (previous, reason) with
-  | Engine_refused_row previous, Engine_refused_row next -> String.equal previous.event_id next.event_id
   | Ledger_unreadable _, Ledger_unreadable _ | Pass_raised _, Pass_raised _ -> true
-  | (Engine_refused_row _ | Ledger_unreadable _ | Pass_raised _), _ -> false
+  | (Ledger_unreadable _ | Pass_raised _), _ -> false
 
 let hold ~now reason = function
   | Some held when continues held.reason reason -> { held with reason }
@@ -426,24 +378,31 @@ let note ~path ~now reason =
           let next = { file with held = Some (hold ~now reason file.held) } in
           if equal_file file next then Ok () else unusable (save path next))
 
-(* The engine routes the row's event and saves its state, and then the file
-   is saved. When the engine refuses, the file keeps the cursor before the
-   row ([before]) and says why. *)
-let ring ~config ~now ~path ~on_disk ~before ~raw_line next (signal : Source.signal) =
-  if_unmoved ~path ~on_disk (fun current ->
-      let event = envelope_of signal in
-      let* goal_input = unusable (Patchbay_goal_input.make ~event ~row:raw_line) in
-      match Patchbay_runtime.emit_goal_row ~config ~now ~goal_input event with
+(* The row's event is routed, and then the file is saved. A settled refusal
+   (such as a Keeper whose shutdown holds its intake) leaves a line in the
+   passage record and the cursor moves past the row. While the server shuts
+   down, while a patch could not be read, or when a receiver fails with a
+   retryable error (such as a queue storage or ledger read failure), the row
+   is not passed: [None], and the cursor stays where it is for the next pass
+   ({!Patchbay_runtime.emit_kept}). The rack shows a patch that could not be
+   read. *)
+let ring ~config ~now ~path ~on_disk next (signal : Source.signal) =
+  if_unmoved ~path ~on_disk (fun (_ : file option) ->
+      match
+        Patchbay_runtime.emit_kept ~config ~now ~happened_at:signal.recorded_at
+          (envelope_of signal)
+      with
+      | Error `Server_stopping -> Ok None
+      | Error (`Patches_unread detail) ->
+          warn "the row waits for the next pass: %s" detail;
+          Ok None
+      | Error (`Receiver_refused detail) ->
+          warn "a receiver refused the event, so the row waits for the next pass: %s"
+            detail;
+          Ok None
       | Ok effects ->
           let* () = unusable (save path next) in
-          Ok (Ok effects)
-      | Error error ->
-          let reason = Engine_refused_row { event_id = signal.event_id; error } in
-          let stopped = { before with held = Some (hold ~now reason before.held) } in
-          let* () =
-            if same_file current (Some stopped) then Ok () else unusable (save path stopped)
-          in
-          Ok (Error (Engine_refused { event_id = signal.event_id; error })))
+          Ok (Some effects))
 
 let read_step ~ledger_path window (at : file) =
   match Source.read window (Some at.cursor) with
@@ -465,12 +424,6 @@ let remember goals goal_id = function
   | Source.Remember memory -> StringMap.add goal_id memory goals
 
 let catch_up ~(config : Workspace.config) ?now () =
-  (* The engine already owns these effects. Recovery is independent of new
-     ledger rows or enabled patches. A malformed state still goes through
-     the row-specific refusal path when this pass reaches a row that rings. *)
-  (match Patchbay_runtime.retry_pending_deliveries ~config with
-   | Ok () -> ()
-   | Error error -> warn "pending delivery recovery: %s" (Patchbay_runtime.emit_error_to_string error));
   let now = match now with Some now -> now | None -> Time_compat.now () in
   let path = file_path config in
   let ledger_path = Goal_store.goal_events_path config in
@@ -509,7 +462,7 @@ let catch_up ~(config : Workspace.config) ?now () =
           match saved with
           | Unmoved () -> Ok (List.rev dispatched)
           | Moved -> pass dispatched)
-    | Ok (Source.Row { row; raw_line; after }) -> (
+    | Ok (Source.Row { row; after }) -> (
         let routed = Source.route ~memory:(memory_of at row.goal_id) row in
         let next =
           { cursor = after; goals = remember at.goals row.goal_id routed.memory; held = None }
@@ -517,11 +470,15 @@ let catch_up ~(config : Workspace.config) ?now () =
         match routed.signal with
         | None -> walk ~on_disk ~at:next dispatched
         | Some signal -> (
-            let* rung = ring ~config ~now ~path ~on_disk ~before:at ~raw_line next signal in
+            let* rung = ring ~config ~now ~path ~on_disk next signal in
             match rung with
-            | Unmoved (Ok effects) ->
+            | Unmoved (Some effects) ->
                 walk ~on_disk:(Some next) ~at:next (List.rev_append effects dispatched)
-            | Unmoved (Error error) -> Error error
+            | Unmoved None ->
+                (* The server is shutting down, or a patch could not be read.
+                   The pass ends here, with the file as the last row that
+                   rang left it. *)
+                Ok (List.rev dispatched)
             | Moved -> pass dispatched))
   in
   pass []
@@ -572,8 +529,7 @@ let pass ~config =
 let start ~sw ~(config : Workspace.config) =
   let t = { asks = Eio.Stream.create 1; asked = Atomic.make false } in
   (* Every ledger write asks, whichever workspace it was for: a pass that
-     finds no new row takes neither the producer's lock nor the engine's,
-     and writes nothing. *)
+     finds no new row takes no lock and writes nothing. *)
   let unsubscribe = Goal_event_observation.subscribe (fun ~base_path:_ -> wake t) in
   Eio.Switch.on_release sw unsubscribe;
   wake t;

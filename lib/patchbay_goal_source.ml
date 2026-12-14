@@ -111,7 +111,7 @@ let ledger_window ~path ~from ~with_previous =
       Error (Ledger_unreadable (Fs_compat.Private_jsonl_rows.error_to_string error))
 
 type step =
-  | Row of { row : Goal_event_row.ledger_row; raw_line : string; after : Cursor.t }
+  | Row of { row : Goal_event_row.ledger_row; after : Cursor.t }
   | End of { cursor : Cursor.t }
 
 (* A producer without a cursor starts just after the last complete line. *)
@@ -164,7 +164,7 @@ let forward ~cursor ~at = function
   | Some (line, row_end) ->
       let after = Cursor.after_line ~position:row_end line in
       (match Goal_event_row.ledger_row_of_line line with
-       | Ok row -> Ok (Row { row; raw_line = line; after })
+       | Ok row -> Ok (Row { row; after })
        | Error detail -> Error (Malformed_row { position = at; detail }))
 
 let step (window : window_reader) cursor =
@@ -242,6 +242,7 @@ let review_standing memory ~criterion_revision =
 type signal = {
   event_id : string;
   goal_id : string;
+  recorded_at : float;
   fact : goal_fact;
   revision_digest : string;
   actor : string option;
@@ -316,6 +317,7 @@ let after_phase phase memory =
 let rings (row : Goal_event_row.ledger_row) ~fact ~phase ~criterion_revision ~actor memory =
   { event_id = row.event_id
   ; goal_id = row.goal_id
+  ; recorded_at = row.recorded_at
   ; fact
   ; revision_digest =
       (let phase_digest = revision_digest ~goal_id:row.goal_id ~phase ~criterion_revision

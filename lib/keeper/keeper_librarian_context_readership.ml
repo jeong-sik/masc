@@ -65,7 +65,7 @@ let check reader (stimulus : Keeper_event_queue.stimulus) =
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ -> Ok ()
+  | Tool_result_ready _ | Owned_job_completed _ | Patchbay_event _ -> Ok ()
 
 let can_project reader stimulus = Result.is_ok (check reader stimulus)
 

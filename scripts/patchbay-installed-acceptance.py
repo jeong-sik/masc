@@ -227,12 +227,9 @@ try:
                   'binary_sha256': digest(installed), 'server_exits': [], 'passed': False}
         manifest['runs'].append(record)
         save_manifest()
-        state = config / 'patchbay-state.json'
-        obsolete = b'{"version":2}\n'
         for phase in ('preset', 'refusals'):
             # Inject only while the original server is stopped. No racing writer.
             if phase == 'refusals':
-                state.write_bytes(obsolete)
                 patch_dir = config / 'patches'
                 patch_dir.mkdir(exist_ok=True)
                 # A tick has a real producer. A failed port on the same schedule does not.
@@ -295,10 +292,6 @@ try:
                                                    'stopped': server.poll() is not None})
                     save_manifest()
                 require(server.returncode == 0, 'server did not exit cleanly')
-            if phase == 'refusals':
-                require(state.read_bytes() == obsolete, 'v2 state was rewritten')
-                record['v2_bytes_unchanged'] = True
-                record['v2_sha256'] = digest(state)
         record['passed'] = True
         save_manifest()
     manifest['stage'] = 'complete'

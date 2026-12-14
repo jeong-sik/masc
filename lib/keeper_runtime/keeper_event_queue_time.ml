@@ -15,4 +15,5 @@ let finite (event : Q.stimulus) =
      | Bootstrap | Tool_result_ready _ | Fusion_completed _ | Connector_attention _
      | Hitl_resolved _ | Ask_answered _ | Completion_authority_rejected _
      | Task_cancelled _ | Workspace_message _ | Delegate_completed _
-     | Composition_completed _ | Owned_job_completed _ | Task_outcome _ -> true
+     | Composition_completed _ | Owned_job_completed _ | Task_outcome _
+     | Patchbay_event _ -> true

@@ -29,6 +29,9 @@ type stimulus_kind =
   | Composition_completed
   | Owned_job_completed
   | Tool_result_ready
+  | Patchbay_event
+      (** A patchbay cable delivered an event to this Keeper
+          ({!Keeper_event_queue.Patchbay_event}). *)
 
 type reaction_kind =
   | Turn_started
@@ -86,9 +89,12 @@ val stimulus_kind_of_string : string -> stimulus_kind option
 
 val stimulus_payload_preview : Keeper_event_queue.stimulus_payload -> string
 (** One line that names what a queued stimulus is: its kind and the ids, or the
-    first 256 bytes of a Board title, that identify it. The ledger stores it as
-    [payload_preview]; a running turn is shown the same line for a row that
-    arrived while it ran ({!Keeper_arrived_stimuli}). *)
+    first 256 bytes of a Board title, that identify it. A patchbay event's
+    line is the first 256 bytes of its sentence and nothing else: the Keeper
+    reads this line, and the event id is patchbay structure it does not need.
+    The ledger stores the line as [payload_preview]; a running turn is shown
+    the same line for a row that arrived while it ran
+    ({!Keeper_arrived_stimuli}). *)
 
 val reaction_kind_of_string : string -> (reaction_kind, reaction_decode_error) result
 (** Closed inverse of {!reaction_kind_to_string}. Strings outside the current

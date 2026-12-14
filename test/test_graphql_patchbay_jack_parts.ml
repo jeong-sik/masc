@@ -45,6 +45,9 @@ let out_rows =
   [
     out_row "keeper:alice.out.all" keeper "ALL";
     out_row "keeper:alice.out.turn_closed" keeper "TURN_CLOSED";
+    out_row "keeper:alice.out.approval_requested" keeper "APPROVAL_REQUESTED";
+    out_row "group:builders.out.approval_approved" group "APPROVAL_APPROVED";
+    out_row "keeper:alice.out.approval_rejected" keeper "APPROVAL_REJECTED";
     out_row "domain:tasks.out.task_submitted" tasks "TASK_SUBMITTED";
     out_row "domain:tasks.out.task_created" tasks "TASK_CREATED";
     out_row "domain:tasks.out.task_claimed" tasks "TASK_CLAIMED";
@@ -54,7 +57,6 @@ let out_rows =
     out_row "domain:verifier.out.verdict_approved" verifier "VERDICT_APPROVED";
     out_row "domain:verifier.out.verdict_rejected" verifier "VERDICT_REJECTED";
     out_row "group:builders.out.all_idle" group "GROUP_ALL_IDLE";
-    out_row "keeper:alice.out.stalled" keeper "STALLED";
     out_row "goal:g-1.out.phase_changed" one_goal "GOAL_PHASE_CHANGED";
     out_row "goal:g-1.out.executing" one_goal "GOAL_EXECUTING";
     out_row "goal:g-1.out.verifying" one_goal "GOAL_VERIFYING";
@@ -106,7 +108,6 @@ let in_rows =
     in_row "addon:run-1/inst-1.in.refresh" addon "ADDON_REFRESH";
     in_row "addon:run-1/inst-1.in.act:send" addon "ADDON_ACT"
       ~argument:"send";
-    in_row "utility:pick.in.slot:left" pick "UTILITY_SLOT" ~argument:"left";
     in_row "utility:pick.in.trigger" pick "UTILITY_TRIGGER";
   ]
 

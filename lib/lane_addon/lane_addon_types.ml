@@ -270,6 +270,28 @@ let select_output ~instance_id selection (output : output) =
       {output with rows=List.filter (fun (row:row) -> List.mem row.lane_id identities) output.rows}
 let output_ports_to_json ports =
   `Assoc (List.map (fun (id, selection) -> id, output_selection_to_json selection) ports)
+let selected_rows ~instance_id selection (rows : row list) =
+  match selection with
+  | All_lanes -> rows
+  | Selected_lanes lanes ->
+      let identities = List.map (fun lane -> instance_id ^ "/" ^ lane) lanes in
+      List.filter (fun (row : row) -> List.mem row.lane_id identities) rows
+let same_row (a : row) (b : row) =
+  (* Every field is named here, so a field added to [row] stops the build
+     until it is compared below. [observed_at] is when the row was looked at:
+     a package may stamp it on every observation of a world that did not
+     change. *)
+  let ({ id; lane_id; kind; title; observed_at = _; subject_id; clock; actor;
+         fields; evidence; related_ids } : row) = a in
+  String.equal id b.id && String.equal lane_id b.lane_id && kind = b.kind
+  && String.equal title b.title && String.equal subject_id b.subject_id
+  && clock = b.clock && actor = b.actor
+  && Yojson.Safe.equal (`Assoc fields) (`Assoc b.fields)
+  && evidence = b.evidence && related_ids = b.related_ids
+let changed_outputs ~instance_id (ports : output_ports) ~committed ~next =
+  List.filter_map (fun (id, selection) ->
+    let select = selected_rows ~instance_id selection in
+    if List.equal same_row (select committed) (select next) then None else Some id) ports
 let package_to_json (p : package) =
   (* Every field is named here, so a field added to [package] stops the build
      until it is written below. A declaration revision and

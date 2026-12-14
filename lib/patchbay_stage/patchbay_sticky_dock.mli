@@ -69,7 +69,6 @@ type module_template =
   | Tpl_schedule
   | Tpl_addon
   | Tpl_tool
-  | Tpl_utility_join
   | Tpl_utility_gate
   | Tpl_utility_switch
 

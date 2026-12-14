@@ -12,7 +12,6 @@ type installed_addon = {
 
 type source =
   | Observer
-  | Stall_notice
   | Utility_output
   | Addon_output of string
   | Addon_action of string
@@ -20,7 +19,6 @@ type source =
 
 let source ({ owner; port } : FC.out_jack) =
   match port with
-  | FC.Out_stalled -> Stall_notice
   | FC.Out_utility_fire | FC.Out_switch_branch _ -> Utility_output
   | FC.Out_addon_output output_id -> Addon_output output_id
   | FC.Out_addon_action_completed action_id -> Addon_action action_id
@@ -31,7 +29,9 @@ let source ({ owner; port } : FC.out_jack) =
       | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
       | FC.Mod_utility _ ->
           Observer)
-  | FC.Out_turn_closed | FC.Out_task_submitted | FC.Out_task_created
+  | FC.Out_turn_closed | FC.Out_approval_requested
+  | FC.Out_approval_approved | FC.Out_approval_rejected
+  | FC.Out_task_submitted | FC.Out_task_created
   | FC.Out_task_claimed | FC.Out_task_started | FC.Out_task_done
   | FC.Out_task_cancelled | FC.Out_verdict_approved | FC.Out_verdict_rejected | FC.Out_group_all_idle
   | FC.Out_goal_phase_changed | FC.Out_goal_executing | FC.Out_goal_verifying
@@ -52,23 +52,9 @@ type place =
 
 (* A gate decided by its constants alone. Every other condition reads the
    world when a signal arrives, so it may open and may stay shut. *)
-let rec always_opens = function
-  | S.Gate_const open_ -> open_
-  | S.Gate_not inner -> never_opens inner
-  | S.Gate_all conditions -> List.for_all always_opens conditions
-  | S.Gate_goal_phase_is _ | S.Gate_group_has_idle _ | S.Gate_approval_clear ->
-      false
-
-and never_opens = function
-  | S.Gate_const open_ -> not open_
-  | S.Gate_not inner -> always_opens inner
-  | S.Gate_all conditions -> List.exists never_opens conditions
-  | S.Gate_goal_phase_is _ | S.Gate_group_has_idle _ | S.Gate_approval_clear ->
-      false
-
 let may_open = function
   | None -> true
-  | Some condition -> not (never_opens condition)
+  | Some condition -> not (S.gate_never_opens condition)
 
 (* The add-on [owner] names, when the server runs it. *)
 let installed_named ~installed (owner : FC.module_addr) =
@@ -110,7 +96,7 @@ let acts_asked_by (patch : Patchbay_toml.patch_doc) =
         | FC.In_keeper_inbox | FC.In_group_dispatch_one
         | FC.In_group_route_owner | FC.In_group_broadcast
         | FC.In_group_quorum _ | FC.In_fusion_deliberate | FC.In_addon_refresh
-        | FC.In_utility_slot _ | FC.In_utility_trigger ->
+        | FC.In_utility_trigger ->
             None)
       patch.cables
 
@@ -140,7 +126,6 @@ let rings ~installed ~kinds ~asks ~fired (jack : FC.out_jack) =
   &&
   match source jack with
   | Observer -> Patchbay_producer.produces jack
-  | Stall_notice -> true
   | Utility_output -> fired jack
   | Addon_output output_id ->
       declares ~installed jack (fun addon ->
@@ -192,7 +177,7 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     | `Fusion_seat {role=Fusion_input; preset; _} ->
         Hashtbl.add fusion_inputs (FC.slug_to_string preset) (FC.slug_to_string uid)
     | `Fusion_seat {role=(Fusion_panel _ | Fusion_first_judge _ | Fusion_final_judge | Fusion_output); _}
-    | `Gate _ | `Switch _ | `Join _ -> ()) utilities;
+    | `Gate _ | `Switch _ -> ()) utilities;
   let outgoing = Hashtbl.create (List.length cables) in
   let walk = Queue.create () in
   List.iter
@@ -200,14 +185,13 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
       match (source cable.from_jack, utility_id_of cable.from_jack.owner) with
       | Utility_output, Some utility_id -> Hashtbl.add outgoing utility_id cable
       | Utility_output, None -> ()
-      | ( ( Observer | Stall_notice | Addon_output _ | Addon_action _
+      | ( ( Observer | Addon_output _ | Addon_action _
           | Addon_any ),
           (Some _ | None) ) ->
           if may_open cable.gate && rings_alone cable.from_jack then
             Queue.add cable walk)
     cables;
   let triggered = Hashtbl.create (List.length utilities) in
-  let filled = Hashtbl.create (List.length cables) in
   let fired = Hashtbl.create (List.length utilities) in
   let passes_something utility_id (spec : S.utility_spec) =
     match spec with
@@ -215,9 +199,6 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
         Hashtbl.mem triggered utility_id && may_open (Some condition)
     | `Fusion_seat _ | `Switch (_ : (string * S.cable_filter) list) ->
         Hashtbl.mem triggered utility_id
-    | `Join slots ->
-        (not (List.is_empty slots))
-        && List.for_all (fun slot -> Hashtbl.mem filled (utility_id, slot)) slots
   in
   let arrive_utility utility_id port =
     match Hashtbl.find_opt specs utility_id with
@@ -225,7 +206,6 @@ let utilities_that_fire ~rings_alone ~utilities ~cables =
     | Some spec ->
         (match port with
         | FC.In_utility_trigger -> Hashtbl.replace triggered utility_id ()
-        | FC.In_utility_slot slot -> Hashtbl.replace filled (utility_id, slot) ()
         | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
         | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
         | FC.In_addon_refresh | FC.In_addon_act _ -> ());

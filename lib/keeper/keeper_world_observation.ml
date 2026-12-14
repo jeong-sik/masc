@@ -56,6 +56,16 @@ type pending_board_event_kind =
           verification id and authority provenance are the row; the approval
           fact itself needs no content store beyond the verdict record. *)
   | Task_cancelled of Keeper_event_queue.task_cancellation
+  | Work_event of {
+      sentence : string;
+      outcome : string option;
+      wake : Keeper_stimulus_wake_policy.stimulus_wake_policy;
+    }
+      (** A patchbay cable delivered an event to this Keeper
+          ({!Keeper_event_queue.Patchbay_event}). The row is the one sentence
+          about the Work, and [outcome] when the event is a deliberation's
+          end: what it concluded. [wake] is the cable's wake, read back from
+          the queued row's urgency. *)
 
 type pending_board_event =
   { event_kind : pending_board_event_kind
@@ -88,18 +98,21 @@ let same_board_event_identity (left : pending_board_event) (right : pending_boar
      | Board_vote_cast (_, left_vote), Board_vote_cast (_, right_vote) -> left_vote = right_vote
      | Ask_answered_row left, Ask_answered_row right ->
        left.answered_by = right.answered_by && left.answer_source_id = right.answer_source_id
+     (* The row's post id is the event. The sentence is wording and the wake
+        is the cable's choice; neither tells two events apart. *)
+     | Work_event _, Work_event _ -> true
      | ( ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
          | Owned_job_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
-         | Task_outcome _ | Task_cancelled _ )
+         | Task_outcome _ | Task_cancelled _ | Work_event _ )
        , ( Board_post_created _ | Board_post_updated _ | Board_comment_added _
          | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
          | Delegate_completed _ | Ask_answered_row _ | Composition_completed
          | Owned_job_completed _
          | Schedule_due _ | External_attention _ | Completion_authority_rejected _
-         | Task_outcome _ | Task_cancelled _ ) ) -> left.event_kind = right.event_kind
+         | Task_outcome _ | Task_cancelled _ | Work_event _ ) ) -> left.event_kind = right.event_kind
 ;;
 
 let is_board_activity_event (event : pending_board_event) =
@@ -128,7 +141,9 @@ let is_board_activity_event (event : pending_board_event) =
   (* Neither carries a Board post, so routing either here would count a
      non-existent post in [board_activity_count]. Each has its own renderer,
      as does the Task_outcome approval twin of the rejection. *)
-  | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ ->
+  | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
+  (* No Board post either, and its own renderer: one sentence per row. *)
+  | Work_event _ ->
     false
 ;;
 
@@ -139,7 +154,7 @@ let is_answered_ask_event (event : pending_board_event) =
   | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
   | Delegate_completed _ | Composition_completed | Owned_job_completed _
   | Schedule_due _ | External_attention _ | Completion_authority_rejected _
-  | Task_outcome _ | Task_cancelled _ -> false
+  | Task_outcome _ | Task_cancelled _ | Work_event _ -> false
 ;;
 
 let is_board_context_event event =
@@ -162,7 +177,8 @@ let is_scheduled_automation_event (event : pending_board_event) =
   | External_attention _
   | Completion_authority_rejected _
   | Task_outcome _
-  | Task_cancelled _ -> false
+  | Task_cancelled _
+  | Work_event _ -> false
 ;;
 
 let is_completion_authority_rejection_event (event : pending_board_event) =
@@ -181,7 +197,8 @@ let is_completion_authority_rejection_event (event : pending_board_event) =
   | Schedule_due _
   | External_attention _
   | Task_outcome _
-  | Task_cancelled _ -> false
+  | Task_cancelled _
+  | Work_event _ -> false
 ;;
 
 (* The approval twin. Like the rejection it is its own system-LLM boundary
@@ -202,7 +219,8 @@ let is_task_outcome_event (event : pending_board_event) =
   | Schedule_due _
   | External_attention _
   | Completion_authority_rejected _
-  | Task_cancelled _ -> false
+  | Task_cancelled _
+  | Work_event _ -> false
 ;;
 
 (* A cancellation of a Task this Keeper authored. Kept off the Board Activity
@@ -224,7 +242,8 @@ let is_task_cancellation_event (event : pending_board_event) =
   | Schedule_due _
   | External_attention _
   | Completion_authority_rejected _
-  | Task_outcome _ -> false
+  | Task_outcome _
+  | Work_event _ -> false
 ;;
 
 type scheduled_automation_action =
@@ -374,6 +393,7 @@ type turn_reason = Keeper_world_observation_turn_types.turn_reason =
   | Task_outcome_pending
   | Task_cancellation_pending
   | Workspace_message_pending
+  | Work_event_pending
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due
@@ -1216,6 +1236,38 @@ let pending_board_event_of_task_outcome
   }
 ;;
 
+let work_event_actor = "work_event"
+
+(* The row a patchbay cable delivered. The sentence already says which Task
+   or Goal, what changed and who did it, so there is no title and no author to
+   render beside it. A deliberation's end also carries its outcome. *)
+let pending_board_event_of_patchbay_event
+      ~post_id
+      ~(arrived_at : float)
+      ~(urgency : Keeper_event_queue.urgency)
+      (event : Keeper_event_queue.patchbay_event)
+  : pending_board_event
+  =
+  { event_kind =
+      Work_event
+        { sentence = event.pe_sentence
+        ; outcome = event.pe_outcome
+        ; wake = Keeper_stimulus_wake_policy.stimulus_wake_policy_of_urgency urgency
+        }
+  ; post_id
+  ; author = work_event_actor
+  ; title = None
+  ; preview = Some event.pe_sentence
+  ; hearth = None
+  ; post_kind = Board.System_post
+  ; updated_at = arrived_at
+  ; explicit_mention = false
+  ; matched_targets = []
+  ; latest_external_author = None
+  ; latest_external_preview = None
+  }
+;;
+
 let pending_board_event_of_stimulus
       ~base_path
       ~(meta : keeper_meta)
@@ -1299,6 +1351,14 @@ let pending_board_event_of_stimulus
          (pending_board_event_of_task_cancellation
             ~arrived_at:stimulus.arrived_at
             cancellation))
+  | Keeper_event_queue.Patchbay_event event ->
+    Ok
+      (Some
+         (pending_board_event_of_patchbay_event
+            ~post_id:stimulus.post_id
+            ~arrived_at:stimulus.arrived_at
+            ~urgency:(Keeper_stimulus_wake_policy.effective_urgency stimulus)
+            event))
   | Keeper_event_queue.Delegate_completed dc ->
     Ok
       (Some
@@ -1902,6 +1962,7 @@ let keeper_cycle_decision
       | Task_outcome_pending
       | Task_cancellation_pending
       | Workspace_message_pending
+      | Work_event_pending
       | Deferred_runtime_lane_pending
       | Scheduled_autonomous_turn
       | Task_backlog _
@@ -1920,8 +1981,35 @@ let keeper_cycle_decision
       | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
       | Delegate_completed _ | Ask_answered_row _ | Composition_completed
       | Owned_job_completed _ | Schedule_due _ | External_attention _
-      | Completion_authority_rejected _ | Task_cancelled _ -> wakes, carried)
+      | Completion_authority_rejected _ | Task_cancelled _ | Work_event _ -> wakes, carried)
       (false, false) observation.pending_board_events
+  in
+  (* A patchbay cable chose its event's wake. [now] and [at_tick] rows are
+     reactive input. A [carry] row opens no turn of its own: like a carried
+     approval it is served at a due periodic boundary, and any turn that runs
+     for another reason shows it. *)
+  let work_event_wakes, work_event_carried =
+    List.fold_left (fun (wakes, carried) (event : pending_board_event) ->
+      match event.event_kind with
+      | Work_event { wake = Keeper_stimulus_wake_policy.Carry; _ } -> wakes, true
+      | Work_event
+          { wake = Keeper_stimulus_wake_policy.Now | Keeper_stimulus_wake_policy.At_tick; _ } ->
+        true, carried
+      | Board_post_created _ | Board_post_updated _ | Board_comment_added _
+      | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
+      | Delegate_completed _ | Ask_answered_row _ | Composition_completed
+      | Owned_job_completed _ | Schedule_due _ | External_attention _
+      | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _ -> wakes, carried)
+      (false, false) observation.pending_board_events
+  in
+  (* The law sees one carried input; the reasons name what was carried. On a
+     reaction the trigger list already names a waking work event, and one
+     turn names it once. *)
+  let carried_reasons ~reacting =
+    (if approval_carried then [ Task_outcome_pending ] else [])
+    @ (if work_event_carried && not (reacting && work_event_wakes)
+       then [ Work_event_pending ]
+       else [])
   in
   let add_observed_reason ~pending reason triggers =
     if pending && not (List.mem reason triggers) then triggers @ [ reason ] else triggers
@@ -1942,6 +2030,7 @@ let keeper_cycle_decision
          Completion_authority_rejection_pending
     |> add_observed_reason ~pending:approval_wakes Task_outcome_pending
     |> add_observed_reason ~pending:(has_pending_task_cancellation observation) Task_cancellation_pending
+    |> add_observed_reason ~pending:work_event_wakes Work_event_pending
   in
   let inputs : Cycle.inputs =
     { source; paused = meta.paused
@@ -1949,19 +2038,19 @@ let keeper_cycle_decision
     ; proactive_enabled = proactive_gate_enabled
     ; queued_schedule
     ; observed_schedule = observation.scheduled_automation.due_ready_count > 0
-    ; approval_carried
+    ; carried = approval_carried || work_event_carried
     }
   in
-  let reason_of_duty = function
-    | Cycle.Serve_schedule -> Some Scheduled_automation_due
-    | Carry_approval -> Some Task_outcome_pending
-    | Resume_lane -> Some Deferred_runtime_lane_pending
+  let reasons_of_duty ~reacting = function
+    | Cycle.Serve_schedule -> [ Scheduled_automation_due ]
+    | Serve_carried -> carried_reasons ~reacting
+    | Resume_lane -> [ Deferred_runtime_lane_pending ]
     | Inspect_backlog ->
         let unclaimed = claimable_task_count observation in
         let failed = observation.failed_task_count in
         if claimable_drives_wake unclaimed || failed_drives_wake failed
-        then Some (Task_backlog { unclaimed; failed })
-        else None
+        then [ Task_backlog { unclaimed; failed } ]
+        else []
   in
   let since_last () =
     if meta.runtime.proactive_rt.last_ts <= 0.0
@@ -1980,10 +2069,10 @@ let keeper_cycle_decision
   | Paused pending ->
       skip (if pending then Reactive else Scheduled_autonomous) None Keeper_paused
   | React (first, rest, duties) ->
-      run Reactive None first (rest @ List.filter_map reason_of_duty duties)
+      run Reactive None first (rest @ List.concat_map (reasons_of_duty ~reacting:true) duties)
   | Autonomous (resuming, duties) ->
       let age = since_last () in
-      let rest = List.filter_map reason_of_duty duties in
+      let rest = List.concat_map (reasons_of_duty ~reacting:false) duties in
       let rest = if age = max_int then Never_started :: rest else rest in
       let first, rest =
         if resuming then Deferred_runtime_lane_pending, Scheduled_autonomous_turn :: rest

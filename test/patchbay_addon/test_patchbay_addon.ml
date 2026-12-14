@@ -1,5 +1,8 @@
 module AC = Patchbay_addon_chain
 module AD = Patchbay_addon_driver
+
+(* The time every receipt in these tests settles at. *)
+let test_now = 1_765_700_000.
 module FC = Patchbay_first_class
 
 let dir_counter = ref 0
@@ -168,7 +171,6 @@ let acquire_receipt
     ?(cable_id = "c-verify")
     ?(instance_id = "inst-a")
     ?(subject_key = "task-7")
-    ?(input_causes = [{ Patchbay_causes.root_event_id="pb-task-1"; revision_digest="rev-1"; visits=[] }])
     ()
   =
   AC.acquire_dispatch
@@ -181,10 +183,7 @@ let acquire_receipt
     ~instance_id
     ~action_id:"verify"
     ~subject_key
-    ~subject_ref:None
-    ~subject_inputs:[]
     ~input_revision_digest:"rev-1"
-    ~input_causes
 
 let admit label admission =
   match expect_ok label admission with
@@ -429,7 +428,7 @@ let test_lane_addon_wire_protocol () =
           ~expected_request_id:req_id
           (make_lane_receipt_json ~instance_id:"inst-b" ~request_id:req_id ~state:"queued" ())))
 
-(* --- 4. Receipt lifecycle & crash recovery --- *)
+(* --- 4. 4-phase lifecycle & crash recovery --- *)
 
 let test_chain_receipt_lifecycle_and_recovery () =
   with_temp_masc_dir (fun masc_dir ->
@@ -483,26 +482,52 @@ let test_chain_receipt_lifecycle_and_recovery () =
          "settle running stays in progress"
          (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:r_conf.AC.request_id
             ~instance_id:"inst-1"
             ~worker_state:AC.Worker_running)
      with
      | AC.Still_in_progress _ -> ()
      | AC.Settled_ready _ -> Alcotest.fail "expected Still_in_progress");
+    let confirmed =
+      AC.Worker_confirmed
+        { result_json = `Assoc [ ("ok", `Bool true) ]
+        ; result_revision_digest = "dig-ok-1"
+        }
+    in
     (match
        expect_ok
          "settle confirmed"
          (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:r_conf.AC.request_id
             ~instance_id:"inst-1"
-            ~worker_state:
-              (AC.Worker_confirmed
-                 { result_json = `Assoc [ ("ok", `Bool true) ]
-                 ; result_revision_digest = "dig-ok-1"
-                 }))
+            ~worker_state:confirmed)
      with
      | AC.Settled_ready _ -> ()
+     | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready");
+    (* The same answer read again later keeps the time it first settled. *)
+    (match
+       expect_ok
+         "settle confirmed again"
+         (AC.settle_from_worker_state
+            ~masc_dir
+            ~now:(test_now +. 100.)
+            ~request_id:r_conf.AC.request_id
+            ~instance_id:"inst-1"
+            ~worker_state:confirmed)
+     with
+     | AC.Settled_ready (r : AC.chain_receipt) ->
+       Alcotest.(check bool)
+         "first settle time kept"
+         true
+         (AC.equal_chain_phase
+            r.AC.phase
+            (AC.Settled_pending_emit
+               { outcome = AC.Action_confirmed { result_revision_digest = "dig-ok-1" }
+               ; settled_at = test_now
+               }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready");
     (* Case D: the instance refused Act -> Finalize_aborted *)
     let (r_abort : AC.chain_receipt) =
@@ -513,6 +538,7 @@ let test_chain_receipt_lifecycle_and_recovery () =
          "abort_before_worker"
          (AC.abort_before_worker
             ~masc_dir
+            ~now:test_now
             ~request_id:r_abort.AC.request_id
             ~reason:"act_refused:schema"));
     (* Drop temp orphan files that recover_all must skip. *)
@@ -591,6 +617,7 @@ let test_chain_receipt_lifecycle_and_recovery () =
          "reconcile unknown outcome"
          (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:r_prep.AC.request_id
             ~instance_id:"inst-1"
             ~worker_state:(AC.Worker_outcome_unknown (Some "reply lost")))
@@ -602,7 +629,7 @@ let test_chain_receipt_lifecycle_and_recovery () =
          (AC.equal_chain_phase
             r_done.AC.phase
             (AC.Settled_pending_emit
-               (AC.Action_aborted { reason = "outcome_unknown:reply lost" })))
+               { outcome = AC.Action_aborted { reason = "outcome_unknown:reply lost" }; settled_at = test_now }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready"))
 
 (* The server stops after [Act] left for the worker and before the ledger
@@ -671,6 +698,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
          "another instance's state is refused while preparing"
          (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:req_held
             ~instance_id:"inst-new"
             ~worker_state:confirmed));
@@ -691,6 +719,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
          "old instance confirms"
          (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:req_held
             ~instance_id:"inst-old"
             ~worker_state:confirmed)
@@ -702,7 +731,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
          (AC.equal_chain_phase
             r.AC.phase
             (AC.Settled_pending_emit
-               (AC.Action_confirmed { result_revision_digest = "dig-held" })))
+               { outcome = AC.Action_confirmed { result_revision_digest = "dig-held" }; settled_at = test_now }))
      | AC.Still_in_progress _ -> Alcotest.fail "expected Settled_ready");
     (* The old instance does not know the other request: it never queued it,
        so the receipt closes as aborted and is not sent anywhere else. *)
@@ -711,6 +740,7 @@ let test_interrupted_dispatch_keeps_its_instance () =
         "abort unknown request"
         (AC.abort_before_worker
            ~masc_dir
+           ~now:test_now
            ~request_id:req_lost
            ~reason:"request_unknown_to_worker")
     in
@@ -721,11 +751,11 @@ let test_interrupted_dispatch_keeps_its_instance () =
       (AC.equal_chain_phase
          aborted.AC.phase
          (AC.Settled_pending_emit
-            (AC.Action_aborted { reason = "request_unknown_to_worker" })));
+            { outcome = AC.Action_aborted { reason = "request_unknown_to_worker" }; settled_at = test_now }));
     ignore
       (expect_error
          "a settled receipt is not aborted afterwards"
-         (AC.abort_before_worker ~masc_dir ~request_id:req_held ~reason:"late"));
+         (AC.abort_before_worker ~masc_dir ~now:test_now ~request_id:req_held ~reason:"late"));
     ignore
       (expect_error
          "the same request_id cannot name another cable"
@@ -738,45 +768,6 @@ let test_interrupted_dispatch_keeps_its_instance () =
 
 (* One receipt that cannot be read must not stop the others from being
    recovered. *)
-let test_completion_keeps_its_selected_input () =
-  let module C = Patchbay_causes in
-  with_temp_masc_dir (fun masc_dir ->
-    let request_id = request_id_of_char '8' in
-    let visit cable recipient : C.cable_visit = {patch_id="p-chain";cable_id=cable;recipient=Keeper_visit recipient} in
-    let common = visit "return" "worker" and first_only = visit "other" "reader" in
-    let root id visits : C.causal_root = {root_event_id=id;revision_digest="revision";visits} in
-    let parents = [root "a" [first_only]; root "a" [common]; root "b" [common]] in
-    let issued = admit "first occurrence" (acquire_receipt ~masc_dir ~request_id ~input_causes:parents ()) in
-    let retry () = match expect_ok "later occurrence of the same work"
-        (acquire_receipt ~masc_dir ~request_id ~input_causes:[root "later" []] ()) with
-      | AC.Already_in_flight r -> r
-      | Admit_prepare _ | Pending_terminal_settlement _ | Skip_already_emitted _ -> Alcotest.fail "unexpected readback phase" in
-    let recorded = (retry ()).input_causes in
-    Alcotest.(check bool) "the first parents survived disk read and repeated admission" true
-      (recorded = Some (C.merge_causal_roots parents));
-    let derived = C.derived_output_causes ~parents:(Option.get recorded) ~event_id:"confirmed" ~revision_digest:"out" in
-    let visits id = (List.find (fun (r:C.causal_root) -> r.root_event_id=id) derived).visits in
-    let combined = List.sort_uniq Stdlib.compare [common;first_only] in
-    Alcotest.(check bool) "the new occurrence inherits both visits and every parent keeps its own" true
-      (visits "confirmed" = combined && visits "a" = combined && visits "b" = [common]);
-    Alcotest.(check bool) "reoffering a known occurrence preserves its recorded visits" true
-      (C.derived_output_causes ~parents:derived ~event_id:"b" ~revision_digest:"revision" = derived);
-    let fields = assoc_fields "original native record" (AC.chain_receipt_to_yojson issued) in
-    let prior = `Assoc (List.remove_assoc "input_causes" fields) in
-    let path = expect_ok "original receipt path" (AC.receipt_path ~masc_dir ~request_id) in
-    write_raw_file path (Yojson.Safe.to_string prior);
-    Alcotest.(check bool) "a receipt without recorded parents is not re-attributed by retry" true ((retry ()).input_causes=None);
-    ignore (expect_ok "confirm old receipt" (AC.settle_from_worker_state ~masc_dir ~request_id ~instance_id:"inst-a"
-      ~worker_state:(AC.Worker_confirmed {result_json=`String "ok";result_revision_digest="old-output"})));
-    (match expect_ok "recover old result" (AC.recover_all ~masc_dir) with
-     | [AC.Reemit_action_completed {receipt;_}] ->
-         Alcotest.(check bool) "recovery preserves the absence of parent history" true (receipt.input_causes=None)
-     | [(Reconcile_preparing _ | Poll_worker_status _ | Finalize_aborted _ | Unreadable_receipt _)]
-     | [] | _::_::_ -> Alcotest.fail "previous native receipt did not resume its real confirmed output");
-    List.iter (fun invalid -> ignore (expect_error "malformed recorded parents"
-      (AC.chain_receipt_of_yojson (`Assoc (("input_causes",invalid)::List.remove_assoc "input_causes" fields)))))
-      [`Null;`List []])
-
 let test_unreadable_receipts_do_not_stop_recovery () =
   with_temp_masc_dir (fun masc_dir ->
     let req_good = request_id_of_char '1' in
@@ -791,6 +782,7 @@ let test_unreadable_receipts_do_not_stop_recovery () =
          "settle done"
          (AC.settle_from_worker_state
             ~masc_dir
+            ~now:test_now
             ~request_id:req_done
             ~instance_id:"inst-a"
             ~worker_state:
@@ -858,7 +850,7 @@ let test_unreadable_receipts_do_not_stop_recovery () =
 
 type lane_script =
   { mutable live : string list
-  ; mutable selection_calls : int
+  ; mutable inspect_calls : int
   ; mutable act_bodies : Yojson.Safe.t list
   ; mutable status_calls : (string * string) list
   ; mutable act_answer : unit -> (Yojson.Safe.t, AD.act_error) result
@@ -867,18 +859,33 @@ type lane_script =
 
 let new_lane_script ~live =
   { live
-  ; selection_calls = 0
+  ; inspect_calls = 0
   ; act_bodies = []
   ; status_calls = []
   ; act_answer = (fun () -> Alcotest.fail "Act was not expected")
   ; status_answer = (fun () -> Alcotest.fail "Action_status was not expected")
   }
 
+let inspect_snapshot live : Yojson.Safe.t =
+  `Assoc
+    [ ( "instances"
+      , `List
+          (List.map
+             (fun instance_id ->
+                `Assoc
+                  [ ("instance_id", `String instance_id)
+                  ; ("run_id", `String "run-1")
+                  ; ("runtime_presence", `String "live")
+                  ; ("configuration", `Assoc [ ("id", `String "judge") ])
+                  ])
+             live) )
+    ]
+
 let scripted_lane (script : lane_script) : AD.lane =
-  { ready_instances =
+  { inspect =
       (fun () ->
-        script.selection_calls <- script.selection_calls + 1;
-        List.sort String.compare script.live)
+        script.inspect_calls <- script.inspect_calls + 1;
+        Ok (inspect_snapshot script.live))
   ; act =
       (fun body ->
         script.act_bodies <- body :: script.act_bodies;
@@ -897,9 +904,7 @@ let driver_request ~request_id : AD.request =
   ; installation_id = "judge"
   ; action_id = "verify"
   ; subject_key = "task-7"
-  ; subject_ref = Some { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" }
   ; input_revision_digest = "rev-1"
-  ; input_causes = [{ root_event_id="pb-task-1"; revision_digest="rev-1"; visits=[] }]
   ; source_event_id = "pb-task-1"
   ; refs = [ { FC.kind = FC.Task_ref; id = "task-7"; revision_digest = "rev-1" } ]
   }
@@ -928,7 +933,15 @@ let closed label = function
 let dispatched label result =
   match expect_ok label result with
   | AD.Dispatched progress -> progress
+  | AD.Continued _ -> Alcotest.failf "%s: expected a first dispatch, a receipt already named it" label
   | AD.Not_dispatched _ -> Alcotest.failf "%s: expected Dispatched" label
+
+(* The same request again: its receipt is continued and nothing is sent. *)
+let continued label result =
+  match expect_ok label result with
+  | AD.Continued progress -> progress
+  | AD.Dispatched _ -> Alcotest.failf "%s: expected the receipt to be continued, it was sent anew" label
+  | AD.Not_dispatched _ -> Alcotest.failf "%s: expected Continued" label
 
 let advanced label result =
   match expect_ok label result with
@@ -942,10 +955,10 @@ let test_driver_dispatch_to_completion () =
     let lane = scripted_lane script in
     let req = driver_request ~request_id in
     script.act_answer <- (fun () -> Ok (worker_answer ~request_id "queued"));
-    let first = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~lane req)) in
+    let first = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
     Alcotest.(check string) "fixed to the one live instance" "inst-a" first.instance_id;
     check_phase "worker holds it" AC.Dispatched_to_worker first.phase;
-    Alcotest.(check int) "one ready-worker selection" 1 script.selection_calls;
+    Alcotest.(check int) "one Inspect" 1 script.inspect_calls;
     (match script.act_bodies with
      | [ body ] ->
        let fields = assoc_fields "act body" body in
@@ -956,7 +969,7 @@ let test_driver_dispatch_to_completion () =
     (* The worker is still running it. *)
     script.status_answer <- (fun () -> Ok (Some (worker_answer ~request_id "running")));
     let still =
-      waiting "running" (advanced "running" (AD.advance_request ~masc_dir ~lane ~request_id))
+      waiting "running" (advanced "running" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id))
     in
     check_phase "still with the worker" AC.Dispatched_to_worker still.phase;
     (* The worker confirms. *)
@@ -964,97 +977,57 @@ let test_driver_dispatch_to_completion () =
     let digest = AC.sha256_hex (Yojson.Safe.to_string result) in
     script.status_answer
     <- (fun () -> Ok (Some (worker_answer ~request_id ~result "confirmed")));
-    (match advanced "confirmed" (AD.advance_request ~masc_dir ~lane ~request_id) with
-     | AD.Owes_completed_signal { receipt; out_jack; output_ref } ->
+    (match advanced "confirmed" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id) with
+     | AD.Owes_completed_signal { receipt; out_jack; output_ref; settled_at = _ } ->
        Alcotest.(check string) "out jack" "addon:run-1/judge.out.action_completed:verify"
          (FC.out_jack_to_string out_jack);
        Alcotest.(check string) "pointer id" "run-1/judge:act:verify" output_ref.FC.id;
        Alcotest.(check string) "pointer revision" digest output_ref.FC.revision_digest;
        check_phase "settled, signal owed"
-         (AC.Settled_pending_emit (AC.Action_confirmed { result_revision_digest = digest }))
+         (AC.Settled_pending_emit { outcome = AC.Action_confirmed { result_revision_digest = digest }; settled_at = test_now })
          receipt.phase
      | AD.Waiting_on_worker _ | AD.Closed _ -> Alcotest.fail "expected Owes_completed_signal");
     (* Until the host records the signal, the same step is owed and the worker
        is not asked again. *)
     let status_before = List.length script.status_calls in
-    (match advanced "owed again" (AD.advance_request ~masc_dir ~lane ~request_id) with
+    (match advanced "owed again" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id) with
      | AD.Owes_completed_signal _ -> ()
      | AD.Waiting_on_worker _ | AD.Closed _ -> Alcotest.fail "expected the signal to stay owed");
     Alcotest.(check int) "no further status call" status_before (List.length script.status_calls);
     let _ = expect_ok "mark emitted" (AC.mark_emitted ~masc_dir ~request_id) in
-    let done_ = closed "closed" (advanced "closed" (AD.advance_request ~masc_dir ~lane ~request_id)) in
+    let done_ = closed "closed" (advanced "closed" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id)) in
     check_phase "emitted"
       (AC.Emitted (AC.Action_confirmed { result_revision_digest = digest }))
       done_.phase;
     (* The same request again starts nothing. *)
     script.live <- [ "inst-z" ];
-    let _ = closed "replay" (dispatched "replay" (AD.dispatch ~masc_dir ~lane req)) in
-    Alcotest.(check int) "worker selection not repeated" 1 script.selection_calls;
+    let _ = closed "replay" (continued "replay" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
+    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     Alcotest.(check bool) "an unknown request has nothing to advance" true
       (Option.is_none
          (expect_ok "unknown"
-            (AD.advance_request ~masc_dir ~lane ~request_id:(request_id_of_char 'f')))))
+            (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:(request_id_of_char 'f')))))
 
 let test_driver_needs_exactly_one_live_instance () =
   with_temp_masc_dir (fun masc_dir ->
     let request_id = request_id_of_char 'a' in
     let req = driver_request ~request_id in
     let none = new_lane_script ~live:[] in
-    (match expect_ok "no instance" (AD.dispatch ~masc_dir ~lane:(scripted_lane none) req) with
+    (match expect_ok "no instance" (AD.dispatch ~masc_dir ~now:test_now ~lane:(scripted_lane none) req) with
      | AD.Not_dispatched AD.No_live_instance -> ()
-     | AD.Not_dispatched (AD.Ambiguous_instances _ | AD.Request_target_conflict) | AD.Dispatched _ ->
+     | AD.Not_dispatched (AD.Ambiguous_instances _) | AD.Dispatched _ | AD.Continued _ ->
        Alcotest.fail "expected No_live_instance");
     let two = new_lane_script ~live:[ "inst-b"; "inst-a" ] in
-    (match expect_ok "two instances" (AD.dispatch ~masc_dir ~lane:(scripted_lane two) req) with
+    (match expect_ok "two instances" (AD.dispatch ~masc_dir ~now:test_now ~lane:(scripted_lane two) req) with
      | AD.Not_dispatched (AD.Ambiguous_instances ids) ->
        Alcotest.(check (list string)) "both named" [ "inst-a"; "inst-b" ] ids
-     | AD.Not_dispatched (AD.No_live_instance | AD.Request_target_conflict) | AD.Dispatched _ ->
+     | AD.Not_dispatched AD.No_live_instance | AD.Dispatched _ | AD.Continued _ ->
        Alcotest.fail "expected Ambiguous_instances");
     Alcotest.(check int) "no Act without an instance" 0 (List.length none.act_bodies);
     Alcotest.(check int) "no Act with two instances" 0 (List.length two.act_bodies);
     Alcotest.(check bool) "no receipt was written" true
       (Option.is_none (expect_ok "read" (AC.read_receipt ~masc_dir ~request_id))))
-
-let test_driver_reselects_only_before_admission () =
-  with_temp_masc_dir (fun masc_dir ->
-    let request_id = request_id_of_char 'd' in
-    let req = driver_request ~request_id in
-    let script = new_lane_script ~live:["inst-a"] in
-    let lane = scripted_lane script in
-    script.act_answer <- (fun () -> Error AD.Worker_unavailable);
-    (match expect_ok "worker retired" (AD.dispatch ~masc_dir ~lane req) with
-     | AD.Not_dispatched AD.No_live_instance -> ()
-     | AD.Not_dispatched (AD.Ambiguous_instances _ | AD.Request_target_conflict) | AD.Dispatched _ ->
-         Alcotest.fail "Lane has no custody");
-    check_phase "original engine request still waiting" AC.Waiting_for_worker
-      (stored_phase "deferred" ~masc_dir ~request_id);
-    let check_conflicts () =
-      let expected = script.selection_calls, script.status_calls, script.act_bodies in
-      List.iter (fun other ->
-        match expect_ok "rewired request" (AD.dispatch ~masc_dir ~lane other) with
-        | AD.Not_dispatched AD.Request_target_conflict -> ()
-        | AD.Not_dispatched (AD.No_live_instance | AD.Ambiguous_instances _) | AD.Dispatched _ ->
-            Alcotest.fail "a different port cannot reuse the original request")
-        [{req with run_id="other-run"}; {req with installation_id="other-installation"};
-         {req with action_id="other-action"}; {req with input_revision_digest="other-revision"}];
-      Alcotest.(check bool) "conflicts do not select, poll or contact a worker" true
-        (expected = (script.selection_calls, script.status_calls, script.act_bodies)) in
-    check_conflicts ();
-    Alcotest.(check bool) "native recovery cannot answer in place of an absent worker" true
-      (Option.is_none (expect_ok "recover deferred" (AD.advance_request ~masc_dir ~lane ~request_id)));
-    script.live <- ["inst-b"];
-    script.act_answer <- (fun () -> Ok (worker_answer ~instance_id:"inst-b" ~request_id "queued"));
-    let queued = waiting "queued" (dispatched "retry" (AD.dispatch ~masc_dir ~lane req)) in
-    Alcotest.(check string) "first actual Lane owner" "inst-b" queued.instance_id;
-    check_conflicts ();
-    ignore (expect_error "cannot release an admitted request"
-      (AC.defer_before_admission ~masc_dir ~request_id ~instance_id:"inst-b"));
-    script.live <- ["inst-c"];
-    script.status_answer <- (fun () -> Ok (Some (worker_answer ~instance_id:"inst-b" ~request_id "outcome_unknown")));
-    let _ = closed "uncertain" (dispatched "reconcile" (AD.dispatch ~masc_dir ~lane req)) in
-    check_conflicts ();
-    Alcotest.(check int) "no offers after custody" 2 (List.length script.act_bodies))
 
 let test_driver_refused_and_unanswered_act () =
   with_temp_masc_dir (fun masc_dir ->
@@ -1062,29 +1035,29 @@ let test_driver_refused_and_unanswered_act () =
     let lane = scripted_lane script in
     (* Refused: the worker does not hold the request, so the receipt closes. *)
     let refused_id = request_id_of_char 'a' in
-    script.act_answer <- (fun () -> Error (AD.Act_refused "action schema refused"));
+    script.act_answer <- (fun () -> Error (AD.Act_refused "action worker is stopped or detaching"));
     let refused =
-      closed "refused" (dispatched "refused" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:refused_id)))
+      closed "refused" (dispatched "refused" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:refused_id)))
     in
     check_phase "aborted with the worker's reason"
-      (AC.Emitted (AC.Action_aborted { reason = "action schema refused" }))
+      (AC.Emitted (AC.Action_aborted { reason = "action worker is stopped or detaching" }))
       refused.phase;
     let _ =
       closed "refused replay"
-        (dispatched "refused replay" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:refused_id)))
+        (continued "refused replay" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:refused_id)))
     in
     Alcotest.(check int) "a refused request is not sent again" 1 (List.length script.act_bodies);
     (* Unanswered: nothing is known, so the receipt stays where it was. *)
     let lost_id = request_id_of_char 'b' in
     script.act_answer <- (fun () -> Error (AD.Act_failed "receipt write failed"));
-    let _ = expect_error "unanswered" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:lost_id)) in
+    let _ = expect_error "unanswered" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:lost_id)) in
     check_phase "still preparing" AC.Preparing_dispatch
       (stored_phase "unanswered" ~masc_dir ~request_id:lost_id);
     (* Later the recorded instance says it never held the request. *)
     script.live <- [ "inst-z" ];
     script.status_answer <- (fun () -> Ok None);
     let lost =
-      closed "never reached" (advanced "never reached" (AD.advance_request ~masc_dir ~lane ~request_id:lost_id))
+      closed "never reached" (advanced "never reached" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:lost_id))
     in
     check_phase "aborted, never reached the worker"
       (AC.Emitted (AC.Action_aborted { reason = "the worker holds no such request" }))
@@ -1098,11 +1071,11 @@ let test_driver_refused_and_unanswered_act () =
     script.live <- [ "inst-a" ];
     let held_id = request_id_of_char 'c' in
     script.act_answer <- (fun () -> Error (AD.Act_failed "reply lost"));
-    let _ = expect_error "reply lost" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:held_id)) in
+    let _ = expect_error "reply lost" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:held_id)) in
     let result = `Assoc [ ("verdict", `String "pass") ] in
     script.status_answer
     <- (fun () -> Ok (Some (worker_answer ~request_id:held_id ~result "confirmed")));
-    (match advanced "held after all" (AD.advance_request ~masc_dir ~lane ~request_id:held_id) with
+    (match advanced "held after all" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id:held_id) with
      | AD.Owes_completed_signal _ -> ()
      | AD.Waiting_on_worker _ | AD.Closed _ -> Alcotest.fail "expected Owes_completed_signal"))
 
@@ -1113,21 +1086,21 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     let request_id = request_id_of_char 'a' in
     let req = driver_request ~request_id in
     script.act_answer <- (fun () -> Ok (worker_answer ~request_id "queued"));
-    let _ = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~lane req)) in
+    let _ = waiting "dispatch" (dispatched "dispatch" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
     (* The same trigger again while the worker runs it: another instance is
        live now, and the recorded one is still the one asked. *)
     script.live <- [ "inst-z" ];
     script.status_answer <- (fun () -> Ok (Some (worker_answer ~request_id "running")));
-    let again = waiting "in flight" (dispatched "in flight" (AD.dispatch ~masc_dir ~lane req)) in
+    let again = waiting "in flight" (continued "in flight" (AD.dispatch ~masc_dir ~now:test_now ~lane req)) in
     Alcotest.(check string) "instance unchanged" "inst-a" again.instance_id;
-    Alcotest.(check int) "worker selection not repeated" 1 script.selection_calls;
+    Alcotest.(check int) "Inspect not repeated" 1 script.inspect_calls;
     Alcotest.(check int) "Act not repeated" 1 (List.length script.act_bodies);
     (match script.status_calls with
      | (instance_id, _) :: _ -> Alcotest.(check string) "asked inst-a" "inst-a" instance_id
      | [] -> Alcotest.fail "expected a status call");
     (* The worker no longer holds a request it once accepted. *)
     script.status_answer <- (fun () -> Ok None);
-    let gone = closed "lost" (advanced "lost" (AD.advance_request ~masc_dir ~lane ~request_id)) in
+    let gone = closed "lost" (advanced "lost" (AD.advance_request ~masc_dir ~now:test_now ~lane ~request_id)) in
     check_phase "aborted, outcome unknown"
       (AC.Emitted
          (AC.Action_aborted
@@ -1144,7 +1117,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
               ~detail:(`String "worker lifetime ended while request was queued")
               "failed_before_effect"));
     let failed =
-      closed "failed" (dispatched "failed" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:failed_id)))
+      closed "failed" (dispatched "failed" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:failed_id)))
     in
     check_phase "aborted before effect"
       (AC.Emitted
@@ -1155,7 +1128,7 @@ let test_driver_keeps_instance_and_closes_lost_requests () =
     let other_id = request_id_of_char 'c' in
     script.act_answer
     <- (fun () -> Ok (worker_answer ~instance_id:"inst-z" ~request_id:other_id "queued"));
-    let _ = expect_error "other instance" (AD.dispatch ~masc_dir ~lane (driver_request ~request_id:other_id)) in
+    let _ = expect_error "other instance" (AD.dispatch ~masc_dir ~now:test_now ~lane (driver_request ~request_id:other_id)) in
     check_phase "still preparing" AC.Preparing_dispatch
       (stored_phase "other instance" ~masc_dir ~request_id:other_id))
 
@@ -1182,16 +1155,13 @@ let () =
         ] )
     ; ( "receipt_lifecycle"
       , [ Alcotest.test_case
-            "receipt phases, illegal transitions, orphan skip, and crash recovery"
+            "4-phase FSM, illegal transitions, orphan skip, and crash recovery"
             `Quick
             test_chain_receipt_lifecycle_and_recovery
         ; Alcotest.test_case
             "a dispatch interrupted before its record keeps the instance it was sent to"
             `Quick
             test_interrupted_dispatch_keeps_its_instance
-        ; Alcotest.test_case
-            "a recovered completion keeps the original visits and earlier receipts keep their own history"
-            `Quick test_completion_keeps_its_selected_input
         ; Alcotest.test_case
             "an unreadable receipt is reported and the others are still recovered"
             `Quick
@@ -1206,10 +1176,6 @@ let () =
             "no live instance or several: no receipt and no Act"
             `Quick
             test_driver_needs_exactly_one_live_instance
-        ; Alcotest.test_case
-            "only definite non-admission allows a new worker selection"
-            `Quick
-            test_driver_reselects_only_before_admission
         ; Alcotest.test_case
             "a refused Act closes the receipt; an unanswered one waits for the worker's word"
             `Quick

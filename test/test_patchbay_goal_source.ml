@@ -293,7 +293,7 @@ let test_rows_read_back_as_the_store_writes_them () = with_workspace (fun config
 (* {1 Routing} *)
 
 let phase_row ?(goal_id = "goal-1") event_id (phase : Goal_phase.t) ~revision (actor_kind, actor_id) =
-  { Row.event_id; goal_id; measurement_work = None
+  { Row.event_id; goal_id; recorded_at = 0.; measurement_work = None
   ; recorded = Row.Phase_recorded { phase; criterion_revision = revision; actor_kind; actor_id } }
 
 let signal_of (routed : Source.routed) =
@@ -314,7 +314,7 @@ let remembered (routed : Source.routed) =
 let outside event_id = { Source.no_memory with outside_move = Some event_id }
 
 let review_row ?(goal_id = "goal-1") event_id ~revision outcome =
-  { Row.event_id; goal_id; measurement_work = None
+  { Row.event_id; goal_id; recorded_at = 0.; measurement_work = None
   ; recorded = Row.Criterion_reviewed_recorded
         { phase = Goal_phase.Executing; criterion_revision = revision; outcome } }
 
@@ -377,7 +377,8 @@ let test_a_criterion_review_rings_with_its_goal_revision () =
 let test_rows_the_producer_reads_past () =
   List.iter (fun (recorded, label) ->
       let routed = Source.route ~memory:(outside "outside-0")
-          { Row.event_id = label; goal_id = "goal-1"; recorded; measurement_work = None } in
+          { Row.event_id = label; goal_id = "goal-1"; recorded_at = 0.; recorded
+          ; measurement_work = None } in
       check bool (label ^ " rings nothing") true (Option.is_none routed.signal);
       check (option string) (label ^ " keeps the outside move") (Some "outside-0")
         (remembered routed).outside_move)
@@ -406,9 +407,9 @@ let test_the_goal_revision_moves_only_from_outside () =
     (String.equal (signal_of resumed).revision_digest
        (digest ~revision:"r2" ~outside_move:(remembered resumed).outside_move ~review:Source.Not_reviewed))
 
-(* A review that ends another way gives the Goal a new revision, so a cable
-   rings again; the same ending gives the same one. A move after the review
-   carries it while the criterion is the one it judged. *)
+(* A review that ends another way gives the Goal a new revision; the same
+   ending gives the same one. A move after the review carries it while the
+   criterion is the one it judged. *)
 let test_a_review_ending_is_part_of_the_revision () =
   let step (previous : Source.routed) row = Source.route ~memory:(remembered previous) row in
   let deferred = Source.route ~memory:Source.no_memory (review_row "v1" ~revision:"r1" Row.Review_deferred) in

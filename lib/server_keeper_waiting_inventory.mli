@@ -80,6 +80,7 @@ type wake_producer =
   | Keeper_delegate
   | Keeper_composition
   | Keeper_job
+  | Patchbay_runtime
   | Read_model_reader
 
 val source_to_string : waiting_source -> string

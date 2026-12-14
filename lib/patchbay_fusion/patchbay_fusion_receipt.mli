@@ -1,5 +1,5 @@
-(** Deterministic Patchbay Fusion invocation, 3-phase crash-safe receipt FSM,
-    recovery, and per-cable Sample & Hold digest ledger (RFC §2.4).
+(** Deterministic Patchbay Fusion request id, 3-phase crash-safe receipt FSM,
+    and recovery (RFC §2.4).
 
     Persists receipts under [<masc_dir>/patchbay/fusion-receipts/<64-hex>.json]
     (colon-free basename derived bijectively from
@@ -17,13 +17,12 @@
 
     {b Canonical [run_id] contract (RFC §2.4.4):} For Patchbay-triggered
     deliberations, [request_id] (["patchbay-fusion:<64-hex>"]) is used verbatim
-    as [fusion_request.run_id], [Fusion_run_registry.run.run_id],
-    {!Fusion_evidence_store} [<run_id>], and [Fusion_run_ref.id] — a second
-    registry [run_id] is never minted.
+    as the invocation's [run_id], {!Fusion_evidence_store} [<run_id>], and
+    [Fusion_run_ref.id] — a second [run_id] is never minted.
 
     @stability Evolving *)
 
-(** Schema version stamped onto persisted receipt and Sample & Hold JSON. *)
+(** Schema version stamped onto persisted receipt JSON. *)
 val schema_version : int
 
 (** Fixed prefix prepended to every Patchbay Fusion [request_id]
@@ -35,26 +34,28 @@ val request_id_prefix : string
     digest used as the colon-free receipt filename stem. *)
 val hex_digest_of_request_id : string -> (string, string) result
 
+(** The id of the event a finished deliberation publishes. The same request
+    always gives the same id, so the event sent again names
+    the row a receiver already took for it. *)
+val finished_event_id : request_id:string -> (string, string) result
+
 (** Provably injective length-prefixed framing ([Printf.sprintf "%d:%s"]
     concatenated across all segments). *)
 val len_prefixed : string list -> string
 
-val revision_for_wiring : graph:Fusion_seat_graph.t option -> string -> string
-(** Bind the source revision and the saved panel-to-judge cables used for
-    this deliberation. An ordinary module retains its original revision. *)
-
-(** Deterministic [request_id] — also used verbatim as [fusion_request.run_id],
-    [Fusion_run_registry.run.run_id], {!Fusion_evidence_store} [<run_id>], and
-    [Fusion_run_ref.id] (RFC §2.4.4):
+(** Deterministic [request_id] — also used verbatim as the invocation's [run_id],
+    {!Fusion_evidence_store} [<run_id>], and [Fusion_run_ref.id] (RFC §2.4.4):
     ["patchbay-fusion:" ^ sha256_hex (len_prefixed [patch_id; cable_id;
-    preset_slug; subject_key; input_revision_digest])]. Rejects empty or
+    preset_slug; subject_key; event_id])]. [event_id] is the id of the event
+    the cable carried: the same event names the same request, and a later
+    event about the same subject names another. Rejects empty or
     whitespace-only segments. *)
 val make_request_id :
   patch_id:string ->
   cable_id:string ->
   preset_slug:string ->
   subject_key:string ->
-  input_revision_digest:string ->
+  event_id:string ->
   (string, string) result
 
 (** Keeper-free invocation record enforcing RFC §2.4 invariants
@@ -72,9 +73,6 @@ type patchbay_fusion_invocation = private
   ; depth : Fusion_types.Fusion_depth.t
   ; trigger : Fusion_types.fusion_trigger
   }
-
-(** Original Patchbay occurrence that publishes this native request's outcome. *)
-val terminal_event_id : string -> string
 
 (** Builds a {!patchbay_fusion_invocation} whose [run_id] equals [request_id]
     (validated via {!hex_digest_of_request_id}). *)
@@ -102,11 +100,15 @@ val emit_port_of_string : string -> (emit_port, string) result
 
 (** 3-phase crash-safe receipt FSM state. *)
 type receipt_phase =
-  | Queued of { event:Patchbay_signal.trigger_envelope; inputs:Patchbay_frozen_input.t list }
   | Dispatched
   | Terminal_pending_emit of
       { port : emit_port
       ; evidence_revision_digest : string
+      ; ended_at : float
+          (** Unix seconds when the end was first recorded. A later publish
+              of the same end names this time, so the Keeper queues are read
+              back to the first attempt and a row already put is not put
+              again. *)
       }
   | Emitted of
       { port : emit_port
@@ -123,16 +125,7 @@ type receipt =
   ; cable_id : string
   ; preset_slug : string
   ; subject_key : string
-  ; input_revision_digest : string
-  ; graph : Fusion_seat_graph.t option
-  ; source_event : Patchbay_signal.trigger_envelope option
-    (** Retained at enqueue through terminal ACK. Existing v1 Queued records
-        recover it from their event. Older dispatched/terminal records have
-        no observed provenance; their result does not claim a typed subject. *)
-  ; subject_inputs : Patchbay_frozen_input.t list
-    (** Once dispatched, retain only private inputs for the exact original
-        subject until the terminal output is acknowledged. Queued requests
-        keep all their inputs in [Queued] and emitted receipts keep none. *)
+  ; event_id : string
   ; phase : receipt_phase
   }
 
@@ -154,21 +147,6 @@ val receipt_path :
 val read_receipt :
   masc_dir:string -> request_id:string -> (receipt option, string) result
 
-val enqueue_for_graph : graph:Fusion_seat_graph.t option -> masc_dir:string -> patch_id:string -> cable_id:string -> preset_slug:string ->
-  subject_key:string -> input_revision_digest:string ->
-  inputs:Patchbay_frozen_input.t list -> event:Patchbay_signal.trigger_envelope -> (receipt option, string) result
-
-val enqueue : masc_dir:string -> patch_id:string -> cable_id:string -> preset_slug:string ->
-  subject_key:string -> input_revision_digest:string ->
-  inputs:Patchbay_frozen_input.t list -> event:Patchbay_signal.trigger_envelope -> (receipt option, string) result
-(** Persist the input before offering the job to a worker. [None] means the
-    stable request is held by another live writer or worker. Existing input
-    is preserved across retries and subsequent changes to source records. *)
-
-val with_run_claim : masc_dir:string -> request_id:string -> (unit -> ('a, string) result) ->
-  ('a option, string) result
-val request_ids : masc_dir:string -> (string list, string) result
-
 (** Outcome of attempting to acquire a dispatch slot before invoking models. *)
 type dispatch_admission =
   | Admit_new_dispatch of receipt
@@ -177,6 +155,7 @@ type dispatch_admission =
       { receipt : receipt
       ; port : emit_port
       ; evidence_revision_digest : string
+      ; ended_at : float
       }
   | Interrupted_during_prior_run of receipt
 
@@ -189,15 +168,17 @@ val acquire_dispatch :
   cable_id:string ->
   preset_slug:string ->
   subject_key:string ->
-  input_revision_digest:string ->
+  event_id:string ->
   (dispatch_admission, string) result
 
 (** Persists [Settled_evidence] to {!Fusion_evidence_store} FIRST, then
     transitions the receipt from [Dispatched] to [Terminal_pending_emit].
     Idempotent on identical retry while still [Terminal_pending_emit]; rejects
-    missing or already [Emitted] receipts. *)
+    missing or already [Emitted] receipts. [now] becomes [ended_at] when this
+    call records the end; an identical retry keeps the first time. *)
 val record_settled :
   masc_dir:string ->
+  now:float ->
   request_id:string ->
   evidence:Fusion_types.deliberation_evidence ->
   (receipt * Fusion_evidence_store.stored_evidence, string) result
@@ -205,9 +186,11 @@ val record_settled :
 (** Persists [Degraded_terminal] to {!Fusion_evidence_store} FIRST, then
     transitions the receipt from [Dispatched] to [Terminal_pending_emit].
     Idempotent on identical retry while still [Terminal_pending_emit]; rejects
-    missing or already [Emitted] receipts. *)
+    missing or already [Emitted] receipts. [now] becomes [ended_at] as for
+    {!record_settled}. *)
 val record_degraded :
   masc_dir:string ->
+  now:float ->
   request_id:string ->
   reason:Fusion_evidence_store.degrade_reason ->
   (receipt * Fusion_evidence_store.stored_evidence, string) result
@@ -231,12 +214,21 @@ type pending_emission =
   ; port : emit_port
   ; fusion_run_id : string
   ; evidence_revision_digest : string
+  ; ended_at : float  (** The receipt's [ended_at]. *)
   }
 
 val equal_pending_emission : pending_emission -> pending_emission -> bool
 
+type recovered =
+  { owed : pending_emission list
+      (** The signals the receipts still owe, in filename order. *)
+  ; unread : (string * string) list
+      (** A request id whose receipt was not recovered, and why. The receipt
+          is left as it is. *)
+  }
+
 (** Scans [<masc_dir>/patchbay/fusion-receipts] in sorted filename order:
-    - missing directory returns [Ok []];
+    - missing directory returns nothing owed and nothing unread;
     - dotfiles (including [Fs_compat] [.atomic_*.tmp] orphans), non-[.json]
       files (including [*.tmp]), and [*.tmp.json] files are skipped;
     - each [<64-hex>.json] maps back to [request_id = "patchbay-fusion:" ^ hex]
@@ -248,52 +240,14 @@ val equal_pending_emission : pending_emission -> pending_emission -> bool
       evidence was already written before the crash, its true port and digest
       are preserved and promoted to [Terminal_pending_emit]; otherwise
       [Interrupted_unknown_outcome] is written and promoted to
-      [Terminal_pending_emit] without re-invoking models. *)
-val recover_under_claim : masc_dir:string -> request_id:string -> (pending_emission option, string) result
-(** Called while the receiver holds {!with_run_claim} for this request. *)
+      [Terminal_pending_emit] without re-invoking models;
+    - a receipt that cannot be opened, does not parse, does not name its own
+      file, or names evidence that does not verify is listed in [unread], and
+      the scan goes on to the next: one such receipt answers for its own
+      event only.
 
-val recover_all : masc_dir:string -> (pending_emission list, string) result
+    A receipt this scan promotes is dated [now]: no signal for it went out
+    before.
 
-(** {1 Per-cable Sample & Hold digest ledger} *)
-
-(** Module kinds subject to per-cable Sample & Hold deduplication (RFC §2.4.6). *)
-type sample_hold_target =
-  | Sh_keeper
-  | Sh_group
-  | Sh_addon
-  | Sh_fusion
-
-val equal_sample_hold_target : sample_hold_target -> sample_hold_target -> bool
-val sample_hold_target_to_string : sample_hold_target -> string
-val sample_hold_target_of_string : string -> (sample_hold_target, string) result
-
-(** Immutable per-cable digest ledger keyed by [(patch_id, cable_id, subject_key)]. *)
-type sample_hold_ledger
-
-val empty_sample_hold : sample_hold_ledger
-val sample_hold_size : sample_hold_ledger -> int
-
-val sample_hold_digest_opt :
-  sample_hold_ledger ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  (sample_hold_target * string) option
-
-(** Decision emitted when evaluating an incoming cable firing against the
-    Sample & Hold ledger. *)
-type sample_hold_decision =
-  | Forward_and_latch of sample_hold_ledger
-  | Suppress_duplicate_stalled
-
-val evaluate_sample_hold :
-  sample_hold_ledger ->
-  target:sample_hold_target ->
-  patch_id:string ->
-  cable_id:string ->
-  subject_key:string ->
-  revision_digest:string ->
-  (sample_hold_decision, string) result
-
-val sample_hold_to_yojson : sample_hold_ledger -> Yojson.Safe.t
-val sample_hold_of_yojson : Yojson.Safe.t -> (sample_hold_ledger, string) result
+    [Error] when the directory itself cannot be listed. *)
+val recover_all : masc_dir:string -> now:float -> (recovered, string) result

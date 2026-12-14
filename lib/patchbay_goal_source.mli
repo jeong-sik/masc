@@ -82,6 +82,9 @@ type error =
 
 val error_to_string : error -> string
 
+val signal_phase : Goal_phase.Kind.t -> Patchbay_signal.goal_phase
+(** The phase a cable's filter and a condition name for a Goal's phase. *)
+
 type window_reader = from:int -> with_previous:bool -> (window, error) result
 
 val ledger_window : path:string -> window_reader
@@ -90,7 +93,7 @@ val ledger_window : path:string -> window_reader
     before [from] and the one row after it. *)
 
 type step =
-  | Row of { row : Goal_event_row.ledger_row; raw_line : string; after : Cursor.t (** Just after [row]. *) }
+  | Row of { row : Goal_event_row.ledger_row; after : Cursor.t (** Just after [row]. *) }
   | End of { cursor : Cursor.t (** Where the next read starts. *) }
 
 val start : window_reader -> (Cursor.t, error) result
@@ -163,6 +166,9 @@ val review_standing : memory -> criterion_revision:string -> review_standing
 type signal = {
   event_id : string;  (** The row's own [event_id]. *)
   goal_id : string;
+  recorded_at : float;
+      (** The row's [recorded_at]: when the move happened, however late the
+          producer routes it. *)
   fact : goal_fact;
   revision_digest : string;
       (** The [Goal_ref.revision_digest] of the Goal after the row, from

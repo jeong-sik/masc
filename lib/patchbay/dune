@@ -16,11 +16,10 @@
   patchbay_toml
   patchbay_dock
   patchbay_reseat
-  patchbay_code_obligation
-  patchbay_goal_input
-  patchbay_addon_input
-  patchbay_frozen_input
   patchbay_fusion_wiring
+  patchbay_json
+  patchbay_passage
+  patchbay_loop
   patchbay_engine)
  (libraries
   yojson
@@ -28,11 +27,11 @@
   masc.otoml_strings
   masc.agent_core.digest
   masc.patchbay_heard_at_laws
-  masc.patchbay_join_laws
-  masc.patchbay_causes
+  ; Which deliveries follow one another with no Keeper choosing it.
+  masc.patchbay_loop_laws
   masc.patchbay_task_input
   masc.masc_board
-  (re_export masc.patchbay_stage)
+  masc.patchbay_stage
   masc.fusion_core
   ; Goal ids in filters and gates follow the rule the Goal store uses.
   ; The rule has its own library so this one stays below the Goal library.

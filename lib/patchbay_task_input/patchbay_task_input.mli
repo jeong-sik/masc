@@ -45,15 +45,13 @@ val capture : occurrence:string -> task:string -> action:Action.t -> revision:st
 val evidence : intent -> (evidence option, string) result
 val evidence_to_yojson : evidence -> Yojson.Safe.t
 val evidence_of_yojson : Yojson.Safe.t -> (evidence, string) result
-val contents : evidence -> Yojson.Safe.t
 
 type committed = private { sequence : int; input : intent; changed : bool }
 type t
 val empty : t
 val record : sequence:int -> intent -> t -> t * committed
 (** The backlog revision is the lower bound. Several observations in one
-    primary commit (claim then start) each get their own ordered sequence.
-    A creation acknowledged ahead of those moves cannot release its number. *)
+    primary commit (claim then start) each get their own ordered sequence. *)
 
 val has_pending_links : t -> task_id:string -> bool
 val resolve_links : t -> task_id:string -> goal_ids:string list -> t
@@ -64,12 +62,10 @@ val freeze_pending_links : t -> lookup:(task_id:string -> string list option) ->
     [None] from [lookup] leaves that Task alone. No changes yield [None]. *)
 
 val head : t -> committed option
-val independent_creation : t -> committed option
-(** The earliest creation, provided no earlier fact names the same Task. *)
 
 val acknowledge : committed -> t -> t
-(** Acknowledge the exact head, or the first independent creation when
-    the head is waiting on its Goal links. All other rows stay pending. *)
+(** Removes the row when it is the head. For any other row the state comes
+    back as it was given: another pass already took that row off. *)
 
 val committed_to_yojson : committed -> Yojson.Safe.t
 val of_yojson : Yojson.Safe.t -> (t, string) result

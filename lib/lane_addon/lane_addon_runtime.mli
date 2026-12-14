@@ -113,11 +113,6 @@ type patchbay_admission = Worker_unavailable | Admitted of Yojson.Safe.t
     failed action remains [Admitted] and belongs to the original worker. *)
 
 val patchbay_action_requester : string
-val ready_patchbay_instances :
-  config:Workspace.config -> run_id:string -> installation_id:string ->
-  action_id:string -> executor:unit patchbay_executor -> string list
-(** A unique target is eligible only after startup, on the applied executor
-    for this action. Multiple claimants remain ambiguous even if one is ready. *)
 val dispatch_patchbay_act :
   config:Workspace.config -> run_id:string -> installation_id:string ->
   action_id:string -> executor:patchbay_host_action patchbay_executor ->
@@ -162,12 +157,6 @@ val installation_keeper_owner
 val installation_keeper_owner_for_provision : config:Workspace.config -> installation_id:string -> (string option, string) result
 (** Reconciles current ownership with retained ownership before a personal
     connection grant. A pending declaration cannot conceal another retained owner. *)
-
-val declared_keeper_owner :
-  declarations:Lane_addon_config.declaration list -> Lane_addon_config.declaration ->
-  (string option, string) result
-(** The desired visibility including inherited private sources and connection
-    ownership. Used to pin intent before attachment, never to dispatch. *)
 
 val installation_keeper_owner_at_revision : config:Workspace.config ->
   installation_id:string -> run_id:string -> configuration_revision:string ->
@@ -740,16 +729,6 @@ val scheduled_act :
     the same request id under any instance the declaration owned is returned
     instead, after the read writes its terminal when no live worker owns it. *)
 
-val install_output_request_observer :
-  committed:(base_path:string -> instance_id:string -> unit) ->
-  accepted:(base_path:string -> instance_id:string -> sequence:int -> bool) -> unit
-val acknowledge_output_requests : config:Workspace.config -> instance_id:string -> through:int -> unit
-val offer_observation_with_causes : config:Workspace.config -> instance_id:string -> request_id:string ->
-  input_causes:Patchbay_causes.causal_root list option -> (Lane_addon_observation_request.entry,string) result
-val offer_named_observation : config:Workspace.config -> instance_id:string -> request_id:string ->
-  (Lane_addon_observation_request.entry, string) result
-(** Operator-cabled observation. Repeated offers address the same native receipt.
-    Its sequence identifies the committed observation of this specific request. *)
 
 val retained_action :
   config:Workspace.config -> instance_id:string -> request_id:string ->
@@ -779,9 +758,12 @@ val install_observation_committed_observer :
     observation: the binding that names sequence [seq] of [instance_id] is
     written. It is called on the committing fiber after the write's mutex is
     released, so it must return quickly. [output_ids] are the package's
-    declared outputs. An instance attached with no declaration is not
-    announced, and a commit whose fiber is cancelled in the write is not
-    announced either. *)
+    declared outputs whose selected rows differ from the instance's
+    observation before this one ({!Lane_addon_types.changed_outputs}); the
+    first observation of an instance is compared with no rows. An observation
+    that changed no output is not announced. An instance attached with no
+    declaration is not announced, and a commit whose fiber is cancelled in the
+    write is not announced either. *)
 
 val installation_questions :
   config:Workspace.config -> ((string * Lane_addon_asks.row list) list, string) result
@@ -848,7 +830,6 @@ module For_testing : sig
   val machine_live_changed : previous:Yojson.Safe.t option -> current:Yojson.Safe.t -> bool
   val with_inventory_change_observer :
     (base_path:string -> inventory_change -> unit) -> (unit -> 'a) -> 'a
-  val with_output_request_observer : (base_path:string -> instance_id:string -> unit) -> (unit -> 'a) -> 'a
   val with_action_settled_observer :
     (base_path:string -> instance_id:string -> request_id:string -> requester:string -> unit) ->
     (unit -> 'a) -> 'a

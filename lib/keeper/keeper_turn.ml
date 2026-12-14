@@ -393,7 +393,7 @@ let run_direct_turn_with_fsm ~(keeper_name : string) ~(turn_id : int) f =
    reaching this function. *)
 let run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
-      ~on_patchbay_turn_started
+      ~on_first_request_built
       ~observation_token
       ~keeper_turn_id
       ~operation_id
@@ -485,7 +485,6 @@ let run_keeper_invocation_turn_admitted_inner
          in
          dispatch_failed ~class_:Tool_result.Runtime_failure cause
        | Ok (profile_defaults, meta) ->
-            Patchbay_runtime.note_turn_profile_group ~keeper_name:meta.name profile_defaults.group;
             (* RFC-0233 §7: mint the turn's join key ONCE — the admitted trace and
                the number the Owner allocated before this body ran, the same pair
                the Turn_record writer stamps ([Keeper_agent_run.run_turn] receives
@@ -806,15 +805,7 @@ let run_keeper_invocation_turn_admitted_inner
                           ""))
                 | Some false | None -> ""
               in
-              let turn_started, carry_block =
-                Patchbay_runtime.on_keeper_turn_started
-                  ~config:ctx.config
-                  ~keeper_name:meta.name
-                  ~turn:turn_ref
-              in
-              on_patchbay_turn_started meta turn_started;
-              (* [prepare] leaves out blank fragments. *)
-              let carry_text = Option.value carry_block ~default:"" in
+              on_first_request_built turn_ref;
               let prepared_context =
                 Keeper_direct_turn_context.prepare
                   ~direct_input_source
@@ -831,7 +822,7 @@ let run_keeper_invocation_turn_admitted_inner
                   ~worktree_text
                   ~telemetry_feedback_text
                   ~turn_instructions_text
-                  ~carry_text ()
+                  ()
               in
               (* The system prompt is the base prompt [Keeper_run_context]
                  built, shared with autonomous turns. Channel-specific input
@@ -1352,7 +1343,6 @@ let run_keeper_invocation_turn_admitted
   =
   let base_path = ctx.config.base_path in
   let name = Keeper_invocation_contract.direct_message_target_name direct_message in
-  Patchbay_runtime.with_turn_causality ~keeper_name:name (fun () ->
   (* The turn's number is spent with the Owner before the observation names
      it and before the body writes under it (#52839). *)
   match Keeper_turn_allocation.allocate ~config:ctx.config ~keeper_name:name with
@@ -1393,14 +1383,10 @@ let run_keeper_invocation_turn_admitted
      raises. The tool result may carry a visible question for the same wait. *)
   let continuation_committed = ref false in
   let on_continuation_committed () = continuation_committed := true in
-  (* What the patchbay saw of this turn's start. The prompt builder sets it,
-     so a turn that never built its prompt settles nothing. *)
-  let patchbay_turn = ref None in
-  let code_progress = ref None in
-  let on_patchbay_turn_started meta turn =
-    patchbay_turn := Some turn;
-    code_progress := Keeper_code_progress.begin_turn ~config:ctx.config ~meta turn
-  in
+  (* The turn's ref once its first request was built: the id its [Turn_closed]
+     patchbay event takes. The prompt builder sets it. *)
+  let first_request_turn = ref None in
+  let on_first_request_built turn_ref = first_request_turn := Some turn_ref in
   let finish outcome =
     let outcome =
       if !continuation_committed then Keeper_transition_audit.Turn_deferred else outcome
@@ -1411,14 +1397,13 @@ let run_keeper_invocation_turn_admitted
      with
      | exn -> (* cancel-guard-ok: the body is Eio.Cancel.protect, so the ambient cancellation cannot fire inside it. *)
        Keeper_context_core.log_keeper_exn ~label:"mark_turn_finished in chat turn cleanup" exn);
-    Patchbay_runtime.on_keeper_turn_finished_with ~config:ctx.config ~keeper_name:name
-      ~started:!patchbay_turn ~outcome:(Some outcome)
-      ~publish:(Keeper_code_progress.close_turn ~config:ctx.config !code_progress)
+    Patchbay_runtime.on_keeper_turn_finished ~config:ctx.config ~keeper_name:name
+      ~turn:!first_request_turn
   in
   match
     run_keeper_invocation_turn_admitted_inner
       ~on_continuation_committed
-      ~on_patchbay_turn_started
+      ~on_first_request_built
       ~observation_token
       ~keeper_turn_id
       ~operation_id
@@ -1446,7 +1431,7 @@ let run_keeper_invocation_turn_admitted
   | exception exn ->
     let backtrace = Printexc.get_raw_backtrace () in
     finish (Keeper_transition_audit.completed_turn_outcome_of_raised exn);
-    Printexc.raise_with_backtrace exn backtrace)
+    Printexc.raise_with_backtrace exn backtrace
 ;;
 
 let handle_keeper_msg_admitted

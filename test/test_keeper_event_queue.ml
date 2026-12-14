@@ -463,8 +463,82 @@ let test_board_routing_pending_wire_and_identity () =
     ]
 ;;
 
+(* A patchbay event row: the wire keeps the event id, the sentence, a
+   deliberation's outcome, whether an operator patch delivered it and the
+   add-on output a steer cable carried. One event is one row whatever wake or
+   wording a second delivery brings. *)
+let test_patchbay_event_wire_and_identity () =
+  let open Keeper_event_queue in
+  let event =
+    { pe_event_id = "event-1"
+    ; pe_sentence = "Task task-1 was approved by owner."
+    ; pe_outcome = Some "ship it"
+    ; pe_operator_authority = true
+    ; pe_cue = Some { cue_installation_id = "live"; cue_output_id = "return" }
+    }
+  in
+  let row urgency =
+    { post_id = patchbay_event_post_id event; urgency; arrived_at = 1.
+    ; payload = Patchbay_event event }
+  in
+  Alcotest.(check string) "the row is named by its event" "patchbay-event:event-1"
+    (row Normal).post_id;
+  Alcotest.(check string) "the kind has its own stable label" "patchbay_event"
+    (payload_kind_label (row Normal).payload);
+  List.iter (fun urgency ->
+    let source = row urgency in
+    let encoded = stimulus_to_yojson source in
+    let payload = match json_field "payload" encoded with
+      | Some payload -> payload
+      | None -> Alcotest.fail "patchbay event wire has no payload" in
+    Alcotest.(check string) "wire kind" "patchbay_event" (string_field "kind" payload);
+    Alcotest.(check string) "wire event id" event.pe_event_id
+      (string_field "event_id" payload);
+    Alcotest.(check string) "wire sentence" event.pe_sentence
+      (string_field "sentence" payload);
+    Alcotest.(check bool) "wire operator authority" true
+      (json_field "operator_authority" payload = Some (`Bool true));
+    (match stimulus_of_yojson encoded with
+     | Ok decoded ->
+       Alcotest.(check bool) "the row reads back whole" true (decoded = source)
+     | Error detail -> Alcotest.fail detail);
+    (match queue_of_yojson (queue_to_yojson (enqueue empty source)) with
+     | Ok restored ->
+       Alcotest.(check bool) "restart keeps the row and its urgency" true
+         (to_list restored = [ source ])
+     | Error detail -> Alcotest.fail detail);
+    List.iter (fun (label, change) ->
+      let malformed = rewrite_payload_fields ~kind:"patchbay_event" ~label change encoded in
+      match stimulus_of_yojson malformed with
+      | Error _ -> ()
+      | Ok _ -> Alcotest.fail ("patchbay event accepted " ^ label))
+      [ "a missing event id", List.remove_assoc "event_id"
+      ; "a missing sentence", List.remove_assoc "sentence"
+      ; "a missing operator authority", List.remove_assoc "operator_authority"
+      ; "a missing cue", List.remove_assoc "cue"
+      ; "a cable id", (fun fields -> ("cable_id", `String "cable-1") :: fields)
+      ; "a second sentence", (fun fields -> ("sentence", `String "other") :: fields)
+      ])
+    [ Immediate; Normal; Low ];
+  let reworded =
+    { (row Low) with
+      arrived_at = 2.
+    ; payload = Patchbay_event { event with pe_sentence = "Reworded." }
+    }
+  in
+  Alcotest.(check bool) "another wake and another wording are the same event" true
+    (admission_identity_equal (row Immediate) reworded);
+  Alcotest.(check bool) "another event is another row" false
+    (admission_identity_equal (row Normal)
+       { (row Normal) with
+         post_id = "patchbay-event:event-2"
+       ; payload = Patchbay_event { event with pe_event_id = "event-2" }
+       })
+;;
+
 let () =
   test_board_routing_pending_wire_and_identity ();
+  test_patchbay_event_wire_and_identity ();
   let open Keeper_event_queue in
   let board_payload () =
     Board_signal
@@ -847,7 +921,7 @@ let () =
   (* Scheduled wake is a non-board stimulus whose enclosing occurrence id and
      payload both survive restart replay. *)
   let scheduled_wake =
-    { patchbay = None; occurrence_id = "schedule-occurrence:test"
+    { occurrence_id = "schedule-occurrence:test"
     ; schedule_instance_id = "instance-sched-1"
     ; schedule_id = "sched-1"
     ; due_at = 200.0

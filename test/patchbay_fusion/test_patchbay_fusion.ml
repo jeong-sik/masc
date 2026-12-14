@@ -1,6 +1,9 @@
 module ES = Fusion_evidence_store
 module FR = Patchbay_fusion_receipt
 
+(* The time every end in these tests is recorded at. *)
+let test_now = 1_765_700_000.
+
 let dir_counter = ref 0
 
 let rec rm_rf path =
@@ -143,6 +146,12 @@ let test_settled_evidence_roundtrip () =
                            "resolved_answer", `String answer]);
     ignore (ES.read_delivery_result ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
             |> expect_error "different evidence cannot be substituted");
+    Alcotest.(check string) "a Keeper is told the same answer and nothing else of the evidence"
+      answer
+      (ES.read_delivery_text ~masc_dir ~run_id:record.run_id
+         ~expected_digest:stored.revision_digest |> expect_ok "read the answer as text");
+    ignore (ES.read_delivery_text ~masc_dir ~run_id:record.run_id ~expected_digest:"unrelated"
+            |> expect_error "the text is read at the pointer's digest too");
     let keeper_record : ES.terminal_record =
       ES.
         { record with
@@ -186,8 +195,6 @@ let test_all_degrade_reasons_roundtrip () =
         , ES.Judge_failed_terminal Fusion_types.Timeout )
       ; ( "judge-parse"
         , ES.Judge_failed_terminal (Fusion_types.Parse_error "bad schema") )
-      ; ("invalid-graph", ES.Invalid_seat_graph "internal route detail")
-      ; ("empty-refs", ES.Empty_payload_refs)
       ; ( "ref-failed"
         , ES.Ref_resolution_failed
             { ref_kind = "task"
@@ -220,10 +227,14 @@ let test_all_degrade_reasons_roundtrip () =
              |> expect_ok ("read recipient result " ^ tag) in
          Alcotest.(check bool) ("delivered a typed failure " ^ tag) true
            (Yojson.Safe.Util.member "outcome" published = `String "degraded");
-         if String.equal tag "judge-parse" then
+         if String.equal tag "judge-parse" then (
            Alcotest.(check bool) "provider diagnostics are removed from the public outcome" true
              (Yojson.Safe.Util.member "reason" published =
                 `Assoc ["kind", `String "judge_failed_terminal"; "cause", `String "parse_error"]);
+           Alcotest.(check string) "and from the text a Keeper is told"
+             "Degraded: judge_failed_terminal cause=parse_error"
+             (ES.read_delivery_text ~masc_dir ~run_id ~expected_digest:stored.revision_digest
+              |> expect_ok "read the cause as text"));
          let loaded =
            expect_ok
              ("read " ^ tag)
@@ -287,8 +298,8 @@ let test_evidence_immutability_and_validation () =
          (ES.terminal_record_of_yojson json_with_extra_key));
     let json_with_dup_key =
       `Assoc
-        [ ("kind", `String "empty_payload_refs")
-        ; ("kind", `String "empty_payload_refs")
+        [ ("kind", `String "interrupted_unknown_outcome")
+        ; ("kind", `String "interrupted_unknown_outcome")
         ]
     in
     ignore
@@ -317,9 +328,9 @@ let test_evidence_immutability_and_validation () =
          "missing read_terminal errors"
          (ES.read_terminal ~masc_dir ~run_id:"patchbay-fusion:absent" ())))
 
-(* --- 2. Request ID & invocation tests --- *)
+(* --- 2. Request ID tests --- *)
 
-let test_request_id_and_invocation () =
+let test_request_id () =
   let id1 =
     expect_ok
       "id1"
@@ -328,7 +339,7 @@ let test_request_id_and_invocation () =
          ~cable_id:"c"
          ~preset_slug:"council"
          ~subject_key:"task:1"
-         ~input_revision_digest:"rev-1")
+         ~event_id:"rev-1")
   in
   let id1_repeat =
     expect_ok
@@ -338,7 +349,7 @@ let test_request_id_and_invocation () =
          ~cable_id:"c"
          ~preset_slug:"council"
          ~subject_key:"task:1"
-         ~input_revision_digest:"rev-1")
+         ~event_id:"rev-1")
   in
   let id2 =
     expect_ok
@@ -348,7 +359,7 @@ let test_request_id_and_invocation () =
          ~cable_id:"bc"
          ~preset_slug:"council"
          ~subject_key:"task:1"
-         ~input_revision_digest:"rev-1")
+         ~event_id:"rev-1")
   in
   Alcotest.(check string) "deterministic request_id" id1 id1_repeat;
   Alcotest.(check bool)
@@ -386,49 +397,7 @@ let test_request_id_and_invocation () =
           ~cable_id:"c"
           ~preset_slug:"council"
           ~subject_key:"task:1"
-          ~input_revision_digest:"rev-1"));
-  let (inv : FR.patchbay_fusion_invocation) =
-    expect_ok
-      "build_invocation"
-      (FR.build_invocation
-         ~request_id:id1
-         ~patch_id:"ab"
-         ~cable_id:"c"
-         ~preset_slug:"council"
-         ~prompt:"Deliberate over task:1@rev-1")
-  in
-  Alcotest.(check string) "inv.run_id" id1 inv.FR.run_id;
-  Alcotest.(check bool)
-    "inv.target is Patchbay_signal_target"
-    true
-    (ES.equal_fusion_delivery_target
-       inv.FR.target
-       (ES.Patchbay_signal_target { patch_id = "ab"; cable_id = "c" }));
-  Alcotest.(check string) "inv.preset" "council" inv.FR.preset;
-  Alcotest.(check bool) "inv.web_tools = false" false inv.FR.web_tools;
-  Alcotest.(check bool)
-    "inv.roster = preset_roster"
-    true
-    (Fusion_types.equal_roster inv.FR.roster Fusion_types.preset_roster);
-  Alcotest.(check bool)
-    "inv.depth = Top"
-    true
-    (Fusion_types.Fusion_depth.equal inv.FR.depth Fusion_types.Fusion_depth.Top);
-  Alcotest.(check bool)
-    "inv.trigger = Operator_requested"
-    true
-    (Fusion_types.equal_fusion_trigger
-       inv.FR.trigger
-       Fusion_types.Operator_requested);
-  ignore
-    (expect_error
-       "blank prompt rejected"
-       (FR.build_invocation
-          ~request_id:id1
-          ~patch_id:"ab"
-          ~cable_id:"c"
-          ~preset_slug:"council"
-          ~prompt:"  \t\n "))
+          ~event_id:"rev-1"))
 
 (* --- 3. 3-phase receipt FSM lifecycle --- *)
 
@@ -443,7 +412,7 @@ let test_three_phase_lifecycle () =
            ~cable_id:"cable-delib"
            ~preset_slug:"council"
            ~subject_key:"goal:g-9"
-           ~input_revision_digest:"sha-in-1")
+           ~event_id:"sha-in-1")
     in
     let (r0 : FR.receipt) =
       match admission with
@@ -485,7 +454,7 @@ let test_three_phase_lifecycle () =
            ~cable_id:"cable-delib"
            ~preset_slug:"council"
            ~subject_key:"goal:g-9"
-           ~input_revision_digest:"sha-in-1")
+           ~event_id:"sha-in-1")
     in
     (match dup_while_dispatched with
      | FR.Interrupted_during_prior_run _ -> ()
@@ -496,7 +465,7 @@ let test_three_phase_lifecycle () =
     let r1, stored =
       expect_ok
         "record_settled"
-        (FR.record_settled ~masc_dir ~request_id:r0.request_id ~evidence:ev)
+        (FR.record_settled ~masc_dir ~now:test_now ~request_id:r0.request_id ~evidence:ev)
     in
     Alcotest.(check bool)
       "phase is Terminal_pending_emit(settled)"
@@ -506,11 +475,13 @@ let test_three_phase_lifecycle () =
          (FR.Terminal_pending_emit
             { port = FR.Emit_settled
             ; evidence_revision_digest = stored.revision_digest
+            ; ended_at = test_now
             }));
+    (* Recorded again later, the end keeps the time it was first recorded. *)
     let r1_retry, _ =
       expect_ok
         "idempotent record_settled"
-        (FR.record_settled ~masc_dir ~request_id:r0.request_id ~evidence:ev)
+        (FR.record_settled ~masc_dir ~now:(test_now +. 100.) ~request_id:r0.request_id ~evidence:ev)
     in
     Alcotest.(check bool)
       "idempotent receipt equal"
@@ -521,8 +492,9 @@ let test_three_phase_lifecycle () =
          "conflicting record_degraded after settled refused"
          (FR.record_degraded
             ~masc_dir
+            ~now:test_now
             ~request_id:r0.request_id
-            ~reason:ES.Empty_payload_refs));
+            ~reason:ES.Interrupted_unknown_outcome));
     let r2 =
       expect_ok
         "mark_emitted"
@@ -549,7 +521,7 @@ let test_three_phase_lifecycle () =
     ignore
       (expect_error
          "record_settled after Emitted refused"
-         (FR.record_settled ~masc_dir ~request_id:r0.request_id ~evidence:ev));
+         (FR.record_settled ~masc_dir ~now:test_now ~request_id:r0.request_id ~evidence:ev));
     let after_emit =
       expect_ok
         "acquire after Emitted"
@@ -559,7 +531,7 @@ let test_three_phase_lifecycle () =
            ~cable_id:"cable-delib"
            ~preset_slug:"council"
            ~subject_key:"goal:g-9"
-           ~input_revision_digest:"sha-in-1")
+           ~event_id:"sha-in-1")
     in
     match after_emit with
     | FR.Skip_already_emitted _ -> ()
@@ -571,7 +543,7 @@ let test_three_phase_lifecycle () =
 
 let test_recover_empty_dir () =
   with_temp_masc_dir (fun masc_dir ->
-    let pending = expect_ok "recover missing dir" (FR.recover_all ~masc_dir) in
+    let pending = (expect_ok "recover missing dir" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
     Alcotest.(check int) "no pending items" 0 (List.length pending))
 
 let test_recover_dispatched_without_evidence () =
@@ -585,7 +557,7 @@ let test_recover_dispatched_without_evidence () =
            ~cable_id:"c1"
            ~preset_slug:"council"
            ~subject_key:"task:101"
-           ~input_revision_digest:"rev-101")
+           ~event_id:"rev-101")
     in
     let (r : FR.receipt) =
       match admission with
@@ -604,7 +576,17 @@ let test_recover_dispatched_without_evidence () =
     write_raw_file
       (Filename.concat (FR.receipts_dir ~masc_dir) "orphan.tmp.json")
       "{not valid json";
-    let pending = expect_ok "recover_all" (FR.recover_all ~masc_dir) in
+    (* A receipt that does not parse is listed, and the scan goes on. *)
+    let broken = String.make 64 '0' in
+    write_raw_file
+      (Filename.concat (FR.receipts_dir ~masc_dir) (broken ^ ".json"))
+      "{not valid json";
+    let scan = expect_ok "recover_all" (FR.recover_all ~masc_dir ~now:test_now) in
+    Alcotest.(check (list string))
+      "the broken receipt is listed"
+      [ "patchbay-fusion:" ^ broken ]
+      (List.map fst scan.FR.unread);
+    let pending = scan.FR.owed in
     Alcotest.(check int) "exactly 1 pending" 1 (List.length pending);
     let (item : FR.pending_emission) = List.hd pending in
     Alcotest.(check string) "request_id" r.FR.request_id item.FR.request_id;
@@ -631,7 +613,7 @@ let test_recover_dispatched_without_evidence () =
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
     let pending_after =
-      expect_ok "recover_all after emit" (FR.recover_all ~masc_dir)
+      (expect_ok "recover_all after emit" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed
     in
     Alcotest.(check int) "0 pending after emit" 0 (List.length pending_after))
 
@@ -646,7 +628,7 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
            ~cable_id:"c2"
            ~preset_slug:"council"
            ~subject_key:"task:202"
-           ~input_revision_digest:"rev-202")
+           ~event_id:"rev-202")
     in
     let (r : FR.receipt) =
       match admission with
@@ -672,7 +654,7 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
              ; body = Settled_evidence ev
              })
     in
-    let pending = expect_ok "recover_all" (FR.recover_all ~masc_dir) in
+    let pending = (expect_ok "recover_all" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
     Alcotest.(check int) "1 pending emission" 1 (List.length pending);
     let (item : FR.pending_emission) = List.hd pending in
     Alcotest.(check bool)
@@ -700,10 +682,11 @@ let test_recover_dispatched_with_prewritten_settled_evidence () =
          (FR.Terminal_pending_emit
             { port = FR.Emit_settled
             ; evidence_revision_digest = pre_stored.ES.revision_digest
+            ; ended_at = test_now
             }));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
-    let done_pending = expect_ok "recover_all post-emit" (FR.recover_all ~masc_dir) in
+    let done_pending = (expect_ok "recover_all post-emit" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
     Alcotest.(check int) "empty after emit" 0 (List.length done_pending))
 
 let test_recover_terminal_pending_emit_reemits_until_marked () =
@@ -718,7 +701,7 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
              ~cable_id:"c3"
              ~preset_slug:"council"
              ~subject_key:"task:303"
-             ~input_revision_digest:"rev-303")
+             ~event_id:"rev-303")
       with
       | FR.Admit_new_dispatch r -> r
       | FR.Skip_already_emitted _
@@ -730,6 +713,7 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
         "record_settled"
         (FR.record_settled
            ~masc_dir
+           ~now:test_now
            ~request_id:r.request_id
            ~evidence:(sample_evidence ()))
     in
@@ -742,7 +726,7 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
            ~cable_id:"c3"
            ~preset_slug:"council"
            ~subject_key:"task:303"
-           ~input_revision_digest:"rev-303")
+           ~event_id:"rev-303")
     in
     (match reacquire with
      | FR.Needs_signal_reemit { port; evidence_revision_digest; _ } ->
@@ -758,8 +742,8 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
      | FR.Skip_already_emitted _
      | FR.Interrupted_during_prior_run _ ->
        Alcotest.fail "expected Needs_signal_reemit");
-    let first_scan = expect_ok "first scan" (FR.recover_all ~masc_dir) in
-    let second_scan = expect_ok "second scan" (FR.recover_all ~masc_dir) in
+    let first_scan = (expect_ok "first scan" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
+    let second_scan = (expect_ok "second scan" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
     Alcotest.(check int) "first scan has 1" 1 (List.length first_scan);
     Alcotest.(check int) "second scan still has 1" 1 (List.length second_scan);
     Alcotest.(check bool)
@@ -768,165 +752,8 @@ let test_recover_terminal_pending_emit_reemits_until_marked () =
       (FR.equal_pending_emission (List.hd first_scan) (List.hd second_scan));
     ignore
       (expect_ok "mark_emitted" (FR.mark_emitted ~masc_dir ~request_id:r.request_id));
-    let third_scan = expect_ok "third scan" (FR.recover_all ~masc_dir) in
+    let third_scan = (expect_ok "third scan" (FR.recover_all ~masc_dir ~now:test_now)).FR.owed in
     Alcotest.(check int) "cleared after mark_emitted" 0 (List.length third_scan))
-
-(* --- 5. Sample & Hold ledger tests --- *)
-
-let test_sample_hold_ledger () =
-  let l0 = FR.empty_sample_hold in
-  Alcotest.(check int) "starts empty" 0 (FR.sample_hold_size l0);
-  let targets =
-    [ (FR.Sh_keeper, "c-keeper")
-    ; (FR.Sh_group, "c-group")
-    ; (FR.Sh_addon, "c-addon")
-    ; (FR.Sh_fusion, "c-fusion")
-    ]
-  in
-  let l1 =
-    List.fold_left
-      (fun acc (target, cable_id) ->
-         match
-           expect_ok
-             ("first forward " ^ cable_id)
-             (FR.evaluate_sample_hold
-                acc
-                ~target
-                ~patch_id:"p1"
-                ~cable_id
-                ~subject_key:"task:1"
-                ~revision_digest:"dig-v1")
-         with
-         | FR.Forward_and_latch next -> next
-         | FR.Suppress_duplicate_stalled ->
-           Alcotest.fail ("unexpected suppress for " ^ cable_id))
-      l0
-      targets
-  in
-  Alcotest.(check int) "4 latched cables" 4 (FR.sample_hold_size l1);
-  (* Duplicate digest on each cable is suppressed. *)
-  List.iter
-    (fun (target, cable_id) ->
-       match
-         expect_ok
-           ("dup suppress " ^ cable_id)
-           (FR.evaluate_sample_hold
-              l1
-              ~target
-              ~patch_id:"p1"
-              ~cable_id
-              ~subject_key:"task:1"
-              ~revision_digest:"dig-v1")
-       with
-       | FR.Suppress_duplicate_stalled -> ()
-       | FR.Forward_and_latch _ ->
-         Alcotest.fail ("expected duplicate suppression for " ^ cable_id))
-    targets;
-  (* Distinct revision_digest on Sh_fusion advances and latches. *)
-  let l2 =
-    match
-      expect_ok
-        "advance fusion digest"
-        (FR.evaluate_sample_hold
-           l1
-           ~target:FR.Sh_fusion
-           ~patch_id:"p1"
-           ~cable_id:"c-fusion"
-           ~subject_key:"task:1"
-           ~revision_digest:"dig-v2")
-    with
-    | FR.Forward_and_latch next -> next
-    | FR.Suppress_duplicate_stalled -> Alcotest.fail "expected advance"
-  in
-  (* Distinct cable with same digest dig-v1 forwards cleanly. *)
-  let l3 =
-    match
-      expect_ok
-        "distinct fusion cable forwards"
-        (FR.evaluate_sample_hold
-           l2
-           ~target:FR.Sh_fusion
-           ~patch_id:"p1"
-           ~cable_id:"c-fusion-2"
-           ~subject_key:"task:1"
-           ~revision_digest:"dig-v1")
-    with
-    | FR.Forward_and_latch next -> next
-    | FR.Suppress_duplicate_stalled ->
-      Alcotest.fail "distinct cable must forward"
-  in
-  Alcotest.(check int) "5 latched cables" 5 (FR.sample_hold_size l3);
-  let json = FR.sample_hold_to_yojson l3 in
-  let decoded = expect_ok "sample_hold roundtrip" (FR.sample_hold_of_yojson json) in
-  Alcotest.(check int) "decoded size" 5 (FR.sample_hold_size decoded);
-  (match
-     FR.sample_hold_digest_opt
-       decoded
-       ~patch_id:"p1"
-       ~cable_id:"c-fusion"
-       ~subject_key:"task:1"
-   with
-   | Some (t, d) ->
-     Alcotest.(check bool)
-       "target is Sh_fusion"
-       true
-       (FR.equal_sample_hold_target t FR.Sh_fusion);
-     Alcotest.(check string) "digest is dig-v2" "dig-v2" d
-   | None -> Alcotest.fail "missing decoded fusion entry");
-  (* Unknown JSON key and duplicate entry rejected. *)
-  let bad_json =
-    match json with
-    | `Assoc fields -> `Assoc (("extra", `Int 1) :: fields)
-    | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
-      Alcotest.fail "expected object"
-  in
-  ignore (expect_error "extra key rejected" (FR.sample_hold_of_yojson bad_json));
-  let dup_entry =
-    `Assoc
-      [ ("target", `String "fusion")
-      ; ("patch_id", `String "p1")
-      ; ("cable_id", `String "c1")
-      ; ("subject_key", `String "s1")
-      ; ("revision_digest", `String "d1")
-      ]
-  in
-  let dup_ledger =
-    `Assoc
-      [ ("schema_version", `Int FR.schema_version)
-      ; ("entries", `List [ dup_entry; dup_entry ])
-      ]
-  in
-  ignore
-    (expect_error "duplicate entry rejected" (FR.sample_hold_of_yojson dup_ledger));
-  ignore
-    (expect_error
-       "blank digest rejected"
-       (FR.evaluate_sample_hold
-          l3
-          ~target:FR.Sh_fusion
-          ~patch_id:"p1"
-          ~cable_id:"c-fusion"
-          ~subject_key:"task:1"
-          ~revision_digest:"  "))
-
-let test_prior_queued_receipt_preserves_its_actual_source () =
-  with_temp_masc_dir (fun masc_dir ->
-    let event : Patchbay_signal.trigger_envelope = {event_id="original-event";
-      source=Patchbay_first_class.Mod_tasks;subject_key="task-original";
-      fact=Patchbay_signal.Task_submitted;refs=[];actor=None;
-      causes=[{root_event_id="original-root";revision_digest="original-revision";visits=[]}]} in
-    let row = expect_ok "enqueue" (FR.enqueue ~masc_dir ~patch_id:"p" ~cable_id:"c"
-      ~preset_slug:"review" ~subject_key:event.subject_key ~input_revision_digest:"input"
-      ~inputs:[] ~event) |> Option.get in
-    let old_json = match FR.receipt_to_yojson row with
-      | `Assoc fields -> `Assoc (List.remove_assoc "source_event" fields)
-      | _ -> Alcotest.fail "receipt is not an object" in
-    let restored = expect_ok "read existing v1 queued" (FR.receipt_of_yojson old_json) in
-    Alcotest.(check bool) "only the event actually stored in the queue supplies provenance" true
-      (restored.source_event=Some event);
-    let invalid = match old_json with `Assoc fields -> `Assoc (("source_event",`Null)::fields)
-      | _ -> assert false in
-    ignore (expect_error "malformed explicit source is not absent" (FR.receipt_of_yojson invalid)))
 
 let () =
   Alcotest.run
@@ -945,19 +772,17 @@ let () =
             `Quick
             test_evidence_immutability_and_validation
         ] )
-    ; ( "request_id_and_invocation"
+    ; ( "request_id"
       , [ Alcotest.test_case
-            "deterministic injective request_id and invocation invariants"
+            "deterministic injective request_id"
             `Quick
-            test_request_id_and_invocation
+            test_request_id
         ] )
     ; ( "receipt_fsm"
       , [ Alcotest.test_case
             "3-phase lifecycle and illegal transition rejection"
             `Quick
             test_three_phase_lifecycle
-        ; Alcotest.test_case "existing v1 queued source is retained without invention" `Quick
-            test_prior_queued_receipt_preserves_its_actual_source
         ] )
     ; ( "crash_recovery"
       , [ Alcotest.test_case
@@ -976,11 +801,5 @@ let () =
             "Terminal_pending_emit re-emits until mark_emitted"
             `Quick
             test_recover_terminal_pending_emit_reemits_until_marked
-        ] )
-    ; ( "sample_hold"
-      , [ Alcotest.test_case
-            "per-cable latch across keeper/group/addon/fusion and JSON roundtrip"
-            `Quick
-            test_sample_hold_ledger
         ] )
     ]

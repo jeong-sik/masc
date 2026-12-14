@@ -600,12 +600,16 @@ def _render_outputs_and_cables(
             'secret_name = "signing"\n'
         )
 
+    # A personal Keeper takes rows only from an operator patch. The operator
+    # who runs the installer writes this file for a new station, so hosts,
+    # panelists and editors with an account owner receive its cables. A
+    # reinstall keeps an existing patch as it is (see preserve_patch).
     patch_toml = (
         "[patch]\n"
         f"name = {_quote(station.name)}\n"
         f"description = {_quote(station.motto or 'Multi-channel radio broadcast patch')}\n"
         "enabled = true\n"
-        "operator_authority = false\n"
+        "operator_authority = true\n"
         + "".join(cable_blocks)
     )
     return "".join(output_blocks), "".join(webhook_blocks), patch_toml, bindings

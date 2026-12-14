@@ -121,6 +121,37 @@ type stimulus_payload =
      Board receipt stay the content stores, this carries the correlation keys
      so the producer's next turn can act without a scan. *)
   | Task_outcome of task_outcome
+  (* A patchbay cable delivered an event to this Keeper. The row carries the
+     event id, which is its identity, and the one sentence the Keeper reads
+     about the Work. The cable's wake rides in the row's urgency. No cable,
+     jack, patch or fact is carried: the queue and its readers do not follow
+     the patchbay's event kinds. A [steer] cable adds the add-on output it
+     carried, so a running turn is shown the row. *)
+  | Patchbay_event of patchbay_event
+
+and patchbay_event = {
+  pe_event_id : string;
+  (* The routed event's id. One Keeper holds one row per event. *)
+  pe_sentence : string;
+  (* What happened to which Task or Goal and who did it, as written when the
+     event was routed. Not part of the row's identity. *)
+  pe_outcome : string option;
+  (* What a deliberation concluded, when the event is its end. Not part of
+     the row's identity. *)
+  pe_operator_authority : bool;
+  (* A cable of a patch that declares [operator_authority = true] delivered
+     the row. A person's Keeper opens an autonomous turn for a patchbay row
+     only when this holds. Not part of the row's identity. *)
+  pe_cue : patchbay_cue option;
+  (* The add-on output a [steer] cable delivered. A turn that runs when the
+     row arrives is shown it at its next tool boundary. [None] for a row any
+     other cable delivered. Not part of the row's identity. *)
+}
+
+and patchbay_cue = {
+  cue_installation_id : string;
+  cue_output_id : string;
+}
 
 and task_outcome = {
   to_task_id : string;
@@ -262,7 +293,6 @@ and scheduled_wake = {
   title : string option;
   message : string;
   result_delivery : Keeper_continuation_channel.t option;
-  patchbay : Patchbay_engine.wake_receipt option;
 }
 
 and completion_authority_rejection = {
@@ -318,6 +348,12 @@ let task_cancellation_post_id (cancellation : task_cancellation) =
 let task_outcome_post_id (outcome : task_outcome) =
   "task-outcome:" ^ outcome.to_task_id
 
+(* Queues are per Keeper, so the event id alone names the row: the same event
+   delivered to one Keeper again, by another cable or a later pass, is the
+   same row. *)
+let patchbay_event_post_id (event : patchbay_event) =
+  "patchbay-event:" ^ event.pe_event_id
+
 let hitl_resolution_decision_to_string = function
   | Hitl_approved -> "approve"
   | Hitl_rejected _ -> "reject"
@@ -346,7 +382,27 @@ let scheduled_wake (stimulus : stimulus) =
   | Workspace_message _
   | Delegate_completed _
   | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ -> None
+  | Tool_result_ready _ | Owned_job_completed _ | Patchbay_event _ -> None
+;;
+
+let patchbay_event (stimulus : stimulus) =
+  match stimulus.payload with
+  | Patchbay_event event -> Some event
+  | Board_signal _
+  | Board_routing_pending _
+  | Board_attention _
+  | Bootstrap
+  | Fusion_completed _
+  | Connector_attention _
+  | Hitl_resolved _
+  | Ask_answered _
+  | Completion_authority_rejected _
+  | Task_outcome _
+  | Task_cancelled _
+  | Workspace_message _
+  | Delegate_completed _
+  | Composition_completed _
+  | Schedule_due _ | Tool_result_ready _ | Owned_job_completed _ -> None
 ;;
 
 let payload_kind_label = function
@@ -367,6 +423,7 @@ let payload_kind_label = function
   | Tool_result_ready _ -> "tool_result_ready"
   | Owned_job_completed _ -> "owned_job_completed"
   | Task_outcome _ -> "task_outcome"
+  | Patchbay_event _ -> "patchbay_event"
 
 (* The batch-intake predicate needs the routed channel without
    repeating the payload match at every call site. Exhaustive on purpose:
@@ -382,7 +439,8 @@ let connector_attention_channel = function
   | Board_signal _ | Board_routing_pending _ | Board_attention _ | Bootstrap | Fusion_completed _
   | Schedule_due _ | Hitl_resolved _
   | Completion_authority_rejected _ | Task_cancelled _ | Workspace_message _
-  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _ ->
+  | Delegate_completed _ | Composition_completed _ | Tool_result_ready _ | Owned_job_completed _ | Task_outcome _
+  | Patchbay_event _ ->
     None
 
 let urgency_to_string = function
@@ -421,5 +479,7 @@ let continuation_channel_of_payload = function
   | Composition_completed _
   (* The producer is the one being woken; there is nowhere further to route
      it. *)
-  | Task_outcome _ -> None
+  | Task_outcome _
+  (* The cable named this Keeper; the event names no conversation. *)
+  | Patchbay_event _ -> None
 ;;

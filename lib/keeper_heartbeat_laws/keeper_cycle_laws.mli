@@ -16,14 +16,14 @@ val deferred : wake -> bool
 
 type inputs = { source : wake; paused : bool; reactive_enabled : bool;
                 proactive_enabled : bool; queued_schedule : bool;
-                observed_schedule : bool; approval_carried : bool }
+                observed_schedule : bool; carried : bool }
 
 val requested : inputs -> bool
 
 type duty =
 | Inspect_backlog
 | Serve_schedule
-| Carry_approval
+| Serve_carried
 | Resume_lane
 
 val duties : bool -> bool -> bool -> bool -> duty list

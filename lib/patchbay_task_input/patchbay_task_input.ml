@@ -148,23 +148,14 @@ let evidence (input : intent) = match input.canonical_details with
       check_evidence ~input {occurrence=input.event_id; task=input.task_id; work=input.work;
                       revision=input.revision_digest; details} |> Result.map Option.some
 
-let contents (row : evidence) =
-  let details = Yojson.Safe.from_string row.details in
-  match action row.work with
-  | Some action ->
-      `Assoc ["task_id", `String row.task; "transition", `String (Action.to_string action);
-              "details", details]
-  | None -> details
-
 type committed = { sequence : int; input : intent; changed : bool } [@@deriving yojson, show]
 type latest = { keeper : string; task : string; digest : string } [@@deriving yojson, show]
 type t = { latest : latest list; pending : committed list } [@@deriving yojson, show]
 let empty = { latest = []; pending = [] }
 let record ~sequence input state =
-  (* An ACK removes one row and advances the backlog revision by one.
-     Thus next revision + pending count never decreases, even when we
-     ACK the newest creation ahead of a batch of unacknowledged moves.
-     Existing rows are ordered, so also advance past their last sequence. *)
+  (* An ACK removes the head row and advances the backlog revision by one,
+     so next revision + pending count never decreases. Existing rows are
+     ordered, so also advance past their last sequence. *)
   let sequence = List.fold_left (fun next (prior:committed) ->
     let bound = max next prior.sequence in
     if bound = max_int then invalid_arg "committed Task source sequence exhausted"
@@ -201,19 +192,9 @@ let resolve_links state ~task_id ~goal_ids =
   Option.value ~default:state (freeze_pending_links state ~lookup)
 
 let head state = List.nth_opt state.pending 0
-let independent_creation state =
-  (* Only the first creation may advance its checkpoint. Even a reused
-     Task identity cannot pass an earlier outstanding fact for that Task. *)
-  match List.find_opt (fun row -> row.input.work = Created) state.pending with
-  | Some row when not (List.exists (fun earlier ->
-      earlier.sequence < row.sequence && String.equal earlier.input.task_id row.input.task_id)
-      state.pending) -> Some row
-  | Some _ | None -> None
 
 let acknowledge row state = match state.pending with
   | first :: pending when first = row -> { state with pending }
-  | first :: _ when first.input.goal_ids = Awaiting_index && independent_creation state = Some row ->
-      {state with pending=List.filter (fun item -> item.sequence <> row.sequence) state.pending}
   | [] | _ :: _ -> state
 
 let public_to_yojson state =

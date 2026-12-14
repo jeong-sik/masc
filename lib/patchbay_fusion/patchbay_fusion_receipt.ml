@@ -1,6 +1,6 @@
 let ( let* ) = Result.bind
 
-let schema_version = 1
+let schema_version = 2
 let request_id_prefix = "patchbay-fusion:"
 let request_id_hex_len = 64
 
@@ -42,6 +42,13 @@ let hex_digest_of_request_id request_id =
     in
     check prefix_len
 
+let finished_event_prefix = "pb-fusion-"
+
+let finished_event_id ~request_id =
+  Result.map
+    (fun hex -> finished_event_prefix ^ hex)
+    (hex_digest_of_request_id request_id)
+
 let is_blank s = String.length (String.trim s) = 0
 
 let require_non_blank ~field s =
@@ -56,32 +63,23 @@ let len_prefixed parts =
     parts;
   Buffer.contents buf
 
-let revision_for_wiring ~graph revision =
-  match graph with
-  | None -> revision
-  | Some wiring ->
-      let bytes = Yojson.Safe.to_string (Fusion_seat_graph.to_yojson wiring) in
-      Fusion_evidence_store.sha256_hex (len_prefixed ["fusion_seat_graph"; revision; bytes])
-
-let terminal_event_id request_id = request_id ^ ":terminal"
-
 let make_request_id
     ~patch_id
     ~cable_id
     ~preset_slug
     ~subject_key
-    ~input_revision_digest
+    ~event_id
   =
   let* () = require_non_blank ~field:"patch_id" patch_id in
   let* () = require_non_blank ~field:"cable_id" cable_id in
   let* () = require_non_blank ~field:"preset_slug" preset_slug in
   let* () = require_non_blank ~field:"subject_key" subject_key in
   let* () =
-    require_non_blank ~field:"input_revision_digest" input_revision_digest
+    require_non_blank ~field:"event_id" event_id
   in
   let framed =
     len_prefixed
-      [ patch_id; cable_id; preset_slug; subject_key; input_revision_digest ]
+      [ patch_id; cable_id; preset_slug; subject_key; event_id ]
   in
   Ok (request_id_prefix ^ Fusion_evidence_store.sha256_hex framed)
 
@@ -169,12 +167,13 @@ let req_int ~context fields key =
   | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s.%s: expected JSON integer" context key)
 
-let req_list ~context fields key =
+let req_time ~context fields key =
   let* v = req_field ~context fields key in
   match (v : Yojson.Safe.t) with
-  | `List xs -> Ok xs
-  | `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null | `String _ ->
-    Error (Printf.sprintf "%s.%s: expected JSON array" context key)
+  | `Float t when Float.is_finite t -> Ok t
+  | `Int n -> Ok (float_of_int n)
+  | `Float _ | `Assoc _ | `Bool _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error (Printf.sprintf "%s.%s: expected Unix seconds" context key)
 
 type emit_port =
   | Emit_settled
@@ -199,15 +198,12 @@ let port_of_terminal_body = function
   | Fusion_evidence_store.Settled_evidence _ -> Emit_settled
   | Fusion_evidence_store.Degraded_terminal _ -> Emit_degraded
 
-let equal_input a b =
-  Patchbay_engine.envelope_to_yojson a = Patchbay_engine.envelope_to_yojson b
-
 type receipt_phase =
-  | Queued of { event:Patchbay_signal.trigger_envelope; inputs:Patchbay_frozen_input.t list }
   | Dispatched
   | Terminal_pending_emit of
       { port : emit_port
       ; evidence_revision_digest : string
+      ; ended_at : float
       }
   | Emitted of
       { port : emit_port
@@ -216,13 +212,12 @@ type receipt_phase =
 
 let equal_receipt_phase a b =
   match a, b with
-  | Queued a, Queued b -> equal_input a.event b.event && List.equal Patchbay_frozen_input.equal a.inputs b.inputs
-  | Queued _, (Dispatched | Emitted _ | Terminal_pending_emit _)
-  | (Dispatched | Emitted _ | Terminal_pending_emit _), Queued _ -> false
   | Dispatched, Dispatched -> true
-  | ( Terminal_pending_emit { port = p1; evidence_revision_digest = d1 }
-    , Terminal_pending_emit { port = p2; evidence_revision_digest = d2 } ) ->
-    equal_emit_port p1 p2 && String.equal d1 d2
+  | ( Terminal_pending_emit
+        { port = p1; evidence_revision_digest = d1; ended_at = t1 }
+    , Terminal_pending_emit
+        { port = p2; evidence_revision_digest = d2; ended_at = t2 } ) ->
+    equal_emit_port p1 p2 && String.equal d1 d2 && Float.equal t1 t2
   | ( Emitted { port = p1; evidence_revision_digest = d1 }
     , Emitted { port = p2; evidence_revision_digest = d2 } ) ->
     equal_emit_port p1 p2 && String.equal d1 d2
@@ -231,15 +226,13 @@ let equal_receipt_phase a b =
   | Emitted _, (Dispatched | Terminal_pending_emit _) -> false
 
 let receipt_phase_to_yojson = function
-  | Queued {event;inputs} ->
-      `Assoc ["state", `String "queued"; "event", Patchbay_engine.envelope_to_yojson event;
-              "goal_inputs",`List (List.map Patchbay_frozen_input.to_yojson inputs)]
   | Dispatched -> `Assoc [ ("state", `String "dispatched") ]
-  | Terminal_pending_emit { port; evidence_revision_digest } ->
+  | Terminal_pending_emit { port; evidence_revision_digest; ended_at } ->
     `Assoc
       [ ("state", `String "terminal_pending_emit")
       ; ("port", `String (emit_port_to_string port))
       ; ("evidence_revision_digest", `String evidence_revision_digest)
+      ; ("ended_at", `Float ended_at)
       ]
   | Emitted { port; evidence_revision_digest } ->
     `Assoc
@@ -248,26 +241,11 @@ let receipt_phase_to_yojson = function
       ; ("evidence_revision_digest", `String evidence_revision_digest)
       ]
 
-let decode_inputs rows =
-  let* inputs = List.fold_left (fun result raw ->
-    let* inputs = result in
-    let* input = Patchbay_frozen_input.of_yojson raw in
-    Ok (input :: inputs)) (Ok []) rows in
-  Patchbay_frozen_input.merge inputs
-
 let receipt_phase_of_yojson json =
   let context = "receipt.phase" in
   let* fields = as_assoc ~context json in
   let* state = req_string ~context fields "state" in
   match state with
-  | "queued" ->
-      let* () = check_allowed_keys ~context ~allowed_keys:["state"; "event"; "goal_inputs"] fields in
-      let* json = req_field ~context fields "event" in
-      let* event = Patchbay_engine.envelope_of_yojson ~ctx:"queued Fusion input" json in
-      let* rows = req_list ~context fields "goal_inputs" in
-      let* inputs = decode_inputs rows in
-      if List.for_all (Patchbay_engine.input_matches_event event) inputs
-      then Ok (Queued {event;inputs}) else Error "queued Fusion input does not match its references"
   | "dispatched" ->
     let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
     Ok Dispatched
@@ -275,7 +253,8 @@ let receipt_phase_of_yojson json =
     let* () =
       check_allowed_keys
         ~context
-        ~allowed_keys:[ "state"; "port"; "evidence_revision_digest" ]
+        ~allowed_keys:
+          [ "state"; "port"; "evidence_revision_digest"; "ended_at" ]
         fields
     in
     let* port_s = req_string ~context fields "port" in
@@ -283,7 +262,8 @@ let receipt_phase_of_yojson json =
     let* evidence_revision_digest =
       req_non_blank_string ~context fields "evidence_revision_digest"
     in
-    Ok (Terminal_pending_emit { port; evidence_revision_digest })
+    let* ended_at = req_time ~context fields "ended_at" in
+    Ok (Terminal_pending_emit { port; evidence_revision_digest; ended_at })
   | "emitted" ->
     let* () =
       check_allowed_keys
@@ -305,10 +285,7 @@ type receipt =
   ; cable_id : string
   ; preset_slug : string
   ; subject_key : string
-  ; input_revision_digest : string
-  ; graph : Fusion_seat_graph.t option
-  ; source_event : Patchbay_signal.trigger_envelope option
-  ; subject_inputs : Patchbay_frozen_input.t list
+  ; event_id : string
   ; phase : receipt_phase
   }
 
@@ -318,29 +295,20 @@ let equal_receipt (a : receipt) (b : receipt) =
   && String.equal a.cable_id b.cable_id
   && String.equal a.preset_slug b.preset_slug
   && String.equal a.subject_key b.subject_key
-  && String.equal a.input_revision_digest b.input_revision_digest
-  && a.graph = b.graph
-  && Option.equal equal_input a.source_event b.source_event
-  && List.equal Patchbay_frozen_input.equal a.subject_inputs b.subject_inputs
+  && String.equal a.event_id b.event_id
   && equal_receipt_phase a.phase b.phase
 
 let receipt_to_yojson (r : receipt) =
   `Assoc
-    ([ ("schema_version", `Int schema_version)
+    [ ("schema_version", `Int schema_version)
     ; ("request_id", `String r.request_id)
     ; ("patch_id", `String r.patch_id)
     ; ("cable_id", `String r.cable_id)
     ; ("preset_slug", `String r.preset_slug)
     ; ("subject_key", `String r.subject_key)
-    ; ("input_revision_digest", `String r.input_revision_digest)
+    ; ("event_id", `String r.event_id)
     ; ("phase", receipt_phase_to_yojson r.phase)
-    ] @ Option.fold ~none:[] ~some:(fun graph ->
-      ["graph", Fusion_seat_graph.to_yojson graph]) r.graph
-      @ Option.fold ~none:[] ~some:(fun event ->
-        ["source_event", Patchbay_engine.envelope_to_yojson event]) r.source_event
-      @ (match r.subject_inputs with
-         | [] -> []
-         | inputs -> ["subject_inputs", `List (List.map Patchbay_frozen_input.to_yojson inputs)]))
+    ]
 
 let receipt_of_yojson json =
   let context = "fusion_receipt" in
@@ -354,10 +322,7 @@ let receipt_of_yojson json =
         ; "cable_id"
         ; "preset_slug"
         ; "subject_key"
-        ; "input_revision_digest"
-        ; "graph"
-        ; "source_event"
-        ; "subject_inputs"
+        ; "event_id"
         ; "phase"
         ]
       json
@@ -380,8 +345,8 @@ let receipt_of_yojson json =
   let* cable_id = req_non_blank_string ~context fields "cable_id" in
   let* preset_slug = req_non_blank_string ~context fields "preset_slug" in
   let* subject_key = req_non_blank_string ~context fields "subject_key" in
-  let* input_revision_digest =
-    req_non_blank_string ~context fields "input_revision_digest"
+  let* event_id =
+    req_non_blank_string ~context fields "event_id"
   in
   let* expected_request_id =
     make_request_id
@@ -389,7 +354,7 @@ let receipt_of_yojson json =
       ~cable_id
       ~preset_slug
       ~subject_key
-      ~input_revision_digest
+      ~event_id
   in
   let* () =
     if String.equal request_id expected_request_id
@@ -402,50 +367,15 @@ let receipt_of_yojson json =
            request_id
            expected_request_id)
   in
-  let* graph = match List.assoc_opt "graph" fields with
-    | None -> Ok None
-    | Some raw -> Result.map Option.some (Fusion_seat_graph.of_yojson raw) in
   let* phase_json = req_field ~context fields "phase" in
   let* phase = receipt_phase_of_yojson phase_json in
-  let* source_event = match List.assoc_opt "source_event" fields with
-    | None -> Ok (match phase with Queued {event;_} -> Some event
-      | Dispatched | Terminal_pending_emit _ | Emitted _ -> None)
-    | Some json -> Result.map Option.some (Patchbay_engine.envelope_of_yojson ~ctx:"Fusion source" json) in
-  let* () = match graph, source_event with
-    | None, _ -> Ok ()
-    | Some _, None -> Error "Fusion seat wiring has no retained source"
-    | Some _, Some event ->
-        let expected = revision_for_wiring ~graph (Patchbay_signal.envelope_revision_digest event) in
-        if String.equal expected input_revision_digest then Ok ()
-        else Error "Fusion receipt wiring changed at the retained source revision" in
-  let* () = match source_event with
-    | Some event when not (String.equal event.subject_key subject_key) -> Error "Fusion source has another subject"
-    | Some _ | None -> Ok () in
-  let* () = match phase with
-    | Queued {event;_} when event.subject_key = subject_key && Option.exists (equal_input event) source_event -> Ok ()
-    | Queued _ -> Error "queued Fusion envelope disagrees with its receipt"
-    | Dispatched | Terminal_pending_emit _ | Emitted _ -> Ok () in
-  let* subject_inputs = match List.assoc_opt "subject_inputs" fields with
-    | None -> Ok []
-    | Some (`List (_ :: _ as raw)) ->
-        (match phase, source_event with
-         | (Dispatched | Terminal_pending_emit _), Some event ->
-             let* inputs = decode_inputs raw in
-             if List.for_all (Patchbay_engine.input_matches_subject event) inputs then Ok inputs
-             else Error "Fusion terminal inputs disagree with the original subject"
-         | (Queued _ | Emitted _), _ | (Dispatched | Terminal_pending_emit _), None ->
-             Error "Fusion subject inputs require a live dispatched source")
-    | Some _ -> Error "expected a nonempty list of Fusion subject inputs" in
   Ok
     ({ request_id
      ; patch_id
      ; cable_id
      ; preset_slug
      ; subject_key
-     ; input_revision_digest
-     ; graph
-     ; source_event
-     ; subject_inputs
+     ; event_id
      ; phase
      }
      : receipt)
@@ -470,10 +400,7 @@ let write_receipt_atomic ~masc_dir (receipt : receipt) =
 
 let read_receipt ~masc_dir ~request_id =
   let* path = receipt_path ~masc_dir ~request_id in
-  let* raw = try Ok (Fs_compat.load_file_opt path) with
-    | Sys_error detail -> Error detail
-    | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err) in
-  match raw with
+  match Fs_compat.load_file_opt path with
   | None -> Ok None
   | Some raw ->
     let* json =
@@ -543,61 +470,9 @@ type dispatch_admission =
       { receipt : receipt
       ; port : emit_port
       ; evidence_revision_digest : string
+      ; ended_at : float
       }
   | Interrupted_during_prior_run of receipt
-
-let execution_lock_path ~masc_dir ~request_id =
-  let* path = receipt_path ~masc_dir ~request_id in
-  let* () = try Fs_compat.mkdir_p (Filename.dirname path); Ok () with
-    | Sys_error detail -> Error detail
-    | Unix.Unix_error (err, fn, arg) -> Error (fn ^ " " ^ arg ^ ": " ^ Unix.error_message err) in
-  Ok (path ^ ".execution")
-
-let with_run_claim ~masc_dir ~request_id f =
-  let* lock_path = execution_lock_path ~masc_dir ~request_id in
-  match File_lock_eio.try_with_liveness_lock ~lock_path f with
-  | Error err -> Error (File_lock_eio.durable_lock_error_to_string err)
-  | Ok Held_elsewhere -> Ok None
-  | Ok (Claimed result) -> Result.map Option.some result
-
-let enqueue_for_graph ~graph ~masc_dir ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest
-    ~inputs ~(event : Patchbay_signal.trigger_envelope) =
-  let* () =
-    if event.subject_key = subject_key then Ok () else Error "queued Fusion input has a different subject" in
-  let* () = match graph with
-    | None -> Ok ()
-    | Some _ ->
-        let expected = revision_for_wiring ~graph (Patchbay_signal.envelope_revision_digest event) in
-        if String.equal expected input_revision_digest then Ok ()
-        else Error "the saved Fusion wiring does not match its source revision" in
-  let* inputs = Patchbay_frozen_input.merge inputs in
-  let* () = if List.for_all (Patchbay_engine.input_matches_event event) inputs
-    then Ok () else Error "Fusion input does not match the offered references" in
-  let* request_id = make_request_id ~patch_id ~cable_id ~preset_slug ~subject_key ~input_revision_digest in
-  with_run_claim ~masc_dir ~request_id (fun () ->
-    let* current = read_receipt ~masc_dir ~request_id in
-    match current with
-    | Some r when r.graph = graph && r.patch_id = patch_id && r.cable_id = cable_id && r.preset_slug = preset_slug
-                  && r.subject_key = subject_key && r.input_revision_digest = input_revision_digest ->
-        (match r.phase with
-         | Queued previous when String.equal previous.event.event_id event.event_id ->
-             if not (equal_input previous.event event) then Error "a queued Fusion occurrence changed"
-             else
-               let* combined = Patchbay_frozen_input.merge (previous.inputs @ inputs) in
-               if List.equal Patchbay_frozen_input.equal combined previous.inputs then Ok r
-               else
-                 let updated = {r with phase=Queued {event;inputs=combined}} in
-                 let* () = write_receipt_atomic ~masc_dir updated in Ok updated
-         | Queued _ | Dispatched -> Ok r
-         | Terminal_pending_emit {port; evidence_revision_digest} | Emitted {port; evidence_revision_digest} ->
-             let* _ = verify_receipt_evidence ~masc_dir ~receipt:r ~port ~expected_digest:evidence_revision_digest in Ok r)
-    | Some _ -> Error ("Fusion request identity is occupied: " ^ request_id)
-    | None ->
-        let r = {request_id; patch_id; cable_id; preset_slug; subject_key; input_revision_digest; graph;
-                 source_event=Some event; subject_inputs=[]; phase=Queued {event;inputs}} in
-        let* () = write_receipt_atomic ~masc_dir r in Ok r)
-
-let enqueue = enqueue_for_graph ~graph:None
 
 let acquire_dispatch
     ~masc_dir
@@ -605,7 +480,7 @@ let acquire_dispatch
     ~cable_id
     ~preset_slug
     ~subject_key
-    ~input_revision_digest
+    ~event_id
   =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
   let* request_id =
@@ -614,7 +489,7 @@ let acquire_dispatch
       ~cable_id
       ~preset_slug
       ~subject_key
-      ~input_revision_digest
+      ~event_id
   in
   let* existing_opt = read_receipt ~masc_dir ~request_id in
   match existing_opt with
@@ -625,10 +500,7 @@ let acquire_dispatch
       ; cable_id
       ; preset_slug
       ; subject_key
-      ; input_revision_digest
-      ; graph = None
-      ; source_event = None
-      ; subject_inputs = []
+      ; event_id
       ; phase = Dispatched
       }
     in
@@ -640,7 +512,7 @@ let acquire_dispatch
       && String.equal existing.cable_id cable_id
       && String.equal existing.preset_slug preset_slug
       && String.equal existing.subject_key subject_key
-      && String.equal existing.input_revision_digest input_revision_digest
+      && String.equal existing.event_id event_id
     in
     if not identity_matches
     then
@@ -650,19 +522,14 @@ let acquire_dispatch
            request_id)
     else
       (match existing.phase with
-       | Queued {event; inputs} ->
-           let subject_inputs = List.filter (Patchbay_engine.input_matches_subject event) inputs in
-           let receipt = {existing with subject_inputs; phase = Dispatched} in
-           let* () = write_receipt_atomic ~masc_dir receipt in
-           Ok (Admit_new_dispatch receipt)
        | Emitted _ -> Ok (Skip_already_emitted existing)
-       | Terminal_pending_emit { port; evidence_revision_digest } ->
+       | Terminal_pending_emit { port; evidence_revision_digest; ended_at } ->
          Ok
            (Needs_signal_reemit
-              { receipt = existing; port; evidence_revision_digest })
+              { receipt = existing; port; evidence_revision_digest; ended_at })
        | Dispatched -> Ok (Interrupted_during_prior_run existing))
 
-let record_terminal ~masc_dir ~request_id ~port ~body =
+let record_terminal ~masc_dir ~now ~request_id ~port ~body =
   let* existing_opt = read_receipt ~masc_dir ~request_id in
   match existing_opt with
   | None ->
@@ -681,7 +548,6 @@ let record_terminal ~masc_dir ~request_id ~port ~body =
       }
     in
     (match existing.phase with
-     | Queued _ -> Error ("Fusion request has not begun: " ^ request_id)
      | Emitted _ ->
        Error
          (Printf.sprintf
@@ -693,13 +559,19 @@ let record_terminal ~masc_dir ~request_id ~port ~body =
          { existing with
            phase =
              Terminal_pending_emit
-               { port; evidence_revision_digest = stored.revision_digest }
+               { port
+               ; evidence_revision_digest = stored.revision_digest
+               ; ended_at = now
+               }
          }
        in
        let* () = write_receipt_atomic ~masc_dir updated in
        Ok (updated, stored)
      | Terminal_pending_emit
-         { port = prev_port; evidence_revision_digest = prev_digest } ->
+         { port = prev_port
+         ; evidence_revision_digest = prev_digest
+         ; ended_at = _
+         } ->
        let* stored = Fusion_evidence_store.write_terminal ~masc_dir record in
        if equal_emit_port prev_port port
           && String.equal prev_digest stored.revision_digest
@@ -711,16 +583,18 @@ let record_terminal ~masc_dir ~request_id ~port ~body =
                %s"
               request_id))
 
-let record_settled ~masc_dir ~request_id ~evidence =
+let record_settled ~masc_dir ~now ~request_id ~evidence =
   record_terminal
     ~masc_dir
+    ~now
     ~request_id
     ~port:Emit_settled
     ~body:(Fusion_evidence_store.Settled_evidence evidence)
 
-let record_degraded ~masc_dir ~request_id ~reason =
+let record_degraded ~masc_dir ~now ~request_id ~reason =
   record_terminal
     ~masc_dir
+    ~now
     ~request_id
     ~port:Emit_degraded
     ~body:(Fusion_evidence_store.Degraded_terminal reason)
@@ -732,13 +606,13 @@ let mark_emitted ~masc_dir ~request_id =
     Error (Printf.sprintf "fusion receipt %s not found" request_id)
   | Some existing ->
     (match existing.phase with
-     | Queued _ | Dispatched ->
+     | Dispatched ->
        Error
          (Printf.sprintf
             "cannot mark dispatched fusion receipt %s emitted before terminal \
              evidence is recorded"
             request_id)
-     | Terminal_pending_emit { port; evidence_revision_digest } ->
+     | Terminal_pending_emit { port; evidence_revision_digest; ended_at = _ } ->
        let* _stored =
          verify_receipt_evidence
            ~masc_dir
@@ -747,7 +621,7 @@ let mark_emitted ~masc_dir ~request_id =
            ~expected_digest:evidence_revision_digest
        in
        let (updated : receipt) =
-         { existing with subject_inputs = []; phase = Emitted { port; evidence_revision_digest } }
+         { existing with phase = Emitted { port; evidence_revision_digest } }
        in
        let* () = write_receipt_atomic ~masc_dir updated in
        Ok updated
@@ -770,6 +644,7 @@ type pending_emission =
   ; port : emit_port
   ; fusion_run_id : string
   ; evidence_revision_digest : string
+  ; ended_at : float
   }
 
 let equal_pending_emission (a : pending_emission) (b : pending_emission) =
@@ -781,11 +656,13 @@ let equal_pending_emission (a : pending_emission) (b : pending_emission) =
   && equal_emit_port a.port b.port
   && String.equal a.fusion_run_id b.fusion_run_id
   && String.equal a.evidence_revision_digest b.evidence_revision_digest
+  && Float.equal a.ended_at b.ended_at
 
 let pending_of_receipt
     ~(receipt : receipt)
     ~port
     ~evidence_revision_digest
+    ~ended_at
   : pending_emission
   =
   { request_id = receipt.request_id
@@ -796,6 +673,7 @@ let pending_of_receipt
   ; port
   ; fusion_run_id = receipt.request_id
   ; evidence_revision_digest
+  ; ended_at
   }
 
 let is_receipt_json_file name =
@@ -803,7 +681,7 @@ let is_receipt_json_file name =
   && Filename.check_suffix name ".json"
   && not (Filename.check_suffix name ".tmp.json")
 
-let recover_under_claim ~masc_dir ~request_id =
+let recover_one ~masc_dir ~now ~request_id =
   let* receipt_opt = read_receipt ~masc_dir ~request_id in
   match receipt_opt with
   | None ->
@@ -813,8 +691,8 @@ let recover_under_claim ~masc_dir ~request_id =
          request_id)
   | Some receipt ->
     (match receipt.phase with
-     | Queued _ | Emitted _ -> Ok None
-     | Terminal_pending_emit { port; evidence_revision_digest } ->
+     | Emitted _ -> Ok None
+     | Terminal_pending_emit { port; evidence_revision_digest; ended_at } ->
        let* _stored =
          verify_receipt_evidence
            ~masc_dir
@@ -822,7 +700,10 @@ let recover_under_claim ~masc_dir ~request_id =
            ~port
            ~expected_digest:evidence_revision_digest
        in
-       Ok (Some (pending_of_receipt ~receipt ~port ~evidence_revision_digest))
+       Ok
+         (Some
+            (pending_of_receipt ~receipt ~port ~evidence_revision_digest
+               ~ended_at))
      | Dispatched ->
        let* pre_existing_opt =
          Fusion_evidence_store.read_terminal_opt
@@ -844,7 +725,10 @@ let recover_under_claim ~masc_dir ~request_id =
             { receipt with
               phase =
                 Terminal_pending_emit
-                  { port; evidence_revision_digest = stored.revision_digest }
+                  { port
+                  ; evidence_revision_digest = stored.revision_digest
+                  ; ended_at = now
+                  }
             }
           in
           let* () = write_receipt_atomic ~masc_dir updated in
@@ -853,11 +737,13 @@ let recover_under_claim ~masc_dir ~request_id =
                (pending_of_receipt
                   ~receipt:updated
                   ~port
-                  ~evidence_revision_digest:stored.revision_digest))
+                  ~evidence_revision_digest:stored.revision_digest
+                  ~ended_at:now))
         | None ->
           let* updated, stored =
             record_degraded
               ~masc_dir
+              ~now
               ~request_id:receipt.request_id
               ~reason:Fusion_evidence_store.Interrupted_unknown_outcome
           in
@@ -866,13 +752,19 @@ let recover_under_claim ~masc_dir ~request_id =
                (pending_of_receipt
                   ~receipt:updated
                   ~port:Emit_degraded
-                  ~evidence_revision_digest:stored.revision_digest))))
+                  ~evidence_revision_digest:stored.revision_digest
+                  ~ended_at:now))))
 
-let request_ids ~masc_dir =
+type recovered =
+  { owed : pending_emission list
+  ; unread : (string * string) list
+  }
+
+let recover_all ~masc_dir ~now =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
   let dir = receipts_dir ~masc_dir in
   match Fs_compat.path_kind ~follow:false dir with
-  | Fs_compat.Missing -> Ok []
+  | Fs_compat.Missing -> Ok { owed = []; unread = [] }
   | Fs_compat.Other ->
     Error
       (Printf.sprintf "fusion receipts path %S exists and is not a directory" dir)
@@ -886,201 +778,22 @@ let request_ids ~masc_dir =
     let json_files =
       entries |> List.filter is_receipt_json_file |> List.sort String.compare
     in
-    Ok (List.map (fun name -> request_id_prefix ^ Filename.chop_suffix name ".json") json_files)
-
-let recover_all ~masc_dir =
-  let* ids = request_ids ~masc_dir in
-  let rec loop acc = function
-    | [] -> Ok (List.rev acc)
-    | request_id :: rest ->
-        let* observed = with_run_claim ~masc_dir ~request_id (fun () -> recover_under_claim ~masc_dir ~request_id) in
-        let next = match observed with Some (Some row) -> row :: acc | Some None | None -> acc in
-        loop next rest
-  in loop [] ids
-
-type sample_hold_target =
-  | Sh_keeper
-  | Sh_group
-  | Sh_addon
-  | Sh_fusion
-
-let sample_hold_target_to_string = function
-  | Sh_keeper -> "keeper"
-  | Sh_group -> "group"
-  | Sh_addon -> "addon"
-  | Sh_fusion -> "fusion"
-
-let sample_hold_target_of_string = function
-  | "keeper" -> Ok Sh_keeper
-  | "group" -> Ok Sh_group
-  | "addon" -> Ok Sh_addon
-  | "fusion" -> Ok Sh_fusion
-  | other -> Error (Printf.sprintf "unknown sample_hold_target %S" other)
-
-let equal_sample_hold_target a b =
-  String.equal
-    (sample_hold_target_to_string a)
-    (sample_hold_target_to_string b)
-
-module Sh_key = struct
-  type t =
-    { sh_patch_id : string
-    ; sh_cable_id : string
-    ; sh_subject_key : string
-    }
-
-  let compare a b =
-    match String.compare a.sh_patch_id b.sh_patch_id with
-    | 0 ->
-      (match String.compare a.sh_cable_id b.sh_cable_id with
-       | 0 -> String.compare a.sh_subject_key b.sh_subject_key
-       | c -> c)
-    | c -> c
-end
-
-module Sh_map = Map.Make (Sh_key)
-
-type sample_hold_entry =
-  { sh_target : sample_hold_target
-  ; sh_revision_digest : string
-  }
-
-type sample_hold_ledger = sample_hold_entry Sh_map.t
-
-let empty_sample_hold = Sh_map.empty
-let sample_hold_size ledger = Sh_map.cardinal ledger
-
-let sample_hold_digest_opt ledger ~patch_id ~cable_id ~subject_key =
-  let key =
-    Sh_key.
-      { sh_patch_id = patch_id
-      ; sh_cable_id = cable_id
-      ; sh_subject_key = subject_key
-      }
-  in
-  match Sh_map.find_opt key ledger with
-  | None -> None
-  | Some { sh_target; sh_revision_digest } -> Some (sh_target, sh_revision_digest)
-
-type sample_hold_decision =
-  | Forward_and_latch of sample_hold_ledger
-  | Suppress_duplicate_stalled
-
-let evaluate_sample_hold
-    ledger
-    ~target
-    ~patch_id
-    ~cable_id
-    ~subject_key
-    ~revision_digest
-  =
-  let* () = require_non_blank ~field:"patch_id" patch_id in
-  let* () = require_non_blank ~field:"cable_id" cable_id in
-  let* () = require_non_blank ~field:"subject_key" subject_key in
-  let* () = require_non_blank ~field:"revision_digest" revision_digest in
-  let key =
-    Sh_key.
-      { sh_patch_id = patch_id
-      ; sh_cable_id = cable_id
-      ; sh_subject_key = subject_key
-      }
-  in
-  match Sh_map.find_opt key ledger with
-  | Some { sh_target; sh_revision_digest }
-    when equal_sample_hold_target sh_target target
-         && String.equal sh_revision_digest revision_digest ->
-    Ok Suppress_duplicate_stalled
-  | None | Some _ ->
-    let next =
-      Sh_map.add
-        key
-        { sh_target = target; sh_revision_digest = revision_digest }
-        ledger
-    in
-    Ok (Forward_and_latch next)
-
-let sample_hold_to_yojson ledger =
-  let entries =
-    Sh_map.bindings ledger
-    |> List.map
-         (fun ( Sh_key.{ sh_patch_id; sh_cable_id; sh_subject_key }
-              , { sh_target; sh_revision_digest } ) ->
-            `Assoc
-              [ ("target", `String (sample_hold_target_to_string sh_target))
-              ; ("patch_id", `String sh_patch_id)
-              ; ("cable_id", `String sh_cable_id)
-              ; ("subject_key", `String sh_subject_key)
-              ; ("revision_digest", `String sh_revision_digest)
-              ])
-  in
-  `Assoc
-    [ ("schema_version", `Int schema_version); ("entries", `List entries) ]
-
-let sample_hold_of_yojson json =
-  let context = "sample_hold_ledger" in
-  let* fields =
-    decode_closed_object
-      ~context
-      ~allowed_keys:[ "schema_version"; "entries" ]
-      json
-  in
-  let* version = req_int ~context fields "schema_version" in
-  let* () =
-    if version = schema_version
-    then Ok ()
-    else
-      Error
-        (Printf.sprintf
-           "%s: unsupported schema_version %d (expected %d)"
-           context
-           version
-           schema_version)
-  in
-  let* raw_entries = req_list ~context fields "entries" in
-  let rec loop acc idx = function
-    | [] -> Ok acc
-    | entry_json :: rest ->
-      let ectx = Printf.sprintf "%s.entries[%d]" context idx in
-      let* efields =
-        decode_closed_object
-          ~context:ectx
-          ~allowed_keys:
-            [ "target"; "patch_id"; "cable_id"; "subject_key"; "revision_digest" ]
-          entry_json
-      in
-      let* target_s = req_string ~context:ectx efields "target" in
-      let* target = sample_hold_target_of_string target_s in
-      let* patch_id = req_non_blank_string ~context:ectx efields "patch_id" in
-      let* cable_id = req_non_blank_string ~context:ectx efields "cable_id" in
-      let* subject_key =
-        req_non_blank_string ~context:ectx efields "subject_key"
-      in
-      let* revision_digest =
-        req_non_blank_string ~context:ectx efields "revision_digest"
-      in
-      let key =
-        Sh_key.
-          { sh_patch_id = patch_id
-          ; sh_cable_id = cable_id
-          ; sh_subject_key = subject_key
-          }
-      in
-      if Sh_map.mem key acc
-      then
-        Error
-          (Printf.sprintf
-             "%s: duplicate sample_hold key (%s, %s, %s)"
-             ectx
-             patch_id
-             cable_id
-             subject_key)
-      else
-        let acc =
-          Sh_map.add
-            key
-            { sh_target = target; sh_revision_digest = revision_digest }
-            acc
+    let rec loop owed unread = function
+      | [] -> { owed = List.rev owed; unread = List.rev unread }
+      | name :: rest ->
+        let stem = Filename.chop_suffix name ".json" in
+        let request_id = request_id_prefix ^ stem in
+        (* A file that cannot be opened raises where one that does not parse
+           answers [Error]. Either way the receipt is left as it is. *)
+        let recovered =
+          try recover_one ~masc_dir ~now ~request_id with
+          | Sys_error detail -> Error detail
+          | Unix.Unix_error (error, call, path) ->
+            Error (Printf.sprintf "%s %s: %s" call path (Unix.error_message error))
         in
-        loop acc (idx + 1) rest
-  in
-  loop Sh_map.empty 0 raw_entries
+        (match recovered with
+         | Ok None -> loop owed unread rest
+         | Ok (Some pending) -> loop (pending :: owed) unread rest
+         | Error detail -> loop owed ((request_id, detail) :: unread) rest)
+    in
+    Ok (loop [] [] json_files)

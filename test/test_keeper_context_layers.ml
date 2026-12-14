@@ -27,6 +27,7 @@ let all_layers =
     L.Scheduled_automation;
     L.Completion_authority;
     L.Task_cancellations;
+    L.Work_events;
     L.Pending_mentions;
     L.Own_board_posts;
     L.Board_activity;
@@ -126,8 +127,7 @@ let test_every_section_name_reads_back () =
   let sources =
     List.map (fun layer -> L.Layer layer) all_layers
     @ List.map (fun reason -> L.Unattributed reason)
-        [ L.World_frame; L.Host_workspace_recall; L.Connector_personal_memory; L.Direct_turn; L.Unprojected_input
-        ; L.Patchbay_carry ]
+        [ L.World_frame; L.Host_workspace_recall; L.Connector_personal_memory; L.Direct_turn; L.Unprojected_input ]
   in
   List.iter
     (fun source ->
@@ -221,7 +221,7 @@ let test_author_of_layer_partition () =
     List.length (List.filter (fun l -> L.author_of_layer l = L.Outside_text) all_layers)
   in
   check int "exactly 9 Host_state layers" 9 host_count;
-  check int "exactly 13 Outside_text layers" 13 outside_count
+  check int "exactly 14 Outside_text layers" 14 outside_count
 
 let test_pending_mentions_and_fleet_messages_resend_on_resume () =
   check bool "Pending_mentions is Sent_when_changed for row-level resume dedup" true
@@ -229,13 +229,9 @@ let test_pending_mentions_and_fleet_messages_resend_on_resume () =
   check bool "Fleet_messages is Sent_when_changed for row-level resume dedup" true
     (L.resend_on_resume (L.Layer L.Fleet_messages) = L.Sent_when_changed);
   check bool "Board_activity remains Sent_every_resume" true
-    (L.resend_on_resume (L.Layer L.Board_activity) = L.Sent_every_resume)
-
-(* Two pending carry receipts can read the same sentence, so bytes a session
-   holds do not show it was sent the receipts pending now. *)
-let test_patchbay_carry_resends_every_resume () =
-  check bool "Patchbay_carry is Sent_every_resume" true
-    (L.resend_on_resume (L.Unattributed L.Patchbay_carry) = L.Sent_every_resume)
+    (L.resend_on_resume (L.Layer L.Board_activity) = L.Sent_every_resume);
+  check bool "Work_events is Sent_every_resume: two events can read the same sentence" true
+    (L.resend_on_resume (L.Layer L.Work_events) = L.Sent_every_resume)
 
 let test_partition_by_author_and_volatile_tail () =
   let rendered =
@@ -247,7 +243,8 @@ let test_partition_by_author_and_volatile_tail () =
       | L.Direct_input_source | L.Goal_observations | L.Current_task
       | L.Approval_authority | L.Connected_surfaces | L.Workspace_memory
       | L.Wiki | L.Shared_storage | L.Lane_updates | L.Autonomous_trigger | L.Scheduled_automation
-      | L.Completion_authority | L.Task_cancellations | L.Pending_mentions
+      | L.Completion_authority | L.Task_cancellations | L.Work_events
+      | L.Pending_mentions
       | L.Own_board_posts | L.Own_recent_actions | L.Recent_work
       | L.Fleet_messages -> None)
   in
@@ -431,14 +428,12 @@ let () =
         ] );
       ( "classification",
         [
-          test_case "author_of_layer partitions all 22 layers" `Quick
+          test_case "author_of_layer partitions all 23 layers" `Quick
             test_author_of_layer_partition;
           test_case "pending mentions and fleet messages resend when changed" `Quick
             test_pending_mentions_and_fleet_messages_resend_on_resume;
           test_case "only a retained fleet list in this request avoids a fresh copy" `Quick
             test_fleet_context_in_selected_window;
-          test_case "patchbay carry resends on every resume" `Quick
-            test_patchbay_carry_resends_every_resume;
         ] );
       ( "assemble",
         [

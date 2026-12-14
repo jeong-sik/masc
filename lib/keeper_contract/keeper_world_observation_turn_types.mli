@@ -43,6 +43,10 @@ type turn_reason =
   | Task_outcome_pending
   | Task_cancellation_pending
   | Workspace_message_pending
+  | Work_event_pending
+      (** A patchbay cable delivered an event about a Task or Goal to this
+          Keeper. The Keeper reads this label among the turn's reasons, so it
+          names the Work and not the patchbay. *)
   | Deferred_runtime_lane_pending
   | Scheduled_autonomous_turn
   | Scheduled_automation_due

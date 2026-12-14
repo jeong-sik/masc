@@ -22,12 +22,9 @@ val drain : config:Workspace.config -> accept:(row -> (unit, string) result) -> 
 (** Offer the oldest pending row outside its writer transaction. Its chain
     digest and predecessor allow the engine to recognize a crash before ack. *)
 type decode_payload = protocol:Lane_webhook_config.protocol -> body:string -> (Yojson.Safe.t, string) result
-val source_event_ids_of_parts :
-  event_id:string -> refs:Patchbay_first_class.payload_ref list ->
-  causes:Patchbay_signal.causal_root list -> string list
 val source_event_ids : Patchbay_signal.trigger_envelope -> string list
-(** The native webhook occurrence and any original webhook occurrences
-    carried through a Join. Ordinary Add-on events have none. *)
+(** The native webhook occurrence the event is. Ordinary Add-on events have
+    none. *)
 val read_ref : decode:decode_payload -> config:Workspace.config -> Patchbay_first_class.payload_ref ->
   (Yojson.Safe.t option, string) result
 (** Recheck the stored body, event identity, receipt and exact pointer before

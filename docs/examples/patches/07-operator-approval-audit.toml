@@ -1,0 +1,31 @@
+[patch]
+name = "운영자 전용 · 도구 승인 감사"
+description = "Approval requests and rejections of the builders reach the security auditors"
+enabled = false
+operator_authority = true
+archetype = "watch"
+cover = "security-vault"
+
+[[cables]]
+id = "c-fail-audit"
+from = "tool:masc_lane_act.out.failed"
+to = "group:security-auditors.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = true
+
+[[cables]]
+id = "c-approval-requested-audit"
+from = "group:app-builders.out.approval_requested"
+to = "group:security-auditors.in.dispatch_one"
+wake = "now"
+when = "tool:masc_lane_act"
+exclude_actor = true
+
+[[cables]]
+id = "c-approval-rejected-carry"
+from = "group:app-builders.out.approval_rejected"
+to = "group:security-auditors.in.broadcast"
+wake = "carry"
+when = "any"
+exclude_actor = false

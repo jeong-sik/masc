@@ -369,7 +369,8 @@ let board_attention_event_id (stimulus : Keeper_event_queue.stimulus) =
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-  | Keeper_event_queue.Task_outcome _ ->
+  | Keeper_event_queue.Task_outcome _
+  | Keeper_event_queue.Patchbay_event _ ->
     None
 ;;
 
@@ -975,7 +976,7 @@ let cancel_scheduled_wakes_result ~base_path name ~applied_at ~schedule_ids ~rea
     | Keeper_event_queue.Ask_answered _ | Keeper_event_queue.Completion_authority_rejected _
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _ | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-    | Keeper_event_queue.Task_outcome _ -> false
+    | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false
   in
   match
     Keeper_event_queue_persistence.pending_selections_result

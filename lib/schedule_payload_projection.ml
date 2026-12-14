@@ -209,7 +209,6 @@ let keeper_wake_body_fields =
   ; "urgency"
   ; "delivery"
   ; "receipt_key"
-  ; "patchbay"
   ; "result_delivery"
   ; Schedule_run_watch.watch_field
   ; Schedule_checks_watch.watch_field
@@ -305,20 +304,6 @@ let unknown_keeper_wake_body_fields body =
   |> List.map fst
   |> List.sort_uniq String.compare
 
-let patchbay_receipt_of_body body =
-  match List.filter (fun (key, _) -> String.equal key "patchbay") body with
-  | [] -> Ok None
-  | [ _, json ] -> Result.map Option.some (Patchbay_engine.wake_receipt_of_yojson json)
-  | _ :: _ :: _ -> Error "duplicate patchbay wake receipt"
-;;
-
-let patchbay_wake_receipt request =
-  let* view = payload_view request in
-  match classify_kind view.raw_kind with
-  | Some Keeper_wake -> patchbay_receipt_of_body view.body
-  | Some Lane_act | None -> Ok None
-;;
-
 let validate_keeper_wake_body body =
   let open Result.Syntax in
   let* () =
@@ -333,7 +318,6 @@ let validate_keeper_wake_body body =
            (String.concat ", " keeper_wake_body_fields))
   in
   let* _ = result_delivery_of_body body in
-  let* _ = patchbay_receipt_of_body body in
   let* run_watch =
     Schedule_run_watch.watch_of_body body
     |> Result.map_error (fun detail -> keeper_wake_kind ^ " " ^ detail)

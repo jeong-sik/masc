@@ -288,7 +288,6 @@ let is_output_only_addr = function
       true
 
 type utility_kind =
-  | Util_join of string list
   | Util_gate
   | Util_fusion_seat
   | Util_switch of string list
@@ -296,6 +295,9 @@ type utility_kind =
 type out_port =
   | Out_all
   | Out_turn_closed
+  | Out_approval_requested
+  | Out_approval_approved
+  | Out_approval_rejected
   | Out_task_submitted
   | Out_task_created
   | Out_task_claimed
@@ -305,7 +307,6 @@ type out_port =
   | Out_verdict_approved
   | Out_verdict_rejected
   | Out_group_all_idle
-  | Out_stalled
   | Out_goal_phase_changed
   | Out_goal_executing
   | Out_goal_verifying
@@ -332,6 +333,9 @@ type out_port =
 let out_port_to_string = function
   | Out_all -> "all"
   | Out_turn_closed -> "turn_closed"
+  | Out_approval_requested -> "approval_requested"
+  | Out_approval_approved -> "approval_approved"
+  | Out_approval_rejected -> "approval_rejected"
   | Out_task_submitted -> "task_submitted"
   | Out_task_created -> "task_created"
   | Out_task_claimed -> "task_claimed"
@@ -341,7 +345,6 @@ let out_port_to_string = function
   | Out_verdict_approved -> "verdict_approved"
   | Out_verdict_rejected -> "verdict_rejected"
   | Out_group_all_idle -> "all_idle"
-  | Out_stalled -> "stalled"
   | Out_goal_phase_changed -> "phase_changed"
   | Out_goal_executing -> "executing"
   | Out_goal_verifying -> "verifying"
@@ -377,7 +380,6 @@ let out_port_sort_key = function
   | Out_verdict_approved -> "08"
   | Out_verdict_rejected -> "09"
   | Out_group_all_idle -> "11"
-  | Out_stalled -> "12"
   | Out_goal_phase_changed -> "13"
   | Out_goal_executing -> "14"
   | Out_goal_verifying -> "15"
@@ -400,6 +402,9 @@ let out_port_sort_key = function
   | Out_tool_failed -> "36"
   | Out_utility_fire -> "38"
   | Out_switch_branch br -> "39:" ^ len_prefix br
+  | Out_approval_requested -> "40"
+  | Out_approval_approved -> "41"
+  | Out_approval_rejected -> "42"
 
 let compare_out_port a b =
   String.compare (out_port_sort_key a) (out_port_sort_key b)
@@ -465,7 +470,6 @@ let equal_payload_ref_kind a b = Int.equal (compare_payload_ref_kind a b) 0
 let produced_ref_kinds = function
   | Out_group_all_idle -> []
   | Out_all
-  | Out_stalled
   | Out_turn_closed
   | Out_addon_action_completed _
   | Out_tool_called
@@ -479,7 +483,10 @@ let produced_ref_kinds = function
   | Out_task_claimed
   | Out_task_started
   | Out_task_done
-  | Out_task_cancelled ->
+  | Out_task_cancelled
+  | Out_approval_requested
+  | Out_approval_approved
+  | Out_approval_rejected ->
       [ Task_ref; Goal_ref ]
   | Out_verdict_approved | Out_verdict_rejected ->
       [ Verification_ref; Task_ref; Goal_ref ]
@@ -524,7 +531,6 @@ type in_port =
   | In_fusion_deliberate
   | In_addon_refresh
   | In_addon_act of string
-  | In_utility_slot of string
   | In_utility_trigger
 
 let in_port_to_string = function
@@ -536,7 +542,6 @@ let in_port_to_string = function
   | In_fusion_deliberate -> "deliberate"
   | In_addon_refresh -> "refresh"
   | In_addon_act id -> "act:" ^ id
-  | In_utility_slot slot -> "slot:" ^ slot
   | In_utility_trigger -> "trigger"
 
 let in_port_sort_key = function
@@ -548,7 +553,6 @@ let in_port_sort_key = function
   | In_fusion_deliberate -> "06"
   | In_addon_refresh -> "07"
   | In_addon_act id -> "08:" ^ len_prefix id
-  | In_utility_slot slot -> "09:" ^ len_prefix slot
   | In_utility_trigger -> "10"
 
 let compare_in_port a b =
@@ -564,7 +568,6 @@ let requires_operator_authority_in_port = function
   | In_group_broadcast
   | In_group_quorum _
   | In_addon_refresh
-  | In_utility_slot _
   | In_utility_trigger ->
       false
 
@@ -577,11 +580,10 @@ let required_refs_of_in_port = function
   | In_group_quorum _
   | In_addon_refresh
   | In_addon_act _
-  | In_utility_slot _
   | In_utility_trigger ->
       Req_any
 
-type wake_mode = Patchbay_wake_laws.wake_mode =
+type wake_mode =
   | Wake_steer
   | Wake_now
   | Wake_at_tick
@@ -659,11 +661,13 @@ let parse_out_port_for_owner owner port_raw =
         match port_raw with
         | "all" -> Ok Out_all
         | "turn_closed" -> Ok Out_turn_closed
+        | "approval_requested" -> Ok Out_approval_requested
+        | "approval_approved" -> Ok Out_approval_approved
+        | "approval_rejected" -> Ok Out_approval_rejected
         | "task_submitted" -> Ok Out_task_submitted
         | "task_created" -> Ok Out_task_created
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
-        | "stalled" -> Ok Out_stalled
         | other ->
             Error (Printf.sprintf "keeper does not expose out.%s" other))
     | Mod_group _ -> (
@@ -674,8 +678,10 @@ let parse_out_port_for_owner owner port_raw =
         | "verdict_approved" -> Ok Out_verdict_approved
         | "verdict_rejected" -> Ok Out_verdict_rejected
         | "turn_closed" -> Ok Out_turn_closed
+        | "approval_requested" -> Ok Out_approval_requested
+        | "approval_approved" -> Ok Out_approval_approved
+        | "approval_rejected" -> Ok Out_approval_rejected
         | "all_idle" -> Ok Out_group_all_idle
-        | "stalled" -> Ok Out_stalled
         | other ->
             Error (Printf.sprintf "group does not expose out.%s" other))
     | Mod_goal _ -> (
@@ -817,16 +823,9 @@ let parse_in_port_for_target target port_raw =
         if String.equal port_raw "trigger" then
           Ok In_utility_trigger
         else
-          match strip_prefix ~prefix:"slot:" port_raw with
-          | Some slot ->
-              Result.map
-                (fun id -> In_utility_slot id)
-                (validate_plain_ident ~context:"utility join slot" slot)
-          | None ->
-              Error
-                (Printf.sprintf
-                   "utility only exposes in.trigger and in.slot:<name>, got in.%s"
-                   port_raw))
+          Error
+            (Printf.sprintf "utility only exposes in.trigger, got in.%s"
+               port_raw))
     | ( Mod_goal _
       | Mod_tasks
       | Mod_verifier
@@ -869,7 +868,6 @@ type jack_error =
   | Incompatible_module_port of { module_addr : string; detail : string }
   | Invalid_quorum of { required : int }
   | Undeclared_utility of { utility_id : string }
-  | Undeclared_join_slot of { utility_id : string; slot : string }
   | Undeclared_switch_branch of { utility_id : string; branch : string }
   | Disjoint_payload_refs of {
       out_jack : string;
@@ -888,8 +886,6 @@ let jack_error_to_string = function
       Printf.sprintf "group quorum must be >= 1, got %d" required
   | Undeclared_utility { utility_id } ->
       Printf.sprintf "undeclared utility '%s'" utility_id
-  | Undeclared_join_slot { utility_id; slot } ->
-      Printf.sprintf "utility '%s' has no join slot '%s'" utility_id slot
   | Undeclared_switch_branch { utility_id; branch } ->
       Printf.sprintf "utility '%s' has no switch branch '%s'" utility_id branch
   | Disjoint_payload_refs { out_jack; in_jack; detail } ->
@@ -962,11 +958,13 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_verdict_approved
-        | Out_verdict_rejected
-        | Out_stalled ->
+        | Out_verdict_rejected ->
             []
         | Out_task_claimed
         | Out_task_started
@@ -1004,8 +1002,10 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_turn_closed
-        | Out_group_all_idle
-        | Out_stalled ->
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
+        | Out_group_all_idle ->
             []
         | Out_task_claimed
         | Out_task_started
@@ -1048,6 +1048,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_goal_criterion_reviewed ->
             []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1057,7 +1060,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_fusion_settled
         | Out_fusion_degraded
         | Out_board_post_published
@@ -1083,10 +1085,12 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_cancelled ->
             []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1115,6 +1119,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all | Out_verdict_approved | Out_verdict_rejected -> []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1122,7 +1129,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_task_done
         | Out_task_cancelled
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1151,6 +1157,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all | Out_fusion_settled | Out_fusion_degraded -> []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1160,7 +1169,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1190,6 +1198,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_board_upvoted ->
             []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1199,7 +1210,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1224,6 +1234,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all | Out_schedule_tick -> []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1233,7 +1246,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1280,6 +1292,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_addon_action_completed action_id ->
             validate_plain_ident_err ~context:"addon action_id" action_id
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1289,7 +1304,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1315,6 +1329,9 @@ let validate_out_jack ?utilities (j : out_jack) =
         match j.port with
         | Out_all | Out_tool_called | Out_tool_succeeded | Out_tool_failed -> []
         | Out_turn_closed
+        | Out_approval_requested
+        | Out_approval_approved
+        | Out_approval_rejected
         | Out_task_submitted
         | Out_task_created
         | Out_task_claimed
@@ -1324,7 +1341,6 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Out_verdict_approved
         | Out_verdict_rejected
         | Out_group_all_idle
-        | Out_stalled
         | Out_goal_phase_changed
         | Out_goal_executing
         | Out_goal_verifying
@@ -1354,6 +1370,9 @@ let validate_out_jack ?utilities (j : out_jack) =
                 validate_plain_ident_err ~context:"switch branch" br
             | Out_all
             | Out_turn_closed
+            | Out_approval_requested
+            | Out_approval_approved
+            | Out_approval_rejected
             | Out_task_submitted
             | Out_task_created
             | Out_task_claimed
@@ -1363,7 +1382,6 @@ let validate_out_jack ?utilities (j : out_jack) =
             | Out_verdict_approved
             | Out_verdict_rejected
             | Out_group_all_idle
-            | Out_stalled
             | Out_goal_phase_changed
             | Out_goal_executing
             | Out_goal_verifying
@@ -1389,11 +1407,14 @@ let validate_out_jack ?utilities (j : out_jack) =
         | Some decls -> (
             match find_utility decls uid with
             | None -> [ Undeclared_utility { utility_id = uid } ]
-            | Some (Util_join _ | Util_gate | Util_fusion_seat) -> (
+            | Some (Util_gate | Util_fusion_seat) -> (
                 match j.port with
                 | Out_utility_fire -> []
                 | Out_all
                 | Out_turn_closed
+                | Out_approval_requested
+                | Out_approval_approved
+                | Out_approval_rejected
                 | Out_task_submitted
                 | Out_task_created
                 | Out_task_claimed
@@ -1403,7 +1424,6 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_verdict_approved
                 | Out_verdict_rejected
                 | Out_group_all_idle
-                | Out_stalled
                 | Out_goal_phase_changed
                 | Out_goal_executing
                 | Out_goal_verifying
@@ -1427,7 +1447,7 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_switch_branch _ ->
                     incompat j.owner
                       (Printf.sprintf
-                         "join/gate utility '%s' only exposes out.fire, got out.%s"
+                         "gate utility '%s' only exposes out.fire, got out.%s"
                          uid port_s))
             | Some (Util_switch branches) -> (
                 match j.port with
@@ -1443,6 +1463,9 @@ let validate_out_jack ?utilities (j : out_jack) =
                           [ Undeclared_switch_branch { utility_id = uid; branch = br } ])
                 | Out_all
                 | Out_turn_closed
+                | Out_approval_requested
+                | Out_approval_approved
+                | Out_approval_rejected
                 | Out_task_submitted
                 | Out_task_created
                 | Out_task_claimed
@@ -1452,7 +1475,6 @@ let validate_out_jack ?utilities (j : out_jack) =
                 | Out_verdict_approved
                 | Out_verdict_rejected
                 | Out_group_all_idle
-                | Out_stalled
                 | Out_goal_phase_changed
                 | Out_goal_executing
                 | Out_goal_verifying
@@ -1498,7 +1520,6 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_fusion_deliberate
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_slot _
         | In_utility_trigger ->
             incompat j.target
               (Printf.sprintf "keeper only exposes in.inbox, got in.%s" port_s))
@@ -1512,7 +1533,6 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_fusion_deliberate
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_slot _
         | In_utility_trigger ->
             incompat j.target
               (Printf.sprintf "group does not expose in.%s" port_s))
@@ -1526,7 +1546,6 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_group_quorum _
         | In_addon_refresh
         | In_addon_act _
-        | In_utility_slot _
         | In_utility_trigger ->
             incompat j.target
               (Printf.sprintf "fusion only exposes in.deliberate, got in.%s"
@@ -1542,7 +1561,6 @@ let validate_in_jack ?utilities (j : in_jack) =
         | In_group_broadcast
         | In_group_quorum _
         | In_fusion_deliberate
-        | In_utility_slot _
         | In_utility_trigger ->
             incompat j.target
               (Printf.sprintf
@@ -1553,8 +1571,6 @@ let validate_in_jack ?utilities (j : in_jack) =
         | None -> (
             match j.port with
             | In_utility_trigger -> []
-            | In_utility_slot slot ->
-                validate_plain_ident_err ~context:"utility join slot" slot
             | In_keeper_inbox
             | In_group_dispatch_one
             | In_group_route_owner
@@ -1568,31 +1584,6 @@ let validate_in_jack ?utilities (j : in_jack) =
         | Some decls -> (
             match find_utility decls uid with
             | None -> [ Undeclared_utility { utility_id = uid } ]
-            | Some (Util_join slots) -> (
-                match j.port with
-                | In_utility_slot slot -> (
-                    match
-                      validate_plain_ident_err ~context:"utility join slot" slot
-                    with
-                    | _ :: _ as errs -> errs
-                    | [] ->
-                        if List.exists (String.equal slot) slots then
-                          []
-                        else
-                          [ Undeclared_join_slot { utility_id = uid; slot } ])
-                | In_keeper_inbox
-                | In_group_dispatch_one
-                | In_group_route_owner
-                | In_group_broadcast
-                | In_group_quorum _
-                | In_fusion_deliberate
-                | In_addon_refresh
-                | In_addon_act _
-                | In_utility_trigger ->
-                    incompat j.target
-                      (Printf.sprintf
-                         "join utility '%s' only exposes in.slot:<name>, got in.%s"
-                         uid port_s))
             | Some (Util_gate | Util_switch _ | Util_fusion_seat) -> (
                 match j.port with
                 | In_utility_trigger -> []
@@ -1603,8 +1594,7 @@ let validate_in_jack ?utilities (j : in_jack) =
                 | In_group_quorum _
                 | In_fusion_deliberate
                 | In_addon_refresh
-                | In_addon_act _
-                | In_utility_slot _ ->
+                | In_addon_act _ ->
                     incompat j.target
                       (Printf.sprintf
                          "gate/switch utility '%s' only exposes in.trigger, got in.%s"
@@ -1643,9 +1633,10 @@ let addon_installation_id = function
 let allows_steer (source : out_jack) (destination : in_jack) =
   match source.port with
   | Out_addon_output _ -> Option.is_some (addon_installation_id source.owner) && is_keeper_inbox destination
-  | Out_all | Out_turn_closed | Out_task_submitted | Out_task_created
+  | Out_all | Out_turn_closed | Out_approval_requested | Out_approval_approved
+  | Out_approval_rejected | Out_task_submitted | Out_task_created
   | Out_task_claimed | Out_task_started | Out_task_done | Out_task_cancelled
-  | Out_verdict_approved | Out_verdict_rejected | Out_group_all_idle | Out_stalled
+  | Out_verdict_approved | Out_verdict_rejected | Out_group_all_idle
   | Out_goal_phase_changed | Out_goal_executing | Out_goal_verifying
   | Out_goal_awaiting_confirmation | Out_goal_completed | Out_goal_blocked
   | Out_goal_paused | Out_goal_dropped | Out_goal_criterion_reviewed
@@ -1823,7 +1814,7 @@ let cycle_error_to_string = function
   | Turnless_async_cycle { patch_ids; path } ->
       let ids_s = quoted_patch_ids patch_ids in
       Printf.sprintf
-        "turnless async cycle across patch(es) %s (must traverse a keeper or group): %s"
+        "turnless async cycle across patch(es) %s (add-ons and Fusions only, no Keeper turn on it): %s"
         ids_s (String.concat " -> " path)
 
 type patch_edges = {

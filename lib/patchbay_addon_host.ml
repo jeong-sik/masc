@@ -1,10 +1,12 @@
 module AC = Patchbay_addon_chain
 module AD = Patchbay_addon_driver
-module E = Patchbay_engine
 
 let ( let* ) = Result.bind
 
-type emit = Patchbay_signal.trigger_envelope -> (unit, string) result
+module OS = Patchbay_owed_signals
+
+type emit =
+  happened_at:float -> Patchbay_signal.trigger_envelope -> (unit, string) result
 
 let requester = Lane_addon_runtime.patchbay_action_requester
 
@@ -15,34 +17,48 @@ let requester = Lane_addon_runtime.patchbay_action_requester
 let ledger_mutex = Eio.Mutex.create ()
 let with_ledger f = Eio.Mutex.use_ro ledger_mutex f
 
-let with_request ~config ~masc_dir ~request_id f =
-  let* path = AC.receipt_path ~masc_dir ~request_id in
-  Workspace_utils.with_file_lock config path (fun () -> with_ledger f)
+(* The completed signals this server knows a receipt still owes. *)
+let owed = OS.create ()
 
-let before_act_admission : (unit -> unit) Eio.Fiber.key = Eio.Fiber.create_key ()
-
-let ready_instances ~config ~executor (req : AD.request) =
-  Lane_addon_runtime.ready_patchbay_instances ~config ~run_id:req.run_id
-    ~installation_id:req.installation_id ~action_id:req.action_id ~executor
-
-let lane ?selection ~(config : Workspace.config) () : AD.lane =
-  { ready_instances =
-      (fun () -> match selection with
-        | None -> []
-        | Some (req, Lane_addon_runtime.Package_at_revision revision) ->
-            ready_instances ~config ~executor:(Package_at_revision revision) req
-        | Some (req, Host_webhook _) -> ready_instances ~config ~executor:(Host_webhook ()) req)
+(* [request] is the request a dispatch sends; a receipt read again sends
+   none. [terminal] is the Fusion ending the request was made for, when it was
+   made for one, and [prepared] the webhook sender already built for it. *)
+let lane ?request ?terminal ?prepared ~(config : Workspace.config) () : AD.lane =
+  let inspect () =
+    Lane_addon_runtime.dispatch ~caller:requester
+      ~access:Lane_addon_sources.Operator_configuration ~config
+      ~operation:Lane_addon_runtime.Inspect (`Assoc [])
+    |> Result.map_error Lane_addon_runtime.error_to_string
+  in
+  { inspect
   ; act =
       (fun body ->
-        let dispatch = match selection with
-          | None -> Error (Lane_addon_runtime.Request_rejected "receipt recovery cannot submit an action")
-          | Some ((req : AD.request), executor) ->
-              Option.iter (fun hook -> hook ()) (Eio.Fiber.get before_act_admission);
-              Lane_addon_runtime.dispatch_patchbay_act ~config ~run_id:req.run_id
-                ~installation_id:req.installation_id ~action_id:req.action_id ~executor body in
-        match dispatch with
+        let sent =
+          match request with
+          | None ->
+              Error
+                (Lane_addon_runtime.Request_rejected
+                   "a receipt read again does not send its action")
+          | Some (req : AD.request) ->
+              (* For an action a webhook port declares the host posts it, and
+                 the package's worker is not called. *)
+              let* executor =
+                match prepared with
+                | Some action -> Ok (Lane_addon_runtime.Host_webhook action)
+                | None ->
+                    Patchbay_webhook_outbound.executor ~config ?terminal req
+                    |> Result.map_error (fun error ->
+                           Lane_addon_runtime.Policy_rejected
+                             (Patchbay_webhook_outbound.error_to_string error))
+              in
+              Lane_addon_runtime.dispatch_patchbay_act ~config
+                ~run_id:req.run_id ~installation_id:req.installation_id
+                ~action_id:req.action_id ~executor body
+        in
+        match sent with
         | Ok (Lane_addon_runtime.Admitted json) -> Ok json
-        | Ok Lane_addon_runtime.Worker_unavailable -> Error AD.Worker_unavailable
+        | Ok Lane_addon_runtime.Worker_unavailable ->
+            Error AD.Worker_unavailable
         | Error (Lane_addon_runtime.Request_rejected detail)
         | Error (Lane_addon_runtime.Policy_rejected detail) ->
             Error (AD.Act_refused detail)
@@ -50,7 +66,9 @@ let lane ?selection ~(config : Workspace.config) () : AD.lane =
             Error (AD.Act_failed detail))
   ; action_status =
       (fun ~instance_id ~request_id ->
-        let* retained = Lane_addon_runtime.retained_action ~config ~instance_id ~request_id in
+        let* retained =
+          Lane_addon_runtime.retained_action ~config ~instance_id ~request_id
+        in
         match retained with
         | None -> Ok None
         | Some receipt when String.equal receipt.requester requester ->
@@ -58,7 +76,10 @@ let lane ?selection ~(config : Workspace.config) () : AD.lane =
         | Some _ -> Error "Lane action receipt belongs to a different requester")
   }
 
-(* The source and its work identity come from the committed native receipt. *)
+(* The same request always publishes the same event id, so a signal sent again
+   names the row a Keeper's queue already took for it. The
+   add-on and the action come from the receipt, where the driver's jack also
+   comes from. *)
 let completed_envelope (receipt : AC.chain_receipt)
     ~(output_ref : Patchbay_first_class.payload_ref) =
   let* event_id = AC.completed_event_id ~request_id:receipt.request_id in
@@ -66,13 +87,11 @@ let completed_envelope (receipt : AC.chain_receipt)
     (Patchbay_producer.envelope
        (Patchbay_producer.Addon_action_completed
           { event_id
-          ; parents = Option.value ~default:[] receipt.input_causes
           ; run_id = receipt.run_id
           ; installation_id = receipt.installation_id
           ; action_id = receipt.action_id
           ; subject_key = receipt.subject_key
           ; output_ref
-          ; subject_ref = receipt.subject_ref
           }))
 
 let log_closed (receipt : AC.chain_receipt) =
@@ -84,127 +103,64 @@ let log_closed (receipt : AC.chain_receipt) =
         receipt.patch_id receipt.cable_id receipt.run_id receipt.installation_id
         receipt.action_id receipt.request_id reason
   | AC.Emitted (AC.Action_confirmed _)
-  | AC.Waiting_for_worker | AC.Preparing_dispatch | AC.Dispatched_to_worker
+  | AC.Preparing_dispatch | AC.Dispatched_to_worker
   | AC.Settled_pending_emit _ ->
       ()
 
-type terminal_receiver = {
-  receive : config:Workspace.config -> subject_inputs:Patchbay_frozen_input.t list ->
-    Patchbay_signal.trigger_envelope -> (bool, string) result;
-  forget : config:Workspace.config -> event_id:string -> (unit, string) result;
-  after_release : config:Workspace.config -> event_id:string -> (unit, string) result;
-}
-
-let terminal_receiver = Atomic.make {
-  receive = (fun ~config:_ ~subject_inputs:_ _ -> Error "Add-on terminal receiver is not installed");
-  forget = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
-  after_release = (fun ~config:_ ~event_id:_ -> Error "Add-on terminal receiver is not installed");
-}
-let install_terminal_receiver ~receive ~forget ~after_release =
-  Atomic.set terminal_receiver {receive; forget; after_release}
-
-let before_terminal_ack : (unit -> (unit, string) result) Eio.Fiber.key = Eio.Fiber.create_key ()
-let terminal_pending : (unit -> unit) Eio.Fiber.key = Eio.Fiber.create_key ()
-
-(* A producer can race a recovery that already read the same owed step. Refresh
-   the receipt under a separate, process-lifetime publication claim so that a
-   late publisher cannot re-offer an event after ACK and release. The native
-   receipt lock and the engine lock are never held over downstream delivery. *)
-let with_publication ~masc_dir ~request_id f =
-  let* path = AC.receipt_path ~masc_dir ~request_id in
-  match File_lock_eio.try_with_liveness_lock ~lock_path:(path ^ ".publication") f with
-  | Error err -> Error (File_lock_eio.durable_lock_error_to_string err)
-  | Ok Held_elsewhere -> Ok None
-  | Ok (Claimed result) -> result
-
-(* Engine delivery ends when the native ledger owns the action. Until
-   the engine accepts the result, the worker notification can only speed up
-   reconciliation. Recovery rebuilds this index from the durable receipts. *)
-type retry = Scan_receipts | Worker_result of string | Terminal_transfer of string
-
-module Publications = Set.Make (struct
-  type t = string * retry
-  let compare = Stdlib.compare
-end)
-
-let transfer_retries = Atomic.make Publications.empty
-let remember key = Atomic_util.update transfer_retries (Publications.add key)
-let release key = Atomic_util.update transfer_retries (Publications.remove key)
-let pending key = Publications.mem key (Atomic.get transfer_retries)
-
-let publish_terminal ~config ~request_id ~acknowledged_event =
-  let masc_dir = Workspace.masc_dir config in
-  let key = masc_dir, Terminal_transfer request_id in
-  if Option.is_none acknowledged_event then
-    Atomic_util.update transfer_retries (fun retries ->
-      Publications.add key (Publications.remove (masc_dir, Worker_result request_id) retries));
-  let receiver = Atomic.get terminal_receiver in
-  let* pending = with_publication ~masc_dir ~request_id (fun () ->
-    let* current = AC.read_receipt ~masc_dir ~request_id in
-    let* row = Option.to_result ~none:"Add-on terminal receipt is absent" current in
-    let* emitted, revision_digest = match row.phase with
-      | AC.Emitted (AC.Action_confirmed {result_revision_digest}) -> Ok (true, result_revision_digest)
-      | AC.Settled_pending_emit (AC.Action_confirmed {result_revision_digest}) -> Ok (false, result_revision_digest)
-      | AC.Waiting_for_worker | AC.Preparing_dispatch | AC.Dispatched_to_worker
-      | AC.Settled_pending_emit (AC.Action_aborted _) | AC.Emitted (AC.Action_aborted _) ->
-          Error "Add-on terminal does not have a confirmed native result" in
-    let* output_ref = AC.make_action_completed_ref ~run_id:row.run_id
-        ~installation_id:row.installation_id ~action_id:row.action_id ~revision_digest in
-    let* event = completed_envelope row ~output_ref in
-    let* () = match acknowledged_event with
-      | Some ack when ack <> event -> Error "Add-on ACK does not match its native receipt"
-      | Some _ | None -> Ok () in
-    let forget () = Result.map (fun () -> None) (receiver.forget ~config ~event_id:event.event_id) in
-    let* pending = if emitted then forget () else
-      let* ready = match acknowledged_event with
-        | Some _ -> Ok true
-        | None -> receiver.receive ~config ~subject_inputs:row.subject_inputs event in
-      if not ready then begin
-        Option.iter (fun hook -> hook ()) (Eio.Fiber.get terminal_pending);
-        Ok (Some event.event_id)
-      end else
-      let* () = match Eio.Fiber.get before_terminal_ack with
-        | None -> Ok () | Some hook -> hook () in
-      let* _ = with_request ~config ~masc_dir ~request_id (fun () ->
-        AC.mark_emitted ~masc_dir ~request_id) in
-      forget () in
-    release key;
-    Ok pending) in
-  (* A different fiber or process may have completed the last receiver just
-     after our snapshot, while its ACK could only see the held claim. Now
-     that the OS has released it, recheck only this producer's original row. *)
-  match pending with
-  | None -> Ok ()
-  | Some event_id -> receiver.after_release ~config ~event_id
-
-let acknowledge_terminal ~config (event : Patchbay_signal.trigger_envelope) =
-  let* request_id = AC.request_of_completed_event ~event_id:event.event_id in
-  publish_terminal ~config ~request_id ~acknowledged_event:(Some event)
-
-module For_testing = struct
-  let with_before_act_admission hook f = Eio.Fiber.with_binding before_act_admission hook f
-  let with_before_terminal_ack hook f = Eio.Fiber.with_binding before_terminal_ack hook f
-  let with_pending_terminal hook f = Eio.Fiber.with_binding terminal_pending hook f
-end
-
-let conclude ~config ~request_id (step : (AD.progress option, string) result) =
-  let key = Workspace.masc_dir config, Worker_result request_id in
-  let result = match step with
-    | Error detail -> remember key; Error detail
-    | Ok None -> Ok ()
-    | Ok (Some (AD.Waiting_on_worker _)) -> remember key; Ok ()
-    | Ok (Some (AD.Closed receipt)) ->
-        release key;
-        log_closed receipt;
-        Ok ()
-    | Ok (Some (AD.Owes_completed_signal _)) ->
-        publish_terminal ~config ~request_id ~acknowledged_event:None
+(* The completed signal the receipt of [request_id] owes, read from the
+   receipt as it stands when this runs: a signal another fiber marked sent
+   meanwhile is not routed again. A receipt marked sent, or gone, owes
+   nothing. *)
+let publish_receipt ~masc_dir ~(emit : emit) ~request_id =
+  let* receipt =
+    with_ledger (fun () -> AC.read_receipt ~masc_dir ~request_id)
   in
-  match result with
+  match receipt with
+  | None -> Ok ()
+  | Some receipt -> (
+      let* step = AC.owed_step receipt in
+      match step with
+      | Some
+          (AC.Reemit_action_completed
+             { receipt; out_jack = _; output_ref; settled_at }) ->
+          let* envelope = completed_envelope receipt ~output_ref in
+          let* () = emit ~happened_at:settled_at envelope in
+          let* (_ : AC.chain_receipt) =
+            with_ledger (fun () -> AC.mark_emitted ~masc_dir ~request_id)
+          in
+          Ok ()
+      | None
+      | Some
+          ( AC.Reconcile_preparing _ | AC.Poll_worker_status _
+          | AC.Finalize_aborted _ | AC.Unreadable_receipt _ ) ->
+          Ok ())
+
+let report ~request_id = function
   | Ok () -> ()
   | Error detail ->
       Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s"
         request_id detail
+
+let conclude ~masc_dir ~(emit : emit) ~request_id
+    (step : (AD.progress option, string) result) =
+  report ~request_id
+    (let* progress = step in
+     match progress with
+     | Some (AD.Waiting_on_worker _) -> Ok ()
+     | None ->
+         OS.forget owed ~masc_dir request_id;
+         Ok ()
+     | Some (AD.Closed receipt) ->
+         OS.forget owed ~masc_dir request_id;
+         log_closed receipt;
+         Ok ()
+     | Some
+         (AD.Owes_completed_signal
+            { receipt; out_jack = _; output_ref = _; settled_at = _ }) ->
+         let request_id = receipt.request_id in
+         OS.note owed ~masc_dir request_id;
+         OS.publish_once owed ~masc_dir ~request_id (fun () ->
+             publish_receipt ~masc_dir ~emit ~request_id))
 
 (* These run on fibers of the server switch and inside a routing pass, where
    an escaping exception would end more than this one request. *)
@@ -216,77 +172,108 @@ let guarded ~what f =
         (Printexc.to_string exn)
 
 let advance ~(config : Workspace.config) ~masc_dir ~request_id =
-  with_request ~config ~masc_dir ~request_id (fun () ->
-    let key = masc_dir, Worker_result request_id in
-    let* progress = AD.advance_request ~masc_dir ~lane:(lane ~config ()) ~request_id in
-    match progress with
-    | Some _ -> Ok progress
-    | None when not (pending key) -> Ok None
-    | None ->
-        (* A temporarily missing ledger cannot release a known request.
-           Only explicit non-admission transfers that work back to the engine. *)
-        let* receipt = AC.read_receipt ~masc_dir ~request_id in
-        match receipt with
-        | Some { phase = AC.Waiting_for_worker; _ } -> release key; Ok None
-        | None | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker
-                             | Settled_pending_emit _ | Emitted _;_} ->
-            Error "the pending Add-on receipt is unavailable")
+  let now = Time_compat.now () in
+  with_ledger (fun () ->
+      AD.advance_request ~masc_dir ~now ~lane:(lane ~config ()) ~request_id)
 
-type act_error = Held of E.addon_act_hold | Refused of string
+(* What the add-on did with an [Act] that was just sent. A receipt that
+   closed as aborted is the worker's refusal, or a request that could not be
+   built. *)
+let outcome_of_sent ~request_id : AD.progress -> Patchbay_passage.outcome =
+  function
+  | AD.Closed { AC.phase = AC.Emitted (AC.Action_aborted { reason }); _ } ->
+      Patchbay_passage.Refused { detail = reason }
+  | AD.Closed
+      { AC.phase =
+          ( AC.Emitted (AC.Action_confirmed _)
+          | AC.Preparing_dispatch | AC.Dispatched_to_worker
+          | AC.Settled_pending_emit _ )
+      ; _
+      }
+  | AD.Waiting_on_worker _ | AD.Owes_completed_signal _ ->
+      Patchbay_passage.Delivered { row_id = Some request_id }
 
-let prepare_lane ~config ~executor ~terminal (req : AD.request) =
-  let module W = Patchbay_webhook_outbound in
-  match executor with
-  | E.Unverified_action -> Error (Held Authority_unverified)
-  | E.Package_action _ | E.Webhook_action _ ->
-      (match W.prepare ~config ~executor ?terminal req with
-       | Ok prepared -> Ok (lane ~selection:(req, prepared) ~config ())
-       | Error (W.Fusion_evidence _ as error) -> Error (Refused (W.error_to_string error))
-       | Error (W.Binding Identity_unavailable) when ready_instances ~config ~executor:(Host_webhook ()) req = [] ->
-           Error (Held Worker_not_ready)
-       | Error (W.Binding (Authority_changed | Owner_mismatch | Direction_mismatch
-                         | Operator_authority_required | Protocol_mismatch)) -> Error (Held Authority_changed)
-       | Error (W.Binding (Identity_unavailable | Binding_unavailable | Configuration_unavailable
-                         | Credential_unavailable | Invalid_signature)) -> Error (Held Authority_unavailable))
+(* The webhook sender for a request made for a Fusion ending, built before
+   the request takes its receipt: a result that cannot be read then leaves no
+   receipt, and the same event sent again starts the action. [None] for any
+   other event, for a request that already has its receipt, and for an action
+   no webhook port declares. *)
+let prepared_for ~config ~masc_dir ~terminal (req : AD.request) =
+  match terminal with
+  | None -> Ok None
+  | Some terminal -> (
+      let* existing = AC.read_receipt ~masc_dir ~request_id:req.request_id in
+      match existing with
+      | Some (_ : AC.chain_receipt) -> Ok None
+      | None ->
+          Patchbay_webhook_outbound.preflight ~config ~terminal req
+          |> Result.map_error Patchbay_webhook_outbound.error_to_string)
 
-let accept_act ?inputs ?event ~executor ~(config : Workspace.config) (req : AD.request) =
+let dispatch_act ~(config : Workspace.config) ~emit ~event (req : AD.request) :
+    Patchbay_passage.outcome =
   let masc_dir = Workspace.masc_dir config in
   let request_id = req.request_id in
-  let terminal = Option.bind event Patchbay_webhook_outbound.terminal_of_event in
-  (* Once the ledger has custody only reconcile its recorded worker. A
-     changed or missing grant cannot suppress an existing confirmation. *)
-  let* existing = AC.read_receipt ~masc_dir ~request_id |> Result.map_error (fun s -> Refused s) in
-  let* selected = match existing with
-    | Some receipt when not (AD.matches_receipt req receipt) ->
-        Error (Held Request_target_conflict)
-    | Some {phase=AC.Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _; _} ->
-        Ok (lane ~config ())
-    | Some {phase=AC.Waiting_for_worker; _} | None -> prepare_lane ~config ~executor ~terminal req in
-  match with_request ~config ~masc_dir ~request_id (fun () ->
-          AD.dispatch ?inputs ~masc_dir ~lane:selected req) with
-  | Ok (AD.Not_dispatched AD.No_live_instance) -> Error (Held Worker_not_ready)
-  | Ok (AD.Not_dispatched AD.Request_target_conflict) -> Error (Held Request_target_conflict)
-  | Ok (AD.Not_dispatched (AD.Ambiguous_instances ids)) ->
-      Error (Refused ("several live add-on instances: " ^ String.concat ", " ids))
-  | Ok (AD.Dispatched progress) ->
-      conclude ~config ~request_id (Ok (Some progress));
-      Ok ()
-  | Error detail ->
-      (* A worker may already hold the action. Reconcile its durable request
-         on retry. An uncertain outcome cannot release the worker selection. *)
-      conclude ~config ~request_id (advance ~config ~masc_dir ~request_id);
-      Error (Refused detail)
+  let terminal = Patchbay_webhook_outbound.terminal_of_event event in
+  try
+    match
+      let* prepared = prepared_for ~config ~masc_dir ~terminal req in
+      let now = Time_compat.now () in
+      with_ledger (fun () ->
+          AD.dispatch ~masc_dir ~now
+            ~lane:(lane ~request:req ?terminal ?prepared ~config ())
+            req)
+    with
+    | Ok (AD.Not_dispatched AD.No_live_instance) ->
+        Log.Keeper.warn
+          "patchbay_addon_host: addon act not sent, no live instance patch=%s \
+           cable=%s target=%s/%s action=%s request_id=%s"
+          req.patch_id req.cable_id req.run_id req.installation_id
+          req.action_id request_id;
+        Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
+    | Ok (AD.Not_dispatched (AD.Ambiguous_instances instance_ids)) ->
+        Log.Keeper.warn
+          "patchbay_addon_host: addon act not sent, %d live instances \
+           patch=%s cable=%s target=%s/%s action=%s request_id=%s"
+          (List.length instance_ids)
+          req.patch_id req.cable_id req.run_id req.installation_id
+          req.action_id request_id;
+        Patchbay_passage.Not_delivered Patchbay_passage.Addon_ambiguous
+    | Ok (AD.Dispatched progress) ->
+        let outcome = outcome_of_sent ~request_id progress in
+        conclude ~masc_dir ~emit ~request_id (Ok (Some progress));
+        outcome
+    | Ok (AD.Continued progress) ->
+        conclude ~masc_dir ~emit ~request_id (Ok (Some progress));
+        Patchbay_passage.Already_held { row_id = request_id }
+    | Error detail ->
+        (* [Act] may have reached the worker without an answer. Reading its
+           receipt now settles which, and nothing is sent a second time. *)
+        Log.Keeper.warn "patchbay_addon_host: addon act request_id=%s: %s"
+          request_id detail;
+        conclude ~masc_dir ~emit ~request_id
+          (advance ~config ~masc_dir ~request_id);
+        Patchbay_passage.Refused { detail }
+  with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+      (* This runs inside a routing pass, where an escaping exception would
+         end more than this one request. *)
+      let detail = Printexc.to_string exn in
+      Log.Keeper.warn
+        "patchbay_addon_host: addon act dispatch request_id=%s raised: %s"
+        request_id detail;
+      Patchbay_passage.Refused { detail }
 
-let settle ~(config : Workspace.config) ~request_id =
+let settle ~(config : Workspace.config) ~emit ~request_id =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:("addon act settle request_id=" ^ request_id) (fun () ->
-      conclude ~config ~request_id
+      conclude ~masc_dir ~emit ~request_id
         (advance ~config ~masc_dir ~request_id))
 
 (* One commit of one instance is one revision, and one commit of one output is
    one event. An output whose name no jack can hold gives [None]: no cable
    listens to it by name. *)
-let output_envelope ~parents ~run_id ~installation_id ~instance_id ~seq ~output_id =
+let output_envelope ~run_id ~installation_id ~instance_id ~seq ~output_id =
   let owner = Patchbay_first_class.Mod_addon { run_id; installation_id } in
   let jack =
     { Patchbay_first_class.owner
@@ -296,62 +283,25 @@ let output_envelope ~parents ~run_id ~installation_id ~instance_id ~seq ~output_
   match Patchbay_first_class.validate_out_jack jack with
   | Error _ -> None
   | Ok () -> (
-      let event_id,revision_digest =
-        Patchbay_addon_input.observation_identity ~instance_id ~sequence:seq ~output_id in
       match
-        AC.make_observation_output_ref ~run_id ~installation_id ~output_id ~revision_digest
+        AC.make_observation_output_ref ~run_id ~installation_id ~output_id
+          ~revision_digest:(AC.observation_revision ~instance_id ~seq)
       with
       | Error _ -> None
       | Ok output_ref ->
           Some
             (Patchbay_producer.envelope
                (Patchbay_producer.Addon_output_committed
-                  { parents; event_id
+                  { event_id =
+                      AC.observation_event_id ~instance_id ~seq ~output_id
                   ; run_id
                   ; installation_id
                   ; output_id
                   ; output_ref
                   })))
 
-let requested_outputs ~config ~instance_id (row : Lane_addon_output_source.t) =
-  let store = Lane_addon_store.of_config config in
-  let* sources,named = Lane_addon_store.committed_output_sources store ~instance_id ~seq:row.sequence in
-  let* parents = match row.origin with
-    | Lane_addon_output_source.Action request_id ->
-        let* running = match sources,named with
-          | `Assoc fields,None when List.assoc_opt "kind" fields=Some (`String "lane_action") ->
-              (match List.assoc_opt "request" fields with Some raw -> Lane_addon_action.of_json raw
-               | None -> Error "committed action observation has no host request")
-          | _ -> Error "the committed observation was not produced by this action" in
-        if running.requester<>requester || running.instance_id<>instance_id || running.incarnation<>instance_id
-           || running.request_id<>request_id || running.state<>Lane_addon_action.Running then
-          Error "the original Lane action does not own this committed observation"
-        else
-          let* receipt = AC.read_receipt ~masc_dir:(Workspace.masc_dir config) ~request_id in
-          (match receipt with
-           | Some r when r.instance_id=instance_id && r.run_id=row.run_id && r.installation_id=row.installation_id ->
-               (match running.action with
-                | `Assoc fields when List.for_all (fun (name,value) -> List.assoc_opt name fields=Some (`String value))
-                       ["patch_id",r.patch_id;"cable_id",r.cable_id;"action_id",r.action_id;"subject_key",r.subject_key] ->
-                    Ok r.input_causes
-                | _ -> Error "the Lane action differs from the original Patchbay request")
-           | Some _ | None -> Error "the committed observation lacks its original Patchbay action receipt")
-    | Refresh request_id ->
-        if named<>Some request_id then Error "the committed observation was not produced by this refresh" else
-        let* receipt = Lane_addon_observation_request.read store ~instance_id ~request_id in
-        let roots = Option.bind receipt (fun (accepted : Lane_addon_observation_request.receipt) ->
-          match accepted.phase with
-          | Queued | Instance_ended -> None
-          | Calling seq | Observed seq | Outcome_unknown {seq;_} ->
-              if seq = row.sequence then accepted.input_causes else None) in
-        (match roots with
-         | Some _ -> Ok roots
-         | None -> Error "the committed observation lacks its original Patchbay refresh input") in
-  Ok (List.filter_map (fun output_id ->
-    output_envelope ~parents ~run_id:row.run_id ~installation_id:row.installation_id
-      ~instance_id ~seq:row.sequence ~output_id) row.output_ids)
-
-let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
+let publish_outputs ~(emit : Patchbay_signal.trigger_envelope -> unit) ~run_id
+    ~installation_id ~instance_id ~seq
     ~output_ids =
   guarded
     ~what:
@@ -361,36 +311,24 @@ let publish_outputs ~(emit : emit) ~run_id ~installation_id ~instance_id ~seq
       List.iter
         (fun output_id ->
           match
-            output_envelope ~parents:None ~run_id ~installation_id ~instance_id ~seq
+            output_envelope ~run_id ~installation_id ~instance_id ~seq
               ~output_id
           with
           | None -> ()
-          | Some envelope -> (
-              match emit envelope with
-              | Ok () -> ()
-              | Error detail ->
-                  Log.Keeper.warn
-                    "patchbay_addon_host: addon output %s/%s.out.%s seq=%d \
-                     not published: %s"
-                    run_id installation_id output_id seq detail))
+          | Some envelope -> emit envelope)
         output_ids)
 
-let recover ~(config : Workspace.config) =
+let recover ~(config : Workspace.config) ~emit =
   let masc_dir = Workspace.masc_dir config in
   guarded ~what:"addon act recovery" (fun () ->
-      remember (masc_dir, Scan_receipts);
       match AC.recover_all ~masc_dir with
       | Error detail ->
           Log.Keeper.warn
             "patchbay_addon_host: addon act receipts not read: %s" detail
       | Ok owed ->
-          release (masc_dir, Scan_receipts);
           List.iter
             (function
               | AC.Unreadable_receipt { file; reason } ->
-                  (match AC.request_of_receipt_file file with
-                   | Ok request_id -> remember (masc_dir, Worker_result request_id)
-                   | Error _ -> ());
                   Log.Keeper.warn
                     "patchbay_addon_host: addon act receipt %s unreadable: %s"
                     file reason
@@ -398,21 +336,15 @@ let recover ~(config : Workspace.config) =
               | AC.Poll_worker_status receipt
               | AC.Finalize_aborted receipt
               | AC.Reemit_action_completed
-                  { receipt; out_jack = _; output_ref = _ } ->
-                  remember (masc_dir, Worker_result receipt.request_id);
-                  settle ~config ~request_id:receipt.request_id)
+                  { receipt; out_jack = _; output_ref = _; settled_at = _ } ->
+                  settle ~config ~emit ~request_id:receipt.request_id)
             owed)
 
-let retry_publications ~config =
+let publish_owed ~(config : Workspace.config) ~emit =
   let masc_dir = Workspace.masc_dir config in
-  Publications.iter (fun ((origin, work) as key) ->
-    if String.equal origin masc_dir && pending key then
-      match work with
-      | Scan_receipts -> recover ~config
-      | Worker_result request_id -> settle ~config ~request_id
-      | Terminal_transfer request_id ->
-          guarded ~what:("Add-on terminal transfer " ^ request_id) (fun () ->
-            match publish_terminal ~config ~request_id ~acknowledged_event:None with
-            | Ok () -> ()
-            | Error detail -> Log.Keeper.warn "Add-on terminal %s still pending: %s" request_id detail))
-    (Atomic.get transfer_retries)
+  List.iter
+    (fun request_id ->
+      report ~request_id
+        (OS.publish_once owed ~masc_dir ~request_id (fun () ->
+             publish_receipt ~masc_dir ~emit ~request_id)))
+    (OS.listed owed ~masc_dir)

@@ -2,8 +2,7 @@ module FC = Patchbay_first_class
 
 let ( let* ) = Result.bind
 
-(* 2: a receipt keeps the pointer to the act's subject ([subject_ref]). *)
-let schema_version = 2
+let schema_version = 3
 let request_id_prefix = "patchbay:"
 let request_id_hex_len = 64
 
@@ -131,6 +130,14 @@ let req_int ~context fields key =
   | `Assoc _ | `Bool _ | `Float _ | `Intlit _ | `List _ | `Null | `String _ ->
     Error (Printf.sprintf "%s.%s: expected JSON integer" context key)
 
+let req_time ~context fields key =
+  let* v = req_field ~context fields key in
+  match (v : Yojson.Safe.t) with
+  | `Float t when Float.is_finite t -> Ok t
+  | `Int n -> Ok (float_of_int n)
+  | `Float _ | `Assoc _ | `Bool _ | `Intlit _ | `List _ | `Null | `String _ ->
+    Error (Printf.sprintf "%s.%s: expected Unix seconds" context key)
+
 let req_list ~context fields key =
   let* v = req_field ~context fields key in
   match (v : Yojson.Safe.t) with
@@ -229,6 +236,19 @@ let request_of_completed_event ~event_id =
     let hex = String.sub event_id start (String.length event_id - start) in
     let request_id = request_id_prefix ^ hex in
     Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
+
+(* Length-prefixed, so two different lists of parts never give the same bytes. *)
+let digest_of_parts parts =
+  sha256_hex
+    (String.concat
+       ""
+       (List.map (fun part -> Printf.sprintf "%d:%s" (String.length part) part) parts))
+
+let observation_revision ~instance_id ~seq =
+  digest_of_parts [ instance_id; string_of_int seq ]
+
+let observation_event_id ~instance_id ~seq ~output_id =
+  "pb-addon-out-" ^ digest_of_parts [ instance_id; string_of_int seq; output_id ]
 
 let receipts_dir ~masc_dir =
   Filename.concat (Filename.concat masc_dir "patchbay") "addon-receipts"
@@ -477,22 +497,22 @@ let terminal_outcome_of_yojson json =
   | other -> Error (Printf.sprintf "%s: unknown kind %S" context other)
 
 type chain_phase =
-  | Waiting_for_worker
   | Preparing_dispatch
   | Dispatched_to_worker
-  | Settled_pending_emit of terminal_outcome
+  | Settled_pending_emit of
+      { outcome : terminal_outcome
+      ; settled_at : float
+      }
   | Emitted of terminal_outcome
 
 let equal_chain_phase a b =
   match a, b with
-  | Waiting_for_worker, Waiting_for_worker -> true
   | Preparing_dispatch, Preparing_dispatch -> true
   | Dispatched_to_worker, Dispatched_to_worker -> true
-  | Settled_pending_emit o1, Settled_pending_emit o2 ->
-    equal_terminal_outcome o1 o2
+  | ( Settled_pending_emit { outcome = o1; settled_at = t1 }
+    , Settled_pending_emit { outcome = o2; settled_at = t2 } ) ->
+    equal_terminal_outcome o1 o2 && Float.equal t1 t2
   | Emitted o1, Emitted o2 -> equal_terminal_outcome o1 o2
-  | Waiting_for_worker, (Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _)
-  | (Preparing_dispatch | Dispatched_to_worker | Settled_pending_emit _ | Emitted _), Waiting_for_worker
   | ( Preparing_dispatch
     , (Dispatched_to_worker | Settled_pending_emit _ | Emitted _) )
   | ( Dispatched_to_worker
@@ -504,13 +524,13 @@ let equal_chain_phase a b =
     -> false
 
 let chain_phase_to_yojson = function
-  | Waiting_for_worker -> `Assoc [ ("state", `String "waiting_for_worker") ]
   | Preparing_dispatch -> `Assoc [ ("state", `String "preparing_dispatch") ]
   | Dispatched_to_worker -> `Assoc [ ("state", `String "dispatched_to_worker") ]
-  | Settled_pending_emit outcome ->
+  | Settled_pending_emit { outcome; settled_at } ->
     `Assoc
       [ ("state", `String "settled_pending_emit")
       ; ("outcome", terminal_outcome_to_yojson outcome)
+      ; ("settled_at", `Float settled_at)
       ]
   | Emitted outcome ->
     `Assoc
@@ -526,21 +546,29 @@ let chain_phase_of_yojson json =
     let* () = check_allowed_keys ~context ~allowed_keys:[ "state" ] fields in
     Ok phase
   in
-  let with_outcome make =
-    let* () =
-      check_allowed_keys ~context ~allowed_keys:[ "state"; "outcome" ] fields
-    in
+  let outcome () =
     let* outcome_json = req_field ~context fields "outcome" in
-    let* outcome = terminal_outcome_of_yojson outcome_json in
-    Ok (make outcome)
+    terminal_outcome_of_yojson outcome_json
   in
   match state with
-  | "waiting_for_worker" -> bare Waiting_for_worker
   | "preparing_dispatch" -> bare Preparing_dispatch
   | "dispatched_to_worker" -> bare Dispatched_to_worker
   | "settled_pending_emit" ->
-    with_outcome (fun outcome -> Settled_pending_emit outcome)
-  | "emitted" -> with_outcome (fun outcome -> Emitted outcome)
+    let* () =
+      check_allowed_keys
+        ~context
+        ~allowed_keys:[ "state"; "outcome"; "settled_at" ]
+        fields
+    in
+    let* outcome = outcome () in
+    let* settled_at = req_time ~context fields "settled_at" in
+    Ok (Settled_pending_emit { outcome; settled_at })
+  | "emitted" ->
+    let* () =
+      check_allowed_keys ~context ~allowed_keys:[ "state"; "outcome" ] fields
+    in
+    let* outcome = outcome () in
+    Ok (Emitted outcome)
   | other -> Error (Printf.sprintf "%s: unknown state %S" context other)
 
 type chain_receipt =
@@ -552,10 +580,7 @@ type chain_receipt =
   ; instance_id : string
   ; action_id : string
   ; subject_key : string
-  ; subject_ref : FC.payload_ref option
-  ; subject_inputs : Patchbay_frozen_input.t list
   ; input_revision_digest : string
-  ; input_causes : Patchbay_causes.causal_root list option
   ; phase : chain_phase
   }
 
@@ -570,10 +595,7 @@ let make_receipt
     ~instance_id
     ~action_id
     ~subject_key
-    ~subject_ref
-    ~subject_inputs
     ~input_revision_digest
-    ~input_causes
     ~phase
   =
   let* _hex = hex_digest_of_request_id request_id in
@@ -584,33 +606,8 @@ let make_receipt
   let* () = require_non_blank ~field:"action_id" action_id in
   let* () = require_non_blank ~field:"subject_key" subject_key in
   let* () =
-    match subject_ref with
-    | None -> Ok ()
-    | Some (pointer : FC.payload_ref) ->
-      let* () = validate_payload_ref pointer in
-      if String.equal pointer.id subject_key
-      then Ok ()
-      else
-        Error
-          (Printf.sprintf
-             "subject_ref names %s, not the subject %s"
-             pointer.id
-             subject_key)
-  in
-  let* subject_inputs = Patchbay_frozen_input.merge subject_inputs in
-  let* () =
-    if List.for_all (fun input ->
-        Option.fold ~none:false ~some:(Patchbay_frozen_input.matches_ref input) subject_ref)
-        subject_inputs
-    then Ok () else Error "an Add-on receipt contains evidence for another subject" in
-  let* () =
     require_non_blank ~field:"input_revision_digest" input_revision_digest
   in
-  let* input_causes = match input_causes with
-    | None -> Ok None
-    | Some (_ :: _ as roots) when List.for_all Patchbay_causes.valid_root roots ->
-        Ok (Some (Patchbay_causes.merge_causal_roots roots))
-    | Some _ -> Error "input_causes must contain valid original input occurrences" in
   Ok
     ({ request_id
      ; patch_id
@@ -620,10 +617,7 @@ let make_receipt
      ; instance_id
      ; action_id
      ; subject_key
-     ; subject_ref
-     ; subject_inputs
      ; input_revision_digest
-     ; input_causes
      ; phase
      }
      : chain_receipt)
@@ -637,15 +631,12 @@ let equal_chain_receipt (a : chain_receipt) (b : chain_receipt) =
   && String.equal a.instance_id b.instance_id
   && String.equal a.action_id b.action_id
   && String.equal a.subject_key b.subject_key
-  && Option.equal FC.equal_payload_ref a.subject_ref b.subject_ref
-  && List.equal Patchbay_frozen_input.equal a.subject_inputs b.subject_inputs
   && String.equal a.input_revision_digest b.input_revision_digest
-  && a.input_causes = b.input_causes
   && equal_chain_phase a.phase b.phase
 
 let chain_receipt_to_yojson (r : chain_receipt) =
   `Assoc
-    ([ ("schema_version", `Int schema_version)
+    [ ("schema_version", `Int schema_version)
     ; ("request_id", `String r.request_id)
     ; ("patch_id", `String r.patch_id)
     ; ("cable_id", `String r.cable_id)
@@ -654,16 +645,9 @@ let chain_receipt_to_yojson (r : chain_receipt) =
     ; ("instance_id", `String r.instance_id)
     ; ("action_id", `String r.action_id)
     ; ("subject_key", `String r.subject_key)
-    ; ( "subject_ref"
-      , match r.subject_ref with
-        | None -> `Null
-        | Some pointer -> payload_ref_to_yojson pointer )
     ; ("input_revision_digest", `String r.input_revision_digest)
     ; ("phase", chain_phase_to_yojson r.phase)
-    ] @ Option.fold ~none:[] ~some:(fun roots -> ["input_causes", Patchbay_causes.roots_to_yojson roots]) r.input_causes
-      @ (match r.subject_inputs with
-         | [] -> []
-         | rows -> ["subject_inputs", `List (List.map Patchbay_frozen_input.to_yojson rows)]))
+    ]
 
 let chain_receipt_of_yojson json =
   let context = "addon_chain_receipt" in
@@ -680,10 +664,7 @@ let chain_receipt_of_yojson json =
         ; "instance_id"
         ; "action_id"
         ; "subject_key"
-        ; "subject_ref"
-        ; "subject_inputs"
         ; "input_revision_digest"
-        ; "input_causes"
         ; "phase"
         ]
       json
@@ -708,28 +689,9 @@ let chain_receipt_of_yojson json =
   let* instance_id = req_string ~context fields "instance_id" in
   let* action_id = req_string ~context fields "action_id" in
   let* subject_key = req_string ~context fields "subject_key" in
-  let* subject_ref =
-    let* json = req_field ~context fields "subject_ref" in
-    match json with
-    | `Null -> Ok None
-    | `Assoc _ as pointer -> Result.map Option.some (payload_ref_of_yojson pointer)
-    | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-      Error (Printf.sprintf "%s.subject_ref must be null or a payload ref" context)
-  in
-  let* subject_inputs = match List.assoc_opt "subject_inputs" fields with
-    | None -> Ok []
-    | Some (`List (_ :: _ as rows)) ->
-        List.fold_left (fun prior json ->
-            let* inputs = prior in
-            let* input = Patchbay_frozen_input.of_yojson json in
-            Ok (input :: inputs)) (Ok []) rows
-    | Some _ -> Error "subject_inputs must contain the original private evidence" in
   let* input_revision_digest =
     req_string ~context fields "input_revision_digest"
   in
-  let* input_causes = match List.assoc_opt "input_causes" fields with
-    | None -> Ok None
-    | Some json -> Result.map Option.some (Patchbay_causes.roots_of_yojson json) in
   let* phase_json = req_field ~context fields "phase" in
   let* phase = chain_phase_of_yojson phase_json in
   Result.map_error
@@ -743,10 +705,7 @@ let chain_receipt_of_yojson json =
        ~instance_id
        ~action_id
        ~subject_key
-       ~subject_ref
-       ~subject_inputs
        ~input_revision_digest
-       ~input_causes
        ~phase)
 
 let build_act_request ~(receipt : chain_receipt) ~source_event_id ~refs =
@@ -832,17 +791,14 @@ type dispatch_admission =
   | Skip_already_emitted of chain_receipt
 
 (* What one request_id names, apart from the worker it was first sent to. *)
-let matches_dispatch (r : chain_receipt) ~request_id ~patch_id ~cable_id
-    ~run_id ~installation_id ~action_id ~subject_key ~subject_ref ~input_revision_digest =
-  String.equal r.request_id request_id
-  && String.equal r.patch_id patch_id
-  && String.equal r.cable_id cable_id
-  && String.equal r.run_id run_id
-  && String.equal r.installation_id installation_id
-  && String.equal r.action_id action_id
-  && String.equal r.subject_key subject_key
-  && Option.equal FC.equal_payload_ref r.subject_ref subject_ref
-  && String.equal r.input_revision_digest input_revision_digest
+let same_dispatch (a : chain_receipt) (b : chain_receipt) =
+  String.equal a.patch_id b.patch_id
+  && String.equal a.cable_id b.cable_id
+  && String.equal a.run_id b.run_id
+  && String.equal a.installation_id b.installation_id
+  && String.equal a.action_id b.action_id
+  && String.equal a.subject_key b.subject_key
+  && String.equal a.input_revision_digest b.input_revision_digest
 
 let acquire_dispatch
     ~masc_dir
@@ -854,10 +810,7 @@ let acquire_dispatch
     ~instance_id
     ~action_id
     ~subject_key
-    ~subject_ref
-    ~subject_inputs
     ~input_revision_digest
-    ~input_causes
   =
   let* () = require_non_blank ~field:"masc_dir" masc_dir in
   let* (proposed : chain_receipt) =
@@ -870,10 +823,7 @@ let acquire_dispatch
       ~instance_id
       ~action_id
       ~subject_key
-      ~subject_ref
-      ~subject_inputs
       ~input_revision_digest
-      ~input_causes:(Some input_causes)
       ~phase:Preparing_dispatch
   in
   let* existing_opt = read_receipt ~masc_dir ~request_id in
@@ -882,23 +832,16 @@ let acquire_dispatch
     let* () = write_receipt_atomic ~masc_dir proposed in
     Ok (Admit_prepare proposed)
   | Some (existing : chain_receipt) ->
-    if not (matches_dispatch existing ~request_id ~patch_id ~cable_id
-              ~run_id ~installation_id ~action_id ~subject_key ~subject_ref ~input_revision_digest)
+    if not (same_dispatch existing proposed)
     then
       Error
         (Printf.sprintf
            "addon chain receipt identity mismatch for %s"
            request_id)
     else
-      (* A later occurrence cannot change the original request's causes.
-         The worker stays fixed unless Lane proved it took no custody. *)
+      (* The stored receipt keeps the instance it was first fixed to, whatever
+         instance this call names. *)
       (match existing.phase with
-       | Waiting_for_worker ->
-         (* Lane rejected the previous selection before custody. The
-            engine has revalidated the original executor and input. *)
-         let next = {existing with instance_id; phase=Preparing_dispatch} in
-         let* () = write_receipt_atomic ~masc_dir next in
-         Ok (Admit_prepare next)
        | Preparing_dispatch | Dispatched_to_worker ->
          Ok (Already_in_flight existing)
        | Settled_pending_emit _ -> Ok (Pending_terminal_settlement existing)
@@ -922,15 +865,6 @@ let require_recorded_instance (r : chain_receipt) ~instance_id =
          r.instance_id
          instance_id)
 
-let defer_before_admission ~masc_dir ~request_id ~instance_id =
-  let* existing = require_existing_receipt ~masc_dir ~request_id in
-  let* () = require_recorded_instance existing ~instance_id in
-  match existing.phase with
-  | Preparing_dispatch -> write_receipt_atomic ~masc_dir {existing with phase=Waiting_for_worker}
-  | Waiting_for_worker -> Ok ()
-  | Dispatched_to_worker | Settled_pending_emit _ | Emitted _ ->
-      Error "a Lane action that reached its worker cannot return to selection"
-
 let mark_dispatched_to_worker ~masc_dir ~request_id ~instance_id =
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
@@ -944,14 +878,13 @@ let mark_dispatched_to_worker ~masc_dir ~request_id ~instance_id =
     let* () = write_receipt_atomic ~masc_dir updated in
     Ok updated
   | Dispatched_to_worker -> Ok existing
-  | Waiting_for_worker -> Error "cannot mark an unadmitted action dispatched"
   | Settled_pending_emit _ | Emitted _ ->
     Error
       (Printf.sprintf
          "addon chain receipt %s already terminal; cannot mark dispatched"
          request_id)
 
-let abort_before_worker ~masc_dir ~request_id ~reason =
+let abort_before_worker ~masc_dir ~now ~request_id ~reason =
   let* () = require_non_blank ~field:"reason" reason in
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
@@ -966,13 +899,15 @@ let abort_before_worker ~masc_dir ~request_id ~reason =
   match existing.phase with
   | Preparing_dispatch ->
     let (updated : chain_receipt) =
-      { existing with phase = Settled_pending_emit outcome }
+      { existing with
+        phase = Settled_pending_emit { outcome; settled_at = now }
+      }
     in
     let* () = write_receipt_atomic ~masc_dir updated in
     Ok updated
-  | Settled_pending_emit previous ->
+  | Settled_pending_emit { outcome = previous; settled_at = _ } ->
     if equal_terminal_outcome previous outcome then Ok existing else refused ()
-  | Waiting_for_worker | Dispatched_to_worker | Emitted _ -> refused ()
+  | Dispatched_to_worker | Emitted _ -> refused ()
 
 type settlement_result =
   | Still_in_progress of chain_receipt
@@ -995,7 +930,8 @@ let terminal_outcome_of_worker_state = function
       (Action_aborted
          { reason = format_abort_reason ~tag:"outcome_unknown" detail })
 
-let settle_from_worker_state ~masc_dir ~request_id ~instance_id ~worker_state =
+let settle_from_worker_state ~masc_dir ~now ~request_id ~instance_id
+    ~worker_state =
   let* (existing : chain_receipt) =
     require_existing_receipt ~masc_dir ~request_id
   in
@@ -1006,15 +942,14 @@ let settle_from_worker_state ~masc_dir ~request_id ~instance_id ~worker_state =
     Ok updated
   in
   match existing.phase, terminal_outcome_of_worker_state worker_state with
-  | Waiting_for_worker, (None | Some _) -> Error "an unadmitted action has no worker result"
   | Preparing_dispatch, None ->
     let* updated = write Dispatched_to_worker in
     Ok (Still_in_progress updated)
   | Dispatched_to_worker, None -> Ok (Still_in_progress existing)
   | (Preparing_dispatch | Dispatched_to_worker), Some outcome ->
-    let* updated = write (Settled_pending_emit outcome) in
+    let* updated = write (Settled_pending_emit { outcome; settled_at = now }) in
     Ok (Settled_ready updated)
-  | Settled_pending_emit previous, Some outcome ->
+  | Settled_pending_emit { outcome = previous; settled_at = _ }, Some outcome ->
     if equal_terminal_outcome previous outcome
     then Ok (Settled_ready existing)
     else
@@ -1036,12 +971,12 @@ let mark_emitted ~masc_dir ~request_id =
     require_existing_receipt ~masc_dir ~request_id
   in
   match existing.phase with
-  | Waiting_for_worker | Preparing_dispatch | Dispatched_to_worker ->
+  | Preparing_dispatch | Dispatched_to_worker ->
     Error
       (Printf.sprintf
          "cannot mark addon chain receipt %s emitted before worker settles"
          request_id)
-  | Settled_pending_emit outcome ->
+  | Settled_pending_emit { outcome; settled_at = _ } ->
     let (updated : chain_receipt) =
       { existing with phase = Emitted outcome }
     in
@@ -1056,6 +991,7 @@ type recovery_action =
       { receipt : chain_receipt
       ; out_jack : FC.out_jack
       ; output_ref : FC.payload_ref
+      ; settled_at : float
       }
   | Finalize_aborted of chain_receipt
   | Unreadable_receipt of
@@ -1070,10 +1006,11 @@ let is_receipt_json_file name =
 
 let owed_step (receipt : chain_receipt) =
   match receipt.phase with
-  | Waiting_for_worker | Emitted _ -> Ok None
+  | Emitted _ -> Ok None
   | Preparing_dispatch -> Ok (Some (Reconcile_preparing receipt))
   | Dispatched_to_worker -> Ok (Some (Poll_worker_status receipt))
-  | Settled_pending_emit (Action_confirmed { result_revision_digest }) ->
+  | Settled_pending_emit
+      { outcome = Action_confirmed { result_revision_digest }; settled_at } ->
     let* output_ref =
       make_action_completed_ref
         ~run_id:receipt.run_id
@@ -1091,18 +1028,15 @@ let owed_step (receipt : chain_receipt) =
         ; port = Out_addon_action_completed receipt.action_id
         }
     in
-    Ok (Some (Reemit_action_completed { receipt; out_jack; output_ref }))
-  | Settled_pending_emit (Action_aborted _) ->
+    Ok
+      (Some
+         (Reemit_action_completed { receipt; out_jack; output_ref; settled_at }))
+  | Settled_pending_emit { outcome = Action_aborted _; settled_at = _ } ->
     Ok (Some (Finalize_aborted receipt))
 
-let request_of_receipt_file file =
-  if not (is_receipt_json_file file) then Error "expected an Add-on receipt filename"
-  else
-    let request_id = request_id_prefix ^ Filename.chop_suffix file ".json" in
-    Result.map (fun _ -> request_id) (hex_digest_of_request_id request_id)
-
 let recover_file ~masc_dir file =
-  let* request_id = request_of_receipt_file file in
+  let stem = Filename.chop_suffix file ".json" in
+  let request_id = request_id_prefix ^ stem in
   let* receipt = require_existing_receipt ~masc_dir ~request_id in
   owed_step receipt
 

@@ -9,6 +9,10 @@
     [notify_waiting_approval] broadcasts a change of the waiting inventory for
     the keeper of an entry; a failing broadcast is logged, and a cancellation
     of the calling fiber still wins.
+    [tell_approval_moment] tells the installed observer one moment of an
+    entry: the request, once it is stored, or the decision, once it is
+    journaled. An observer that raises is logged, and a cancellation of the
+    calling fiber still wins.
     [publish_summary_update] broadcasts that change and records the summary
     update of an entry. [publish_summary_transition] and
     [publish_exact_attempt_transition] run it after a transition that changed
@@ -32,6 +36,23 @@ val persist_pending_entry_unlocked :
 val notify_waiting_approval :
   source:Keeper_waiting_inventory_broadcast.source ->
   Keeper_approval_queue_rules_types.pending_approval -> unit
+
+type approval_moment =
+  | Approval_requested
+  | Approval_decided of Keeper_approval_queue_rules_types.decision
+
+val install_approval_moment_observer :
+  (base_path:string ->
+   keeper_name:string ->
+   approval_id:string ->
+   tool_name:string ->
+   task_id:string option ->
+   approval_moment ->
+   unit) ->
+  unit
+
+val tell_approval_moment :
+  approval_moment -> Keeper_approval_queue_rules_types.pending_approval -> unit
 
 val publish_summary_update : id:string -> unit
 

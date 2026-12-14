@@ -222,3 +222,14 @@ val select_output : instance_id:string -> output_selection -> output -> output
 (** Select namespaced rows for a declared port. Coverage describes the whole producer. *)
 
 val output_ports_to_json : output_ports -> Yojson.Safe.t
+val selected_rows : instance_id:string -> output_selection -> row list -> row list
+(** The rows of [instance_id]'s namespaced observation that an output port
+    selects. *)
+val changed_outputs :
+  instance_id:string -> output_ports -> committed:row list -> next:row list -> string list
+(** The output ports whose selected rows are not the same in [next] as in
+    [committed]. Both are namespaced rows of [instance_id] under one
+    observation sequence. Rows are the same when every field but
+    [observed_at] is equal and they come in the same order: [observed_at] is
+    when a row was looked at, and a package may stamp it on every observation
+    of a world that did not change. *)

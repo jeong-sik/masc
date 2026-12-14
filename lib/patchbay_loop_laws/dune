@@ -1,0 +1,9 @@
+(include_subdirs no)
+
+;; Pure Rocq-extracted laws for the patchbay loop rule
+;; (proofs/patchbay_loop/PatchbayLoopLaws.v).
+
+(library
+ (name masc_patchbay_loop_laws)
+ (public_name masc.patchbay_loop_laws)
+ (wrapped false))

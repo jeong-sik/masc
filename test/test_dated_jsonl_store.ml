@@ -37,6 +37,7 @@ let expected_dir = function
   | Store.Root Wire_capture -> "/ws/.masc/wire-capture"
   | Store.Root Schedule_signals -> "/ws/.masc/schedules/signals"
   | Store.Root Telemetry_coverage_gaps -> "/ws/.masc/telemetry-coverage-gaps"
+  | Store.Root Patchbay_passages -> "/ws/.masc/patchbay-passages"
   | Store.Keeper Metrics -> "/ws/.masc/keepers/alice/metrics"
   | Store.Keeper Execution_receipts -> "/ws/.masc/keepers/alice/execution-receipts"
   | Store.Keeper Turn_records -> "/ws/.masc/keepers/alice/turn-records"
@@ -159,6 +160,7 @@ let expected_rule = function
   | Store.Root Wire_capture -> Setting
   | Store.Root Schedule_signals -> Window
   | Store.Root Telemetry_coverage_gaps -> Window
+  | Store.Root Patchbay_passages -> Window
   | Store.Keeper Metrics -> Window
   | Store.Keeper Execution_receipts -> Window
   | Store.Keeper Turn_records -> Window

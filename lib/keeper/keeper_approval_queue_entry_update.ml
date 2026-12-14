@@ -46,6 +46,53 @@ let notify_waiting_approval ~source (entry : pending_approval) =
   | exception exn -> report exn
 ;;
 
+type approval_moment =
+  | Approval_requested
+  | Approval_decided of decision
+
+let approval_moment_observer
+  : (base_path:string
+     -> keeper_name:string
+     -> approval_id:string
+     -> tool_name:string
+     -> task_id:string option
+     -> approval_moment
+     -> unit)
+      Atomic.t
+  =
+  Atomic.make
+    (fun ~base_path:_ ~keeper_name:_ ~approval_id:_ ~tool_name:_ ~task_id:_ _ -> ())
+;;
+
+let install_approval_moment_observer observer =
+  Atomic.set approval_moment_observer observer
+;;
+
+let tell_approval_moment moment (entry : pending_approval) =
+  let report exn =
+    Log.Keeper.warn "approval moment observer failed keeper=%s approval=%s: %s"
+      entry.keeper_name entry.id (Printexc.to_string exn) in
+  match
+    (Atomic.get approval_moment_observer)
+      ~base_path:entry.audit_base_path
+      ~keeper_name:entry.keeper_name
+      ~approval_id:entry.id
+      ~tool_name:entry.tool_name
+      ~task_id:entry.task_id
+      moment
+  with
+  | () -> ()
+  | exception (Eio.Cancel.Cancelled _ as exn) ->
+    (* The queue has already committed the moment. An observer's own
+       cancellation is observational; the calling fiber's actual cancellation
+       still wins. *)
+    (match Fs_compat.execution_context () with
+     | Eio_fiber -> Eio.Fiber.check ()
+     | Non_eio -> ());
+    report exn
+  | exception exn -> report exn
+;;
+
 let publish_summary_update ~id =
   let now = Time_compat.now () in
   match find_pending_entry_unchecked ~id with

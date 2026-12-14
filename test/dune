@@ -2662,7 +2662,6 @@
 (include stanzas/test_board_deletion_recovery.inc)
 (include stanzas/test_board_comments_source.inc)
 (include stanzas/test_board_comment_admission.inc)
-(include stanzas/test_patchbay_board_commits.inc)
 (include stanzas/test_board_post_policy_admission.inc)
 (include stanzas/test_board_target_admission.inc)
 (include stanzas/test_board_cleanup_admission.inc)
@@ -2750,6 +2749,8 @@
 (include stanzas/test_patchbay_addon_act.inc)
 (include stanzas/test_patchbay_producer.inc)
 (include stanzas/test_patchbay_jack_rings.inc)
+(include stanzas/test_patchbay_loop.inc)
+(include stanzas/test_patchbay_stateless_routing.inc)
 (include stanzas/test_graphql_patchbay_jack_parts.inc)
 (include stanzas/test_patchbay_templates.inc)
 (include stanzas/test_patchbay_scenarios_walk.inc)
@@ -4939,7 +4940,7 @@
 (test
  (name test_lane_addon)
  (modules test_lane_addon)
- (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.fusion_core masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
+ (libraries masc.masc_log machine_worker_fixture lane_addon_fake_engine mcp_protocol masc.machine_configuration masc_test_deps masc.fusion_core masc.patchbay masc.server masc.msx_lane masc.browser_lane eio eio_main yojson unix))
 
 (test
  (name test_lane_addon_sources)
@@ -5724,8 +5725,14 @@
 (test
  (name test_patchbay_runtime)
  (modules test_patchbay_runtime)
- (libraries masc_test_deps masc.patchbay masc.patchbay_task_input masc.patchbay_stage masc_schedule
-  goal_measure_fixture masc.patchbay_causes masc.fusion_core masc.patchbay_fusion))
+ (libraries
+  masc_test_deps
+  masc.fusion_core
+  masc.patchbay
+  masc.patchbay_fusion
+  masc.patchbay_stage
+  masc.patchbay_task_input
+  masc_schedule))
 
 
 (rule
@@ -5735,7 +5742,6 @@
 (include stanzas/test_runtime_standing_laws.inc)
 (include stanzas/test_runtime_standing_projection.inc)
 
-(include stanzas/test_keeper_code_progress.inc)
 (include stanzas/test_keeper_next_request_forecast_tail.inc)
 
 (test

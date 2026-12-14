@@ -206,7 +206,7 @@ let schedule_queue_match
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-    | Keeper_event_queue.Task_outcome _ -> false)
+    | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> false)
 ;;
 
 let schedule_queue_match_fields ~now bucket (stimulus : Keeper_event_queue.stimulus) =
@@ -220,7 +220,7 @@ let schedule_queue_match_fields ~now bucket (stimulus : Keeper_event_queue.stimu
     | Keeper_event_queue.Task_cancelled _ | Keeper_event_queue.Workspace_message _
     | Keeper_event_queue.Delegate_completed _ | Keeper_event_queue.Composition_completed _
     | Keeper_event_queue.Tool_result_ready _ | Keeper_event_queue.Owned_job_completed _
-    | Keeper_event_queue.Task_outcome _ -> None
+    | Keeper_event_queue.Task_outcome _ | Keeper_event_queue.Patchbay_event _ -> None
   in
   [ "matched_bucket", `String bucket
   ; "matched_post_id", `String stimulus.post_id
@@ -308,7 +308,6 @@ let schedule_keeper_queue_evidence_dashboard_json
               ; post_id
               ; queue
               ; stimulus
-              ; patchbay_route
               ; stimulus_id
               ; reaction_ledger_status = _
               ; result_delivery_policy = _
@@ -371,7 +370,7 @@ let schedule_keeper_queue_evidence_dashboard_json
             if not (String.equal payload_digest (Schedule_domain.payload_digest request.payload))
             then Error "current schedule payload cannot verify the durable occurrence"
             else
-              let* _, expected = Keeper_schedule_input.for_routed_occurrence ~patchbay_route
+              let* _, expected = Server_schedule_consumers.keeper_wake_stimulus_for_occurrence
                   ~request ~occurrence_id:post_id ~due_at ~arrived_at in
               let* actual = Keeper_schedule_input.verify_source ~expected source in
               match full_matches actual with
@@ -471,7 +470,6 @@ let schedule_keeper_reaction_evidence_dashboard_json
               ; post_id
               ; queue = _
               ; stimulus
-              ; patchbay_route = _
               ; stimulus_id
               ; reaction_ledger_status = _
               ; result_delivery_policy = _

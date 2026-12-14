@@ -115,7 +115,6 @@ def installation(evidence, number, record, source):
         observation('재시작 뒤 배선', restart, 'restarted-cables-match-saved', 'restarted-patch-disabled'),
         observation('비활성 예약 연결', restart, 'schedule-tick-accepted', 'schedule-probe-disabled'),
         observation('지원하지 않는 출력 거절', restart, 'unsupported-sources-refused'),
-        observation('이전 엔진 상태 거절', restart, 'v2-state-malformed', 'v2-version-refused'),
     ]
     menus = [observation(text, preset, f'narrow-{key}-menu', f'narrow-{key}-focus',
                          f'narrow-{key}-return') for key, text in MENUS.items()]

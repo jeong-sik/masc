@@ -1,0 +1,23 @@
+[patch]
+name = "Goal 완료 · 배포 관문"
+description = "Each finished Task of the Goal reaches the coordinator; the Goal's completion starts the release group"
+enabled = false
+operator_authority = false
+archetype = "pipeline"
+cover = "it-studio"
+
+[[cables]]
+id = "c-task-done-coordinator"
+from = "domain:tasks.out.task_done"
+to = "keeper:coordinator.in.inbox"
+wake = "now"
+when = "goal:release-1"
+exclude_actor = false
+
+[[cables]]
+id = "c-goal-completed-release"
+from = "goal:release-1.out.completed"
+to = "group:release-group.in.dispatch_one"
+wake = "now"
+when = "any"
+exclude_actor = false

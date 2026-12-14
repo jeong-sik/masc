@@ -465,6 +465,10 @@ let is_allowed_person_autonomous_stimulus = function
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Owned_job_completed _
   | Keeper_event_queue.Task_outcome _ -> false
+  (* A patch that declares operator authority is one only an operator can
+     save. A row any other patch delivered opens no turn on a person's
+     Runtime. *)
+  | Keeper_event_queue.Patchbay_event event -> event.pe_operator_authority
 ;;
 
 let refused_turn denial =
@@ -1080,7 +1084,7 @@ let run_turn
             | Board_reaction_changed _ | Board_vote_cast _ | Fusion_completed
             | Delegate_completed _ | Composition_completed | Owned_job_completed _
             | Schedule_due _ | External_attention _ | Completion_authority_rejected _
-            | Task_outcome _ | Task_cancelled _ -> None)
+            | Task_outcome _ | Task_cancelled _ | Work_event _ -> None)
             observation.Keeper_world_observation.pending_board_events)
       ?preview
       ?observation_token

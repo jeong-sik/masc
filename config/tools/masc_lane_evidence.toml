@@ -34,4 +34,4 @@ description = "Required for broadcast=true. Generate one unique ID per deliberat
 [[params]]
 name = "webhook_event_id"
 type = "string"
-description = "Read an original signed webhook delivered to this Keeper. Supply this field alone using the event ID in the cable receipt."
+description = "Read an original signed webhook delivered to this Keeper. Supply this field alone using the event ID named in the Work Events row the cable delivered."

@@ -244,6 +244,7 @@ type start_reason =
   | Start_task_outcome_pending
   | Start_task_cancellation_pending
   | Start_workspace_message_pending
+  | Start_work_event_pending
   | Start_deferred_runtime_lane_pending
   | Start_scheduled_autonomous_turn
   | Start_scheduled_automation_due
@@ -266,6 +267,7 @@ let start_reason_of_string raw =
   | "task_outcome_pending" -> Start_task_outcome_pending
   | "task_cancellation_pending" -> Start_task_cancellation_pending
   | "workspace_message_pending" -> Start_workspace_message_pending
+  | "work_event_pending" -> Start_work_event_pending
   | "deferred_runtime_lane_pending" -> Start_deferred_runtime_lane_pending
   | "scheduled_autonomous_turn" -> Start_scheduled_autonomous_turn
   | "scheduled_automation_due" -> Start_scheduled_automation_due
@@ -287,6 +289,7 @@ let start_reason_to_string = function
   | Start_task_outcome_pending -> "task_outcome_pending"
   | Start_task_cancellation_pending -> "task_cancellation_pending"
   | Start_workspace_message_pending -> "workspace_message_pending"
+  | Start_work_event_pending -> "work_event_pending"
   | Start_deferred_runtime_lane_pending -> "deferred_runtime_lane_pending"
   | Start_scheduled_autonomous_turn -> "scheduled_autonomous_turn"
   | Start_scheduled_automation_due -> "scheduled_automation_due"

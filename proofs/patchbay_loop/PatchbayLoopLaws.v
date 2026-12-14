@@ -1,0 +1,584 @@
+(** Patchbay loop laws: which cable deliveries follow one another with no
+    Keeper choosing it, and which of them close a loop, with mechanized
+    proofs.
+
+    Rocq checks every definition and theorem in this file and extracts the
+    executable core to
+    [lib/patchbay_loop_laws/patchbay_loop_laws.{ml,mli}].
+
+    A delivery starts some work: a Keeper's turn, an add-on's action, an
+    add-on's new reading or a Fusion's deliberation. When that work ends, an
+    event follows that nobody chose: the turn's end and the group falling
+    idle, the action's completion and the output it committed, the output a
+    new reading changed, the deliberation's end. A cable that hears such an
+    event makes the next delivery. A loop of such deliveries turns until
+    somebody breaks it.
+
+    The first part reads the kinds of a cable's jacks, filter and wake: what
+    the cable hears of those events, and what its delivery starts. The second
+    part is the search. [reached_from] lists the nodes a node leads to, and
+    is proved to list exactly those. Two facts follow that the patchbay
+    stands on: patches in which no delivery leads back to where it came from
+    have no loop, and withholding every delivery that leaves a turn and leads
+    back to it leaves no loop through a turn.
+
+    Outside the Rocq proof boundary (in [lib/patchbay/patchbay_loop.ml]):
+    - Reading a cable into the kinds below; the names of Keepers, groups,
+      add-ons and actions; the group rosters.
+    - Building the successor function and the node list from the cables. The
+      theorems ask that the node list holds every successor of its nodes. *)
+
+From Coq Require Import List Bool Lia.
+Import ListNotations.
+
+(** * What a cable hears and what its delivery starts *)
+
+(** The module a cable leaves. Only a Keeper, a group, an add-on and a Fusion
+    make an event that follows work with nobody choosing it. *)
+Inductive owner_kind :=
+| OK_Keeper
+| OK_Group
+| OK_Addon
+| OK_Fusion
+| OK_Other.
+
+(** The out port a cable leaves. [OP_Other] is every port the rule does not
+    read: a Task's, a Goal's, a tool's, an approval's. *)
+Inductive out_kind :=
+| OP_All
+| OP_Turn_closed
+| OP_All_idle
+| OP_Action_completed
+| OP_Addon_output
+| OP_Fusion_settled
+| OP_Fusion_degraded
+| OP_Other.
+
+(** The cable's [when] filter. [FL_Addon_output_ref] and [FL_Fusion_run_ref]
+    ask for the pointer that an add-on's event and a Fusion's end carry. *)
+Inductive filter_kind :=
+| FL_None
+| FL_Addon_output_ref
+| FL_Fusion_run_ref
+| FL_Other.
+
+(** What a cable hears of the events that follow work. [H_Action_end] is the
+    completion of the one action its port names; [H_Addon_work_end] is an
+    add-on's output or its [out.all], which follow any of its actions and
+    its new readings. *)
+Inductive heard :=
+| H_Nothing
+| H_Turn_end
+| H_All_idle
+| H_Turn_end_and_all_idle
+| H_Action_end
+| H_Addon_work_end
+| H_Fusion_end.
+
+(** A turn's end and a group falling idle carry no pointer, so a filtered
+    cable does not hear them. An add-on's event carries one [addon_output]
+    pointer and a Fusion's end one [fusion_run] pointer; a filter that asks
+    for any other pointer stops them. *)
+Definition hears (o : owner_kind) (p : out_kind) (f : filter_kind) : heard :=
+  match o with
+  | OK_Keeper =>
+      match f with
+      | FL_None =>
+          match p with
+          | OP_Turn_closed | OP_All => H_Turn_end
+          | _ => H_Nothing
+          end
+      | _ => H_Nothing
+      end
+  | OK_Group =>
+      match f with
+      | FL_None =>
+          match p with
+          | OP_Turn_closed => H_Turn_end
+          | OP_All_idle => H_All_idle
+          | OP_All => H_Turn_end_and_all_idle
+          | _ => H_Nothing
+          end
+      | _ => H_Nothing
+      end
+  | OK_Addon =>
+      match f with
+      | FL_None | FL_Addon_output_ref =>
+          match p with
+          | OP_Action_completed => H_Action_end
+          | OP_Addon_output | OP_All => H_Addon_work_end
+          | _ => H_Nothing
+          end
+      | _ => H_Nothing
+      end
+  | OK_Fusion =>
+      match f with
+      | FL_None | FL_Fusion_run_ref =>
+          match p with
+          | OP_Fusion_settled | OP_Fusion_degraded | OP_All => H_Fusion_end
+          | _ => H_Nothing
+          end
+      | _ => H_Nothing
+      end
+  | OK_Other => H_Nothing
+  end.
+
+(** The in jack a cable enters. [IP_Group] is any of a group's three jacks:
+    each can hand the event to any member. *)
+Inductive in_kind :=
+| IP_Keeper_inbox
+| IP_Group
+| IP_Addon_act
+| IP_Addon_refresh
+| IP_Fusion_deliberate.
+
+Inductive wake_kind :=
+| WK_Now
+| WK_At_tick
+| WK_Carry.
+
+(** What a delivery starts at the in jack. *)
+Inductive started :=
+| S_Nothing
+| S_Turn
+| S_Action
+| S_Refresh
+| S_Deliberation.
+
+(** A [carry] row opens no turn as it arrives: it waits for the receiver's
+    next one. A refresh makes the add-on read again. What it reads may be
+    what the turn before it changed, or a value that is never twice the
+    same, so the output it changes follows it as an action's output follows
+    the action. *)
+Definition starts (i : in_kind) (w : wake_kind) : started :=
+  match i with
+  | IP_Keeper_inbox | IP_Group =>
+      match w with
+      | WK_Now | WK_At_tick => S_Turn
+      | WK_Carry => S_Nothing
+      end
+  | IP_Addon_act => S_Action
+  | IP_Addon_refresh => S_Refresh
+  | IP_Fusion_deliberate => S_Deliberation
+  end.
+
+(** The work whose end an event follows. *)
+Inductive work :=
+| W_Turn
+| W_Action
+| W_Refresh
+| W_Deliberation.
+
+(** Whether what the cable hears follows the end of [w]. [same_action] says
+    that the port names the action that ended; a new reading completes no
+    action. Whether the cable leaves the Keeper, a group of the Keeper, the
+    add-on or the Fusion that did the work is decided outside. *)
+Definition follows (w : work) (h : heard) (same_action : bool) : bool :=
+  match w with
+  | W_Turn =>
+      match h with
+      | H_Turn_end | H_All_idle | H_Turn_end_and_all_idle => true
+      | _ => false
+      end
+  | W_Action =>
+      match h with
+      | H_Action_end => same_action
+      | H_Addon_work_end => true
+      | _ => false
+      end
+  | W_Refresh =>
+      match h with
+      | H_Addon_work_end => true
+      | _ => false
+      end
+  | W_Deliberation =>
+      match h with
+      | H_Fusion_end => true
+      | _ => false
+      end
+  end.
+
+(** Whether the event that follows [w] starts [s]. The events that follow a
+    turn carry no pointer, and a Fusion is not asked without one. *)
+Definition asks (w : work) (s : started) : bool :=
+  match s with
+  | S_Nothing => false
+  | S_Turn | S_Action | S_Refresh => true
+  | S_Deliberation =>
+      match w with
+      | W_Turn => false
+      | W_Action | W_Refresh | W_Deliberation => true
+      end
+  end.
+
+(** Whether the Keeper a cable would wake is left out. Only a turn's end
+    names who made it; a group's [out.all] also carries the group falling
+    idle, which names nobody. *)
+Definition leaves_out (h : heard) (exclude_actor receiver_is_actor : bool) :
+    bool :=
+  match h with
+  | H_Turn_end => exclude_actor && receiver_is_actor
+  | _ => false
+  end.
+
+(** Whether the end of [w] goes on, through a cable that hears [h] and
+    starts [s], into the next delivery. *)
+Definition continues (w : work) (h : heard) (same_action : bool)
+    (s : started) (exclude_actor receiver_is_actor : bool) : bool :=
+  follows w h same_action && asks w s
+  && negb (leaves_out h exclude_actor receiver_is_actor).
+
+Theorem a_filtered_cable_hears_no_turn :
+  forall o p f,
+    (o = OK_Keeper \/ o = OK_Group) -> f <> FL_None ->
+    hears o p f = H_Nothing.
+Proof.
+  intros o p f [Ho | Ho] Hf; subst o; destruct f; destruct p; simpl;
+    try reflexivity; exfalso; apply Hf; reflexivity.
+Qed.
+
+Theorem a_module_end_passes_only_its_own_pointer :
+  forall p,
+    hears OK_Addon p FL_Fusion_run_ref = H_Nothing /\
+    hears OK_Addon p FL_Other = H_Nothing /\
+    hears OK_Fusion p FL_Addon_output_ref = H_Nothing /\
+    hears OK_Fusion p FL_Other = H_Nothing.
+Proof.
+  intro p; destruct p; simpl; repeat split; reflexivity.
+Qed.
+
+Theorem only_a_group_hears_all_idle :
+  forall o p f,
+    hears o p f = H_All_idle \/ hears o p f = H_Turn_end_and_all_idle ->
+    o = OK_Group.
+Proof.
+  intros o p f H; destruct o; destruct p; destruct f; simpl in H;
+    destruct H as [H | H]; try discriminate; reflexivity.
+Qed.
+
+Theorem carry_starts_no_turn_and_a_module_reads_no_wake :
+  starts IP_Keeper_inbox WK_Carry = S_Nothing /\
+  starts IP_Group WK_Carry = S_Nothing /\
+  (forall w, starts IP_Addon_act w = S_Action) /\
+  (forall w, starts IP_Fusion_deliberate w = S_Deliberation) /\
+  (forall w, starts IP_Addon_refresh w = S_Refresh).
+Proof.
+  repeat split; intro w; destruct w; reflexivity.
+Qed.
+
+Theorem follows_exactly :
+  forall h same_action,
+    (follows W_Turn h same_action = true <->
+     h = H_Turn_end \/ h = H_All_idle \/ h = H_Turn_end_and_all_idle) /\
+    (follows W_Action h same_action = true <->
+     (h = H_Action_end /\ same_action = true) \/ h = H_Addon_work_end) /\
+    (follows W_Refresh h same_action = true <-> h = H_Addon_work_end) /\
+    (follows W_Deliberation h same_action = true <-> h = H_Fusion_end).
+Proof.
+  intros h sa; destruct h; destruct sa; simpl; repeat split;
+    intuition congruence.
+Qed.
+
+Theorem a_turn_end_asks_no_fusion :
+  asks W_Turn S_Deliberation = false /\
+  asks W_Action S_Deliberation = true /\
+  asks W_Refresh S_Deliberation = true /\
+  asks W_Deliberation S_Deliberation = true /\
+  (forall w, asks w S_Nothing = false) /\
+  (forall w, asks w S_Turn = true) /\
+  (forall w, asks w S_Action = true) /\
+  (forall w, asks w S_Refresh = true).
+Proof.
+  repeat split; intro w; destruct w; reflexivity.
+Qed.
+
+Theorem only_the_actor_of_a_turn_end_is_left_out :
+  forall h exclude_actor receiver_is_actor,
+    leaves_out h exclude_actor receiver_is_actor = true <->
+    (h = H_Turn_end /\ exclude_actor = true /\ receiver_is_actor = true).
+Proof.
+  intros h e r; destruct h; destruct e; destruct r; simpl; split;
+    intuition congruence.
+Qed.
+
+Theorem continues_exactly :
+  forall w h same_action s exclude_actor receiver_is_actor,
+    continues w h same_action s exclude_actor receiver_is_actor = true <->
+    (follows w h same_action = true /\ asks w s = true /\
+     leaves_out h exclude_actor receiver_is_actor = false).
+Proof.
+  intros w h sa s e r; unfold continues;
+    destruct (follows w h sa); destruct (asks w s);
+    destruct (leaves_out h e r); simpl; intuition congruence.
+Qed.
+
+(** * The nodes a node leads to *)
+
+Section Reach.
+  Variable A : Type.
+  Variable eqb : A -> A -> bool.
+  Hypothesis eqb_eq : forall x y, eqb x y = true <-> x = y.
+
+  (** The deliveries the end of a node's work makes: the nodes they start. *)
+  Variable succ : A -> list A.
+
+  Fixpoint mem (x : A) (l : list A) : bool :=
+    match l with
+    | [] => false
+    | y :: l' => if eqb x y then true else mem x l'
+    end.
+
+  (** The elements of [xs] that [seen] does not hold, each once, and [seen]
+      with them. *)
+  Fixpoint add_new (xs seen : list A) : list A * list A :=
+    match xs with
+    | [] => ([], seen)
+    | x :: xs' =>
+        if mem x seen then add_new xs' seen
+        else
+          let (fresh, seen') := add_new xs' (x :: seen) in
+          (x :: fresh, seen')
+    end.
+
+  (** One round adds the successors of [frontier] that [seen] does not hold.
+      [fuel] is spent one element a round, and a round that adds nothing
+      ends the search. *)
+  Fixpoint closure (fuel frontier seen : list A) : list A :=
+    match fuel with
+    | [] => seen
+    | _ :: fuel' =>
+        match add_new (flat_map succ frontier) seen with
+        | ([], _) => seen
+        | (x :: fresh, seen') => closure fuel' (x :: fresh) seen'
+        end
+    end.
+
+  (** The nodes [start] leads to, [start] among them. [nodes] is every node:
+      one round at most for each. *)
+  Definition reached_from (nodes : list A) (start : A) : list A :=
+    closure nodes [start] [start].
+
+  (** [reach step x y]: [y] is [x], or some steps away from it. *)
+  Inductive reach (step : A -> A -> Prop) (x : A) : A -> Prop :=
+  | reach_refl : reach step x x
+  | reach_step : forall y z, reach step x y -> step y z -> reach step x z.
+
+  Definition delivers (x y : A) : Prop := In y (succ x).
+
+  Lemma mem_In : forall x l, mem x l = true <-> In x l.
+  Proof.
+    intros x l; induction l as [| y l IH]; simpl.
+    - split; [discriminate | intros []].
+    - destruct (eqb x y) eqn:E.
+      + apply eqb_eq in E; subst y. split; intros _; [left; reflexivity | reflexivity].
+      + rewrite IH. split.
+        * intro H; right; exact H.
+        * intros [H | H].
+          -- subst y. assert (Hx : eqb x x = true) by (apply eqb_eq; reflexivity).
+             rewrite Hx in E; discriminate.
+          -- exact H.
+  Qed.
+
+  Lemma mem_not_In : forall x l, mem x l = false -> ~ In x l.
+  Proof.
+    intros x l H Hin. apply mem_In in Hin. rewrite Hin in H. discriminate.
+  Qed.
+
+  Lemma add_new_spec :
+    forall xs seen fresh seen',
+      add_new xs seen = (fresh, seen') ->
+      (forall y, In y seen' <-> In y fresh \/ In y seen) /\
+      (forall y, In y fresh -> In y xs) /\
+      (forall y, In y xs -> In y seen') /\
+      (NoDup seen -> NoDup seen') /\
+      length seen' = length fresh + length seen.
+  Proof.
+    induction xs as [| x xs IH]; intros seen fresh seen' H; simpl in H.
+    - inversion H; subst fresh seen'. repeat split.
+      + intro Hy; right; exact Hy.
+      + intros [[] | Hy]; exact Hy.
+      + intros y [].
+      + intros y [].
+      + intro Hnd; exact Hnd.
+    - destruct (mem x seen) eqn:M.
+      + destruct (IH _ _ _ H) as (I1 & I2 & I3 & I4 & I5).
+        repeat split.
+        * apply I1.
+        * apply I1.
+        * intros y Hy; right; apply I2; exact Hy.
+        * intros y [Hy | Hy].
+          -- subst y. apply I1. right. apply mem_In. exact M.
+          -- apply I3; exact Hy.
+        * exact I4.
+        * exact I5.
+      + destruct (add_new xs (x :: seen)) as [f s] eqn:E.
+        inversion H; subst fresh seen'.
+        destruct (IH _ _ _ E) as (I1 & I2 & I3 & I4 & I5).
+        repeat split.
+        * intro Hy. apply I1 in Hy. simpl in Hy. simpl. tauto.
+        * intro Hy. apply I1. simpl in Hy. simpl. tauto.
+        * intros y [Hy | Hy]; [left; exact Hy | right; apply I2; exact Hy].
+        * intros y [Hy | Hy].
+          -- subst y. apply I1. right. left. reflexivity.
+          -- apply I3; exact Hy.
+        * intro Hnd. apply I4. constructor; [apply mem_not_In; exact M | exact Hnd].
+        * rewrite I5. simpl. lia.
+  Qed.
+
+  Lemma closure_sound :
+    forall (P : A -> Prop),
+      (forall x y, P x -> In y (succ x) -> P y) ->
+      forall fuel frontier seen,
+        (forall x, In x frontier -> P x) ->
+        (forall x, In x seen -> P x) ->
+        forall y, In y (closure fuel frontier seen) -> P y.
+  Proof.
+    intros P Hstep. induction fuel as [| a fuel IH]; intros frontier seen Hf Hs y; simpl.
+    - apply Hs.
+    - destruct (add_new (flat_map succ frontier) seen) as [fresh seen'] eqn:E.
+      destruct (add_new_spec _ _ _ _ E) as (I1 & I2 & _ & _ & _).
+      assert (Hfresh : forall x, In x fresh -> P x).
+      { intros x Hx. apply I2 in Hx. apply in_flat_map in Hx.
+        destruct Hx as (z & Hz & Hxz).
+        apply (Hstep z x); [apply Hf; exact Hz | exact Hxz]. }
+      destruct fresh as [| x fresh].
+      + apply Hs.
+      + apply (IH (x :: fresh) seen').
+        * exact Hfresh.
+        * intros z Hz. apply I1 in Hz. destruct Hz as [Hz | Hz];
+            [apply Hfresh; exact Hz | apply Hs; exact Hz].
+  Qed.
+
+  (** Every node of [seen] that is not in [frontier] has its successors in
+      [seen]. *)
+  Definition closed_but (frontier seen : list A) : Prop :=
+    forall x, In x seen -> ~ In x frontier ->
+              forall y, In y (succ x) -> In y seen.
+
+  Lemma closure_closed :
+    forall nodes,
+      (forall x y, In x nodes -> In y (succ x) -> In y nodes) ->
+      forall fuel frontier seen,
+        NoDup seen -> incl seen nodes -> incl frontier seen ->
+        closed_but frontier seen ->
+        length nodes < length fuel + length seen ->
+        incl seen (closure fuel frontier seen) /\
+        (forall x, In x (closure fuel frontier seen) ->
+                   forall y, In y (succ x) ->
+                             In y (closure fuel frontier seen)).
+  Proof.
+    intros nodes Hnodes.
+    induction fuel as [| a fuel IH];
+      intros frontier seen Hnd Hin Hfr Hcl Hlen; simpl.
+    - pose proof (NoDup_incl_length Hnd Hin) as Hle. simpl in Hlen. lia.
+    - destruct (add_new (flat_map succ frontier) seen) as [fresh seen'] eqn:E.
+      destruct (add_new_spec _ _ _ _ E) as (I1 & I2 & I3 & I4 & I5).
+      assert (Hnext : forall x, In x seen -> forall y, In y (succ x) -> In y seen').
+      { intros x Hx y Hy. destruct (mem x frontier) eqn:M.
+        - apply I3. apply in_flat_map. exists x. split; [apply mem_In; exact M | exact Hy].
+        - apply I1. right. apply (Hcl x Hx (mem_not_In _ _ M) y Hy). }
+      destruct fresh as [| z fresh].
+      + split.
+        * apply incl_refl.
+        * intros x Hx y Hy. pose proof (Hnext x Hx y Hy) as H.
+          apply I1 in H. destruct H as [[] | H]; exact H.
+      + assert (Hfresh_nodes : forall y, In y (z :: fresh) -> In y nodes).
+        { intros y Hy. apply I2 in Hy. apply in_flat_map in Hy.
+          destruct Hy as (x & Hx & Hxy).
+          apply (Hnodes x y); [apply Hin; apply Hfr; exact Hx | exact Hxy]. }
+        destruct (IH (z :: fresh) seen') as [J1 J2].
+        * apply I4; exact Hnd.
+        * intros y Hy. apply I1 in Hy. destruct Hy as [Hy | Hy];
+            [apply Hfresh_nodes; exact Hy | apply Hin; exact Hy].
+        * intros y Hy. apply I1. left. exact Hy.
+        * intros x Hx Hnot y Hy. apply I1 in Hx. destruct Hx as [Hx | Hx].
+          -- exfalso. apply Hnot. exact Hx.
+          -- apply (Hnext x Hx y Hy).
+        * rewrite I5. simpl. simpl in Hlen. lia.
+        * split; [| exact J2].
+          intros y Hy. apply J1. apply I1. right. exact Hy.
+  Qed.
+
+  (** [reached_from] lists only nodes that [start] leads to. *)
+  Theorem reached_from_sound :
+    forall nodes start y,
+      In y (reached_from nodes start) -> reach delivers start y.
+  Proof.
+    intros nodes start y. unfold reached_from.
+    apply (closure_sound (reach delivers start)).
+    - intros x z Hx Hz. apply (reach_step delivers start x z); assumption.
+    - intros x [Hx | []]; subst x; apply reach_refl.
+    - intros x [Hx | []]; subst x; apply reach_refl.
+  Qed.
+
+  (** [reached_from] lists every node that [start] leads to, when [nodes]
+      holds [start] and every successor of its nodes. *)
+  Theorem reached_from_complete :
+    forall nodes start,
+      In start nodes ->
+      (forall x y, In x nodes -> In y (succ x) -> In y nodes) ->
+      forall y, reach delivers start y -> In y (reached_from nodes start).
+  Proof.
+    intros nodes start Hstart Hnodes.
+    assert (H : incl [start] (reached_from nodes start) /\
+                (forall x, In x (reached_from nodes start) ->
+                           forall y, In y (succ x) ->
+                                     In y (reached_from nodes start))).
+    { unfold reached_from. apply (closure_closed nodes Hnodes).
+      - constructor; [intros [] | constructor].
+      - intros x [Hx | []]; subst x; exact Hstart.
+      - apply incl_refl.
+      - intros x Hx Hnot. exfalso. apply Hnot. exact Hx.
+      - simpl. lia. }
+    destruct H as [Hs Hc].
+    intros y Hr. induction Hr as [| y z Hxy IH Hyz].
+    - apply Hs. left. reflexivity.
+    - apply (Hc y IH z Hyz).
+  Qed.
+
+  Lemma reach_mono :
+    forall (r1 r2 : A -> A -> Prop),
+      (forall x y, r1 x y -> r2 x y) ->
+      forall x y, reach r1 x y -> reach r2 x y.
+  Proof.
+    intros r1 r2 H x y Hr. induction Hr as [| y z Hxy IH Hyz].
+    - apply reach_refl.
+    - apply (reach_step r2 x y z); [exact IH | apply H; exact Hyz].
+  Qed.
+
+  (** Saving: when no delivery leads back to the node it leaves, no node is
+      on a loop. *)
+  Theorem no_delivery_leads_back_no_loop :
+    forall nodes,
+      (forall x y, In x nodes -> In y (succ x) -> In y nodes) ->
+      (forall u v, In u nodes -> In v (succ u) ->
+                   ~ In u (reached_from nodes v)) ->
+      forall u v, In u nodes -> In v (succ u) -> ~ reach delivers v u.
+  Proof.
+    intros nodes Hnodes Hnone u v Hu Huv Hr.
+    apply (Hnone u v Hu Huv).
+    apply (reached_from_complete nodes v (Hnodes u v Hu Huv) Hnodes u Hr).
+  Qed.
+
+  (** Routing: [carried u v] says the delivery from [u] to [v] is made. When
+      every delivery that leaves a turn and leads back to it is withheld, no
+      delivery that is made leaves a turn and comes back to it through
+      deliveries that are made. *)
+  Theorem withholding_breaks_every_loop_through_a_turn :
+    forall nodes (turn : A -> bool) (carried : A -> A -> bool),
+      (forall x y, In x nodes -> In y (succ x) -> In y nodes) ->
+      (forall u v, In u nodes -> In v (succ u) -> turn u = true ->
+                   In u (reached_from nodes v) -> carried u v = false) ->
+      forall k v,
+        In k nodes -> turn k = true -> In v (succ k) -> carried k v = true ->
+        ~ reach (fun x y => In y (succ x) /\ carried x y = true) v k.
+  Proof.
+    intros nodes turn carried Hnodes Hwith k v Hk Hturn Hkv Hcar Hr.
+    assert (Hr' : reach delivers v k).
+    { apply (reach_mono (fun x y => In y (succ x) /\ carried x y = true) delivers);
+        [| exact Hr].
+      intros x y [Hxy _]. exact Hxy. }
+    apply (reached_from_complete nodes v (Hnodes k v Hk Hkv) Hnodes k) in Hr'.
+    rewrite (Hwith k v Hk Hkv Hturn Hr') in Hcar. discriminate.
+  Qed.
+End Reach.

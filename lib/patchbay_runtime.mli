@@ -1,24 +1,29 @@
 (** Patchbay_runtime — Stage 2 live runtime executor for the unified MASC
     modular patchbay.
 
-    Owns cooperatively lock-serialized atomic persistence of
-    [<config_root>/patchbay-state.json] via {!File_lock_eio} and
-    {!Fs_compat.save_file_atomic_strict},
-    evaluates {!Patchbay_engine.step_trigger} and
-    {!Patchbay_engine.drain_group_on_member_idle} against live workspace
-    rosters, goals, approvals, and task ownership, and dispatches resulting
-    effects strictly outside the state lock:
-    - [Wake_keeper] with [Wake_now] -> one-shot [masc.keeper_wake] schedule due
-      at [now] via {!Keeper_schedule_creation_admission.run} +
-      {!Schedule_service.create} ([System_request], [One_shot]).
-    - [Wake_keeper] with [Wake_steer] -> the same one-shot request with an
-      immediate queue priority and an explicit active-turn cue on its receipt.
-    - [Wake_keeper] with [Wake_at_tick] -> same schedule path due at the
-      receiving Keeper's next tick boundary
-      ([Keeper_keepalive_signal.next_turn_tick]), on the tick length the
-      [keeper.turn_tick_sec] setting names.
-    - [Wake_keeper] with [Wake_carry] -> durable atomic receipt appended to
-      [<config_root>/patchbay-carry/<keeper>.json] with no immediate schedule.
+    Evaluates {!Patchbay_engine.step_trigger} against the live rosters and
+    Task ownership and runs the effects it answers with. It keeps nothing
+    between events: what waits is a row in a Keeper's queue, and what
+    happened is a line of the passage record.
+    - [Wake_keeper] -> one row in the receiving Keeper's event queue
+      ({!deliver_to_keeper}). Every wake takes this path; the cable's wake
+      decides only when the Keeper is woken for the row.
+    - [Withheld_from_keeper] -> nothing is delivered. A person's Keeper takes
+      rows only from patches that declare [operator_authority = true]
+      ({!Runtime_account_access.engine_keeper_admission} names it). While
+      whose Keeper it is cannot be read, every Keeper is so restricted, and
+      the line says the owner was not read.
+    - [Withheld_goal_links_unread] -> nothing is delivered. The cable asks
+      for a Goal pointer and the Goal links of the event's Task were not
+      read.
+    - [Withheld_no_member] -> nothing is delivered. The cable goes into a
+      group nobody was found in. When the groups directory, the group's file
+      or the declaration of a Keeper the engine admits did not load, the line
+      says the members were not read: the group is not known to have none.
+    - [Withheld_loop] -> nothing is delivered. The event is a turn's end or a
+      group falling idle, and the wake, the add-on action or the add-on's new
+      reading would start work whose end leads back to that turn with nobody
+      choosing a step.
     - [Trigger_addon_refresh] -> live [Observe] dispatch via
       {!Lane_addon_runtime} (non-fatal if no worker is running).
     - [Trigger_addon_act] -> one [Act] to the add-on's live worker through
@@ -28,24 +33,19 @@
       action, [addon:<run_id>/<installation_id>.out.action_completed:<action_id>]
       is published as a routing pass of its own.
 
+    Each of these six adds one line to the passage record
+    ({!Patchbay_passage_store}) for each cable it came from: whom the event
+    was for and what became of the delivery. A line that cannot be written is
+    logged and the delivery stands.
+
     After {!install}, an observation a declared add-on commits is published as
     [addon:<run_id>/<installation_id>.out.<output_id>] for each output its
     package declares.
-    - Announces {!Workspace_dataset_event.Patchbay} after durable state
-      changes.
+    - Announces {!Workspace_dataset_event.Patchbay} after the effects of a
+      routing step ran, and also when one of them was cancelled: the lines
+      already added stand, and the screens read them.
 
     No numeric hop or turn caps are imposed. *)
-
-val wake_requester_id : patch_id:string -> cable_id:string -> string
-(** The requester a cable's wake schedule names: [patchbay:<patch_id>/<cable_id>].
-    Each (patch, cable) pair has its own id, so a reader finds a cable's wakes
-    by comparing this id, never by taking a requester id apart. *)
-
-val matches_wake_schedule :
-  keeper_name:string -> schedule_id:string -> due_at:float ->
-  Patchbay_engine.wake_receipt -> bool
-(** Match the same Keeper, primary cable, event and due second used by the
-    producer's stable schedule ID. *)
 
 val boot_nonce : string
 (** 16-character lowercase hex nonce sampled once at process boot ([RFC §7.6]). *)
@@ -53,122 +53,301 @@ val boot_nonce : string
 val fresh_boot_nonce : unit -> string
 (** Draw a fresh 16-character lowercase hex boot nonce (8 random bytes). *)
 
-val state_file_path : config_root:string -> string
-(** Canonical durable engine state path: [<config_root>/patchbay-state.json]. *)
-
 val goal_producer_file_path : config_root:string -> string
-(** What the Goal ledger producer has read, kept apart from the engine state:
+(** What the Goal ledger producer has read:
     [<config_root>/patchbay-goal-producer.json] ({!Patchbay_goal_producer}). *)
 
-val carry_file_path :
-  config_root:string -> keeper_name:string -> (string, string) result
-(** Validated carry-receipt path: [<config_root>/patchbay-carry/<keeper>.json].
-    Refuses invalid or traversal-bearing [keeper_name] values via
-    {!Keeper_id.Keeper_name.of_string}. *)
+val keeper_status : base_path:string -> string -> Patchbay_engine.member_status
+(** A Keeper's standing as a group member, read from the registry and its
+    queue when asked. [Member_stopped]: not registered, held by its lifecycle
+    (paused or latched), in a phase other than [Running], or with its queue
+    closed for a shutdown, so a wake does not reach it. [Member_busy]:
+    running, and in a turn, waiting for inference, or about to open a turn
+    with no further event. A turn is about to open while the queue holds a
+    row the heartbeat follows up at once or wakes for at its tick
+    ({!Keeper_arrived_stimuli.follows_up_at_once},
+    {!Keeper_arrived_stimuli.wakes_at_tick}); such a row gets its turn at the
+    next periodic boundary at the latest. A turn is also about to open while
+    a heartbeat cycle is due or under way and still before its turn (a wake
+    is latched for the Keeper, or its cycle has started and its turn has
+    not) and the queue holds a row other than a carried one
+    ({!Keeper_keepalive_signal.carried}). A cycle whose request waits behind
+    the Keeper's chat turn is under way for as long as it waits. A queue that
+    cannot be read counts as holding such a row. A row queued without a wake
+    waits for the periodic boundary and does not count; a [carry] cable's row
+    is one. A row the heartbeat cannot use
+    ({!Keeper_arrived_stimuli.usable_wake_input}) stays queued for inspection
+    and does not count either.
+    [Member_idle]: running with none of these. *)
 
-(** Why {!emit_trigger} did not route an event. Each leaves
-    [<config_root>/patchbay-state.json] as it was. *)
-type emit_refusal =
-  | Routing_inputs_unavailable
-      (** A required declaration could not be read or a queued observation
-          cannot supply a valid Keeper deadline. Only that source waits. *)
-  | Task_input_unavailable
-  | Webhook_input_unavailable
-  | Terminal_routes_unavailable
-  | Addon_output_unavailable
-  | Keeper_recipient_unavailable
-  | State_lock_failed  (** Its directory or its lock could not be had. *)
-  | State_unreadable  (** It could not be read. *)
-  | State_malformed  (** Invalid persisted state or an inconsistent new plan. *)
-  | State_unsaved  (** The routed state could not be written. *)
-
-type emit_error = { refusal : emit_refusal; detail : string }
-
-val all_of_emit_refusal : emit_refusal list
-val emit_refusal_to_string : emit_refusal -> string
-val emit_refusal_of_string : string -> emit_refusal option
-val equal_emit_refusal : emit_refusal -> emit_refusal -> bool
-val emit_error_to_string : emit_error -> string
+val load_group_members :
+  base_path:string ->
+  config_root:string ->
+  (Patchbay_first_class.slug * string list) list
+(** Each group with the names of its Keepers, as the engine's rosters name
+    them: the Keepers the engine admits whose declaration names the group.
+    Read when asked. Saving a patch reads it to see which cables close a loop
+    ({!Patchbay_toml.save_atomic}). A group file or a Keeper's declaration
+    that did not load gives no member here, as a Keeper that joins a group
+    after the save gives none: a loop such a member closes is kept back when
+    the event is routed ([Patchbay_engine.Withheld_loop]) and shown on the
+    rack. *)
 
 val emit_trigger :
   config:Workspace.config ->
   ?now:float ->
   Patchbay_signal.trigger_envelope ->
-  (Patchbay_engine.dispatched_effect list, emit_error) result
-(** Route [envelope] across all active enabled patches, atomically persist
-    updated engine state to [<config_root>/patchbay-state.json], execute
-    dispatched effects outside the durable state lock, and broadcast an SSE refresh
-    event when state changed or effects were dispatched. When routing, [now]
-    and new schedule deadlines must fit the scheduler's Unix seconds range.
+  Patchbay_engine.dispatched_effect list
+(** Routes [envelope] across the active enabled patches, runs the effects,
+    and announces a refresh when there were any. Nothing is read or written
+    for the engine itself, and [[]] comes back at once when no patch is
+    enabled.
 
-    Returns [Ok []] immediately without locking or reading
-    [<config_root>/patchbay-state.json] when a complete patch scan has no active
-    enabled patches. A failed declaration or authority read is demanded only
-    when the actual source/recipient/gate/owner lookup needs it; that routing
-    pass returns [Routing_inputs_unavailable] without consuming its input.
-    Otherwise returns [Error] if [<config_root>/patchbay-state.json] is
-    corrupt / unreadable or cannot be persisted atomically, without overwriting
-    the file. *)
+    A patch folder or file that could not be read is not an empty rack,
+    since any cable may be in it. This pass routes through the patches it
+    read. A source that keeps its row routes nothing then and hands the row
+    over again: {!emit_kept}, {!schedule_tick}, {!offer_webhook_sources},
+    {!recover_sources}. The rack shows the file that was not read. A file
+    that was read and refused, a folder or a link in a patch file's place
+    among them, holds nothing back.
 
-val receive_committed_task : config:Workspace.config -> Patchbay_task_input.committed -> (unit, emit_error) result
-(** Transfer the original Task source to the engine once, before domain acknowledgement. *)
+    A cable into a group's [dispatch_one] or [quorum] jack hands the event
+    first to a member that already took it: one whose queue holds the row or
+    one of whose turns took it. An event routed again therefore reaches the
+    member it reached before, whatever the members' standing has become.
 
-val receive_webhook_source : config:Workspace.config -> Lane_webhook_ingress_store.row -> (unit, emit_error) result
-(** The original authenticated row becomes a queued Add-on output atomically with its receipt checkpoint. *)
+    A Keeper's queue that does not take the event leaves a [Refused] line in
+    the passage record. For {!emit_trigger} (events with no kept source), the
+    event is not sent again. For kept sources ({!emit_kept},
+    {!offer_webhook_sources}, {!recover_sources}), a retryable Keeper delivery
+    failure (queue storage or reaction-ledger read error, unreadable Keeper
+    identity check, or webhook body grant write error) leaves the source row
+    pending for the next pass; a settled refusal (a Keeper whose shutdown
+    holds its intake ({!Keeper_shutdown_intake_fence}), an unregistered
+    webhook recipient, or an Add-on refresh, Add-on act, or Fusion
+    deliberation refusal) leaves a line in the passage record and passes so
+    one stalled or broken target does not block every other receiver behind it. *)
 
-val offer_webhook_sources : config:Workspace.config -> (unit, emit_error) result
-(** Transfer pending webhook custody then wake the existing source drainer.
-    The service recovery pass also transfers pending custody after restart. *)
+val emit_kept :
+  config:Workspace.config ->
+  ?now:float ->
+  happened_at:float ->
+  Patchbay_signal.trigger_envelope ->
+  ( Patchbay_engine.dispatched_effect list,
+    [ `Server_stopping
+    | `Patches_unread of string
+    | `Receiver_refused of string ] )
+  result
+(** {!emit_trigger} for a producer that keeps its place in its own source
+    until the event is routed, and moves on only after [Ok]. [happened_at]
+    is when the event happened: an earlier delivery of it is looked for from
+    that day on, however late the event is routed again.
 
-val retry_pending_deliveries : config:Workspace.config -> (unit, emit_error) result
-(** Offer durable routing obligations to their receiver outside the engine
-    lock. A retry batch announces the Patchbay dataset once if any delivery
-    changed on disk, including before a later delivery failed to save.
-    A recorded but unconfirmed action is reconciled by identity. Once
-    all terminal Fusion receivers have accepted, wait for any current publisher
-    before attempting the native ACK under its execution claim. *)
+    [Error (`Patches_unread detail)] when the patch folder or a patch file
+    could not be read: nothing is routed, and the producer leaves its place
+    where it is for its next pass.
 
-val emit_goal_row :
-  config:Workspace.config -> now:float -> ?goal_input:Patchbay_goal_input.t -> Patchbay_signal.trigger_envelope ->
-  (Patchbay_engine.dispatched_effect list, emit_error) result
-(** The sequential Goal ledger producer's entrypoint. The last routed row and
-    its pending deliveries commit together before its separate cursor is acknowledged. *)
+    [Error `Server_stopping] while the server shuts down: when the call
+    arrives then, nothing is routed; when the shutdown began during the pass
+    and a receiver refused the event, the receivers the pass reached hold it.
+    The producer leaves its place where it is, and the next start routes the
+    event again. A Keeper queue takes an event id once and an add-on act or
+    a deliberation its request once; an add-on refresh the pass reached reads
+    again.
 
-type schedule_pass = Preview | Claimed
-type schedule_tick = {
-  decision : Patchbay_engine.schedule_decision;
-  newly_routed : bool;
-}
-(** [newly_routed] is true only for the claim that saved this occurrence.
-    Previews and retries reuse the decision without recording activity. *)
+    [Error (`Receiver_refused detail)] when a Keeper delivery failed with a
+    retryable error (queue storage or ledger read failure, unreadable identity
+    check, or webhook body grant write failure): the receivers the pass
+    reached hold the event, and the producer leaves its place where it is for
+    its next pass.
 
-val schedule_wake_message : occurrence_id:string -> message:string -> string
-(** The occurrence identifier stays visible to the Keeper for replay-safe work. *)
+    A settled refusal at any other time is the passage record's line, as for
+    {!emit_trigger}. A pass that raises raises here. *)
 
-val emit_schedule_tick :
-  config:Workspace.config -> pass:schedule_pass -> now:float -> due_at:float ->
-  schedule_id:string -> occurrence_id:string -> keeper_name:string -> message:string ->
-  needs_reply:bool -> (schedule_tick, string) result
-(** [Preview] reads the current decision without firing a cable. [Claimed]
-    freezes it for this occurrence. An active inbox cable returns its routing
-    evidence to the original scheduler, which owns queue admission, retries,
-    supersession and cancellation. It announces newly recorded cable activity
-    and accepted wakes together after intake. A carry remains a passive note.
-    An active deadline may precede dispatch [now], but must equal or follow
-    the occurrence's original [due_at]. *)
+val deliver_to_keeper :
+  config:Workspace.config ->
+  now:float ->
+  ?happened_at:float ->
+  ?outcome:string ->
+  keeper_name:string ->
+  wake:Patchbay_first_class.wake_mode ->
+  cable_id:string ->
+  operator_authority:bool ->
+  ?record:(Patchbay_passage.outcome -> unit) ->
+  Patchbay_signal.trigger_envelope ->
+  Patchbay_passage.outcome
+(** Puts the routed event in [keeper_name]'s event queue as one
+    {!Keeper_event_queue.Patchbay_event} row and returns what became of it
+    (stages RFC §7.7). {!emit_trigger} does this for each [Wake_keeper]
+    effect and writes the answer to the passage record.
 
-val on_group_membership_changed : config:Workspace.config -> unit
-(** Reconsider durable group inputs after an authoritative membership change. *)
+    [record] is told the answer, once. For a row that was added it is told
+    before the Keeper is woken, so what it writes of the row is not lost to a
+    cancellation that stops the wake.
+
+    When no Keeper has the name, nothing is put in a queue and the answer is
+    [Not_delivered Keeper_absent]. Only a missing declaration
+    ([keepers/<name>.toml]) says so. A Keeper that is declared takes the row
+    whether it is running, stopped or was never started: the row waits in its
+    queue.
+
+    The row carries the event id and the one sentence the Keeper reads: which
+    Task or Goal, what happened to it and who did it. It carries no cable,
+    jack, patch or digest. [outcome] is what a deliberation concluded when
+    the event is its end, as {!Patchbay_fusion_host} read it to publish the
+    end: the answer and the decision, or the cause it ended without one
+    ({!Fusion_evidence_store.read_delivery_text}). The row keeps it apart
+    from the sentence ({!Keeper_event_queue.patchbay_event}). The stored
+    evidence also holds the prompts and every panel answer; none of that is
+    in the row, and no Keeper tool reads a cable's run by its id.
+    [wake] is recorded as the row's urgency:
+    [Wake_steer] and [Wake_now] are [Immediate], [Wake_at_tick] is [Normal],
+    [Wake_carry] is [Low]. A [Wake_steer] row of a named add-on output also
+    carries that output ({!Patchbay_engine.steering_output}); a turn of the
+    Keeper that runs when the row arrives is shown it at its next tool
+    boundary ({!Keeper_arrived_stimuli}). [now] is the routing time; it is
+    the row's arrival time.
+    [operator_authority] says whether the cable's patch declares
+    [operator_authority = true]; the row records it, and a person's Keeper
+    opens an autonomous turn for the row only when it is true.
+
+    One event is one row per Keeper. [Already_held] means the queue holds
+    the event or a turn already took it; the reaction ledger is read from the
+    UTC day of [happened_at] on. [happened_at] is when the event happened,
+    and [now] when it is not given: a row its source kept can be routed on a
+    later day than the delivery it repeats. The row already there keeps the
+    wake it came with. This is logged at debug level and the Keeper is not
+    woken.
+
+    A webhook delivery's body is given to the Keeper before its row is added
+    ({!Lane_webhook_ingress_store.grant_keeper}), under who the Keeper is
+    now. A Keeper that is not registered, one whose identity could not be
+    read, and a grant that could not be written get no row: the answer is
+    [Refused] with the cause.
+
+    After the row is added ([Delivered], with the row's id) the Keeper is
+    woken as [wake] says. [Wake_steer] and [Wake_now]
+    signal the Keeper if it is running. [Wake_at_tick] sets a registered
+    Keeper's next tick boundary on the tick length the [keeper.turn_tick_sec]
+    setting names. [Wake_carry] does nothing: the row waits for a turn that
+    opens for another reason, or for a due periodic boundary. A Keeper that
+    could not be woken loses nothing, because the row is durable.
+
+    A refusal (the queue's intake is held by a shutdown, its store failed, or
+    the queue raised) is [Refused] with the cause, and is logged as a warning
+    with [cable_id]. Nothing is retried and nothing is stored elsewhere.
+    [Eio.Cancel.Cancelled] propagates. *)
+
+(** What becomes of a due occurrence of a schedule. *)
+type schedule_tick =
+  | Scheduler_wakes of {
+      wake_at : float;
+      settle : Patchbay_passage.outcome -> unit;
+    }
+      (** A cable with [wake = now] or [at_tick] joins the schedule to its
+          Keeper's inbox. The scheduler queues the occurrence itself, as it
+          does for a schedule no patch routes: that row keeps the schedule's
+          reply destination, and the next occurrence waits while the Keeper
+          still holds this one. No row is added here. [wake_at] is when the
+          cable lets the turn open: the time the occurrence was due for
+          [now], and the Keeper's first tick boundary after it for
+          [at_tick]. [settle] writes what the scheduler's queueing came to
+          as the line of each cable that carried the tick, and the lines of
+          the cables that withheld it. *)
+  | Tick_only of { deliver : unit -> (unit, string) result }
+      (** No cable wakes the Keeper for the tick. [deliver] routes it as any
+          other event: a [carry] cable adds a row the Keeper reads at its
+          next turn, and a Keeper takes an event id once, looked for from
+          the day the occurrence was due. [Error] when the routing raised,
+          when the Keeper's queue refused the row, and while the server
+          shuts down; the refusal is a line of the passage record each
+          time. *)
+
+val schedule_tick :
+  config:Workspace.config ->
+  now:float ->
+  due_at:float ->
+  schedule_id:string ->
+  occurrence_id:string ->
+  keeper_name:string ->
+  message:string ->
+  needs_reply:bool ->
+  (schedule_tick, string) result
+(** Decides how a due occurrence of a schedule reaches [keeper_name] from
+    [schedule:<schedule_id>.out.tick], as the patches stand now. It only
+    reads, so the scheduler asks before it claims an occurrence and again
+    when it does; nothing of an earlier answer is kept.
+
+    [needs_reply] says the schedule names where its result goes. Only the
+    row the scheduler queues carries that, so with no cable that wakes the
+    answer is [Error] and the occurrence stays with the scheduler. [Error]
+    also when reading the patches raised and while the server shuts down. *)
 
 val on_keeper_idle :
-  config:Workspace.config -> ?now:float -> ?causes:Patchbay_signal.causal_root list -> keeper_name:string -> unit -> unit
-(** Drain at most one eligible pending work-stealing inbox item for
-    [keeper_name]'s resolved group via
-    {!Patchbay_engine.drain_group_on_member_idle}, persisting the updated state
-    before dispatching any resulting [Wake_keeper] effect. When no item is
-    drained, the group's durable inbox is empty, and all live members of the
-    group are [Member_idle], emits [Group_all_idle] on [group:<id>.out.all_idle].
-    Non-fatal on error (logs a warning). *)
+  config:Workspace.config -> ?now:float -> keeper_name:string -> unit -> unit
+(** Emits [Group_all_idle] on [group:<id>.out.all_idle] when [keeper_name]'s
+    group has nothing in progress: a member is [Member_idle] and none is
+    [Member_busy] ({!keeper_status}). A member about to open a turn for a
+    row in its queue is busy, so the event waits for the turn that takes the
+    row.
+    Nothing is emitted for a Keeper the engine does not start now.
+    Non-fatal on error (logs a warning).
+
+    The queue must already show what [keeper_name]'s last turn left of the
+    rows it carried: {!on_keeper_rows_settled} and {!on_keeper_turn_finished}
+    call this at that point. *)
+
+val offer_webhook_sources : config:Workspace.config -> unit
+(** Routes the webhook deliveries the ingress store holds, oldest first, on a
+    fiber of the server: the request that brought a delivery does not wait.
+    A delivery leaves the store's pending rows when its routing pass is done.
+    One whose pass raised, or that a stopped server left, is routed by the
+    next call or by {!recover_sources}. A Keeper queue takes its event id
+    once and an add-on act or a deliberation its request once; an add-on
+    refresh the first pass reached reads again.
+
+    Nothing is routed while the server shuts down, and a delivery a receiver
+    refused during the shutdown stays in the store: the next start routes
+    it. A retryable Keeper delivery refusal (queue storage or reaction-ledger
+    read failure, webhook body grant write failure, or unreadable Keeper
+    identity) also keeps the delivery in the store for the next pass. A
+    settled refusal at any other time (a Keeper whose shutdown holds its
+    intake, an unregistered Keeper with no webhook recipient identity, or an
+    Add-on refresh, Add-on act, or Fusion deliberation refusal) is a line of
+    the passage record and the delivery leaves the store so other receivers'
+    deliveries are not held behind it. *)
+
+val recover_sources : config:Workspace.config -> unit
+(** Routes the Task facts and the webhook deliveries that are still in their
+    stores: the ones a stopped server left, when the server starts, and the
+    ones whose routing pass did not finish, on each maintenance tick. Both
+    stores keep a row under the rule {!offer_webhook_sources} gives.
+
+    The same tick publishes again each end of an add-on act or a
+    deliberation that its host listed and has not published
+    ({!Patchbay_addon_host.publish_owed},
+    {!Patchbay_fusion_host.publish_owed}), each host on a fiber of its own.
+    With none listed this reads no receipt. An end its host never listed (a
+    receipt the start could not read, an add-on settle that failed) waits
+    for the next start.
+
+    A Task's creation, each of its moves and each verdict on it is routed
+    from the backlog's outbox. The commit that makes the fact true writes
+    the row ({!install} sets
+    [Workspace_hooks.prepare_patchbay_task_source_fn]), and the row is routed
+    on a fiber of the server once the commit is done, one row at a time in
+    backlog order. A cable into a group's [route_owner] jack goes to the
+    performer the row names, not to the one the backlog names when the row is
+    routed: the one a move's [to_status] names, the producer a verdict
+    judged, and nobody for a creation.
+
+    The event points at the Goals the Task was linked to when the fact
+    committed. A row written while the link registry could not be read is
+    read again when it is routed
+    ({!Workspace_goal_index.read_task_goal_map_r}): when the registry still
+    cannot be read, the event carries no Goal pointer, and each cable it
+    rings whose filter asks for one delivers nothing and adds a not-delivered
+    line to the passage record. *)
 
 val chain_task_created :
   (Workspace.config ->
@@ -182,155 +361,110 @@ val chain_task_created :
   goal_id:string option ->
   unit
 (** [chain_task_created prev] is the task-creation hook {!install} puts in
-    place of [prev]. It runs [prev], then drains the primary Task outbox. *)
+    place of [prev]: it runs [prev], then routes the outbox, where the
+    creation's commit left its row. *)
 
 val install : unit -> unit
-(** Idempotently chain workspace lifecycle hooks
-    ({!Workspace_hooks.prepare_task_publication_fn}, {!Workspace_hooks.observe_task_created_fn} with
-    {!chain_task_created},
-    {!Workspace_hooks.verification_notify_verdict_fn}) preserving any previously
-    installed hooks first, register the {!Tool_dispatch} dispatch observer, and
-    install the Lane add-on runtime's action-settled and observation-committed
-    observers. *)
+(** Idempotently set the Task move source
+    ([Workspace_hooks.prepare_patchbay_task_source_fn]) and chain workspace
+    lifecycle hooks ([Workspace_hooks.prepare_task_publication_fn],
+    {!Workspace_hooks.observe_task_created_fn} with {!chain_task_created},
+    and {!Workspace_hooks.verification_notify_verdict_fn}, each of which
+    routes the outbox once its commit is done) preserving any previously
+    installed hooks first, register the {!Tool_dispatch} dispatch observer,
+    install the approval queue's moment observer
+    ({!Keeper_approval_queue.install_approval_moment_observer}), and install
+    the Lane add-on runtime's action-settled and observation-committed
+    observers.
+
+    The approval observer routes each moment of a request in the registered
+    workspace as an event from the request's Keeper: a new request, then its
+    approval or rejection. The event points at the request's Task and at that
+    Task's Goals, read as a Task move's are. It routes nothing when no Keeper
+    has the name. *)
+
+val recover_fusion_runs : config:Workspace.config -> unit
+(** Publishes [out.degraded] for every deliberation a stopped server left
+    running, and the signal a finished one still owed
+    ({!Patchbay_fusion_host.recover}). No model is called. A signal it lists
+    and does not publish is published again by {!recover_sources}. A receipt
+    that cannot be read waits for the next start; when the receipt folder
+    cannot be read, the next deliberation tries again. Non-fatal on error
+    (logs a warning). *)
 
 val recover_addon_acts : config:Workspace.config -> unit
 (** Settles every add-on act receipt a stopped server left open: a confirmed
     action publishes its completed signal, and a request the worker never
     received or can no longer answer for is closed without being sent again.
-    Non-fatal on error (logs a warning). *)
+    A signal it lists and does not publish is published again by
+    {!recover_sources}. A receipt that cannot be read waits for the next
+    start. Non-fatal on error (logs a warning). *)
 
 val register_active_config : Workspace.config -> unit
 (** Record the active server workspace configuration observed by process-wide
     tool-dispatch and turn-finished observers. *)
 
-(** {2 Keeper turns}
+(** {2 Board} *)
 
-    A Keeper turn calls the patchbay twice: {!on_keeper_turn_started} while it
-    builds its first request, and {!on_keeper_turn_finished} as it ends. What
-    a turn carried, when that is consumed, and what a read error does are
-    decided here. *)
+val observe_board_signal :
+  config:Workspace.config -> Board_dispatch.addressed_board_signal -> unit
+(** Routes a Board write as an event from the post's sub-board: a new post
+    rings [out.post_published], a new comment [out.comment_published], an
+    upvote of a post [out.upvoted]. An edit, a reaction, a downvote and a
+    vote on a comment route nothing.
 
-type started_turn
-(** One Keeper turn as the patchbay saw it start: the turn's ref and the
-    [Wake_carry] receipts its first request names, none when nothing was
-    pending. Only that turn holds it, so a restart drops it and the receipts
-    stay pending (stages RFC §7.7). *)
+    The event names the post and who wrote or voted, and carries none of the
+    post's text: a Keeper that takes the row reads the post with its own
+    access. A write on a [Direct] post routes nothing, so no cable tells a
+    Keeper of a post it cannot open; the Board itself tells the Keepers such
+    a post names. A write on an [Unlisted] post routes nothing either: the
+    Board keeps it out of every Keeper's feed, and the runtime's verification
+    receipts and the results of deliberations a Keeper asked for are such
+    posts. The signal's audience is not read.
 
-val with_turn_causality : keeper_name:string -> (unit -> 'a) -> 'a
-(** Bind the concrete invocation across prompt construction and tool dispatch. *)
+    The server's Board signal hook calls it before the Keeper wake. Nothing
+    it raises leaves but a cancellation: a failure is logged as a warning, so
+    the wake after it runs. *)
 
-val with_selected_turn_causality :
-  keeper_name:string -> Keeper_event_queue_state.pending_selection list -> (unit -> 'a) -> 'a
-(** Preserve actual dispatch intake even if the turn fails before its first prompt. *)
-
-val note_turn_profile_group : keeper_name:string -> string option -> unit
-(** Retain the group declared in this invocation's admitted profile. A close
-    whose current declaration is unreadable can recheck this group on recovery. *)
-
-type tool_source_route =
-  | Admit_tool_source of Patchbay_signal.trigger_envelope
-  | Admit_code_tool_source of { turn_ref : string; event : Patchbay_signal.trigger_envelope }
-  | Tool_source_awaiting_evidence
-type tool_source_observer = observed_at:float -> Patchbay_signal.trigger_envelope -> tool_source_route
-val set_tool_source_observer : started_turn -> tool_source_observer -> unit
-(** Called by the originating active turn on a subscribed tool outcome before
-    routing. An awaiting outcome has its own durable evidence obligation. *)
-
-val observe_measurement_work : Goal_measurement.work_notice -> unit
-(** The primary Goal writer feeds its exact prepared and committed witnesses here. *)
-val required_measurement_work : started_turn -> Patchbay_causes.Measurement.t list
-val required_board_work : started_turn -> Board_work_ref.t list
-val required_task_revision : started_turn -> int option
-val started_by_active_cable : started_turn -> bool
-val turn_has_committed_progress : started_turn -> bool
-val record_turn_progress : started_turn -> event_id:string -> revision_digest:string -> unit
-
-val record_committed_progress :
-  keeper_name:string -> event_id:string -> revision_digest:string -> unit
-(** Record an attributable committed output in the invocation that produced it. *)
-
-type fusion_selection = Ordinary_selection | Result_ready | Result_unavailable | Result_consumed | Recipient_changed
-val fusion_selection : config:Workspace.config -> keeper_name:string -> Keeper_event_queue_state.pending_selection -> fusion_selection
-(** Inspect the grant for this exact active Fusion schedule. A substantive turn
-    that saw the result leaves a durable consumption record. Other stimuli do
-    not read the private store. *)
-
-val on_keeper_turn_started_with_sources :
-  config:Workspace.config -> keeper_name:string -> turn:Ids.Turn_ref.t ->
-  Keeper_event_queue_state.pending_selection list -> started_turn * string option
-(** Use the exact queue selections the provider dispatch admitted. *)
-
-val on_keeper_turn_started :
-  config:Workspace.config ->
-  keeper_name:string ->
-  turn:Ids.Turn_ref.t ->
-  started_turn * string option
-(** Called once per turn, while it builds its first request. [turn] is the
-    turn's ref, the join key its turn record carries. Returns the carry block
-    for that request: a heading, then the Keeper's pending receipts in
-    recorded order, one sentence each, the one the event's wake would send.
-    A sentence names the Task or Goal, what happened to it and who did it;
-    the cable, module, event id and digests stay in the receipt. A receipt
-    that does not read back is left out and logged. [None] when nothing is
-    pending: the Keeper has no carry file, or the file cannot be read, or
-    reading it raised, which is logged. [Eio.Cancel.Cancelled] propagates.
-    Carry never reserves a wake. *)
-
-type closed_turn = { observed_at : float; event : Patchbay_signal.trigger_envelope; profile_group : Patchbay_first_class.slug option; required_task : int option; required_board : Board_work_ref.t list; required_measurements : Patchbay_causes.Measurement.t list }
-type close_route = Closure_admitted of closed_turn | Closure_awaiting_source
-
-val prepare_turn_closure :
-  now:float -> keeper_name:string -> started:started_turn option -> closed_turn
-val admit_turn_closure : config:Workspace.config -> ?code_turn_ref:string -> closed_turn -> (unit, emit_error) result
-val on_keeper_turn_finished_with :
-  config:Workspace.config ->
-  keeper_name:string ->
-  started:started_turn option ->
-  outcome:Keeper_transition_audit.completed_turn_outcome option ->
-  publish:(closed_turn -> close_route) -> unit
-(** A parked closure defers its all-idle pulse. The group may still dispatch
-    independent pending work to its idle member. *)
+(** {2 Keeper turns} *)
 
 val on_keeper_turn_finished :
   config:Workspace.config ->
   keeper_name:string ->
-  started:started_turn option ->
-  outcome:Keeper_transition_audit.completed_turn_outcome option ->
+  turn:Ids.Turn_ref.t option ->
   unit
-(** Called by the finishing turn after {!Keeper_registry.mark_turn_finished},
-    with its config, what {!on_keeper_turn_started} returned for it ([None]
-    when it ended before building its first request) and its outcome.
+(** Called by a finishing chat turn after
+    {!Keeper_registry.mark_turn_finished}, with its config and its turn ref:
+    the join key its turn record carries, [None] when the turn ended before
+    building its first request. A chat turn carries no row of the Keeper's
+    queue, so the queue already shows what waits.
 
-    With an installed workspace and a live root switch, the caller first
-    persists [Turn_closed] with the causal revision observed at close. Source
-    routing, delivery and group-idle inspection run on the root switch. The
-    turn ref identifies a started turn. A turn ending before prompt
-    construction receives an independent event identity.
+    When {!install} has run and an Eio root switch is live, forks a fiber
+    that yields, emits [Turn_closed] and calls {!on_keeper_idle} with the
+    registered config of [config]'s workspace. The [Turn_closed] event's id
+    is the turn's ref when [turn] is [Some], and a minted one otherwise.
+    Nothing happens when uninstalled, shutting down, or the workspace is not
+    the registered one. *)
 
-    Then, on the calling fiber, marks the receipts [started] names consumed
-    when [outcome] is [Some Turn_substantive]. Any other outcome, or none,
-    leaves them pending for the next turn, as do receipts recorded after the
-    turn's first request was built. The Keeper's next turn reads the carry
-    file after this returns. A settle that fails is logged and leaves the
-    receipts pending. [Eio.Cancel.Cancelled] propagates. *)
+val on_keeper_turn_closed :
+  config:Workspace.config ->
+  keeper_name:string ->
+  turn:Ids.Turn_ref.t option ->
+  unit
+(** Called by a finishing heartbeat turn in place of
+    {!on_keeper_turn_finished}: emits [Turn_closed] the same way and does not
+    look at the group. The rows the turn carried are still in the Keeper's
+    queue when the turn ends, so the Keeper would read as busy; the heartbeat
+    calls {!on_keeper_rows_settled} once it has settled them. *)
 
-type code_source_resolution =
-  | Code_proven_empty
-  | Code_produced of Patchbay_signal.causal_root list
-  | Code_waiting of Patchbay_code_obligation.unresolved list
-  | Code_unattestable of Patchbay_code_obligation.unresolved list
-val park_code_source :
-  config:Workspace.config -> closed_turn -> Patchbay_code_obligation.t ->
-  (unit, emit_error) result
-val pending_code_sources :
-  config:Workspace.config -> (Patchbay_engine.pending_code_source list, emit_error) result
-val resolve_code_source :
-  config:Workspace.config -> expected:Patchbay_engine.pending_code_source ->
-  code_source_resolution -> (unit, emit_error) result
-(** Compare the pending row, then discharge and enqueue a proven closure
-    in one engine-state write. Only a nonempty proof may cross the settlement
-    of Board witnesses while the external observation was in flight. Any
-    other change invalidates the observation. *)
-val install_code_source_recovery : (config:Workspace.config -> unit) -> unit
-(** The hook schedules recovery outside the engine lock; ordinary FIFO intake
-    and receiver handoff continue independently. *)
+val on_keeper_rows_settled : config:Workspace.config -> keeper_name:string -> unit
+(** Called by the heartbeat after a cycle that opened a turn, once the rows
+    the turn carried are acknowledged or left for another turn. The turn may
+    have completed, failed or been interrupted by the operator; a cycle whose
+    turn the Owner stopped, or one cancelled from outside, does not call
+    this. Forks a fiber as
+    {!on_keeper_turn_finished} does and calls {!on_keeper_idle}.
+
+    The fiber is not ordered against the one that routes the same turn's
+    [Turn_closed]. A row that routing hands a member after the group was
+    seen idle arrives as a row from any later event does. *)

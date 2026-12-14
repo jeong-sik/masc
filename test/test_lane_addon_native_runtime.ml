@@ -442,12 +442,12 @@ sources = []
   configure false; reconcile (); wait clock (fun () -> detached second))
 (* The shipped package is copied byte-for-byte into the documented standalone
    layout. Only its sender is a fixture; native admission, Python/MCP, the HTTP
-   route, signature check, ingress custody and Keeper carry are production. *)
+   route, signature check and ingress custody are production. *)
 let shipped_webhook_connection () = with_fixture (fun clock root config ->
   let read path = In_channel.with_open_bin path In_channel.input_all in
   let put path bytes = Fs_compat.mkdir_p (Filename.dirname path); write path bytes in
   ignore (Workspace.init config ~agent_name:None);
-  Masc_test_rbac_fixture.with_fixture ~base_path:root ~operator_keepers:["receiver"] (fun accounts ->
+  Masc_test_rbac_fixture.with_fixture ~base_path:root (fun accounts ->
   Masc_test_deps.with_process_env "MASC_TEST_ALLOW_CONFIG_PATH_OVERRIDE" (Some "true") (fun () ->
   Masc_test_deps.with_process_env "MASC_CONFIG_DIR" (Some accounts.config_dir) (fun () ->
     let config_root = Config_dir_resolver.config_root_path_for_base_path ~base_path:root in
@@ -478,19 +478,6 @@ sources=[]
     let secret = List.fold_left Filename.concat (Workspace.masc_dir config)
       [Keeper_secret_projection.secrets_dirname;"lane-webhooks";"webhook";"incoming";"signing"] in
     put secret key; Unix.chmod secret 0o600;
-    put (Filename.concat (Filename.concat config_root "patches") "webhook.toml") {|[patch]
-name="Bundled webhook input"
-enabled=true
-operator_authority=false
-[[cables]]
-id="received"
-from="addon:webhook-demo/webhook.out.received"
-to="keeper:receiver.in.inbox"
-wake="carry"
-when="any"
-|};
-    Patchbay_runtime.register_active_config config;
-    Patchbay_runtime.install ();
     configure true;
     let reconcile () = ignore (R.reconcile_configuration ~config ~directory |> require) in
     reconcile ();
@@ -512,8 +499,6 @@ when="any"
       (item |> member "execution_authority" |> text "kind");
     let pid = item |> member "resource" |> member "pid" |> Yojson.Safe.Util.to_int in
     check bool "the native worker process group is live" true (Posix_spawn_detached.group_id_has_members pid);
-    let carry = Patchbay_runtime.carry_file_path ~config_root ~keeper_name:"receiver" |> require in
-    check bool "the shipped worker's empty Observe produces no webhook input" false (Sys.file_exists carry);
     let previous = Server_auth.For_testing.snapshot_server_state () in
     Fun.protect ~finally:(fun () -> Server_auth.For_testing.restore_server_state previous) (fun () ->
       Server_auth.For_testing.restore_server_state (Some (Mcp_server.For_testing.create_state ~base_path:root));
@@ -543,26 +528,7 @@ when="any"
           | `Close _ -> Buffer.contents output in
         drain ()) in
       check int "the actual HTTP route retained the signed input" 202
-        (String.split_on_char ' ' response |> fun fields -> int_of_string (List.nth fields 1));
-      let offset = Str.search_forward (Str.regexp_string "\r\n\r\n") response 0 + 4 in
-      let accepted = Yojson.Safe.from_string (String.sub response offset (String.length response-offset)) in
-      let event_id = text "event_id" accepted in
-      wait clock (fun () -> Sys.file_exists carry);
-      let rows = Yojson.Safe.from_file carry |> member "items" |> Yojson.Safe.Util.to_list in
-      check int "one actual Keeper carry from the installed received jack" 1 (List.length rows);
-      let row = List.hd rows in
-      check string "the carry names the original accepted HTTP event" event_id (text "event_id" row);
-      check string "the source is the installed bundled module" "addon:webhook-demo/webhook" (text "source" row);
-      let refs = member "refs" row |> Yojson.Safe.Util.to_list in
-      check (list string) "the typed reference names the installed output"
-        ["webhook-demo/webhook:received"] (List.map (text "id") refs);
-      check (list string) "the carry holds an Add-on output reference"
-        [Patchbay_first_class.payload_ref_kind_to_string Patchbay_first_class.Addon_output_ref]
-        (List.map (text "kind") refs);
-      let evidence = Lane_webhook_ingress.read_evidence ~config
-          ~access:(Lane_addon_sources.Keeper "receiver") ~event_id |> require |> Option.get in
-      check string "the actual recipient can resolve the original retained payload"
-        "from the installed package connection" (evidence |> member "payload" |> text "message"));
+        (String.split_on_char ' ' response |> fun fields -> int_of_string (List.nth fields 1)));
     configure false; reconcile ();
     wait clock (fun () -> match current () with None -> true | Some _ -> false);
     check bool "reconcile releases the actual shipped worker" false (Posix_spawn_detached.group_id_has_members pid);
@@ -686,7 +652,7 @@ let () =
   run ~argv:[|Sys.argv.(0)|] "lane_addon_native_runtime" ["installation",[
     test_case "shipped shared folders worker copies bytes only after an operator grant" `Quick
       (storage_connection ~worker:Sys.argv.(5) ~protocol:Sys.argv.(4) ~manifest_file:Sys.argv.(6));
-    test_case "shipped Webhook native installation receives signed HTTP into Keeper carry" `Quick shipped_webhook_connection;
+    test_case "shipped Webhook native installation retains signed HTTP input" `Quick shipped_webhook_connection;
     test_case "actual installation action detach retained recovery reattach" `Quick native_installation;
     test_case "a persistent native worker is handed one directory across attaches" `Quick persistent_state_directory;
     test_case "configuration resumes after interrupted slot namespace" `Quick interrupted_namespace;

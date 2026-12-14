@@ -9,18 +9,19 @@ let ( let* ) = Result.bind
 type terminal = {
   event : S.trigger_envelope;
   port : R.emit_port;
-  subject : FC.payload_ref option;
 }
 
 let terminal_of_event (event : S.trigger_envelope) =
   match event.fact with
-  | Fusion_finished {result; subject} ->
-      let port = match result with Fusion_settled -> R.Emit_settled | Fusion_degraded -> R.Emit_degraded in
-      Some {event; port; subject}
-  | Tool_called _ | Tool_succeeded _ | Tool_failed _ | Turn_closed
-  | Task_submitted | Task_created | Task_transitioned _ | Goal_phase_changed _
-  | Goal_criterion_reviewed | Verification_verdict _ | Addon_output_committed _
-  | Addon_action_completed _ | Schedule_tick _ | Group_all_idle | Patch_stalled _ | Barrier_released _ -> None
+  | S.Fusion_settled -> Some { event; port = R.Emit_settled }
+  | S.Fusion_degraded -> Some { event; port = R.Emit_degraded }
+  | S.Tool_called _ | S.Tool_succeeded _ | S.Tool_failed _ | S.Turn_closed
+  | S.Approval _ | S.Task_submitted | S.Task_created | S.Task_transitioned _
+  | S.Goal_phase_changed _ | S.Goal_criterion_reviewed
+  | S.Verification_verdict _ | S.Addon_output_committed _
+  | S.Addon_action_completed _ | S.Schedule_tick _ | S.Group_all_idle
+  | S.Board_post_published | S.Board_comment_published | S.Board_upvoted ->
+      None
 
 type error = Binding of Binding.error | Fusion_evidence of string
 
@@ -28,18 +29,24 @@ let error_to_string = function
   | Binding error -> Binding.error_to_string error
   | Fusion_evidence detail -> "Fusion result unavailable: " ^ detail
 
+(* The decision leaves the workspace only for an event the Fusion host itself
+   published: the event names one run, its id is that run's, and the run's
+   receipt holds the same preset, subject, ending and evidence. *)
 let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
   let source = terminal.event in
   let* preset = match source.source with
     | FC.Mod_fusion preset -> Ok (FC.slug_to_string preset)
-    | Mod_keeper _ | Mod_group _ | Mod_goal _ | Mod_tasks | Mod_verifier
-    | Mod_board _ | Mod_schedule _ | Mod_tool _ | Mod_addon _ | Mod_utility _ -> Error "the source is not a Fusion module" in
+    | FC.Mod_keeper _ | FC.Mod_group _ | FC.Mod_goal _ | FC.Mod_tasks
+    | FC.Mod_verifier | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_tool _
+    | FC.Mod_addon _ | FC.Mod_utility _ ->
+        Error "the source is not a Fusion module" in
   let* pointer = match source.refs with
     | [r] when FC.equal_payload_ref_kind r.kind FC.Fusion_run_ref -> Ok r
     | [] | [_] | _ :: _ :: _ -> Error "the terminal must name exactly its Fusion run" in
   let masc_dir = Workspace.masc_dir config in
-  if source.event_id <> R.terminal_event_id pointer.id || req.source_event_id <> source.event_id
-     || req.subject_key <> source.subject_key || req.subject_ref <> terminal.subject || req.refs <> source.refs
+  let* event_id = R.finished_event_id ~request_id:pointer.id in
+  if source.event_id <> event_id || req.source_event_id <> source.event_id
+     || req.subject_key <> source.subject_key || req.refs <> source.refs
      || req.input_revision_digest <> S.envelope_revision_digest source
   then Error "the admitted action and terminal occurrence do not agree"
   else
@@ -47,12 +54,12 @@ let verified_result ~config (req : Patchbay_addon_driver.request) terminal =
     match receipt with
     | None -> Error "the producing Fusion receipt is missing"
     | Some row ->
-        let subject = Option.bind row.source_event Patchbay_engine.subject_pointer in
-        if row.preset_slug <> preset || row.subject_key <> source.subject_key || terminal.subject <> subject
+        if row.preset_slug <> preset || row.subject_key <> source.subject_key
         then Error "the producing Fusion receipt names a different source"
         else match row.phase with
-          | R.Queued _ | Dispatched -> Error "the producing Fusion run has no terminal result"
-          | Terminal_pending_emit {port;evidence_revision_digest} | Emitted {port;evidence_revision_digest} ->
+          | R.Dispatched -> Error "the producing Fusion run has no terminal result"
+          | R.Terminal_pending_emit {port;evidence_revision_digest;ended_at = _}
+          | R.Emitted {port;evidence_revision_digest} ->
               if not (R.equal_emit_port port terminal.port) || evidence_revision_digest <> pointer.revision_digest
               then Error "the producing Fusion receipt names a different result"
               else
@@ -216,16 +223,23 @@ let selected_binding ~config (req : Patchbay_addon_driver.request) =
   Binding.find_outbound ~config ~run_id:req.run_id
     ~installation_id:req.installation_id ~action_id:req.action_id
 
-let prepare ~config ~(executor : Patchbay_engine.addon_executor) ?terminal req =
+let executor ~config ?terminal req =
   let* selected = Result.map_error (fun e -> Binding e) (selected_binding ~config req) in
-  match executor, selected with
-  | Package_action revision, Lane_addon_runtime.Package_at_revision current
-    when String.equal revision current -> Ok (Lane_addon_runtime.Package_at_revision revision)
-  | Webhook_action revision, Host_webhook selected
-    when String.equal revision (Binding.outbound_connection selected).authority_revision ->
-      Result.map (fun host -> Lane_addon_runtime.Host_webhook host) (prepare_bound ~config ?terminal req selected)
-  | (Package_action _ | Webhook_action _ | Unverified_action), (Package_at_revision _ | Host_webhook _) ->
-      Error (Binding Binding.Authority_changed)
+  match selected with
+  | Lane_addon_runtime.Package_at_revision revision ->
+      Ok (Lane_addon_runtime.Package_at_revision revision)
+  | Lane_addon_runtime.Host_webhook selected ->
+      Result.map (fun host -> Lane_addon_runtime.Host_webhook host)
+        (prepare_bound ~config ?terminal req selected)
+
+let preflight ~config ~terminal req =
+  match selected_binding ~config req with
+  | Ok (Lane_addon_runtime.Host_webhook selected) ->
+      Result.map Option.some (prepare_bound ~config ~terminal req selected)
+  (* A package Act has no dependency on the webhook configuration. A
+     declaration that cannot be read now is read again when the action is
+     sent, and refused there. *)
+  | Ok (Lane_addon_runtime.Package_at_revision _) | Error _ -> Ok None
 
 module For_testing = struct
   type nonrec transport = transport = {

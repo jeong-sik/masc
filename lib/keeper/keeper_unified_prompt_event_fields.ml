@@ -13,6 +13,7 @@ let board_event_kind_label = function
     "completion_authority_rejected"
   | Keeper_world_observation.Task_outcome _ -> "task_outcome"
   | Keeper_world_observation.Task_cancelled _ -> "task_cancelled"
+  | Keeper_world_observation.Work_event _ -> "work_event"
   | Keeper_world_observation.Delegate_completed _ -> "keeper_delegate_completed"
   | Keeper_world_observation.Composition_completed ->
     "keeper_composition_completed"
@@ -146,7 +147,8 @@ let board_event_note_fields = function
   | Keeper_world_observation.Schedule_due _
   | Keeper_world_observation.Completion_authority_rejected _
   | Keeper_world_observation.Task_outcome _
-  | Keeper_world_observation.Task_cancelled _ ->
+  | Keeper_world_observation.Task_cancelled _
+  | Keeper_world_observation.Work_event _ ->
     (* No side fact: the row is its own complete account. *)
     []
   (* [reply_full] restates the original reply exactly when the row's
@@ -340,6 +342,7 @@ let group_scheduled_wake_events events =
     | Keeper_world_observation.Completion_authority_rejected _
     | Keeper_world_observation.Task_outcome _
     | Keeper_world_observation.Task_cancelled _
+    | Keeper_world_observation.Work_event _
     | Keeper_world_observation.Delegate_completed _
     | Keeper_world_observation.Ask_answered_row _
     | Keeper_world_observation.Composition_completed

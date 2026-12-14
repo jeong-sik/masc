@@ -189,6 +189,11 @@ type stimulus_payload =
           the verdict record and the Board receipt stay the content stores,
           this carries the correlation keys so the producer's next turn can
           act without a scan. (#25868: approval used to wake nobody.) *)
+  | Patchbay_event of patchbay_event
+      (** A patchbay cable delivered an event to this Keeper. The row carries
+          the event id and the one sentence the Keeper reads about the Work.
+          The cable's wake rides in the row's [urgency]: [Immediate] for
+          [now], [Normal] for [at_tick], [Low] for [carry]. *)
 (** Closed set of stimulus kinds. Replaces the prior [payload : string] +
     [classify] JSON-prefix round-trip: producers hold the typed value and
     consumers match it exhaustively, so an unrecognised stimulus is
@@ -325,9 +330,6 @@ and scheduled_wake = {
   title : string option;
   message : string;
   result_delivery : Keeper_continuation_channel.t option;
-  patchbay : Patchbay_engine.wake_receipt option;
-      (** The complete committed routing receipt for a Patchbay schedule.
-          Ordinary scheduled wakes have no upstream Patchbay event. *)
 }
 (** Payload for [Schedule_due]: the schedule consumer has already validated the
     request and enqueued this wake for the named keeper. The schedule instance
@@ -350,6 +352,41 @@ and task_outcome = {
     and the authenticated authority that judged. The approval fact itself
     stays in the verdict record and the Board receipt; this payload is the
     wake that ends the producer's wait. *)
+
+and patchbay_event = {
+  pe_event_id : string;
+  pe_sentence : string;
+  pe_outcome : string option;
+  pe_operator_authority : bool;
+  pe_cue : patchbay_cue option;
+}
+(** One routed patchbay event as its target Keeper holds it. [pe_event_id] is
+    the row's identity. [pe_sentence] says what happened to which Task or Goal
+    and who did it, as worded when the event was routed; it names no cable,
+    jack or patch, and it is not part of the identity. A webhook delivery's
+    sentence names the Add-on output and the event id its body is read by.
+    [pe_outcome] is what a deliberation concluded when the event is its end,
+    and [None] for any other event. It is the deliberation's answer and can
+    run long, so it is kept apart from the sentence: a list of waiting rows
+    shows the sentence alone. It is not part of the identity.
+    [pe_operator_authority] is true when a cable of a patch that declares
+    [operator_authority = true] delivered the row. Only an operator can save
+    such a patch, and a person's Keeper opens an autonomous turn for a
+    patchbay row only when the row carries it. It is not part of the
+    identity.
+    [pe_cue] is the add-on output a [steer] cable delivered, and [None] for a
+    row any other cable delivered. A turn that runs when the row arrives is
+    shown the row at its next tool boundary
+    ({!Keeper_arrived_stimuli.inbound_mode_of_stimulus}). A row an operator
+    transfers to another Keeper keeps its cue. It is not part of the
+    identity. *)
+
+and patchbay_cue = {
+  cue_installation_id : string;
+  cue_output_id : string;
+}
+(** The add-on installation and the named output whose committed reading a
+    [steer] cable delivered. *)
 
 and completion_authority_rejection = {
   car_task_id : string;
@@ -421,6 +458,11 @@ val task_cancellation_post_id : task_cancellation -> post_id
 (** Dedup/correlation id for [Task_cancelled]: ["task-cancelled:<task_id>"].
     Cancellation is terminal, so the task id alone is a complete key. *)
 
+val patchbay_event_post_id : patchbay_event -> post_id
+(** Dedup/correlation id for [Patchbay_event]: ["patchbay-event:<event_id>"].
+    Queues are per Keeper, so one event delivered to one Keeper again, by
+    another cable or a later routing pass, names the row already queued. *)
+
 val hitl_resolution_decision_to_string : hitl_resolution_decision -> string
 (** Stable wire/log label for a HITL resolution wake decision. *)
 
@@ -435,6 +477,11 @@ val scheduled_wake : stimulus -> scheduled_wake option
 (** The [Schedule_due] wake carried by [stimulus], or [None] for every other
     wake kind. Schedule code reads its own wake through this instead of
     matching every queue payload kind. *)
+
+val patchbay_event : stimulus -> patchbay_event option
+(** The [Patchbay_event] carried by [stimulus], or [None] for every other
+    kind. A reader that counts the patchbay's rows takes them through this
+    instead of matching every queue payload kind. *)
 
 type t
 (** Persistent FIFO queue of stimuli. *)
@@ -453,6 +500,7 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     not create an unbounded backlog of otherwise identical stimuli. Board
     creation uses post identity, comments use comment identity, and edits use
     the content update time; changed display fields do not redeliver one event.
+    A [Patchbay_event] uses its event id; its sentence is wording.
     Urgency remains part of the queue identity. For a
     [Fusion_completed] event, [channel] is also excluded: the first committed
     row owns recipient authority, and a replay sources the channel from the
@@ -461,9 +509,10 @@ val stimulus_identity_equal : stimulus -> stimulus -> bool
     evidence must still match exactly. *)
 
 val admission_identity_equal : stimulus -> stimulus -> bool
-(** Match a direct or routing-pending Board delivery by its event identity
-    regardless of the urgency assigned by this producer. An existing row owns
-    its urgency. Other payloads use {!stimulus_identity_equal}. *)
+(** Match a direct or routing-pending Board delivery, or a [Patchbay_event],
+    by its event identity regardless of the urgency assigned by this producer.
+    An existing row owns its urgency. Other payloads use
+    {!stimulus_identity_equal}. *)
 
 type stimulus_identity
 (** Canonical immutable identity projection for {!stimulus}, suitable as an

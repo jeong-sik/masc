@@ -24,7 +24,7 @@ let seat_profile ?(firsts=true) ?(min_answered=1) () =
 
 let invocation question =
   let request_id = R.make_request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~subject_key:question
-      ~input_revision_digest:question |> ok in
+      ~event_id:question |> ok in
   R.build_invocation ~request_id ~patch_id:"p" ~cable_id:"review" ~preset_slug:"review" ~prompt:question |> ok
 
 let answered text : T.judge_synthesis =

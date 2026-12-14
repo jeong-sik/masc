@@ -173,6 +173,15 @@ let stimulus (queued : Keeper_event_queue.stimulus) : Turn_log.stimulus =
     Composition { request = cc_request_id; tool = cc_tool }
   | Owned_job_completed { oj_job_id; _ } ->
     Owned_job { job = Keeper_owned_job_identity.Job_id.to_string oj_job_id }
+  | Patchbay_event
+      { pe_event_id
+      ; pe_sentence = (_ : string)
+      ; pe_outcome = (_ : string option)
+      ; pe_operator_authority = (_ : bool)
+      ; pe_cue = (_ : Keeper_event_queue.patchbay_cue option)
+      }
+    ->
+    Patchbay_event { event = pe_event_id }
 ;;
 
 type site =

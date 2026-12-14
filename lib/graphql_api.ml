@@ -125,10 +125,9 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "patchbayDockTargets", Holds Masc_domain.CanBroadcast)
   ; ("Query", "patchbayDraft", Holds Masc_domain.CanReadState)
   ; ("Query", "patchbayReseat", Holds Masc_domain.CanReadState)
-  ; ("Query", "patchbayCableWakes", Holds Masc_domain.CanReadState)
+  ; ("Query", "patchbayCablePassages", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperIdentityConnections", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperAddonSubscriptions", Holds Masc_domain.CanReadState)
-  ; ("Query", "patchbayQueuedWakes", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperToolApprovals", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperLateApprovalAttempts", Holds Masc_domain.CanAdmin)
   ; ("Query", "prompts", Holds Masc_domain.CanReadState)
@@ -13060,18 +13059,10 @@ let patchbay_query_fields, patchbay_mutation_fields =
       Result.map
         (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
         (authorize_entry ctx ~parent:"Query" ~field:"patchbayReseat"))
-
-let patchbay_cable_wakes_field =
-  Graphql_patchbay_cable_wakes.make_field
-    ~read:(fun ctx ~patch_id ~cable_id ~limit ->
+    ~authorize_cable_passages:(fun ctx ->
       Result.map
-        (fun live ->
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              let readable = Tool_schedule.schedule_readable_by ~config:live.workspace_config
-                  ~caller:(Keeper_access.Caller live.caller) in
-              Graphql_patchbay_cable_wakes.read ~readable live.workspace_config ~patch_id
-                ~cable_id ~limit))
-        (authorize_entry ctx ~parent:"Query" ~field:"patchbayCableWakes"))
+        (fun live -> (live.workspace_config, patchbay_read_access_of_live live))
+        (authorize_entry ctx ~parent:"Query" ~field:"patchbayCablePassages"))
 
 (* Each asked name is judged by the caller's per-Keeper read right, as
    [visible_keeper_tool_approval_modes] judges its rows. The judge runs on the
@@ -13141,16 +13132,6 @@ let storage_candidate_fields, storage_mutation_fields =
           ; reads_keeper = live.reads_keeper
           ; actor = Auth_gate.actor_of_principal live.caller.Auth_gate.principal
           })
-
-let patchbay_queued_wakes_field =
-  Graphql_patchbay_queued_wakes.make_field ~read:(fun ctx ->
-      Result.map
-        (fun live ->
-          Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
-              let readable = Tool_schedule.schedule_readable_by ~config:live.workspace_config
-                  ~caller:(Keeper_access.Caller live.caller) in
-              Graphql_patchbay_queued_wakes.read ~readable live.workspace_config))
-        (authorize_entry ctx ~parent:"Query" ~field:"patchbayQueuedWakes"))
 
 let with_lane_cover_generator_for_test ~is_available ~generate f =
   Graphql_patchbay.with_lane_cover_generator_for_test
@@ -16028,12 +16009,11 @@ let schema : ctx Schema.schema =
                           ^ World_memory_store.error_to_string err))))
     ]
     @ patchbay_query_fields
-    @ [ patchbay_cable_wakes_field
-      ; keeper_identity_connections_field
+    @ [ keeper_identity_connections_field
       ; keeper_addon_subscriptions_field
       ; shared_storage_field
       ]
-    @ storage_candidate_fields @ [patchbay_queued_wakes_field])
+    @ storage_candidate_fields)
 
 (* ------------------------------------------------------------------------- *)
 (* Introspection-driven schema index, SDL printer, and upfront validator     *)

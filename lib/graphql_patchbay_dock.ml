@@ -53,7 +53,6 @@ type template = SD.module_template =
   | Tpl_schedule
   | Tpl_addon
   | Tpl_tool
-  | Tpl_utility_join
   | Tpl_utility_gate
   | Tpl_utility_switch
 [@@deriving enumerate]
@@ -67,7 +66,6 @@ let template_name = function
   | Tpl_schedule -> "SCHEDULE"
   | Tpl_addon -> "ADDON"
   | Tpl_tool -> "TOOL"
-  | Tpl_utility_join -> "UTILITY_JOIN"
   | Tpl_utility_gate -> "UTILITY_GATE"
   | Tpl_utility_switch -> "UTILITY_SWITCH"
 

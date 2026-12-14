@@ -1,0 +1,87 @@
+
+val negb : bool -> bool
+
+val app : 'a1 list -> 'a1 list -> 'a1 list
+
+val flat_map : ('a1 -> 'a2 list) -> 'a1 list -> 'a2 list
+
+type owner_kind =
+| OK_Keeper
+| OK_Group
+| OK_Addon
+| OK_Fusion
+| OK_Other
+
+type out_kind =
+| OP_All
+| OP_Turn_closed
+| OP_All_idle
+| OP_Action_completed
+| OP_Addon_output
+| OP_Fusion_settled
+| OP_Fusion_degraded
+| OP_Other
+
+type filter_kind =
+| FL_None
+| FL_Addon_output_ref
+| FL_Fusion_run_ref
+| FL_Other
+
+type heard =
+| H_Nothing
+| H_Turn_end
+| H_All_idle
+| H_Turn_end_and_all_idle
+| H_Action_end
+| H_Addon_work_end
+| H_Fusion_end
+
+val hears : owner_kind -> out_kind -> filter_kind -> heard
+
+type in_kind =
+| IP_Keeper_inbox
+| IP_Group
+| IP_Addon_act
+| IP_Addon_refresh
+| IP_Fusion_deliberate
+
+type wake_kind =
+| WK_Now
+| WK_At_tick
+| WK_Carry
+
+type started =
+| S_Nothing
+| S_Turn
+| S_Action
+| S_Refresh
+| S_Deliberation
+
+val starts : in_kind -> wake_kind -> started
+
+type work =
+| W_Turn
+| W_Action
+| W_Refresh
+| W_Deliberation
+
+val follows : work -> heard -> bool -> bool
+
+val asks : work -> started -> bool
+
+val leaves_out : heard -> bool -> bool -> bool
+
+val continues : work -> heard -> bool -> started -> bool -> bool -> bool
+
+val mem : ('a1 -> 'a1 -> bool) -> 'a1 -> 'a1 list -> bool
+
+val add_new :
+  ('a1 -> 'a1 -> bool) -> 'a1 list -> 'a1 list -> 'a1 list * 'a1 list
+
+val closure :
+  ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 list -> 'a1
+  list -> 'a1 list
+
+val reached_from :
+  ('a1 -> 'a1 -> bool) -> ('a1 -> 'a1 list) -> 'a1 list -> 'a1 -> 'a1 list

@@ -60,7 +60,6 @@ val cycle_boundary_of_addr : module_addr -> cycle_boundary
 val is_output_only_addr : module_addr -> bool
 
 type utility_kind =
-  | Util_join of string list
   | Util_gate
   | Util_fusion_seat
   | Util_switch of string list
@@ -68,6 +67,9 @@ type utility_kind =
 type out_port =
   | Out_all
   | Out_turn_closed
+  | Out_approval_requested
+  | Out_approval_approved
+  | Out_approval_rejected
   | Out_task_submitted
   | Out_task_created
   | Out_task_claimed
@@ -77,7 +79,6 @@ type out_port =
   | Out_verdict_approved
   | Out_verdict_rejected
   | Out_group_all_idle
-  | Out_stalled
   | Out_goal_phase_changed
   | Out_goal_executing
   | Out_goal_verifying
@@ -145,7 +146,6 @@ type in_port =
   | In_fusion_deliberate
   | In_addon_refresh
   | In_addon_act of string
-  | In_utility_slot of string
   | In_utility_trigger
 
 val in_port_to_string : in_port -> string
@@ -155,7 +155,7 @@ val requires_operator_authority_in_port : in_port -> bool
 val required_refs_of_in_port : in_port -> ref_requirement
 
 (** When the receiving Keeper is woken for a cable delivery. *)
-type wake_mode = Patchbay_wake_laws.wake_mode =
+type wake_mode =
   | Wake_steer
   | Wake_now
   | Wake_at_tick
@@ -190,7 +190,6 @@ type jack_error =
   | Incompatible_module_port of { module_addr : string; detail : string }
   | Invalid_quorum of { required : int }
   | Undeclared_utility of { utility_id : string }
-  | Undeclared_join_slot of { utility_id : string; slot : string }
   | Undeclared_switch_branch of { utility_id : string; branch : string }
   | Disjoint_payload_refs of {
       out_jack : string;

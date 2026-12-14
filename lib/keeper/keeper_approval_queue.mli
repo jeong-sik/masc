@@ -329,6 +329,38 @@ val resolve_with_policy :
 (** [source] is required: who decided is audit identity, and a default would
     mint [Human_operator] for callers that never named one. *)
 
+(** {1 Moments} *)
+
+(** A moment of one request that the queue has committed. *)
+type approval_moment = Keeper_approval_queue_entry_update.approval_moment =
+  | Approval_requested
+      (** {!submit_pending} stored a new request. A deduplicated or folded
+          request is not a new one. *)
+  | Approval_decided of decision
+      (** {!resolve_with_policy} journaled the decision. A delivery that is
+          repeated, at install or when the same request is resubmitted, is
+          not a new decision. *)
+
+val install_approval_moment_observer :
+  (base_path:string ->
+   keeper_name:string ->
+   approval_id:string ->
+   tool_name:string ->
+   task_id:string option ->
+   approval_moment ->
+   unit) ->
+  unit
+(** Install the one observer told each moment, on the fiber that committed it,
+    with no queue lock and no resolution claim held. A decision is told after
+    its delivery to the Keeper that asked, whatever that delivery answered.
+    It replaces the observer installed before. An observer that raises is
+    logged and changes no result here. [tool_name] is the name the request
+    carries, the Gate operation for a call the Gate admits by operation.
+
+    Each moment is told at most once. When the call that committed it is
+    cancelled or raises before the observer is told, or the process dies
+    there, the moment is not told later. *)
+
 (** {1 Query} *)
 
 val list_pending_dashboard_json_for_workspace :

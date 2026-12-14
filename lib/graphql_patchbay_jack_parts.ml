@@ -65,6 +65,9 @@ let addon_ids : FC.module_addr -> (string * string) option = function
 type out_port_kind =
   | Out_all
   | Out_turn_closed
+  | Out_approval_requested
+  | Out_approval_approved
+  | Out_approval_rejected
   | Out_task_submitted
   | Out_task_created
   | Out_task_claimed
@@ -74,7 +77,6 @@ type out_port_kind =
   | Out_verdict_approved
   | Out_verdict_rejected
   | Out_group_all_idle
-  | Out_stalled
   | Out_goal_phase_changed
   | Out_goal_executing
   | Out_goal_verifying
@@ -102,6 +104,9 @@ type out_port_kind =
 let out_port_kind_name = function
   | Out_all -> "ALL"
   | Out_turn_closed -> "TURN_CLOSED"
+  | Out_approval_requested -> "APPROVAL_REQUESTED"
+  | Out_approval_approved -> "APPROVAL_APPROVED"
+  | Out_approval_rejected -> "APPROVAL_REJECTED"
   | Out_task_submitted -> "TASK_SUBMITTED"
   | Out_task_created -> "TASK_CREATED"
   | Out_task_claimed -> "TASK_CLAIMED"
@@ -111,7 +116,6 @@ let out_port_kind_name = function
   | Out_verdict_approved -> "VERDICT_APPROVED"
   | Out_verdict_rejected -> "VERDICT_REJECTED"
   | Out_group_all_idle -> "GROUP_ALL_IDLE"
-  | Out_stalled -> "STALLED"
   | Out_goal_phase_changed -> "GOAL_PHASE_CHANGED"
   | Out_goal_executing -> "GOAL_EXECUTING"
   | Out_goal_verifying -> "GOAL_VERIFYING"
@@ -138,6 +142,9 @@ let out_port_kind_name = function
 let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_all -> Out_all
   | FC.Out_turn_closed -> Out_turn_closed
+  | FC.Out_approval_requested -> Out_approval_requested
+  | FC.Out_approval_approved -> Out_approval_approved
+  | FC.Out_approval_rejected -> Out_approval_rejected
   | FC.Out_task_submitted -> Out_task_submitted
   | FC.Out_task_created -> Out_task_created
   | FC.Out_task_claimed -> Out_task_claimed
@@ -147,7 +154,6 @@ let out_port_kind : FC.out_port -> out_port_kind = function
   | FC.Out_verdict_approved -> Out_verdict_approved
   | FC.Out_verdict_rejected -> Out_verdict_rejected
   | FC.Out_group_all_idle -> Out_group_all_idle
-  | FC.Out_stalled -> Out_stalled
   | FC.Out_goal_phase_changed -> Out_goal_phase_changed
   | FC.Out_goal_executing -> Out_goal_executing
   | FC.Out_goal_verifying -> Out_goal_verifying
@@ -175,11 +181,13 @@ let out_port_argument : FC.out_port -> string option = function
   | FC.Out_addon_output output_id -> Some output_id
   | FC.Out_addon_action_completed action_id -> Some action_id
   | FC.Out_switch_branch branch -> Some branch
-  | FC.Out_all | FC.Out_turn_closed | FC.Out_task_submitted
+  | FC.Out_all | FC.Out_turn_closed | FC.Out_approval_requested
+  | FC.Out_approval_approved | FC.Out_approval_rejected
+  | FC.Out_task_submitted
   | FC.Out_task_created | FC.Out_task_claimed | FC.Out_task_started
   | FC.Out_task_done | FC.Out_task_cancelled | FC.Out_verdict_approved
   | FC.Out_verdict_rejected
-  | FC.Out_group_all_idle | FC.Out_stalled | FC.Out_goal_phase_changed
+  | FC.Out_group_all_idle | FC.Out_goal_phase_changed
   | FC.Out_goal_executing | FC.Out_goal_verifying
   | FC.Out_goal_awaiting_confirmation | FC.Out_goal_completed
   | FC.Out_goal_blocked | FC.Out_goal_paused | FC.Out_goal_dropped
@@ -199,7 +207,6 @@ type in_port_kind =
   | In_fusion_deliberate
   | In_addon_refresh
   | In_addon_act
-  | In_utility_slot
   | In_utility_trigger
 [@@deriving enumerate]
 
@@ -212,7 +219,6 @@ let in_port_kind_name = function
   | In_fusion_deliberate -> "FUSION_DELIBERATE"
   | In_addon_refresh -> "ADDON_REFRESH"
   | In_addon_act -> "ADDON_ACT"
-  | In_utility_slot -> "UTILITY_SLOT"
   | In_utility_trigger -> "UTILITY_TRIGGER"
 
 let in_port_kind : FC.in_port -> in_port_kind = function
@@ -224,12 +230,10 @@ let in_port_kind : FC.in_port -> in_port_kind = function
   | FC.In_fusion_deliberate -> In_fusion_deliberate
   | FC.In_addon_refresh -> In_addon_refresh
   | FC.In_addon_act _ -> In_addon_act
-  | FC.In_utility_slot _ -> In_utility_slot
   | FC.In_utility_trigger -> In_utility_trigger
 
 let in_port_argument : FC.in_port -> string option = function
   | FC.In_addon_act action_id -> Some action_id
-  | FC.In_utility_slot slot -> Some slot
   | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
   | FC.In_group_broadcast | FC.In_group_quorum _ | FC.In_fusion_deliberate
   | FC.In_addon_refresh | FC.In_utility_trigger ->
@@ -239,7 +243,7 @@ let in_port_quorum : FC.in_port -> int option = function
   | FC.In_group_quorum required -> Some required
   | FC.In_keeper_inbox | FC.In_group_dispatch_one | FC.In_group_route_owner
   | FC.In_group_broadcast | FC.In_fusion_deliberate | FC.In_addon_refresh
-  | FC.In_addon_act _ | FC.In_utility_slot _ | FC.In_utility_trigger ->
+  | FC.In_addon_act _ | FC.In_utility_trigger ->
       None
 
 type 'ctx types = {

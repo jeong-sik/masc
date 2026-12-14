@@ -33,10 +33,7 @@ type patch_doc = {
   bays : Patchbay_bay_layout.bay_pin list;
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
-  inserts : Patchbay_signal.insert_binding list;
 }
-
-let is_blank s = String.equal (String.trim s) ""
 
 let is_cover_path_char = function
   | 'A' .. 'Z' | 'a' .. 'z' | '0' .. '9' | '.' | '_' | '/' | '-' -> true
@@ -566,8 +563,8 @@ let parse_switch_branch ~ctx raw =
           (fun f -> (name, f))
           (map_schema_err ~ctx (parse_filter filter_raw))
 
-(* A join slot or a switch branch is reached only through its jack, so a name
-   the jack grammar refuses is refused where it is declared. *)
+(* A switch branch is reached only through its jack, so a name the jack
+   grammar refuses is refused where it is declared. *)
 let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
   let utilities = [ (id, Patchbay_signal.utility_kind_of_spec spec) ] in
   let utility = Patchbay_first_class.Mod_utility id in
@@ -577,16 +574,6 @@ let check_addressable_ports ~ctx id (spec : Patchbay_signal.utility_spec) =
   in
   let errors =
     match spec with
-    | `Join slots ->
-        List.concat_map
-          (fun slot ->
-            errors_of
-              (Patchbay_first_class.validate_in_jack ~utilities
-                 {
-                   Patchbay_first_class.target = utility;
-                   port = Patchbay_first_class.In_utility_slot slot;
-                 }))
-          slots
     | `Gate _ | `Fusion_seat _ -> []
     | `Switch branches ->
         List.concat_map
@@ -645,7 +632,7 @@ let parse_fusion_utility ~ctx ~kind entries =
 
 let parse_utility idx entries =
   let ctx = Printf.sprintf "[[utilities]][%d]" idx in
-  let rec walk uid kind slots gate branches = function
+  let rec walk uid kind gate branches = function
     | [] -> (
         match (uid, kind) with
         | None, _ ->
@@ -654,27 +641,12 @@ let parse_utility idx entries =
         | _, None ->
             Error
               (Invalid_schema (Printf.sprintf "%s: missing required 'kind'" ctx))
-        | Some id, Some "join" -> (
-            if Option.is_some gate || Option.is_some branches then
-              Error
-                (Invalid_schema
-                   (Printf.sprintf
-                      "%s: join utility only allows 'slots', not 'gate' or 'branches'"
-                      ctx))
-            else
-              match slots with
-              | None ->
-                  Error
-                    (Invalid_schema
-                       (Printf.sprintf
-                          "%s: join utility requires 'slots' array" ctx))
-              | Some s -> Ok (id, `Join s))
         | Some id, Some "gate" -> (
-            if Option.is_some slots || Option.is_some branches then
+            if Option.is_some branches then
               Error
                 (Invalid_schema
                    (Printf.sprintf
-                      "%s: gate utility only allows 'gate', not 'slots' or 'branches'"
+                      "%s: gate utility only allows 'gate', not 'branches'"
                       ctx))
             else
               match gate with
@@ -688,11 +660,11 @@ let parse_utility idx entries =
                     (fun g -> (id, `Gate g))
                     (map_schema_err ~ctx:(ctx ^ ".gate") (parse_gate g_raw)))
         | Some id, Some "switch" -> (
-            if Option.is_some slots || Option.is_some gate then
+            if Option.is_some gate then
               Error
                 (Invalid_schema
                    (Printf.sprintf
-                      "%s: switch utility only allows 'branches', not 'slots' or 'gate'"
+                      "%s: switch utility only allows 'branches', not 'gate'"
                       ctx))
             else
               match branches with
@@ -717,7 +689,7 @@ let parse_utility idx entries =
             Error
               (Invalid_schema
                  (Printf.sprintf
-                    "%s: unknown utility kind '%s' (expected join|gate|switch)"
+                    "%s: unknown utility kind '%s' (expected gate|switch)"
                     ctx other)))
     | (key, value) :: rest -> (
         match key with
@@ -726,31 +698,25 @@ let parse_utility idx entries =
               Error (Invalid_schema (ctx ^ ": duplicate key 'id'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".id") value) (fun v ->
-                  walk (Some v) kind slots gate branches rest)
+                  walk (Some v) kind gate branches rest)
         | "kind" ->
             if Option.is_some kind then
               Error (Invalid_schema (ctx ^ ": duplicate key 'kind'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".kind") value) (fun v ->
-                  walk uid (Some v) slots gate branches rest)
-        | "slots" ->
-            if Option.is_some slots then
-              Error (Invalid_schema (ctx ^ ": duplicate key 'slots'"))
-            else
-              Result.bind (expect_string_array ~ctx:(ctx ^ ".slots") value)
-                (fun v -> walk uid kind (Some v) gate branches rest)
+                  walk uid (Some v) gate branches rest)
         | "gate" ->
             if Option.is_some gate then
               Error (Invalid_schema (ctx ^ ": duplicate key 'gate'"))
             else
               Result.bind (expect_string ~ctx:(ctx ^ ".gate") value) (fun v ->
-                  walk uid kind slots (Some v) branches rest)
+                  walk uid kind (Some v) branches rest)
         | "branches" ->
             if Option.is_some branches then
               Error (Invalid_schema (ctx ^ ": duplicate key 'branches'"))
             else
               Result.bind (expect_string_array ~ctx:(ctx ^ ".branches") value)
-                (fun v -> walk uid kind slots gate (Some v) rest)
+                (fun v -> walk uid kind gate (Some v) rest)
         | unknown ->
             Error
               (Invalid_schema
@@ -758,11 +724,11 @@ let parse_utility idx entries =
   in
   let parsed =
     match List.assoc_opt "kind" entries with
-    | None -> walk None None None None None entries
+    | None -> walk None None None None entries
     | Some raw -> Result.bind (expect_string ~ctx:(ctx ^ ".kind") raw) (function
         | ("fusion_input" | "fusion_output" | "fusion_panel" | "fusion_judge" | "fusion_final") as kind ->
             parse_fusion_utility ~ctx ~kind entries
-        | _ -> walk None None None None None entries)
+        | _ -> walk None None None None entries)
   in
   Result.bind parsed (fun (raw_id, spec) ->
       match Patchbay_first_class.validate_slug raw_id with
@@ -879,174 +845,6 @@ let parse_cable idx entries =
   in
   walk None None None None None None None entries
 
-let parse_insert_scope raw =
-  if String.equal raw "all" then
-    Ok `All_keepers
-  else
-    match split_once ':' raw with
-    | Some ("group", gid_raw) ->
-        Result.map
-          (fun gid -> `Group gid)
-          (Patchbay_first_class.validate_slug gid_raw)
-    | Some ("keeper", name) when not (is_blank name) -> Ok (`Keeper name)
-    | Some ("keeper", _) -> Error "insert scope keeper name must not be blank"
-    | Some _ | None ->
-        Error
-          (Printf.sprintf
-             "invalid insert scope '%s' (expected all | group:<id> | keeper:<name>)"
-             raw)
-
-let insert_scope_to_string = function
-  | `All_keepers -> "all"
-  | `Group gid -> "group:" ^ Patchbay_first_class.slug_to_string gid
-  | `Keeper name -> "keeper:" ^ name
-
-let parse_insert_point raw =
-  match raw with
-  | "before_turn" -> Ok Patchbay_signal.Before_turn
-  | "before_transition" -> Ok Patchbay_signal.Before_transition
-  | "before_tool" -> Ok (Patchbay_signal.Before_tool { tool_filter = None })
-  | "after_tool" -> Ok (Patchbay_signal.After_tool { tool_filter = None })
-  | other -> (
-      match strip_prefix ~prefix:"before_tool:" other with
-      | Some t when not (is_blank t) ->
-          Ok (Patchbay_signal.Before_tool { tool_filter = Some t })
-      | Some _ -> Error "before_tool filter must not be blank"
-      | None -> (
-          match strip_prefix ~prefix:"after_tool:" other with
-          | Some t when not (is_blank t) ->
-              Ok (Patchbay_signal.After_tool { tool_filter = Some t })
-          | Some _ -> Error "after_tool filter must not be blank"
-          | None -> Error (Printf.sprintf "unknown insert point '%s'" other)))
-
-let insert_point_to_string = function
-  | Patchbay_signal.Before_turn -> "before_turn"
-  | Patchbay_signal.Before_transition -> "before_transition"
-  | Patchbay_signal.Before_tool { tool_filter = None } -> "before_tool"
-  | Patchbay_signal.Before_tool { tool_filter = Some t } -> "before_tool:" ^ t
-  | Patchbay_signal.After_tool { tool_filter = None } -> "after_tool"
-  | Patchbay_signal.After_tool { tool_filter = Some t } -> "after_tool:" ^ t
-
-let parse_addon_tool_ref raw =
-  match split_once '/' raw with
-  | None ->
-      Error
-        (Printf.sprintf
-           "insert addon '%s' must use '<run_id>/<installation_id>:<tool_name>'"
-           raw)
-  | Some (run_id, rest) -> (
-      match split_once ':' rest with
-      | None ->
-          Error
-            (Printf.sprintf
-               "insert addon '%s' must use '<run_id>/<installation_id>:<tool_name>'"
-               raw)
-      | Some (installation_id, tool_name) ->
-          if
-            is_blank run_id || is_blank installation_id || is_blank tool_name
-            || String.contains installation_id '/'
-            || String.contains tool_name ':'
-          then
-            Error (Printf.sprintf "invalid insert addon reference '%s'" raw)
-          else
-            Ok { Patchbay_signal.run_id; installation_id; tool_name })
-
-let addon_tool_ref_to_string (r : Patchbay_signal.addon_tool_ref) =
-  Printf.sprintf "%s/%s:%s" r.run_id r.installation_id r.tool_name
-
-let parse_insert idx entries =
-  let ctx = Printf.sprintf "[[inserts]][%d]" idx in
-  let rec walk iid scope_s point_s addon_s gate_s = function
-    | [] -> (
-        match (iid, scope_s, point_s) with
-        | None, _, _ -> Error (Invalid_schema (ctx ^ ": missing required 'id'"))
-        | Some id, _, _ when is_blank id ->
-            Error (Invalid_schema (ctx ^ ".id must not be blank"))
-        | _, None, _ ->
-            Error (Invalid_schema (ctx ^ ": missing required 'scope'"))
-        | _, _, None ->
-            Error (Invalid_schema (ctx ^ ": missing required 'point'"))
-        | Some id, Some sc_raw, Some pt_raw -> (
-            match (addon_s, gate_s) with
-            | None, None ->
-                Error
-                  (Invalid_schema
-                     (ctx ^ ": insert must specify at least 'addon' or 'gate'"))
-            | Some _, None | None, Some _ | Some _, Some _ ->
-                Result.bind
-                  (map_schema_err ~ctx:(ctx ^ ".scope")
-                     (parse_insert_scope sc_raw))
-                  (fun target_scope ->
-                    Result.bind
-                      (map_schema_err ~ctx:(ctx ^ ".point")
-                         (parse_insert_point pt_raw))
-                      (fun point ->
-                        let addon_res =
-                          match addon_s with
-                          | None -> Ok None
-                          | Some a ->
-                              Result.map Option.some
-                                (map_schema_err ~ctx:(ctx ^ ".addon")
-                                   (parse_addon_tool_ref a))
-                        in
-                        let gate_res =
-                          match gate_s with
-                          | None -> Ok None
-                          | Some g ->
-                              Result.map Option.some
-                                (map_schema_err ~ctx:(ctx ^ ".gate")
-                                   (parse_gate g))
-                        in
-                        Result.bind addon_res (fun handler_addon ->
-                            Result.map
-                              (fun gate ->
-                                {
-                                  Patchbay_signal.id;
-                                  target_scope;
-                                  point;
-                                  handler_addon;
-                                  gate;
-                                })
-                              gate_res)))))
-    | (key, value) :: rest -> (
-        match key with
-        | "id" ->
-            if Option.is_some iid then
-              Error (Invalid_schema (ctx ^ ": duplicate key 'id'"))
-            else
-              Result.bind (expect_string ~ctx:(ctx ^ ".id") value) (fun v ->
-                  walk (Some v) scope_s point_s addon_s gate_s rest)
-        | "scope" ->
-            if Option.is_some scope_s then
-              Error (Invalid_schema (ctx ^ ": duplicate key 'scope'"))
-            else
-              Result.bind (expect_string ~ctx:(ctx ^ ".scope") value) (fun v ->
-                  walk iid (Some v) point_s addon_s gate_s rest)
-        | "point" ->
-            if Option.is_some point_s then
-              Error (Invalid_schema (ctx ^ ": duplicate key 'point'"))
-            else
-              Result.bind (expect_string ~ctx:(ctx ^ ".point") value) (fun v ->
-                  walk iid scope_s (Some v) addon_s gate_s rest)
-        | "addon" ->
-            if Option.is_some addon_s then
-              Error (Invalid_schema (ctx ^ ": duplicate key 'addon'"))
-            else
-              Result.bind (expect_string ~ctx:(ctx ^ ".addon") value) (fun v ->
-                  walk iid scope_s point_s (Some v) gate_s rest)
-        | "gate" ->
-            if Option.is_some gate_s then
-              Error (Invalid_schema (ctx ^ ": duplicate key 'gate'"))
-            else
-              Result.bind (expect_string ~ctx:(ctx ^ ".gate") value) (fun v ->
-                  walk iid scope_s point_s addon_s (Some v) rest)
-        | unknown ->
-            Error
-              (Invalid_schema
-                 (Printf.sprintf "%s: unknown key '%s'" ctx unknown)))
-  in
-  walk None None None None None entries
-
 let map_indexed_result fn items =
   let rec loop idx acc = function
     | [] -> Ok (List.rev acc)
@@ -1056,19 +854,6 @@ let map_indexed_result fn items =
         | Error _ as err -> err)
   in
   loop 0 [] items
-
-let check_unique_insert_ids inserts =
-  let rec loop seen = function
-    | [] -> Ok ()
-    | (ins : Patchbay_signal.insert_binding) :: rest ->
-        if List.exists (String.equal ins.id) seen then
-          Error
-            (Invalid_schema
-               (Printf.sprintf "duplicate [[inserts]] id '%s'" ins.id))
-        else
-          loop (ins.id :: seen) rest
-  in
-  loop [] inserts
 
 let needs_operator_authority cables =
   List.exists
@@ -1140,7 +925,7 @@ let parse_toml ~id content =
       match Otoml_strings.parse content with
       | Error msg -> Error (Invalid_toml msg)
       | Ok (Otoml.TomlTable pairs) ->
-          let rec walk header utilities cables inserts bays = function
+          let rec walk header utilities cables bays = function
             | [] -> (
                 match header with
                 | None ->
@@ -1155,14 +940,9 @@ let parse_toml ~id content =
                       mounted ) -> (
                     let utilities = Option.value utilities ~default:[] in
                     let cables = Option.value cables ~default:[] in
-                    let inserts = Option.value inserts ~default:[] in
                     let bays = Option.value bays ~default:[] in
                     if Patchbay_fusion_wiring.presets ~utilities <> [] && not operator_authority then
                       Error (Invalid_schema "Fusion seats require [patch].operator_authority = true")
-                    else if inserts <> [] && not operator_authority then
-                      Error
-                        (Invalid_schema
-                           "patches declaring [[inserts]] must set [patch].operator_authority = true")
                     else if
                       needs_operator_authority cables && not operator_authority
                     then
@@ -1173,10 +953,9 @@ let parse_toml ~id content =
                               operator_cable_ports))
                     else
                       match
-                        Result.bind (check_unique_insert_ids inserts) (fun () ->
-                            Result.bind (check_placed_utilities ~utilities ~mounted ~bays) (fun () ->
-                              Result.map_error (fun msg -> Invalid_schema msg)
-                                (Patchbay_fusion_wiring.check ~utilities ~cables)))
+                        Result.bind (check_placed_utilities ~utilities ~mounted ~bays) (fun () ->
+                            Result.map_error (fun msg -> Invalid_schema msg)
+                              (Patchbay_fusion_wiring.check ~utilities ~cables))
                       with
                       | Error _ as err -> err
                       | Ok () -> (
@@ -1199,7 +978,6 @@ let parse_toml ~id content =
                                   bays;
                                   utilities;
                                   cables;
-                                  inserts;
                                 })))
             | (key, value) :: rest -> (
                 match key with
@@ -1210,7 +988,7 @@ let parse_toml ~id content =
                       match value with
                       | Otoml.TomlTable entries ->
                           Result.bind (parse_header entries) (fun h ->
-                              walk (Some h) utilities cables inserts bays rest)
+                              walk (Some h) utilities cables bays rest)
                       | ( Otoml.TomlString _
                         | Otoml.TomlInteger _
                         | Otoml.TomlFloat _
@@ -1236,7 +1014,7 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_utility tbls)
                             (fun us ->
-                              walk header (Some us) cables inserts bays rest))
+                              walk header (Some us) cables bays rest))
                 | "cables" ->
                     if Option.is_some cables then
                       Error (Invalid_schema "duplicate [[cables]] section")
@@ -1245,16 +1023,7 @@ let parse_toml ~id content =
                         (fun tbls ->
                           Result.bind (map_indexed_result parse_cable tbls)
                             (fun cs ->
-                              walk header utilities (Some cs) inserts bays rest))
-                | "inserts" ->
-                    if Option.is_some inserts then
-                      Error (Invalid_schema "duplicate [[inserts]] section")
-                    else
-                      Result.bind (expect_table_array ~ctx:"[[inserts]]" value)
-                        (fun tbls ->
-                          Result.bind (map_indexed_result parse_insert tbls)
-                            (fun ins ->
-                              walk header utilities cables (Some ins) bays rest))
+                              walk header utilities (Some cs) bays rest))
                 | "bays" ->
                     if Option.is_some bays then
                       Error (Invalid_schema "duplicate [[bays]] section")
@@ -1262,7 +1031,7 @@ let parse_toml ~id content =
                       Result.bind
                         (map_layout_err (Patchbay_bay_layout.bays_of_toml value))
                         (fun pins ->
-                          walk header utilities cables inserts (Some pins) rest)
+                          walk header utilities cables (Some pins) rest)
                 | unknown ->
                     Error
                       (Invalid_schema
@@ -1270,7 +1039,7 @@ let parse_toml ~id content =
                             "unexpected top-level key '%s' in patch TOML"
                             unknown)))
           in
-          walk None None None None None pairs
+          walk None None None None pairs
       | Ok
           (( Otoml.TomlString _
            | Otoml.TomlInteger _
@@ -1357,10 +1126,6 @@ let to_toml_string (doc : patch_doc) =
             (quote_toml_string kind) (quote_toml_string (Patchbay_first_class.slug_to_string seat.preset)));
           Option.iter (fun who -> Buffer.add_string buf
             (Printf.sprintf "seat = %s\n" (quote_toml_string who))) member
-      | `Join slots ->
-          Buffer.add_string buf
-            (Printf.sprintf "kind = \"join\"\nslots = %s\n"
-               (render_string_array slots))
       | `Gate cond ->
           Buffer.add_string buf
             (Printf.sprintf "kind = \"gate\"\ngate = %s\n"
@@ -1393,26 +1158,6 @@ let to_toml_string (doc : patch_doc) =
             (Printf.sprintf "gate = %s\n"
                (quote_toml_string (gate_to_string cond))))
     doc.cables;
-  List.iter
-    (fun (ins : Patchbay_signal.insert_binding) ->
-      Buffer.add_string buf
-        (Printf.sprintf "\n[[inserts]]\nid = %s\nscope = %s\npoint = %s\n"
-           (quote_toml_string ins.id)
-           (quote_toml_string (insert_scope_to_string ins.target_scope))
-           (quote_toml_string (insert_point_to_string ins.point)));
-      (match ins.handler_addon with
-      | None -> ()
-      | Some addon ->
-          Buffer.add_string buf
-            (Printf.sprintf "addon = %s\n"
-               (quote_toml_string (addon_tool_ref_to_string addon))));
-      match ins.gate with
-      | None -> ()
-      | Some cond ->
-          Buffer.add_string buf
-            (Printf.sprintf "gate = %s\n"
-               (quote_toml_string (gate_to_string cond))))
-    doc.inserts;
   Buffer.contents buf
 
 type caller =
@@ -1432,16 +1177,12 @@ let auth_error_to_string = function
         id
 
 let is_protected (doc : patch_doc) =
-  doc.operator_authority || doc.inserts <> [] || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
+  doc.operator_authority || Patchbay_fusion_wiring.presets ~utilities:doc.utilities <> []
   || needs_operator_authority doc.cables
 
 let authorize_write ~caller ~existing ~(candidate : patch_doc) =
   if Patchbay_fusion_wiring.presets ~utilities:candidate.utilities <> [] && not candidate.operator_authority then
     Error (Operator_authority_required "Fusion seats require operator_authority = true")
-  else if candidate.inserts <> [] && not candidate.operator_authority then
-    Error
-      (Operator_authority_required
-         "patches declaring [[inserts]] must set operator_authority = true")
   else if
     needs_operator_authority candidate.cables
     && not candidate.operator_authority
@@ -1463,10 +1204,6 @@ let authorize_write ~caller ~existing ~(candidate : patch_doc) =
               Error
                 (Operator_authority_required
                    "setting operator_authority = true requires Operator (CanAdmin)")
-            else if candidate.inserts <> [] then
-              Error
-                (Operator_authority_required
-                   "wiring [[inserts]] hooks requires Operator (CanAdmin)")
             else if needs_operator_authority candidate.cables then
               Error
                 (Operator_authority_required
@@ -1493,6 +1230,7 @@ type refused_reason =
   | Refused_dir_error
   | Refused_invalid_filename
   | Refused_io_error
+  | Refused_not_regular_file
   | Refused_invalid_toml
   | Refused_invalid_schema
   | Refused_invalid_graph
@@ -1502,6 +1240,7 @@ let refused_reason_to_string = function
   | Refused_dir_error -> "dir_error"
   | Refused_invalid_filename -> "invalid_filename"
   | Refused_io_error -> "io_error"
+  | Refused_not_regular_file -> "not_regular_file"
   | Refused_invalid_toml -> "invalid_toml"
   | Refused_invalid_schema -> "invalid_schema"
   | Refused_invalid_graph -> "invalid_graph"
@@ -1531,6 +1270,7 @@ let is_enoent_path path =
 type file_read_outcome =
   | File_absent
   | File_contents of string
+  | File_not_regular of string
   | File_error of string
 
 let read_regular_file path =
@@ -1542,7 +1282,7 @@ let read_regular_file path =
         File_error (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
   | st ->
       if st.Unix.st_kind <> Unix.S_REG then
-        File_error (Printf.sprintf "%s is not a regular file" path)
+        File_not_regular (Printf.sprintf "%s is not a regular file" path)
       else (
         match Fs_compat.load_file path with
         | content -> File_contents content
@@ -1620,6 +1360,14 @@ let read_patch_dir ~config_root : (patch_dir_read, refused_patch) result =
                   let path = patch_file_path ~config_root ~id in
                   match read_regular_file path with
                   | File_absent -> ()
+                  | File_not_regular detail ->
+                      refused_ids :=
+                        {
+                          id_or_file = id;
+                          reason = Refused_not_regular_file;
+                          detail;
+                        }
+                        :: !refused_ids
                   | File_error detail ->
                       refused_ids :=
                         { id_or_file = id; reason = Refused_io_error; detail }
@@ -1753,7 +1501,8 @@ type save_error =
   | Save_unproduced_cables of unproduced_cable list
   | Save_storage_failed of { step : storage_step; detail : string }
 
-let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
+let save_atomic ~config_root ~caller ~existing ~group_members
+    (doc : patch_doc) =
   match validate_patch_id doc.id with
   | Error msg -> Error (Save_rejected msg)
   | Ok valid_id -> (
@@ -1763,105 +1512,117 @@ let save_atomic ~config_root ~caller ~existing (doc : patch_doc) =
       else
         match authorize_write ~caller ~existing ~candidate:doc with
         | Error err -> Error (Save_rejected (auth_error_to_string err))
-        | Ok () when doc.inserts <> [] ->
-            (* Nothing runs [[inserts]] until RFC-a-patch-cable Stage 3. A
-               saved hook would read as a guard that nothing applies. Patch
-               files already on disk still load. *)
-            Error
-              (Save_rejected
-                 "[[inserts]] do not run yet (RFC-a-patch-cable Stage 3), so a \
-                  patch that declares them is not saved; remove [[inserts]] to \
-                  save it")
         | Ok () -> (
-            match check_unique_insert_ids doc.inserts with
-            | Error err -> Error (Save_rejected (parse_error_to_string err))
+            match
+              Patchbay_signal.validate_graph ~patch_id:valid_id
+                ~utilities:doc.utilities ~cables:doc.cables
+            with
+            | Error errs ->
+                Error
+                  (Save_rejected (parse_error_to_string (Invalid_graph errs)))
             | Ok () -> (
-                match
-                  Patchbay_signal.validate_graph ~patch_id:valid_id
-                    ~utilities:doc.utilities ~cables:doc.cables
-                with
-                | Error errs ->
-                    Error
-                      (Save_rejected (parse_error_to_string (Invalid_graph errs)))
+                match validate_produced_cables doc with
+                | Error errs -> Error (Save_unproduced_cables errs)
                 | Ok () -> (
-                    match validate_produced_cables doc with
-                    | Error errs -> Error (Save_unproduced_cables errs)
-                    | Ok () -> (
-                        let normalized =
-                          { doc with id = valid_id; name = trimmed_name }
+                    let normalized =
+                      { doc with id = valid_id; name = trimmed_name }
+                    in
+                    let rendered = to_toml_string normalized in
+                    match parse_toml ~id:valid_id rendered with
+                    | Error err -> Error (Save_rejected (parse_error_to_string err))
+                    | Ok _ -> (
+                        let union_check =
+                          if not normalized.enabled then
+                            Ok ()
+                          else
+                            (* Every enabled peer on disk, quarantined ones
+                               too: a cycle with a quarantined peer would
+                               quarantine this patch at the next scan. Only a
+                               cycle through this patch refuses the save; a
+                               cycle among peers alone is the scan's to
+                               quarantine. *)
+                            match read_patch_dir ~config_root with
+                            | Error dir_err ->
+                                Error
+                                  (Save_storage_failed
+                                     { step = Read_patches_dir; detail = dir_err.detail })
+                            | Ok { parsed; invalid_files = _; unreadable_ids = _ }
+                              -> (
+                                let peer_enabled =
+                                  List.filter
+                                    (fun (p : patch_doc) ->
+                                      p.enabled
+                                      && not (String.equal p.id valid_id))
+                                    parsed
+                                in
+                                let union_edges =
+                                  Patchbay_signal.patch_edges
+                                    ~patch_id:valid_id normalized.cables
+                                  :: List.map
+                                       (fun (p : patch_doc) ->
+                                         Patchbay_signal.patch_edges
+                                           ~patch_id:p.id p.cables)
+                                       peer_enabled
+                                in
+                                (* A loop that turns with no Keeper choosing
+                                   a step, under the rosters as they are now.
+                                   Only a loop a cable of this patch is on
+                                   refuses the save. *)
+                                let no_loop () =
+                                  match
+                                    Patchbay_loop.loop_through
+                                      (Patchbay_loop.read ~members:group_members
+                                         (List.map
+                                            (fun (p : patch_doc) ->
+                                              {
+                                                Patchbay_loop.patch_id = p.id;
+                                                utilities = p.utilities;
+                                                cables = p.cables;
+                                              })
+                                            (normalized :: peer_enabled)))
+                                      ~patch_id:valid_id
+                                  with
+                                  | None -> Ok ()
+                                  | Some steps ->
+                                      Error
+                                        (Save_rejected
+                                           (Patchbay_loop.loop_to_string steps))
+                                in
+                                match
+                                  Patchbay_first_class.validate_turnless_cycles
+                                    union_edges
+                                with
+                                | Ok () -> no_loop ()
+                                | Error cycles -> (
+                                    match cycles_naming ~patch_id:valid_id cycles with
+                                    | [] -> no_loop ()
+                                    | _ :: _ as own ->
+                                        Error (Save_rejected (cycles_to_string own))))
                         in
-                        let rendered = to_toml_string normalized in
-                        match parse_toml ~id:valid_id rendered with
-                        | Error err -> Error (Save_rejected (parse_error_to_string err))
-                        | Ok _ -> (
-                            let union_check =
-                              if not normalized.enabled then
-                                Ok ()
-                              else
-                                (* Every enabled peer on disk, quarantined ones
-                                   too: a cycle with a quarantined peer would
-                                   quarantine this patch at the next scan. Only a
-                                   cycle through this patch refuses the save; a
-                                   cycle among peers alone is the scan's to
-                                   quarantine. *)
-                                match read_patch_dir ~config_root with
-                                | Error dir_err ->
-                                    Error
-                                      (Save_storage_failed
-                                         { step = Read_patches_dir; detail = dir_err.detail })
-                                | Ok { parsed; invalid_files = _; unreadable_ids = _ }
-                                  -> (
-                                    let peer_enabled =
-                                      List.filter
-                                        (fun (p : patch_doc) ->
-                                          p.enabled
-                                          && not (String.equal p.id valid_id))
-                                        parsed
-                                    in
-                                    let union_edges =
-                                      Patchbay_signal.patch_edges
-                                        ~patch_id:valid_id normalized.cables
-                                      :: List.map
-                                           (fun (p : patch_doc) ->
-                                             Patchbay_signal.patch_edges
-                                               ~patch_id:p.id p.cables)
-                                           peer_enabled
-                                    in
-                                    match
-                                      Patchbay_first_class.validate_turnless_cycles
-                                        union_edges
-                                    with
-                                    | Ok () -> Ok ()
-                                    | Error cycles -> (
-                                        match cycles_naming ~patch_id:valid_id cycles with
-                                        | [] -> Ok ()
-                                        | _ :: _ as own ->
-                                            Error (Save_rejected (cycles_to_string own))))
-                            in
-                            match union_check with
-                            | Error _ as err -> err
-                            | Ok () -> (
-                                let dir = patches_dir ~config_root in
-                                match Fs_compat.mkdir_p dir with
-                                | exception Unix.Unix_error (code, _, _) ->
-                                    Error
-                                      (Save_storage_failed
-                                         {
-                                           step = Make_patches_dir;
-                                           detail =
-                                             Printf.sprintf "mkdir %s: %s" dir
-                                               (Unix.error_message code);
-                                         })
-                                | exception Sys_error msg ->
-                                    Error
-                                      (Save_storage_failed
-                                         { step = Make_patches_dir; detail = msg })
-                                | () ->
-                                    let path =
-                                      patch_file_path ~config_root ~id:valid_id
-                                    in
-                                    Result.map_error
-                                      (fun detail ->
-                                        Save_storage_failed
-                                          { step = Write_patch_file; detail })
-                                      (Fs_compat.save_file_atomic path rendered))))))))
+                        match union_check with
+                        | Error _ as err -> err
+                        | Ok () -> (
+                            let dir = patches_dir ~config_root in
+                            match Fs_compat.mkdir_p dir with
+                            | exception Unix.Unix_error (code, _, _) ->
+                                Error
+                                  (Save_storage_failed
+                                     {
+                                       step = Make_patches_dir;
+                                       detail =
+                                         Printf.sprintf "mkdir %s: %s" dir
+                                           (Unix.error_message code);
+                                     })
+                            | exception Sys_error msg ->
+                                Error
+                                  (Save_storage_failed
+                                     { step = Make_patches_dir; detail = msg })
+                            | () ->
+                                let path =
+                                  patch_file_path ~config_root ~id:valid_id
+                                in
+                                Result.map_error
+                                  (fun detail ->
+                                    Save_storage_failed
+                                      { step = Write_patch_file; detail })
+                                  (Fs_compat.save_file_atomic path rendered)))))))

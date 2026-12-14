@@ -125,38 +125,6 @@ let test_a_template_waits_for_its_name_and_then_docks () =
   Alcotest.check strings "the named keeper is mounted" [ "keeper:writer" ]
     (List.map FC.module_addr_to_string doc.mounted)
 
-let test_a_new_join_keeps_the_slots_it_was_given () =
-  let subject = SD.Drag_module_template SD.Tpl_utility_join in
-  let target = SD.Snap_bay_gap { insert_index = 0 } in
-  Alcotest.check
-    Alcotest.(pair strings bool)
-    "one slot is not a join, and the popover stays open"
-    ([ "utility_id"; "slots" ], true)
-    (asked
-       (dock (plain "") subject target
-          ~answers:
-            [ ("utility_id", SD.Ans_string "both")
-            ; ("slots", SD.Ans_string_list [ "only" ])
-            ]));
-  let doc =
-    docked
-      (dock (plain "") subject target
-         ~answers:
-           [ ("utility_id", SD.Ans_string "both")
-           ; ("slots", SD.Ans_string_list [ "code"; "review" ])
-           ])
-  in
-  Alcotest.check
-    Alcotest.(list (pair string strings))
-    "the patch declares the join with both slots"
-    [ ("both", [ "code"; "review" ]) ]
-    (List.filter_map
-       (fun (id, spec) ->
-         match spec with
-         | `Join slots -> Some (FC.slug_to_string id, slots)
-         | `Gate _ | `Switch _ | `Fusion_seat _ -> None)
-       (stored doc).utilities)
-
 let test_a_card_that_only_sends_refuses_a_cable () =
   match
     dock (plain "")
@@ -329,8 +297,6 @@ let () =
             test_a_module_dropped_on_a_gap_is_mounted_in_its_own_bay
         ; Alcotest.test_case "a template waits for its name and then docks"
             `Quick test_a_template_waits_for_its_name_and_then_docks
-        ; Alcotest.test_case "a new join keeps the slots it was given" `Quick
-            test_a_new_join_keeps_the_slots_it_was_given
         ; Alcotest.test_case "a card that only sends refuses a cable" `Quick
             test_a_card_that_only_sends_refuses_a_cable
         ; Alcotest.test_case "a drag is told which targets take it" `Quick

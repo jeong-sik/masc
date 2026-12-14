@@ -8,10 +8,6 @@ type place =
       { utility : FC.slug
       ; branch : string
       }
-  | Insert_scope of string
-  | Insert_point of string
-  | Insert_handler of string
-  | Insert_gate of string
 
 let place_to_string = function
   | Cable_gate id -> Printf.sprintf "the gate of cable %s" id
@@ -20,10 +16,6 @@ let place_to_string = function
   | Switch_branch { utility; branch } ->
       Printf.sprintf "branch %s of the switch %s" branch
         (FC.slug_to_string utility)
-  | Insert_scope id -> Printf.sprintf "the scope of insert %s" id
-  | Insert_point id -> Printf.sprintf "the point of insert %s" id
-  | Insert_handler id -> Printf.sprintf "the Add-on handler of insert %s" id
-  | Insert_gate id -> Printf.sprintf "the gate of insert %s" id
 
 type refusal =
   | Seat_not_on_patch of FC.module_addr
@@ -45,49 +37,38 @@ let refusal_to_string = function
         (String.concat ", " (List.map place_to_string places))
   | Result_not_a_patch error -> Patchbay_toml.parse_error_to_string error
 
-(* What a gate, a filter or an insert calls a module: these hold a bare name of
-   one kind, not an address. A module of another kind is named by none of
-   them. *)
+(* What a gate or a filter calls a module: these hold a bare name of one kind,
+   not an address. A module of another kind is named by none of them. *)
 type name =
-  | Keeper_name of string
   | Group_slug of FC.slug
   | Goal_id of string
   | Tool_name of string
-  | Addon_installation of string * string  (* run id, installation id *)
   | Unnamed
 
 let name_of = function
-  | FC.Mod_keeper name -> Keeper_name name
   | FC.Mod_group slug -> Group_slug slug
   | FC.Mod_goal (FC.Specific_goal id) -> Goal_id id
   | FC.Mod_tool name -> Tool_name name
-  | FC.Mod_addon { run_id; installation_id } ->
-      Addon_installation (run_id, installation_id)
   | FC.Mod_goal FC.All_goals
-  | FC.Mod_tasks | FC.Mod_verifier | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _
-  | FC.Mod_utility _ ->
+  | FC.Mod_keeper _ | FC.Mod_addon _ | FC.Mod_tasks | FC.Mod_verifier
+  | FC.Mod_fusion _ | FC.Mod_board _ | FC.Mod_schedule _ | FC.Mod_utility _ ->
       Unnamed
 
 let group_slug = function
   | Group_slug slug -> Some slug
-  | Keeper_name _ | Goal_id _ | Tool_name _ | Addon_installation _ | Unnamed ->
+  | Goal_id _ | Tool_name _ | Unnamed ->
       None
 
 let goal_id = function
   | Goal_id id -> Some id
-  | Keeper_name _ | Group_slug _ | Tool_name _ | Addon_installation _ | Unnamed
+  | Group_slug _ | Tool_name _ | Unnamed
     ->
       None
 
 let tool_name = function
   | Tool_name name -> Some name
-  | Keeper_name _ | Group_slug _ | Goal_id _ | Addon_installation _ | Unnamed ->
+  | Group_slug _ | Goal_id _ | Unnamed ->
       None
-
-let addon_installation = function
-  | Addon_installation (run_id, installation_id) ->
-      Some (run_id, installation_id)
-  | Keeper_name _ | Group_slug _ | Goal_id _ | Tool_name _ | Unnamed -> None
 
 type swap =
   { seat : FC.module_addr
@@ -114,13 +95,6 @@ let bare ~of_name ~equal swap value =
 let group swap = bare ~of_name:group_slug ~equal:FC.equal_slug swap
 let goal swap = bare ~of_name:goal_id ~equal:String.equal swap
 let tool swap = bare ~of_name:tool_name ~equal:String.equal swap
-
-let installation swap =
-  bare ~of_name:addon_installation
-    ~equal:(fun (run_id, installation_id) (seat_run, seat_installation) ->
-      String.equal run_id seat_run
-      && String.equal installation_id seat_installation)
-    swap
 
 let rec gate swap = function
   | Patchbay_signal.Gate_group_has_idle slug ->
@@ -150,44 +124,6 @@ let filter swap = function
     | Patchbay_signal.Filter_has_ref _ ) as kept ->
       (kept, false)
 
-(* A scope is a Keeper or a group, whichever the insert is for: a Keeper put in
-   a group's seat takes the group's scope, and the other way round. *)
-let scope swap (scoped : Patchbay_signal.insert_scope) :
-    Patchbay_signal.insert_scope * bool =
-  let names_the_seat =
-    match scoped with
-    | `Group slug -> FC.equal_module_addr (FC.Mod_group slug) swap.seat
-    | `Keeper name -> FC.equal_module_addr (FC.Mod_keeper name) swap.seat
-    | `All_keepers -> false
-  in
-  if not names_the_seat then (scoped, false)
-  else
-    match swap.occupant_name with
-    | Group_slug slug -> (`Group slug, false)
-    | Keeper_name name -> (`Keeper name, false)
-    | Goal_id _ | Tool_name _ | Addon_installation _ | Unnamed -> (scoped, true)
-
-let point swap = function
-  | Patchbay_signal.Before_tool { tool_filter = Some name } ->
-      let name, left = tool swap name in
-      (Patchbay_signal.Before_tool { tool_filter = Some name }, left)
-  | Patchbay_signal.After_tool { tool_filter = Some name } ->
-      let name, left = tool swap name in
-      (Patchbay_signal.After_tool { tool_filter = Some name }, left)
-  | ( Patchbay_signal.Before_tool { tool_filter = None }
-    | Patchbay_signal.After_tool { tool_filter = None }
-    | Patchbay_signal.Before_turn | Patchbay_signal.Before_transition ) as kept
-    ->
-      (kept, false)
-
-(* The handler names an Add-on installation and one of its tools. The tool
-   keeps its name, as the port of a cable does when its owner changes. *)
-let handler swap (handler : Patchbay_signal.addon_tool_ref) =
-  let (run_id, installation_id), left =
-    installation swap (handler.run_id, handler.installation_id)
-  in
-  ({ handler with run_id; installation_id }, left)
-
 let optional swap_one = function
   | None -> (None, false)
   | Some value ->
@@ -212,7 +148,7 @@ let utility swap (id, (spec : Patchbay_signal.utility_spec)) :
              branches)
       in
       ((id, `Switch branches), List.concat places)
-  | (`Join _ | `Fusion_seat _) as kept -> ((id, kept), [])
+  | `Fusion_seat _ as kept -> ((id, kept), [])
 
 let cable swap (cable : Patchbay_signal.cable) =
   let when_, filter_left = filter swap cable.filter in
@@ -224,19 +160,6 @@ let cable swap (cable : Patchbay_signal.cable) =
     ; gate = gated
     }
   , at (Cable_filter cable.id) filter_left @ at (Cable_gate cable.id) gate_left )
-
-let insert swap (insert : Patchbay_signal.insert_binding) =
-  let target_scope, scope_left = scope swap insert.target_scope in
-  let pointed, point_left = point swap insert.point in
-  let handler_addon, handler_left =
-    optional (handler swap) insert.handler_addon
-  in
-  let gated, gate_left = optional (gate swap) insert.gate in
-  ( { insert with target_scope; point = pointed; handler_addon; gate = gated }
-  , at (Insert_scope insert.id) scope_left
-    @ at (Insert_point insert.id) point_left
-    @ at (Insert_handler insert.id) handler_left
-    @ at (Insert_gate insert.id) gate_left )
 
 let once addrs =
   List.rev
@@ -252,7 +175,6 @@ let rewrite swap (doc : Patchbay_toml.patch_doc) =
     List.split (List.map (utility swap) doc.utilities)
   in
   let cables, in_cables = List.split (List.map (cable swap) doc.cables) in
-  let inserts, in_inserts = List.split (List.map (insert swap) doc.inserts) in
   ( { doc with
       mounted = once (List.map (addr swap) doc.mounted)
     ; bays =
@@ -262,9 +184,8 @@ let rewrite swap (doc : Patchbay_toml.patch_doc) =
           doc.bays
     ; utilities
     ; cables
-    ; inserts
     }
-  , List.concat in_utilities @ List.concat in_cables @ List.concat in_inserts )
+  , List.concat in_utilities @ List.concat in_cables )
 
 let reseat ~seat ~occupant (doc : Patchbay_toml.patch_doc) =
   if FC.equal_module_addr seat occupant then Ok doc

@@ -428,7 +428,8 @@ let prepare_transfer base_path =
   transfer
 
 let empty_history : P.transfer_history =
-  { retained_verdict = (fun _ -> Ok P.No_record); schedule_receipt = (fun ~occurrence_id:_ -> Ok None) }
+  { retained_verdict = (fun _ -> Ok P.No_record); schedule_receipt = (fun ~occurrence_id:_ -> Ok None)
+  ; source_finished = (fun _ -> Ok false) }
 
 let place ?(history = empty_history) base_path (transfer : P.accepted_transfer) =
   P.project_accepted_transfer_guarded_result ~history
@@ -501,7 +502,7 @@ let test_invalid_schedule_times () =
       { post_id=occurrence_id; urgency=Normal; arrived_at=1.
       ; payload=Schedule_due { occurrence_id; schedule_instance_id="instance"
           ; schedule_id="schedule"; due_at; title=None; message="wake"
-          ; payload_digest="digest"; result_delivery=None; patchbay=None } } in
+          ; payload_digest="digest"; result_delivery=None } } in
     let set time =
       ok (P.update_result ~base_path ~keeper_name (fun _ -> Q.enqueue Q.empty (schedule time))) in
     set Float.infinity;

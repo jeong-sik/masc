@@ -1,5 +1,5 @@
 (** Runtime signal algebra for the MASC patchbay: trigger facts and
-    envelopes, cable routing options, inserts, gates, and patch graph
+    envelopes, cable routing options, gates, and patch graph
     validation ([RFC-a-patch-cable-connects-named-jacks-across-modules]).
 
     Module addresses, ports, jacks, payload references, wake modes and
@@ -48,13 +48,34 @@ val equal_goal_phase : goal_phase -> goal_phase -> bool
 val goal_phase_to_string : goal_phase -> string
 val goal_phase_of_string : string -> goal_phase option
 
-type fusion_result = Fusion_settled | Fusion_degraded
+(** A moment of one approval request: a Keeper's call starts waiting for a
+    decision, or the decision is made. *)
+type approval_moment =
+  | Approval_requested
+  | Approval_approved
+  | Approval_rejected
+
+val all_of_approval_moment : approval_moment list
+(** Every constructor once, in declaration order. *)
+
+val approval_moment_to_string : approval_moment -> string
+(** ["requested"], ["approved"], ["rejected"]. *)
+
+val approval_moment_of_string : string -> approval_moment option
 
 type trigger_fact =
   | Tool_called of { tool_name : string }
   | Tool_succeeded of { tool_name : string }
   | Tool_failed of { tool_name : string }
   | Turn_closed
+  | Approval of { moment : approval_moment; tool_name : string }
+      (** [tool_name] is the name the approval request carries for the call
+          that waits, the one the approval list shows. For a call the Gate
+          admits by operation it is the operation ([tool_execute],
+          [filesystem_write], [network_read] and the like), not the name of
+          the tool the model called; for a tool the Gate is asked about by
+          name it is that name. A [tool:<name>] filter compares it as it
+          compares a tool event's name. *)
   | Task_submitted
   | Task_created
   | Task_transitioned of task_transition
@@ -66,11 +87,21 @@ type trigger_fact =
     }
   | Addon_output_committed of { output_id : string }
   | Addon_action_completed of { action_id : string }
-  | Fusion_finished of { result : fusion_result; subject : Patchbay_first_class.payload_ref option }
   | Schedule_tick of { keeper_name : string; message : string }
+      (** An occurrence of a schedule came due for [keeper_name], with the
+          message the schedule holds for it. Only a cable into that Keeper's
+          inbox takes it. *)
   | Group_all_idle
-  | Patch_stalled of Patchbay_first_class.payload_ref option
-  | Barrier_released of Patchbay_first_class.payload_ref option
+  | Board_post_published
+  | Board_comment_published
+  | Board_upvoted
+      (** A Board post was written, a comment was added under one, a post
+          got an upvote. A vote on a comment, a downvote, a reaction and an
+          edit are no event. *)
+  | Fusion_settled
+  | Fusion_degraded
+      (** A deliberation a cable started at [fusion:<preset>.in.deliberate]
+          ended: with a judge's synthesis, or without one. *)
 
 val schedule_tick_of_fact : trigger_fact -> (string * string) option
 (** [(keeper_name, message)] of a schedule tick; [None] for every other fact. *)
@@ -79,20 +110,6 @@ val trigger_fact_to_string : trigger_fact -> string
 (** One label per fact for logs and projections; a tool, output or action
     name follows a [':']. *)
 
-val trigger_fact_of_string : string -> trigger_fact option
-(** Reads back a label {!trigger_fact_to_string} wrote. The label leaves out
-    a verdict's producer and a derived event's typed subject, so these read
-    back with [None]. Schedule ticks read back with empty target and message.
-    Durable envelopes use the full typed codec. Any other
-    string is [None]. *)
-
-type visit_recipient = Patchbay_task_input.visit_recipient = Keeper_visit of string | Stall_visit of string
-type cable_visit = Patchbay_task_input.cable_visit = { patch_id : string; cable_id : string; recipient : visit_recipient }
-type causal_root = Patchbay_task_input.causal_root = { root_event_id : string; revision_digest : string; visits : cable_visit list }
-(** The committed upstream occurrence and revision. A traversal names a
-    cable and its admitted Keeper or its stalled destination. Carry creates
-    no active Keeper visit. Distinct input paths may share the same root. *)
-
 type trigger_envelope = {
   event_id : string;
   source : Patchbay_first_class.module_addr;
@@ -100,19 +117,10 @@ type trigger_envelope = {
   fact : trigger_fact;
   refs : Patchbay_first_class.payload_ref list;
   actor : string option;
-  causes : causal_root list;
-  (** Inputs actually admitted to the producing turn. An empty list means no
-      upstream cause was observed. Business payload references stay separate. *)
 }
 
 val is_webhook_event_id : string -> bool
 (** Recognize a canonical webhook event identifier. Evidence access still requires its own grant. *)
-
-val is_addon_action_terminal : trigger_envelope -> bool
-val is_fusion_terminal : trigger_envelope -> bool
-
-val is_native_terminal : trigger_envelope -> bool
-(** A native producer can retain this output until its downstream receivers acknowledge. *)
 
 type gate_condition =
   | Gate_const of bool
@@ -122,17 +130,9 @@ type gate_condition =
   | Gate_all of gate_condition list
   | Gate_not of gate_condition
 
-type insert_point =
-  | Before_turn
-  | Before_tool of { tool_filter : string option }
-  | After_tool of { tool_filter : string option }
-  | Before_transition
-
-type insert_decision =
-  | Insert_continue
-  | Insert_inject_context of Patchbay_first_class.payload_ref list
-  | Insert_refuse of { reason : string }
-  | Insert_require_approval of { reason : string }
+val gate_never_opens : gate_condition -> bool
+(** [true] when the condition's constants alone shut it, whatever a Goal's
+    phase, a group's idle members or the approval queue say. *)
 
 type cable_filter =
   | Filter_any
@@ -151,26 +151,6 @@ type cable = {
   gate : gate_condition option;
 }
 
-type addon_tool_ref = {
-  run_id : string;
-  installation_id : string;
-  tool_name : string;
-}
-
-type insert_scope =
-  [ `All_keepers
-  | `Group of Patchbay_first_class.slug
-  | `Keeper of string
-  ]
-
-type insert_binding = {
-  id : string;
-  target_scope : insert_scope;
-  point : insert_point;
-  handler_addon : addon_tool_ref option;
-  gate : gate_condition option;
-}
-
 type fusion_seat_role =
   | Fusion_input | Fusion_panel of string | Fusion_first_judge of string
   | Fusion_final_judge | Fusion_output
@@ -185,19 +165,29 @@ val fusion_seat : preset:Patchbay_first_class.slug -> Fusion_seat_graph.node -> 
 val fusion_seat_fields : fusion_seat_role -> string * string option
 
 type utility_spec =
-  [ `Join of string list
-  | `Fusion_seat of fusion_seat
+  [ `Fusion_seat of fusion_seat
   | `Gate of gate_condition
   | `Switch of (string * cable_filter) list
   ]
 
 val utility_kind_of_spec : utility_spec -> Patchbay_first_class.utility_kind
-(** The jack shape of a utility: its slots or branch names, without the gate
+(** The jack shape of a utility: its branch names, without the gate
     condition or the branch filters. *)
 
 val utility_out_ports : utility_spec -> Patchbay_first_class.out_port list
-(** The ports a utility passes things on from: [out.fire] of a Join or a
-    Gate, and [out.branch:<name>] for each branch of a Switch. *)
+(** The ports a utility passes things on from: [out.fire] of a Gate or a
+    Fusion seat, and [out.branch:<name>] for each branch of a Switch. *)
+
+(** The two jacks a cable joins. A cable id names whichever cable holds it
+    in its patch: an end can be moved under the same id, and a removed
+    cable's id can be given to a new one. The ends say which cable it was. *)
+type cable_ends = {
+  from_end : Patchbay_first_class.out_jack;
+  to_end : Patchbay_first_class.in_jack;
+}
+
+val ends_of_cable : cable -> cable_ends
+val equal_cable_ends : cable_ends -> cable_ends -> bool
 
 val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
 (** The dedicated ports a fact fires, [Out_all] apart. A Goal moving to
@@ -206,8 +196,7 @@ val out_ports_of_fact : trigger_fact -> Patchbay_first_class.out_port list
     [Out_goal_criterion_reviewed]. *)
 
 val out_port_matches_fact : Patchbay_first_class.out_port -> trigger_fact -> bool
-(** [Out_all] matches every fact except [Patch_stalled], which matches
-    [Out_stalled] alone. Any other port matches the facts whose
+(** [Out_all] matches every fact. Any other port matches the facts whose
     {!out_ports_of_fact} name it. [Out_switch_branch _] matches none:
     [Patchbay_engine] forwards a switch branch itself. *)
 
@@ -220,21 +209,31 @@ val heard_at :
 
 val filter_matches_envelope : cable_filter -> trigger_envelope -> bool
 
-val payload_ref_digest : Patchbay_first_class.payload_ref -> string
-(** Deterministic, length-prefixed digest segment for a single payload
-    reference (collision-free across [':'], ['@'], and ['|']), shared by
-    {!envelope_revision_digest} and causal root matching. *)
+(** Whether an event's producer read the Goals its Task is linked to. A
+    producer that could not read them sends the event with no Goal pointer
+    and says so. *)
+type goal_links =
+  | Goal_links_read
+  | Goal_links_unread
+
+(** What a cable's filter says of an event. *)
+type filter_reading =
+  | Filter_passes
+  | Filter_stops
+  | Filter_needs_goal_links
+      (** The filter asks for a Goal pointer, the event carries none that
+          passes it, and its producer did not read the Task's Goal links: the
+          pointer the filter asks for may be missing. *)
+
+val read_filter :
+  goal_links:goal_links -> cable_filter -> trigger_envelope -> filter_reading
+(** {!filter_matches_envelope}, with the events the filter cannot decide told
+    apart from the events it stops. *)
 
 val envelope_revision_digest : trigger_envelope -> string
 (** Deterministic, length-prefixed digest representing the committed revisions
-    an envelope carries (collision-free across [':'], ['@'], and ['|']), used
-    for Sample & Hold feedback loop progression. Uses committed [refs] when
-    present; otherwise, for ref-less envelopes with causal ancestors, uses the
-    unique [(root_event_id, revision_digest)] identities in [causes] (ignoring
-    traversal visits) so repeated ref-less deliveries of the same causal work
-    into turnless targets or carry cables engage Sample & Hold; for independent
-    ref-less occurrences with empty [causes], falls back to the occurrence
-    [event_id]. *)
+    referenced by an envelope (collision-free across [':'], ['@'], and ['|']).
+    It names the revision an Add-on action or a Fusion request was made for. *)
 
 val cable_edge : cable -> Patchbay_bay_layout.cable_edge
 (** The cable as the layout and the turnless-cycle check read it. *)
@@ -249,7 +248,6 @@ type validation_error =
   | Duplicate_cable_id of string
   | Invalid_steer_route of string
   | Duplicate_utility_id of string
-  | Invalid_join_slots of { utility_id : string; reason : string }
   | Invalid_switch_branches of { utility_id : string; reason : string }
   | Invalid_jack of {
       cable_id : string;
@@ -281,10 +279,3 @@ val validate_graph :
     {!Patchbay_first_class}'s; this function adds the cable id and the filter.
     Cycles across patches are {!Patchbay_first_class.validate_turnless_cycles}
     over {!patch_edges} of every enabled patch. *)
-
-val merge_causal_roots : causal_root list -> causal_root list
-(** One value per event id and revision, with the union of its visited edges.
-    An unvisited copy never erases a path an existing copy already traversed. *)
-
-val derived_output_causes : parents:causal_root list -> event_id:string -> revision_digest:string -> causal_root list
-(** Preserve each input root and give the new output their combined cable visits. *)

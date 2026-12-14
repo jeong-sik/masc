@@ -15,23 +15,21 @@ let inbound_mode_rank = function
   | Coalesce -> 2
 ;;
 
-let scheduled_cue (stimulus : Keeper_event_queue.stimulus) urgency =
-  let immediate = match urgency with
-    | Keeper_event_queue.Immediate -> true
-    | Normal | Low -> false in
-  match Keeper_event_queue.scheduled_wake stimulus with
-  | Some ({ patchbay = Some receipt; _ } as wake) ->
-      Patchbay_wake_laws.Cue.notice immediate
-        (fun () -> Keeper_stimulus_wake_policy.exact_occurrence stimulus wake)
-        (Patchbay_engine.steering_output receipt)
-      |> Option.map (fun output -> output, receipt.event.event_id)
-  | Some _ | None -> None
+(* The add-on output a [steer] cable delivered, with the row's event id. Only
+   the patchbay writes this, so no other row and no priority claims it. An
+   operator transfer moves the row to another Keeper with its cue. *)
+let steering_cue (stimulus : Keeper_event_queue.stimulus) =
+  match Keeper_event_queue.patchbay_event stimulus with
+  | Some { pe_cue = Some cue; pe_event_id; _ } -> Some (cue, pe_event_id)
+  | Some { pe_cue = None; _ } | None -> None
 ;;
 
-let mode_of_input urgency (payload : Keeper_event_queue.stimulus_payload) cue =
-  match urgency, payload with
-  | ( ( Keeper_event_queue.Immediate | Normal | Low ), Keeper_event_queue.Schedule_due _ ) ->
-      if Option.is_some cue then Steer else FollowUp
+let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus)
+  : inbound_queue_mode
+  =
+  match Keeper_stimulus_wake_policy.effective_urgency stimulus, stimulus.payload with
+  | ( Keeper_event_queue.Immediate
+    , Keeper_event_queue.Patchbay_event { pe_cue = Some _; _ } ) -> Steer
   | ( Keeper_event_queue.Immediate
     , ( Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Connector_attention _
@@ -48,11 +46,16 @@ let mode_of_input urgency (payload : Keeper_event_queue.stimulus_payload) cue =
       | Keeper_event_queue.Fusion_completed _
       | Keeper_event_queue.Composition_completed _
       | Keeper_event_queue.Owned_job_completed _
+      | Keeper_event_queue.Schedule_due _
       | Keeper_event_queue.Bootstrap ) ) -> FollowUp
   | ( Keeper_event_queue.Immediate
     , ( Keeper_event_queue.Board_routing_pending _
       | Keeper_event_queue.Board_attention _
-      | Keeper_event_queue.Task_outcome _ ) ) -> FollowUp
+      | Keeper_event_queue.Task_outcome _
+      (* A [now] cable: due work that runs after the active turn, as a due
+         schedule does. [Steer] would tell a conversation turn to conclude;
+         only a [steer] cable's row asks for that (above). *)
+      | Keeper_event_queue.Patchbay_event _ ) ) -> FollowUp
   | ( (Keeper_event_queue.Normal | Keeper_event_queue.Low)
     , ( Keeper_event_queue.Workspace_message _
       | Keeper_event_queue.Connector_attention _
@@ -63,12 +66,33 @@ let mode_of_input urgency (payload : Keeper_event_queue.stimulus_payload) cue =
       | Keeper_event_queue.Board_attention _
       | Keeper_event_queue.Completion_authority_rejected _
       | Keeper_event_queue.Task_cancelled _
-      | Keeper_event_queue.Task_outcome _ ) ) -> Coalesce
+      | Keeper_event_queue.Task_outcome _
+      (* An [at_tick] or [carry] cable waits for the tick or the periodic
+         boundary. [FollowUp] would open a cycle as soon as this turn ends. *)
+      | Keeper_event_queue.Patchbay_event _ ) ) -> Coalesce
 ;;
 
-let inbound_mode_of_stimulus (stimulus : Keeper_event_queue.stimulus) =
-  let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
-  mode_of_input urgency stimulus.payload (scheduled_cue stimulus urgency)
+(* Retained rows that fail static input validation must not keep asking
+   for another cycle. Intake rechecks all live authorities separately. *)
+let usable_wake_input stimulus =
+  Keeper_event_queue_time.finite stimulus
+  && Result.is_ok (Keeper_verdict_input.check stimulus)
+;;
+
+let follows_up_at_once stimulus =
+  usable_wake_input stimulus
+  &&
+  match inbound_mode_of_stimulus stimulus with
+  | Steer | FollowUp -> true
+  | Coalesce -> false
+;;
+
+let wakes_at_tick (stimulus : Keeper_event_queue.stimulus) =
+  usable_wake_input stimulus
+  &&
+  match Keeper_stimulus_wake_policy.effective_urgency stimulus with
+  | Keeper_event_queue.Immediate | Keeper_event_queue.Normal -> true
+  | Keeper_event_queue.Low -> false
 ;;
 
 type row =
@@ -104,37 +128,45 @@ let receipt_id_of_payload : Keeper_event_queue.stimulus_payload -> string option
   | Keeper_event_queue.Delegate_completed _
   | Keeper_event_queue.Composition_completed _
   | Keeper_event_queue.Owned_job_completed _
-  | Keeper_event_queue.Task_outcome _ -> None
+  | Keeper_event_queue.Task_outcome _
+  | Keeper_event_queue.Patchbay_event _ -> None
 ;;
 
-let preview (stimulus : Keeper_event_queue.stimulus) cue =
+let cue_for_preview stimulus =
+  match Keeper_stimulus_wake_policy.effective_urgency stimulus with
+  | Immediate -> steering_cue stimulus
+  | Normal | Low -> None
+;;
+
+let preview_arrival (selection : Keeper_event_queue_state.pending_selection) =
+  (* The patchbay stamps a row with the time its pass began, which can
+     predate this run even when the row reached the queue during it. Only the
+     diagnostic preview uses the observed time. Keep the source, dispatch
+     priority, selection fence and ACK untouched. *)
+  match selection.first_admitted_at with
+  | Some observed when Option.is_some (cue_for_preview selection.source) -> observed
+  | Some _ | None -> selection.source.arrived_at
+;;
+
+let preview (stimulus : Keeper_event_queue.stimulus) =
   let line = Keeper_reaction_ledger.stimulus_payload_preview stimulus.payload in
-  match cue with
+  match cue_for_preview stimulus with
   | None -> line
-  | Some ((installation, output), event_id) ->
+  | Some ((cue : Keeper_event_queue.patchbay_cue), event_id) ->
       let evidence = if Patchbay_signal.is_webhook_event_id event_id
         then " webhook_event_id=" ^ event_id else "" in
       Printf.sprintf "%s add-on=%S output=%S%s. Check the current state before acting."
-        line installation output evidence
+        line cue.cue_installation_id cue.cue_output_id evidence
 ;;
 
-(* A scheduler tick can predate the run that sees its cue. Only the preview
-   uses the observed arrival. Compute one occurrence decision for visibility,
-   priority and rendering. Never change the source, selection fence or ACK. *)
-let row_after ~run_started_at (selection : Keeper_event_queue_state.pending_selection) =
-  let stimulus = selection.source in
-  let urgency = Keeper_stimulus_wake_policy.effective_urgency stimulus in
-  let cue = scheduled_cue stimulus urgency in
-  let arrived_at = Patchbay_wake_laws.Cue.arrival cue selection.first_admitted_at stimulus.arrived_at in
-  if arrived_at > run_started_at then
-    Some { arrival = selection.arrival
-         ; urgency
-         ; mode = mode_of_input urgency stimulus.payload cue
-         ; arrived_at
-         ; preview = preview stimulus cue
-         ; receipt_id = receipt_id_of_payload stimulus.payload
-         }
-  else None
+let row_of_selection (selection : Keeper_event_queue_state.pending_selection) =
+  { arrival = selection.arrival
+  ; urgency = Keeper_stimulus_wake_policy.effective_urgency selection.source
+  ; mode = inbound_mode_of_stimulus selection.source
+  ; arrived_at = preview_arrival selection
+  ; preview = preview selection.source
+  ; receipt_id = receipt_id_of_payload selection.source.payload
+  }
 ;;
 
 let compare_arrival (left : row) (right : row) =
@@ -158,10 +190,9 @@ let next_round ~run_started_at ~shown selections =
   let unseen =
     selections
     |> List.filter (fun (selection : Keeper_event_queue_state.pending_selection) ->
-      (selection.source.arrived_at > run_started_at ||
-       Option.fold ~none:false ~some:(fun t -> t > run_started_at) selection.first_admitted_at)
+      preview_arrival selection > run_started_at
       && not (List.exists (Int64.equal selection.arrival) shown))
-    |> List.filter_map (row_after ~run_started_at)
+    |> List.map row_of_selection
     |> List.sort compare_arrival
   in
   let listed, later = take max_rows_per_round unseen in

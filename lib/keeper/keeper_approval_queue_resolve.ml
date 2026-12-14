@@ -397,35 +397,51 @@ let resolve_with_policy
   match claim with
   | Error _ as error -> error
   | Ok () ->
-    Fun.protect
-      ~finally:(fun () -> release_resolution_claim id)
-      (fun () ->
-         match journal_resolution ~base_path ~id ~decision ~source ~remember_rule
-                 ~rule_expires_at ~created_by with
-         | Error _ as error -> error
-         | Ok (Newly_journaled delivery) ->
-           notify_waiting_approval ~source:Approval_count delivery.entry;
-           let resolution_receipts =
-             match record_journaled_resolution delivery with
-             | Keeper_approval.Audit.Resolved_append_attempted receipt -> [ receipt ]
-             | Keeper_approval.Audit.Resolved_row_already_present -> []
-           in
-           (match complete_delivery ~occasion:First_commit delivery with
-            | Error _ as error -> error
-            | Ok result ->
-              Ok
-                { result with
-                  audit_receipts = result.audit_receipts @ resolution_receipts
-                })
-         | Ok (Previously_journaled delivery) ->
-           let same_request =
-             approval_decision_equal decision delivery.decision
-             && source = delivery.source
-             && remember_rule = delivery.remember_rule
-             && rule_expires_at = delivery.rule_expires_at
-             && created_by = delivery.created_by
-           in
-           if same_request
-           then complete_delivery ~occasion:Same_request_resubmitted delivery
-           else Error (Already_resolved id))
+    let result, journaled_now =
+      Fun.protect
+        ~finally:(fun () -> release_resolution_claim id)
+        (fun () ->
+           match journal_resolution ~base_path ~id ~decision ~source ~remember_rule
+                   ~rule_expires_at ~created_by with
+           | Error _ as error -> error, None
+           | Ok (Newly_journaled delivery) ->
+             notify_waiting_approval ~source:Approval_count delivery.entry;
+             let resolution_receipts =
+               match record_journaled_resolution delivery with
+               | Keeper_approval.Audit.Resolved_append_attempted receipt -> [ receipt ]
+               | Keeper_approval.Audit.Resolved_row_already_present -> []
+             in
+             let result =
+               match complete_delivery ~occasion:First_commit delivery with
+               | Error _ as error -> error
+               | Ok result ->
+                 Ok
+                   { result with
+                     audit_receipts = result.audit_receipts @ resolution_receipts
+                   }
+             in
+             result, Some delivery
+           | Ok (Previously_journaled delivery) ->
+             let same_request =
+               approval_decision_equal decision delivery.decision
+               && source = delivery.source
+               && remember_rule = delivery.remember_rule
+               && rule_expires_at = delivery.rule_expires_at
+               && created_by = delivery.created_by
+             in
+             ( (if same_request
+                then complete_delivery ~occasion:Same_request_resubmitted delivery
+                else Error (Already_resolved id))
+             , None ))
+    in
+    (* The decision was journaled above, once, and is told here, once: after
+       the Keeper that asked has been served and the claim released, so what
+       the observer does neither delays that Keeper's wake nor loses it. It is
+       told whatever the delivery answered, since the decision stands either
+       way. A repeated delivery is not a new decision and tells nothing. *)
+    (match journaled_now with
+     | Some delivery ->
+       tell_approval_moment (Approval_decided delivery.decision) delivery.entry
+     | None -> ());
+    result
 ;;

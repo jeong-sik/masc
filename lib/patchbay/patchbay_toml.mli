@@ -27,7 +27,6 @@ type patch_doc = {
           bottom. A module a bay names needs no entry in [mounted]. *)
   utilities : (Patchbay_first_class.slug * Patchbay_signal.utility_spec) list;
   cables : Patchbay_signal.cable list;
-  inserts : Patchbay_signal.insert_binding list;
 }
 
 val validate_patch_id : string -> (string, string) result
@@ -66,12 +65,12 @@ val has_operator_authority_cable : patch_doc -> bool
 
 val parse_toml : id:string -> string -> (patch_doc, parse_error) result
 (** Strictly parse a patch TOML document via [Otoml_strings.parse], enforcing:
-    - only [[patch]], [[[utilities]]], [[[cables]]], and [[[inserts]]] top-level keys;
+    - only [[patch]], [[[utilities]]], [[[cables]]] and [[[bays]]] top-level keys;
     - no unknown keys inside any table and no embedded [id] in [[patch]];
     - jack strings as {!Patchbay_first_class.parse_out_jack} and
       {!Patchbay_first_class.parse_in_jack} read them;
-    - [[[inserts]]] non-empty or any [in.act:<action_id>] or [in.deliberate]
-      cable requires [operator_authority = true];
+    - any [in.act:<action_id>] or [in.deliberate] cable requires
+      [operator_authority = true];
     - static graph validity via {!Patchbay_signal.validate_graph}. *)
 
 val to_toml_string : patch_doc -> string
@@ -95,21 +94,19 @@ val authorize_write :
   (unit, auth_error) result
 (** Enforce 2-tier authority:
     - [Keeper _] cannot modify a patch whose [existing] version has
-      [operator_authority = true], non-empty [inserts], or any
-      [in.act:<action_id>] or [in.deliberate] cable;
-    - [Keeper _] cannot set [operator_authority = true], include any
-      [[[inserts]]] bindings, or wire any [in.act:<action_id>] or
+      [operator_authority = true] or any [in.act:<action_id>] or
       [in.deliberate] cable;
+    - [Keeper _] cannot set [operator_authority = true] or wire any
+      [in.act:<action_id>] or [in.deliberate] cable;
     - any caller (including [Operator]) must set [operator_authority = true]
-      when [candidate.inserts <> []] or {!has_operator_authority_cable}
-      [candidate]. *)
+      when {!has_operator_authority_cable} [candidate]. *)
 
 val authorize_delete :
   caller:caller ->
   existing:patch_doc ->
   (unit, auth_error) result
-(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true],
-    [existing.inserts <> []], or {!has_operator_authority_cable} [existing]. *)
+(** Refuse [Keeper _] deletion when [existing.operator_authority] is [true]
+    or {!has_operator_authority_cable} [existing]. *)
 
 val patches_dir : config_root:string -> string
 val patch_file_path : config_root:string -> id:string -> string
@@ -118,6 +115,12 @@ type refused_reason =
   | Refused_dir_error
   | Refused_invalid_filename
   | Refused_io_error
+      (** The file is there and could not be read. Nothing says what is in
+          it. *)
+  | Refused_not_regular_file
+      (** A folder, a link or another kind of file stands where a patch file
+          is read from. Reading it again says the same, so it is refused as
+          a file that does not parse is. *)
   | Refused_invalid_toml
   | Refused_invalid_schema
   | Refused_invalid_graph
@@ -164,8 +167,8 @@ val unproduced_cable_to_string : unproduced_cable -> string
 val validate_produced_cables :
   patch_doc -> (unit, unproduced_cable list) result
 (** Return [Error _] listing each cable in [doc.cables] whose [from_jack] has no
-    runtime producer, stall notice, or declared utility output (for example
-    [tool:<name>.out.called] or any [board:*] output). *)
+    runtime producer and is not a declared utility output
+    ({!Patchbay_producer.has_runtime_source}). *)
 
 (** The disk step {!save_atomic} could not finish. *)
 type storage_step =
@@ -177,11 +180,10 @@ type storage_step =
 (** Why {!save_atomic} did not write. *)
 type save_error =
   | Save_rejected of string
-      (** The patch: its id, name, authority, declared [[[inserts]]], graph,
-          a canonical round-trip or a cross-patch cycle. *)
+      (** The patch: its id, name, authority, graph, a canonical round-trip,
+          a cross-patch cycle or a self-running loop. *)
   | Save_unproduced_cables of unproduced_cable list
-      (** One or more cables start from an out jack that has no runtime
-          producer (dead cable). *)
+      (** One or more cables start from an out jack that no producer rings. *)
   | Save_storage_failed of { step : storage_step; detail : string }
       (** The disk. [detail] is the system error and names host paths, some
           of them escaped by [Printexc]; only the operator may read it. *)
@@ -190,6 +192,7 @@ val save_atomic :
   config_root:string ->
   caller:caller ->
   existing:patch_doc option ->
+  group_members:(Patchbay_first_class.slug -> string list) ->
   patch_doc ->
   (unit, save_error) result
 (** Validate patch id, 2-tier authority, static graph, source-jack runtime
@@ -201,12 +204,13 @@ val save_atomic :
     existing peer with the same [id] so every entry carries a distinct
     [patch_id]), before creating directories or writing atomically via
     [Fs_compat.save_file_atomic]. A cycle among peers alone does not refuse
-    the save. A patch that declares [[[inserts]]] is refused with
-    [Save_rejected], after the authority check: nothing runs them until
-    RFC-a-patch-cable Stage 3. A patch with any dead/unproduced cable is
-    refused with [Save_unproduced_cables], after static graph validation.
-    {!parse_toml} and {!scan_dir} still read pre-existing files on disk. When
-    [doc.enabled = false], union-graph cycle validation is skipped so callers
-    can disable a patch to break an offline cycle; a patch that declares
-    [[[inserts]]] or dead cables is disabled by deleting it or by saving it
-    without them. *)
+    the save. A patch with a cable that starts from an out jack no producer
+    rings is refused with [Save_unproduced_cables], after the graph check.
+    When [doc.enabled = false], union-graph cycle validation is skipped so
+    callers can disable a patch to break an offline cycle.
+
+    An enabled patch is also refused when one of its cables is on a loop that
+    turns with no Keeper choosing a step ({!Patchbay_loop.loop_through}),
+    read with the same enabled peers. [group_members group] is the names of
+    the Keepers in [group] now: a cable into a group's jack counts as a
+    delivery to each. The error names the loop's cables in order. *)

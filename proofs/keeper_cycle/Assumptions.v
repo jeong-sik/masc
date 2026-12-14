@@ -14,10 +14,10 @@ Print Assumptions skip_iff.
 Print Assumptions runs_iff.
 Print Assumptions output_distinct.
 Print Assumptions schedule_once.
-Print Assumptions approval_carried_iff.
+Print Assumptions carried_iff.
 Print Assumptions suppression_preserves_requested_work.
 Print Assumptions deferred_resumes_without_tick.
-Print Assumptions approval_waits_for_boundary.
+Print Assumptions carried_waits_for_boundary.
 Print Assumptions Composition.now_to_one_duty.
 Print Assumptions Composition.simultaneous_reaction.
 Print Assumptions Composition.suppressed_reaction.

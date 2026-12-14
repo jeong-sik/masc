@@ -828,7 +828,7 @@ let render_direct_context ~current_task
     Direct_context.prepare ~direct_input_source:None ~active_goal_summaries:(Ok [])
       ~current_task ~workspace_memory ~wiki_contents ~lane_updates
       ~approval_authority_text ~recent_direct_conversation_text ~worktree_text
-      ~telemetry_feedback_text ~turn_instructions_text ~carry_text:"" () in
+      ~telemetry_feedback_text ~turn_instructions_text () in
   Direct_context.project prepared ~workspace_memory_access
 
 let test_other_held_task_ids_follow_primary_ownership () =
@@ -982,7 +982,7 @@ let test_direct_turn_has_no_synthetic_task_context () =
       ~recent_direct_conversation_text:"recent owner message"
       ~worktree_text:""
       ~telemetry_feedback_text:""
-      ~turn_instructions_text:"" ~carry_text:"" ()
+      ~turn_instructions_text:"" ()
   in
   let module Layers = Masc.Keeper_context_layers in
   let partition = Direct_context.project_partition prepared ~workspace_memory_access:None in
@@ -992,44 +992,6 @@ let test_direct_turn_has_no_synthetic_task_context () =
   let _goals, remainder = Layers.partition_layer Active_goals partition in
   check string "non-task remainder and its original separator remain exact"
     "\n\nrecent owner message" (Layers.text remainder)
-
-(* A chat turn's carry block follows the direct turn's text in a section of
-   its own. A resumed session is sent that section on every resume, so a
-   block that reads like one the session holds still reaches the model. *)
-let test_direct_turn_carry_is_its_own_section () =
-  let carry =
-    "--- Since your last turn ---\n\
-     - Task task-42 was submitted for verification by ana."
-  in
-  let prepared =
-    Direct_context.prepare
-      ~direct_input_source:None
-      ~active_goal_summaries:(Ok [])
-      ~wiki_contents:Masc.Keeper_wiki_contents.Off
-      ~lane_updates:(Ok (`List []))
-      ~workspace_memory:Masc.Workspace_memory_ledger.Missing
-      ~current_task:Inputs.No_current_task
-      ~approval_authority_text:""
-      ~recent_direct_conversation_text:"recent owner message"
-      ~worktree_text:""
-      ~telemetry_feedback_text:""
-      ~turn_instructions_text:"" ~carry_text:carry ()
-  in
-  let module Layers = Masc.Keeper_context_layers in
-  let partition = Direct_context.project_partition prepared ~workspace_memory_access:None in
-  let _goals, partition = Layers.partition_layer Active_goals partition in
-  check string "the text puts the carry block after the direct turn's text"
-    ("\n\nrecent owner message\n\n" ^ carry) (Layers.text partition);
-  let carried, rest =
-    Layers.partition_source (Layers.Unattributed Layers.Patchbay_carry) partition
-  in
-  check string "the carry block is a section of its own" ("\n\n" ^ carry)
-    (Layers.text carried);
-  check string "the direct turn's text does not hold it" "\n\nrecent owner message"
-    (Layers.text rest);
-  check bool "a resumed session is sent it on every resume" true
-    (Layers.resend_on_resume (Layers.Unattributed Layers.Patchbay_carry)
-     = Layers.Sent_every_resume)
 
 let shared_reader_access ~offered ~deferred ~loader_alive =
   let tools = List.map (fun name -> Agent_core.Tool.create ~name
@@ -1356,8 +1318,7 @@ let test_shared_storage_reaches_direct_and_autonomous_turns_live () =
       ~shared_storage:alice_inputs.shared_storage
       ~lane_updates:(Ok (`List []))
       ~approval_authority_text:"" ~recent_direct_conversation_text:"owner msg"
-      ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:""
-      ~carry_text:"" () in
+      ~worktree_text:"" ~telemetry_feedback_text:"" ~turn_instructions_text:"" () in
   let direct_partition =
     Direct_context.project_partition direct_prepared ~workspace_memory_access:(Some discoverable) in
   let direct_text = Masc.Keeper_context_layers.text direct_partition in
@@ -1985,7 +1946,7 @@ let test_prepared_direct_context_keeps_original_work_and_request_routes () =
         ~recent_direct_conversation_text:conversation
         ~worktree_text:"ORIGINAL_WORKTREE\n"
         ~telemetry_feedback_text:"ORIGINAL_TELEMETRY\n"
-        ~turn_instructions_text:"  ORIGINAL_INSTRUCTIONS  " ~carry_text:"" () in
+        ~turn_instructions_text:"  ORIGINAL_INSTRUCTIONS  " () in
     let conversation = "  원래 질문의 답변 🐾\n원래 작업을 계속  " in
     let prepared = prepare ~task_id:"direct-original-task" ~conversation
         ~workspace_memory:memory ~wiki_contents:one_wiki_page in
@@ -2065,8 +2026,6 @@ let () =
             test_direct_turn_reuses_current_task_context;
           test_case "direct reply invents no task when none is held" `Quick
             test_direct_turn_has_no_synthetic_task_context;
-          test_case "direct reply carries the patchbay block in its own section" `Quick
-            test_direct_turn_carry_is_its_own_section;
           test_case "direct reply discovers shared proposal with source uncertainty" `Quick
             test_direct_turn_discovers_published_workspace_memory;
           test_case "workspace memory distinguishes briefing freshness and availability" `Quick

@@ -285,11 +285,15 @@ type transfer_history =
   { retained_verdict : Keeper_event_queue.stimulus -> (retained_verdict, string) result
   ; schedule_receipt : occurrence_id:string ->
       (Keeper_event_queue_state.projected_disposition_witness option, string) result
+  ; source_finished : Keeper_event_queue.stimulus -> (bool, string) result
   }
 (** [Forwarded_only] requires complete retained history and at least one
     matching transfer. [Incomplete_transfers] confirms the earlier handoff
     but a gap prevents a return until the ledger is repaired. [Delivered]
-    means completion or cancellation was confirmed. *)
+    means completion or cancellation was confirmed. [source_finished] is
+    whether the target's retained ledger shows it finished or cancelled the
+    source; a handover away from the target does not count, so a row can
+    return to it. *)
 
 val verdict_fingerprint : Keeper_event_queue.stimulus -> string
 (** Digest of a typed verdict without its urgency or arrival time.
@@ -712,7 +716,10 @@ val enqueue_stimulus_once_result :
   base_path:string -> keeper_name:string -> Keeper_event_queue.stimulus ->
   (enqueue_stimulus_result, string) result
 (** One-shot completion delivery under the owner lock. A same-source payload
-    conflict is rejected. Exact pending/outbox replays and consumed sources
+    conflict is rejected; two sources are one event when
+    {!Keeper_event_queue.admission_identity_equal} holds, so a
+    [Patchbay_event] delivered again with another wake is a replay, not a
+    conflict. Exact pending/outbox replays and consumed sources
     return [Already_present] only after strict snapshot durability is
     confirmed: by this call, or by an earlier strict commit in this process
     whose snapshot and transition WAL are still the files on disk. That replay

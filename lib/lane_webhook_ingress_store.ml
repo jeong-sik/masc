@@ -54,7 +54,7 @@ let envelope row =
     |> Result.map_error (fun errors -> String.concat ", " (List.map F.jack_error_to_string errors)) in
   let+ output_ref = pointer row in
   Patchbay_producer.envelope (Addon_output_committed
-    {event_id=row.event_id;parents=None;run_id=row.origin.run_id;installation_id=row.origin.installation_id;
+    {event_id=row.event_id;run_id=row.origin.run_id;installation_id=row.origin.installation_id;
      output_id=row.origin.output_id;output_ref})
 
 let sql_error ~operation ~detail = Storage_error (operation ^ ": " ^ detail)
@@ -292,18 +292,8 @@ let evidence ~decode ~config ~access ~event_id =
   match found with None -> Ok None | Some (row,body) ->
     let+ value = evidence_json ~decode row body in Some (row,value)
 
-let source_event_ids_of_parts ~event_id ~refs ~causes =
-  let original = if is_event_id event_id then [event_id] else [] in
-  let revisions = refs |> List.filter_map (fun (pointer:F.payload_ref) ->
-    if F.equal_payload_ref_kind pointer.kind F.Addon_output_ref
-    then Some (Patchbay_signal.payload_ref_digest pointer) else None) in
-  List.fold_left (fun ids (root:Patchbay_signal.causal_root) ->
-    if is_event_id root.root_event_id && List.mem root.revision_digest revisions
-    then root.root_event_id::ids else ids) original causes
-  |> List.sort_uniq String.compare
-
 let source_event_ids (event:Patchbay_signal.trigger_envelope) =
-  source_event_ids_of_parts ~event_id:event.event_id ~refs:event.refs ~causes:event.causes
+  if is_event_id event.event_id then [event.event_id] else []
 
 let resolve_ref ~decode ~config ~owns (reference:F.payload_ref) =
   if not (F.equal_payload_ref_kind reference.kind F.Addon_output_ref) then Ok None else

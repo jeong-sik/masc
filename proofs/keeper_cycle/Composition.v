@@ -58,18 +58,18 @@ Qed.
 
 Theorem approved_task_waits s auth :
   K.paused s = false -> K.requested s = false ->
-  K.approval_carried s = true -> K.proactive_enabled s = false ->
+  K.carried s = true -> K.proactive_enabled s = false ->
   H.task_verdict_wake_policy H.Ik_task_outcome_approved auth = H.Wp_carry /\
   (K.source s = K.Attention -> K.runs (K.decide s ([] : list A)) = false) /\
   (K.source s = K.Periodic ->
-    In K.Carry_approval (K.work (K.decide s ([] : list A)))).
+    In K.Serve_carried (K.work (K.decide s ([] : list A)))).
 Proof.
   intros P D C G.
-  destruct (@K.approval_waits_for_boundary A s P D C G) as [wait serve].
+  destruct (@K.carried_waits_for_boundary A s P D C G) as [wait serve].
   split; [apply (proj1 H.task_verdict_wake_policy_laws)|].
   split; intro W.
   - rewrite (wait W). reflexivity.
-  - apply K.approval_carried_iff. rewrite (serve W). auto.
+  - apply K.carried_iff. rewrite (serve W). auto.
 Qed.
 End Intake.
 

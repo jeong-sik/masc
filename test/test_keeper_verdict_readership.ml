@@ -68,7 +68,7 @@ let test_clock value () =
     {post_id=occurrence_id; urgency=Low; arrived_at=3.;
      payload=Schedule_due {occurrence_id; schedule_instance_id="instance"; schedule_id="schedule";
        due_at=value; title=None; message="wake"; payload_digest="digest";
-       result_delivery=None; patchbay=None}} in
+       result_delivery=None}} in
   let signal : Q.board_stimulus =
     {kind=Post_created; author="alice"; title="clock"; content="text"; hearth=None;
      updated_at=Some value; audience=Audience_discoverable} in

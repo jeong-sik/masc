@@ -206,8 +206,7 @@ type current_action =
 let current_receipt = function
   | Action_in_progress receipt | Action_publication_failed receipt -> receipt
 
-type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option;
-                       output_origin : Lane_addon_output_source.origin option }
+type queued_action = { receipt : Lane_addon_action.receipt; host_action : patchbay_host_action option }
 type action_origin =
   | Caller_action
   | Patchbay_action of { run_id : string; installation_id : string; action_id : string;
@@ -222,10 +221,9 @@ type entry = {
   (* An observation file already renamed into place that no binding names
      yet, with how its commit settles the lane state. It is never rewritten,
      and it is published only when a binding write names it (RFC
-     lane-addon-observation-commits-at-the-binding). *)
-  mutable held : (int * output * Lane_addon_output_source.t option * (Lifecycle.state -> Lifecycle.state)) option;
-  mutable output_requests : Lane_addon_output_source.t list;
-  mutable last_output_request : int option;
+     lane-addon-observation-commits-at-the-binding). With it go the output
+     ports whose rows it changes and the settle its commit applies. *)
+  mutable held : (int * output * string list * (Lifecycle.state -> Lifecycle.state)) option;
   mutable connection : owned_connection option; mutable stopping : bool;
   mutable cleanup_running : bool; changed : Eio.Condition.t; mutable wake : unit Eio.Promise.t;
   mutable resolver : unit Eio.Promise.u; mutable pending : observation_request;
@@ -252,7 +250,6 @@ type entry = {
   input_installations : string list;
   webhook_outputs : string list;
   action_queue : queued_action Queue.t;
-  named_observations : string Queue.t;
   mutable current_action : current_action option;
   mutable host_due : bool;
   mutable host_status : host_status;
@@ -976,26 +973,25 @@ let notify_commit m e =
   Workspace_dataset_event.announce_lane_addon
     ~instance_id:e.instance_id ~visibility:(visibility_to_json e.visibility)
 
-let output_request_observer = ref (fun ~base_path:_ ~instance_id:_ -> ())
-let output_request_accepted = ref (fun ~base_path:_ ~instance_id:_ ~sequence:_ -> false)
-let install_output_request_observer ~committed ~accepted =
-  output_request_observer := committed;
-  output_request_accepted := accepted
-let named_output_ids e =
+(* The outputs an observation fills. A webhook's output is filled by the
+   request it receives, and rings there. A package whose ports a binding
+   names (Lane_webhook_config.is_dynamic_port_package) fills none: each
+   binding's request rings its own output. *)
+let observed_outputs e =
   if Lane_webhook_config.is_dynamic_port_package e.package.id then []
-  else List.map fst e.package.outputs |> List.filter (fun id -> not (List.mem id e.webhook_outputs))
+  else List.filter (fun (id, _) -> not (List.mem id e.webhook_outputs)) e.package.outputs
 
 let observation_committed_observer =
   ref (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ())
 let install_observation_committed_observer observer = observation_committed_observer := observer
-(* Only a declared installation has the id a patch cable names it by. *)
-let notify_observation_committed m (e : entry) ~seq =
-  match e.configuration with
-  | None -> ()
-  | Some (owner : configuration_owner) ->
+(* Only a declared installation has the id a patch cable names it by, and an
+   observation that changed no output's rows has nothing to tell. *)
+let notify_observation_committed m (e : entry) ~seq ~output_ids =
+  match e.configuration, output_ids with
+  | None, _ | Some _, [] -> ()
+  | Some (owner : configuration_owner), _ :: _ ->
       try !observation_committed_observer ~base_path:m.base_path ~run_id:e.run_id
-        ~installation_id:owner.id ~instance_id:e.instance_id ~seq
-        ~output_ids:(named_output_ids e)
+        ~installation_id:owner.id ~instance_id:e.instance_id ~seq ~output_ids
       with
       | Eio.Cancel.Cancelled _ as exn -> raise exn
       | exn -> Log.Misc.warn "Lane observation committed observer failed instance=%s seq=%d: %s"
@@ -1015,21 +1011,16 @@ let persist m e =
     let proposed = match held with
       | Some (_, _, _, settle) when not e.stopping -> settle e.state
       | Some _ | None -> e.state in
-    let request = Option.bind held (fun (_,_,row,_) -> row) in
-    let requests = Option.fold ~none:e.output_requests ~some:(fun r -> r :: e.output_requests) request in
-    let json = `Assoc (Lane_addon_output_source.binding_fields (List.rev requests) @
-      entry_fields_with ~state:proposed ~seq ~output ~action_schema:(advertised_action_schema e) e) in
+    let json = `Assoc (entry_fields_with ~state:proposed ~seq ~output
+      ~action_schema:(advertised_action_schema e) e) in
     let write = match Eio.Fiber.get binding_writer_key with
       | Some write -> write
       | None -> (fun ~store ~instance_id json -> Lane_addon_store.save_binding_staged store ~instance_id json) in
-    let commit ~unconfirmed = Option.iter (fun (seq, output, request, settle) ->
-      Option.iter (fun row ->
-        e.output_requests <- row :: e.output_requests;
-        e.last_output_request <- Some seq) request;
+    let commit ~unconfirmed = Option.iter (fun (seq, output, output_ids, settle) ->
       e.seq <- seq; e.output <- output; e.held <- None;
       if not e.stopping then e.state <- unconfirmed (settle e.state);
       wake_dependents m e;
-      committed := Some (seq,request)) held in
+      committed := Some (seq, output_ids)) held in
     match offload (fun () -> write ~store:m.store ~instance_id:e.instance_id json) with
     | Ok () -> commit ~unconfirmed:Fun.id; notify_commit m e; Ok ()
     | Error (Lane_addon_store.Binding_rejected detail) -> Error detail
@@ -1049,13 +1040,7 @@ let persist m e =
          | _ -> Error detail)) in
   (* Told after the mutex is released, so the observer never runs inside the
      commit's no-yield step. *)
-  Option.iter (function
-    | seq,None -> notify_observation_committed m e ~seq
-    | _,Some _ ->
-        (try !output_request_observer ~base_path:m.base_path ~instance_id:e.instance_id with
-         | Eio.Cancel.Cancelled _ as exn -> raise exn
-         | exn -> Log.Misc.warn "Lane requested output remains in its binding instance=%s: %s"
-             e.instance_id (Printexc.to_string exn))) !committed;
+  Option.iter (fun (seq, output_ids) -> notify_observation_committed m e ~seq ~output_ids) !committed;
   result
 let failed m e cause =
   if not e.stopping then (e.state <- fail_state e cause; notify_exports m e);
@@ -1324,7 +1309,7 @@ let finalize_actions m e =
 type observation_writer = store:Lane_addon_store.t -> instance_id:string -> seq:int ->
   sources:Yojson.Safe.t -> output -> (unit, Lane_addon_store.observation_write_error) result
 let observation_writer_key : observation_writer Eio.Fiber.key = Eio.Fiber.create_key ()
-let commit_output ?observation_request ?output_origin m e ~sources output =
+let commit_output m e ~sources output =
   (* A held observation is committed before another is written, so at most
      one is held and the next sequence follows the committed one. *)
   let* () = match e.held with None -> Ok () | Some _ -> persist m e in
@@ -1339,24 +1324,24 @@ let commit_output ?observation_request ?output_origin m e ~sources output =
   let* () =
     if namespaced_bytes <= Int64.of_int (Lane_addon_types.max_reply_bytes e.package)
     then Ok () else Error "namespaced observation exceeds the declared host observation envelope" in
+  (* Judged against the committed observation, which the write below does not
+     move. A row id carries its observation's sequence, so the new rows take
+     the committed sequence to be compared. *)
+  let changed = match e.configuration, observed_outputs e with
+    | None, _ | Some _, [] -> []
+    | Some _, (_ :: _ as ports) ->
+        changed_outputs ~instance_id:e.instance_id ports
+          ~committed:e.output.rows ~next:(namespace e e.seq output).rows in
   let output = namespace e seq output in
   let write = match Eio.Fiber.get observation_writer_key with
     | Some write -> write
     | None -> (fun ~store ~instance_id ~seq ~sources output ->
-        match observation_request with
-        | None -> Lane_addon_store.append_observation store ~instance_id ~seq ~sources output
-        | Some request_id -> Lane_addon_store.append_requested_observation ~request_id store
-            ~instance_id ~seq ~sources output) in
+        Lane_addon_store.append_observation store ~instance_id ~seq ~sources output) in
   let published = offload (fun () -> write ~store:m.store
     ~instance_id:e.instance_id ~seq ~sources output) in
   (* A renamed file reserves its sequence: it is held, never rewritten, and
      published by the binding write that names it. *)
-  let request = match output_origin, e.configuration, named_output_ids e with
-    | Some origin, Some owner, (_::_ as output_ids) ->
-        Some {Lane_addon_output_source.previous=e.last_output_request; sequence=seq; observed_at=Time_compat.now ();
-              run_id=e.run_id; installation_id=owner.id; output_ids; origin}
-    | (Some _ | None), (Some _ | None), _ -> None in
-  let hold settle = e.held <- Some (seq, output, request, settle) in
+  let hold settle = e.held <- Some (seq, output, changed, settle) in
   match published with
   | Ok () ->
     (* Dependents read the entry, not the binding file. The commit settles
@@ -1385,7 +1370,7 @@ let commit_output ?observation_request ?output_origin m e ~sources output =
      | _ -> match saved with
        | Ok () -> Error detail
        | Error error -> Error (detail ^ "; binding persistence: " ^ error))
-let perform_action m e (c : connection) ({receipt = queued; host_action;output_origin} : queued_action) =
+let perform_action m e (c : connection) ({receipt = queued; host_action} : queued_action) =
   e.current_action <- Some (Action_in_progress queued);
   let executor = match host_action with None -> Some c.resource | Some _ -> None in
   let running = {queued with state = Lane_addon_action.Running; executor} in
@@ -1428,7 +1413,7 @@ let perform_action m e (c : connection) ({receipt = queued; host_action;output_o
             (* A host POST produces an HTTP receipt. Only a package's own
                returned observation may advance its output sequence. *)
             let evidence = match host_action with
-              | None -> commit_output ?output_origin m e ~sources package_result.output
+              | None -> commit_output m e ~sources package_result.output
               | Some _ -> Ok () in
             (match evidence with
              | Error message -> {received with
@@ -1935,7 +1920,7 @@ let run ~sw ~read_browser_document backend m e =
              | Some _, None | None, (Some _ | None) -> ());
             (* A worker that finished initializing is the first host event. *)
             if Option.is_some c.host then wake_host e;
-            let observe ?observation_request ?output_origin request ~begin_call =
+            let observe request =
               let previous_state = e.state in
               e.observation_failed <- false;
               if request=Observe_now then observing m e;
@@ -1956,14 +1941,8 @@ let run ~sw ~read_browser_document backend m e =
                 Ok ())
               else (
                 observing m e;
-                (* Complete an already renamed previous observation before freezing
-                   the sequence of a named call. The run loop is its sole caller. *)
-                let* () = match observation_request, e.held with
-                  | Some _, Some _ -> persist m e
-                  | Some _, None | None, _ -> Ok () in
-                let* () = begin_call ~seq:(e.seq + 1) in
                 let* output = c.observe ~binding:e.binding ~sources in
-                let* () = commit_output ?observation_request ?output_origin m e ~sources output in
+                let* () = commit_output m e ~sources output in
                 e.last_committed_sources <- fingerprint;
                 Ok ())
             in
@@ -1990,25 +1969,9 @@ let run ~sw ~read_browser_document backend m e =
                       | (Run_actions | Idle), false -> Some Run_actions
                       | (Run_actions | Idle), true -> None in
                     Option.iter (fun request -> wake ~request e) follow_up;
-                    if not (Queue.is_empty e.named_observations) then wake ~request:Run_actions e;
                     (* A terminal action receipt is a host event, and a cycle
                        owed before the action is still owed. *)
                     if host_due || Option.is_some c.host then wake_host e)
-                  else if not (Queue.is_empty e.named_observations) then (
-                    let request_id = Queue.take e.named_observations in
-                    (match Lane_addon_observation_request.perform m.store ~instance_id:e.instance_id
-                       ~request_id (fun ~causal ~begin_call ->
-                         let output_origin = if causal then Some (Lane_addon_output_source.Refresh request_id) else None in
-                         observe ~observation_request:request_id ?output_origin Observe_now ~begin_call) with
-                     | Ok () -> ()
-                     | Error detail ->
-                         failed m e (Lifecycle.Worker_failed detail);
-                         e.observation_failed <- true;
-                         Log.Misc.warn "named Add-on observation %s: %s" request_id detail);
-                    Eio.Condition.broadcast e.changed;
-                    if not (Queue.is_empty e.named_observations) then wake ~request:Run_actions e;
-                    (match request with Observe_now | Refresh_sources -> wake ~request e | Run_actions | Idle -> ());
-                    if host_due then wake_host e)
                   else if host_due then (
                     Option.iter (run_host_cycle m e) c.host;
                     (* The cycle ends with one ordinary observation, so the
@@ -2019,7 +1982,7 @@ let run ~sw ~read_browser_document backend m e =
                        (finalize on stop); nothing is owed. *)
                     ()
                   else (
-                    let result = observe request ~begin_call:(fun ~seq:_ -> Ok ()) in
+                    let result = observe request in
                     (match result with Ok () -> () | Error message ->
                       failed m e (Lifecycle.Worker_failed message);
                       e.observation_failed <- true);
@@ -4014,10 +3977,6 @@ let declaration_visibilities declarations =
     | Ok visibility -> Some (d.id, visibility)
     | Error _ -> None) declarations
 
-let declared_keeper_owner ~declarations declaration =
-  let+ visibility = declaration_desired_visibility declarations [] declaration in
-  match visibility with Keeper_only keeper -> Some keeper | Shared | Operator_only -> None
-
 let filter_visible_declarations ~access declarations =
   match access with
   | Lane_addon_sources.Operator_configuration -> declarations
@@ -4095,21 +4054,9 @@ let superseded_binding (binding : retained_binding) =
 (* RFC-0497 layer one: what section 4.1 would delete from one whole reading,
    with the instances this process holds or cleans up now. *)
 let superseded_count m (reading : retained_reading) =
-  let pending = List.fold_left (fun ids (binding:retained_binding) ->
-    let fields = binding.binding_fields in
-    match List.assoc_opt "instance_id" fields, List.assoc_opt "patchbay_output_requests" fields with
-    | Some (`String id), Some _ when not (Hashtbl.mem m.entries id || Hashtbl.mem m.recovering id) ->
-        let held = match Lane_addon_output_source.of_binding (`Assoc fields) with
-          | Error _ -> true
-          | Ok (_, rows) ->
-              match List.rev rows with
-              | [] -> false
-              | last::_ -> not (!output_request_accepted ~base_path:m.base_path ~instance_id:id ~sequence:last.sequence) in
-        if held then String_set.add id ids else ids
-    | _ -> ids) String_set.empty reading.readable in
   Lane_addon_superseded.plan
     ~now_ms:(Int64.of_float (Time_compat.now () *. 1000.))
-    ~live:(fun id -> Hashtbl.mem m.entries id || Hashtbl.mem m.recovering id || String_set.mem id pending)
+    ~live:(fun id -> Hashtbl.mem m.entries id || Hashtbl.mem m.recovering id)
     ~owner_faulted:(fun (o : Lane_addon_superseded.owner) ->
       blocking_faults ~id:o.id ~source_path:o.source_path reading.faults <> [])
     (List.map superseded_binding reading.readable)
@@ -4393,13 +4340,13 @@ let attach_live_entry ~sw m ~run_id ~package ~binding ~configuration ~webhook_ac
     | Some owner -> validate_connection m ~run_id ~configuration_id:owner.id ~binding in
   let promise, resolver = Eio.Promise.create () in
   let e = { instance_id = Random_id.uuid_v7 (); run_id; package; binding;
-    state = Lifecycle.Attached; authority = None; resolved_image = None; seq = 0; output = {rows=[];coverage=[]}; held = None; last_output_request=None; output_requests=[]; connection = None;
+    state = Lifecycle.Attached; authority = None; resolved_image = None; seq = 0; output = {rows=[];coverage=[]}; held = None; connection = None;
     stopping = false; cleanup_running = false; changed = Eio.Condition.create (); wake = promise; resolver; pending = Idle;
     refresh_interest; source_access; visibility; caller_opened; last_committed_sources=None; unchanged_source_refreshes=0;
     running = true; started = false; active_tool_calls = 0; deferred_captures = String_set.empty;
     persistence_mutex = Eio.Mutex.create (); coalesced_wakes = 0;
     observation_failed = false;
-    webhook_actions; action_queue = Queue.create (); named_observations = Queue.create (); current_action = None;
+    webhook_actions; action_queue = Queue.create (); current_action = None;
     host_due = false; host_status = { cycles = 0; waiting = []; exact_waiting = []; observed_at = None; issue = None };
     host_cycle_resolved_asks = None;
     cancel_worker = None; cancel_exact = Hashtbl.create 4; max_exact_in_flight; configuration;
@@ -5171,44 +5118,6 @@ let action_status m args =
     let* receipt = runtime_result (retained_action_unlocked m ~instance_id ~request_id) in
     match receipt with None -> Error (Request_rejected "unknown action request")
     | Some receipt -> Ok (Lane_addon_action.to_json receipt))
-let offer_observation_with_causes ~config ~instance_id ~request_id ~input_causes =
-  Eio_context.run_on_owner_domain (fun () ->
-    let m = manager config in
-    let live = Hashtbl.find_opt m.entries instance_id in
-    (* Startup may not yet have reattached the installation. Only a native
-       stopped entry or a retained terminal binding establishes retirement. *)
-    let* retired = match live with
-      | Some e -> Ok (e.stopping || not e.running)
-      | None ->
-          let* binding = offload (fun () -> Lane_addon_store.read_binding m.store ~instance_id) in
-          (match binding.readable, binding.unreadable with
-           | [], [] -> Ok false
-           | [`Assoc fields], [] ->
-               let+ state = lifecycle_of_fields fields in
-               (match state with Lifecycle.Detached _ -> true
-                | Attached | Observing | Detaching _ | Failed _ -> false)
-           | _, issue :: _ -> Error issue.detail
-           | _ :: _, [] -> Error "named observation has an unreadable native binding")
-    in
-    let* result = Lane_addon_observation_request.offer_with_causes m.store ~instance_id ~request_id ~input_causes ~retired in
-    (match result, live with
-     | Waiting_for_worker, Some e when not retired ->
-         if not (Queue.fold (fun present id -> present || id = request_id) false e.named_observations) then (
-           Queue.add request_id e.named_observations;
-           wake ~request:Run_actions e)
-     | (Waiting_for_worker | Running | Terminal _), _ -> ());
-    Ok result)
-
-let offer_named_observation ~config ~instance_id ~request_id =
-  offer_observation_with_causes ~config ~instance_id ~request_id ~input_causes:None
-
-let acknowledge_output_requests ~config ~instance_id ~through =
-  Eio_context.run_on_owner_domain (fun () ->
-    let m = manager config in
-    Option.iter (fun e ->
-      e.output_requests <- List.filter (fun (row:Lane_addon_output_source.t) -> row.sequence > through) e.output_requests)
-      (Hashtbl.find_opt m.entries instance_id))
-
 let retained_action ~config ~instance_id ~request_id =
   Eio_context.run_on_owner_domain (fun () ->
     let m = manager config in
@@ -5296,10 +5205,7 @@ let admit_action ?caller ~origin m args =
             detail = Some "worker retired before the queued request entered its dispatch loop"} in
           let* () = runtime_result (save_action_unlocked m receipt) in Ok (Admitted (Lane_addon_action.to_json receipt)))
         else (
-          let output_origin = match origin,host_action with
-            | Patchbay_action _,None -> Some (Lane_addon_output_source.Action request_id)
-            | Caller_action,(None | Some _) | Patchbay_action _,Some _ -> None in
-          Queue.add {receipt; host_action; output_origin} e.action_queue;
+          Queue.add {receipt; host_action} e.action_queue;
           wake ~request:Run_actions e;
           Ok (Admitted (Lane_addon_action.to_json receipt))) in
     match previous with
@@ -5335,17 +5241,6 @@ let enqueue_action ?caller m args =
   match result with
   | Admitted receipt -> Ok receipt
   | Worker_unavailable -> Error (Request_rejected "action worker unavailable")
-
-let ready_patchbay_instances ~config ~run_id ~installation_id ~action_id ~executor =
-  Eio_context.run_on_owner_domain (fun () ->
-    let matches (e : entry) = match e.configuration with
-      | Some owner -> String.equal owner.id installation_id && String.equal e.run_id run_id
-      | None -> false in
-    match List.filter matches (entries (manager config)) with
-    | [] -> []
-    | [e] -> if Option.is_some (patchbay_connection e ~action_id ~executor) then [e.instance_id] else []
-    | (_ :: _ :: _ as ambiguous) ->
-        List.map (fun (e : entry) -> e.instance_id) ambiguous |> List.sort String.compare)
 
 let dispatch_patchbay_act ~config ~run_id ~installation_id ~action_id ~executor json =
   Eio_context.run_on_owner_domain (fun () ->
@@ -6716,10 +6611,6 @@ module For_testing = struct
     let previous = !inventory_change_observer in
     inventory_change_observer := observer;
     Fun.protect ~finally:(fun () -> inventory_change_observer := previous) f
-  let with_output_request_observer observer f =
-    let prior = !output_request_observer in
-    output_request_observer := observer;
-    Fun.protect ~finally:(fun () -> output_request_observer := prior) f
   let with_action_settled_observer observer f =
     let previous = !action_settled_observer in
     action_settled_observer := observer;

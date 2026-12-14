@@ -373,6 +373,38 @@ let test_a_worker_that_ends_on_its_own_is_replaced () =
     check (list string) "the declaration started twice" [second; first] (starts state);
     detach clock config second)
 
+(* The patchbay hears an output only when the rows it selects changed. The
+   fixture worker returns the same rows every time, so only the first
+   observation, which had no rows before it, announces the output. *)
+let test_an_unchanged_observation_announces_no_output () =
+  with_fixture (fun env _ config directory packages _ ->
+    let clock = Eio.Stdenv.clock env in
+    let manifest = package packages "ready" in
+    write manifest
+      (In_channel.with_open_bin manifest In_channel.input_all
+       ^ "\n[world.outputs]\nframes={all_lanes=true}\n");
+    let announced = ref [] in
+    Runtime.install_observation_committed_observer
+      (fun ~base_path:_ ~run_id:_ ~installation_id ~instance_id:_ ~seq ~output_ids ->
+        announced := (installation_id, seq, output_ids) :: !announced);
+    Fun.protect
+      ~finally:(fun () ->
+        Runtime.install_observation_committed_observer
+          (fun ~base_path:_ ~run_id:_ ~installation_id:_ ~instance_id:_ ~seq:_ ~output_ids:_ -> ()))
+      (fun () ->
+        write (Filename.concat directory "observer.toml") (declaration ~id:"observer" ~manifest ());
+        ignore (reconcile config directory);
+        let id = text "instance_id" (declared_instance config "observer") in
+        await_ready clock config id;
+        (* Two more observations, so one told late for the second would be in
+           by the third. *)
+        List.iter (fun seq ->
+          ignore (dispatch config Runtime.Observe ["instance_id", `String id]);
+          await clock (fun () -> number "observation_seq" (instance config id) >= seq)) [2; 3];
+        check (list (triple string int (list string)))
+          "the output is announced once, by the observation that brought its rows"
+          ["observer", 1, ["frames"]] (List.rev !announced)))
+
 let test_install_idempotence_rename_and_public_detach () =
   with_fixture (fun env _ config directory packages state ->
     let clock = Eio.Stdenv.clock env in
@@ -2418,6 +2450,8 @@ let () = run "Lane Add-on TOML reconciliation" ["declarative optional extension"
     test_a_worker_clears_its_own_leftover_from_the_slot;
   test_case "a worker that ends on its own is replaced" `Quick
     test_a_worker_that_ends_on_its_own_is_replaced;
+  test_case "an unchanged observation announces no output" `Quick
+    test_an_unchanged_observation_announces_no_output;
   test_case "Detach keeps the declaration when cleanup fails" `Quick
     test_detach_keeps_the_declaration_when_cleanup_fails;
   test_case "Detach of a retained record keeps the declaration when cleanup fails" `Quick

@@ -17,6 +17,7 @@ type layer_id =
   | Scheduled_automation
   | Completion_authority
   | Task_cancellations
+  | Work_events
   | Pending_mentions
   | Own_board_posts
   | Board_activity
@@ -54,6 +55,7 @@ let ordered =
   ; Scheduled_automation
   ; Completion_authority
   ; Task_cancellations
+  ; Work_events
   ; Pending_mentions
   ; Own_board_posts
   ; Board_activity
@@ -83,12 +85,13 @@ let order_index = function
   | Scheduled_automation -> 13
   | Completion_authority -> 14
   | Task_cancellations -> 15
-  | Pending_mentions -> 16
-  | Own_board_posts -> 17
-  | Board_activity -> 18
-  | Own_recent_actions -> 19
-  | Recent_work -> 20
-  | Fleet_messages -> 21
+  | Work_events -> 16
+  | Pending_mentions -> 17
+  | Own_board_posts -> 18
+  | Board_activity -> 19
+  | Own_recent_actions -> 20
+  | Recent_work -> 21
+  | Fleet_messages -> 22
 ;;
 
 type author =
@@ -116,6 +119,7 @@ let author_of_layer = function
   | Wiki
   | Completion_authority
   | Task_cancellations
+  | Work_events
   | Pending_mentions
   | Own_board_posts
   | Board_activity
@@ -126,7 +130,6 @@ let author_of_layer = function
 
 type unattributed =
   | World_frame | Host_workspace_recall | Connector_personal_memory | Direct_turn | Unprojected_input
-  | Patchbay_carry
 type source = Layer of layer_id | Unattributed of unattributed
 type resend_on_resume = Sent_when_changed | Sent_every_resume | Sent_with_other_sections
 type section_rows =
@@ -170,7 +173,7 @@ let partition_layer layer = partition_source (Layer layer)
 let author_of_source = function
   | Layer layer -> author_of_layer layer
   | Unattributed (World_frame | Host_workspace_recall) -> Host_state
-  | Unattributed (Connector_personal_memory | Direct_turn | Unprojected_input | Patchbay_carry) -> Outside_text
+  | Unattributed (Connector_personal_memory | Direct_turn | Unprojected_input) -> Outside_text
 let partition_by_author rendered =
   let host_spans, outside_spans =
     List.partition
@@ -232,6 +235,7 @@ let layer_name = function
   | Scheduled_automation -> "scheduled_automation"
   | Completion_authority -> "completion_authority"
   | Task_cancellations -> "task_cancellations"
+  | Work_events -> "work_events"
   | Pending_mentions -> "pending_mentions"
   | Own_board_posts -> "own_board_posts"
   | Board_activity -> "board_activity"
@@ -245,15 +249,13 @@ let unattributed_name = function
   | Connector_personal_memory -> "connector_personal_memory"
   | Direct_turn -> "direct_turn"
   | Unprojected_input -> "unprojected_input"
-  | Patchbay_carry -> "patchbay_carry"
 
 let source_name = function
   | Layer layer -> layer_name layer
   | Unattributed reason -> unattributed_name reason
 
 let all_unattributed =
-  [ World_frame; Host_workspace_recall; Connector_personal_memory; Direct_turn; Unprojected_input
-  ; Patchbay_carry ]
+  [ World_frame; Host_workspace_recall; Connector_personal_memory; Direct_turn; Unprojected_input ]
 
 let source_of_name name =
   List.map (fun layer -> Layer layer) ordered
@@ -261,8 +263,10 @@ let source_of_name name =
   |> List.find_opt (fun source -> String.equal (source_name source) name)
 
 (* See the mli. The per-turn inbox layers carry rows delivered only for this
-   turn (Board and authority events, schedule-store attention rows) and the
-   trigger says why this turn ran, so a repeat of their bytes is a new arrival.
+   turn (Board and authority events, schedule-store attention rows, work
+   events) and the trigger says why this turn ran, so a repeat of their bytes
+   is a new arrival. A work event row is one sentence about the Work and two
+   events can read the same.
    [Pending_mentions] repeats unacked mentions across turns until replied to,
    so it stays [Sent_when_changed] with row-level [Head_and_rows] framing
    (RFC §3.4) and resumes omit rows the session already holds.
@@ -271,10 +275,7 @@ let source_of_name name =
    Every other layer projects state that holds until it changes. A whole
    dynamic context the renderer did not partition into layers
    ([Direct_turn], [Unprojected_input]) keeps the class the whole
-   [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}).
-   [Patchbay_carry] lists the receipts still pending, one sentence each
-   about the Work, and two receipts can read the same. Held bytes do not show
-   that a receipt was sent, so the section goes out on every resume. *)
+   [Dynamic_context] block has ({!Prompt_block_id.resent_when_held}). *)
 let resend_on_resume = function
   | Layer
       ( Active_goals | Direct_input_source | Goal_observations | Current_task | Approval_authority | Connected_surfaces
@@ -284,9 +285,9 @@ let resend_on_resume = function
     Sent_when_changed
   | Layer
       ( Goals_awaiting_proof | Autonomous_trigger | Scheduled_automation | Completion_authority
-      | Task_cancellations | Board_activity ) ->
+      | Task_cancellations | Work_events | Board_activity ) ->
     Sent_every_resume
-  | Unattributed (Connector_personal_memory | Patchbay_carry) -> Sent_every_resume
+  | Unattributed Connector_personal_memory -> Sent_every_resume
   | Unattributed World_frame -> Sent_with_other_sections
 
 let sections rendered =

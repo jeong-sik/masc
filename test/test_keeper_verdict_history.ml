@@ -202,7 +202,7 @@ let schedule_round_trip newest_first () =
       { post_id = occurrence_id; urgency = Normal; arrived_at = 1.;
         payload = Schedule_due { occurrence_id; schedule_instance_id = "instance";
           schedule_id = "schedule"; due_at = 1.; title = None; message = "wake";
-          payload_digest = "digest"; result_delivery = None; patchbay = None } } in
+          payload_digest = "digest"; result_delivery = None } } in
     let other = "receiver" in
     let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
     let one name =
@@ -331,7 +331,7 @@ let schedule_receipt_retry () =
       { post_id = occurrence_id; urgency = Normal; arrived_at = 1.;
         payload = Schedule_due { occurrence_id; schedule_instance_id = "instance";
           schedule_id = "schedule"; due_at = 1.; title = None; message = "wake";
-          payload_digest = "digest"; result_delivery = None; patchbay = None } } in
+          payload_digest = "digest"; result_delivery = None } } in
     let finish row =
       ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name row));
       let selection = List.hd (ok (P.pending_selections_result ~base_path ~keeper_name)) in

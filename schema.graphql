@@ -1563,9 +1563,9 @@ type PatchbayCable {
   whenFilter: String!
   excludeActor: Boolean!
   gate: String
-  lastDigest: String
   lastSubjectKey: String
   lastFiredAt: Float
+  passage: PatchbayCablePassage
 }
 
 enum PatchbayCableGeometry {
@@ -1574,58 +1574,39 @@ enum PatchbayCableGeometry {
   FEEDBACK
 }
 
-type PatchbayCableWake {
-  scheduleId: String!
+type PatchbayCablePassage {
+  deliveredCount: Int!
+  alreadyHeldCount: Int!
+  undelivered: [PatchbayUndelivered!]!
+  waiting: PatchbayCableWaiting
+}
+
+type PatchbayCablePassageLine {
+  at: Float!
+  subjectKey: String!
   keeperName: String
-  requestedAt: Float!
-  dueAt: Float!
-  status: PatchbayCableWakeStatus!
+  outcome: PatchbayPassageOutcome!
+  undelivered: PatchbayUndeliveredReason
+  refusalDetail: String
+  inQueue: Boolean
 }
 
-enum PatchbayCableWakeStatus {
-  SCHEDULED
-  DUE
-  RUNNING
-  SUCCEEDED
-  FAILED
-  CANCELLED
-  EXPIRED
-}
-
-type PatchbayCableWakes {
-  newest: [PatchbayCableWake!]!
+type PatchbayCablePassageLines {
+  newest: [PatchbayCablePassageLine!]!
   total: Int!
+  waiting: PatchbayCableWaiting
+  unreadQueues: [String!]!
 }
 
-union PatchbayCableWakesResult = PatchbayCableWakes | PatchbayCableWakesUnreadable
+union PatchbayCablePassageLinesResult = PatchbayCablePassageLines | PatchbayCablePassageLinesUnreadable
 
-type PatchbayCableWakesUnreadable {
+type PatchbayCablePassageLinesUnreadable {
   detail: String!
 }
 
-type PatchbayCodeSourceHold {
-  eventId: String!
-  turnRef: String!
-  keeperName: String!
-  state: PatchbayCodeSourceState!
-  reasons: [String!]!
-}
-
-enum PatchbayCodeSourceState {
-  WAITING_ON_SOURCE
-  UNATTESTABLE
-}
-
-enum PatchbayDeliveryStatus {
-  READY
-  RECEIVER_REFUSED
-  AWAITING_RECEIPT
-  OUTCOME_UNKNOWN
-  AUTHORITY_UNVERIFIED
-  AUTHORITY_UNAVAILABLE
-  AUTHORITY_CHANGED
-  WORKER_NOT_READY
-  REQUEST_TARGET_CONFLICT
+type PatchbayCableWaiting {
+  rowCount: Int!
+  oldestAt: Float
 }
 
 input PatchbayDockAnswerInput {
@@ -1763,24 +1744,11 @@ type PatchbayDraftView {
   patch: PatchbayPatch!
 }
 
-enum PatchbayEngineRefusal {
-  ROUTING_INPUTS_UNAVAILABLE
-  TASK_INPUT_UNAVAILABLE
-  WEBHOOK_INPUT_UNAVAILABLE
-  TERMINAL_ROUTES_UNAVAILABLE
-  ADDON_OUTPUT_UNAVAILABLE
-  KEEPER_RECIPIENT_UNAVAILABLE
-  STATE_LOCK_FAILED
-  STATE_UNREADABLE
-  STATE_MALFORMED
-  STATE_UNSAVED
-}
-
 type PatchbayGoalProducerFileUnreadable {
   detail: String!
 }
 
-union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised | PatchbayGoalProducerRefused
+union PatchbayGoalProducerHold = PatchbayGoalProducerFileUnreadable | PatchbayGoalProducerLedgerUnreadable | PatchbayGoalProducerPassRaised
 
 type PatchbayGoalProducerLedgerUnreadable {
   detail: String!
@@ -1792,20 +1760,11 @@ type PatchbayGoalProducerPassRaised {
   since: Float!
 }
 
-type PatchbayGoalProducerRefused {
-  eventId: String!
-  refusal: PatchbayEngineRefusal!
-  detail: String!
-  since: Float!
-}
-
 type PatchbayGoalThroughput {
   activeGoalCount: Int!
   patchedGroupCount: Int!
   idleVoiceCount: Int!
   busyVoiceCount: Int!
-  queuedInboxCount: Int!
-  stalledDigestCount: Int!
   activeCableCount: Int!
   linkedGoalIds: [String!]!
 }
@@ -1817,8 +1776,6 @@ type PatchbayGroup {
   instructions: String!
   goals: [String!]!
   members: [PatchbayGroupMember!]!
-  inboxDepth: Int!
-  inboxItems: [PatchbayInboxItem!]!
   outJacks: [PatchbayOutJack!]!
 }
 
@@ -1843,35 +1800,7 @@ enum PatchbayInPort {
   FUSION_DELIBERATE
   ADDON_REFRESH
   ADDON_ACT
-  UTILITY_SLOT
   UTILITY_TRIGGER
-}
-
-type PatchbayInboxItem {
-  itemId: String!
-  eventId: String!
-  source: String!
-  subjectKey: String!
-  fact: String!
-  wake: PatchbayWakeMode!
-  excludeActor: String
-  cableId: String!
-  patchId: String!
-}
-
-type PatchbayInsert {
-  id: String!
-  targetScope: String!
-  point: String!
-  handlerAddon: String
-  gate: String
-}
-
-type PatchbayJoinProgress {
-  subjectKey: String!
-  arrived: Int!
-  total: Int!
-  arrivedSlots: [String!]!
 }
 
 enum PatchbayLaneArchetype {
@@ -1881,9 +1810,16 @@ enum PatchbayLaneArchetype {
   SOLO
 }
 
+type PatchbayLoopStep {
+  patchId: String!
+  cableId: String!
+  keeperName: String
+}
+
 enum PatchbayMemberStatus {
   IDLE
   BUSY
+  STOPPED
 }
 
 type PatchbayModuleAddr {
@@ -1917,7 +1853,6 @@ enum PatchbayModuleTemplate {
   SCHEDULE
   ADDON
   TOOL
-  UTILITY_JOIN
   UTILITY_GATE
   UTILITY_SWITCH
 }
@@ -1937,6 +1872,9 @@ type PatchbayOutJackParts {
 enum PatchbayOutPort {
   ALL
   TURN_CLOSED
+  APPROVAL_REQUESTED
+  APPROVAL_APPROVED
+  APPROVAL_REJECTED
   TASK_SUBMITTED
   TASK_CREATED
   TASK_CLAIMED
@@ -1946,7 +1884,6 @@ enum PatchbayOutPort {
   VERDICT_APPROVED
   VERDICT_REJECTED
   GROUP_ALL_IDLE
-  STALLED
   GOAL_PHASE_CHANGED
   GOAL_EXECUTING
   GOAL_VERIFYING
@@ -1971,6 +1908,19 @@ enum PatchbayOutPort {
   SWITCH_BRANCH
 }
 
+enum PatchbayPassageOutcome {
+  DELIVERED
+  ALREADY_HELD
+  UNDELIVERED
+}
+
+type PatchbayPassageRecord {
+  readError: String
+  oldestAt: Float
+  unreadableLineCount: Int
+  unreadQueues: [String!]!
+}
+
 type PatchbayPatch {
   id: String!
   name: String!
@@ -1980,50 +1930,18 @@ type PatchbayPatch {
   toml: String!
   utilities: [PatchbayUtility!]!
   cables: [PatchbayCable!]!
-  inserts: [PatchbayInsert!]!
   archetype: PatchbayLaneArchetype
   cover: String
   mounted: [String!]!
   bays: [PatchbayBayPin!]!
   layout: PatchbayRackLayout
-}
-
-type PatchbayPendingDelivery {
-  deliveryId: String!
-  patchId: String!
-  cableId: String!
-  fromJack: String
-  toJack: String
-  plannedAt: Float!
-  eventId: String!
-  target: String!
-  status: PatchbayDeliveryStatus!
-  detail: String
+  selfRunningLoop: [PatchbayLoopStep!]
 }
 
 type PatchbayPlacedModule {
   address: String!
   kind: PatchbayModuleKind!
   slotIndex: Int!
-}
-
-type PatchbayQueuedWake {
-  patchId: String!
-  cableId: String!
-  scheduleId: String!
-  keeperName: String!
-  queuedAt: Float!
-}
-
-type PatchbayQueuedWakes {
-  wakes: [PatchbayQueuedWake!]!
-  unreadQueues: [PatchbayUnreadKeeperQueue!]!
-}
-
-union PatchbayQueuedWakesResult = PatchbayQueuedWakes | PatchbayQueuedWakesUnreadable
-
-type PatchbayQueuedWakesUnreadable {
-  detail: String!
 }
 
 type PatchbayRackLayout {
@@ -2059,12 +1977,10 @@ type PatchbaySnapshot {
   refusedAddons: [PatchbayRefusedFile!]!
   outJacks: [PatchbayOutJack!]!
   goalThroughput: PatchbayGoalThroughput!
-  state: PatchbayStateRead!
   goalProducerHold: PatchbayGoalProducerHold
-  codeSourceHolds: [PatchbayCodeSourceHold!]!
-  pendingDeliveries: [PatchbayPendingDelivery!]
   configuredKeeperNames: [String!]!
   aiCoverAvailable: Boolean!
+  passageRecord: PatchbayPassageRecord!
 }
 
 type PatchbayStageBay {
@@ -2073,24 +1989,6 @@ type PatchbayStageBay {
   title: String!
   pinned: Boolean!
   modules: [PatchbayPlacedModule!]!
-}
-
-type PatchbayStateAbsent {
-  absent: Boolean!
-}
-
-type PatchbayStateLoaded {
-  loaded: Boolean!
-}
-
-type PatchbayStateMalformed {
-  detail: String!
-}
-
-union PatchbayStateRead = PatchbayStateAbsent | PatchbayStateLoaded | PatchbayStateMalformed | PatchbayStateUnreadable
-
-type PatchbayStateUnreadable {
-  detail: String!
 }
 
 type PatchbaySwitchBranch {
@@ -2134,9 +2032,27 @@ type PatchbayToolPort {
   outJacks: [PatchbayOutJack!]!
 }
 
-type PatchbayUnreadKeeperQueue {
-  keeperName: String!
-  detail: String!
+type PatchbayUndelivered {
+  reason: PatchbayUndeliveredReason!
+  count: Int!
+  lastAt: Float!
+}
+
+enum PatchbayUndeliveredReason {
+  RECEIVER_REFUSED
+  KEEPER_ABSENT
+  OPERATOR_PATCH_REQUIRED
+  ADDON_NOT_LIVE
+  ADDON_AMBIGUOUS
+  GOAL_LINKS_UNREAD
+  NO_GROUP_MEMBER
+  SELF_RUNNING_LOOP
+  NO_POINTER
+  GROUP_MEMBERS_UNREAD
+  KEEPER_OWNER_UNREAD
+  QUORUM_SHORT
+  GATE_UNREAD
+  GATE_SHUT
 }
 
 type PatchbayUnresolvedKeeper {
@@ -2157,15 +2073,12 @@ type PatchbayUtility {
   kind: PatchbayUtilityKind!
   fusionPreset: String
   fusionMember: String
-  slots: [String!]!
   gate: String
   branches: [PatchbaySwitchBranch!]!
-  joinProgress: [PatchbayJoinProgress!]!
   outJacks: [PatchbayOutJack!]!
 }
 
 enum PatchbayUtilityKind {
-  JOIN
   GATE
   SWITCH
   FUSION_INPUT
@@ -2604,7 +2517,7 @@ type Query {
   patchbayDockTargets(patchId: String!, subject: PatchbayDockSubjectInput!, targets: [PatchbayDockTargetInput!]!, toml: String!): PatchbayDockTargetsResult!
   patchbayDraft(patchId: String!, toml: String!): PatchbayDraftResult!
   patchbayReseat(occupant: String!, patchId: String!, seat: String!, toml: String!): PatchbayDraftResult!
-  patchbayCableWakes(cableId: String!, limit: Int!, patchId: String!): PatchbayCableWakesResult!
+  patchbayCablePassages(cableId: String!, fromJack: String!, limit: Int!, patchId: String!, toJack: String!): PatchbayCablePassageLinesResult!
   keeperIdentityConnections(keepers: [String!]!): [KeeperIdentityConnections!]!
   keeperAddonSubscriptions: [KeeperAddonSubscription!]!
   sharedStorage: [SharedStorageFolder!]!
@@ -2613,7 +2526,6 @@ type Query {
   sharedStoragePresets: [SharedStoragePreset!]!
   sharedStorageEntries(directory: [String!], keeperName: String!, storage: String!): SharedStorageDirectoryListing!
   sharedStorageFile(directory: [String!], keeperName: String!, name: String!, storage: String!): SharedStorageFileRead!
-  patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 
 type Repository {

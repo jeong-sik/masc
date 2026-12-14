@@ -223,6 +223,71 @@ let test_approved_task_rides_the_next_eligible_turn () =
     (mention.should_run && mention.channel = WO.Reactive)
 ;;
 
+(* A patchbay cable chose its event's wake, and the queued row's urgency
+   records it. A [now] or [at_tick] row is reactive input. A [carry] row opens
+   no turn of its own: a due periodic boundary serves it, and so does a turn
+   another input opens. *)
+let test_patchbay_event_opens_a_turn_by_its_cable_wake () =
+  let on_demand =
+    { (ready_meta ()) with activation_mode = Masc.Keeper_activation_mode.On_demand }
+  in
+  let row ~meta urgency =
+    let event : Keeper_event_queue.patchbay_event =
+      { pe_event_id = "ev-1"
+      ; pe_sentence = "Task task-1 was submitted for verification by ana."
+      ; pe_outcome = None
+      ; pe_operator_authority = false
+      ; pe_cue = None
+      }
+    in
+    let stimulus : Keeper_event_queue.stimulus =
+      { post_id = Keeper_event_queue.patchbay_event_post_id event; urgency;
+        arrived_at = 1.; payload = Patchbay_event event }
+    in
+    match WO.pending_board_event_of_stimulus ~base_path:(Filename.get_temp_dir_name ()) ~meta stimulus with
+    | Ok (Some event) -> event
+    | Ok None | Error _ -> fail "the patchbay event did not reach intake"
+  in
+  let decision ?(obs = base_obs) ~meta wake urgency =
+    WO.keeper_cycle_decision ~wake ~meta
+      { obs with WO.pending_board_events = [ row ~meta urgency ] }
+  in
+  let names_the_event (d : WO.keeper_cycle_decision) =
+    match d.verdict with
+    | WO.Run { reasons = first, rest } -> List.mem WO.Work_event_pending (first :: rest)
+    | WO.Skip _ -> false
+  in
+  (without_overrides @@ fun () ->
+   let meta = on_demand in
+   List.iter
+     (fun (label, urgency) ->
+        let woken = decision ~meta WO.Attention_wake urgency in
+        check bool (label ^ " row opens a reactive turn") true
+          (woken.should_run && woken.channel = WO.Reactive);
+        check bool (label ^ " row is that turn's reason") true (names_the_event woken))
+     [ "a now", Keeper_event_queue.Immediate; "an at_tick", Keeper_event_queue.Normal ];
+   check bool "a wake hint does not start a turn for a carry row" false
+     (decision ~meta WO.Attention_wake Keeper_event_queue.Low).should_run;
+   let due = decision ~meta WO.Periodic_tick Keeper_event_queue.Low in
+   check bool "a due boundary serves the carry row on the scheduled channel" true
+     (due.should_run && due.channel = WO.Scheduled_autonomous);
+   check bool "the carry row is named on that turn" true (names_the_event due);
+   let mention = decision ~obs:mention_obs ~meta WO.Attention_wake Keeper_event_queue.Low in
+   check bool "a mention opens the turn that carries the row" true
+     (mention.should_run && mention.channel = WO.Reactive);
+   check bool "the carry row is named beside the mention" true (names_the_event mention));
+  with_flag "MASC_KEEPER_REACTIVE_ENABLED" "false" @@ fun () ->
+  let held = decision ~meta:on_demand WO.Attention_wake Keeper_event_queue.Immediate in
+  check bool "with reactions off a now row opens no turn" false held.should_run;
+  check bool "the skip names the switch" true
+    (List.exists (( = ) WO.Reactive_disabled) (skip_reasons held));
+  let periodic =
+    decision ~meta:(ready_meta ()) WO.Periodic_tick Keeper_event_queue.Immediate
+  in
+  check bool "a spontaneous Keeper's periodic turn runs with the row pending" true
+    (periodic.should_run && periodic.channel = WO.Scheduled_autonomous)
+;;
+
 let test_periodic_reactions_surface_due_work () =
   without_overrides @@ fun () ->
   let meta = ready_meta () in
@@ -635,6 +700,8 @@ let () =
         ] )
     ; ( "reactive"
       , [ test_case "a task approval rides an eligible turn" `Quick test_approved_task_rides_the_next_eligible_turn
+        ; test_case "a patchbay event opens a turn by its cable's wake" `Quick
+            test_patchbay_event_opens_a_turn_by_its_cable_wake
         ; test_case "turn admission and duties across all cycle inputs" `Quick test_cycle_matrix
         ; test_case "periodic reactions surface due work" `Quick test_periodic_reactions_surface_due_work
         ; test_case "default runs" `Quick test_default_reactive_runs

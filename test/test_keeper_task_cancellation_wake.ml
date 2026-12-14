@@ -103,7 +103,8 @@ let queued_cancellations ~base_path ~keeper_name =
     | Event_queue.Workspace_message _
     | Event_queue.Delegate_completed _
     | Event_queue.Tool_result_ready _ | Event_queue.Owned_job_completed _
-    | Event_queue.Composition_completed _ -> None)
+    | Event_queue.Composition_completed _
+    | Event_queue.Patchbay_event _ -> None)
 ;;
 
 let committed_task config task_id =

@@ -7,7 +7,7 @@
     asked inside one patch, the rack below, whose cables decide what its
     utilities pass on; the rack and the patches beside it decide which
     add-on actions complete. Every patch here is one the patch parser takes.
-    The engine's own signals also go through
+    Events also go through
     [Patchbay_engine.step_trigger], and every jack the engine rings there is
     a jack [can_ring] answers [true] for. *)
 
@@ -24,7 +24,7 @@ let slug raw =
 let jack owner port : FC.out_jack = { owner; port }
 
 (* [doc] as the patch parser reads it back, so the patch passes the checks a
-   saved patch passes: no utility loop, no Join without slots. *)
+   saved patch passes. *)
 let parsed (doc : Patchbay_toml.patch_doc) =
   match
     Patchbay_toml.parse_toml ~id:doc.id (Patchbay_toml.to_toml_string doc)
@@ -34,8 +34,8 @@ let parsed (doc : Patchbay_toml.patch_doc) =
       Alcotest.failf "patch %s: %s" doc.id
         (Patchbay_toml.parse_error_to_string error)
 
-let patch_doc ?(enabled = true) ?(operator_authority = false) id ~utilities
-    ~cables : Patchbay_toml.patch_doc =
+let patch_doc ?(enabled = true) ?(operator_authority = false)
+    ?(utilities = []) id ~cables : Patchbay_toml.patch_doc =
   parsed
     {
       id;
@@ -49,7 +49,6 @@ let patch_doc ?(enabled = true) ?(operator_authority = false) id ~utilities
       bays = [];
       utilities;
       cables;
-      inserts = [];
     }
 
 (* Each add-on runs under its own run id, so a jack that names the right
@@ -104,8 +103,8 @@ let fire name = jack (FC.Mod_utility (slug name)) FC.Out_utility_fire
 let silent = jack (addon "missing") (FC.Out_addon_output "rows")
 
 (* The patch the rows are asked in. A Keeper's submission, which rings,
-   feeds most utilities; the rest are fed by nothing, by a silent jack, or
-   through a gate its constants keep shut. *)
+   feeds most utilities; the rest are fed by nothing, or through a gate its
+   constants keep shut. *)
 let rack_utilities : (FC.slug * S.utility_spec) list =
   [
     (slug "still-counting", `Gate (S.Gate_const true));
@@ -118,8 +117,6 @@ let rack_utilities : (FC.slug * S.utility_spec) list =
     (slug "behind-shut-cable", `Gate (S.Gate_const true));
     (slug "after-shut-cable", `Gate (S.Gate_const true));
     (slug "after-far", `Gate (S.Gate_const true));
-    (slug "pair", `Join [ "a"; "b" ]);
-    (slug "half", `Join [ "a"; "b" ]);
     (slug "route", `Switch [ ("hot", S.Filter_any) ]);
     (slug "idle-route", `Switch [ ("hot", S.Filter_any) ]);
   ]
@@ -139,12 +136,6 @@ let rack_cables : S.cable list =
     cable "far-done"
       (jack (addon "far") (FC.Out_addon_action_completed "go"))
       (into_utility "after-far" FC.In_utility_trigger);
-    cable "to-pair-a" submitted_by_k (into_utility "pair" (FC.In_utility_slot "a"));
-    cable "to-pair-b"
-      (jack FC.Mod_verifier FC.Out_verdict_approved)
-      (into_utility "pair" (FC.In_utility_slot "b"));
-    cable "to-half-a" submitted_by_k (into_utility "half" (FC.In_utility_slot "a"));
-    cable "to-half-b" silent (into_utility "half" (FC.In_utility_slot "b"));
     cable "to-route" submitted_by_k (into_utility "route" FC.In_utility_trigger);
     cable "ask-reports" submitted_by_k (act_on "reports" "publish_card");
     cable "ask-shut" ~gate:(S.Gate_const false) submitted_by_k
@@ -163,11 +154,11 @@ let rack_doc =
    asks it for [stale]. *)
 let beside_rack =
   [
-    patch_doc ~operator_authority:true "asker" ~utilities:[]
+    patch_doc ~operator_authority:true "asker"
       ~cables:[ cable "ask-far" submitted_by_k (act_on "far" "go") ];
-    patch_doc ~enabled:false ~operator_authority:true "asker-off" ~utilities:[]
+    patch_doc ~enabled:false ~operator_authority:true "asker-off"
       ~cables:[ cable "ask-far-off" submitted_by_k (act_on "far" "halt") ];
-    patch_doc ~operator_authority:true "rack" ~utilities:[]
+    patch_doc ~operator_authority:true "rack"
       ~cables:[ cable "ask-far-stale" submitted_by_k (act_on "far" "stale") ];
   ]
 
@@ -200,6 +191,21 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       ]
   | FC.Out_turn_closed ->
       [ observer "keeper turn_closed" (FC.Mod_keeper "k") FC.Out_turn_closed ]
+  | FC.Out_approval_requested ->
+      [
+        observer "keeper approval_requested" (FC.Mod_keeper "k")
+          FC.Out_approval_requested;
+      ]
+  | FC.Out_approval_approved ->
+      [
+        observer "keeper approval_approved" (FC.Mod_keeper "k")
+          FC.Out_approval_approved;
+      ]
+  | FC.Out_approval_rejected ->
+      [
+        observer "keeper approval_rejected" (FC.Mod_keeper "k")
+          FC.Out_approval_rejected;
+      ]
   | FC.Out_task_submitted ->
       [ observer "tasks task_submitted" FC.Mod_tasks FC.Out_task_submitted ]
   | FC.Out_task_created ->
@@ -217,11 +223,6 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
       [ observer "verifier verdict_rejected" FC.Mod_verifier FC.Out_verdict_rejected ]
   | FC.Out_group_all_idle ->
       [ observer "group all_idle" (FC.Mod_group (slug "g")) FC.Out_group_all_idle ]
-  | FC.Out_stalled ->
-      [
-        ("a Keeper's out.stalled", jack (FC.Mod_keeper "c") FC.Out_stalled, Rings);
-        ("a group's out.stalled", jack (FC.Mod_group (slug "g")) FC.Out_stalled, Rings);
-      ]
   | FC.Out_goal_phase_changed ->
       [ observer "goal phase_changed" (FC.Mod_goal FC.All_goals) FC.Out_goal_phase_changed ]
   | FC.Out_goal_executing ->
@@ -299,8 +300,6 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
         ("a Gate a ringing jack triggers through a shut cable", fire "behind-shut-cable", Silent);
         ("a Gate a Gate triggers through a shut cable", fire "after-shut-cable", Silent);
         ("a Gate an action another patch asks for triggers", fire "after-far", Rings);
-        ("a Join whose every slot a ringing cable fills", fire "pair", Rings);
-        ("a Join with a slot only a silent jack fills", fire "half", Silent);
         ("out.fire of a utility the patch does not declare", fire "ghost", Silent);
       ]
   | FC.Out_switch_branch _ ->
@@ -317,6 +316,9 @@ let rows_of_port : FC.out_port -> (string * FC.out_jack * expect) list =
 type kind =
   | K_all
   | K_turn_closed
+  | K_approval_requested
+  | K_approval_approved
+  | K_approval_rejected
   | K_task_submitted
   | K_task_created
   | K_task_claimed
@@ -326,7 +328,6 @@ type kind =
   | K_verdict_approved
   | K_verdict_rejected
   | K_group_all_idle
-  | K_stalled
   | K_goal_phase_changed
   | K_goal_executing
   | K_goal_verifying
@@ -354,6 +355,9 @@ type kind =
 let kind_of_port : FC.out_port -> kind = function
   | FC.Out_all -> K_all
   | FC.Out_turn_closed -> K_turn_closed
+  | FC.Out_approval_requested -> K_approval_requested
+  | FC.Out_approval_approved -> K_approval_approved
+  | FC.Out_approval_rejected -> K_approval_rejected
   | FC.Out_task_submitted -> K_task_submitted
   | FC.Out_task_created -> K_task_created
   | FC.Out_task_claimed -> K_task_claimed
@@ -363,7 +367,6 @@ let kind_of_port : FC.out_port -> kind = function
   | FC.Out_verdict_approved -> K_verdict_approved
   | FC.Out_verdict_rejected -> K_verdict_rejected
   | FC.Out_group_all_idle -> K_group_all_idle
-  | FC.Out_stalled -> K_stalled
   | FC.Out_goal_phase_changed -> K_goal_phase_changed
   | FC.Out_goal_executing -> K_goal_executing
   | FC.Out_goal_verifying -> K_goal_verifying
@@ -390,6 +393,9 @@ let kind_of_port : FC.out_port -> kind = function
 let sample_of_kind : kind -> FC.out_port = function
   | K_all -> FC.Out_all
   | K_turn_closed -> FC.Out_turn_closed
+  | K_approval_requested -> FC.Out_approval_requested
+  | K_approval_approved -> FC.Out_approval_approved
+  | K_approval_rejected -> FC.Out_approval_rejected
   | K_task_submitted -> FC.Out_task_submitted
   | K_task_created -> FC.Out_task_created
   | K_task_claimed -> FC.Out_task_claimed
@@ -399,7 +405,6 @@ let sample_of_kind : kind -> FC.out_port = function
   | K_verdict_approved -> FC.Out_verdict_approved
   | K_verdict_rejected -> FC.Out_verdict_rejected
   | K_group_all_idle -> FC.Out_group_all_idle
-  | K_stalled -> FC.Out_stalled
   | K_goal_phase_changed -> FC.Out_goal_phase_changed
   | K_goal_executing -> FC.Out_goal_executing
   | K_goal_verifying -> FC.Out_goal_verifying
@@ -476,65 +481,38 @@ let test_outside_a_patch () =
       ("out.all includes the declared host port", jack (addon "export-only") FC.Out_all, true);
       ("out.all of an add-on that only acts", jack (addon "idle-actor") FC.Out_all, true);
       ("an output the add-on announces", jack (addon "reports") (FC.Out_addon_output "rows"), true);
-      ("a Keeper's out.stalled", jack (FC.Mod_keeper "c") FC.Out_stalled, true);
       ("a utility's out.fire", fire "still-counting", false);
     ]
 
-(* The engine's own signals, run through [step_trigger]. A Keeper submits a
-   Task; its submission passes a Gate, fills a Join slot and takes a Switch
-   branch; a verdict on the same Task fills the other Join slot; the same
-   submission again stalls the cable that already carried it. Another patch
-   asks the add-on [far] to act on the submission, and the completion the
-   add-on sends back rings a cable of this patch. *)
+(* Events run through [step_trigger]. A Keeper submits a Task and the
+   submission rings a cable; a verdict on the same Task rings another. Another
+   patch asks the add-on [far] to act on the submission, and the completion
+   the add-on sends back rings a cable of this patch. *)
+
+let approved_by_verifier = jack FC.Mod_verifier FC.Out_verdict_approved
 
 let engine_patch =
   patch_doc "engine-signals"
-    ~utilities:
-      [
-        (slug "still-counting", `Gate (S.Gate_const true));
-        (slug "pair", `Join [ "a"; "b" ]);
-        (slug "route", `Switch [ ("hot", S.Filter_any) ]);
-      ]
     ~cables:
       [
         cable "to-x" submitted_by_k (inbox "x");
-        cable "to-gate" submitted_by_k (into_utility "still-counting" FC.In_utility_trigger);
-        cable "gate-fire"
-          (jack (FC.Mod_utility (slug "still-counting")) FC.Out_utility_fire)
-          (inbox "after-gate");
-        cable "to-pair-a" submitted_by_k (into_utility "pair" (FC.In_utility_slot "a"));
-        cable "to-pair-b"
-          (jack FC.Mod_verifier FC.Out_verdict_approved)
-          (into_utility "pair" (FC.In_utility_slot "b"));
-        cable "pair-fire"
-          (jack (FC.Mod_utility (slug "pair")) FC.Out_utility_fire)
-          (inbox "after-join");
-        cable "to-route" submitted_by_k (into_utility "route" FC.In_utility_trigger);
-        cable "route-hot"
-          (jack (FC.Mod_utility (slug "route")) (FC.Out_switch_branch "hot"))
-          (inbox "after-switch");
-        cable "k-stalled" (jack (FC.Mod_keeper "k") FC.Out_stalled) (inbox "stall-k");
-        cable "x-stalled" (jack (FC.Mod_keeper "x") FC.Out_stalled) (inbox "stall-x");
-        cable "g-stalled" (jack (FC.Mod_group (slug "g")) FC.Out_stalled) (inbox "stall-g");
+        cable "to-y" approved_by_verifier (inbox "y");
         cable "far-done"
           (jack (addon "far") (FC.Out_addon_action_completed "go"))
           (inbox "after-act");
       ]
 
 let engine_asker =
-  patch_doc ~operator_authority:true "engine-asker" ~utilities:[]
+  patch_doc ~operator_authority:true "engine-asker"
     ~cables:[ cable "ask-far" submitted_by_k (act_on "far" "go") ]
 
-let engine_rosters : Patchbay_engine.group_roster list =
-  [ { group_id = slug "g"; members = [ ("k", Patchbay_engine.Member_idle) ] } ]
-
-let submission event_id =
+let submission =
   P.Task_moved
     {
-      event_id;
+      event_id = "ev-submit";
       task_id = "task-1";
       move = P.Submitted;
-      goal_ids = [];
+      goals = P.Goals_linked [];
       revision_digest = "rev-1";
       actor = Some "k";
     }
@@ -543,14 +521,12 @@ let far_completed =
   P.Addon_action_completed
     {
       event_id = "ev-far-go";
-      parents = [];
       run_id = run_of "far";
       installation_id = "far";
       action_id = "go";
       subject_key = "task-1";
       output_ref =
         { FC.kind = FC.Addon_output_ref; id = "far-go-result"; revision_digest = "rev-1" };
-      subject_ref = None;
     }
 
 let approval =
@@ -560,7 +536,7 @@ let approval =
       task_id = "task-1";
       verification_id = "ver-1";
       verdict = S.Verdict_approved;
-      goal_ids = [];
+      goals = P.Goals_linked [];
       producer = Some "k";
       actor = Some "run-1";
     }
@@ -568,13 +544,13 @@ let approval =
 (* The jacks of the cables that woke a Keeper while the events ran, each
    once, and the add-on acts the engine asked for. *)
 let rung_jacks () =
-  let step (state, rung, acts) producer =
-    let state, effects =
+  let step (rung, acts) producer =
+    let effects =
       Patchbay_engine.step_trigger ~patches:[ engine_patch; engine_asker ]
-        ~eval_gate:(fun (_ : S.gate_condition) -> true)
-        ~rosters:engine_rosters
+        ~rosters:[]
         ~owner_of_subject:(fun ~subject_key:_ -> None)
-        state (P.envelope producer)
+        ~eval_gate:(fun (_ : S.gate_condition) -> Patchbay_engine.Gate_opens)
+        (P.envelope producer)
     in
     let woke =
       List.filter_map
@@ -587,9 +563,12 @@ let rung_jacks () =
               with
               | Some c -> Some c.from_jack
               | None -> Alcotest.failf "unknown cable %s" cable_id)
-          | Patchbay_engine.Enqueued_group_inbox _
-          | Patchbay_engine.Emit_derived_trigger _
-          | Patchbay_engine.Quorum_understaffed _
+          | Patchbay_engine.Withheld_from_keeper _
+          | Patchbay_engine.Withheld_goal_links_unread _
+          | Patchbay_engine.Withheld_no_member _
+          | Patchbay_engine.Withheld_loop _
+          | Patchbay_engine.Withheld_quorum_short _
+          | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
           | Patchbay_engine.Trigger_addon_act _
           | Patchbay_engine.Trigger_fusion_deliberate _ ->
@@ -602,25 +581,21 @@ let rung_jacks () =
           | Patchbay_engine.Trigger_addon_act { installation_id; action_id; _ } ->
               Some (installation_id, action_id)
           | Patchbay_engine.Wake_keeper _
-          | Patchbay_engine.Enqueued_group_inbox _
-          | Patchbay_engine.Emit_derived_trigger _
-          | Patchbay_engine.Quorum_understaffed _
+          | Patchbay_engine.Withheld_from_keeper _
+          | Patchbay_engine.Withheld_goal_links_unread _
+          | Patchbay_engine.Withheld_no_member _
+          | Patchbay_engine.Withheld_loop _
+          | Patchbay_engine.Withheld_quorum_short _
+          | Patchbay_engine.Withheld_gate_unread _ | Patchbay_engine.Withheld_gate_shut _ | Patchbay_engine.Passed_on _
           | Patchbay_engine.Trigger_addon_refresh _
           | Patchbay_engine.Trigger_fusion_deliberate _ ->
               None)
         effects
     in
-    (state, rung @ woke, acts @ asked)
+    (rung @ woke, acts @ asked)
   in
-  let _state, rung, acts =
-    List.fold_left step
-      (Patchbay_engine.empty_state, [], [])
-      [
-        submission "ev-submit-1";
-        approval;
-        submission "ev-submit-2";
-        far_completed;
-      ]
+  let rung, acts =
+    List.fold_left step ([], []) [ submission; approval; far_completed ]
   in
   ( List.sort_uniq
       (fun a b ->
@@ -640,8 +615,8 @@ let test_every_jack_the_engine_rings_can_ring () =
         (Printf.sprintf "the engine rang %s" (FC.out_jack_to_string jack))
         true (rings jack))
     rung;
-  (* Each kind of engine signal is checked on its own, so the list above
-     cannot pass with one of them missing. *)
+  (* Each event is checked on its own, so the list above cannot pass with
+     one of them missing. *)
   let rang wanted =
     List.exists
       (fun (rung_jack : FC.out_jack) ->
@@ -649,17 +624,9 @@ let test_every_jack_the_engine_rings_can_ring () =
         && FC.equal_out_port rung_jack.port wanted.FC.port)
       rung
   in
+  Alcotest.(check bool) "the submission rang its cable" true (rang submitted_by_k);
   Alcotest.(check bool)
-    "a stall notice rang a Keeper's out.stalled" true
-    (rang (jack (FC.Mod_keeper "k") FC.Out_stalled));
-  Alcotest.(check bool)
-    "the Gate rang its out.fire" true (rang (fire "still-counting"));
-  Alcotest.(check bool)
-    "the Join released once both slots filled and rang its out.fire" true
-    (rang (fire "pair"));
-  Alcotest.(check bool)
-    "the Switch rang its branch" true
-    (rang (jack (FC.Mod_utility (slug "route")) (FC.Out_switch_branch "hot")));
+    "the verdict rang its cable" true (rang approved_by_verifier);
   Alcotest.(check bool)
     "the other patch asked far for go" true
     (List.exists

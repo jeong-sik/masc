@@ -494,56 +494,49 @@ let test_block_and_claim_carry_the_receipt () =
   | None -> Alcotest.fail "claim was expected"
 ;;
 
-let test_backdated_schedule_arriving_during_a_turn () =
+(* The patchbay stamps a row with the time its pass began. A [steer] row the
+   queue admitted after the turn began is shown, though its stamp is older;
+   an older admission and a row no [steer] cable delivered are not. *)
+let test_a_steer_row_admitted_during_a_turn_is_shown () =
   let event_id = "webhook:" ^ String.make 64 'a' in
-  let event = Patchbay_producer.envelope (Addon_output_committed {
-    event_id; run_id = "show"; installation_id = "live"; output_id = "return";
-    parents = None;
-    output_ref = { Patchbay_first_class.kind = Addon_output_ref;
-                   id = "show/live:return"; revision_digest = "break-1" } }) in
   let selection ~steer ~admitted_at =
-    let receipt : Patchbay_engine.wake_receipt =
-      { primary = { ref_patch_id = "live"; ref_cable_id = "return" };
-        steer; event; also_via = []; active_via = [] } in
-    let schedule_id = "one" and schedule_instance_id = "request-1" and due_at = 990. in
-    let payload_digest = "digest" in
-    let occurrence_id = Schedule_occurrence_id.make ~schedule_id ~schedule_instance_id ~due_at ~payload_digest
-      |> Schedule_occurrence_id.to_string in
-    let wake : Queue.scheduled_wake =
-      { occurrence_id; schedule_id; schedule_instance_id; due_at;
-        title = None; message = "Do not copy the body"; result_delivery = None;
-        patchbay = Some receipt; payload_digest } in
-    let row = payload_selection ~arrival:1L ~arrived_at:990. ~urgency:Queue.Immediate
-        (Queue.Schedule_due wake) in
-    { row with first_admitted_at = admitted_at; source = { row.source with post_id = occurrence_id } }
+    let cue : Queue.patchbay_cue option =
+      if steer
+      then Some { cue_installation_id = "live"; cue_output_id = "return" }
+      else None
+    in
+    let row =
+      payload_selection
+        ~arrival:1L
+        ~arrived_at:990.
+        ~urgency:Queue.Immediate
+        (Queue.Patchbay_event
+           { pe_event_id = event_id
+           ; pe_sentence = "The add-on live committed output return."
+           ; pe_outcome = None
+           ; pe_operator_authority = false
+           ; pe_cue = cue
+           })
+    in
+    { row with first_admitted_at = admitted_at }
   in
   let tracker = Arrived.create_tracker ~run_started_at in
-  let quiet row = Alcotest.check int64_list "old or ordinary work" [] (arrivals (Arrived.next tracker [row])) in
+  let quiet row =
+    Alcotest.check int64_list "old or ordinary work" [] (arrivals (Arrived.next tracker [ row ]))
+  in
   quiet (selection ~steer:true ~admitted_at:None);
   quiet (selection ~steer:true ~admitted_at:(Some run_started_at));
   quiet (selection ~steer:false ~admitted_at:(Some 1002.));
   let row = selection ~steer:true ~admitted_at:(Some 1002.) in
-  let wake = Option.get (Queue.scheduled_wake row.source) in
-  let stale ?(post_id=row.source.post_id) ?(urgency=Queue.Immediate) wake =
-    let source = { row.source with post_id; urgency; payload = Queue.Schedule_due wake } in
-    Alcotest.(check string) "unverified cue remains a scheduled follow-up" "follow_up"
-      (Arrived.inbound_mode_of_stimulus source |> Arrived.inbound_queue_mode_to_string);
-    quiet { row with source } in
-  stale ~post_id:"another post" wake;
-  stale ~post_id:"" { wake with occurrence_id = "" };
-  stale ~post_id:"copied" { wake with occurrence_id = "copied" };
-  stale { wake with schedule_id = "two" };
-  stale { wake with schedule_instance_id = "request-2" };
-  stale { wake with due_at = 991. };
-  stale { wake with payload_digest = "edited" };
-  stale ~urgency:Queue.Normal wake;
-  stale ~urgency:Queue.Low wake;
-  let round = Arrived.next tracker [row] in
-  Alcotest.check int64_list "queued after this turn began" [1L] (arrivals round);
+  let round = Arrived.next tracker [ row ] in
+  Alcotest.check int64_list "queued after this turn began" [ 1L ] (arrivals round);
   let cue = List.hd round.listed in
-  Alcotest.(check string) "correct priority" "steer" (Arrived.inbound_queue_mode_to_string cue.mode);
-  Alcotest.(check bool) "the receipt can be looked up" true (contains cue.preview event_id);
-  Alcotest.(check bool) "preview does not copy the body" false (contains cue.preview "Do not copy");
+  Alcotest.(check string) "it steers" "steer" (Arrived.inbound_queue_mode_to_string cue.mode);
+  Alcotest.(check bool) "the evidence can be looked up" true (contains cue.preview event_id);
+  Alcotest.(check bool)
+    "the add-on output is named"
+    true
+    (contains cue.preview {|add-on="live" output="return"|});
   Arrived.confirm tracker;
   quiet row
 ;;
@@ -606,8 +599,8 @@ let () =
         ; Alcotest.test_case "row that left the queue" `Quick test_a_row_that_left_the_queue_is_not_listed
         ] )
     ; ( "mode"
-      , [ Alcotest.test_case "a scheduler tick can precede actual admission" `Quick
-            test_backdated_schedule_arriving_during_a_turn
+      , [ Alcotest.test_case "a steer row admitted during a turn is shown" `Quick
+            test_a_steer_row_admitted_during_a_turn_is_shown
         ; Alcotest.test_case "urgency and payload decide it" `Quick
             test_urgency_and_payload_decide_the_mode_of_a_row
         ] )

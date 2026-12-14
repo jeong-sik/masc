@@ -1401,7 +1401,7 @@ let discover_keeper_names_with_durable_state ~base_path =
 
 module Publication = Keeper_event_queue_transition_laws.Publication
 
-let commit_transform_unlocked
+let commit_loaded_unlocked
       ?(refresh = ignore)
       ?(before_snapshot_write = fun () -> ())
       ?(sync = Fs_compat.sync_file_and_parent_strict)
@@ -1409,12 +1409,9 @@ let commit_transform_unlocked
       ?(strict_snapshot_durability = false)
       ?(schedule_changed = false)
       owner
-      ~after_commit
-      transform
+      ~after_commit ~current ~next value
   =
   let open Result.Syntax in
-  let* current = load_state_unlocked ~sync owner in
-  let* next, value = transform current in
   let unchanged = next == current in
   let confirmed = unchanged && strict_snapshot_durability && durably_confirmed owner current in
   let checkpoint next =
@@ -1445,6 +1442,24 @@ let commit_transform_unlocked
   | Write -> Result.bind (bump_revision next) checkpoint
 ;;
 
+let commit_transform_unlocked ?refresh ?before_snapshot_write
+      ?(sync = Fs_compat.sync_file_and_parent_strict) ?confirm_snapshot
+      ?strict_snapshot_durability ?schedule_changed owner ~after_commit transform =
+  let open Result.Syntax in
+  let* current = load_state_unlocked ~sync owner in
+  let* next, value = transform current in
+  commit_loaded_unlocked ?refresh ?before_snapshot_write ~sync ?confirm_snapshot
+    ?strict_snapshot_durability ?schedule_changed owner ~after_commit ~current ~next value
+;;
+
+let with_commit_lock owner apply =
+  try Owner_lock.with_durable_lock owner apply with
+  | Eio.Cancel.Cancelled _ as exn -> raise exn
+  | exn ->
+    Error (Printf.sprintf "event queue transaction raised keeper=%s path=%s: %s"
+      (keeper_name_of_owner owner) (snapshot_path_of_owner owner) (Printexc.to_string exn))
+;;
+
 let commit_transform_for_owner
       ?refresh
       ?before_snapshot_write
@@ -1455,26 +1470,9 @@ let commit_transform_for_owner
       ~after_commit
       transform
   =
-  try
-       Owner_lock.with_durable_lock owner (fun () ->
-         commit_transform_unlocked
-           ?refresh
-           ?before_snapshot_write
-           ?confirm_snapshot
-           ~strict_snapshot_durability
-           ?schedule_changed
-           owner
-           ~after_commit
-           transform)
-     with
-     | Eio.Cancel.Cancelled _ as exn -> raise exn
-     | exn ->
-       Error
-         (Printf.sprintf
-            "event queue transaction raised keeper=%s path=%s: %s"
-            (keeper_name_of_owner owner)
-            (snapshot_path_of_owner owner)
-            (Printexc.to_string exn))
+  with_commit_lock owner (fun () ->
+    commit_transform_unlocked ?refresh ?before_snapshot_write ?confirm_snapshot
+      ~strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
 ;;
 
 let commit_transform ?before_snapshot_write ?confirm_snapshot
@@ -1727,17 +1725,23 @@ let project_accepted_transfer_guarded_result
             transfer.to_keeper)
   then Error "target transfer projection owner does not match the durable queue owner"
   else
-    commit_transform ~schedule_changed:(is_scheduled_source transfer.source)
-      ~base_path ~keeper_name ~after_commit (fun state ->
-      match State.project_accepted_transfer ~admitted_at:(Unix.gettimeofday ()) transfer state with
-      | Error _ as error -> error
-      | Ok (next, result) when next == state ->
-        after_commit (State.pending state);
-        Ok (state, Transfer_projection_result result)
-      | Ok (next, result) ->
-        (match authorize_first_projection () with
-         | Error error -> Ok (state, First_projection_rejected error)
-         | Ok () -> Ok (next, Transfer_projection_result result)))
+    let open Result.Syntax in
+    let* owner = resolve_owner ~base_path ~keeper_name in
+    with_commit_lock owner (fun () ->
+      (* Rejection has no durable effect, including compaction of another
+         operation's WAL. A source already present under a different
+         operation still needs a new authorized binding. *)
+      let* current = read_state_read_only_unlocked ~require_existing:false owner in
+      let* next, result =
+        State.project_accepted_transfer ~admitted_at:(Unix.gettimeofday ()) transfer current in
+      match Keeper_event_queue_transition_laws.Handoff.authorize
+              (next == current) authorize_first_projection with
+      | Error error -> Ok (First_projection_rejected error)
+      | Ok () ->
+        commit_loaded_unlocked ~strict_snapshot_durability:true
+          ~schedule_changed:(is_scheduled_source transfer.source)
+          ~refresh:after_commit owner ~after_commit ~current ~next
+          (Transfer_projection_result result))
 ;;
 
 let update_result ?after_commit ~base_path ~keeper_name f =

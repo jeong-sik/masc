@@ -73,3 +73,11 @@ Print Assumptions TransferOwner.accepts_iff.
 Print Assumptions TransferOwner.distinct_authorities.
 Print Assumptions TransferOwner.forwarding.
 Print Assumptions TransferOwner.same_owner_is_invalid.
+Print Assumptions Handoff.new_needs_authority.
+Print Assumptions Handoff.replay_preserves_authority.
+Print Assumptions Handoff.refusal_iff.
+Print Assumptions Handoff.pending_iff.
+Print Assumptions Handoff.repair_iff.
+Print Assumptions Handoff.complete_iff.
+Print Assumptions Handoff.target_failure_independent_of_cleanup.
+Print Assumptions Handoff.retry_after_confirmation.

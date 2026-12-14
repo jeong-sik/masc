@@ -523,7 +523,25 @@ let plan_admission identity (source : Keeper_event_queue.stimulus) state =
     else present_or_admit (exists same_post)
 ;;
 
+let validate_accepted_transfer (transfer : accepted_transfer) =
+  if String.equal (String.trim transfer.source.post_id) ""
+  then Error "accepted transfer source post id must not be empty"
+  else if Int64.compare transfer.source_incarnation 0L < 0
+  then Error "accepted transfer source incarnation must not be negative"
+  else if String.equal (String.trim transfer.operator_operation_id) ""
+  then Error "accepted transfer operator operation id must not be empty"
+  else if String.equal (String.trim transfer.from_keeper) ""
+  then Error "accepted transfer source Keeper must not be empty"
+  else if String.equal (String.trim transfer.to_keeper) ""
+  then Error "accepted transfer target Keeper must not be empty"
+  else if String.equal transfer.from_keeper transfer.to_keeper
+  then Error "accepted transfer source and target Keepers must differ"
+  else Ok ()
+;;
+
 let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state =
+  let open Result.Syntax in
+  let* () = validate_accepted_transfer transfer in
   let same_operation (candidate : accepted_transfer) =
     String.equal candidate.operator_operation_id transfer.operator_operation_id
   in
@@ -939,22 +957,6 @@ let validate_accepted_cancellation (cancellation : accepted_cancellation) =
   then Error "accepted cancellation operator operation id must not be empty"
   else if String.equal (String.trim cancellation.reason) ""
   then Error "accepted cancellation reason must not be empty"
-  else Ok ()
-;;
-
-let validate_accepted_transfer (transfer : accepted_transfer) =
-  if String.equal (String.trim transfer.source.post_id) ""
-  then Error "accepted transfer source post id must not be empty"
-  else if Int64.compare transfer.source_incarnation 0L < 0
-  then Error "accepted transfer source incarnation must not be negative"
-  else if String.equal (String.trim transfer.operator_operation_id) ""
-  then Error "accepted transfer operator operation id must not be empty"
-  else if String.equal (String.trim transfer.from_keeper) ""
-  then Error "accepted transfer source Keeper must not be empty"
-  else if String.equal (String.trim transfer.to_keeper) ""
-  then Error "accepted transfer target Keeper must not be empty"
-  else if String.equal transfer.from_keeper transfer.to_keeper
-  then Error "accepted transfer source and target Keepers must differ"
   else Ok ()
 ;;
 

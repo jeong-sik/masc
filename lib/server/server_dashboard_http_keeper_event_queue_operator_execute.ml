@@ -274,7 +274,7 @@ let fresh_transfer_for_request
   Ok { transfer; applied_at = Time_compat.now () }
 ;;
 
-let project_cancellation_result ~base_path ~keeper_name result =
+let project_transition_result ~base_path ~keeper_name result =
   let project (receipt : Keeper_event_queue_state.transition_receipt) =
     Keeper_reaction_ledger.project_event_queue_transition_outbox_result
       ~base_path
@@ -318,7 +318,7 @@ let execute_cancellation ~base_path ~keeper_name prepared =
     ~applied_at:prepared.applied_at
     ~cancellation
   |> Result.map (fun result ->
-    project_cancellation_result ~base_path ~keeper_name result
+    project_transition_result ~base_path ~keeper_name result
     |> transition_outcome cancellation.source)
 ;;
 
@@ -350,44 +350,54 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
         ~applied_at:prepared.applied_at
         ~transfer
       |> Result.map_error Keeper_registry_event_queue.transfer_pending_error_to_string
-      |> Result.map (project_cancellation_result ~base_path ~keeper_name)
     in
     match source_result with
     | Keeper_registry_event_queue.Transition_committed_followup_failed _ ->
       Ok (transition_outcome transfer.source source_result)
     | Keeper_registry_event_queue.Transition_applied _
     | Keeper_registry_event_queue.Transition_already_applied _ ->
-      (match
-         Keeper_registry_event_queue.project_accepted_transfer_durable_result
-           ~intake_token:target_intake_token
-           ~base_path
-           transfer.to_keeper
-           ~transfer
-       with
-       | Keeper_registry_event_queue.Transfer_projection_committed
-       | Keeper_registry_event_queue.Transfer_projection_already_committed ->
-         ignore
-           (Keeper_registry.wakeup_running
-              ~intent:Keeper_registry.Broadcast_signal
-              ~base_path
-              transfer.to_keeper :
-              Keeper_registry.wakeup_outcome);
-         Ok (transition_outcome transfer.source source_result)
-       | Keeper_registry_event_queue.Transfer_projection_storage_error detail ->
+      (* Until the destination confirms this exact operation, the source
+         outbox is the maintenance worker's only way to retry delivery. *)
+      let place () =
+        match
+          Keeper_registry_event_queue.project_accepted_transfer_durable_result
+            ~intake_token:target_intake_token
+            ~base_path
+            transfer.to_keeper
+            ~transfer
+        with
+        | Keeper_registry_event_queue.Transfer_projection_committed
+        | Keeper_registry_event_queue.Transfer_projection_already_committed ->
+          ignore
+            (Keeper_registry.wakeup_running
+               ~intent:Keeper_registry.Broadcast_signal
+               ~base_path
+               transfer.to_keeper :
+               Keeper_registry.wakeup_outcome);
+          Ok ()
+        | Keeper_registry_event_queue.Transfer_projection_storage_error detail ->
+          Error detail
+        | Keeper_registry_event_queue.Transfer_projection_target_unavailable error ->
+          Error (Keeper_registry_event_queue.transfer_target_error_to_string error)
+        | Keeper_registry_event_queue.Transfer_projection_shutdown_reserved operation_id ->
+          Error
+            (Printf.sprintf
+               "target Keeper shutdown owns durable intake operation=%s"
+               (Keeper_shutdown_types.Operation_id.to_string operation_id))
+      in
+      let project () =
+        match project_transition_result ~base_path ~keeper_name source_result with
+        | Keeper_registry_event_queue.Transition_committed_followup_failed _ as failed ->
+          Error failed
+        | (Keeper_registry_event_queue.Transition_applied _
+          | Keeper_registry_event_queue.Transition_already_applied _) as projected ->
+          Ok projected
+      in
+      (match Keeper_event_queue_transition_laws.Handoff.deliver place project with
+       | Target_pending detail ->
          Ok (target_projection_failure transfer.source source_result detail)
-       | Keeper_registry_event_queue.Transfer_projection_target_unavailable error ->
-         Ok
-           (target_projection_failure
-              transfer.source
-              source_result
-              (Keeper_registry_event_queue.transfer_target_error_to_string error))
-       | Keeper_registry_event_queue.Transfer_projection_shutdown_reserved operation_id ->
-         let detail =
-           Printf.sprintf
-             "target Keeper shutdown owns durable intake operation=%s"
-             (Keeper_shutdown_types.Operation_id.to_string operation_id)
-         in
-         Ok (target_projection_failure transfer.source source_result detail))
+       | Source_pending ((), result) | Complete ((), result) ->
+         Ok (transition_outcome transfer.source result))
   in
   match
     Keeper_shutdown_intake_fence.run_transfer_intake_if_open

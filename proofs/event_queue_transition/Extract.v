@@ -9,6 +9,8 @@ From MascEventQueueTransition Require Import EventQueueTransitionLaws.
 Unset Extraction Optimize.
 Set Extraction Output Directory ".".
 Extraction Language OCaml.
+(* Stored and Failed are the two branches of the adapter's OCaml result. *)
+Extract Inductive Handoff.outcome => "result" [ "Ok" "Error" ].
 Extraction "keeper_event_queue_transition_laws.ml"
   all_transition_kinds
   all_prior_disposition_kinds
@@ -24,4 +26,5 @@ Extraction "keeper_event_queue_transition_laws.ml"
   Publication.plan
   Receipt.route
   Occurrence.select Occurrence.restore
-  TransferOwner.accepts.
+  TransferOwner.accepts
+  Handoff.authorize Handoff.deliver.

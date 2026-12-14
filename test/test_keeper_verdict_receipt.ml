@@ -411,6 +411,99 @@ let test_refuse_wrong_owner () =
     Alcotest.(check string) "no new journal entry" before (bytes ());
     Alcotest.(check bool) "same pending selection" true (load base_path = state))
 
+let test_target_checks_authority () =
+  with_workspace (fun base_path ->
+    let transfer = prepare_transfer base_path in
+    let keeper_name = transfer.to_keeper in
+    let published = ref 0 and checks = ref 0 in
+    let project transfer =
+      P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+        ~after_commit:(fun _ -> incr published)
+        ~authorize_first_projection:(fun () -> incr checks; Error "unavailable") in
+    let reject () =
+      match ok (project transfer) with
+      | First_projection_rejected "unavailable" -> ()
+      | _ -> Alcotest.fail "expected typed authority rejection" in
+    reject ();
+    Alcotest.(check bool) "rejection never creates the target" false
+      (ok (P.durable_state_exists_result ~base_path ~keeper_name));
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name transfer.source));
+    let before = ok (P.load_state_result ~base_path ~keeper_name) in
+    reject ();
+    Alcotest.(check bool) "an existing post cannot authorize a new transfer" true
+      (before = ok (P.load_state_result ~base_path ~keeper_name));
+    Alcotest.(check int) "the two new bindings require authority" 2 !checks;
+    Alcotest.(check int) "no phantom publication" 0 !published);
+  with_workspace (fun base_path ->
+    let transfer = { (prepare_transfer base_path) with
+                     from_keeper = "sender"; to_keeper = keeper_name } in
+    complete base_path;
+    let snapshot = Filename.concat (directory base_path) P.snapshot_filename in
+    fail_sync base_path snapshot (`Add unrelated);
+    let durable () = In_channel.with_open_bin snapshot In_channel.input_all, wal base_path in
+    let before = durable () in
+    Alcotest.(check bool) "a covered row awaits compaction" true (snd before <> "");
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let result = P.project_accepted_transfer_guarded_result ~base_path ~keeper_name
+        ~transfer ~after_commit:(fun _ -> Alcotest.fail "rejected publication")
+        ~authorize_first_projection:(fun () -> Error "unavailable") in
+    Alcotest.(check bool) "authority rejects before maintenance" true
+      (ok result = First_projection_rejected "unavailable");
+    Alcotest.(check bool) "no opportunistic checkpoint or compaction" true
+      (before = durable ()))
+
+let test_bad_transfer_sender () =
+  with_workspace (fun base_path ->
+    let transfer = { (prepare_transfer base_path) with from_keeper = "" } in
+    let keeper_name = transfer.to_keeper in
+    let result = P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+        ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ()) in
+    Alcotest.(check bool) "no unreadable acceptance can be persisted" true (Result.is_error result);
+    Alcotest.(check bool) "target not created" false
+      (ok (P.durable_state_exists_result ~base_path ~keeper_name)))
+
+let test_transfer_directory_barrier () =
+  if Unix.geteuid () = 0 then Alcotest.skip ();
+  with_workspace (fun base_path ->
+    let transfer = prepare_transfer base_path in
+    let keeper_name = transfer.to_keeper in
+    let dir = Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) keeper_name in
+    Fs_compat.mkdir_p dir;
+    let mode = (Unix.stat dir).st_perm in
+    let published = ref [] and checks = ref 0 in
+    let project () =
+      P.project_accepted_transfer_guarded_result ~base_path ~keeper_name ~transfer
+        ~after_commit:(fun queue -> published := Q.to_list queue :: !published)
+        ~authorize_first_projection:(fun () -> incr checks; Ok ()) in
+    let durable () = ok (P.validate_existing_state_read_only_result ~base_path ~keeper_name) in
+    Unix.chmod dir 0o300;
+    let visible =
+      Fun.protect ~finally:(fun () -> Unix.chmod dir mode) (fun () ->
+        (match Unix.openfile dir [Unix.O_RDONLY] 0 with
+         | fd -> Unix.close fd; Alcotest.skip ()
+         | exception Unix.Unix_error (Unix.EACCES, _, _) -> ());
+        Alcotest.(check bool) "target sync failure blocks source retirement" true
+          (Result.is_error (project ()));
+        let visible = durable () in
+        Alcotest.(check bool) "the accepted binding was renamed" true
+          (S.accepted_transfer_projections visible = [transfer]);
+        Alcotest.(check bool) "visible target still requires confirmation" true
+          (Result.is_error (project ()));
+        Alcotest.(check int) "no premature publication" 0 (List.length !published);
+        visible) in
+    let retry () = match ok (project ()) with
+      | Transfer_projection_result Transfer_already_projected -> ()
+      | _ -> Alcotest.fail "expected durable replay" in
+    retry ();
+    Alcotest.(check bool) "same durable admission" true (visible = durable ());
+    Alcotest.(check bool) "publish once after recovery" true (!published = [[transfer.source]]);
+    let selection = List.hd (S.pending_selections visible) in
+    ok (P.ack_pending_result ~base_path ~keeper_name ~selection ());
+    retry ();
+    Alcotest.(check int) "do not request authority twice" 1 !checks;
+    Alcotest.(check bool) "replay after consumption publishes no old item" true
+      (!published = [[]; [transfer.source]] && S.pending_selections (durable ()) = []))
+
 type transfer_file = Outbox | Current | Compact | Fingerprint | Row | Pre_state | Target
 
 let test_damaged_transfer surface () =
@@ -488,7 +581,11 @@ let test_damaged_transfer surface () =
 
 let () =
   Alcotest.run "Task verdict receipts"
-    [ "owner",
+    [ "destination",
+      [ Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
+      ; Alcotest.test_case "invalid outgoing identity" `Quick test_bad_transfer_sender
+      ; Alcotest.test_case "target rename needs independent confirmation" `Quick test_transfer_directory_barrier ]
+    ; "owner",
       [ Alcotest.test_case "reject before journal append" `Quick test_refuse_wrong_owner
       ; Alcotest.test_case "transfer outbox" `Quick (test_damaged_transfer Outbox)
       ; Alcotest.test_case "current receipt" `Quick (test_damaged_transfer Current)

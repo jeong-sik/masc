@@ -23,6 +23,7 @@
   cmarkit
   uucp
   masc.memory_balance_laws
+  masc.keeper_event_queue_transition_laws
   masc.shared_types
   masc.lockfree_atomic
   masc.draft_block

@@ -270,7 +270,7 @@ let project_claimed_owner owner ~unvisited =
        with
        | None -> Ok false
        | Some entry ->
-         let project_target =
+         let project_target () =
            match entry.receipt.transition, target_intake_token with
            | Persistence.Transfer_accepted _, Some target_intake_token ->
              project_transfer_target_result
@@ -284,17 +284,18 @@ let project_claimed_owner owner ~unvisited =
            | (Persistence.Cancel_accepted _ | Persistence.Ack_source_terminal _), _ ->
              Ok ()
          in
-         (match project_target with
-          | Error _ as error -> error
-          | Ok () ->
-            (match
-               Keeper_reaction_ledger.project_event_queue_transition_outbox_result
-                 ~base_path
-                 ~keeper_name
-                 ~expected_transition_id:entry.receipt.transition_id
-             with
-             | Ok () -> Ok true
-             | Error detail -> Error (Ledger_projection_failed detail))))
+         let project_source () =
+           Keeper_reaction_ledger.project_event_queue_transition_outbox_result
+             ~base_path
+             ~keeper_name
+             ~expected_transition_id:entry.receipt.transition_id
+         in
+         (match
+            Keeper_event_queue_transition_laws.Handoff.deliver project_target project_source
+          with
+          | Target_pending error -> Error error
+          | Source_pending ((), detail) -> Error (Ledger_projection_failed detail)
+          | Complete ((), ()) -> Ok true))
   in
   let step (entry : Persistence.outbox_entry) =
     let transition_id = outbox_entry_id entry in

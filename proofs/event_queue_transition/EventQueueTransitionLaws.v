@@ -940,3 +940,86 @@ Qed.
 
 End Owners.
 End TransferOwner.
+
+(** An accepted source is discoverable on restart through its outbox.
+    Keep that entry until the target queue confirms its durable binding.
+    A target refusal is distinct from a later source projection failure.
+    The OCaml callbacks supply the actual transactions under intake fences. *)
+Module Handoff.
+
+Inductive outcome (A E : Type) := Stored (value : A) | Failed (reason : E).
+Arguments Stored {A E} _.
+Arguments Failed {A E} _.
+
+Definition authorize {E : Type} (bound : bool) (check : unit -> outcome unit E) :=
+  if bound then Stored tt else check tt.
+
+Theorem new_needs_authority E (check : unit -> outcome unit E) :
+  authorize false check = Stored tt <-> check tt = Stored tt.
+Proof. reflexivity. Qed.
+
+Theorem replay_preserves_authority E (check : unit -> outcome unit E) :
+  authorize true check = Stored tt.
+Proof. reflexivity. Qed.
+
+Theorem refusal_iff E bound (check : unit -> outcome unit E) reason :
+  authorize bound check = Failed reason <-> bound = false /\ check tt = Failed reason.
+Proof. destruct bound; simpl; intuition congruence. Qed.
+
+Inductive delivery (T S TE SE : Type) :=
+| Target_pending (reason : TE)
+| Source_pending (placed : T) (reason : SE)
+| Complete (placed : T) (projected : S).
+Arguments Target_pending {T S TE SE} _.
+Arguments Source_pending {T S TE SE} _ _.
+Arguments Complete {T S TE SE} _ _.
+
+Section Transaction.
+Context {T S TE SE : Type}.
+Variable place : unit -> outcome T TE.
+Variable project : unit -> outcome S SE.
+
+Definition deliver :=
+  match place tt with
+  | Failed reason => Target_pending reason
+  | Stored target =>
+    match project tt with
+    | Failed reason => Source_pending target reason
+    | Stored source => Complete target source
+    end
+  end.
+
+Theorem pending_iff reason :
+  deliver = Target_pending reason <-> place tt = Failed reason.
+Proof.
+  unfold deliver. destruct (place tt), (project tt); intuition congruence.
+Qed.
+
+Theorem repair_iff placed reason :
+  deliver = Source_pending placed reason <->
+    place tt = Stored placed /\ project tt = Failed reason.
+Proof.
+  unfold deliver. destruct (place tt), (project tt); intuition congruence.
+Qed.
+
+Theorem complete_iff placed projected :
+  deliver = Complete placed projected <->
+    place tt = Stored placed /\ project tt = Stored projected.
+Proof.
+  unfold deliver. destruct (place tt), (project tt); intuition congruence.
+Qed.
+
+Theorem target_failure_independent_of_cleanup reason :
+  place tt = Failed reason -> deliver = Target_pending reason.
+Proof. intros H. unfold deliver. rewrite H. reflexivity. Qed.
+
+End Transaction.
+
+Theorem retry_after_confirmation T S TE SE (target : T) (source : S)
+    (retry : unit -> outcome T TE) (retire : unit -> outcome S SE) :
+  retry tt = Stored target ->
+  retire tt = Stored source ->
+  deliver retry retire = Complete target source.
+Proof. intros. apply complete_iff. auto. Qed.
+
+End Handoff.

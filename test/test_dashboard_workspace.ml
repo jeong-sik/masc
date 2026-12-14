@@ -80,8 +80,8 @@ let test_workspace_projection_includes_messages_and_mentions () =
 
 let test_posted_view_filters_before_limit_and_separates_cached_inboxes () =
   with_workspace @@ fun config ->
-  let send ?sender_origin audience content =
-    let delivery = Workspace.broadcast ~audience ?sender_origin config
+  let send ?msg_type ?sender_origin audience content =
+    let delivery = Workspace.broadcast ~audience ?msg_type ?sender_origin config
         ~from_agent:"operator" ~content |> Result.get_ok in
     delivery.request_id
   in
@@ -89,7 +89,10 @@ let test_posted_view_filters_before_limit_and_separates_cached_inboxes () =
   let public = post "shared record" in
   let mention = post "@alpha @beta please check" in
   let first = send Workspace_broadcast.System_record "shared record" in
-  let second = send Workspace_broadcast.System_record "activity" in
+  let second =
+    send ~msg_type:Masc_domain.Msg_cache_invalidated ~sender_origin:Masc_domain.External_request
+      Workspace_broadcast.Fleet_conversation "shared record"
+  in
   let view ?posted_only me = Dashboard_workspace.json ~config ~me ?posted_only ~limit:2 () in
   let ids name value = list_field name value |> List.map (string_field "request_id") in
   let check = Alcotest.(check (list string)) in

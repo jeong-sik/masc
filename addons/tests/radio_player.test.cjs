@@ -155,26 +155,50 @@ function conversation(overlap = true) {
   return { state: "live", channel: { id: "main" }, playing };
 }
 
+function conversationReceiver(options = {}) {
+  let timer, active = true;
+  const downloads = [];
+  const r = receiver({
+    setTimeout(callback, ms) {
+      if (ms === 2800) { timer = callback; return callback; }
+      return setTimeout(callback, ms);
+    },
+    fetch: async url => {
+      if (url.startsWith("/on-air")) return { ok: true, json: async () => conversation(active) };
+      downloads.push(url);
+      return { ok: true, arrayBuffer: async () => new ArrayBuffer(1) };
+    },
+  }, options);
+  return { ...r, downloads, async reachCue(valid = true) {
+    active = valid;
+    r.advance(2.8);
+    timer();
+    await flush();
+  } };
+}
+
 test("a timed guest shares the host's clock, ducks once and withdraws without stopping the host", async () => {
   const caption = mount();
-  const r = receiver({}, { display: { "mix-caption": caption } });
+  const r = conversationReceiver({ display: { "mix-caption": caption } });
   r.radio.sync(conversation());
   await flush();
   r.decodes.shift()(speech(16));
   await flush();
   r.radio.sync(conversation());
+  assert.equal(r.decodes.length, 0);
+  await r.reachCue();
   assert.equal(r.decodes.length, 1);
   r.decodes.shift()(speech(0.6));
   await flush();
   const [host, guest] = r.starts.map(entry => entry.source);
-  assert.equal(guest.at, 2.8);
+  assert.ok(guest.at >= 2.8 && guest.at < 3.4);
   assert.equal(guest.to, r.mixer.input("panel"));
   const envelope = host.to.to.gain;
-  assert.ok(envelope.events.some(([gain, at]) => gain < 1 && at === 2.8));
+  assert.ok(envelope.events.some(([gain, at]) => gain < 1 && at === guest.at));
   r.mixer.toggleMute("panel");
   assert.equal(envelope.events.some(([gain]) => gain < 1), false);
   r.mixer.toggleMute("panel");
-  r.advance(3);
+  r.advance(0.2);
   r.mixer.showCue();
   assert.equal(caption.hidden, false);
   r.radio.sync(conversation(false));
@@ -186,19 +210,30 @@ test("a timed guest shares the host's clock, ducks once and withdraws without st
   assert.equal(r.starts.length, 2);
 });
 
+test("a withdrawal missed by the event stream prevents even downloading the reaction", async () => {
+  const r = conversationReceiver();
+  r.radio.sync(conversation());
+  await flush();
+  r.decodes.shift()(speech(16));
+  await flush();
+  await r.reachCue(false);
+  assert.deepEqual(r.downloads, [voice(16, 0).audio_url]);
+  assert.equal(r.starts.length, 1);
+});
+
 test("a late reaction, expired question, channel change or revoked clip never arrives after decode", async () => {
   for (const change of [
     r => r.advance(3), r => r.radio.sync(conversation(false)),
     r => r.radio.sync({ state: "off" }), r => r.radio.stop(),
     r => r.radio.sync({ state: "waiting", channel: { id: "cinema" } }),
   ]) {
-    const r = receiver();
+    const r = conversationReceiver();
     r.radio.sync(conversation(false));
     await flush();
     r.decodes.shift()(speech(16));
     await flush();
     r.radio.sync(conversation());
-    await flush();
+    await r.reachCue();
     const decode = r.decodes.shift();
     change(r);
     decode(speech(0.6));

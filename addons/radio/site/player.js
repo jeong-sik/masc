@@ -1738,14 +1738,24 @@
     const cue = seg?.backchannel;
     if (!cue || !tuned || awaitingFirstSnapshot || !voiceSource || voiceClock?.bus !== "host"
         || data.state !== "live" || seg.id !== activeSegId || data.channel?.id !== activeChannelId
-        || !VOICE_PATH_RE.test(cue.audio_url) || !Number.isSafeInteger(cue.at_ms) || cue.at_ms < 0) {
+        || !Number.isSafeInteger(cue.at_ms) || cue.at_ms < 0) {
       mixer.stopCue();
       return;
     }
-    const clock = playbackClock(seg);
     const start = voiceClock.timeAt(cue.at_ms / 1000);
-    mixer.scheduleCue(cue, start, voiceClock.end,
-      () => downloadVoice(cue.audio_url, clock), bytes => decodeAudioCompat(audioCtx, bytes));
+    const channel = activeChannelId;
+    mixer.scheduleCue(seg.id, cue, start, voiceClock.end, async signal => {
+      const options = { credentials: "same-origin", cache: "no-store", signal };
+      const check = await fetch("/on-air?ch=" + encodeURIComponent(channel), options);
+      if (!check.ok || signal.aborted) return null;
+      const live = await check.json();
+      const part = live?.playing?.backchannel;
+      if (signal.aborted || live?.channel?.id !== channel || live.state !== "live"
+          || live.playing?.id !== seg.id || part?.at_ms !== cue.at_ms
+          || !VOICE_PATH_RE.test(part.audio_url)) return null;
+      const audio = await fetch(part.audio_url, options);
+      return audio.ok ? { bytes: await audio.arrayBuffer(), speaker: part.speaker, text: part.text } : null;
+    }, bytes => decodeAudioCompat(audioCtx, bytes));
   }
 
   async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false, bus = "music") {

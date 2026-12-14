@@ -100,6 +100,7 @@ frequency = "FM 98.5"
 class FakeVoice(VoiceSynthesizer):
     def __init__(self, audio_dir: Path, *, on_before_finish=None):
         super().__init__(audio_dir)
+        self.ffmpeg = "test-encoder"
         self.calls: list[tuple[str, str]] = []
         self.timings: list[SpeechTiming] = []
         self.on_before_finish = on_before_finish
@@ -2264,6 +2265,21 @@ id = "cinema" """))
         self.assertFalse(self.air.panel_mix.clips)
         self.assertEqual(len(self.store.queued_segments("main")), 2)
 
+    async def test_no_backchannel_purchase_without_gain_control_but_the_guest_can_still_answer(self):
+        self.air.dialogue_voice = self.voice
+        self.voice.ffmpeg = None
+        turn = await self._question_during_music()
+        invitation, = self.worker._inbox_payload("guest-c", "main", False)["questions"]
+        self.assertNotIn("backchannel", invitation)
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": invitation["ask_id"], "decision": "accept", "consent": True, "text": "베이스죠.",
+            "backchannel": {"text": "오.", "at_ms": 1200},
+        })
+        self.assertTrue(result["isError"])
+        self.assertEqual(len(self.voice.calls), 1)
+        await self.answer_panel(turn)
+        self.assertEqual(len(self.voice.calls), 2)
+
     async def test_local_backchannel_playback_uses_a_second_monitor_and_stops_on_withdrawal(self):
         self.air.prepare_panel = True
         self.air.dialogue_voice = self.voice
@@ -2291,9 +2307,37 @@ id = "cinema" """))
             await self.air.tick()
             play.assert_awaited_once()
             self.assertEqual(play.await_args.args[0]["audio_file"], self.air.panel_mix.clips[qid].filename)
+            may_start = play.await_args.kwargs["may_start"]
+            self.assertTrue(may_start())
+            self.now = self.store.current_segment("main")["ends_at"] - 0.1
+            self.assertFalse(may_start())
             await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
             stop.assert_awaited_once()
             self.assertEqual(self.store.current_segment("main")["id"], qid)
+
+    async def test_shutdown_silences_the_guest_before_draining_other_renders(self):
+        from panel_mix import Backchannel, Clip
+
+        mix = self.air.panel_mix
+        hold = asyncio.Event()
+        rendering = asyncio.create_task(hold.wait())
+        mix.jobs.add(rendering)
+        mix.monitored = "playing"
+        mix.clips["playing"] = Clip("playing", "reply", Backchannel("아.", 1200), "shutdown-test.mp3", 0.4, "Guest")
+        stopped = asyncio.Event()
+
+        async def silence():
+            stopped.set()
+
+        with patch.object(mix.monitor, "stop_async", side_effect=silence):
+            closing = asyncio.create_task(self.air.shutdown())
+            try:
+                await asyncio.wait_for(stopped.wait(), 2)
+                self.assertFalse(rendering.done())
+            finally:
+                hold.set()
+                await closing
+                mix.jobs.clear()
 
     async def test_backchannel_cannot_delay_the_reply_or_survive_a_late_render(self):
         self.air.prepare_panel = True

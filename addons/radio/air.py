@@ -157,7 +157,7 @@ class LocalPlayback:
         gen = self._bump_gen(None)
         await asyncio.to_thread(self._stop_sync, gen)
 
-    def _start_file_sync(self, gen: int, target: Path, allowed_root: Path):
+    def _start_file_sync(self, gen: int, target: Path, allowed_root: Path, *, may_start=None):
         with self._op_lock:
             if gen != self._current_gen():
                 return
@@ -176,7 +176,8 @@ class LocalPlayback:
                     LOG.warning("Refusing to play audio outside allowed root: %s", target.name)
                     return
                 path_str = str(resolved)
-                if not path_str.startswith("/"):
+                if (not path_str.startswith("/") or gen != self._current_gen()
+                        or (may_start is not None and not may_start())):
                     return
                 self._proc = subprocess.Popen(
                     [self.afplay, path_str],
@@ -209,13 +210,14 @@ class LocalPlayback:
                 except Exception:
                     pass
 
-    async def play_segment_async(self, seg: dict, audio_dir: Path):
+    async def play_segment_async(self, seg: dict, audio_dir: Path, *, may_start=None):
         if not self.enabled and self.spotify_sync is None:
             return
         ch_id = seg.get("channel")
         if seg.get("audio_file"):
             gen = self._bump_gen(ch_id)
-            await asyncio.to_thread(self._start_file_sync, gen, audio_dir / seg["audio_file"], audio_dir)
+            await asyncio.to_thread(self._start_file_sync, gen, audio_dir / seg["audio_file"], audio_dir,
+                                    may_start=may_start)
             return
         tr = seg.get("track")
         if tr and tr.get("source") == TrackSource.SPOTIFY and self.spotify_sync is not None:
@@ -778,6 +780,7 @@ class AirEngine:
     async def shutdown(self):
         async with self._tick_lock:
             self._shutting_down = True
+            await self.panel_mix.stop()
             self._host_turns.clear()
             tasks = [t for t in self._fallback_tasks.values() if not t.done()]
             for task in tasks:
@@ -791,7 +794,7 @@ class AirEngine:
         self._fallback_tasks.clear()
         await self.publisher_previews.close()
         await self.local.stop_async()
-        await self.panel_mix.shutdown()
+        await self.panel_mix.drain()
 
     def _schedule_fallback_bg(self, channel: str, track: dict):
         if self._shutting_down or self.search is None or track.get("fallback_video"):
@@ -3452,11 +3455,11 @@ class AirEngine:
                 "track": public_track(cur.get("track")),
                 "music_after": self.store.music_offset(cur) if cur["kind"] == SegmentKind.SPOT else None,
             }
-            if clip := self.panel_mix.active(cur, ts):
-                playing["backchannel"] = {
-                    "speaker": clip.credit, "text": clip.cue.text, "at_ms": clip.cue.at_ms,
-                    "duration": clip.seconds, "audio_url": f"/voice/{clip.filename}",
-                }
+            if clip := self.panel_mix.scheduled(cur, ts):
+                cue = {"at_ms": clip.cue.at_ms, "duration": clip.seconds}
+                if ts >= started + clip.cue.at_ms / 1000:
+                    cue.update(speaker=clip.credit, text=clip.cue.text, audio_url=f"/voice/{clip.filename}")
+                playing["backchannel"] = cue
 
         if show is not None:
             show_payload = {

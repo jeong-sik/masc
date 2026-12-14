@@ -1437,6 +1437,7 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.air.prepare_panel = True
         self.air.wired_outputs.add("panel-guest-c")
         self.air.dialogue_voice = DialogueVoice(self.store.audio_dir)
+        self.air.dialogue_voice.ffmpeg = "test-encoder"
         await self.air.play_track(actor="host-a", track_id=self.track["id"])
         turn = await self.air.speak(actor="host-a", text="어느 소리부터 들려요?", consent=True, ask_guest="guest-c")
         aid = turn["panel_ask"]["ask_id"]
@@ -1459,13 +1460,17 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         response = await (await self.client.get("/on-air?ch=main")).json()
         question = response["playing"]
         self.assertEqual(question["id"], turn["voice_segment"]["id"])
+        self.assertEqual(question["backchannel"], {"at_ms": 2500, "duration": 0.52})
+        self.assertEqual((await self.client.get(url)).status, 404)
+        self.now += 2.5
+        question = (await (await self.client.get("/on-air?ch=main")).json())["playing"]
         self.assertEqual(question["backchannel"], {
             "speaker": "Guest Charlie", "text": "아하.", "at_ms": 2500, "duration": 0.52, "audio_url": url})
         clip = await self.client.get(url)
         self.assertEqual(clip.status, 200)
         self.assertEqual(clip.headers.get("Cache-Control"), "no-store")
         self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-3"})).status, 206)
-        self.now += 2.6
+        self.now += 0.1
         await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
         self.assertEqual((await self.client.get(url)).status, 404)
         self.assertFalse((self.store.audio_dir / cue.filename).exists())

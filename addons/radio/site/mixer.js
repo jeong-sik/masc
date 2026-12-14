@@ -124,7 +124,8 @@
     const cue = interjection;
     if (!cue) return;
     interjection = null;
-    cue.download.controller.abort();
+    window.clearTimeout(cue.timer);
+    cue.controller.abort();
     if (cue.source) {
       try { cue.source.stop(); } catch (_) {}
       cue.source.disconnect();
@@ -143,21 +144,30 @@
     if (caption.hidden === Boolean(active)) caption.hidden = !active;
   }
 
-  async function scheduleCue(data, start, end, fetchAudio, decode) {
-    if (interjection?.url === data.audio_url) return;
+  function scheduleCue(id, data, start, end, fetchAudio, decode) {
+    if (interjection?.id === id) return;
     stopCue();
-    // Joining in the middle of a short reaction sounds like a cut word.
-    if (!context || start < context.currentTime || end <= start) return;
-    const cue = interjection = {
-      url: data.audio_url, text: data.text, speaker: data.speaker,
-      start, download: fetchAudio(),
-    };
+    if (!context || start < context.currentTime || end <= start || !(data.duration > 0)) return;
+    // Schedule a consent check, never the actual audio. No SSE connection
+    // is required to suppress a withdrawal that precedes this cue.
+    const cue = interjection = { id, controller: new AbortController() };
+    cue.timer = window.setTimeout(() => {
+      if (interjection !== cue || context.state !== "running" || context.currentTime >= start + data.duration) return;
+      playCue(cue, start + data.duration, end, fetchAudio, decode);
+    }, (start - context.currentTime) * 1000);
+  }
+
+  async function playCue(cue, deadline, end, fetchAudio, decode) {
     try {
-      const bytes = await cue.download.bytes;
-      if (interjection !== cue || !bytes) return;
-      const decoded = await decode(bytes);
-      if (interjection !== cue || context.state !== "running" || context.currentTime > start
+      const live = await fetchAudio(cue.controller.signal);
+      if (interjection !== cue || !live) return;
+      const decoded = await decode(live.bytes);
+      const start = context.currentTime + 0.025;
+      if (interjection !== cue || context.state !== "running" || start >= deadline
           || !(decoded.duration > 0) || start + decoded.duration > end) return;
+      cue.start = start;
+      cue.speaker = live.speaker;
+      cue.text = live.text;
       const source = cue.source = context.createBufferSource();
       source.buffer = decoded;
       source.connect(nodes.get("panel"));
@@ -165,7 +175,8 @@
       duckHost(cue);
       source.start(start);
     } catch (_) {
-      if (interjection === cue) stopCue();
+      // A failed cue must not restart a fetch on each host poll.
+      if (interjection === cue && cue.source) stopCue();
     }
   }
 

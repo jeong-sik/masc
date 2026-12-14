@@ -51,10 +51,12 @@ class PanelMix:
         self.clips: dict[str, Clip] = {}
         self.jobs: set[asyncio.Task] = set()
         self.monitored: str | None = None
+        self.monitor_end = 0.0
         self.closed = False
 
     def available(self, ask: dict) -> bool:
-        return bool(self.air.dialogue_voice and self.air._preparation_wired(ask["guest"])
+        return bool(self.air.dialogue_voice and self.air.dialogue_voice.ffmpeg
+                    and self.air._preparation_wired(ask["guest"])
                     and ask["ask_segment_id"] and not self.closed)
 
     def _valid(self, question: dict, reply_id: str, now: float) -> bool:
@@ -129,7 +131,7 @@ class PanelMix:
         except OSError:
             LOG.warning("Could not retire a panel interjection")
 
-    def active(self, question: dict, now: float) -> Clip | None:
+    def scheduled(self, question: dict, now: float) -> Clip | None:
         clip = self.clips.get(question["id"])
         if not clip or question["status"] != SegmentStatus.PLAYING or not self._valid(question, clip.reply, now):
             return None
@@ -137,6 +139,12 @@ class PanelMix:
         if now < question["started_at"] or now >= end or end > question["ends_at"]:
             return None
         return clip if voice_stamp(self.store.audio_dir, clip.filename) is not None else None
+
+    def active(self, question: dict, now: float) -> Clip | None:
+        clip = self.scheduled(question, now)
+        if clip and now >= question["started_at"] + clip.cue.at_ms / 1000:
+            return clip
+        return None
 
     async def retire(self, question_id: str):
         clip = self.clips.pop(question_id, None)
@@ -148,10 +156,13 @@ class PanelMix:
 
     async def tick(self, now: float):
         for qid, clip in list(self.clips.items()):
+            now = max(now, float(self.air.clock()))
             question = self.store.get_segment(qid)
             if question and question["status"] == SegmentStatus.QUEUED and self._valid(question, clip.reply, now):
                 continue
-            if not question or not self.active(question, now):
+            if self.monitored == qid and now < self.monitor_end and self._valid(question, clip.reply, now):
+                continue
+            if not question or not self.scheduled(question, now):
                 await self.retire(qid)
                 continue
             if not self.monitor.enabled or question["channel"] != self.air.local_channel:
@@ -160,16 +171,22 @@ class PanelMix:
             if now < start:
                 if self.air._next_boundary is None or start < self.air._next_boundary:
                     self.air._next_boundary = start
-            elif self.monitored != qid and self.air.local.playing_channel == question["channel"]:
+            elif (self.monitored != qid and self.air.local.playing_channel == question["channel"]
+                  and now + clip.seconds <= question["ends_at"]):
                 self.monitored = qid
+                self.monitor_end = now + clip.seconds
+                deadline = question["ends_at"] - clip.seconds
                 await self.monitor.play_segment_async(
                     {"channel": question["channel"], "audio_file": clip.filename}, self.store.audio_dir,
+                    may_start=lambda: not self.closed and float(self.air.clock()) <= deadline,
                 )
 
-    async def shutdown(self):
+    async def stop(self):
         self.closed = True
+        for qid in list(self.clips):
+            await self.retire(qid)
+
+    async def drain(self):
         # Let bounded provider writes finish so a late file is also removed.
         if self.jobs:
             await asyncio.gather(*self.jobs, return_exceptions=True)
-        for qid in list(self.clips):
-            await self.retire(qid)

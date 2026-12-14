@@ -393,6 +393,8 @@ class VoiceSynthesizer:
         strict = self.dialogue_model is not None and not spot_kind
         if strict and len(raw) < 64:
             raise ValueError("Empty dialogue input")
+        if timing == SpeechTiming.BACKCHANNEL and not self.ffmpeg:
+            raise ValueError("Overlapping speech requires gain control")
         if not self.ffmpeg or len(raw) < 64:
             return raw
         self.audio_dir.mkdir(parents=True, exist_ok=True, mode=0o700)

@@ -679,19 +679,21 @@ let keeper_declaration ~(config : Workspace.config) keeper_name =
       Declaration_unread
         (Printf.sprintf "stat %s: %s" path (Unix.error_message code))
 
-(* Whether a receiver's refusal can clear on a later pass, or will stay
-   refused and would block every other receiver in an ordered store. *)
+(* Whether a receiver's refusal holds an ordered source row for the next pass,
+   or leaves a line on the passage record and lets the store move on so one
+   stalled or broken target cannot block unrelated receivers behind it. *)
 type refusal =
-  | Retryable of string
-      (* A queue/ledger storage failure, unreadable identity check, webhook
-         grant write failure, or host storage/runtime failure. *)
+  | Keeper_retryable of string
+      (* A Keeper queue storage or reaction-ledger read failure, unreadable
+         Keeper identity check, or webhook body grant write failure. *)
   | Settled of string
       (* A Keeper whose shutdown holds its intake, a Keeper not registered for
-         a webhook body grant, a rejected add-on request, or an add-on action
-         whose receipt is already closed as aborted. *)
+         a webhook body grant, or an Add-on refresh, Add-on act, or Fusion
+         deliberation refusal (whose own host receipt owns retries once
+         admitted). *)
 
 let refusal_detail = function
-  | Retryable detail | Settled detail -> detail
+  | Keeper_retryable detail | Settled detail -> detail
 
 (* What executing one effect came to: every refusal explicitly classifies
    whether a kept source holds its row for the next pass. *)
@@ -708,11 +710,12 @@ let passage_outcome_of = function
   | Delivery_refused refusal ->
       Patchbay_passage.Refused { detail = refusal_detail refusal }
 
-let addon_error_refusal ~detail = function
-  | Lane_addon_runtime.Runtime_failed (_ : string) -> Retryable detail
-  | Lane_addon_runtime.Request_rejected (_ : string)
-  | Lane_addon_runtime.Policy_rejected (_ : string) ->
-      Settled detail
+let settled_delivery_of_passage = function
+  | Patchbay_passage.Delivered { row_id } -> Delivery_delivered { row_id }
+  | Patchbay_passage.Already_held { row_id } ->
+      Delivery_already_held { row_id }
+  | Patchbay_passage.Not_delivered reason -> Delivery_not_delivered reason
+  | Patchbay_passage.Refused { detail } -> Delivery_refused (Settled detail)
 
 (* A webhook's body is read by the Keeper its connection belongs to, by the
    operator, and by a Keeper the delivery was routed to
@@ -730,16 +733,17 @@ let give_webhook_body ~config ~keeper_name
           try
             Lane_webhook_ingress_store.grant_keeper ~config ~keeper:keeper_name
               ~expected_principal:(Some principal) envelope
-            |> Result.map_error (fun detail -> Retryable detail)
+            |> Result.map_error (fun detail -> Keeper_retryable detail)
           with
           | Eio.Cancel.Cancelled _ as exn -> raise exn
-          | exn -> Error (Retryable (Printexc.to_string exn)))
+          | exn -> Error (Keeper_retryable (Printexc.to_string exn)))
       | `Unregistered ->
           Error
             (Settled
                "the Keeper is not registered, so nothing names who would read \
                 the body")
-      | `Uncertain -> Error (Retryable "who the Keeper is could not be read"))
+      | `Uncertain ->
+          Error (Keeper_retryable "who the Keeper is could not be read"))
 
 let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
     ?outcome ~keeper_name ~wake ~cable_id ~operator_authority
@@ -838,7 +842,7 @@ let deliver_to_keeper_classified ~(config : Workspace.config) ~now ?happened_at
                  (Keeper_registry_event_queue.shutdown_reserved_detail
                     operation_id))
         | Keeper_registry_event_queue.Stimulus_storage_error detail ->
-            refused (Retryable detail))
+            refused (Keeper_retryable detail))
 
 let deliver_to_keeper ~config ~now ?happened_at ?outcome ~keeper_name ~wake
     ~cable_id ~operator_authority ?record envelope : Patchbay_passage.outcome =
@@ -847,7 +851,7 @@ let deliver_to_keeper ~config ~now ?happened_at ?outcome ~keeper_name ~wake
   |> passage_outcome_of
 
 let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
-    ~cable_id : delivery_outcome =
+    ~cable_id : Patchbay_passage.outcome =
   try
     match
       Lane_addon_runtime.dispatch ~caller:"patchbay_runtime"
@@ -859,7 +863,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
         Log.Keeper.info
           "patchbay_runtime: addon refresh inspect skipped cable=%s %s/%s: %s"
           cable_id run_id installation_id detail;
-        Delivery_refused (addon_error_refusal ~detail err)
+        Patchbay_passage.Refused { detail }
     | Ok snap_json -> (
         match
           Patchbay_addon_chain.resolve_live_instances ~run_id ~installation_id
@@ -870,14 +874,14 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
               "patchbay_runtime: addon refresh inspect unreadable cable=%s \
                %s/%s: %s"
               cable_id run_id installation_id detail;
-            Delivery_refused (Retryable detail)
+            Patchbay_passage.Refused { detail }
         | Ok [] ->
             Log.Keeper.info
               "patchbay_runtime: addon refresh target not live cable=%s %s/%s"
               cable_id run_id installation_id;
             Lane_addon_runtime.notify_activity ~config
               ~activity:Lane_addon_sources.Tool_completed;
-            Delivery_not_delivered Patchbay_passage.Addon_not_live
+            Patchbay_passage.Not_delivered Patchbay_passage.Addon_not_live
         | Ok ids -> (
             let failures =
               List.filter_map
@@ -895,26 +899,19 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
                         "patchbay_runtime: addon refresh observe failed \
                          cable=%s instance=%s: %s"
                         cable_id instance_id detail;
-                      let message =
-                        Printf.sprintf "instance %s: %s" instance_id detail
-                      in
-                      Some (addon_error_refusal ~detail:message err))
+                      Some (Printf.sprintf "instance %s: %s" instance_id detail))
                 ids
             in
             match failures with
-            | [] -> Delivery_delivered { row_id = None }
+            | [] -> Patchbay_passage.Delivered { row_id = None }
             | _ :: _ ->
-                let detail =
-                  Printf.sprintf "%d of %d observes failed: %s"
-                    (List.length failures) (List.length ids)
-                    (String.concat "; " (List.map refusal_detail failures))
-                in
-                if
-                  List.exists
-                    (function Retryable _ -> true | Settled _ -> false)
-                    failures
-                then Delivery_refused (Retryable detail)
-                else Delivery_refused (Settled detail)))
+                Patchbay_passage.Refused
+                  {
+                    detail =
+                      Printf.sprintf "%d of %d observes failed: %s"
+                        (List.length failures) (List.length ids)
+                        (String.concat "; " failures);
+                  }))
   with
   | Eio.Cancel.Cancelled _ as exn -> raise exn
   | exn ->
@@ -922,7 +919,7 @@ let trigger_addon_refresh ~(config : Workspace.config) ~run_id ~installation_id
       Log.Keeper.warn
         "patchbay_runtime: addon refresh raised cable=%s %s/%s: %s" cable_id
         run_id installation_id detail;
-      Delivery_refused (Retryable detail)
+      Patchbay_passage.Refused { detail }
 
 (* Runs [f] where a cancellation of the calling fiber does not stop it. *)
 let uncancelled f =
@@ -1121,7 +1118,8 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       { patch_id; run_id; installation_id; envelope; cable_id; ends } ->
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Addon_refresh { run_id; installation_id })
-        (trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id)
+        (settled_delivery_of_passage
+           (trigger_addon_refresh ~config ~run_id ~installation_id ~cable_id))
   | Patchbay_engine.Trigger_addon_act
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
@@ -1135,37 +1133,23 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       ; cable_id
       ; ends
       } ->
-      let outcome =
-        match
-          Patchbay_addon_host.dispatch_act ~config ~emit:(emit ~outcome:None)
-            ~event:envelope
-            { Patchbay_addon_driver.request_id
-            ; patch_id
-            ; cable_id
-            ; run_id
-            ; installation_id
-            ; action_id
-            ; subject_key
-            ; input_revision_digest = revision_digest
-            ; source_event_id = envelope.event_id
-            ; refs = envelope.refs
-            }
-        with
-        | Patchbay_addon_host.Act_delivered { row_id } ->
-            Delivery_delivered { row_id = Some row_id }
-        | Patchbay_addon_host.Act_already_held { row_id } ->
-            Delivery_already_held { row_id }
-        | Patchbay_addon_host.Act_not_delivered reason ->
-            Delivery_not_delivered reason
-        | Patchbay_addon_host.Act_aborted detail ->
-            Delivery_refused (Settled detail)
-        | Patchbay_addon_host.Act_retryable_refusal detail ->
-            Delivery_refused (Retryable detail)
-      in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:
           (Patchbay_passage.Addon_act { run_id; installation_id; action_id })
-        outcome
+        (settled_delivery_of_passage
+           (Patchbay_addon_host.dispatch_act ~config ~emit:(emit ~outcome:None)
+              ~event:envelope
+              { Patchbay_addon_driver.request_id
+              ; patch_id
+              ; cable_id
+              ; run_id
+              ; installation_id
+              ; action_id
+              ; subject_key
+              ; input_revision_digest = revision_digest
+              ; source_event_id = envelope.event_id
+              ; refs = envelope.refs
+              }))
   | Patchbay_engine.Trigger_fusion_deliberate
       { patch_id
       ; authority = Patchbay_engine.Operator_declared
@@ -1176,28 +1160,16 @@ let execute_effect ~(config : Workspace.config) ~now ?happened_at ?outcome
       ; cable_id
       ; ends
       } ->
-      let outcome =
-        match
-          Patchbay_fusion_host.dispatch_deliberate
-            ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
-            ~config
-            ~emit:(fun ~happened_at ~outcome envelope ->
-              emit ~happened_at ~outcome:(Some outcome) envelope)
-            ~headline:(note_sentence (envelope_note envelope))
-            ~patch_id ~cable_id ~preset ~graph envelope
-        with
-        | Patchbay_passage.Delivered { row_id } ->
-            Delivery_delivered { row_id }
-        | Patchbay_passage.Already_held { row_id } ->
-            Delivery_already_held { row_id }
-        | Patchbay_passage.Not_delivered reason ->
-            Delivery_not_delivered reason
-        | Patchbay_passage.Refused { detail } ->
-            Delivery_refused (Retryable detail)
-      in
       line ~patch_id ~cable_id ~ends ~envelope
         ~receiver:(Patchbay_passage.Fusion { preset })
-        outcome
+        (settled_delivery_of_passage
+           (Patchbay_fusion_host.dispatch_deliberate
+              ~ground:(fun () -> Patchbay_fusion_host.live_ground ~config)
+              ~config
+              ~emit:(fun ~happened_at ~outcome envelope ->
+                emit ~happened_at ~outcome:(Some outcome) envelope)
+              ~headline:(note_sentence (envelope_note envelope))
+              ~patch_id ~cable_id ~preset ~graph envelope))
 
 (* Runs the effects of one routing step in order, tells the screens, and
    answers each effect with what became of it. A delivery that is cancelled
@@ -1464,14 +1436,14 @@ type on_refusal =
          Keeper shutdown fence. For a row that is for one Keeper alone:
          nothing else waits behind it. *)
   | Keep_retryable
-      (* A retryable refusal (queue/ledger storage failure, unreadable
-         identity, webhook grant write failure, host storage/runtime failure)
-         keeps the row in its source so the next pass delivers it. A settled
-         refusal (a Keeper whose shutdown holds its intake, a Keeper not
-         registered for a webhook body grant, a rejected add-on request, or
-         an aborted add-on action) leaves a line in the passage record and
-         lets the ordered store move on so other receivers are not held
-         behind it, except during the server's own shutdown when every
+      (* A retryable Keeper delivery failure (queue storage or reaction-ledger
+         read failure, unreadable Keeper identity, webhook body grant write
+         failure) keeps the row in its source so the next pass delivers it. A
+         settled refusal (a Keeper whose shutdown holds its intake, a Keeper
+         not registered for a webhook body grant, or an Add-on refresh, Add-on
+         act, or Fusion deliberation refusal) leaves a line in the passage
+         record and lets the ordered store move on so other receivers are not
+         held behind it, except during the server's own shutdown when every
          receiver refuses and the next start routes the row again. *)
 
 type keep_reason =
@@ -1489,7 +1461,7 @@ let after_pass ~on_refusal routed =
       (fun (retryable, settled)
            ((_ : Patchbay_engine.dispatched_effect), outcome) ->
         match outcome with
-        | Delivery_refused (Retryable detail) ->
+        | Delivery_refused (Keeper_retryable detail) ->
             ( (match retryable with None -> Some detail | Some _ -> retryable),
               settled )
         | Delivery_refused (Settled detail) ->

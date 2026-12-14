@@ -64,12 +64,12 @@ val catch_up :
     - Bytes after the last line break are not read.
     - A pass that finds no new row takes no lock and writes nothing, unless
       the file held why an earlier pass stopped.
-    - A receiver that fails with a retryable error (a Keeper queue storage or
-      reaction-ledger read failure, an unreadable identity check, or a host
-      storage failure) keeps the cursor before the row so the next pass tries
-      again. A settled refusal (such as a Keeper whose shutdown holds its
-      intake) leaves a line in the passage record and lets the cursor move
-      past the row so other receivers are not stalled behind it.
+    - A Keeper delivery that fails with a retryable error (a queue storage or
+      reaction-ledger read failure, or an unreadable identity check) keeps the
+      cursor before the row so the next pass tries again. A settled refusal
+      (such as a Keeper whose shutdown holds its intake, or an Add-on or
+      Fusion refusal) leaves a line in the passage record and lets the cursor
+      move past the row so other receivers are not stalled behind it.
 
     [Ledger_unusable] stops the pass and the file holds why, if there is a
     file. [File_unusable] stops the pass without writing. A pass that

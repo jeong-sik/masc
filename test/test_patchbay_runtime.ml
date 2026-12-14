@@ -2650,6 +2650,54 @@ let test_a_queue_storage_failure_keeps_the_task_outbox_row () =
         "the shutdown-refused event was not queued" 1
         (List.length (queued_events ~config "watcher")))
 
+(* A Fusion deliberation refusal is recorded on the passage record and does not
+   hold the Task outbox head, so a later Task row for an unrelated Keeper still
+   arrives. *)
+let test_a_fusion_refusal_does_not_stall_later_task_rows () =
+  with_workspace @@ fun ~base_path:_ ~config_root ~config ->
+  write_raw
+    (Filename.concat (Filename.concat config_root "patches")
+       "fusion-refusal.toml")
+    "[patch]\nname = \"Fusion Refusal\"\ndescription = \"\"\nenabled = true\n\
+     operator_authority = true\n\n\
+     [[cables]]\nid = \"c-fusion\"\nfrom = \"domain:tasks.out.task_submitted\"\n\
+     to = \"fusion:trio.in.deliberate\"\nwake = \"now\"\nwhen = \"any\"\n\
+     exclude_actor = false\n\n\
+     [[cables]]\nid = \"c-watch\"\nfrom = \"domain:tasks.out.task_created\"\n\
+     to = \"keeper:watcher.in.inbox\"\nwake = \"carry\"\nwhen = \"any\"\n\
+     exclude_actor = false\n";
+  let outbox_head () =
+    Patchbay_task_input.head
+      (Workspace_backlog.read_backlog config).Masc_domain.patchbay_task_inputs
+  in
+  with_installed_runtime ~config (fun () ->
+      publish_committed_move config
+        (submitted_move ~agent_name:"worker-1" ~task_id:"task-fusion-fail" ())
+        ();
+      Alcotest.(check bool)
+        "a Fusion refusal is recorded as Refused on the passage record" true
+        (List.exists
+           (fun (line : Patchbay_passage.t) ->
+             String.equal line.cable_id "c-fusion"
+             &&
+             match line.outcome with
+             | Patchbay_passage.Refused _ -> true
+             | Patchbay_passage.Delivered _ | Patchbay_passage.Already_held _
+             | Patchbay_passage.Not_delivered _ ->
+                 false)
+           (passage_lines ~config));
+      Alcotest.(check bool)
+        "a Fusion refusal does not leave the Task outbox row stuck at the head"
+        true
+        (Option.is_none (outbox_head ()));
+      let (_ : string) = create_one config "after fusion refusal" in
+      Alcotest.(check int)
+        "a later Task event for an unrelated Keeper still arrives" 1
+        (List.length (queued_events ~config "watcher"));
+      Alcotest.(check bool)
+        "the outbox drains cleanly after the later Task event" true
+        (Option.is_none (outbox_head ())))
+
 let () =
   Alcotest.run "Patchbay_runtime"
     [ ( "routing"
@@ -2767,5 +2815,8 @@ let () =
         ; Alcotest.test_case
             "a queue storage failure keeps the Task outbox row until recovered"
             `Quick test_a_queue_storage_failure_keeps_the_task_outbox_row
+        ; Alcotest.test_case
+            "a Fusion refusal does not stall later Task rows for other Keepers"
+            `Quick test_a_fusion_refusal_does_not_stall_later_task_rows
         ] )
     ]

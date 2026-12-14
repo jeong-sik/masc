@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<4ba48fc9aed6b5dcaff6553bd6e4bc5f>>
+ * @generated SignedSource<<28e517a0786981fb9bccd872e8392dff>>
  * @lightSyntaxTransform
  */
 
@@ -10,6 +10,7 @@
 import { ConcreteRequest } from 'relay-runtime';
 export type SharedStorageAccess = "READ" | "READ_WRITE" | "%future added value";
 export type SharedStorageIdentity = "CURRENT" | "REPLACED" | "UNVERIFIED" | "%future added value";
+export type SharedStorageProvider = "DROPBOX" | "GOOGLE_DRIVE" | "ICLOUD" | "LOCAL" | "ONEDRIVE" | "%future added value";
 export type SharedStorageQuery$variables = Record<PropertyKey, never>;
 export type SharedStorageQuery$data = {
   readonly sharedStorage: ReadonlyArray<{
@@ -31,6 +32,16 @@ export type SharedStorageQuery$data = {
   readonly sharedStorageAddons: ReadonlyArray<{
     readonly installationId: string;
     readonly workerRevision: string;
+  }>;
+  readonly sharedStoragePresets: ReadonlyArray<{
+    readonly accountLabel: string | null | undefined;
+    readonly defaultName: string;
+    readonly defaultNameTaken: boolean;
+    readonly directoryExists: boolean;
+    readonly id: string;
+    readonly provider: SharedStorageProvider;
+    readonly registeredName: string | null | undefined;
+    readonly targetPath: string;
   }>;
 };
 export type SharedStorageQuery = {
@@ -152,6 +163,73 @@ v3 = [
       (v2/*:: as any*/)
     ],
     "storageKey": null
+  },
+  {
+    "alias": null,
+    "args": null,
+    "concreteType": "SharedStoragePreset",
+    "kind": "LinkedField",
+    "name": "sharedStoragePresets",
+    "plural": true,
+    "selections": [
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "id",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "provider",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "accountLabel",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "defaultName",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "targetPath",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "directoryExists",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "registeredName",
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "kind": "ScalarField",
+        "name": "defaultNameTaken",
+        "storageKey": null
+      }
+    ],
+    "storageKey": null
   }
 ];
 return {
@@ -172,16 +250,16 @@ return {
     "selections": (v3/*:: as any*/)
   },
   "params": {
-    "cacheID": "57d7d98f1696a2305d8e675f9dd28102",
+    "cacheID": "e7a0cc3c90dd8e7babcd8c5f1683386c",
     "id": null,
     "metadata": {},
     "name": "SharedStorageQuery",
     "operationKind": "query",
-    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n}\n"
+    "text": "query SharedStorageQuery {\n  sharedStorage {\n    name\n    path\n    revision\n    directoryVerified\n    grants {\n      keeperName\n      access\n      identity\n    }\n    laneGrants {\n      installationId\n      workerRevision\n      access\n    }\n  }\n  sharedStorageAddons {\n    installationId\n    workerRevision\n  }\n  sharedStoragePresets {\n    id\n    provider\n    accountLabel\n    defaultName\n    targetPath\n    directoryExists\n    registeredName\n    defaultNameTaken\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "f7d6bb9c01043db5b309da3ba52c0329";
+(node as any).hash = "db8705a5d54d02da22c17c2359adca33";
 
 export default node;

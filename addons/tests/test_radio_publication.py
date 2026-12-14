@@ -54,9 +54,27 @@ class PublishTests(unittest.TestCase):
         result = subprocess.run([*self.command, *args], cwd=self.base, env=self.env, capture_output=True, text=True)
         if refused:
             self.assertNotEqual(result.returncode, 0)
-            return
+            return result
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
+
+    def test_an_update_keeps_the_separate_station_until_the_clock_returns_explicitly(self):
+        socket_dir = self.base / "link"
+        socket_dir.mkdir(mode=0o700)
+        link = str(socket_dir / "air.sock")
+        self.install("--station-socket", link)
+        live = self.declaration.read_bytes()
+        for mode in (["--dry-run"], ["--publish", "0" * 64]):
+            refusal = self.install(*mode, refused=True)
+            self.assertIn(f"--station-socket {link}", refusal.stderr)
+        self.assertEqual(self.declaration.read_bytes(), live)
+        self.install("--station-socket", link, "--embedded-clock", "--dry-run", refused=True)
+        self.assertFalse(self.install("--station-socket", link, "--dry-run")["changed"])
+        plan = self.install("--embedded-clock", "--dry-run")
+        result = self.install("--embedded-clock", "--publish", plan["publish_id"])
+        command = tomllib.loads(Path(result["manifest_path"]).read_text())["command"]
+        self.assertNotIn("--station-socket", command)
+        self.assertFalse(self.install("--dry-run")["changed"])
 
     def test_station_link_is_published_explicitly_and_bound_to_its_preview(self):
         self.install()

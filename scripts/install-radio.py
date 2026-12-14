@@ -18,6 +18,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -379,6 +380,43 @@ def _installed_text(path: Path) -> str | None:
         return read_private_file(path).decode("utf-8")
     except FileNotFoundError:
         return None
+
+
+def _live_station_socket(declaration: Path) -> Path | None:
+    """The socket the live controller connects to, or None for an embedded clock."""
+    installed = _installed_text(declaration)
+    if installed is None:
+        return None
+    manifest = tomllib.loads(installed).get("manifest_path")
+    if not isinstance(manifest, str):
+        raise ValueError("The live radio declaration names no manifest_path")
+    text = _installed_text(Path(manifest))
+    if text is None:
+        raise ValueError(f"The live radio manifest is missing: {manifest}")
+    command = tomllib.loads(text).get("command")
+    if not isinstance(command, list):
+        raise ValueError(f"The live radio manifest has no command: {manifest}")
+    if "--station-socket" not in command:
+        return None
+    at = command.index("--station-socket") + 1
+    if at >= len(command) or not isinstance(command[at], str):
+        raise ValueError(f"The live radio manifest names no station socket: {manifest}")
+    return Path(command[at])
+
+
+def _keep_clock_owner(live_socket: Path | None, station_socket: Path | None, *, embedded_clock: bool):
+    """An update never moves the clock implicitly.
+
+    A separate station keeps the clock lock. A controller published without
+    its socket starts an embedded clock instead, which cannot take that lock and
+    exits at every attach while Keepers lose the radio tools.
+    """
+    if live_socket is not None and station_socket is None and not embedded_clock:
+        raise ValueError(
+            f"The live installation drives the separate station at {live_socket}. "
+            f"Pass --station-socket {shlex.quote(str(live_socket))} to keep it. To return the clock to MASC, "
+            "stop and disable that station service first, then pass --embedded-clock."
+        )
 
 
 def _publish_pair(declaration: Path, patch: Path, next_declaration: str, next_patch: str,
@@ -836,6 +874,8 @@ def install_radio(args) -> dict:
                 raise ValueError("The station roster changed during preparation. Preview again.")
 
         with _publication_lock(config_dir, dry_run=args.dry_run):
+            _keep_clock_owner(_live_station_socket(decl_path), station_socket,
+                              embedded_clock=bool(getattr(args, "embedded_clock", False)))
             release = None if args.dry_run else _release_source(staging, manifest_source)
             # Resolve the operator's current routing under the publication lock.
             installed = _installed_text(patch_path)
@@ -887,7 +927,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--music-dir", type=Path, help="Optional local audio files directory")
     parser.add_argument("--media-dir", type=Path, help="Optional local images/video/audio directory allowed for Keeper vault registration")
     parser.add_argument("--python", type=str, help="Python executable for the radio worker (e.g. venv with aiohttp)")
-    parser.add_argument("--station-socket", type=Path, help="Connect only to an independently supervised radio station")
+    clock = parser.add_mutually_exclusive_group()
+    clock.add_argument("--station-socket", type=Path, help="Connect only to an independently supervised radio station")
+    clock.add_argument("--embedded-clock", action="store_true",
+                       help="Return the clock from a stopped separate station service to MASC")
     parser.add_argument("--ffmpeg", type=str, help="Path to ffmpeg binary")
     parser.add_argument("--elevenlabs-key-file", type=Path, help="chmod 600 file containing ElevenLabs API key")
     parser.add_argument("--prepare-panel", action="store_true",

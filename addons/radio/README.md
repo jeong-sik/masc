@@ -946,7 +946,8 @@ station recordings and check the next host break before a maintenance window.
    Include `--station-socket /private/operator/run/radio.sock` in the preview
    and publish steps above, preserving all other options. Allow up to 103
    bytes for the resolved socket path on macOS and 107 on Linux. Keep that option
-   for subsequent updates. Without it, MASC owns the original embedded clock.
+   for subsequent updates. The publisher refuses an update without it while the
+   live installation uses a separate station, and names the socket to pass.
 3. Plan a one-time cutover. Stop the former embedded worker and confirm it
    has released both listener ports before starting the service. An older
    embedded worker may predate the clock lock. Do not start a second writer.
@@ -980,7 +981,8 @@ Keep its directory private and outside the web root. A controller without a
 matching station exits. A station upgrade still needs a planned service
 restart using the new package path. To return to embedded operation, stop
 the separate service and disable its automatic relaunch, then preview and
-publish the installation without `--station-socket` and reattach it in MASC.
+publish the installation with `--embedded-clock` in place of `--station-socket`
+and reattach it in MASC.
 
 ### Short exchanges between hosts and guests
 

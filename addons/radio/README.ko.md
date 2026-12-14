@@ -275,6 +275,9 @@ MASC만 설치하려면 `scripts/install-radio.py`를 실행하지 않아도 됩
 - `--station-socket`으로 [독립 송출기](README.md#run-the-station-independently-of-masc)를
   쓴다면 MASC에서 Lane을 꺼도 그 송출기는 계속 실행됩니다. 방송을 완전히 끝낼 때는
   별도 송출기와 공개 수신기, 라디오 전용 터널도 중단하고 자동 재시작 설정을 확인하세요.
+- 독립 송출기를 쓰는 설치를 다시 게시할 때도 같은 `--station-socket`을 넘기세요.
+  빠뜨리면 설치기가 거절하고 넘길 경로를 알려 줍니다. MASC 안의 시계로 되돌릴 때만
+  송출기와 자동 재시작을 먼저 끄고 `--embedded-clock`을 넘깁니다.
 - 다시 시작하려면 기존 설치 ID와 보관한 설정을 사용합니다. 설치 자체를 없앨 때는
   [Lane 변경과 제거](../../docs/guides/lane-addon-toml.md#변경과-제거)를 따르세요.
   다른 설치, Keeper, 방송 장부와 보관 음원을 지우는 작업은 포함되지 않습니다.

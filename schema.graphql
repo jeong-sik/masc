@@ -2403,6 +2403,20 @@ type PullsHttpStatus {
   status: Int!
 }
 
+union PullsKeepers = PullsKeepersListFailed | PullsKeepersListed | PullsKeepersNotListed
+
+type PullsKeepersListFailed {
+  reason: String!
+}
+
+type PullsKeepersListed {
+  listed: Boolean!
+}
+
+type PullsKeepersNotListed {
+  notListed: Boolean!
+}
+
 type PullsNotGithub {
   notGithub: Boolean!
 }
@@ -2475,7 +2489,7 @@ type Query {
   verificationTlcResults: VerificationTlcResultsSnapshot!
   verificationEvidence(taskId: String!, verificationId: String!): VerificationEvidence!
   verificationSummary: VerificationSummaryResult!
-  verificationRequests(limit: Int, offset: Int, view: VerificationRequestsView!): VerificationRequestsResult!
+  verificationRequests(limit: Int, offset: Int, taskId: String, view: VerificationRequestsView!): VerificationRequestsResult!
   goalVerificationRuns: GoalVerificationRunsSnapshot!
   laneRuns(limit: Int): [LaneRun!]!
   runtimeObservables: RuntimeObservablesSnapshot!
@@ -2559,12 +2573,16 @@ type Repository {
   errorMessage: String
   keepers: [String!]!
   autoSync: Boolean!
+  syncInterval: Int!
+  updatedAt: Float!
+  aliases: [String!]!
 }
 
 type RepositoryPulls {
   reader: PullsReader!
   repositoriesError: String
   repositories: [RepositoryPullsEntry!]!
+  keepers: PullsKeepers!
 }
 
 type RepositoryPullsEntry {
@@ -3376,6 +3394,7 @@ type Task implements Node {
   contract: TaskContract
   goal: Goal
   unansweredRejection: TaskUnansweredRejection
+  handoff: TaskHandoff
 }
 
 type TaskAwaitingVerification {
@@ -3428,6 +3447,22 @@ type TaskDone {
 type TaskEdge {
   cursor: String!
   node: Task!
+}
+
+union TaskHandoff = TaskHandoffDecoded | TaskHandoffUnreadable
+
+type TaskHandoffDecoded {
+  summary: String!
+  reason: String
+  nextStep: String
+  failureMode: String
+  evidenceRefs: [String!]!
+  updatedAt: String
+  updatedBy: String
+}
+
+type TaskHandoffUnreadable {
+  detail: String!
 }
 
 type TaskInProgress {

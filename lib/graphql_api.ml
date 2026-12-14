@@ -3456,6 +3456,56 @@ let task_unanswered_rejection_typ =
             | Workspace.Rejection_delivered _ -> Task_rejection_delivered)
       ]
 
+let task_handoff_decoded_typ =
+  Schema.obj "TaskHandoffDecoded"
+    ~fields:
+      [ Schema.field "summary"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) -> h.summary)
+      ; Schema.field "reason" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) -> h.reason)
+      ; Schema.field "nextStep" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) -> h.next_step)
+      ; Schema.field "failureMode" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) ->
+            h.failure_mode)
+      ; Schema.field "evidenceRefs"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) ->
+            h.evidence_refs)
+      ; Schema.field "updatedAt" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) ->
+            h.updated_at)
+      ; Schema.field "updatedBy" ~typ:Schema.string ~args:Arg.[]
+          ~resolve:(fun _ (h : Masc_domain.task_handoff_context) ->
+            h.updated_by)
+      ]
+
+let task_handoff_unreadable_typ =
+  Schema.obj "TaskHandoffUnreadable"
+    ~fields:
+      [ Schema.field "detail"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : string) -> reason)
+      ]
+
+let task_handoff_typ : (ctx, [ `TaskHandoff ]) Schema.abstract_typ =
+  Schema.union "TaskHandoff"
+
+let task_handoff_as_decoded =
+  Schema.add_type task_handoff_typ task_handoff_decoded_typ
+
+let task_handoff_as_unreadable =
+  Schema.add_type task_handoff_typ task_handoff_unreadable_typ
+
+let wrap_task_handoff = function
+  | Masc_domain.Handoff_decoded h -> task_handoff_as_decoded h
+  | Masc_domain.Handoff_unreadable { raw = _; reason } ->
+      task_handoff_as_unreadable reason
+
 (* Goal, Task, TaskConnection, VerificationRun and GoalVerificationReviewRun
    fields are defined inside this [Schema.fix] block so their cross-entity
    edges can reference one another without cycles. A proof verdict names the
@@ -3633,6 +3683,11 @@ let entity_graph : entity_graph_types =
                     (fun mt ->
                       StringMap.find_opt t.id mt.mt_unanswered_by_task_id)
                     (load_tasks_memoized live))
+            ; Schema.field "handoff"
+                ~typ:task_handoff_typ
+                ~args:Arg.[]
+                ~resolve:(fun _ (t : Masc_domain.task) ->
+                  Option.map wrap_task_handoff t.handoff_context)
             ])
       in
       let task_edge_typ =
@@ -5835,6 +5890,48 @@ let pulls_reader_value = function
       pulls_reader_as_token_unreadable error
   | Repository_pulls.Reader_ready -> pulls_reader_as_ready ()
 
+(* Whether the server could match pull request authors to Keepers.
+   Matches [Repository_pulls.keeper_names_to_yojson]: [Keepers_listed] carries
+   no raw Keeper name list so unshared Person Keeper names stay private. *)
+let pulls_keepers_typ : (ctx, [ `PullsKeepers ]) Schema.abstract_typ =
+  Schema.union "PullsKeepers"
+
+let pulls_keepers_as_not_listed =
+  Schema.add_type pulls_keepers_typ
+    (Schema.obj "PullsKeepersNotListed"
+       ~fields:
+         [ Schema.field "notListed"
+             ~typ:(Schema.non_null Schema.bool)
+             ~args:Arg.[]
+             ~resolve:(fun _ () -> true)
+         ])
+
+let pulls_keepers_as_listed =
+  Schema.add_type pulls_keepers_typ
+    (Schema.obj "PullsKeepersListed"
+       ~fields:
+         [ Schema.field "listed"
+             ~typ:(Schema.non_null Schema.bool)
+             ~args:Arg.[]
+             ~resolve:(fun _ () -> true)
+         ])
+
+let pulls_keepers_as_list_failed =
+  Schema.add_type pulls_keepers_typ
+    (Schema.obj "PullsKeepersListFailed"
+       ~fields:
+         [ Schema.field "reason"
+             ~typ:(Schema.non_null Schema.string)
+             ~args:Arg.[]
+             ~resolve:(fun _ (reason : string) -> reason)
+         ])
+
+let pulls_keepers_value = function
+  | Repository_pulls.Keepers_not_listed -> pulls_keepers_as_not_listed ()
+  | Repository_pulls.Keepers_listed _ -> pulls_keepers_as_listed ()
+  | Repository_pulls.Keepers_list_failed reason ->
+      pulls_keepers_as_list_failed reason
+
 let repository_pulls_typ =
   Schema.obj "RepositoryPulls"
     ~doc:
@@ -5867,6 +5964,11 @@ let repository_pulls_typ =
                   rpe_entry = entry;
                 })
               s.Repository_pulls.repositories)
+      ; Schema.field "keepers"
+          ~typ:(Schema.non_null pulls_keepers_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Repository_pulls.snapshot) ->
+            pulls_keepers_value s.Repository_pulls.keepers)
       ]
 
 let goal_verification_scan_skipped_typ =
@@ -6235,6 +6337,20 @@ let repository_typ =
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (r : repository_row) -> r.repository.auto_sync)
+      ; Schema.field "syncInterval"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.sync_interval)
+      ; Schema.field "updatedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) ->
+            Int64.to_float r.repository.updated_at)
+      ; Schema.field "aliases"
+          ~typ:
+            (Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : repository_row) -> r.repository.aliases)
       ]
 
 let mcp_clients_snapshot_typ =
@@ -15246,8 +15362,9 @@ let schema : ctx Schema.schema =
             [ Arg.arg "view" ~typ:(Arg.non_null verification_requests_view_arg_typ)
             ; Arg.arg "limit" ~typ:Arg.int
             ; Arg.arg "offset" ~typ:Arg.int
+            ; Arg.arg "taskId" ~typ:Arg.string
             ]
-        ~resolve:(fun info () view limit offset ->
+        ~resolve:(fun info () view limit offset task_id ->
           match
             authorize_entry info.ctx ~parent:"Query" ~field:"verificationRequests"
           with
@@ -15262,6 +15379,11 @@ let schema : ctx Schema.schema =
                     (Printf.sprintf "offset %d must be a non-negative integer" n)
               | Some _ | None ->
                   let config = live.workspace_config in
+                  let task_id =
+                    match Option.map String.trim task_id with
+                    | None | Some "" -> None
+                    | Some id -> Some id
+                  in
                   (* Only [Ask_awaiting] reads the backlog; [Ask_all] coalesces
                      via [Verification.list_projected] before entering the pool. *)
                   let resolved_view =
@@ -15276,7 +15398,7 @@ let schema : ctx Schema.schema =
                   Result.map_error
                     (fun detail -> "verification requests unavailable: " ^ detail)
                     (Verification_requests_page.read_page
-                       ~base_path:config.base_path ?limit ?offset
+                       ~base_path:config.base_path ?task_id ?limit ?offset
                        ~view:resolved_view ())))
     ; Schema.io_field "goalVerificationRuns"
         ~typ:(Schema.non_null goal_verification_runs_snapshot_typ)

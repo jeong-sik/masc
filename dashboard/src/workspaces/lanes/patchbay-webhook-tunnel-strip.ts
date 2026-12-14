@@ -13,6 +13,7 @@ import {
   startWebhookTunnel,
   stopWebhookTunnel,
   type WebhookTunnelProviderId,
+  type WebhookTunnelState,
   type WebhookTunnelStatus,
 } from '../runtime/addon-webhooks'
 
@@ -24,6 +25,30 @@ type TunnelRead =
   | { readonly kind: 'pending' }
   | { readonly kind: 'failed'; readonly message: string }
   | { readonly kind: 'read'; readonly status: WebhookTunnelStatus }
+
+/** A start or stop that did not go through. */
+type ActionFailure = { readonly action: 'start' | 'stop'; readonly message: string }
+
+/** The line for a failed start or stop, while the tunnel is still in a state
+ *  that offers the same action. Once it is seen in another state (it died, or
+ *  the start went through after all), the line would name an action that the
+ *  shown buttons do not have. */
+function failureLine(failure: ActionFailure | null, state: WebhookTunnelState): string | null {
+  if (failure === null) return null
+  switch (failure.action) {
+    case 'start':
+      return state === 'stopped' ? `터널을 열지 못했습니다: ${failure.message}` : null
+    case 'stop':
+      switch (state) {
+        case 'running':
+          return `터널을 닫지 못했습니다: ${failure.message}`
+        case 'starting':
+          return `터널 열기를 중단하지 못했습니다: ${failure.message}`
+        case 'stopped':
+          return null
+      }
+  }
+}
 
 /** What a restart of the server does to the address, per tunnel tool. */
 function restartNote(provider: WebhookTunnelProviderId): string {
@@ -38,7 +63,7 @@ function restartNote(provider: WebhookTunnelProviderId): string {
 export function PatchbayWebhookTunnelStrip() {
   const [read, setRead] = useState<TunnelRead>({ kind: 'pending' })
   const [busy, setBusy] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
+  const [actionFailure, setActionFailure] = useState<ActionFailure | null>(null)
   const [chosenProvider, setChosenProvider] = useState<WebhookTunnelProviderId | null>(null)
   const mountedRef = useRef(true)
   const busyRef = useRef(false)
@@ -68,6 +93,7 @@ export function PatchbayWebhookTunnelStrip() {
   }, [readStatus])
 
   const runAction = async (
+    kind: ActionFailure['action'],
     action: () => ReturnType<typeof stopWebhookTunnel>,
     onDone: (status: WebhookTunnelStatus) => void,
   ) => {
@@ -75,14 +101,14 @@ export function PatchbayWebhookTunnelStrip() {
     const startEpoch = currentSessionEpoch()
     busyRef.current = true
     setBusy(true)
-    setActionError(null)
+    setActionFailure(null)
     try {
       const res = await action()
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       // A status read that started before the answer must not overwrite it.
       readSeqRef.current += 1
       if (!res.ok) {
-        setActionError(res.error.message)
+        setActionFailure({ action: kind, message: res.error.message })
         void readStatus()
         return
       }
@@ -110,18 +136,20 @@ export function PatchbayWebhookTunnelStrip() {
   }
 
   const status = read.status
+  const failure = failureLine(actionFailure, status.state)
   const installed = status.availableProviders.filter((p) => p.installed)
   const provider = installed.find((p) => p.id === chosenProvider)?.id ?? installed[0]?.id ?? null
 
   const start = () =>
     void runAction(
+      'start',
       () => startWebhookTunnel(provider),
       (next) => {
         if (next.publicOrigin !== null) pushShellToast(`공개 HTTPS 터널을 열었습니다: ${next.publicOrigin}`, 'success')
       },
     )
   const stop = () =>
-    void runAction(stopWebhookTunnel, () => pushShellToast('공개 HTTPS 터널을 닫았습니다.', 'info'))
+    void runAction('stop', stopWebhookTunnel, () => pushShellToast('공개 HTTPS 터널을 닫았습니다.', 'info'))
 
   if (status.state === 'running') {
     const label = status.availableProviders.find((p) => p.id === status.provider)?.label
@@ -142,7 +170,7 @@ export function PatchbayWebhookTunnelStrip() {
         </div>
         ${status.publicOrigin !== null && html`<code className="mono">${status.publicOrigin}</code>`}
         ${status.provider !== null && html`<span className="pb-wiz-tunnel-scope">${restartNote(status.provider)}</span>`}
-        ${actionError !== null && html`<span role="alert">터널을 닫지 못했습니다: ${actionError}</span>`}
+        ${failure !== null && html`<span role="alert">${failure}</span>`}
       </div>
     `
   }
@@ -207,8 +235,8 @@ export function PatchbayWebhookTunnelStrip() {
               ${status.availableProviders.map((p) => html`<code key=${p.id} className="mono">${p.installHint}</code>`)}
             </div>
           `}
-      ${actionError !== null
-        ? html`<span role="alert">터널을 열지 못했습니다: ${actionError}</span>`
+      ${failure !== null
+        ? html`<span role="alert">${failure}</span>`
         : status.lastError !== null && html`<span role="alert">터널이 꺼진 이유: ${status.lastError}</span>`}
     </div>
   `

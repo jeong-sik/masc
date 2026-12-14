@@ -45,19 +45,28 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 /** A server whose tunnel is `live` until a test says otherwise. Records each
- *  request as `METHOD path`. */
+ *  request as `METHOD path`. `refusesStopWith` makes it answer a stop with
+ *  that error; `diedBecause` is the reason it reports once the tunnel is down. */
 function installTunnelServer(initial: { live: boolean }) {
-  const server = { live: initial.live, requests: [] as string[] }
+  const server = {
+    live: initial.live,
+    requests: [] as string[],
+    refusesStopWith: null as string | null,
+    diedBecause: null as string | null,
+  }
   globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'http://127.0.0.1:8935')
     const method = init?.method ?? 'GET'
     server.requests.push(`${method} ${url.pathname}`)
-    if (method === 'GET' && url.pathname === TUNNEL_PATH) return jsonResponse(server.live ? running : stopped)
+    if (method === 'GET' && url.pathname === TUNNEL_PATH) {
+      return jsonResponse(server.live ? running : { ...stopped, last_error: server.diedBecause })
+    }
     if (method === 'POST' && url.pathname === `${TUNNEL_PATH}/start`) {
       server.live = true
       return jsonResponse(running)
     }
     if (method === 'POST' && url.pathname === `${TUNNEL_PATH}/stop`) {
+      if (server.refusesStopWith !== null) return jsonResponse({ ok: false, error: server.refusesStopWith }, 400)
       server.live = false
       return jsonResponse(stopped)
     }
@@ -129,6 +138,35 @@ describe('PatchbayWebhookTunnelStrip', () => {
     })
 
     expect(view.getByTestId('pb-wh-tunnel-strip').getAttribute('data-state')).toBe('stopped')
+  })
+
+  it('does not word a failed close as a failed open once the tunnel has died', async () => {
+    vi.useFakeTimers()
+    const server = installTunnelServer({ live: true })
+    server.refusesStopWith = 'the tunnel process did not exit'
+    const view = render(html`<${PatchbayWebhookTunnelStrip} />`)
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+
+    fireEvent.click(view.getByTestId('pb-wh-tunnel-stop'))
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    const strip = () => view.getByTestId('pb-wh-tunnel-strip')
+    expect(strip().getAttribute('data-state')).toBe('running')
+    expect(strip().textContent).toContain('터널을 닫지 못했습니다')
+    expect(strip().textContent).toContain(server.refusesStopWith)
+
+    server.live = false
+    server.diedBecause = 'cloudflared exited with status 1'
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(REFRESH_MS)
+    })
+
+    expect(strip().getAttribute('data-state')).toBe('stopped')
+    expect(strip().textContent).toContain(server.diedBecause)
+    expect(strip().textContent).not.toContain(server.refusesStopWith)
   })
 
   it('is on the Webhook tab of the trigger drawer', async () => {

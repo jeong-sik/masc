@@ -324,6 +324,34 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual({station_interval(self.root, slot).title for slot in slots},
                          {row["title"], last["title"]})
 
+    async def test_withdrawal_during_the_rotation_scan_does_not_advertise_a_stale_url(self):
+        import listening
+        a, = json.loads(self.catalog.read_text())
+        other = b"0" * len(self.body)
+        b = {**a, "digest": hashlib.sha256(other).hexdigest(), "title": "둘"}
+        second = master_path(self.folder, b["digest"], False)
+        second.write_bytes(other)
+        second.chmod(0o600)
+        catalog = json.dumps([a, b])
+        self.catalog.write_text(catalog)
+        await self.air.tick()
+        first = (await self.on_air())["station_music"]["audio_url"]
+        original = listening._verified
+        for withdrawal in ("approval", "file"):
+            def withdraw(path, digest, stamp):
+                valid = original(path, digest, stamp)
+                if path == second:
+                    if withdrawal == "approval":
+                        self.catalog.write_text("[]")
+                    else:
+                        (self.folder / first.rsplit("/", 1)[-1]).unlink()
+                return valid
+
+            self.catalog.write_text(catalog)
+            with self.subTest(withdrawal=withdrawal), patch.object(listening, "_verified", withdraw):
+                self.assertNotIn("station_music", await self.on_air())
+            self.assertEqual((await self.client.get(first)).status, 404)
+
     async def test_rotation_commits_only_when_this_channel_starts_music_and_survives_reopen(self):
         self.assertIsNone(self.store.interval_rotation("main"))
         with self.assertRaises(RuntimeError):

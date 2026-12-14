@@ -180,7 +180,10 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
     if not playable or slot.rotation is None:
         return None
     offset = int(identity("radio-interval", slot.channel), 16)
-    return list(playable.values())[(offset + slot.rotation - 1) % len(playable)]
+    selected = list(playable.values())[(offset + slot.rotation - 1) % len(playable)]
+    # The rest of the pool can take time to verify. Recheck the chosen
+    # file and catalog with the streaming reader before publishing its URL.
+    return selected if selected.read_slice(0, 0) is not None else None
 
 
 @dataclass

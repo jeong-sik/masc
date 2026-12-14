@@ -6,6 +6,7 @@ type t = {
   description : string;
   instructions : string;
   goals : string list;
+  required_identities : string list;
 }
 
 type read_error =
@@ -69,28 +70,37 @@ let expect_string ~field = function
            (Printf.sprintf "[group].%s must be a string, got %s" field
               (toml_value_kind other)))
 
-let validate_goals raw_goals =
+(* One list of ids, such as [[group].goals]: each entry trimmed, non-blank and
+   named once. [field] is the key as a message names it, [noun] one entry. *)
+let validate_id_list ~field ~noun raw_ids =
   let rec loop seen acc = function
     | [] -> Ok (List.rev acc)
     | raw :: rest ->
         let trimmed = String.trim raw in
         if String.equal trimmed "" then
-          Error "[group].goals entries must be non-blank strings"
+          Error (Printf.sprintf "%s entries must be non-blank strings" field)
         else if List.exists (String.equal trimmed) seen then
           Error
-            (Printf.sprintf "[group].goals contains duplicate goal id '%s'"
-               trimmed)
+            (Printf.sprintf "%s contains duplicate %s '%s'" field noun trimmed)
         else
           loop (trimmed :: seen) (trimmed :: acc) rest
   in
-  loop [] [] raw_goals
+  loop [] [] raw_ids
 
-let expect_goals = function
+let goals_field = "[group].goals"
+let required_identities_field = "[requires].identity"
+
+let validate_goals = validate_id_list ~field:goals_field ~noun:"goal id"
+
+let validate_required_identities =
+  validate_id_list ~field:required_identities_field ~noun:"identity id"
+
+let expect_id_list ~field ~validate = function
   | Otoml.TomlArray items ->
       let rec collect idx acc = function
         | [] -> (
-            match validate_goals (List.rev acc) with
-            | Ok goals -> Ok goals
+            match validate (List.rev acc) with
+            | Ok ids -> Ok ids
             | Error msg -> Error (Invalid_schema msg))
         | item :: rest -> (
             match item with
@@ -108,9 +118,8 @@ let expect_goals = function
               | Otoml.TomlTableArray _ ) as other ->
                 Error
                   (Invalid_schema
-                     (Printf.sprintf
-                        "[group].goals[%d] must be a string, got %s" idx
-                        (toml_value_kind other))))
+                     (Printf.sprintf "%s[%d] must be a string, got %s" field
+                        idx (toml_value_kind other))))
       in
       collect 0 [] items
   | ( Otoml.TomlString _
@@ -126,8 +135,53 @@ let expect_goals = function
     | Otoml.TomlTableArray _ ) as other ->
       Error
         (Invalid_schema
-           (Printf.sprintf "[group].goals must be an array of strings, got %s"
+           (Printf.sprintf "%s must be an array of strings, got %s" field
               (toml_value_kind other)))
+
+let expect_table ~what = function
+  | Otoml.TomlTable entries -> Ok entries
+  | ( Otoml.TomlString _
+    | Otoml.TomlInteger _
+    | Otoml.TomlFloat _
+    | Otoml.TomlBoolean _
+    | Otoml.TomlOffsetDateTime _
+    | Otoml.TomlLocalDateTime _
+    | Otoml.TomlLocalDate _
+    | Otoml.TomlLocalTime _
+    | Otoml.TomlArray _
+    | Otoml.TomlInlineTable _
+    | Otoml.TomlTableArray _ ) as other ->
+      Error
+        (Invalid_schema
+           (Printf.sprintf "%s must be a table, got %s" what
+              (toml_value_kind other)))
+
+(* RFC production-template D2: [[requires]] names what a member should be
+   connected to. It holds [identity] only; an empty table, or no table, asks
+   for nothing. Which ids exist is a write-time check (the declarations live
+   outside this library), so a file read here is not refused for naming an id
+   a later release no longer ships. *)
+let parse_requires_table entries =
+  let rec walk identity = function
+    | [] -> Ok (Option.value identity ~default:[])
+    | (key, value) :: rest -> (
+        match key with
+        | "identity" -> (
+            match identity with
+            | Some _ -> Error (Invalid_schema "duplicate key [requires].identity")
+            | None -> (
+                match
+                  expect_id_list ~field:required_identities_field
+                    ~validate:validate_required_identities value
+                with
+                | Ok ids -> walk (Some ids) rest
+                | Error _ as err -> err))
+        | unknown ->
+            Error
+              (Invalid_schema
+                 (Printf.sprintf "unknown key '%s' in [requires]" unknown)))
+  in
+  walk None entries
 
 let parse_group_table ~id entries =
   let rec walk name description instructions goals = function
@@ -146,6 +200,7 @@ let parse_group_table ~id entries =
                   description = Option.value description ~default:"";
                   instructions = Option.value instructions ~default:"";
                   goals = Option.value goals ~default:[];
+                  required_identities = [];
                 })
     | (key, value) :: rest -> (
         match key with
@@ -180,7 +235,10 @@ let parse_group_table ~id entries =
             match goals with
             | Some _ -> Error (Invalid_schema "duplicate key [group].goals")
             | None -> (
-                match expect_goals value with
+                match
+                  expect_id_list ~field:goals_field ~validate:validate_goals
+                    value
+                with
                 | Ok v -> walk name description instructions (Some v) rest
                 | Error _ as err -> err))
         | unknown ->
@@ -194,40 +252,43 @@ let parse_toml ~id content =
   match Otoml_strings.parse content with
   | Error msg -> Error (Invalid_toml msg)
   | Ok (Otoml.TomlTable pairs) -> (
-      match pairs with
-      | [] -> Error (Invalid_schema "missing required [group] table")
-      | [ ("group", group_val) ] -> (
-          match group_val with
-          | Otoml.TomlTable entries -> parse_group_table ~id entries
-          | ( Otoml.TomlString _
-            | Otoml.TomlInteger _
-            | Otoml.TomlFloat _
-            | Otoml.TomlBoolean _
-            | Otoml.TomlOffsetDateTime _
-            | Otoml.TomlLocalDateTime _
-            | Otoml.TomlLocalDate _
-            | Otoml.TomlLocalTime _
-            | Otoml.TomlArray _
-            | Otoml.TomlInlineTable _
-            | Otoml.TomlTableArray _ ) as other ->
-              Error
-                (Invalid_schema
-                   (Printf.sprintf "[group] must be a table, got %s"
-                      (toml_value_kind other))))
-      | _ :: _ ->
-          let unexpected =
-            List.filter_map
-              (fun (k, _) -> if String.equal k "group" then None else Some k)
-              pairs
-          in
-          let msg =
-            match unexpected with
-            | [] -> "duplicate [group] table"
-            | first :: _ ->
-                Printf.sprintf
-                  "unexpected top-level key '%s'; only [group] is allowed" first
-          in
-          Error (Invalid_schema msg))
+      let rec split group requires = function
+        | [] -> Ok (group, requires)
+        | ("group", value) :: rest -> (
+            match group with
+            | Some _ -> Error (Invalid_schema "duplicate [group] table")
+            | None -> split (Some value) requires rest)
+        | ("requires", value) :: rest -> (
+            match requires with
+            | Some _ -> Error (Invalid_schema "duplicate [requires] table")
+            | None -> split group (Some value) rest)
+        | (unexpected, _) :: _ ->
+            Error
+              (Invalid_schema
+                 (Printf.sprintf
+                    "unexpected top-level key '%s'; only [group] and [requires] are allowed"
+                    unexpected))
+      in
+      match split None None pairs with
+      | Error _ as err -> err
+      | Ok (None, _) -> Error (Invalid_schema "missing required [group] table")
+      | Ok (Some group_value, requires_value) -> (
+          match expect_table ~what:"[group]" group_value with
+          | Error _ as err -> err
+          | Ok entries -> (
+              match parse_group_table ~id entries with
+              | Error _ as err -> err
+              | Ok group -> (
+                  match requires_value with
+                  | None -> Ok group
+                  | Some value -> (
+                      match expect_table ~what:"[requires]" value with
+                      | Error _ as err -> err
+                      | Ok requires_entries -> (
+                          match parse_requires_table requires_entries with
+                          | Error _ as err -> err
+                          | Ok required_identities ->
+                              Ok { group with required_identities }))))))
   | Ok
       (( Otoml.TomlString _
        | Otoml.TomlInteger _
@@ -268,16 +329,23 @@ let quote_toml_string s =
   Buffer.add_char buf '"';
   Buffer.contents buf
 
+let render_id_list ids = ids |> List.map quote_toml_string |> String.concat ", "
+
+(* [[requires]] is written only when it asks for something, so a group that
+   asks for nothing keeps the file it had before the table existed. *)
 let to_toml_string (group : t) =
-  let goals_rendered =
-    group.goals |> List.map quote_toml_string |> String.concat ", "
+  let requires_rendered =
+    match group.required_identities with
+    | [] -> ""
+    | ids -> Printf.sprintf "\n[requires]\nidentity = [%s]\n" (render_id_list ids)
   in
   Printf.sprintf
-    "[group]\nname = %s\ndescription = %s\ninstructions = %s\ngoals = [%s]\n"
+    "[group]\nname = %s\ndescription = %s\ninstructions = %s\ngoals = [%s]\n%s"
     (quote_toml_string group.name)
     (quote_toml_string group.description)
     (quote_toml_string group.instructions)
-    goals_rendered
+    (render_id_list group.goals)
+    requires_rendered
 
 let groups_dir ~config_root = Filename.concat config_root "groups"
 
@@ -444,6 +512,9 @@ let prepare_group_file ~config_root (group : t) =
     match validate_goals group.goals with
     | Error _ as err -> err
     | Ok normalized_goals -> (
+      match validate_required_identities group.required_identities with
+      | Error _ as err -> err
+      | Ok normalized_identities -> (
         let dir = groups_dir ~config_root in
         match Fs_compat.mkdir_p dir with
         | exception Unix.Unix_error (code, _, _) ->
@@ -452,10 +523,15 @@ let prepare_group_file ~config_root (group : t) =
         | exception Sys_error msg -> Error msg
         | () ->
             let normalized =
-              { group with name = trimmed_name; goals = normalized_goals }
+              {
+                group with
+                name = trimmed_name;
+                goals = normalized_goals;
+                required_identities = normalized_identities;
+              }
             in
             let path = group_file_path ~config_root ~id:group.id in
-            Ok (path, to_toml_string normalized))
+            Ok (path, to_toml_string normalized)))
 
 let save_atomic ~config_root group =
   match prepare_group_file ~config_root group with

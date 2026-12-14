@@ -71,7 +71,14 @@ let must_id raw =
   | Error msg -> failf "expected valid group id %S: %s" raw msg
 
 let group ?(name = "Builders") instructions : Keeper_group_config.t =
-  { id = must_id "builders"; name; description = ""; instructions; goals = [] }
+  {
+    id = must_id "builders";
+    name;
+    description = "";
+    instructions;
+    goals = [];
+    required_identities = [];
+  }
 
 let profile_defaults =
   { KTP.empty_keeper_profile_defaults with instructions = Some "role text" }

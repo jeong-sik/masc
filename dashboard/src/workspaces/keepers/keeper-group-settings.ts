@@ -42,6 +42,7 @@ const FIELD_LABELS: Readonly<Record<string, string>> = {
   description: '설명',
   instructions: '지시문',
   goals: 'Goal id (쉼표로 구분)',
+  identity: '필요한 연결 서비스 id (쉼표로 구분)',
 }
 
 export function groupSettingsTarget(groupId: string): string {
@@ -95,7 +96,7 @@ export interface KeeperGroupSettingsProps {
   readonly onSaved?: () => void
 }
 
-/** A group's name, description, instructions and goals, read from and written
+/** A group's name, description, instructions, goals and required services, read from and written
  * to the group file through the config schema and PATCH path. The server is
  * the one judge of what a group file may hold: a text it refuses comes back
  * here as the reason, and the file stays as it was. */

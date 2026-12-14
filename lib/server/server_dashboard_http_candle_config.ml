@@ -2652,10 +2652,10 @@ let group_schema_json ~now ~base_path ~id =
               | Ok doc -> Option.is_some (List.assoc_opt full_key doc)
             in
             let writable = group_file_has_header raw in
-            let field ~key ~kind ~description ~current_value =
-              let full_key = "group." ^ key in
+            let field ?(table = "group") ~key ~kind ~description ~current_value () =
+              let full_key = table ^ "." ^ key in
               `Assoc
-                ([ "table", `String "group"
+                ([ "table", `String table
                  ; "key", `String key
                  ; "full_key", `String full_key
                  ; "current_value", current_value
@@ -2674,14 +2674,14 @@ let group_schema_json ~now ~base_path ~id =
             let fields =
               [ field ~key:"name" ~kind:Config_field_kind.Line
                   ~description:"Group name, shown wherever the group is listed"
-                  ~current_value:(`String group.Keeper_group_config.name)
+                  ~current_value:(`String group.Keeper_group_config.name) ()
               ; field ~key:"description" ~kind:Config_field_kind.Text
                   ~description:"What the group is for, in one line"
-                  ~current_value:(`String group.Keeper_group_config.description)
+                  ~current_value:(`String group.Keeper_group_config.description) ()
               ; field ~key:"instructions" ~kind:Config_field_kind.Text
                   ~description:
                     "Instructions shared by every Keeper of the group. They follow each Keeper's own instructions in the system prompt"
-                  ~current_value:(`String group.Keeper_group_config.instructions)
+                  ~current_value:(`String group.Keeper_group_config.instructions) ()
               ; field ~key:"goals" ~kind:Config_field_kind.String_list
                   ~description:"Goal ids the group works on"
                   ~current_value:
@@ -2689,6 +2689,17 @@ let group_schema_json ~now ~base_path ~id =
                        (List.map
                           (fun goal -> `String goal)
                           group.Keeper_group_config.goals))
+                  ()
+              ; field ~table:"requires" ~key:"identity"
+                  ~kind:Config_field_kind.String_list
+                  ~description:
+                    "Identity services a member should be connected to (config/identity/<id>.toml ids). The group shows members that are not; nothing refuses them"
+                  ~current_value:
+                    (`List
+                       (List.map
+                          (fun id -> `String id)
+                          group.Keeper_group_config.required_identities))
+                  ()
               ]
             in
             let categories =
@@ -3023,7 +3034,14 @@ let validate_patched_group ~config ~id ~after_text =
              (Keeper_group_config.read_error_to_string err))
       | Ok group -> (
           match Graphql_patchbay.check_group_goals ~config group.goals with
-          | Graphql_patchbay.Group_goals_exist -> Ok []
+          | Graphql_patchbay.Group_goals_exist -> (
+              match
+                Graphql_patchbay.unknown_group_identities
+                  group.required_identities
+              with
+              | [] -> Ok []
+              | _ :: _ as unknown ->
+                  Error (Graphql_patchbay.unknown_group_identities_message unknown))
           | Graphql_patchbay.Group_goals_missing missing ->
             Error
               (Printf.sprintf

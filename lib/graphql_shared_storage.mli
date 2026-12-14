@@ -9,5 +9,6 @@ val make_grant_fields :
   authorize:('ctx -> parent:string -> field:string ->
              (Workspace.config * (string -> bool) option, string) result) ->
   ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
-(** Candidate queries and mutations for individual grants. Both require
-    administrator access. Keeper operations also require a read judge. *)
+(** Candidate, Add-on, and preset queries plus grant, preset-registration, and
+    removal mutations. All require administrator access. Keeper operations also
+    require a read judge. *)

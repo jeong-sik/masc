@@ -233,18 +233,22 @@ let rec selected_path path =
 
 (* Lock a stable sidecar. Atomic replacement changes the declaration's
    inode, so locking that inode would let a second writer through. *)
-let with_writer registry f =
+let with_writer_result ~on_lock_error ~on_release_error registry f =
   let lock_path = Filename.concat registry ".registrations.lock" in
   let* () = match Unix.lstat lock_path with
     | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
     | stat when stat.st_kind = Unix.S_REG && stat.st_uid = Unix.geteuid () && stat.st_nlink = 1 -> Ok ()
-    | _ -> Error Registry_unavailable
+    | _ -> Error on_lock_error
   in
   match File_lock_eio.with_durable_lock_observed ~lock_path f with
-  | Lock_not_acquired _ -> Error Registry_unavailable
+  | Lock_not_acquired _ -> Error on_lock_error
   | Body_completed { value; release_error = None } -> value
   | Body_completed { value = Error reason; release_error = Some _ } -> Error reason
-  | Body_completed { value = Ok (); release_error = Some _ } -> Error Change_unconfirmed
+  | Body_completed { value = Ok (); release_error = Some _ } -> Error on_release_error
+;;
+
+let with_writer registry f =
+  with_writer_result ~on_lock_error:Registry_unavailable ~on_release_error:Change_unconfirmed registry f
 ;;
 
 let save ~root ~registry (folder : folder) =
@@ -289,8 +293,26 @@ let remove ~base_path ~name =
   with Unix.Unix_error _ -> Error Change_unconfirmed
 ;;
 
-let map_folders ~base_path project =
-  with_registry ~base_path ~create:false ~absent:(Ok []) @@ fun ~root ~registry ~config ->
+let remove_checked ~base_path ~name ~expected_revision =
+  let* () = validate_name name in
+  with_registry ~base_path ~create:false ~absent:(Error Registration_changed)
+  @@ fun ~root ~registry ~config:_ ->
+  with_writer registry @@ fun () ->
+  let* _folder, data = load ~missing:Registration_changed ~root ~registry name in
+  if not (String.equal (revision name data) expected_revision)
+  then Error Registration_changed
+  else
+    let* () =
+      try Unix.unlink (file registry name); Ok ()
+      with
+      | Unix.Unix_error (Unix.ENOENT, _, _) -> Error Registration_changed
+      | Unix.Unix_error _ -> Error Registry_unavailable
+    in
+    try Keeper_fs_durable_directory.fsync_directory registry; Ok ()
+    with Unix.Unix_error _ -> Error Change_unconfirmed
+;;
+
+let read_registry_folders ~root ~registry =
   let rec collect acc = function
     | [] -> Ok (List.rev acc)
     | leaf :: rest ->
@@ -298,14 +320,433 @@ let map_folders ~base_path project =
          | None -> collect acc rest
          | Some name ->
              let* folder, data = load ~root ~registry name in
-             collect (project ~root ~config ~data folder :: acc) rest)
+             collect ((folder, data) :: acc) rest)
   in
   let* names = Fs_compat.read_owned_directory ~owner_uid:(Unix.geteuid ()) ~ownership_root:root registry
                |> Result.map_error (fun _ -> Registry_unavailable) in
   collect [] (List.sort String.compare names)
 ;;
 
+let map_folders ~base_path project =
+  with_registry ~base_path ~create:false ~absent:(Ok []) @@ fun ~root ~registry ~config ->
+  let* entries = read_registry_folders ~root ~registry in
+  Ok (List.map (fun (folder, data) -> project ~root ~config ~data folder) entries)
+;;
+
 let list ~base_path = map_folders ~base_path (fun ~root:_ ~config:_ ~data:_ folder -> folder)
+
+type provider =
+  | Local
+  | Icloud
+  | Dropbox
+  | Google_drive
+  | Onedrive
+
+type preset =
+  { id : string
+  ; provider : provider
+  ; account_label : string option
+  ; default_name : string
+  ; target_path : string
+  ; directory_exists : bool
+  ; registered_name : string option
+  ; default_name_taken : bool
+  }
+
+type register_error =
+  | Already_registered
+  | Preset_unavailable
+  | Invalid_subfolder
+  | Storage of error
+
+type preset_candidate =
+  { id : string
+  ; provider : provider
+  ; account_label : string option
+  ; default_name : string
+  ; parent_dir : string
+  ; leaf_dir : string
+  }
+
+let validate_subfolder raw =
+  let len = String.length raw in
+  if len = 0 || len > 64 || not (String.equal raw (String.trim raw))
+     || Char.equal raw.[0] '.'
+     || not (String.is_valid_utf_8 raw)
+     || String.exists (fun c ->
+          Char.code c < 32 || c = '\127' || c = '/' || c = '\\' || c = ':') raw
+  then Error Invalid_subfolder
+  else Ok ()
+;;
+
+let resolved_home ?home_dir () =
+  let raw = match home_dir with
+    | Some dir -> Some dir
+    | None -> Sys.getenv_opt "HOME"
+  in
+  match raw with
+  | Some dir when String.trim dir <> "" ->
+      (try
+         let real = Unix.realpath dir in
+         let stat = Unix.lstat real in
+         if owned_dir stat then Some real else None
+       with Unix.Unix_error _ -> None)
+  | Some _ | None -> None
+;;
+
+let step_owned_dir parent leaf =
+  let path = Filename.concat parent leaf in
+  try
+    let stat = Unix.lstat path in
+    if not (owned_dir stat) then None
+    else
+      let real = Unix.realpath path in
+      if not (String.equal (Filename.dirname real) parent) then None
+      else
+        let real_stat = Unix.lstat real in
+        if owned_dir real_stat
+           && real_stat.st_dev = stat.st_dev
+           && real_stat.st_ino = stat.st_ino
+        then Some (real, real_stat)
+        else None
+  with Unix.Unix_error _ -> None
+;;
+
+let rec walk_owned_dirs base = function
+  | [] -> Some base
+  | leaf :: rest ->
+      (match step_owned_dir base leaf with
+       | Some (next, _) -> walk_owned_dirs next rest
+       | None -> None)
+;;
+
+let read_sorted_entries dir =
+  try Sys.readdir dir |> Array.to_list |> List.sort String.compare
+  with Sys_error _ | Unix.Unix_error _ -> []
+;;
+
+let google_drive_root entry_path =
+  match step_owned_dir entry_path "My Drive" with
+  | Some (dir, _) -> dir
+  | None ->
+      (match step_owned_dir entry_path "내 드라이브" with
+       | Some (dir, _) -> dir
+       | None -> entry_path)
+;;
+
+let numbered_id base idx =
+  if idx = 0 then base else Printf.sprintf "%s-%d" base (idx + 1)
+;;
+
+let stable_entry_id prefix entry =
+  let hex = Agent_core_sha256.(to_hex (digest_string entry)) in
+  prefix ^ "-" ^ String.sub hex 0 12
+;;
+
+let discover_candidates ~home_real =
+  let cs_dir = walk_owned_dirs home_real ["Library"; "CloudStorage"] in
+  let cs_entries = match cs_dir with
+    | Some dir -> read_sorted_entries dir
+    | None -> []
+  in
+  let icloud =
+    match walk_owned_dirs home_real ["Library"; "Mobile Documents"; "com~apple~CloudDocs"] with
+    | Some parent_dir ->
+        [ { id = "icloud"; provider = Icloud; account_label = None
+          ; default_name = "icloud"; parent_dir; leaf_dir = "MASC" } ]
+    | None -> []
+  in
+  let dropbox =
+    let from_cs = match cs_dir with
+      | Some cs ->
+          Option.map (fun (parent_dir, _) -> "dropbox", parent_dir) (step_owned_dir cs "Dropbox")
+      | None -> None
+    in
+    let found = match from_cs with
+      | Some _ as hit -> hit
+      | None ->
+          Option.map (fun (parent_dir, _) -> "dropbox-home", parent_dir)
+            (step_owned_dir home_real "Dropbox")
+    in
+    match found with
+    | Some (id, parent_dir) ->
+        [ { id; provider = Dropbox; account_label = None
+          ; default_name = "dropbox"; parent_dir; leaf_dir = "MASC" } ]
+    | None -> []
+  in
+  let google_drives =
+    let from_cs = match cs_dir with
+      | None -> []
+      | Some cs ->
+          List.filter_map (fun entry ->
+            let prefix = "GoogleDrive-" in
+            if String.starts_with ~prefix entry then
+              match step_owned_dir cs entry with
+              | Some (entry_path, _) ->
+                  let raw_label =
+                    String.sub entry (String.length prefix) (String.length entry - String.length prefix)
+                    |> String.trim
+                  in
+                  let account_label = if raw_label = "" then None else Some raw_label in
+                  Some (stable_entry_id "google-drive" entry, account_label, google_drive_root entry_path)
+              | None -> None
+            else None) cs_entries
+    in
+    let roots = match from_cs with
+      | _ :: _ -> from_cs
+      | [] ->
+          (match step_owned_dir home_real "Google Drive" with
+           | Some (entry_path, _) -> ["google-drive-home", None, google_drive_root entry_path]
+           | None -> [])
+    in
+    List.mapi (fun idx (id, account_label, parent_dir) ->
+      { id
+      ; provider = Google_drive
+      ; account_label
+      ; default_name = numbered_id "gdrive" idx
+      ; parent_dir
+      ; leaf_dir = "MASC"
+      }) roots
+  in
+  let onedrives =
+    let from_cs = match cs_dir with
+      | None -> []
+      | Some cs ->
+          List.filter_map (fun entry ->
+            if String.equal entry "OneDrive" || String.starts_with ~prefix:"OneDrive-" entry then
+              match step_owned_dir cs entry with
+              | Some (entry_path, _) ->
+                  let account_label =
+                    if String.starts_with ~prefix:"OneDrive-" entry then
+                      let raw = String.sub entry 9 (String.length entry - 9) |> String.trim in
+                      if raw = "" then None else Some raw
+                    else None
+                  in
+                  Some (stable_entry_id "onedrive" entry, account_label, entry_path)
+              | None -> None
+            else None) cs_entries
+    in
+    let roots = match from_cs with
+      | _ :: _ -> from_cs
+      | [] ->
+          (match step_owned_dir home_real "OneDrive" with
+           | Some (entry_path, _) -> ["onedrive-home", None, entry_path]
+           | None -> [])
+    in
+    List.mapi (fun idx (id, account_label, parent_dir) ->
+      { id
+      ; provider = Onedrive
+      ; account_label
+      ; default_name = numbered_id "onedrive" idx
+      ; parent_dir
+      ; leaf_dir = "MASC"
+      }) roots
+  in
+  let local =
+    [ { id = "local"; provider = Local; account_label = None
+      ; default_name = "shared"; parent_dir = home_real; leaf_dir = "MASC-Shared" } ]
+  in
+  icloud @ dropbox @ google_drives @ onedrives @ local
+;;
+
+let parent_outside_runtime ~root_stat ~config parent_dir =
+  try
+    not (contains root_stat parent_dir)
+    && (match config with
+        | Some (_, cfg_stat) -> not (contains cfg_stat parent_dir)
+        | None -> true)
+  with Unix.Unix_error _ -> false
+;;
+
+let inspect_preset_target ~root ~root_stat ~config (candidate : preset_candidate) =
+  if not (parent_outside_runtime ~root_stat ~config candidate.parent_dir) then None
+  else
+    let target_path = Filename.concat candidate.parent_dir candidate.leaf_dir in
+    match Unix.lstat target_path with
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) ->
+        Some (target_path, false, None)
+    | exception Unix.Unix_error _ -> None
+    | stat ->
+        if not (owned_dir stat) then None
+        else
+          (try
+             let real_target = Unix.realpath target_path in
+             if not (String.equal (Filename.dirname real_target) candidate.parent_dir) then None
+             else
+               match check_directory ~root ~config ~device:stat.st_dev ~inode:stat.st_ino real_target with
+               | Ok verified -> Some (real_target, true, Some verified)
+               | Error _ -> None
+           with Unix.Unix_error _ -> None)
+;;
+
+let presets ?home_dir ~base_path () =
+  Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
+  try
+    let root = Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_path) in
+    let root_stat = Unix.lstat root in
+    if not (owned_dir root_stat) then Error Registry_unavailable else
+    let config = config_directory ~base_path in
+    let registry = Filename.concat root "storage" in
+    let* folders =
+      match Unix.lstat registry with
+      | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok []
+      | stat when owned_dir stat && stat.st_perm land 0o077 = 0
+                  && not (overlaps_config config registry stat) ->
+          let* entries = read_registry_folders ~root ~registry in
+          Ok (List.map fst entries)
+      | _ -> Error Registry_unavailable
+    in
+    match resolved_home ?home_dir () with
+    | None -> Ok []
+    | Some home_real ->
+        let candidates = discover_candidates ~home_real in
+        let items =
+          List.filter_map (fun (c : preset_candidate) ->
+            Option.map (fun (target_path, directory_exists, target_stat) ->
+              let registered_name =
+                List.find_map (fun (f : folder) ->
+                  let same_path = String.equal f.path target_path in
+                  let same_inode = match target_stat with
+                    | Some (st : Unix.stats) -> f.device = st.st_dev && f.inode = st.st_ino
+                    | None -> false
+                  in
+                  if same_path || same_inode then Some f.name else None) folders
+              in
+              let default_name_taken =
+                List.exists (fun (f : folder) -> String.equal f.name c.default_name) folders
+              in
+              { id = c.id
+              ; provider = c.provider
+              ; account_label = c.account_label
+              ; default_name = c.default_name
+              ; target_path
+              ; directory_exists
+              ; registered_name
+              ; default_name_taken
+              }) (inspect_preset_target ~root ~root_stat ~config c)) candidates
+        in
+        Ok items
+  with Unix.Unix_error _ | Sys_error _ -> Error Registry_unavailable
+;;
+
+let ensure_owned_child ~root ~config ~parent ~leaf =
+  try
+    let parent_stat = Unix.lstat parent in
+    if not (owned_dir parent_stat && String.equal (Unix.realpath parent) parent)
+    then Error (Storage Folder_unavailable)
+    else
+      let child = Filename.concat parent leaf in
+      let created =
+        match Unix.mkdir child 0o700 with
+        | () -> true
+        | exception Unix.Unix_error (Unix.EEXIST, _, _) -> false
+      in
+      if created then (
+        (* External sync roots (Apple FileProvider/FUSE) may return ENOTSUP
+           (Unix.EUNKNOWNERR 45 on macOS), EROFS, or EBADF on parent fsync.
+           Registry durability is still strictly fsynced inside [save]. *)
+        try Keeper_fs_durable_directory.fsync_directory parent
+        with Unix.Unix_error _ -> ());
+      let child_stat = Unix.lstat child in
+      let parent_after = Unix.lstat (Filename.dirname child) in
+      if not (owned_dir child_stat)
+         || parent_after.st_dev <> parent_stat.st_dev
+         || parent_after.st_ino <> parent_stat.st_ino
+      then Error (Storage Folder_unavailable)
+      else
+        let real_child = Unix.realpath child in
+        if not (String.equal (Filename.dirname real_child) parent)
+        then Error (Storage Folder_unavailable)
+        else
+          let* verified =
+            check_directory ~root ~config ~device:child_stat.st_dev ~inode:child_stat.st_ino real_child
+            |> Result.map_error (fun e -> Storage e)
+          in
+          Ok (real_child, verified)
+  with Unix.Unix_error _ -> Error (Storage Folder_unavailable)
+;;
+
+let find_preset_candidate ?home_dir ~preset_id () =
+  match resolved_home ?home_dir () with
+  | None -> None
+  | Some home_real ->
+      List.find_opt (fun (c : preset_candidate) -> String.equal c.id preset_id)
+        (discover_candidates ~home_real)
+;;
+
+let register_preset ?home_dir ?name ?subfolder ~base_path ~preset_id () =
+  let* () = match subfolder with
+    | None -> Ok ()
+    | Some raw -> validate_subfolder raw
+  in
+  let* () = match name with
+    | None -> Ok ()
+    | Some raw -> validate_name raw |> Result.map_error (fun e -> Storage e)
+  in
+  let precheck =
+    Systhread_host.run ~label:__FUNCTION__ @@ fun () ->
+    try
+      let root = Common.masc_dir_from_base_path ~base_path:(Unix.realpath base_path) in
+      let root_stat = Unix.lstat root in
+      if not (owned_dir root_stat) then Error (Storage Registry_unavailable)
+      else
+        let config = config_directory ~base_path in
+        match find_preset_candidate ?home_dir ~preset_id () with
+        | None -> Error Preset_unavailable
+        | Some candidate ->
+            let effective_name = Option.value ~default:candidate.default_name name in
+            let* () = validate_name effective_name |> Result.map_error (fun e -> Storage e) in
+            (match inspect_preset_target ~root ~root_stat ~config candidate with
+             | None -> Error (Storage Folder_unavailable)
+             | Some _ -> Ok effective_name)
+    with Unix.Unix_error _ | Sys_error _ -> Error (Storage Registry_unavailable)
+  in
+  let* effective_name = precheck in
+  match
+    with_registry ~base_path ~create:true ~absent:(Error Registry_unavailable)
+    @@ fun ~root ~registry ~config ->
+    Ok
+      (with_writer_result
+         ~on_lock_error:(Storage Registry_unavailable)
+         ~on_release_error:(Storage Change_unconfirmed)
+         registry
+       @@ fun () ->
+       let* () =
+         match Unix.lstat (file registry effective_name) with
+         | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok ()
+         | _ -> Error Already_registered
+       in
+       let* candidate =
+         find_preset_candidate ?home_dir ~preset_id ()
+         |> Option.to_result ~none:Preset_unavailable
+       in
+       let* root_stat =
+         try Ok (Unix.lstat root)
+         with Unix.Unix_error _ -> Error (Storage Registry_unavailable)
+       in
+       if not (parent_outside_runtime ~root_stat ~config candidate.parent_dir)
+       then Error (Storage Folder_unavailable)
+       else
+         let* container_path, container_stat =
+           ensure_owned_child ~root ~config ~parent:candidate.parent_dir ~leaf:candidate.leaf_dir
+         in
+         let* target_path, target_stat = match subfolder with
+           | None -> Ok (container_path, container_stat)
+           | Some sub -> ensure_owned_child ~root ~config ~parent:container_path ~leaf:sub
+         in
+         save ~root ~registry
+           { name = effective_name
+           ; path = target_path
+           ; device = target_stat.st_dev
+           ; inode = target_stat.st_ino
+           ; grants = []
+           ; lane_grants = []
+           }
+         |> Result.map_error (fun e -> Storage e))
+  with
+  | Ok result -> result
+  | Error err -> Error (Storage err)
+;;
 
 let access_for ~keeper ~uid folder =
   List.find_map (fun (grant : grant) ->

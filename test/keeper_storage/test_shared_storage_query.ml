@@ -314,6 +314,87 @@ let test_addon_grants ~base_path (_query : query) =
     (Storage.visible_to_lane ~base_path ~lane = Ok [])
 ;;
 
+let test_presets_and_lifecycle ~base_path (_query : query) =
+  let temp_home = Filename.concat base_path "operator-home" in
+  let icloud = Filename.concat temp_home "Library/Mobile Documents/com~apple~CloudDocs" in
+  Fs_compat.mkdir_p icloud;
+  let prev_home = Sys.getenv_opt "HOME" in
+  Fun.protect ~finally:(fun () ->
+    match prev_home with
+    | Some h -> Unix.putenv "HOME" h
+    | None -> Unix.unsetenv "HOME")
+  @@ fun () ->
+  Unix.putenv "HOME" temp_home;
+  let denied label response =
+    Alcotest.(check bool) label true
+      (Json.member "data" response = `Null && Json.to_list (Json.member "errors" response) <> [])
+  in
+  let worker = { (Masc_test_deps.operator_caller ()) with role = Masc_domain.Worker } in
+  denied "worker cannot read presets"
+    (run ~base_path ~caller:worker "{ sharedStoragePresets { id provider targetPath } }");
+  let register ?caller ?allow_mutations ?name ?subfolder preset_id =
+    let opt = function None -> `Null | Some s -> `String s in
+    let variables_json =
+      `Assoc [ "presetId", `String preset_id; "name", opt name; "subfolder", opt subfolder ]
+    in
+    run ~base_path ?caller ?allow_mutations ~variables_json
+      {|mutation Reg($presetId: String!, $name: String, $subfolder: String) {
+          registerSharedStoragePreset(presetId: $presetId, name: $name, subfolder: $subfolder)
+        }|}
+  in
+  let remove ?caller ?allow_mutations storage expected =
+    let variables_json =
+      `Assoc [ "storage", `String storage; "revision", `String expected ]
+    in
+    run ~base_path ?caller ?allow_mutations ~variables_json
+      {|mutation Rem($storage: String!, $revision: String!) {
+          removeSharedStorage(storage: $storage, expectedRevision: $revision)
+        }|}
+  in
+  let reg_status expected resp =
+    Alcotest.(check string) (Yojson.Safe.to_string resp) expected
+      (resp |> Json.member "data" |> Json.member "registerSharedStoragePreset" |> Json.to_string)
+  in
+  let rem_status expected resp =
+    Alcotest.(check string) (Yojson.Safe.to_string resp) expected
+      (resp |> Json.member "data" |> Json.member "removeSharedStorage" |> Json.to_string)
+  in
+  denied "worker cannot register preset" (register ~caller:worker "icloud");
+  denied "GET cannot register preset" (register ~allow_mutations:false "icloud");
+  let presets_before =
+    run ~base_path
+      "{ sharedStoragePresets { id provider defaultName directoryExists registeredName defaultNameTaken } }"
+    |> Json.member "data" |> Json.member "sharedStoragePresets" |> Json.to_list
+  in
+  Alcotest.(check (list string)) "admin discovers icloud and local presets"
+    ["icloud"; "local"]
+    (List.map (fun row -> Json.member "id" row |> Json.to_string) presets_before);
+  reg_status "PRESET_UNAVAILABLE" (register "nonexistent");
+  reg_status "INVALID_SUBFOLDER" (register ~subfolder:"../escape" "icloud");
+  reg_status "INVALID_NAME" (register ~name:"BAD/NAME" "icloud");
+  reg_status "REGISTERED" (register "icloud");
+  reg_status "ALREADY_REGISTERED" (register "icloud");
+  let icloud_rev = revision ~base_path in
+  let presets_after =
+    run ~base_path "{ sharedStoragePresets { id registeredName directoryExists defaultNameTaken } }"
+    |> Json.member "data" |> Json.member "sharedStoragePresets" |> Json.to_list
+  in
+  let icloud_row = List.hd presets_after in
+  Alcotest.(check bool) "preset reports connected state" true
+    (Json.member "registeredName" icloud_row = `String "icloud"
+     && Json.member "directoryExists" icloud_row = `Bool true
+     && Json.member "defaultNameTaken" icloud_row = `Bool true);
+  reg_status "REGISTERED" (register ~name:"studio" ~subfolder:"renders" "local");
+  denied "worker cannot remove" (remove ~caller:worker "icloud" icloud_rev);
+  denied "GET cannot remove" (remove ~allow_mutations:false "icloud" icloud_rev);
+  rem_status "REGISTRATION_CHANGED" (remove "icloud" "stale-revision");
+  rem_status "REMOVED" (remove "icloud" icloud_rev);
+  rem_status "REGISTRATION_CHANGED" (remove "icloud" icloud_rev);
+  Alcotest.(check (list string)) "only studio remains" ["studio"]
+    (rows (run ~base_path "{ sharedStorage { name } }")
+     |> List.map (fun row -> Json.member "name" row |> Json.to_string))
+;;
+
 let () =
   Alcotest.run "Shared storage"
     [ "query",
@@ -325,6 +406,8 @@ let () =
           (with_workspace test_edit_authority)
       ; Alcotest.test_case "grant only running installations and revoke after uninstall" `Quick
           (with_workspace test_addon_grants)
+      ; Alcotest.test_case "discover presets, register one-touch folders and remove with CAS" `Quick
+          (with_workspace test_presets_and_lifecycle)
       ]
     ]
 ;;

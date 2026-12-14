@@ -68,6 +68,20 @@ let make_field ~read =
 type action = Allow_read | Allow_read_write | Revoke
 type outcome = Saved | Registration_changed | Keeper_changed | Addon_changed | Directory_unavailable | Unconfirmed
 
+type registration_outcome =
+  | Registered
+  | Already_registered
+  | Preset_unavailable
+  | Invalid_registration_name
+  | Invalid_subfolder
+  | Register_directory_unavailable
+  | Register_unconfirmed
+
+type remove_outcome =
+  | Removed
+  | Remove_registration_changed
+  | Remove_unconfirmed
+
 let parse_action action revision =
   match action, revision with
   | Revoke, None -> Ok Storage.Revoke
@@ -84,6 +98,26 @@ let outcome = function
   | Error Storage.Folder_unavailable -> Ok Directory_unavailable
   | Error Storage.Change_unconfirmed -> Ok Unconfirmed
   | Error ((Storage.Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable | Denied) as error) ->
+      Error (Storage.error_message error)
+;;
+
+let registration_outcome = function
+  | Ok () -> Ok Registered
+  | Error Storage.Already_registered -> Ok Already_registered
+  | Error Storage.Preset_unavailable -> Ok Preset_unavailable
+  | Error Storage.Invalid_subfolder -> Ok Invalid_subfolder
+  | Error (Storage.Storage Storage.Invalid_name) -> Ok Invalid_registration_name
+  | Error (Storage.Storage Storage.Folder_unavailable) -> Ok Register_directory_unavailable
+  | Error (Storage.Storage Storage.Change_unconfirmed) -> Ok Register_unconfirmed
+  | Error (Storage.Storage ((Storage.Invalid_grants | Invalid_config | Registry_unavailable | Registration_changed | Keeper_changed | Denied) as error)) ->
+      Error (Storage.error_message error)
+;;
+
+let remove_outcome = function
+  | Ok () -> Ok Removed
+  | Error Storage.Registration_changed -> Ok Remove_registration_changed
+  | Error Storage.Change_unconfirmed -> Ok Remove_unconfirmed
+  | Error ((Storage.Invalid_name | Invalid_grants | Invalid_config | Registry_unavailable | Keeper_changed | Folder_unavailable | Denied) as error) ->
       Error (Storage.error_message error)
 ;;
 
@@ -129,6 +163,47 @@ let make_grant_fields ~authorize =
       ~resolve:(fun info () ->
         let* config, _ = authorize info.Schema.ctx ~parent:"Query" ~field in
         Ok (Lane_addon_runtime.storage_installations ~config))
+  in
+  let provider =
+    Schema.enum "SharedStorageProvider"
+      ~values:
+        [ Schema.enum_value "LOCAL" ~value:Storage.Local
+        ; Schema.enum_value "ICLOUD" ~value:Storage.Icloud
+        ; Schema.enum_value "DROPBOX" ~value:Storage.Dropbox
+        ; Schema.enum_value "GOOGLE_DRIVE" ~value:Storage.Google_drive
+        ; Schema.enum_value "ONEDRIVE" ~value:Storage.Onedrive
+        ]
+  in
+  let preset =
+    Schema.obj "SharedStoragePreset"
+      ~fields:
+        [ Schema.field "id" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.id)
+        ; Schema.field "provider" ~typ:(Schema.non_null provider) ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.provider)
+        ; Schema.field "accountLabel" ~typ:Schema.string ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.account_label)
+        ; Schema.field "defaultName" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.default_name)
+        ; Schema.field "targetPath" ~typ:(Schema.non_null Schema.string) ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.target_path)
+        ; Schema.field "directoryExists" ~typ:(Schema.non_null Schema.bool) ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.directory_exists)
+        ; Schema.field "registeredName" ~typ:Schema.string ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.registered_name)
+        ; Schema.field "defaultNameTaken" ~typ:(Schema.non_null Schema.bool) ~args:[]
+            ~resolve:(fun _ (p : Storage.preset) -> p.default_name_taken)
+        ]
+  in
+  let presets =
+    let field = "sharedStoragePresets" in
+    Schema.io_field field
+      ~doc:"Server-discovered operator-owned local and cloud-sync preset locations eligible for one-touch registration."
+      ~typ:(Schema.non_null (Schema.list (Schema.non_null preset))) ~args:[]
+      ~resolve:(fun info () ->
+        let* config, _ = authorize info.Schema.ctx ~parent:"Query" ~field in
+        Storage.presets ~base_path:config.Workspace.base_path ()
+        |> Result.map_error Storage.error_message)
   in
   let action =
     Arg.enum "SharedStorageGrantAction"
@@ -192,5 +267,52 @@ let make_grant_fields ~authorize =
               apply (Allow_lane {lane; permission})
             else Ok Addon_changed)
   in
-  [candidates; addons], [change; change_addon]
+  let registration_status =
+    Schema.enum "SharedStorageRegistrationOutcome"
+      ~values:
+        [ Schema.enum_value "REGISTERED" ~value:Registered
+        ; Schema.enum_value "ALREADY_REGISTERED" ~value:Already_registered
+        ; Schema.enum_value "PRESET_UNAVAILABLE" ~value:Preset_unavailable
+        ; Schema.enum_value "INVALID_NAME" ~value:Invalid_registration_name
+        ; Schema.enum_value "INVALID_SUBFOLDER" ~value:Invalid_subfolder
+        ; Schema.enum_value "DIRECTORY_UNAVAILABLE" ~value:Register_directory_unavailable
+        ; Schema.enum_value "UNCONFIRMED" ~value:Register_unconfirmed
+        ]
+  in
+  let remove_status =
+    Schema.enum "SharedStorageRemoveOutcome"
+      ~values:
+        [ Schema.enum_value "REMOVED" ~value:Removed
+        ; Schema.enum_value "REGISTRATION_CHANGED" ~value:Remove_registration_changed
+        ; Schema.enum_value "UNCONFIRMED" ~value:Remove_unconfirmed
+        ]
+  in
+  let register_preset =
+    let field = "registerSharedStoragePreset" in
+    Schema.io_field field
+      ~doc:"Create (if needed) and register a server-approved preset folder or one verified subfolder inside it as an unassigned shared folder. Never accepts arbitrary host paths or overwrites an existing registration."
+      ~typ:(Schema.non_null registration_status)
+      ~args:Arg.[ arg "presetId" ~typ:(non_null string)
+                ; arg "name" ~typ:string
+                ; arg "subfolder" ~typ:string ]
+      ~resolve:(fun info () preset_id name subfolder ->
+        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        Storage.register_preset ?name ?subfolder
+          ~base_path:config.Workspace.base_path ~preset_id ()
+        |> registration_outcome)
+  in
+  let remove_folder =
+    let field = "removeSharedStorage" in
+    Schema.io_field field
+      ~doc:"Remove a registered shared folder declaration after verifying its observed revision. Leaves host files untouched and works even when the folder is offline."
+      ~typ:(Schema.non_null remove_status)
+      ~args:Arg.[ arg "storage" ~typ:(non_null string)
+                ; arg "expectedRevision" ~typ:(non_null string) ]
+      ~resolve:(fun info () name expected_revision ->
+        let* config, _ = authorize info.Schema.ctx ~parent:"Mutation" ~field in
+        Storage.remove_checked ~base_path:config.Workspace.base_path
+          ~name ~expected_revision
+        |> remove_outcome)
+  in
+  [candidates; addons; presets], [change; change_addon; register_preset; remove_folder]
 ;;

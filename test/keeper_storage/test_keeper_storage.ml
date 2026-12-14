@@ -417,6 +417,118 @@ let test_no_escape ~base_path ~root ~path =
   refused "swap after authorization (write)" (Exchange.send folder ~name:"new" ~content:"no")
 ;;
 
+let test_presets_and_checked_remove ~base_path ~root ~path:_ =
+  let check = Alcotest.(check bool) in
+  let home_dir = Filename.concat base_path "fake-home" in
+  let icloud_root =
+    Filename.concat home_dir "Library/Mobile Documents/com~apple~CloudDocs"
+  in
+  let gdrive_my_drive =
+    Filename.concat home_dir "Library/CloudStorage/GoogleDrive-team@example.com/My Drive"
+  in
+  let onedrive_root =
+    Filename.concat home_dir "Library/CloudStorage/OneDrive-Work"
+  in
+  Fs_compat.mkdir_p icloud_root;
+  Fs_compat.mkdir_p gdrive_my_drive;
+  Fs_compat.mkdir_p onedrive_root;
+  (* A symlinked cloud root must never be surfaced or registered. *)
+  let outside = Filename.concat base_path "outside-secret" in
+  Unix.mkdir outside 0o700;
+  Unix.symlink outside (Filename.concat home_dir "Dropbox");
+  let initial_presets = ok (Storage.presets ~home_dir ~base_path ()) in
+  check "preset discovery does not provision registry" false
+    (Sys.file_exists (Filename.concat root "storage"));
+  check "preset discovery does not create target dirs" false
+    (Sys.file_exists (Filename.concat icloud_root "MASC"));
+  Alcotest.(check (list string)) "discovered safe preset default names in order"
+    ["icloud"; "gdrive"; "onedrive"; "shared"]
+    (List.map (fun (p : Storage.preset) -> p.default_name) initial_presets);
+  let gdrive =
+    List.find (fun (p : Storage.preset) -> p.provider = Storage.Google_drive) initial_presets
+  in
+  Alcotest.(check (option string)) "google drive account label" (Some "team@example.com")
+    gdrive.account_label;
+  Alcotest.(check string) "google drive resolves My Drive/MASC"
+    (Filename.concat gdrive_my_drive "MASC") gdrive.target_path;
+  (* Mounting an earlier-sorting Google Drive account must not hijack gdrive.id. *)
+  let earlier_gdrive =
+    Filename.concat home_dir "Library/CloudStorage/GoogleDrive-aaa@example.com/My Drive"
+  in
+  Fs_compat.mkdir_p earlier_gdrive;
+  let shifted_presets = ok (Storage.presets ~home_dir ~base_path ()) in
+  let gdrive_after_shift =
+    List.find (fun (p : Storage.preset) -> String.equal p.id gdrive.id) shifted_presets
+  in
+  Alcotest.(check (option string)) "content-addressed id stays bound to same account"
+    (Some "team@example.com") gdrive_after_shift.account_label;
+  (* Removing the original account makes its preset_id fail closed instead of binding earlier account. *)
+  Unix.rmdir gdrive_my_drive;
+  Unix.rmdir (Filename.dirname gdrive_my_drive);
+  check "vanished cloud account fails closed" true
+    (Storage.register_preset ~home_dir ~base_path ~preset_id:gdrive.id ()
+     = Error Storage.Preset_unavailable);
+  check "symlinked dropbox refused" true
+    (Storage.register_preset ~home_dir ~base_path ~preset_id:"dropbox-home" ()
+     = Error Storage.Preset_unavailable);
+  List.iter (fun bad ->
+    check ("invalid subfolder rejected: " ^ bad) true
+      (Storage.register_preset ~home_dir ~subfolder:bad ~base_path ~preset_id:"icloud" ()
+       = Error Storage.Invalid_subfolder))
+    [""; "."; ".."; ".ssh"; "a/b"; "a\\b"; "a:b"; " studio"; "studio "];
+  check "invalid attempts still leave registry uncreated" false
+    (Sys.file_exists (Filename.concat root "storage"));
+  (* Symlinked target inside a valid parent must be rejected without creating registry. *)
+  Unix.symlink outside (Filename.concat home_dir "MASC-Shared");
+  check "symlinked local target hidden from presets" false
+    (List.exists (fun (p : Storage.preset) -> String.equal p.id "local")
+       (ok (Storage.presets ~home_dir ~base_path ())));
+  check "registering symlinked target refused" true
+    (Storage.register_preset ~home_dir ~base_path ~preset_id:"local" ()
+     = Error (Storage.Storage Storage.Folder_unavailable));
+  check "rejected symlinked target still leaves registry uncreated" false
+    (Sys.file_exists (Filename.concat root "storage"));
+  Unix.unlink (Filename.concat home_dir "MASC-Shared");
+  (* 1-touch iCloud registration creates MASC with 0700 and binds it. *)
+  check "1-touch icloud registration" true
+    (Storage.register_preset ~home_dir ~base_path ~preset_id:"icloud" () = Ok ());
+  let icloud_masc = Filename.concat icloud_root "MASC" in
+  let st = Unix.lstat icloud_masc in
+  check "created MASC dir is private" true
+    (st.st_kind = Unix.S_DIR && st.st_perm land 0o077 = 0);
+  check "duplicate registration refused without wiping grants" true
+    (Storage.register_preset ~home_dir ~base_path ~preset_id:"icloud" ()
+     = Error Storage.Already_registered);
+  let after_presets = ok (Storage.presets ~home_dir ~base_path ()) in
+  let icloud_preset =
+    List.find (fun (p : Storage.preset) -> String.equal p.id "icloud") after_presets
+  in
+  Alcotest.(check (option string)) "registered_name tracked" (Some "icloud")
+    icloud_preset.registered_name;
+  check "directory_exists updated" true icloud_preset.directory_exists;
+  check "default_name_taken updated" true icloud_preset.default_name_taken;
+  (* Custom named UTF-8 subfolder under iCloud/MASC. *)
+  check "named subfolder registration" true
+    (Storage.register_preset ~home_dir ~name:"studio" ~subfolder:"작업실"
+       ~base_path ~preset_id:"icloud" () = Ok ());
+  let studio_file = Filename.concat (Filename.concat icloud_masc "작업실") "keep.txt" in
+  Fs_compat.save_file studio_file "preserved";
+  let inspected = ok (Storage.inspect ~base_path ~reads_keeper:(Fun.const false)) in
+  let studio_info =
+    List.find (fun (f : Storage.inspection) -> String.equal f.name "studio") inspected
+  in
+  expect_error "stale revision refused" Registration_changed
+    (Storage.remove_checked ~base_path ~name:"studio" ~expected_revision:"wrong-rev");
+  (* Remove works even after the physical folder went offline. *)
+  let studio_offline = Filename.concat icloud_masc "작업실.offline" in
+  Unix.rename (Filename.concat icloud_masc "작업실") studio_offline;
+  ok (Storage.remove_checked ~base_path ~name:"studio" ~expected_revision:studio_info.revision);
+  expect_error "second remove sees registration gone" Registration_changed
+    (Storage.remove_checked ~base_path ~name:"studio" ~expected_revision:studio_info.revision);
+  Alcotest.(check string) "host file untouched after remove_checked" "preserved"
+    (Fs_compat.load_file (Filename.concat studio_offline "keep.txt"))
+;;
+
 let () =
   Eio_main.run @@ fun env ->
   let fs = Eio.Stdenv.fs env in
@@ -429,6 +541,8 @@ let () =
       ; Alcotest.test_case "refuse unsafe or ambiguous declarations" `Quick (with_workspace fs test_authority)
       ; Alcotest.test_case "keep shares and registry outside mounted config" `Quick (with_workspace fs test_config_mount)
       ; Alcotest.test_case "bind Lane grants to one installation revision" `Quick (with_workspace fs test_lane_grants)
+      ; Alcotest.test_case "discover safe presets, register once and remove with CAS" `Quick
+          (with_workspace fs test_presets_and_checked_remove)
       ]
     ; "transfer",
       [ Alcotest.test_case "invalid selectors fail before transfer" `Quick test_storage_requests

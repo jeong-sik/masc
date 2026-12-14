@@ -58,9 +58,9 @@ val check
   -> bool
 
 (** The tool whose permission a person needs to send a Keeper a turn. The
-    dashboard's turn route ([/api/v1/keepers/chat/stream]) is registered
-    with it, and a Slack app asks it of a linked person
-    ({!Slack_sender_access}), so both read one catalog entry. *)
+    dashboard's turn routes ([/api/v1/keepers/chat/stream] and the AG-UI
+    run) are registered with it, and a Slack app asks it of a linked person
+    ({!Slack_sender_access}), so all read one catalog entry. *)
 val turn_tool_name : string
 
 (** [true] ONLY for an active [Admin] principal authenticating with a

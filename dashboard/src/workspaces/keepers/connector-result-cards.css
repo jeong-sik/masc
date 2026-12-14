@@ -31,6 +31,17 @@
 
 .connector-results .connector-label { margin-bottom: var(--sp-2); }
 
+.connector-results :is(.cr-page-count, .cr-excluded) {
+  margin: var(--sp-1) 0 var(--sp-2);
+  font-size: var(--fs-12);
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+.connector-results .cr-excluded {
+  border-inline-start: 2px solid var(--info-fg);
+  padding-inline-start: var(--sp-2);
+}
+
 .connector-row {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);

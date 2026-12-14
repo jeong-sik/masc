@@ -2,14 +2,12 @@
 #
 # disk-hygiene.sh — inspect (and optionally fix) the main disk-growth
 # culprits observed in this repo:
-#   - TLC artefacts under specs/
 #   - global Dune cache drift under ~/.cache/dune
 #   - stray isolated build dirs (_build_*)
 #   - large worktree fan-out counts
 #
 # Safe defaults:
 #   - no deletion unless an explicit fix flag is passed
-#   - repo-local TLC cleanup is part of --fix
 #   - global Dune cache reset requires --reset-dune-cache
 #   - extra isolated build dir cleanup requires --clean-extra-build-dirs
 
@@ -17,14 +15,12 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-SPECS_DIR="$REPO_ROOT/specs"
 WORKTREES_DIR="$REPO_ROOT/.worktrees"
 DUNE_CACHE_DIR="${DUNE_CACHE_DIR:-$HOME/.cache/dune}"
 DUNE_CACHE_TRIM_SIZE="${DUNE_CACHE_TRIM_SIZE:-20GB}"
 
 WARN_DUNE_CACHE_MB="${MASC_DISK_HYGIENE_DUNE_CACHE_WARN_MB:-20480}"
 WARN_DUNE_CACHE_MISMATCH_MB="${MASC_DISK_HYGIENE_DUNE_CACHE_MISMATCH_WARN_MB:-4096}"
-WARN_TLC_ARTIFACTS_MB="${MASC_DISK_HYGIENE_TLC_WARN_MB:-2048}"
 WARN_EXTRA_BUILD_MB="${MASC_DISK_HYGIENE_EXTRA_BUILD_WARN_MB:-1024}"
 WARN_WORKTREE_COUNT="${MASC_DISK_HYGIENE_WORKTREE_WARN_COUNT:-100}"
 
@@ -39,7 +35,7 @@ Usage: scripts/disk-hygiene.sh [options]
 Inspect repo-local disk growth hotspots and optionally apply targeted cleanup.
 
 Options:
-  --fix                     Apply safe fixes (TLC artefact cleanup + dune cache trim)
+  --fix                     Trim the Dune cache
   --reset-dune-cache        Remove ~/.cache/dune after trim (explicit only)
   --clean-extra-build-dirs  Remove top-level _build_* dirs (keeps _build/)
   --trim-size=SIZE          Dune cache trim target (default: 20GB)
@@ -50,7 +46,6 @@ Environment overrides:
   DUNE_CACHE_TRIM_SIZE
   MASC_DISK_HYGIENE_DUNE_CACHE_WARN_MB
   MASC_DISK_HYGIENE_DUNE_CACHE_MISMATCH_WARN_MB
-  MASC_DISK_HYGIENE_TLC_WARN_MB
   MASC_DISK_HYGIENE_EXTRA_BUILD_WARN_MB
   MASC_DISK_HYGIENE_WORKTREE_WARN_COUNT
 EOF
@@ -128,17 +123,6 @@ parse_size_to_bytes() {
   awk -v n="$number" -v f="$factor" 'BEGIN { printf "%.0f", n * f }'
 }
 
-sum_find_kb() {
-  local sum=0
-  local path kb
-  while IFS= read -r -d '' path; do
-    kb="$(du -sk "$path" 2>/dev/null | awk '{print $1}')"
-    kb="${kb:-0}"
-    sum=$((sum + kb))
-  done
-  echo "$sum"
-}
-
 status_ok=0
 status_warn=0
 
@@ -188,27 +172,6 @@ collect_metrics() {
   fi
   record_item "dune_cache" "$dune_status" "$dune_actual_kb" "$dune_detail"
 
-  local tlc_states_kb tlc_trace_kb tlc_total_kb tlc_status tlc_detail
-  tlc_states_kb=0
-  tlc_trace_kb=0
-  if [ -d "$SPECS_DIR" ]; then
-    tlc_states_kb="$(
-      find "$SPECS_DIR" -type d -name states -print0 2>/dev/null | sum_find_kb
-    )"
-    tlc_trace_kb="$(
-      find "$SPECS_DIR" -type f \
-        \( -name '*_TTrace_*.bin' -o -name '*_TTrace_*.tla' -o -name 'TraceData.tla' \) \
-        -print0 2>/dev/null | sum_find_kb
-    )"
-  fi
-  tlc_total_kb=$((tlc_states_kb + tlc_trace_kb))
-  tlc_status="ok"
-  if [ $((tlc_total_kb / 1024)) -ge "$WARN_TLC_ARTIFACTS_MB" ]; then
-    tlc_status="warn"
-  fi
-  tlc_detail="states=$(human_kb "$tlc_states_kb") traces=$(human_kb "$tlc_trace_kb") path=$SPECS_DIR"
-  record_item "tlc_artifacts" "$tlc_status" "$tlc_total_kb" "$tlc_detail"
-
   local build_main_kb extra_build_kb extra_build_count extra_build_status extra_build_detail path
   build_main_kb="$(kb_of_path "$REPO_ROOT/_build")"
   extra_build_kb=0
@@ -242,8 +205,6 @@ run_fixes() {
   echo
   echo "Applying fixes..."
 
-  "$REPO_ROOT/scripts/cleanup-tlc-artifacts.sh"
-
   if command -v dune >/dev/null 2>&1; then
     dune cache trim --size="$DUNE_CACHE_TRIM_SIZE" || true
   else
@@ -275,7 +236,7 @@ echo
 printf 'summary ok=%d warn=%d\n' "$status_ok" "$status_warn"
 
 if [ "$status_warn" -gt 0 ]; then
-  echo "notes: TLC artefacts can be cleaned safely; extra worktrees/build dirs need explicit review."
+  echo "Extra worktrees and build directories need explicit review."
   exit 1
 fi
 

@@ -36,25 +36,9 @@ let with_temp_dir prefix f =
   Unix.mkdir dir 0o755;
   Fun.protect ~finally:(fun () -> rm_rf dir) (fun () -> f dir)
 
-let env_array overrides =
-  let table = Hashtbl.create 64 in
-  Unix.environment ()
-  |> Array.iter (fun entry ->
-         match String.index_opt entry '=' with
-         | None -> ()
-         | Some idx ->
-             let key = String.sub entry 0 idx in
-             let value =
-               String.sub entry (idx + 1) (String.length entry - idx - 1)
-             in
-             Hashtbl.replace table key value);
-  List.iter (fun (key, value) -> Hashtbl.replace table key value) overrides;
-  Hashtbl.fold
-    (fun key value acc -> Printf.sprintf "%s=%s" key value :: acc)
-    table []
-  |> Array.of_list
-
-let run_process ?(env = []) ~cwd prog argv =
+let run_process ~env ~cwd prog argv =
+  (* The reset must see only the fixture's home and cache settings. *)
+  let env = Array.of_list (List.map (fun (k, v) -> k ^ "=" ^ v) env) in
   let out = Filename.temp_file "disk-hygiene-out" ".txt" in
   let err = Filename.temp_file "disk-hygiene-err" ".txt" in
   let out_fd = Unix.openfile out [ Unix.O_WRONLY; Unix.O_TRUNC ] 0o600 in
@@ -68,7 +52,7 @@ let run_process ?(env = []) ~cwd prog argv =
         Unix.close err_fd)
       (fun () ->
         Sys.chdir cwd;
-        Unix.create_process_env prog argv (env_array env) Unix.stdin out_fd
+        Unix.create_process_env prog argv env Unix.stdin out_fd
           err_fd)
   in
   let _, status = Unix.waitpid [] pid in
@@ -82,15 +66,6 @@ let run_process ?(env = []) ~cwd prog argv =
   Sys.remove out;
   Sys.remove err;
   (code, stdout, stderr)
-
-let init_repo dir =
-  ignore (run_process ~cwd:dir "git" [| "git"; "init"; "-q" |]);
-  ignore
-    (run_process ~cwd:dir "git"
-       [| "git"; "config"; "user.email"; "test@example.com" |]);
-  ignore
-    (run_process ~cwd:dir "git"
-       [| "git"; "config"; "user.name"; "tester" |])
 
 let copy_script ~repo_root rel_path =
   let src = Filename.concat (source_root ()) rel_path in
@@ -123,18 +98,6 @@ exit 1
   Unix.chmod dune_path 0o755;
   bin_dir
 
-let install_fake_java ~dir =
-  let bin_dir = Filename.concat dir "bin-java" in
-  mkdir_p bin_dir;
-  let java_path = Filename.concat bin_dir "java" in
-  write_file java_path
-    {|#!/bin/sh
-exit 0
-|}
-  ;
-  Unix.chmod java_path 0o755;
-  bin_dir
-
 let test_disk_hygiene_fix_path () =
   with_temp_dir "disk-hygiene-fix" (fun dir ->
       let repo_dir = Filename.concat dir "repo" in
@@ -142,37 +105,27 @@ let test_disk_hygiene_fix_path () =
       let dune_log = Filename.concat dir "fake-dune.log" in
       mkdir_p repo_dir;
       mkdir_p home_dir;
-      init_repo repo_dir;
-      copy_script ~repo_root:repo_dir "scripts/cleanup-tlc-artifacts.sh";
       copy_script ~repo_root:repo_dir "scripts/disk-hygiene.sh";
-      mkdir_p (Filename.concat repo_dir "specs/states");
-      mkdir_p (Filename.concat repo_dir "specs/keeper-state-machine");
       mkdir_p (Filename.concat repo_dir "_build");
       mkdir_p (Filename.concat repo_dir "_build_extra");
       mkdir_p (Filename.concat repo_dir ".worktrees/alpha");
-      write_file (Filename.concat repo_dir "specs/states/blob") "x";
-      write_file
-        (Filename.concat repo_dir "specs/keeper-state-machine/TraceData.tla")
-        "trace";
+      let other = Filename.concat repo_dir "operator-notes" in
+      write_file other "keep these notes";
       write_file (Filename.concat repo_dir "_build/keep") "main-build";
       write_file (Filename.concat repo_dir "_build_extra/tmp") "extra-build";
       mkdir_p (Filename.concat home_dir ".cache/dune/db/files/v4");
       write_file
         (Filename.concat home_dir ".cache/dune/db/files/v4/blob")
-        (String.make 4096 'a');
+        (String.make (2 * 1024 * 1024) 'a');
       let fake_bin = install_fake_dune ~dir in
-      let path =
-        Printf.sprintf "%s:%s" fake_bin
-          (match Sys.getenv_opt "PATH" with Some p -> p | None -> "")
-      in
       let env =
         [
           ("HOME", home_dir);
-          ("PATH", path);
+          ("PATH", fake_bin ^ ":/usr/bin:/bin");
+          ("LC_ALL", "C");
           ("FAKE_DUNE_LOG", dune_log);
           ("MASC_DISK_HYGIENE_DUNE_CACHE_WARN_MB", "1");
           ("MASC_DISK_HYGIENE_DUNE_CACHE_MISMATCH_WARN_MB", "1");
-          ("MASC_DISK_HYGIENE_TLC_WARN_MB", "1");
           ("MASC_DISK_HYGIENE_EXTRA_BUILD_WARN_MB", "1");
           ("MASC_DISK_HYGIENE_WORKTREE_WARN_COUNT", "5");
         ]
@@ -182,12 +135,15 @@ let test_disk_hygiene_fix_path () =
         run_process ~cwd:repo_dir ~env script [| script |]
       in
       check bool "warn-only run returns nonzero" true (code1 <> 0);
-      check bool "reports dune cache warning" true
-        (String_util.contains_substring stdout1 "dune_cache");
-      check bool "reports tlc artefacts warning" true
-        (String_util.contains_substring stdout1 "tlc_artifacts");
-      check bool "reports build dirs warning" true
-        (String_util.contains_substring stdout1 "build_dirs");
+      let warned name =
+        String.split_on_char '\n' stdout1
+        |> List.exists (fun line ->
+               match String.split_on_char ' ' line |> List.filter (( <> ) "") with
+               | key :: "warn" :: _ -> key = name
+               | _ -> false)
+      in
+      check bool "reports dune cache warning" true (warned "dune_cache");
+      check bool "reports build dirs warning" true (warned "build_dirs");
       check bool "stderr empty on report run" true (String.trim stderr1 = "");
 
       let code2, stdout2, stderr2 =
@@ -202,11 +158,7 @@ let test_disk_hygiene_fix_path () =
       if code2 <> 0 then
         failf "disk hygiene fix failed (%d)\nstdout:\n%s\nstderr:\n%s"
           code2 stdout2 stderr2;
-      check bool "trace data removed" false
-        (Sys.file_exists
-           (Filename.concat repo_dir "specs/keeper-state-machine/TraceData.tla"));
-      check bool "states dir removed" false
-        (Sys.file_exists (Filename.concat repo_dir "specs/states"));
+      check string "unrelated files preserved" "keep these notes" (read_file other);
       check bool "extra build dir removed" false
         (Sys.file_exists (Filename.concat repo_dir "_build_extra"));
       check bool "main _build preserved" true
@@ -219,86 +171,7 @@ let test_disk_hygiene_fix_path () =
       check bool "post-fix summary printed" true
         (String_util.contains_substring stdout2 "Post-fix:");
       check bool "post-fix summary is clean" true
-        (String_util.contains_substring stdout2 "summary ok=4 warn=0"))
-
-let test_tla_check_cleans_generated_artifacts_by_default () =
-  with_temp_dir "tla-check-cleanup" (fun dir ->
-      let repo_dir = Filename.concat dir "repo" in
-      let tlc_dir = Filename.concat dir "tlc" in
-      let java_bin = install_fake_java ~dir in
-      mkdir_p repo_dir;
-      init_repo repo_dir;
-      copy_script ~repo_root:repo_dir "scripts/cleanup-tlc-artifacts.sh";
-      copy_script ~repo_root:repo_dir "scripts/tla-check.sh";
-      mkdir_p (Filename.concat repo_dir "specs/states");
-      mkdir_p (Filename.concat repo_dir "specs/keeper-state-machine");
-      write_file (Filename.concat repo_dir "specs/states/blob") "x";
-      write_file
-        (Filename.concat repo_dir "specs/keeper-state-machine/TraceData.tla")
-        "trace";
-      write_file
-        (Filename.concat repo_dir "specs/keeper-state-machine/Foo_TTrace_1.tla")
-        "trace";
-      mkdir_p tlc_dir;
-      write_file (Filename.concat tlc_dir "tla2tools-1.8.0.jar") "jar";
-      let path =
-        Printf.sprintf "%s:%s" java_bin
-          (match Sys.getenv_opt "PATH" with Some p -> p | None -> "")
-      in
-      let env = [ ("PATH", path); ("TLC_DIR", tlc_dir) ] in
-      let script = Filename.concat repo_dir "scripts/tla-check.sh" in
-      let code, stdout, stderr =
-        run_process ~cwd:repo_dir ~env script [| script |]
-      in
-      if code <> 0 then
-        failf "tla-check failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      check bool "cleanup message emitted" true
-        (String_util.contains_substring stdout "cleanup-tlc-artifacts:");
-      check bool "states dir removed" false
-        (Sys.file_exists (Filename.concat repo_dir "specs/states"));
-      check bool "trace data removed" false
-        (Sys.file_exists
-           (Filename.concat repo_dir "specs/keeper-state-machine/TraceData.tla")))
-
-let test_tla_check_respects_keep_tlc_artifacts () =
-  with_temp_dir "tla-check-keep" (fun dir ->
-      let repo_dir = Filename.concat dir "repo" in
-      let tlc_dir = Filename.concat dir "tlc" in
-      let java_bin = install_fake_java ~dir in
-      mkdir_p repo_dir;
-      init_repo repo_dir;
-      copy_script ~repo_root:repo_dir "scripts/cleanup-tlc-artifacts.sh";
-      copy_script ~repo_root:repo_dir "scripts/tla-check.sh";
-      mkdir_p (Filename.concat repo_dir "specs/states");
-      mkdir_p (Filename.concat repo_dir "specs/keeper-state-machine");
-      write_file (Filename.concat repo_dir "specs/states/blob") "x";
-      write_file
-        (Filename.concat repo_dir "specs/keeper-state-machine/TraceData.tla")
-        "trace";
-      mkdir_p tlc_dir;
-      write_file (Filename.concat tlc_dir "tla2tools-1.8.0.jar") "jar";
-      let path =
-        Printf.sprintf "%s:%s" java_bin
-          (match Sys.getenv_opt "PATH" with Some p -> p | None -> "")
-      in
-      let env =
-        [ ("PATH", path); ("TLC_DIR", tlc_dir); ("KEEP_TLC_ARTIFACTS", "1") ]
-      in
-      let script = Filename.concat repo_dir "scripts/tla-check.sh" in
-      let code, stdout, stderr =
-        run_process ~cwd:repo_dir ~env script [| script |]
-      in
-      if code <> 0 then
-        failf "tla-check failed (%d)\nstdout:\n%s\nstderr:\n%s" code stdout
-          stderr;
-      check bool "preserve message emitted" true
-        (String_util.contains_substring stdout "KEEP_TLC_ARTIFACTS=1");
-      check bool "states dir preserved" true
-        (Sys.file_exists (Filename.concat repo_dir "specs/states"));
-      check bool "trace data preserved" true
-        (Sys.file_exists
-           (Filename.concat repo_dir "specs/keeper-state-machine/TraceData.tla")))
+        (String_util.contains_substring stdout2 "summary ok=3 warn=0"))
 
 (* Makefile surface was split into [Makefile] + [mk/*.mk] fragments; the
    target definitions now live in [mk/quality.mk]. Concatenate the top-level
@@ -327,20 +200,16 @@ let test_makefile_exposes_disk_hygiene_targets () =
     (String_util.contains_substring makefile "fix-disk-hygiene:");
   check bool "hard fix target exists" true
     (String_util.contains_substring makefile "fix-disk-hygiene-hard:");
-  check bool "clean target runs tlc cleanup" true
-    (String_util.contains_substring makefile "bash scripts/cleanup-tlc-artifacts.sh")
+  check bool "clean target covers the build directory" true
+    (String_util.contains_substring makefile "clean:\n\tdune clean --root .")
 
 let () =
   run "disk_hygiene_script"
     [
       ( "script",
         [
-          test_case "disk hygiene fixes tlc cache and extra builds" `Quick
+          test_case "disk hygiene trims cache and cleans extra builds" `Quick
             test_disk_hygiene_fix_path;
-          test_case "tla-check cleans artefacts by default" `Quick
-            test_tla_check_cleans_generated_artifacts_by_default;
-          test_case "tla-check keep flag preserves artefacts" `Quick
-            test_tla_check_respects_keep_tlc_artifacts;
           test_case "makefile exposes disk hygiene targets" `Quick
             test_makefile_exposes_disk_hygiene_targets;
         ] );

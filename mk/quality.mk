@@ -1,10 +1,10 @@
 .PHONY: diagnostics-disk-hygiene fix-disk-hygiene fix-disk-hygiene-hard fmt fmt-check check-memory-leak ci
 
-# Disk hygiene snapshot for TLC artefacts, Dune cache drift, isolated builds, worktree fan-out.
+# Disk hygiene snapshot for Dune cache drift, isolated builds, worktree fan-out.
 diagnostics-disk-hygiene:
 	bash scripts/disk-hygiene.sh
 
-# Safe fixes only: TLC artefact cleanup + Dune cache trim.
+# Safe fixes only: trim the global Dune cache.
 fix-disk-hygiene:
 	bash scripts/disk-hygiene.sh --fix
 

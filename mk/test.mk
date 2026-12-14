@@ -1,4 +1,4 @@
-.PHONY: test test-unit test-contract test-transport test-contract-live test-all clean clean-tlc-artifacts coverage coverage-summary coverage-percent coverage-html
+.PHONY: test test-unit test-contract test-transport test-contract-live test-all clean coverage coverage-summary coverage-percent coverage-html
 
 # Run tests (alias for test-unit)
 test: test-unit
@@ -26,10 +26,6 @@ test-all: test-unit test-contract test-transport
 # Clean build artifacts
 clean:
 	dune clean --root .
-	bash scripts/cleanup-tlc-artifacts.sh
-
-clean-tlc-artifacts:
-	bash scripts/cleanup-tlc-artifacts.sh
 
 # Run tests with coverage instrumentation
 coverage:

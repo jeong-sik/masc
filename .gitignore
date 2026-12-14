@@ -90,14 +90,6 @@ dashboard/bun.lockb
 dashboard/dist/
 assets/dashboard/
 
-# TLC model checker artifacts
-specs/**/states/
-specs/**/*_TTrace_*.tla
-specs/**/*_TTrace_*.bin
-specs/**/TraceData.tla
-# Fallback for checks invoked from the repo root with -dump
-# state-graph — TLC writes into cwd instead of the spec dir.
-/states/
 *.jar
 
 # Local Claude session scratch
@@ -152,8 +144,6 @@ config/keepers/ramarama.toml
 /merged_prs.json
 /pr_list.txt
 /scripts/changelog_unreleased.txt
-/specs/bug-models/*_TTrace_*.bin
-specs/**/*_TTrace_*.bin
 
 # Operator-local scratch (PR/CR dumps, temp edits).
 # Anchored to the repository root. Unanchored, `pr-*.json` matched every directory and

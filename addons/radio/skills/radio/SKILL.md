@@ -49,8 +49,11 @@ Prepare one short interpretation the host can offer if each question expires or 
 **진행자**는 먼저 `radio_status`에서 프로그램, 실제 직전 곡과 대기열,
 기본 `script_delivery`를 확인하세요. 준비한 원고는 `radio_speak` 또는
 `radio_play`의 `intro`와 함께 `delivery="scripted"`, `consent=true`로 보냅니다.
-소개할 곡은 같은 호출의 `track_id`에 넣으세요. 검수 대기 중에 같은 곡을
-다시 예약하지 마세요. 생방송 대화나 즉석 반응에는 `delivery="ad_lib"`을
+소개할 곡은 같은 호출의 `track_id`에 넣으세요. 초안부터 가수와 곡명을 방송 언어로
+읽을 수 있게 한 번만 적으세요. 게시자명과 영상 홍보 문구는 빼고 라이브나 리믹스처럼
+녹음을 구분하는 정보는 살립니다. 발음을 추측하지 마세요. 원문을 읽으려면 직접 쓴
+이름 대신 `{song}`을 씁니다. 선곡 변경 시 소개와 감상 포인트를 함께 다시 확인하세요.
+검수 대기 중에 같은 곡을 다시 예약하지 마세요. 생방송 대화나 즉석 반응에는 `delivery="ad_lib"`을
 명시할 수 있습니다. 반려된 원고를 이 경로로 우회하지 마세요.
 
 **검수 신호를 받은 Keeper**는 패치베이 영수증에 있는 `webhook_event_id`로
@@ -61,8 +64,9 @@ Prepare one short interpretation the host can offer if each question expires or 
 - 한국어 방송에서는 처음 듣는 사람이 한 번에 알아들을 수 있게 말을 다듬으세요.
   첫 문장부터 장면이나 질문이 그려지는지, 조사가 자연스러운지, 숨 쉴 곳이
   있는지 확인합니다. 번역투나 추상적인 감상 대신 진행자다운 구체적인 말 한마디를 남깁니다.
-- 실제로 들은 이야기와 선곡을 잇고, 한글로 읽을 가수 이름과 곡명, 소개 순서를
-  확인하세요. 확인하지 않은 일화나 노래 가사, 영상 제목의 태그와 홍보 문구를 덧붙이지 마세요.
+- 선곡 소개는 현재 판본의 `copy.recording`과 함께 보세요. 실제 가수, 곡명과 녹음 버전이
+  맞는지 확인하세요. 게시자와 가수를 혼동하거나 다른 녹음이 소개되면 수정을 요청하세요.
+  실제로 들은 이야기와 곡을 잇고, 확인하지 않은 일화나 노래 가사, 영상 홍보 문구를 덧붙이지 마세요.
 - 예를 들어 “다음 트랙으로 전환하도록 하겠습니다”가 어색하면, 어느 부분이
   딱딱한지 짚고 “답장을 쓰다 지운 적 있으세요? 오늘 마지막 곡은 그때 못 한 말에
   부쳐 볼게요.”처럼 상황에 맞는 대안을 주세요. 예문을 방송마다 되풀이하지 마세요.
@@ -107,7 +111,7 @@ revision=..., decision="revise", feedback=..., suggestion=...)`에 이유와 제
    - Do not repeat tracks marked `recently_played: true` on your channel.
    - Call `radio_search(query=..., source="all", channel=...)` to get an interleaved mix across Spotify, Apple Music, YouTube, local, and vault tracks, or target a specific source (`source="spotify"`, `"apple_music"`, `"youtube"`, `"soundcloud"`, `"local"`, `"vault"`), or pass any direct Spotify / Apple Music / SoundCloud / YouTube URL for live verification.
    - Check the performer and recording version. A video uploader may be a label. Distinguish covers, karaoke, concert recordings and studio releases. Prefer an official source listeners on this outlet can play continuously.
-   - Call `radio_speak(channel=..., text=..., consent=true, track_id=<verified_id>, listen_for=...)` to keep the introduction and track together through review and playout. Use `{song}` once for the final artist and title. Revise your listening tip if the recording changes.
+   - Call `radio_speak(channel=..., text=..., consent=true, track_id=<verified_id>, listen_for=...)` to keep the introduction and track together through review and playout. In a scripted introduction, write the verified performer, title and distinguishing version as spoken from the first draft. Use `{song}` in place of those words when the catalog label is suitable for speech. If the recording changes, rewrite the introduction and listening tip together.
    - A station selection may have followed your last pick. To name the track immediately before your voice, write `{previous_song}` while that track is playing and the queue is empty. If the order changes, read the channel again and revise or omit the back announcement. The same placeholders work in standby speech and `radio_play` introductions.
    - Keep spoken text natural and clean—no URLs, file paths, markdown, or private/system details.
 7. **Ask the human operator when editorial/rights/asset decisions require a person (`radio_ask_human`)**:

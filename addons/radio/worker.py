@@ -120,8 +120,9 @@ TOOL_SPECS = {
                 "include_closed": BOOL, "before": STR}),
     ),
     "radio_script_review": (
-        "Assigned script editor only. Review the first submitted revision for natural spoken language, "
-        "pacing and a correct handoff. Revise requires feedback. Approve queues the exact approved copy and song.",
+        "Assigned script editor only. Check the latest submitted words against the recording's performer, "
+        "title and version, and listen for natural phrasing. Revise requires feedback. "
+        "Approve queues the exact approved copy and song.",
         closed({**SCRIPT_REF, "webhook_event_id": STR, "decision": {"type": "string", "enum": list(Verdict)},
                 "feedback": {**STR, "maxLength": 600}, "suggestion": {**STR, "maxLength": 600}},
                ("script_id", "revision", "decision", "webhook_event_id")),
@@ -165,8 +166,10 @@ TOOL_SPECS = {
         "Scripted copy goes to Patchbay before air. Use delivery=ad_lib for live improvisation. Optionally invite a panel guest (ask_guest + question, continuing "
         "a multi-turn dialogue via thread_id without forcing a song) and/or queue a verified track "
         "(track_id + optional listen_for). A guest reply ready when the question ends plays before the track. "
-        "For sustained conversation, save the track for your wrap-up. Use {song} for that track "
-        "and {previous_song} only when following the current track with an empty queue. Requires consent=true.",
+        "For sustained conversation, save the track for your wrap-up. In scripted copy, write verified names "
+        "as spoken in the programme language from the first draft. Keep track_id. Use {song} only for a catalog "
+        "label you want read aloud, and {previous_song} only after the current track with an empty queue. "
+        "Requires consent=true.",
         closed({
             "text": {**STR, "maxLength": 600},
             "queue_revision": QUEUE_REVISION,

@@ -426,6 +426,26 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(self.store.open_standby_offers(channel="main", active_at=self.now))
         self.assertEqual(self.main_wakes(), [])
 
+    async def test_first_draft_can_read_the_name_aloud_and_keep_the_original_recording(self):
+        song = self.store.upsert_track(
+            track_id="ONETWOTHREE", source=TrackSource.YOUTUBE, artist="Sky",
+            title="Far Sea (Live) [Official Audio]", seconds=186,
+        )
+        words = "스카이의 파 시, 라이브로 들을게요."
+        cue = "첫 소절 뒤의 박수"
+        ref = await self.draft(text=words, track_id=song["id"], listen_for=cue)
+        draft = await self.call(EDITOR, "radio_scripts", grant=self.event(ref))
+        copy = draft["history"][0]["copy"]
+        self.assertEqual(copy["text"], words)
+        self.assertEqual(copy["recording"]["title"], song["title"])
+        self.assertFalse(self.voice.calls)
+        await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(self.voice.calls, [("host-a", words)])
+        self.now += 6
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        self.assertEqual((current["track_id"], current["text"]), (song["id"], cue))
+
     async def test_edit_loop_persists_revisions_consent_original_song_and_queue_receipt(self):
         ref = await self.draft(listen_for="후렴에서 피아노가 잠시 쉬어요.")
         self.assertEqual(self.voice.calls, [])

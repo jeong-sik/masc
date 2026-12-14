@@ -290,6 +290,7 @@ class AirEngine:
         self.clock = clock or time.time
         self.scripts = ScriptDesk(self, installation)
         self._tick_lock = asyncio.Lock()
+        self._next_tick_done: asyncio.Event | None = None
         self._host_turns: dict[str, _Booth] = {}
         self._shutting_down = False
 
@@ -312,6 +313,9 @@ class AirEngine:
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, str] = {}
+        # Current automatic recording and the first playout identity in the
+        # same uninterrupted opening for a presenter, one pair per channel.
+        self._station_runs: dict[str, tuple[str, tuple]] = {}
         self._fallback_tasks: dict[str, asyncio.Task] = {}
         self._fallback_channels: dict[str, set[str]] = {}
         self._fallback_retry_after: dict[str, float] = {}
@@ -831,10 +835,27 @@ class AirEngine:
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
+        # At the boundary the public player must hide expired audio, even
+        # before the clock has retired it. Keep the same empty opening for
+        # a decision made in this interval, only for the actual station reel.
+        if (not current and key and len(entries) == 1 and self.store.mode() == PlaybackMode.LIVE
+                and entries[0][1] == SegmentStatus.PLAYING):
+            item = self.store.last_station_fill(channel, entries[0][0], SegmentStatus.PLAYING)
+            if (item and item["programme_key"] == key and item["started_at"] is not None
+                    and item["ends_at"] is not None and item["started_at"] < item["ends_at"] <= now
+                    and self._audio_ready(item) and self._matches_programme(item, ch, key, now)):
+                current = item
+        current_id = current["id"] if current else None
+        run = self._station_runs.get(channel)
+        if run and run[0] == current_id and len(entries) == 1 and entries[0][0] == current_id:
+            # Only the live recording has changed. A new insertion, even
+            # one already cancelled, remains visible in playout_identity.
+            entries = [run[1]]
+            current_id = run[1][0]
         revision = identity(
             "radio-queue-v2", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
-            key, current["id"] if current else None, eligible,
+            key, current_id, eligible,
         )
         return revision, len(eligible)
 
@@ -1108,6 +1129,24 @@ class AirEngine:
     def _has_live_question(self, channel: str, now: float) -> bool:
         return any(self.question_live(ask, now) for ask in self.store.open_panel_asks(channel=channel, limit=100))
 
+    async def wait_for_turnover(self, channel: str, now: float) -> bool:
+        """Let the clock retire an expired row before answering a listener.
+
+        Readers share a single event. Never run the clock from a read or
+        extend the authority of the old recording while waiting for a tick.
+        """
+        current = self.store.current_segment(channel)
+        end = current["ends_at"] if current else None
+        if end is None or not end <= now < end + AIR_TICK_SECONDS or self._shutting_down:
+            return False
+        if self._next_tick_done is None:
+            self._next_tick_done = asyncio.Event()
+        try:
+            await asyncio.wait_for(self._next_tick_done.wait(), end + AIR_TICK_SECONDS - now)
+        except TimeoutError:
+            pass
+        return True
+
     async def tick(self, now: float | None = None):
         t0 = time.monotonic()
         async with self._tick_lock:
@@ -1115,6 +1154,9 @@ class AirEngine:
             tick_ts = float(self.clock()) if now is None else float(now)
             self._last_tick_at = tick_ts if self._last_tick_at is None else max(self._last_tick_at, tick_ts)
             self._last_tick_ms = (time.monotonic() - t0) * 1000.0
+            if self._next_tick_done is not None:
+                self._next_tick_done.set()
+                self._next_tick_done = None
         await self._apply_local_action(action)
 
     def expire_queue(self, now: float):
@@ -2107,6 +2149,13 @@ class AirEngine:
         with self.store.transaction():
             if self.store.current_segment(ch.id) or (not timed_only and self.store.next_queued(ch.id)):
                 return None
+            anchor = None
+            if (ended and ended["kind"] == SegmentKind.SPOT and ended["programme_key"] == key
+                    and clip.rotation.minute is None
+                    and self.store.last_station_fill(ch.id, ended["id"], SegmentStatus.FINISHED)):
+                previous = self._station_runs.get(ch.id)
+                anchor = (previous[1] if previous and previous[0] == ended["id"] else
+                          (ended["id"], SegmentStatus.PLAYING.value, ended["started_at"], ended["ends_at"]))
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
                 seg_id=plan.segment_id if plan and plan.clip == clip else None,
@@ -2121,6 +2170,10 @@ class AirEngine:
                                            clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
+        if anchor and (not ch.shows or started["ends_at"] < slot_end):
+            self._station_runs[ch.id] = (started["id"], anchor)
+        else:
+            self._station_runs.pop(ch.id, None)
         if clip.music_after is not None:
             self._station_intros[ch.id] = started["id"]
         reel.started(ch.id, clip)

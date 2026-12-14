@@ -6,6 +6,7 @@ environments while always running installer, operator CLI, and static UI checks.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
 import importlib.util
 import json
@@ -1512,6 +1513,59 @@ class MultiChannelWebReceiverTests(unittest.IsolatedAsyncioTestCase):
         for clip in clips:
             (self.store.audio_dir / clip.filename).write_bytes(b"ID3" + clip.filename.encode())
         return StationBreaks(self.store.audio_dir, clips)
+
+    async def test_listeners_crossing_a_natural_boundary_see_the_same_next_recording(self):
+        self.air.breaks = self._station_reel()
+        await self.air.tick()
+        current = self.store.current_segment("main")
+        next_id = self.air.breaks.upcoming["main"].segment_id
+        self.now = current["ends_at"]
+        snapshot = self.air.public_on_air
+        both_read = asyncio.Event()
+        observations = []
+
+        def observe(cid):
+            result = snapshot(cid)
+            observations.append(result["state"])
+            if observations == ["waiting", "waiting"]:
+                both_read.set()
+            return result
+
+        async def listen():
+            return await (await self.client.get("/on-air?ch=main")).json()
+
+        with patch.object(self.air, "public_on_air", side_effect=observe), patch("air.AIR_TICK_SECONDS", 5):
+            readers = asyncio.gather(listen(), listen())
+            await asyncio.wait_for(both_read.wait(), 5)
+            # An HTTP read must never advance the playout clock or reopen expired audio.
+            self.assertEqual(self.store.current_segment("main")["id"], current["id"])
+            self.assertIsNone(self.air.current_air(self.air.config.station.channel("main"), self.now))
+            await self.air.tick()
+            for result in await readers:
+                self.assertEqual(result["state"], "live")
+                self.assertEqual(result["playing"]["id"], next_id)
+
+    async def test_boundary_read_does_not_reopen_audio_after_stop(self):
+        self.air.breaks = self._station_reel()
+        await self.air.tick()
+        self.now = self.store.current_segment("main")["ends_at"]
+        snapshot = self.air.public_on_air
+        at_cut = asyncio.Event()
+
+        def observe(cid):
+            result = snapshot(cid)
+            at_cut.set()
+            return result
+
+        with patch.object(self.air, "public_on_air", side_effect=observe), patch("air.AIR_TICK_SECONDS", 5):
+            response = asyncio.ensure_future(self.client.get("/on-air?ch=main"))
+            await asyncio.wait_for(at_cut.wait(), 5)
+            self.store.set_mode(PlaybackMode.OFF)
+            await self.air.tick()
+            stopped = await (await response).json()
+        self.assertEqual(stopped["state"], "off")
+        self.assertIsNone(stopped["playing"])
+        self.assertNotIn("next_voice_id", stopped)
 
     @unittest.skipUnless(voice_buffer.AESGCM, "cryptography is optional")
     async def test_reel_buffer_is_shared_without_reserving_the_dj_queue(self):

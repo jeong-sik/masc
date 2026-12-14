@@ -57,6 +57,24 @@ export function useOAuthFocus(providers: readonly unknown[] | null, client: OAut
   return { heading, opener, input, capture, restoreOnClose, restoreAfterSave }
 }
 
+/** The steps a provider declares for making its app, in the order they are followed. */
+export function OAuthClientSetupGuide({ providerLabel, setup }: {
+  readonly providerLabel: string
+  readonly setup: OAuthClientSetup
+}) {
+  return html`
+    <ol className="ap-oauth-guide" aria-label=${`${providerLabel} 앱 만드는 순서`}>
+      <li>
+        <a href=${setup.url} target="_blank" rel="noopener noreferrer">
+          ${providerLabel} 앱 만들기 페이지 열기 ↗
+        </a>
+      </li>
+      ${setup.notes.map((note, index) => html`<li key=${index}>${note}</li>`)}
+      <li>만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</li>
+    </ol>
+  `
+}
+
 interface ClientFormProps {
   readonly draft: OAuthClientDraft
   readonly busy: boolean
@@ -114,17 +132,7 @@ export function OAuthClientForm({ draft, busy, focus, onEdit, onSubmit, onClose 
       ${!draft.callbackUrl && draft.callbackProblem && html`
         <div className="ap-error" role="alert">${draft.callbackProblem}</div>
       `}
-      ${draft.setup && html`
-        <ol className="ap-oauth-guide" aria-label=${`${draft.providerLabel} 앱 만드는 순서`}>
-          <li>
-            <a href=${draft.setup.url} target="_blank" rel="noopener noreferrer">
-              ${draft.providerLabel} 앱 만들기 페이지 열기 ↗
-            </a>
-          </li>
-          ${draft.setup.notes.map((note, index) => html`<li key=${index}>${note}</li>`)}
-          <li>만든 Client ID와 Client Secret을 아래에 붙여 넣고 저장하세요.</li>
-        </ol>
-      `}
+      ${draft.setup && html`<${OAuthClientSetupGuide} providerLabel=${draft.providerLabel} setup=${draft.setup} />`}
       <label className="ap-field">
         <span>OAuth Client ID</span>
         <input className="ap-input mono" ref=${focus.input} required readOnly=${busy}

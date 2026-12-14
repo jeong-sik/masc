@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { Cloud, ExternalLink, KeyRound, Link2 } from 'lucide-react'
 import { copyToClipboard } from '../../components/common/copyable-code'
+import { OAuthClientSetupGuide } from '../../components/common/oauth-client'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import {
   apiGet,
@@ -18,6 +19,7 @@ import {
   type KeeperOAuthFlowHandle,
 } from '../../core'
 import { html } from '../../lib/html'
+import { decodeOAuthClientSetup, type OAuthClientSetup } from '../../lib/oauth-client-setup'
 import { isRecord } from '../../lib/type-guards'
 
 const CLOUD_DRIVE_ORDER = ['googledrive', 'dropbox', 'box'] as const
@@ -29,7 +31,7 @@ const CLOUD_DRIVE_META: Readonly<Record<CloudDriveProviderId, {
 }>> = {
   googledrive: {
     requiresApp: true,
-    hint: 'Google Workspace 공식 원격 MCP · 최초 1회 OAuth 앱 등록 시 Docs·Sheets·Gmail 등 8개 Google 서비스와 공유됩니다.',
+    hint: 'Google은 처음 한 번 내 Google Cloud에 OAuth 앱을 만들어야 합니다. 그 뒤로는 버튼으로 로그인합니다. 같은 앱으로 Gmail·Calendar·Docs 등 Google 서비스 8개가 함께 연결됩니다.',
   },
   dropbox: {
     requiresApp: false,
@@ -55,6 +57,8 @@ interface CloudOAuthRow {
   readonly toolCount: number
   readonly alsoOn: readonly string[]
   readonly appState: AppState
+  /** Where to make the app and what that page will not say, when the provider declares it. */
+  readonly clientSetup: OAuthClientSetup | null
   readonly callbackUrl: string | null
   readonly callbackProblem: string | null
   readonly problem: string | null
@@ -114,6 +118,7 @@ function decodeDeclarationRows(raw: unknown): readonly CloudOAuthRow[] {
       toolCount: 0,
       alsoOn: [],
       appState: decodeAppState(item.app_state),
+      clientSetup: decodeOAuthClientSetup(item.client_setup) ?? null,
       callbackUrl,
       callbackProblem,
       problem: asStr(item.problem),
@@ -144,6 +149,7 @@ function decodeAttachedRows(raw: unknown): readonly CloudOAuthRow[] {
       toolCount: tools.length,
       alsoOn,
       appState: decodeAppState(item.app_state),
+      clientSetup: decodeOAuthClientSetup(item.client_setup) ?? null,
       callbackUrl,
       callbackProblem,
       problem: asStr(item.problem),
@@ -177,7 +183,23 @@ interface CloudOAuthNotice {
   readonly text: string
 }
 
-export function StorageCloudOAuth() {
+/** Whether the server found a Google Drive desktop folder; null until its presets are read. */
+export type GoogleDriveFolder = 'found' | 'missing' | null
+
+// Drive for desktop gives a Keeper files without any app. Say so next to the
+// app route, so the harder route is not taken for a job the easier one does.
+function googleDriveFolderNote(folder: GoogleDriveFolder): string | null {
+  switch (folder) {
+    case 'found':
+      return '이 서버에 Google Drive 데스크톱 폴더가 있습니다. 파일만 주고받는다면 위 「원터치 폴더 연결」에서 앱 등록 없이 연결하세요.'
+    case 'missing':
+      return '파일만 주고받는다면 앱 등록이 필요 없습니다. 서버 기기에 Google Drive 데스크톱 앱(macOS·Windows)을 설치해 로그인하세요. 이 화면을 새로 고치면 위 「원터치 폴더 연결」에 나타납니다.'
+    case null:
+      return null
+  }
+}
+
+export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveFolder: GoogleDriveFolder }) {
   const allowed = canManageWorkspaceContent(authSession.value)
   const epoch = sessionEpoch.value
   const identitySeq = keeperIdentityChanges.value
@@ -571,6 +593,9 @@ export function StorageCloudOAuth() {
               </div>
 
               <p className="storage-note">${meta.hint}</p>
+              ${row.id === 'googledrive' && !row.attached && googleDriveFolderNote(googleDriveFolder) && html`
+                <p className="storage-note">${googleDriveFolderNote(googleDriveFolder)}</p>
+              `}
 
               ${row.alsoOn.length > 0 && html`
                 <p className="storage-note">다른 연결 Keeper: <code>${row.alsoOn.join(', ')}</code></p>
@@ -642,15 +667,17 @@ export function StorageCloudOAuth() {
                   <strong>${row.label} OAuth 앱 등록 (최초 1회)</strong>
                   ${row.callbackUrl ? html`
                     <div className="storage-example">
+                      <span>Callback URL</span>
                       <code dir="auto">${row.callbackUrl}</code>
                       <button type="button" className="btn-ghost" onClick=${async () => {
-                        setCopyFeedback(await copyToClipboard(row.callbackUrl!) ? 'Redirect URI를 복사했습니다.' : '직접 선택해 복사하세요.')
-                      }}>Redirect URI 복사</button>
+                        setCopyFeedback(await copyToClipboard(row.callbackUrl!) ? 'Callback URL을 복사했습니다.' : '직접 선택해 복사하세요.')
+                      }}>Callback URL 복사</button>
                     </div>
                   ` : row.callbackProblem && html`
                     <p className="storage-warning">${row.callbackProblem}</p>
                   `}
                   ${copyFeedback && html`<span role="status" className="storage-note">${copyFeedback}</span>`}
+                  ${row.clientSetup && html`<${OAuthClientSetupGuide} providerLabel=${row.label} setup=${row.clientSetup} />`}
                   <label className="storage-field">
                     <span>Client ID</span>
                     <input type="text" className="ap-input" aria-label="Client ID"

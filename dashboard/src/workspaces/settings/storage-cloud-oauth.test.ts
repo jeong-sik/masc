@@ -11,6 +11,10 @@ import { makeSignedInSession } from '../../test-support/auth-session'
 import { SharedStoragePanel } from './shared-storage-panel'
 
 const CALLBACK_URL = 'https://masc.example/api/v1/keepers/oauth/callback'
+const GOOGLE_SETUP = {
+  url: 'https://console.cloud.google.com/auth/overview/personal?clientType=web',
+  notes: ['Web application 을 고르세요.'],
+}
 
 function jsonReply(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -27,6 +31,7 @@ interface MockProviderRow {
   readonly tools?: readonly string[]
   readonly also_on?: readonly string[]
   readonly app_state?: { readonly kind: 'on_file' | 'none' | 'problem'; readonly problem?: string }
+  readonly client_setup?: { readonly url: string; readonly notes: readonly string[] }
   readonly callback?: { readonly kind: 'https' | 'loopback'; readonly url?: string; readonly problem?: string }
   readonly problem?: string
   readonly switch_problem?: string
@@ -58,6 +63,7 @@ function setupCloudOAuthHost() {
       attached: false,
       also_on: ['composer'],
       app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' },
+      client_setup: GOOGLE_SETUP,
     },
     {
       provider: 'dropbox',
@@ -118,6 +124,7 @@ function setupCloudOAuthHost() {
             id: 'googledrive',
             label: 'Google Drive',
             app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' },
+            client_setup: GOOGLE_SETUP,
           },
           { id: 'dropbox', label: 'Dropbox', app_state: { kind: 'none' } },
           {
@@ -226,6 +233,19 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     expect(section.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
   })
 
+  it('shows the declared app-making page before any Keeper exists', async () => {
+    const server = setupCloudOAuthHost()
+    server.keepers = []
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    fireEvent.click(section.getByRole('button', { name: 'Google Drive OAuth 앱 설정' }))
+    const form = within(section.getByRole('form', { name: 'Google Drive OAuth 앱 설정' }))
+    expect(form.getByRole('link', { name: /Google Drive 앱 만들기 페이지 열기/ }).getAttribute('href'))
+      .toBe(GOOGLE_SETUP.url)
+    // Dropbox declares no steps, so its form shows none.
+    expect(section.queryByRole('list', { name: 'Dropbox 앱 만드는 순서' })).toBeNull()
+  })
+
   it('lists only cloud drive OAuth providers, configures Google Drive app once, and enables one-touch login', async () => {
     const server = setupCloudOAuthHost()
     const view = render(html`<${SharedStoragePanel} />`)
@@ -243,6 +263,8 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     fireEvent.click(section.getByRole('button', { name: 'Google Drive OAuth 앱 설정' }))
     const form = within(section.getByRole('form', { name: 'Google Drive OAuth 앱 설정' }))
     expect(form.getByText(CALLBACK_URL)).toBeTruthy()
+    expect(form.getByRole('link', { name: /Google Drive 앱 만들기 페이지 열기/ }).getAttribute('href'))
+      .toBe(GOOGLE_SETUP.url)
     fireEvent.input(form.getByRole('textbox', { name: 'Client ID' }), { target: { value: 'google-client-123' } })
     fireEvent.input(form.getByLabelText('Client Secret'), { target: { value: 'google-secret-456' } })
     fireEvent.click(form.getByRole('button', { name: '앱 저장' }))

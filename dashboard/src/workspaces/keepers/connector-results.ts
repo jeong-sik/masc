@@ -13,7 +13,7 @@ import { githubPerson, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
-import { driveTextTemplates, embeddedDocument } from './connector-text-documents'
+import { driveFetchProjection, driveTextTemplates, embeddedDocument } from './connector-text-documents'
 import { documentTemplates } from './connector-documents'
 import { workspaceTemplates } from './connector-workspace'
 
@@ -275,7 +275,11 @@ function pageInfo(service: Template['service'], row: Row | null) {
 export function connectorResult(name: string, content: string, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
-  const output = publicToolOutput(content)
+  // Keeper's flattened resource body no longer carries its audience.
+  // Never unwrap a file-shaped JSON document inside that text as a new
+  // SDK response, even if it contains a structuredContent marker.
+  if (template.documentSource && /^[ \t]*MCP resource reference: /m.test(content)) return null
+  const output = publicToolOutput(content, name === 'googledrive_fetch' ? driveFetchProjection : undefined)
   if (!output) return null
   let value = output.value
   const outer = asRecord(value)
@@ -297,7 +301,7 @@ export function connectorResult(name: string, content: string, input?: unknown):
   } catch {
     return null
   }
-  const view = template.embeddedText && output.documents
+  const view = template.documentSource === 'embedded' && output.documents
     ? embeddedDocument(output.documents)
     : template.decode(masked, asRecord(masked), input, output.images)
   if (!view) return null

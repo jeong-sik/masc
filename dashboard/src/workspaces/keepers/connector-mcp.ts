@@ -70,7 +70,7 @@ function publicName(block: Row) {
   return name && !isSecretJsonValue(name) ? name : undefined
 }
 
-export function publicToolOutput(text: string): PublicResult | null {
+export function publicToolOutput(text: string, providerContent?: (row: Row) => boolean): PublicResult | null {
   const projection = projectedValue(text)
   const row = asRecord(projection)
   if (!row) return { value: projection }
@@ -82,7 +82,11 @@ export function publicToolOutput(text: string): PublicResult | null {
     && (result.resultType !== 'complete' || !Array.isArray(result.content))) return null
   const structured = Object.hasOwn(result, 'structuredContent')
   if (!Array.isArray(result.content)) {
-    if (structured && Object.hasOwn(result, 'content')) return null
+    if (structured && Object.hasOwn(result, 'content')) {
+      // Only a bare provider projection may own both fields. A JSON-RPC
+      // result must still be a well-formed CallToolResult.
+      return result === row && providerContent?.(row) ? { value: row } : null
+    }
     return { value: structured ? result.structuredContent : result }
   }
 

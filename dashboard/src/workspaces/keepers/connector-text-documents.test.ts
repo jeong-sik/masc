@@ -68,6 +68,53 @@ describe('Public text resources in file results', () => {
     expect(reader.container.querySelector('.rich-code-line')?.textContent).toBe('    let x = 1')
   })
 
+  it('recognizes only the Drive fetch projection containing provider text and an empty structuredContent', () => {
+    const url = 'https://drive.google.com/file/d/demo/view'
+    const file = {
+      id: 'demo', title: 'Notes', display_title: 'Notes', display_url: url,
+      content: 'hello', mime_type: 'text/plain', structuredContent: {},
+    }
+    const reader = view('googledrive_fetch', file, { url })
+    expect(reader.getByText('hello')).toBeTruthy()
+    expect(reader.getByRole('link', { name: 'Notes' }).getAttribute('href')).toBe(url)
+    const read = (raw: unknown, input?: unknown) => connectorResult('googledrive_fetch', JSON.stringify(raw), input)
+    const native = { ...file, url, file_uri: null, b64_string: null, parent_ids: ['root'], is_empty: false }
+    expect(connectorResult('googledrive_fetch', 'structuredContent: ' + JSON.stringify(native))).toEqual(read(file))
+    expect(read({ resultType: 'complete', content: [], structuredContent: native })).toEqual(read(file))
+    expect(read(file, { url: url.replace('demo', 'other') })).toBeNull()
+    expect(read(file, { download_raw_file: true })).toBeNull()
+    expect(read({ jsonrpc: '2.0', id: 1, result: file })).toBeNull()
+    expect(connectorResult('docs_read_document', JSON.stringify(file))).toBeNull()
+    for (const fields of [
+      { title: undefined }, { display_title: null }, { display_url: 42 }, { id: 'other' },
+      { url: url.replace('demo', 'other') }, { display_url: 'https://drive.google.com/drive/folders/demo' },
+      { structuredContent: { unrelated: true } }, { structuredContent: [] }, { structuredContent: null },
+      { isError: false }, { isError: true }, { resultType: 'input_required' }, { resultType: 'complete' },
+      { error: 'failed' }, { partial: true }, { annotations: { audience: ['assistant'] } }, { _meta: {} },
+      { content: 42 }, { content: '[REDACTED]' }, { content: 'ghp_' + 'x'.repeat(36) },
+      { file_uri: { file_id: 'demo' } }, { b64_string: 'YWJj' }, { is_empty: true },
+      { mime_type: 'application/vnd.google-apps.folder' }, { mime_type: 'application/octet-stream' },
+      { mimeType: 'image/png' }, { parent_ids: [23] },
+    ]) expect(read({ ...file, ...fields })).toBeNull()
+  })
+
+  it.each([null, undefined])('keeps an extensionless Drive revision with mimeType %s as literal text', mimeType => {
+    const revision = { title: 'Plan', fileId: 'demo', revisionId: 'r1', content: '## hello', mimeType }
+    const reader = view('googledrive_fetch_file_revision', revision, { fileId: 'demo', revisionId: 'r1' })
+    expect(reader.getByText('## hello')).toBeTruthy()
+    expect(reader.queryByRole('link')).toBeNull()
+    const read = (raw: unknown, input?: unknown) => connectorResult('googledrive_fetch_file_revision', JSON.stringify(raw), input)
+    expect(read(revision, { fileId: 'other' })).toBeNull()
+    expect(read(revision, { revisionId: 'r2' })).toBeNull()
+    for (const fields of [
+      { fileId: undefined }, { revisionId: undefined }, { title: 'Plan.png' },
+      { url: 'https://drive.google.com/file/d/other/view' }, { mimeType: false }, { mimeType: '' },
+      { mimeType: 'application/vnd.google-apps.folder' }, { mimeType: 'application/octet-stream' },
+      { content: 'abc\u0000xyz' }, { b64_string: 'YWJj' }, { file_uri: {} }, { truncated: true },
+      { annotations: { audience: ['assistant'] } },
+    ]) expect(read({ ...revision, ...fields })).toBeNull()
+  })
+
   it('requires the requested Drive file and revision and keeps a historical version separate from current navigation', () => {
     const url = 'https://drive.google.com/file/d/demo/view'
     const file = { id: 'demo', display_title: 'Notes.md', content: '## Door', mime_type: 'text/markdown', display_url: url }

@@ -3110,6 +3110,46 @@ end_hour = 24"""
         delivery = self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (sid,)).fetchone()
         self.assertEqual(delivery[0], expected)
 
+    async def test_one_retry_delay_for_a_wave_of_failed_receipt_writes(self):
+        import sqlite3
+        from worker import SIGNAL_BATCH_CONCURRENCY, SIGNAL_POLL_SECONDS
+
+        seen, delays = [], []
+        arrived = asyncio.Event()
+        original = self.store.mark_signal_delivered
+        sleep = asyncio.sleep
+        for n in range(SIGNAL_BATCH_CONCURRENCY):
+            self.store.enqueue_signal(binding=f"desk-{n}", kind=SignalKind.HUMAN_REPLY,
+                                      payload={"channel": "main"}, dedup_key=f"request-{n}", now=n + 2)
+
+        async def send(_ws, _port, _inst, target, signal_id, _kind, **options):
+            seen.append(target)
+            if len(seen) == SIGNAL_BATCH_CONCURRENCY:
+                self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                          payload={"channel": "main"}, dedup_key="dj", now=self.clock())
+            if target == "mic-host-a":
+                arrived.set()
+            return signal_id, False
+
+        def save(*args):
+            if len(seen) <= SIGNAL_BATCH_CONCURRENCY:
+                raise sqlite3.OperationalError("temporary receipt storage outage")
+            original(*args)
+
+        async def backoff(delay):
+            delays.append(delay)
+            await sleep(0)
+
+        with (patch("worker.deliver", send), patch.object(self.store, "mark_signal_delivered", save),
+              patch("worker.asyncio.sleep", backoff)):
+            loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
+            try:
+                await asyncio.wait_for(arrived.wait(), 2)
+                self.assertEqual(delays, [SIGNAL_POLL_SECONDS])
+            finally:
+                loop.cancel()
+                await asyncio.gather(loop, return_exceptions=True)
+
     async def test_signal_loop_waits_before_retrying_unrecorded_delivery(self):
         for outcome in ("sent", "rejected", "error"):
             with self.subTest(outcome=outcome):

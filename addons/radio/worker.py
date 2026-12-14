@@ -2240,11 +2240,17 @@ class _SignalDeliveries:
         task.add_done_callback(lambda _: self.wake.set())
 
     def collect(self):
+        failure = None
         for destination, task in list(self.jobs.items()):
             if task.done():
                 del self.jobs[destination]
-                # Surface storage errors to the normal retry delay.
-                task.result()
+                # Observe every finished delivery before entering the retry
+                # delay. A shared storage error needs only one pause.
+                error = task.exception()
+                if failure is None:
+                    failure = error
+        if failure is not None:
+            raise failure
 
     async def close(self):
         for task in self.jobs.values():

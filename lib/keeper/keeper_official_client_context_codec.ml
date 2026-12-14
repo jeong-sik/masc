@@ -158,11 +158,39 @@ let encoded_length rendering message =
 let canonical_source_sha256 ~system_prompt ~messages ~rest =
   Domain_pool_ref.submit_cpu_or_inline ~name:"official-client-canonical-source-digest"
     (fun () ->
-      `Assoc
-        (("system_prompt", `String system_prompt)
-         :: ("messages", `List (List.map (to_json Canonical_source) messages))
-         :: rest)
-      |> Llm_provider.Compact_json.to_string
-      |> Agent_core_sha256.digest_string
-      |> Agent_core_sha256.to_hex)
+      (* Stream message-by-message directly into SHA-256 instead of building a
+         full history [Yojson.Safe.t] list and one monolithic JSON string on
+         the major heap. Byte-for-byte identical to
+         [Compact_json.to_string (`Assoc (("system_prompt", `String system_prompt)
+          :: ("messages", `List (List.map (to_json Canonical_source) messages))
+          :: rest))]. *)
+      let feed ctx chunk = Agent_core_sha256.feed_string ctx chunk in
+      let ctx = Agent_core_sha256.init () in
+      let ctx = feed ctx "{\"system_prompt\":" in
+      let ctx = feed ctx (Llm_provider.Compact_json.to_string (`String system_prompt)) in
+      let ctx = feed ctx ",\"messages\":[" in
+      let ctx, _first =
+        List.fold_left
+          (fun (ctx, first) message ->
+             let ctx = if first then ctx else feed ctx "," in
+             let encoded =
+               to_json Canonical_source message |> Llm_provider.Compact_json.to_string
+             in
+             feed ctx encoded, false)
+          (ctx, true)
+          messages
+      in
+      let ctx = feed ctx "]" in
+      let ctx =
+        List.fold_left
+          (fun ctx (key, value) ->
+             let ctx = feed ctx "," in
+             let ctx = feed ctx (Yojson.Safe.to_string (`String key)) in
+             let ctx = feed ctx ":" in
+             feed ctx (Llm_provider.Compact_json.to_string value))
+          ctx
+          rest
+      in
+      let ctx = feed ctx "}" in
+      Agent_core_sha256.get ctx |> Agent_core_sha256.to_hex)
 ;;

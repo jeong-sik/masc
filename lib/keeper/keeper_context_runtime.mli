@@ -16,6 +16,7 @@ val messages_of_context : working_context -> Agent_core.Types.message list
 val create : eio:bool -> system_prompt:string -> working_context
 val set_system_prompt : working_context -> system_prompt:string -> working_context
 val append : working_context -> Agent_core.Types.message -> working_context
+val append_many : working_context -> Agent_core.Types.message list -> working_context
 
 val create_session : session_id:string -> base_dir:string -> session_context
 val persist_message :

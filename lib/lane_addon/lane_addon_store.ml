@@ -688,59 +688,63 @@ let with_record_fd path fn =
     let backtrace=Printexc.get_raw_backtrace () in
     (try Unix.close fd with Unix.Unix_error _ -> ());
     Printexc.raise_with_backtrace exn backtrace
-let verify_record_bytes path fd stat bytes =
-  let _offset=Unix.lseek fd 0 Unix.SEEK_SET in
-  let size=stat.Unix.st_size in
-  let* verified=
-    if size <= 2 * Sys.io_buffer_size then record_bytes fd size
-    else
-      (* Two reusable I/O buffers replace the second file-sized allocation.
-         Keep the direct read when it needs no more memory than this pair.
-         Neither scratch buffer aliases the immutable first observation. *)
-      let observed=Bytes.create Sys.io_buffer_size in
-      let expected=Bytes.create Sys.io_buffer_size in
-      let rec fill offset length =
-        if offset=length then Ok () else
-        match Unix.read fd observed offset (length-offset) with
-        | 0 -> Error "retained file shrank during read"
-        | count -> fill (offset+count) length
-        | exception Unix.Unix_error (Unix.EINTR,_,_) -> fill offset length in
-      let eof=Bytes.create 1 in
-      let rec finish unchanged =
-        match Unix.read fd eof 0 1 with
-        | 0 -> if unchanged then Ok bytes else Error "retained file changed during sync"
-        | _ -> Error "retained file grew during read"
-        | exception Unix.Unix_error (Unix.EINTR,_,_) -> finish unchanged in
-      let rec compare offset unchanged =
-        if offset=size then finish unchanged else
-        let count=min (Bytes.length observed) (size-offset) in
-        let* ()=fill 0 count in
-        Bytes.blit_string bytes offset expected 0 count;
-        (* A short final chunk leaves equal tails from the preceding full
-           comparison whenever [unchanged] is true. A prior mismatch stays
-           false; still read through EOF to retain shrink/growth failures. *)
-        let unchanged=unchanged && Bytes.equal observed expected in
-        compare (offset+count) unchanged in
-      compare 0 true in
-  if verified<>bytes then Error "retained file changed during sync"
-  else if same_file stat (Unix.stat path) then Ok (Confirmed bytes)
+let bytes_matches_string observed expected offset count =
+  let rec eq i =
+    i = count
+    || (Char.equal (Bytes.unsafe_get observed i) (String.unsafe_get expected (offset + i))
+        && eq (i + 1))
+  in
+  eq 0
+
+let verify_record_bytes ?scratch path fd stat bytes =
+  let _offset = Unix.lseek fd 0 Unix.SEEK_SET in
+  let size = stat.Unix.st_size in
+  (* Reuse a single I/O scratch buffer across reads instead of allocating a
+     second full-file copy during sync verification. *)
+  let observed =
+    match scratch with
+    | Some buf when Bytes.length buf > 0 -> buf
+    | Some _ | None -> Bytes.create (min size Sys.io_buffer_size)
+  in
+  let max_chunk = Bytes.length observed in
+  let rec fill offset length =
+    if offset = length then Ok () else
+    match Unix.read fd observed offset (length - offset) with
+    | 0 -> Error "retained file shrank during read"
+    | count -> fill (offset + count) length
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> fill offset length in
+  let eof = Bytes.create 1 in
+  let rec finish unchanged =
+    match Unix.read fd eof 0 1 with
+    | 0 -> if unchanged then Ok () else Error "retained file changed during sync"
+    | _ -> Error "retained file grew during read"
+    | exception Unix.Unix_error (Unix.EINTR, _, _) -> finish unchanged in
+  let rec compare offset unchanged =
+    if offset = size then finish unchanged else
+    let count = min max_chunk (size - offset) in
+    let* () = fill 0 count in
+    let unchanged = unchanged && bytes_matches_string observed bytes offset count in
+    compare (offset + count) unchanged in
+  let* () = compare 0 true in
+  if same_file stat (Unix.stat path) then Ok (Confirmed bytes)
   else Ok Republished
-let settle_verified_record ~sync_file ~sync_parent path fd stat bytes parent_fd =
-  let parent=Filename.dirname path in
-  let parent_stat=Unix.fstat parent_fd in
-  if parent_stat.Unix.st_kind<>Unix.S_DIR then Error "retained file parent is not a directory"
+let settle_verified_record ?scratch ~sync_file ~sync_parent path fd stat bytes parent_fd =
+  let parent = Filename.dirname path in
+  let parent_stat = Unix.fstat parent_fd in
+  if parent_stat.Unix.st_kind <> Unix.S_DIR then Error "retained file parent is not a directory"
   else (
-    sync_file fd;sync_parent parent_fd;
-    let* read=verify_record_bytes path fd stat bytes in
+    sync_file fd; sync_parent parent_fd;
+    let* read = verify_record_bytes ?scratch path fd stat bytes in
     if same_file parent_stat (Unix.stat parent) then Ok read
     else Error "retained file parent changed during sync")
-let read_verified_record ~sync_file ~sync_parent ~verification path fd stat =
-  let* bytes=record_bytes fd stat.Unix.st_size in
+let read_verified_record ?scratch ~sync_file ~sync_parent ~verification path fd stat =
+  let* bytes = record_bytes fd stat.Unix.st_size in
   match verification with
-  | Visible -> verify_record_bytes path fd stat bytes
+  | Visible -> verify_record_bytes ?scratch path fd stat bytes
   | Durable ->
-    let parent=Filename.dirname path in
-    with_record_fd parent (settle_verified_record ~sync_file ~sync_parent path fd stat bytes)
+    let parent = Filename.dirname path in
+    with_record_fd parent (fun parent_fd ->
+      settle_verified_record ?scratch ~sync_file ~sync_parent path fd stat bytes parent_fd)
 let changed_during_verification = function
   | Confirmed bytes -> Ok bytes
   | Republished -> Error "retained file changed during verification"
@@ -835,18 +839,18 @@ let with_tool_request_scope ~namespace ~sync_parent t ~scope fn =
   serialized_tool_request_read t ~scope (fun () -> read_tool_request_scope ~namespace ~sync_parent t ~scope fn)
 let with_tool_request_owner_scope ~sync_parent t ~scope fn =
   with_tool_request_scope ~namespace:tool_request_owners_directory ~sync_parent t ~scope fn
-let read_owned_tool_request_bytes ~sync_file ~sync_parent ~owner_uid held name =
+let read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid held name =
   let path = Filename.concat (Fs_compat.owned_inventory_root_path held) name in
   let* relative = Fs_compat.owned_relative_path [name] in
   let* result = Fs_compat.with_owned_inventory_regular_file ~owner_uid held relative
     (fun ~file ~parent ~stat -> protect (fun () ->
       let* bytes = record_bytes file stat.Unix.st_size in
-      let* read = settle_verified_record ~sync_file ~sync_parent path file stat bytes parent in
+      let* read = settle_verified_record ?scratch ~sync_file ~sync_parent path file stat bytes parent in
       changed_during_verification read)) |> owned_result in
   result
-let read_owned_tool_request ~sync_file ~sync_parent ~owner_uid held name =
-  let* bytes = read_owned_tool_request_bytes ~sync_file ~sync_parent ~owner_uid held name in
-  protect (fun () -> Ok (Yojson.Safe.from_string bytes))
+let read_owned_tool_request ?scratch ~sync_file ~sync_parent ~owner_uid held name =
+  let* bytes = read_owned_tool_request_bytes ?scratch ~sync_file ~sync_parent ~owner_uid held name in
+  protect (fun () -> Ok (Llm_provider.Compact_json.from_string bytes))
 let read_startup_tool_request ~owner_uid held name =
   let* relative = Fs_compat.owned_relative_path [name] in
   let* result = Fs_compat.with_owned_inventory_regular_file ~owner_uid held relative
@@ -1057,6 +1061,7 @@ let tool_request_owner_inventory = tool_request_owner_inventory_with
    body is not there comes back with [None]; what that means is the reader's
    to decide. *)
 let tool_request_scope_with_bodies t ~scope ~request_digest_of =
+  let scratch = Bytes.create Sys.io_buffer_size in
   let read_records ~owner_uid held names =
     let rec read acc = function
       | [] -> Ok (List.rev acc)
@@ -1066,7 +1071,7 @@ let tool_request_scope_with_bodies t ~scope ~request_digest_of =
           | Unknown_entry -> Error "unknown entry in original request namespace"
           | Record_entry ->
             let* json =
-              read_owned_tool_request ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
+              read_owned_tool_request ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
             in
             let* request_digest = request_digest_of json in
             read ((name, json, request_digest) :: acc) rest)
@@ -1074,14 +1079,16 @@ let tool_request_scope_with_bodies t ~scope ~request_digest_of =
     read [] names
   in
   let read_bodies ~owner_uid held names records =
+    let present = Hashtbl.create (List.length names) in
+    List.iter (fun name -> Hashtbl.replace present name ()) names;
     let rec read acc = function
       | [] -> Ok (List.rev acc)
       | (_, _, request_digest) :: rest ->
         let name = request_digest ^ ".json" in
-        if not (List.mem name names) then read (None :: acc) rest
+        if not (Hashtbl.mem present name) then read (None :: acc) rest
         else
           let* body =
-            read_owned_tool_request_bytes ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
+            read_owned_tool_request_bytes ~scratch ~sync_file:Unix.fsync ~sync_parent:Unix.fsync ~owner_uid held name
           in
           read (Some body :: acc) rest
     in

@@ -87,8 +87,13 @@ let append ctx (msg : Agent_core.Types.message) =
   in
   { ctx with checkpoint }
 
-let append_many ctx msgs =
-  List.fold_left append ctx msgs
+let append_many ctx = function
+  | [] -> ctx
+  | msgs ->
+    let checkpoint =
+      { ctx.checkpoint with messages = messages_of_context ctx @ msgs }
+    in
+    { ctx with checkpoint }
 
 let sync_agent_core_context (ctx : working_context) : working_context =
   let context = agent_core_context_of_context ctx in

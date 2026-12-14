@@ -476,7 +476,7 @@ let row_of_entry (entry : Store.entry) =
 ;;
 
 let list_runs t = List.map row_of_entry (Store.list_entries t)
-let get t ~run_id = Option.map row_of_entry (Store.get t ~id:run_id)
+let get t ~run_id = Option.map row_of_entry (Store.get_metadata t ~id:run_id)
 
 let status_label = function
   | Running -> "running"

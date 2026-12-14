@@ -140,8 +140,9 @@ let byte_length json =
     !omitted)
 ;;
 
-(* Invert only the two-byte escapes emitted by this Yojson version. Its
-   lexer handles everything else, including Unicode and surrogate pairs. *)
+(* Invert two-byte JSON escapes on the fast path, including [\/]. Non-surrogate
+   [\uXXXX] escapes are decoded directly; surrogate pairs and malformed escapes
+   fall back to Yojson's lexer for exact diagnostics. *)
 let short_escapes =
   let table = Array.make 256 None in
   Array.iteri
@@ -149,49 +150,45 @@ let short_escapes =
       if String.length escaped = 2 && escaped.[0] = '\\' then
         table.(Char.code escaped.[1]) <- Some (Char.chr code))
     escapes;
+  table.(Char.code '/') <- Some '/';
   table
 ;;
 
-let read_string s off limit (state : Yojson.lexer_state) (lexer : Lexing.lexbuf) =
-  let start = off + lexer.lex_curr_pos + 1 in
-  let stop = next_escape_before s limit start in
-  if stop < limit && s.[stop] = '"' then (
-    lexer.lex_curr_pos <- stop + 1 - off;
-    String.sub s start (stop - start))
+let hex_digit = function
+  | '0' .. '9' as c -> Char.code c - Char.code '0'
+  | 'a' .. 'f' as c -> Char.code c - Char.code 'a' + 10
+  | 'A' .. 'F' as c -> Char.code c - Char.code 'A' + 10
+  | _ -> -1
+;;
+
+let decode_hex4 s i =
+  let a = hex_digit (String.unsafe_get s i) in
+  let b = hex_digit (String.unsafe_get s (i + 1)) in
+  let c = hex_digit (String.unsafe_get s (i + 2)) in
+  let d = hex_digit (String.unsafe_get s (i + 3)) in
+  if a < 0 || b < 0 || c < 0 || d < 0 then -1
+  else (a lsl 12) lor (b lsl 8) lor (c lsl 4) lor d
+;;
+
+let utf8_length_bmp cp =
+  if cp < 0x80 then 1
+  else if cp < 0x800 then 2
+  else 3
+;;
+
+let write_utf8_bmp buf pos cp =
+  if cp < 0x80 then (
+    Bytes.unsafe_set buf pos (Char.chr cp);
+    pos + 1)
+  else if cp < 0x800 then (
+    Bytes.unsafe_set buf pos (Char.chr (0xC0 lor (cp lsr 6)));
+    Bytes.unsafe_set buf (pos + 1) (Char.chr (0x80 lor (cp land 0x3F)));
+    pos + 2)
   else (
-    (* This lexer's buffer is a private copy of the slice. Each short
-       escape consumes two bytes and emits one, so the write cursor can
-       never overtake the input. The prefix before [stop] is in place.
-       Only hand the decoded prefix to Yojson for a longer escape or an
-       unusual byte. The returned string must not retain the slice. *)
-    let buffer = lexer.lex_buffer in
-    let base = start - off in
-    let resume dst i =
-      Buffer.clear state.buf;
-      Buffer.add_subbytes state.buf buffer base (dst - base);
-      lexer.lex_curr_pos <- i - off;
-      Yojson.Safe.finish_string state lexer
-    in
-    let rec finish dst last =
-      if last = limit then resume dst last
-      else
-        match s.[last] with
-        | '"' ->
-          lexer.lex_curr_pos <- last + 1 - off;
-          Bytes.sub_string buffer base (dst - base)
-        | '\\' when last + 1 < limit ->
-          (match short_escapes.(Char.code s.[last + 1]) with
-           | None -> resume dst last
-           | Some c ->
-             Bytes.set buffer dst c;
-             let first = last + 2 in
-             let stop = next_escape_before s limit first in
-             let run = stop - first in
-             if run > 0 then String.blit s first buffer (dst + 1) run;
-             finish (dst + 1 + run) stop)
-        | _ -> resume dst last
-    in
-    finish (stop - off) stop)
+    Bytes.unsafe_set buf pos (Char.chr (0xE0 lor (cp lsr 12)));
+    Bytes.unsafe_set buf (pos + 1) (Char.chr (0x80 lor ((cp lsr 6) land 0x3F)));
+    Bytes.unsafe_set buf (pos + 2) (Char.chr (0x80 lor (cp land 0x3F)));
+    pos + 3)
 ;;
 
 let lexer_for buffer =
@@ -208,37 +205,181 @@ let replay buffer =
   | Yojson.End_of_input -> raise (Yojson.Json_error "Blank input data")
 ;;
 
-(* Skip the lexer's repeated punctuation and whitespace calls on compact
-   objects and arrays. Yojson still owns whitespace, comments, non-string
-   scalars and unquoted field names. A non-matching separator asks the
-   ordinary reader to decide the result from the original slice. *)
+let is_value_delimiter = function
+  | ' ' | '\t' | '\r' | '\n' | ',' | ']' | '}' -> true
+  | _ -> false
+;;
+
+let max_safe_int_digits = if Sys.word_size = 64 then 18 else 9
+
+(* Zero-copy reader directly over the source slice [off .. off + len).
+   Allocates only the final decoded OCaml values: no full-slice scratch copy
+   unless an unusual construct (comments, unquoted keys, surrogate escapes,
+   NaN/Infinity, or a syntax error) asks the ordinary Yojson lexer to decide. *)
 module Reader = struct
   type t =
     { text : string
-    ; off : int
     ; limit : int
-    ; state : Yojson.lexer_state
-    ; lexer : Lexing.lexbuf
+    ; mutable pos : int
+    ; mutable state : Yojson.lexer_state option
     }
 
   exception Replay
 
+  let get_state t =
+    match t.state with
+    | Some state -> state
+    | None ->
+      let state = Yojson.init_lexer () in
+      t.state <- Some state;
+      state
+  ;;
+
   let peek t =
-    let i = t.off + t.lexer.lex_curr_pos in
-    if i >= t.limit then raise_notrace Replay;
-    t.text.[i]
+    if t.pos >= t.limit then raise_notrace Replay;
+    String.unsafe_get t.text t.pos
+  ;;
+
+  let rec skip_space t =
+    if t.pos < t.limit then
+      match String.unsafe_get t.text t.pos with
+      | ' ' | '\t' | '\r' | '\n' ->
+        t.pos <- t.pos + 1;
+        skip_space t
+      | '/' -> raise_notrace Replay
+      | _ -> ()
   ;;
 
   let token t =
-    match peek t with
-    | ' ' | '\t' | '\r' | '\n' | '/' ->
-      Yojson.Safe.read_space t.state t.lexer;
-      peek t
-    | c -> c
+    skip_space t;
+    peek t
   ;;
 
-  let advance t = t.lexer.lex_curr_pos <- t.lexer.lex_curr_pos + 1
-  let quoted t = read_string t.text t.off t.limit t.state t.lexer
+  let advance t = t.pos <- t.pos + 1
+
+  let quoted t =
+    let s = t.text in
+    let limit = t.limit in
+    let start = t.pos + 1 in
+    let stop = next_escape_before s limit start in
+    if stop < limit && Char.equal (String.unsafe_get s stop) '"' then (
+      t.pos <- stop + 1;
+      String.sub s start (stop - start))
+    else (
+      let rec measure acc last =
+        if last >= limit then raise_notrace Replay
+        else
+          match String.unsafe_get s last with
+          | '"' -> acc, last
+          | '\\' when last + 1 < limit ->
+            let esc = String.unsafe_get s (last + 1) in
+            (match short_escapes.(Char.code esc) with
+             | Some _ ->
+               let first = last + 2 in
+               let next = next_escape_before s limit first in
+               measure (acc + 1 + (next - first)) next
+             | None ->
+               if Char.equal esc 'u' && last + 6 <= limit then (
+                 let cp = decode_hex4 s (last + 2) in
+                 if cp >= 0 && (cp < 0xD800 || cp > 0xDFFF) then (
+                   let first = last + 6 in
+                   let next = next_escape_before s limit first in
+                   measure (acc + utf8_length_bmp cp + (next - first)) next)
+                 else raise_notrace Replay)
+               else raise_notrace Replay)
+          | _ -> raise_notrace Replay
+      in
+      let exact_len, close_quote = measure (stop - start) stop in
+      let dst = Bytes.create exact_len in
+      let prefix_len = stop - start in
+      if prefix_len > 0 then String.blit s start dst 0 prefix_len;
+      let rec fill dst_pos last =
+        if last = close_quote then (
+          t.pos <- close_quote + 1;
+          Bytes.unsafe_to_string dst)
+        else (
+          let esc = String.unsafe_get s (last + 1) in
+          match short_escapes.(Char.code esc) with
+          | Some c ->
+            Bytes.unsafe_set dst dst_pos c;
+            let first = last + 2 in
+            let next = next_escape_before s limit first in
+            let run = next - first in
+            if run > 0 then String.blit s first dst (dst_pos + 1) run;
+            fill (dst_pos + 1 + run) next
+          | None ->
+            let cp = decode_hex4 s (last + 2) in
+            let dst_pos = write_utf8_bmp dst dst_pos cp in
+            let first = last + 6 in
+            let next = next_escape_before s limit first in
+            let run = next - first in
+            if run > 0 then String.blit s first dst dst_pos run;
+            fill (dst_pos + run) next)
+      in
+      fill prefix_len stop)
+  ;;
+
+  let match_keyword t kw result =
+    let klen = String.length kw in
+    let start = t.pos in
+    let stop = start + klen in
+    if stop > t.limit then raise_notrace Replay;
+    let rec eq i =
+      i = klen
+      || (Char.equal (String.unsafe_get t.text (start + i)) (String.unsafe_get kw i)
+          && eq (i + 1))
+    in
+    if not (eq 0) then raise_notrace Replay;
+    if stop < t.limit && not (is_value_delimiter (String.unsafe_get t.text stop)) then
+      raise_notrace Replay;
+    t.pos <- stop;
+    result
+  ;;
+
+  let read_number t =
+    let s = t.text in
+    let limit = t.limit in
+    let start = t.pos in
+    let rec find_end i =
+      if i >= limit then i
+      else
+        let c = String.unsafe_get s i in
+        if is_value_delimiter c then i
+        else if Char.equal c '/' then raise_notrace Replay
+        else find_end (i + 1)
+    in
+    let stop = find_end start in
+    let tok_len = stop - start in
+    if tok_len <= 0 then raise_notrace Replay;
+    let first = String.unsafe_get s start in
+    let rec parse_nonneg_int i acc =
+      if i = stop then (
+        t.pos <- stop;
+        `Int acc)
+      else
+        let c = String.unsafe_get s i in
+        if c >= '0' && c <= '9' then
+          parse_nonneg_int (i + 1) ((acc * 10) + (Char.code c - Char.code '0'))
+        else raise_notrace Replay
+    in
+    if tok_len = 1 && first >= '0' && first <= '9' then (
+      t.pos <- stop;
+      `Int (Char.code first - Char.code '0'))
+    else if tok_len <= max_safe_int_digits && first >= '1' && first <= '9' then
+      match parse_nonneg_int (start + 1) (Char.code first - Char.code '0') with
+      | v -> v
+      | exception Replay ->
+        let lexbuf = Lexing.from_string (String.sub s start tok_len) in
+        let v = Yojson.Safe.read_t (get_state t) lexbuf in
+        if lexbuf.lex_curr_pos = tok_len then (t.pos <- stop; v)
+        else raise_notrace Replay
+    else if tok_len <= 128 then (
+      let lexbuf = Lexing.from_string (String.sub s start tok_len) in
+      let v = Yojson.Safe.read_t (get_state t) lexbuf in
+      if lexbuf.lex_curr_pos = tok_len then (t.pos <- stop; v)
+      else raise_notrace Replay)
+    else raise_notrace Replay
+  ;;
 
   let rec value t : Yojson.Safe.t =
     match token t with
@@ -249,7 +390,11 @@ module Reader = struct
     | '[' ->
       advance t;
       if token t = ']' then (advance t; `List []) else items t []
-    | _ -> Yojson.Safe.read_t t.state t.lexer
+    | 't' -> match_keyword t "true" (`Bool true)
+    | 'f' -> match_keyword t "false" (`Bool false)
+    | 'n' -> match_keyword t "null" `Null
+    | '-' | '0' .. '9' -> read_number t
+    | _ -> raise_notrace Replay
 
   and items t rev =
     let rev = value t :: rev in
@@ -259,7 +404,8 @@ module Reader = struct
     | _ -> raise_notrace Replay
 
   and fields t rev =
-    let name = if token t = '"' then quoted t else Yojson.Safe.read_ident t.state t.lexer in
+    if token t <> '"' then raise_notrace Replay;
+    let name = quoted t in
     if token t <> ':' then raise_notrace Replay;
     advance t;
     let rev = (name, value t) :: rev in
@@ -270,30 +416,22 @@ module Reader = struct
   ;;
 end
 
-(* Each lexer owns a copy of exactly the slice. Its positions are relative
-   to [off], while the string scanner uses absolute positions. *)
 let from_substring s ~off ~len =
   if off < 0 || len < 0 || off > String.length s - len then
     invalid_arg "Compact_json.from_substring";
-  let buffer = Bytes.create len in
-  String.blit s off buffer 0 len;
-  let lexer = lexer_for buffer in
-  (* A valid prefix is insufficient. Use the ordinary reader for trailing
-     input and replay failures from the start for exact diagnostics.
-     The compact reader has its own stack frames. Unwind them before
-     trying the ordinary reader once, with its own nesting capacity. *)
-  let state = Yojson.init_lexer () in
+  let limit = off + len in
+  let reader = { Reader.text = s; limit; pos = off; state = None } in
   match
-    let json = Reader.value { text = s; off; limit = off + len; state; lexer } in
-    if lexer.lex_curr_pos < len then Yojson.Safe.read_space state lexer;
+    let json = Reader.value reader in
+    Reader.skip_space reader;
     json
   with
-  | json when lexer.lex_curr_pos = len -> json
+  | json when reader.pos = limit -> json
   | exception Stack_overflow ->
     Yojson.Safe.from_string
       (if off = 0 && len = String.length s then s else String.sub s off len)
   | _ | exception (Reader.Replay | Yojson.End_of_input | Yojson.Json_error _ | Failure _) ->
-    (* A diagnostic may quote an earlier, already unescaped string. *)
+    let buffer = Bytes.create len in
     String.blit s off buffer 0 len;
     replay buffer
 ;;

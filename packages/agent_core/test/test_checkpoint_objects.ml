@@ -494,6 +494,26 @@ let test_a_value_is_encoded_once () =
     (List.for_all2 ( == ) (message_bytes again) (message_bytes third))
 ;;
 
+let test_digest_then_plan_upgrades_cache_and_shares_bytes () =
+  let message_bytes (plan : O.plan) =
+    List.map
+      (fun (digest : O.digest) -> List.assoc digest plan.objects)
+      plan.head.history.open_messages
+  in
+  let messages = [ user "digest-first-msg-1"; assistant "digest-first-msg-2" ] in
+  let cp = checkpoint messages in
+  let digested =
+    match O.content_digest (O.create_memo ()) cp with
+    | Ok digest -> digest
+    | Error err -> Alcotest.fail (Agent_core.Error.to_string err)
+  in
+  let first = plan_ok (O.create_memo ()) O.Turn_continues cp in
+  Alcotest.(check string) "digest matches planned content" (digested :> string) (first.content :> string);
+  let second = plan_ok (O.create_memo ()) O.Turn_continues cp in
+  Alcotest.(check bool) "upgraded encoded entry shares bytes" true
+    (List.for_all2 ( == ) (message_bytes first) (message_bytes second))
+;;
+
 (* A store can hold a message as other bytes than this build's encoder
    writes: here the same JSON with a space after it, named by the digest of
    those bytes. A load reads it. What it read stays in the load's memo: the
@@ -2720,6 +2740,8 @@ let () =
         ; Alcotest.test_case "a loaded checkpoint saves unchanged" `Quick
             test_a_loaded_checkpoint_saves_unchanged
         ; Alcotest.test_case "a value is encoded once" `Quick test_a_value_is_encoded_once
+        ; Alcotest.test_case "digest then plan upgrades cache" `Quick
+            test_digest_then_plan_upgrades_cache_and_shares_bytes
         ; Alcotest.test_case "a written memo releases omitted source fields" `Quick
             test_a_written_memo_releases_omitted_source_fields
         ; Alcotest.test_case "loaded bytes stay in the load's memo" `Quick

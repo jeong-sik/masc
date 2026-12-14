@@ -1090,20 +1090,30 @@ let backlog_to_yojson = encode_backlog ~task_inputs:(fun inputs ->
     if inputs=Patchbay_task_input.empty then None else Some (Patchbay_task_input.to_yojson inputs))
 let public_backlog_to_yojson = encode_backlog ~task_inputs:Patchbay_task_input.public_to_yojson
 
-(* The generic task decoder also reads partial projections. A backlog can
-   be rewritten as a whole, so no row may lose an id during decoding. *)
+(* A backlog can authorize a transition or notification, then be rewritten
+   as a whole. A first-value lookup must never settle competing states or
+   owners. Keep partial projections on the generic Task decoder. *)
 let stored_task_of_yojson json =
-  let key = row_key Id in
-  let rec check seen = function
+  let rec check seen_id = function
     | [] ->
-      if seen then task_of_yojson json else Error "missing task id"
+      if seen_id then task_of_yojson json else Error "missing task id"
     | (name, value) :: rest ->
-      if not (String.equal name key) then check seen rest
-      else if seen then Error "duplicate task id field"
-      else
-        match value with
-        | `String id when not (String.equal (String.trim id) "") -> check true rest
-        | _ -> Error "invalid task id field"
+      match Shared_types.Task_row_key.of_string name with
+      | Some Id ->
+        if seen_id then Error "duplicate task id field"
+        else
+          (match value with
+           | `String id when not (String.equal (String.trim id) "") -> check true rest
+           | _ -> Error "invalid task id field")
+      | Some (Status | Assignee | Claimed_at | Started_at | Submitted_at
+             | Verification_id | Completed_at | Cancelled_by | Cancelled_at) ->
+        if List.mem_assoc name rest then Error ("duplicate Task lifecycle field " ^ name)
+        else check seen_id rest
+      | Some (Title | Description | Priority | Files | Notes | Reason | Created_at | Created_by
+             | Predecessor_task_id | Contract | Execution_links | Handoff_context
+             | Cycle_count | Updated_at | Goal_id | Detail_level | Description_revision
+             | Unanswered_rejection)
+      | None -> check seen_id rest
   in
   match json with
   | `Assoc fields -> check false fields

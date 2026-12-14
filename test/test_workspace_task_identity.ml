@@ -152,6 +152,24 @@ let test_wire_identity () =
      []; [`Null]; [`String "  "]]
 ;;
 
+let test_wire_lifecycle () =
+  let decode task =
+    D.backlog_of_yojson
+      (`Assoc ["tasks", `List [task]; "version", `Int 1; "last_updated", `String now]) in
+  List.iter (fun status ->
+    let row = D.task_to_yojson (make_task ~id:"task-1" ~status) |> Yojson.Safe.Util.to_assoc in
+    Alcotest.(check bool) "canonical task accepted" true (Result.is_ok (decode (`Assoc row)));
+    Task_status_observation.to_yojson status |> Yojson.Safe.Util.to_assoc
+    |> List.iter (fun ((name, _) as field) ->
+      Alcotest.(check bool) ("duplicate " ^ name) true
+        (Result.is_error (decode (`Assoc (field :: row))))))
+    [ D.Todo; D.Claimed {assignee = owner; claimed_at = now};
+      D.InProgress {assignee = owner; started_at = now};
+      D.AwaitingVerification {assignee = owner; started_at = now; submitted_at = now; verification_id = "v"};
+      D.Done {assignee = owner; completed_at = now; notes = Some "notes"};
+      D.Cancelled {cancelled_by = owner; cancelled_at = now; reason = Some "reason"} ]
+;;
+
 let test_one_target_among_unrelated_duplicates () =
   with_workspace (fun config ->
     let task_id = "task-2" in
@@ -465,6 +483,7 @@ let () =
         Alcotest.test_case "wire identity cannot disappear on decode" `Quick test_wire_identity;
         Alcotest.test_case "approval publication requires current completion evidence" `Quick
           test_approval_requires_one_current_source;
+        Alcotest.test_case "competing lifecycle fields" `Quick test_wire_lifecycle;
         Alcotest.test_case "live approval amid other work" `Quick test_interleaved_verdict;
         Alcotest.test_case "reserve a complete id range before creation" `Quick
           test_reservation_before_creation;

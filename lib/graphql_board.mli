@@ -17,8 +17,8 @@ type authorized = {
 }
 
 val make_fields :
-  authorize:('ctx -> field:string -> (authorized, string) result) ->
-  ('ctx, unit) Graphql.Schema.field list
+  authorize:('ctx -> field:string -> (authorized, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field list
 (** Build the root [Query] fields ([boardSubBoards], [boardPost], [boardPosts])
     once when constructing the schema. [authorize] must enforce
     [field_permissions], active human-member access (denying [Player] and

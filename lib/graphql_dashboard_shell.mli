@@ -19,8 +19,8 @@ val read : light:bool -> Workspace.config -> snapshot
 (** Read the workspace's dashboard shell snapshot. *)
 
 val make_field :
-  authorize:('ctx -> (Workspace.config, string) result) ->
-  ('ctx, unit) Graphql.Schema.field
+  authorize:('ctx -> (Workspace.config, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field
 (** Build [Query.dashboardShell(light: Boolean): DashboardShell!] once with
     the schema. The caller authorizes every read before accessing any
     snapshot or workspace state. *)

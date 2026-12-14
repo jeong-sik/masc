@@ -15,5 +15,6 @@ val project :
     subscription. Label ordering is irrelevant to this join. *)
 
 val make_field :
-  read:('ctx -> (snapshot, string) result) -> ('ctx, unit) Graphql.Schema.field
+  read:('ctx -> (snapshot, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field
 (** Build the field once with the schema. The caller authorizes each read. *)

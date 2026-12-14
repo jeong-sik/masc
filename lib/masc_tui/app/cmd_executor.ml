@@ -906,24 +906,78 @@ let run_cpu_if_large t ~name ~bytes work =
     Worker_pool.submit_cpu t.worker ~name work
   else work ()
 
-let decode_raw_json t ~decode raw_body =
-  let work () =
-    match Yojson.Safe.from_string raw_body with
-    | json -> (
-        match decode json with
-        | Ok v -> Ok v
-        | Error msg -> Error (Msg.Decode_error msg)
-        | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
-        | exception ex -> Error (Msg.Decode_error (Printexc.to_string ex)))
-    | exception Yojson.Json_error msg ->
-        Error (Msg.Decode_error ("invalid JSON: " ^ msg))
-  in
+let is_graphql_path path =
+  String.equal path "/graphql" || String.starts_with ~prefix:"/graphql?" path
+
+let graphql_forbidden_error_of_json (json : Yojson.Safe.t) : string option =
+  match json with
+  | `Assoc fields -> (
+      match List.assoc_opt "errors" fields with
+      | Some (`List items) ->
+          List.find_map
+            (function
+              | `Assoc err_fields -> (
+                  match List.assoc_opt "extensions" err_fields with
+                  | Some (`Assoc ext_fields) -> (
+                      match List.assoc_opt "code" ext_fields with
+                      | Some (`String "FORBIDDEN") -> (
+                          match List.assoc_opt "message" err_fields with
+                          | Some (`String msg) -> Some msg
+                          | Some
+                              ( `Assoc _ | `Bool _ | `Float _ | `Int _
+                              | `Intlit _ | `List _ | `Null )
+                          | None ->
+                              Some "")
+                      | Some
+                          ( `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _
+                          | `List _ | `Null | `String _ )
+                      | None ->
+                          None)
+                  | Some
+                      ( `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _
+                      | `Null | `String _ )
+                  | None ->
+                      None)
+              | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null
+              | `String _ ->
+                  None)
+            items
+      | Some
+          ( `Assoc _ | `Bool _ | `Float _ | `Int _ | `Intlit _ | `Null
+          | `String _ )
+      | None ->
+          None)
+  | `Bool _ | `Float _ | `Int _ | `Intlit _ | `List _ | `Null | `String _ ->
+      None
+
+let decode_raw_json_body ?(is_graphql = false) ~decode raw_body =
+  match Yojson.Safe.from_string raw_body with
+  | json -> (
+      match
+        if is_graphql then graphql_forbidden_error_of_json json else None
+      with
+      | Some message ->
+          Error
+            (Msg.Http_error
+               { status = 403; body = message; api_error = None })
+      | None -> (
+          match decode json with
+          | Ok v -> Ok v
+          | Error msg -> Error (Msg.Decode_error msg)
+          | exception (Eio.Cancel.Cancelled _ as ex) -> raise ex
+          | exception ex -> Error (Msg.Decode_error (Printexc.to_string ex))))
+  | exception Yojson.Json_error msg ->
+      Error (Msg.Decode_error ("invalid JSON: " ^ msg))
+
+let decode_raw_json ?(is_graphql = false) t ~decode raw_body =
+  let work () = decode_raw_json_body ~is_graphql ~decode raw_body in
   run_cpu_if_large t ~name:"tui_json_decode" ~bytes:(String.length raw_body) work
 
 let fetch_and_decode_get_with_endpoint ~timeout_sec t ep ~path ~decode =
   match Http_client.get_raw ~io:t.io ~clock:t.clock ~timeout_sec ep ~path with
   | Error err -> Error (msg_error_of_http err)
-  | Ok raw -> decode_raw_json t ~decode raw
+  | Ok raw ->
+      decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode raw
 
 let fetch_startup_probe ~timeout_sec t ep ~path ~decode =
   match Http_client.get_raw ~io:t.io ~clock:t.clock ~timeout_sec ep ~path with
@@ -974,7 +1028,7 @@ let fetch_planning_graphql ~observed_at ~timeout_sec t ~epoch ~path =
       Ok snap
   | Ok (Body (body, remember)) ->
       let decoded =
-        decode_raw_json t body
+        decode_raw_json ~is_graphql:(is_graphql_path path) t body
           ~decode:(Wire_work.decode_planning_graphql ~observed_at)
       in
       (match decoded with
@@ -1001,7 +1055,10 @@ let fetch_planning_tasks ~timeout_sec t ~epoch =
   | Error err -> Error (msg_error_of_http err)
   | Ok (Unchanged tasks) -> Ok tasks
   | Ok (Body (body, remember)) ->
-    let decoded = decode_raw_json t body ~decode:Wire_work.decode_tasks_graphql in
+    let decoded =
+      decode_raw_json ~is_graphql:(is_graphql_path path) t body
+        ~decode:Wire_work.decode_tasks_graphql
+    in
     remember (Result.to_option decoded);
     decoded
 
@@ -1107,7 +1164,7 @@ let post_and_decode ~wait t ~path ~body ~decode =
   let body_str = Yojson.Safe.to_string body in
   match post_raw_for ~wait t ~body:body_str ep ~path with
   | Error err -> Error (msg_error_of_http err)
-  | Ok raw -> decode_raw_json t ~decode raw
+  | Ok raw -> decode_raw_json ~is_graphql:(is_graphql_path path) t ~decode raw
 
 let post_mcp_and_decode ~wait t ~method_ ~tool_name ~path ~body ~decode =
   let ep = Atomic.get t.endpoint in

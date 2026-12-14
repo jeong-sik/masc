@@ -110,13 +110,13 @@ val in_port_quorum : Patchbay_first_class.in_port -> int option
 (** How many members [in.quorum:<n>] needs; [None] for any other port. *)
 
 type 'ctx types = {
-  module_kind_typ : ('ctx, module_kind option) Graphql.Schema.typ;
+  module_kind_typ : ('ctx, module_kind option) Gql_field_error.Schema.typ;
       (** [PatchbayModuleKind] *)
   out_jack_parts_typ :
-    ('ctx, Patchbay_first_class.out_jack option) Graphql.Schema.typ;
+    ('ctx, Patchbay_first_class.out_jack option) Gql_field_error.Schema.typ;
       (** [PatchbayOutJackParts] *)
   in_jack_parts_typ :
-    ('ctx, Patchbay_first_class.in_jack option) Graphql.Schema.typ;
+    ('ctx, Patchbay_first_class.in_jack option) Gql_field_error.Schema.typ;
       (** [PatchbayInJackParts] *)
 }
 

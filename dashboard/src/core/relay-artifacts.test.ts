@@ -429,4 +429,75 @@ describe('Relay schema, artifacts, and transport contract', () => {
     expect(mapRelayAgentStatus('INACTIVE')).toBe('inactive')
     expect(() => mapRelayAgentStatus('BOGUS')).toThrow(/AgentStatus/)
   })
+
+  it('classifies GraphQL extensions.code=FORBIDDEN as forbidden (403) and triggers role re-check', async () => {
+    const { authSession } = await import('./auth')
+    const { makeSignedInSession } = await import('../test-support/auth-session')
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin-1' })
+
+    const seen: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      seen.push(url)
+      if (url.startsWith('/api/v1/auth/whoami')) {
+        return jsonResponse({ principal: { kind: 'human', id: 'acct-admin-1' }, role: 'worker' })
+      }
+      return jsonResponse({
+        data: { planning: null },
+        errors: [
+          { message: 'transient warning' },
+          { message: 'Admin permission required', extensions: { code: 'FORBIDDEN' } },
+        ],
+      })
+    })
+
+    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+      testPlanningQuery,
+      {},
+      { fetchImpl: fetchMock as typeof fetch },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error.kind).toBe('forbidden')
+      expect(res.error.status).toBe(403)
+      expect(res.error.code).toBe('forbidden')
+      expect(res.error.message).toBe('Admin permission required')
+    }
+    await vi.waitFor(() => {
+      expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(true)
+      expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'worker' })
+    })
+  })
+
+  it('keeps GraphQL errors without FORBIDDEN code as graphql_error without calling whoami', async () => {
+    const { authSession } = await import('./auth')
+    const { makeSignedInSession } = await import('../test-support/auth-session')
+    authSession.value = makeSignedInSession({ role: 'admin', accountId: 'acct-admin-1' })
+
+    const seen: string[] = []
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      seen.push(url)
+      return jsonResponse({
+        data: null,
+        errors: [{ message: 'store unavailable' }],
+      })
+    })
+
+    const res = await fetchRelayQuery<ShellPlanningAwaitingGoalsQuery>(
+      testPlanningQuery,
+      {},
+      { fetchImpl: fetchMock as typeof fetch },
+    )
+    expect(res.ok).toBe(false)
+    if (!res.ok) {
+      expect(res.error.kind).toBe('server')
+      expect(res.error.status).toBe(200)
+      expect(res.error.code).toBe('graphql_error')
+      expect(res.error.message).toBe('store unavailable')
+    }
+    await new Promise((resolveFn) => setTimeout(resolveFn, 15))
+    expect(seen.some((u) => u.startsWith('/api/v1/auth/whoami'))).toBe(false)
+    expect(authSession.value).toMatchObject({ kind: 'signed_in', role: 'admin' })
+  })
 })

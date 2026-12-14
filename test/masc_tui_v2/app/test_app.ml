@@ -5683,6 +5683,79 @@ let test_music_launch_run () =
   | Error _ -> ()
   | Ok () -> Alcotest.fail "a missing executable is an error"
 
+let test_graphql_forbidden_code_maps_to_403_and_latches () =
+  (* 1. Path predicate covers /graphql and /graphql?... only. *)
+  Alcotest.(check bool) "/graphql is graphql" true
+    (Cmd_executor.is_graphql_path "/graphql");
+  Alcotest.(check bool) "/graphql?query=... is graphql" true
+    (Cmd_executor.is_graphql_path "/graphql?query=%7B__typename%7D");
+  Alcotest.(check bool) "/graphql2 is not graphql" false
+    (Cmd_executor.is_graphql_path "/graphql2");
+  Alcotest.(check bool) "REST path is not graphql" false
+    (Cmd_executor.is_graphql_path "/api/v1/keepers/alpha/checkpoints");
+  let keeper = "unshared-alpha" in
+  let decode = Masc_tui_protocol.Wire_keeper_context.decode_keeper_checkpoints in
+  (* 2. GraphQL FORBIDDEN error (even with partial data) maps to HTTP 403 and
+        triggers the checkpoints_auth_denied latch in Update.step. *)
+  let forbidden_body =
+    {|{"data":{"keeperCheckpoints":{"keeper":"unshared-alpha"}},"errors":[{"message":"caller is not authorized for this Keeper","extensions":{"code":"FORBIDDEN"}}]}|}
+  in
+  let forbidden_res =
+    Cmd_executor.decode_raw_json_body ~is_graphql:true ~decode forbidden_body
+  in
+  (match forbidden_res with
+  | Error (Msg.Http_error { status = 403; body; api_error = None }) ->
+      Alcotest.(check string) "FORBIDDEN message preserved"
+        "caller is not authorized for this Keeper" body
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected Http_error { status = 403 } for FORBIDDEN code");
+  let base = Model.initial ~auth_session:Rbac.admin_session () in
+  let m_denied, _ =
+    Update.step ~now:Clock.Mono.zero base
+      (Msg.Http_reply
+         {
+           epoch = base.epoch;
+           reply =
+             Msg.Reply_keeper_checkpoints { keeper; result = forbidden_res };
+         })
+  in
+  Alcotest.(check bool) "FORBIDDEN sets checkpoints_auth_denied latch" true
+    (Keeper_context_store.get_keeper ~keeper m_denied.keeper_context)
+      .checkpoints_auth_denied;
+  (* 3. GraphQL error without extensions.code = "FORBIDDEN" stays Decode_error
+        and does not latch auth_denied. *)
+  let failed_body =
+    {|{"data":null,"errors":[{"message":"keeper \"unshared-alpha\" not found"}]}|}
+  in
+  let failed_res =
+    Cmd_executor.decode_raw_json_body ~is_graphql:true ~decode failed_body
+  in
+  (match failed_res with
+  | Error (Msg.Decode_error _) -> ()
+  | Ok _ | Error _ ->
+      Alcotest.fail "expected Decode_error when extensions.code is absent");
+  let m_not_denied, _ =
+    Update.step ~now:Clock.Mono.zero base
+      (Msg.Http_reply
+         {
+           epoch = base.epoch;
+           reply = Msg.Reply_keeper_checkpoints { keeper; result = failed_res };
+         })
+  in
+  Alcotest.(check bool) "non-FORBIDDEN error leaves checkpoints_auth_denied false"
+    false
+    (Keeper_context_store.get_keeper ~keeper m_not_denied.keeper_context)
+      .checkpoints_auth_denied;
+  (* 4. Non-GraphQL path does not apply GraphQL FORBIDDEN envelope check. *)
+  let rest_decode _ = Ok "rest-ok" in
+  match
+    Cmd_executor.decode_raw_json_body ~is_graphql:false ~decode:rest_decode
+      forbidden_body
+  with
+  | Ok "rest-ok" -> ()
+  | Ok _ | Error _ ->
+      Alcotest.fail "REST path must not be intercepted by GraphQL FORBIDDEN"
+
 let () =
   Alcotest.run "masc_tui_app"
     [
@@ -5791,6 +5864,8 @@ let () =
             `Quick test_bounded_clipboard_url_opener_and_async_wiki_editor;
           Alcotest.test_case "exhaustive per-endpoint timeout budgets & Timeout_detail chat reattach"
             `Quick test_timeout_budgets_and_reattach_on_timeout_detail;
+          Alcotest.test_case "GraphQL FORBIDDEN extensions.code maps to HTTP 403 and latches auth_denied"
+            `Quick test_graphql_forbidden_code_maps_to_403_and_latches;
         ] );
       ( "app"
       , [

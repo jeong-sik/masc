@@ -52,8 +52,8 @@ type drag_outcome =
 
     Must be called once: it registers union members. *)
 val make_fields :
-  patch_typ:('ctx, 'patch option) Graphql.Schema.typ ->
-  invalid_draft_typ:('ctx, string option) Graphql.Schema.typ ->
-  dock:('ctx -> drop -> ('patch drop_outcome, string) result) ->
-  check_targets:('ctx -> drag -> (drag_outcome, string) result) ->
-  ('ctx, unit) Graphql.Schema.field list
+  patch_typ:('ctx, 'patch option) Gql_field_error.Schema.typ ->
+  invalid_draft_typ:('ctx, string option) Gql_field_error.Schema.typ ->
+  dock:('ctx -> drop -> ('patch drop_outcome, Gql_field_error.t) result) ->
+  check_targets:('ctx -> drag -> (drag_outcome, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field list

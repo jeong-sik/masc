@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module R = Dashboard_rocq
 type state = Unavailable | Not_run | Stale | Verified
 

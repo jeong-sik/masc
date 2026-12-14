@@ -12,8 +12,8 @@ type authorized =
   }
 
 val make_fields :
-  authorize:('ctx -> parent:string -> field:string -> (authorized, string) result) ->
-  ('ctx, unit) Graphql.Schema.field list
+  authorize:('ctx -> parent:string -> field:string -> (authorized, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field list
 (** Returns the [[keeperAsks; scheduledAutomation]] root [Query] fields.
     [authorize] must enforce [Graphql_api.field_permissions] before any store
     read runs. [keeperAsks] fails closed when [reads_keeper] is [None] and

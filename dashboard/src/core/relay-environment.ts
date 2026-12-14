@@ -26,7 +26,13 @@ import {
   type Variables,
 } from 'relay-runtime'
 import { err, ok, type Result } from '../lib/result'
-import { currentSessionEpoch, isEpochCurrent, resolveWorkspaceUrl } from './auth'
+import {
+  authSession,
+  currentSessionEpoch,
+  isEpochCurrent,
+  resolveWorkspaceUrl,
+  scheduleForbiddenRoleRecheck,
+} from './auth'
 import { apiGet, apiMutate, type ApiError } from './transport'
 
 /**
@@ -147,6 +153,28 @@ function fetchImplFromCacheConfig(cacheConfig: CacheConfig): typeof fetch | unde
   return typeof candidate === 'function' ? (candidate as typeof fetch) : undefined
 }
 
+function firstForbiddenGraphqlErrorMessage(payload: unknown): string | null {
+  if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null
+  const errors = (payload as Record<string, unknown>).errors
+  if (!Array.isArray(errors) || errors.length === 0) return null
+  for (const entry of errors) {
+    if (typeof entry !== 'object' || entry === null || Array.isArray(entry)) continue
+    const record = entry as Record<string, unknown>
+    const extensions = record.extensions
+    if (
+      typeof extensions === 'object'
+      && extensions !== null
+      && !Array.isArray(extensions)
+      && (extensions as Record<string, unknown>).code === 'FORBIDDEN'
+    ) {
+      return typeof record.message === 'string' && record.message.trim().length > 0
+        ? record.message.trim()
+        : 'GraphQL 요청이 거절되었습니다.'
+    }
+  }
+  return null
+}
+
 function firstGraphqlErrorMessage(payload: unknown): string | null {
   if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) return null
   const errors = (payload as Record<string, unknown>).errors
@@ -169,6 +197,17 @@ function validateGraphqlResponseEnvelope(payload: unknown): ApiError | null {
       status: 200,
       code: 'invalid_graphql_envelope',
       message: 'GraphQL 응답 형식이 올바르지 않습니다.',
+      retryable: false,
+      body: payload,
+    }
+  }
+  const forbiddenMsg = firstForbiddenGraphqlErrorMessage(payload)
+  if (forbiddenMsg !== null) {
+    return {
+      kind: 'forbidden',
+      status: 403,
+      code: 'forbidden',
+      message: forbiddenMsg,
       retryable: false,
       body: payload,
     }
@@ -228,6 +267,7 @@ function executeGraphqlOperation(
     // never cancels a sibling caller sharing the in-flight request.
     const controller = new AbortController()
     let active = true
+    const startEpoch = currentSessionEpoch()
     const timeoutMs = timeoutFromCacheConfig(cacheConfig)
     const fetchImpl = fetchImplFromCacheConfig(cacheConfig)
     const operationName = params.name || undefined
@@ -270,6 +310,13 @@ function executeGraphqlOperation(
 
         const envelopeError = validateGraphqlResponseEnvelope(result.value)
         if (envelopeError !== null) {
+          if (
+            envelopeError.kind === 'forbidden'
+            && authSession.peek().kind === 'signed_in'
+            && isEpochCurrent(startEpoch)
+          ) {
+            scheduleForbiddenRoleRecheck(fetchImpl)
+          }
           sink.error(new RelayTransportError(envelopeError))
           return
         }

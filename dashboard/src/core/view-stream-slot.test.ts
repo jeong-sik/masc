@@ -28,6 +28,10 @@ import {
 } from './observer'
 import { resourceCache } from './resource-cache'
 import { loadRuntimeAccounts } from '../workspaces/runtime/operator-accounts-read'
+import {
+  isRuntimeAccountsGqlUrl,
+  runtimeAccountsGqlBody,
+} from '../test-support/runtime-accounts-graphql'
 import { ok } from '../lib/result'
 import {
   CROSSHAIR_SYNC_KEY,
@@ -217,14 +221,12 @@ describe('core/observer & core/time-window', () => {
     const originalFetch = globalThis.fetch
     let accountReads = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-      if (!String(input).startsWith('/api/v1/runtime/accounts')) return new Response('{}', { status: 404 })
+      if (!isRuntimeAccountsGqlUrl(String(input))) return new Response('{}', { status: 404 })
       accountReads += 1
-      return new Response(JSON.stringify({
-        generated_at_iso: '2026-12-03T00:00:00Z',
-        source: '/api/v1/runtime/accounts',
-        provider_usage_windows_since: 1_700_000_000,
-        provider_usage_windows: [],
-      }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      return new Response(JSON.stringify(runtimeAccountsGqlBody([], 1_700_000_000)), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
     }) as typeof fetch
     try {
       // The stream is live before the read, and each later batch resumes it

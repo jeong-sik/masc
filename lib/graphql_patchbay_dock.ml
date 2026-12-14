@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module FC = Patchbay_first_class
 module SD = Patchbay_sticky_dock
@@ -315,8 +315,8 @@ let string_list_typ () =
 let make_fields (type ctx patch)
     ~(patch_typ : (ctx, patch option) Schema.typ)
     ~(invalid_draft_typ : (ctx, string option) Schema.typ)
-    ~(dock : ctx -> drop -> (patch drop_outcome, string) result)
-    ~(check_targets : ctx -> drag -> (drag_outcome, string) result) :
+    ~(dock : ctx -> drop -> (patch drop_outcome, Gql_field_error.t) result)
+    ~(check_targets : ctx -> drag -> (drag_outcome, Gql_field_error.t) result) :
     (ctx, unit) Schema.field list =
   let option_typ : (ctx, SD.intake_option option) Schema.typ =
     Schema.obj "PatchbayDockOption"
@@ -585,9 +585,9 @@ let make_fields (type ctx patch)
           ; arg "answers" ~typ:(non_null (list (non_null answer_arg)))
           ]
       ~resolve:(fun info () patch_id toml subject target answers ->
-        let* subject = subject in
-        let* target = target in
-        let* answers = collect answers in
+        let* subject = Result.map_error Gql_field_error.failed subject in
+        let* target = Result.map_error Gql_field_error.failed target in
+        let* answers = Result.map_error Gql_field_error.failed (collect answers) in
         let* outcome =
           dock info.ctx
             { draft = { patch_id; toml }; subject; target; answers }
@@ -613,8 +613,8 @@ let make_fields (type ctx patch)
           ; arg "targets" ~typ:(non_null (list (non_null target_arg)))
           ]
       ~resolve:(fun info () patch_id toml subject targets ->
-        let* dragged = subject in
-        let* targets = collect targets in
+        let* dragged = Result.map_error Gql_field_error.failed subject in
+        let* targets = Result.map_error Gql_field_error.failed (collect targets) in
         let* outcome =
           check_targets info.ctx
             { dragged_over = { patch_id; toml }; dragged; targets }

@@ -1,5 +1,5 @@
 open Result.Syntax
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Declarations = Keeper_oauth_declarations
 module Provider = Keeper_oauth_provider

@@ -54,38 +54,38 @@ val unknown_group_identities_message : string list -> string
 
 val make_fields :
   authorize_read:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
   authorize_patch_write:
     ('ctx ->
     ( Workspace_utils.config * Patchbay_toml.caller * Lane_addon_sources.access,
-      string )
+      Gql_field_error.t )
     result) ->
   authorize_patch_delete:
-    ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, string) result) ->
-  authorize_group_write:('ctx -> (Workspace_utils.config, string) result) ->
-  authorize_group_delete:('ctx -> (Workspace_utils.config, string) result) ->
+    ('ctx -> (Workspace_utils.config * Patchbay_toml.caller, Gql_field_error.t) result) ->
+  authorize_group_write:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
+  authorize_group_delete:('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_keeper_group_assign:
-    ('ctx -> (Workspace_utils.config, string) result) ->
+    ('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_cover_generate:
-    ('ctx -> (Workspace_utils.config, string) result) ->
+    ('ctx -> (Workspace_utils.config, Gql_field_error.t) result) ->
   authorize_dock:
     ('ctx ->
     ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller
       * Keeper_access.caller,
-      string )
+      Gql_field_error.t )
     result) ->
   authorize_dock_targets:
     ('ctx ->
     ( Workspace_utils.config * Lane_addon_sources.access * Patchbay_toml.caller,
-      string )
+      Gql_field_error.t )
     result) ->
   authorize_draft:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
   authorize_reseat:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
   authorize_cable_passages:
-    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, string) result) ->
-  ('ctx, unit) Graphql.Schema.field list * ('ctx, unit) Graphql.Schema.field list
+    ('ctx -> (Workspace_utils.config * Lane_addon_sources.access, Gql_field_error.t) result) ->
+  ('ctx, unit) Gql_field_error.Schema.field list * ('ctx, unit) Gql_field_error.Schema.field list
 (** Construct the [Query] fields ([patchbay], [patchbayDock],
     [patchbayDockTargets], [patchbayDraft], [patchbayReseat],
     [patchbayCablePassages]) and the six
@@ -102,4 +102,4 @@ val make_fields :
     It also says, for each line that added a row to a Keeper's queue, whether
     the queue holds the row at the time of the call.
     Must be invoked exactly once at top level when constructing the schema so
-    every [Graphql.Schema.add_type] union registration executes once. *)
+    every [Gql_field_error.Schema.add_type] union registration executes once. *)

@@ -1,0 +1,32 @@
+(** Typed GraphQL field errors and the synchronous MASC GraphQL schema module.
+
+    Every GraphQL resolver in MASC uses {!Schema}, instantiated once via
+    {!Graphql_schema.Make} with {!t} as its [field_error]. Caller authorization
+    denials return {!Forbidden}, which serializes with
+    [extensions = { "code": "FORBIDDEN" }] while preserving the exact error
+    message text; every other resolver failure returns {!Failed}, which emits
+    no [extensions] object.
+
+    See [docs/rfc/RFC-graphql-denial-has-a-code.md]. *)
+
+type t =
+  | Forbidden of string
+      (** The caller's role, capability set, principal class, or per-Keeper
+          read/ownership check rejected the field. *)
+  | Failed of string
+      (** Server misconfiguration, input validation, query budget, or backing
+          store/I/O failure. *)
+
+val forbidden : string -> t
+val failed : string -> t
+
+val message_of_field_error : t -> string
+val extensions_of_field_error : t -> (string * Yojson.Basic.t) list option
+
+module Schema : sig
+  include
+    Graphql_intf.Schema
+      with type 'a Io.t = 'a
+       and type 'a Io.Stream.t = 'a Seq.t
+       and type field_error = t
+end

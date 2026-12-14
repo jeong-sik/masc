@@ -42,6 +42,11 @@ import {
   type HitlSourceStatusMap,
 } from '../../shell/shell-state'
 import type { ReviewObservation } from '../../lib/review-observation'
+import {
+  isRuntimeAccountsGqlUrl,
+  runtimeAccountsForbiddenGqlBody,
+  runtimeAccountsGqlBody,
+} from '../../test-support/runtime-accounts-graphql'
 import { PulseWorkspace } from './index'
 import { ROUTE } from '../../routes/paths'
 import { REFRESH_BUSY_LABEL, REFRESH_MIN_BUSY_MS } from '../../components/primitives/refresh-button'
@@ -641,13 +646,9 @@ describe('PulseWorkspace DOM Integration', () => {
         ]))
         return json({ ...doc, lanes: [{ id: 'main', declared: true, runtime_ids: doc.runtimes.map((rt) => rt.id) }] })
       }
-      if (url.includes('/api/v1/runtime/accounts')) {
+      if (isRuntimeAccountsGqlUrl(url)) {
         const now = Math.floor(Date.now() / 1000)
-        return json({
-          generated_at_iso: '2026-12-03T00:00:00Z',
-          source: 'runtime.toml',
-          provider_usage_windows_since: now - 3600,
-          provider_usage_windows: [
+        return json(runtimeAccountsGqlBody([
             {
               scope: 'provider:openrouter',
               credential_source: { kind: 'env', name: 'OPENROUTER_API_KEY' },
@@ -689,8 +690,7 @@ describe('PulseWorkspace DOM Integration', () => {
               state: 'not_reported_since_start',
               windows: [],
             },
-          ],
-        })
+          ], now - 3600))
       }
       if (url.startsWith('/graphql') && url.includes('PulseDataRuntimeMetricsQuery')) {
         return json({
@@ -891,8 +891,8 @@ describe('PulseWorkspace DOM Integration', () => {
           assignments: [],
         })
       }
-      if (path.includes('/api/v1/runtime/accounts')) {
-        return json({ generated_at_iso: '2026-12-02T00:00:00Z', source: 'runtime.toml', provider_usage_windows_since: 1_795_200_000, provider_usage_windows: [] })
+      if (isRuntimeAccountsGqlUrl(path)) {
+        return json(runtimeAccountsGqlBody([], 1_795_200_000))
       }
       if (path.startsWith('/graphql') && path.includes('PulseDataRuntimeMetricsQuery')) {
         return json({
@@ -1195,7 +1195,7 @@ describe('PulseWorkspace DOM Integration', () => {
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataRuntimeMetricsQuery'))).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
-    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/accounts'))).toBe(false)
+    expect(requestedUrls.some((u) => isRuntimeAccountsGqlUrl(u) || u.includes('/api/v1/runtime/accounts'))).toBe(false)
     expect(requestedUrls.some((u) => u.includes('/api/v1/dashboard/provider-usage-history'))).toBe(false)
     const parts = view.container.querySelectorAll('[data-testid="pulse-quotas-line"] [data-part]')
     expect(Array.from(parts, (el) => el.getAttribute('data-part'))).toEqual(['open_turns'])
@@ -1663,8 +1663,8 @@ describe('PulseWorkspace DOM Integration', () => {
     if (url.includes('/api/v1/auth/whoami')) {
       return json({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
     }
-    if (url.includes('/api/v1/runtime/accounts')) {
-      return json({ error: ACCOUNTS_REFUSAL }, 403)
+    if (isRuntimeAccountsGqlUrl(url)) {
+      return json(runtimeAccountsForbiddenGqlBody(ACCOUNTS_REFUSAL))
     }
     if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
     return json({ keepers: [], points: [], tree: [], posts: [], data: {} })

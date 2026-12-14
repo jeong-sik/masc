@@ -1,4 +1,4 @@
-module Schema = Graphql.Schema
+module Schema = Gql_field_error.Schema
 module Arg = Schema.Arg
 module Comment_id_map = Map.Make (String)
 module Comment_id_set = Set.Make (String)
@@ -1448,7 +1448,7 @@ let make_fields ~authorize =
                 match
                   resolve_hearth_filter ~reader:auth.reader ~hearth ~sub_board
                 with
-                | Error msg -> Error msg
+                | Error msg -> Error (Gql_field_error.Failed msg)
                 | Ok Filter_empty_sub_board ->
                     Ok
                       {

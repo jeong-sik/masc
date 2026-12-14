@@ -2577,7 +2577,7 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertFalse(self.store.signal_pending(original["id"]))
         self.assertEqual(await self._pump_invitations(), [])
 
-    async def _attempt_prepared_wake(self, exit_code):
+    async def _attempt_prepared_wake(self, exit_code, *, response=b"\n000"):
         import patchbay_signal
         from worker import deliver_signal
 
@@ -2588,7 +2588,7 @@ models = ["runtime", "eleven_flash_v2_5"]
             returncode = exit_code
 
             async def communicate(self, _config):
-                return b"\n000", b""
+                return response, b""
 
         with (patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32),
               patch.object(patchbay_signal.shutil, "which", return_value="curl"),
@@ -2607,6 +2607,33 @@ models = ["runtime", "eleven_flash_v2_5"]
         shared, = await self._pump_invitations()
         self.assertEqual(shared.args[3], "cue")
         self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+
+    async def test_prepared_wake_repeated_local_failures_can_still_switch_at_airtime(self):
+        self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
+        await self._question_during_music()
+        for _ in range(MAX_SIGNAL_ATTEMPTS):
+            sid = await self._attempt_prepared_wake(7)
+            self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?", (sid,)).fetchone()[0]
+        self.assertFalse(self.store.signal_pending(sid))
+        self.assertLess(self.now, self.store.current_segment("main")["ends_at"])
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_partial_http_receipt_never_reopens_routing(self):
+        original_turn = await self._question_during_music()
+        original = await self._attempt_prepared_wake(0, response=b'{"state":\n202')
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(original))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=original_turn["panel_ask"]["ask_id"])
+        await self._restart_for_panel(connected=True)
+        self.now += 1
+        self.assertEqual(await self._pump_invitations(), [])
 
     async def test_prepared_wake_connection_refused_cannot_erase_an_earlier_timeout(self):
         await self._question_during_music()

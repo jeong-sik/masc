@@ -18,7 +18,10 @@ masc-exec-shim-licenses-linux-<arch>.tar.gz:
 musl that linked the shim. No Alpine package installs musl's COPYRIGHT, so it
 is read from the release tarball Alpine builds musl-dev from. MUSL_SOURCES
 pins that tarball by the sha512 Alpine's APKBUILD records for each exact
-upstream version; a musl it does not name stops the packaging.
+upstream version; a musl it does not name stops the packaging. MUSL_SOURCE_URLS
+names where that tarball is read: the release host, then the mirrors that serve
+the same bytes. Each is tried in turn until one has the pinned sha512, so one
+unreachable host stops no release.
 
 `verify` runs in the release job on the assembled assets. A missing archive, a
 notice that packages.json lists but the archive lacks, a member nothing lists,
@@ -54,6 +57,13 @@ MUSL_NOTICE = "licenses/musl/COPYRIGHT"
 MUSL_PACKAGE = "musl-dev"
 INSTALLED_MUSL = re.compile(r"musl-dev-(?P<version>[0-9]+(?:\.[0-9]+)+)-r[0-9]+")
 MUSL_RELEASE_URL = "https://musl.libc.org/releases/musl-{version}.tar.gz"
+# The tarball Alpine's musl APKBUILD names, kept below the branch of the builder's
+# base image (scripts/remote-ssh/Dockerfile.shim-builder), and Debian's copy of it.
+# Both served bytes with the pinned sha512 on 2026-12-14; the pin is what keeps a
+# mirror from being trusted on its own.
+MUSL_DISTFILES_URL = "https://distfiles.alpinelinux.org/distfiles/v3.23/musl-{version}.tar.gz"
+MUSL_DEBIAN_URL = "https://deb.debian.org/debian/pool/main/m/musl/musl_{version}.orig.tar.gz"
+MUSL_SOURCE_URLS = (MUSL_RELEASE_URL, MUSL_DISTFILES_URL, MUSL_DEBIAN_URL)
 FETCH_TIMEOUT_S = 120
 # scripts/collect-ocaml-notices.py ships only paths in this alphabet.
 MEMBER_PATH = re.compile(r"[A-Za-z0-9_.+-]+(?:/[A-Za-z0-9_.+-]+)*")
@@ -161,19 +171,24 @@ def musl_notice(run: Run, fetch: Fetch, sources: Mapping[str, str]) -> MuslNotic
     if expected is None:
         return Refused((f"{package} is linked, but MUSL_SOURCES pins no musl {version} release tarball; "
                         "add the sha512 that Alpine's APKBUILD for it records",))
-    url = MUSL_RELEASE_URL.format(version=version)
-    archive = fetch(url)
-    if isinstance(archive, Refused):
-        return archive
-    actual = hashlib.sha512(archive).hexdigest()
-    if actual != expected:
-        return Refused((f"{url} has sha512 {actual}, but MUSL_SOURCES pins {expected}",))
-    data = tar_member(archive, f"musl-{version}/COPYRIGHT")
-    if isinstance(data, Refused):
-        return data
-    if not data.strip():
-        return Refused((f"musl-{version}/COPYRIGHT in {url} is empty",))
-    return MuslNotice(package, url, expected, data)
+    refused: list[str] = []
+    for template in MUSL_SOURCE_URLS:
+        url = template.format(version=version)
+        archive = fetch(url)
+        if isinstance(archive, Refused):
+            refused.extend(archive.reasons)
+            continue
+        actual = hashlib.sha512(archive).hexdigest()
+        if actual != expected:
+            refused.append(f"{url} has sha512 {actual}, but MUSL_SOURCES pins {expected}")
+            continue
+        data = tar_member(archive, f"musl-{version}/COPYRIGHT")
+        if isinstance(data, Refused):
+            return data
+        if not data.strip():
+            return Refused((f"musl-{version}/COPYRIGHT in {url} is empty",))
+        return MuslNotice(package, url, expected, data)
+    return Refused(tuple(refused))
 
 
 def write_archive(stage: Path, output: Path) -> None:

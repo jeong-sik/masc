@@ -153,7 +153,7 @@ let of_exchange_error : Oidc_slack_exchange.error -> t = function
 ;;
 
 let of_callback_error = function
-  | Flow.Transaction_refused (_ : Oidc_login_transaction.open_error) | Flow.Refused_at_slack -> Not_finished
+  | Flow.Refused_at_slack -> Not_finished
   | Flow.Zone_uncertain (_ : Authz_zone.uncertain) -> Unavailable
   | Flow.Not_bound unbound -> of_unbound unbound
   | Flow.Exchange_failed error -> of_exchange_error error

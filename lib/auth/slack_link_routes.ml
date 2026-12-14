@@ -21,17 +21,18 @@ type t =
   ; slack : slack option
   }
 
-let page_path = "/auth/slack/link"
+let page_path = Page.page_path
 let start_path = page_path ^ "/start"
 let callback_path = page_path ^ "/callback"
 let unlink_path = page_path ^ "/unlink"
 let links_path = "/api/v1/auth/slack-links"
 let team_member = "team"
+let return_member = "return"
+let dashboard_return = "dashboard"
 let link_id_member = "link_id"
 
 let page_routes =
-  { Page.page = page_path
-  ; start = start_path
+  { Page.start = start_path
   ; unlink = unlink_path
   ; links = links_path
   ; team_member
@@ -70,22 +71,49 @@ let list t request =
 
 (* ---- the start ---- *)
 
+let start_shape =
+  {|the body is not {} with an optional "team": "<Slack team id>" and "return": "dashboard"|}
+;;
+
+let named members name =
+  List.filter_map
+    (fun (key, value) -> if String.equal key name then Some value else None)
+    members
+;;
+
+(* The team and the screen to return to, each named once at most. A return
+   that is not the dashboard is refused, not read as the page: a client that
+   names a screen this server does not know is told so, as a member it does
+   not know is. *)
 let start_request body =
   match Yojson.Safe.from_string body with
   | exception Yojson.Json_error (_ : string) -> Error "the body is not JSON"
-  | `Assoc [] -> Ok None
-  | `Assoc [ (name, `String team) ] when String.equal name team_member ->
-    Result.map_error
-      (fun error -> "the team is refused: " ^ Authz_id.error_to_string error)
-      (Result.map Option.some (Authz_types.Slack_team_id.of_string team))
+  | `Assoc members
+    when List.for_all
+           (fun (name, (_ : Yojson.Safe.t)) ->
+             String.equal name team_member || String.equal name return_member)
+           members ->
+    let* team =
+      match named members team_member with
+      | [] -> Ok None
+      | [ `String team ] ->
+        Result.map_error
+          (fun error -> "the team is refused: " ^ Authz_id.error_to_string error)
+          (Result.map Option.some (Authz_types.Slack_team_id.of_string team))
+      | [ (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ]
+      | _ :: _ :: _ -> Error start_shape
+    in
+    let* return_to =
+      match named members return_member with
+      | [] -> Ok T.Slack_link.Page
+      | [ `String label ] when String.equal label dashboard_return -> Ok T.Slack_link.Dashboard
+      | [ `String (_ : string) ] -> Error {|the return is not "dashboard"|}
+      | [ (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `Assoc _ | `List _) ]
+      | _ :: _ :: _ -> Error start_shape
+    in
+    Ok (team, return_to)
   | `Assoc _ | `Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _ ->
-    Error {|the body is not {} or {"team": "<Slack team id>"}|}
-;;
-
-let return_path =
-  match T.Local_path.of_string page_path with
-  | Some path -> path
-  | None -> T.Local_path.root
+    Error start_shape
 ;;
 
 let start t request ~body =
@@ -97,7 +125,7 @@ let start t request ~body =
      | Ok ((_ : Bs.Cookie.t), { Bs.user_id; session_id; expires_at_ms = _ }) ->
        (match start_request body with
         | Error text -> refused R.Bad_request_400 text
-        | Ok team ->
+        | Ok (team, return_to) ->
           (match
              Flow.start
                t.login.R.transactions
@@ -106,7 +134,7 @@ let start t request ~body =
                ~person:user_id
                ~session:session_id
                ~team
-               ~return_to:return_path
+               ~return_to
            with
            | Error T.Too_long -> refused R.Internal_error_500 "the link does not fit its cookie"
            | Ok { Flow.sealed; authorization_url } ->
@@ -169,7 +197,7 @@ let browser_person (login : R.t) ~now_ms = function
    does). *)
 let callback_failure error =
   (match error with
-   | Flow.Transaction_refused (_ : T.open_error) | Flow.Refused_at_slack -> ()
+   | Flow.Refused_at_slack -> ()
    | Flow.Zone_uncertain (_ : Authz_zone.uncertain)
    | Flow.Not_bound (_ : Flow.unbound)
    | Flow.Exchange_failed (_ : Oidc_slack_exchange.error)
@@ -178,14 +206,16 @@ let callback_failure error =
   Failure.of_callback_error error
 ;;
 
+(* A refusal before the transaction opens goes back to the page: nothing
+   says which screen the link started from. *)
 let callback t ~transaction_cookie ~session_cookie ~query =
-  let completed =
+  let opened =
     let* { client; cache } = Option.to_result ~none:Failure.Not_configured t.slack in
     let* sealed, state, answer = read_callback ~transaction_cookie ~query in
     let login = t.login in
     let* browser = browser_person login ~now_ms:(R.ms_of (login.R.now ())) session_cookie in
     Result.map_error
-      callback_failure
+      (fun (_ : T.open_error) -> Failure.Not_finished)
       (Flow.callback
          ~get:login.R.get
          ~post:login.R.post
@@ -201,9 +231,10 @@ let callback t ~transaction_cookie ~session_cookie ~query =
          answer)
   in
   let answer =
-    match completed with
-    | Error failure -> Page.refused page_routes failure
-    | Ok { Flow.return_to } -> Page.linked ~return_to
+    match opened with
+    | Error failure -> Page.refused ~back:T.Slack_link.Page failure
+    | Ok { Flow.return_to; linked = Ok () } -> Page.linked ~return_to
+    | Ok { Flow.return_to; linked = Error error } -> Page.refused ~back:return_to (callback_failure error)
   in
   { answer with R.headers = answer.R.headers @ [ "set-cookie", Q.clear_transaction_cookie ] }
 ;;

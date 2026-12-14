@@ -104,21 +104,26 @@ let read_keeper_metas ?profile_snapshot config =
   let all_read_names =
     sorted_unique_strings (catalog_names @ declared_names @ owner_names)
   in
-  let reads =
+  (* A worker may observe hundreds of names. Hand off the blocking
+     reads together, with cancellation between files. Name discovery
+     and profile interpretation remain on the calling fiber. *)
+  let read_all ~check =
     List.fold_left
       (fun acc meta_name ->
-         String_map.add meta_name (Keeper_meta_store.read_meta config meta_name) acc)
+         check ();
+         let meta_read = Keeper_meta_store.read_meta config meta_name in
+         check ();
+         String_map.add meta_name { meta_name; meta_read } acc)
       String_map.empty
       all_read_names
   in
-  let read meta_name =
-    let meta_read =
-      match String_map.find_opt meta_name reads with
-      | Some meta_read -> meta_read
-      | None -> Keeper_meta_store.read_meta config meta_name
-    in
-    { meta_name; meta_read }
+  let reads =
+    if Executor_pool_ref.in_worker_context () && not (List.is_empty all_read_names)
+    then Eio_guard.run_in_systhread_with_cancel_check ~label:__FUNCTION__ read_all
+    else read_all ~check:Fun.id
   in
+  (* Each of the three lists is a subset of [all_read_names]. *)
+  let read meta_name = String_map.find meta_name reads in
   let catalog_metas = List.map read catalog_names in
   let declared_metas = List.map read declared_names in
   let owner_metas = List.map read owner_names in
@@ -1316,15 +1321,13 @@ let keeper_fleet_safety_health_json
   in
   let executable_names = execution_snapshot.executable_names in
   let executable_count = List.length executable_names in
-  let fallback_running_names =
-    match reaction_capacity_names with
-    | Some names -> sorted_unique_strings names
-    | None -> running_keeper_names ?base_path:runtime_base_path ()
-  in
   let running_names =
     match phase_snapshot with
     | Some snapshot -> snapshot.running_names
-    | None -> fallback_running_names
+    | None ->
+      (match reaction_capacity_names with
+       | Some names -> sorted_unique_strings names
+       | None -> running_keeper_names ?base_path:runtime_base_path ())
   in
   let recovering_names =
     match phase_snapshot with

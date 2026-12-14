@@ -9,6 +9,7 @@ type protocol =
   | Discord_v1
   | Linear_v1
   | Hmac_sha256_v1
+  | Vercel_v1
   | Bearer_v1
 val protocol_to_string : protocol -> string
 val protocol_of_string : string -> (protocol, string) result

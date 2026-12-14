@@ -89,6 +89,10 @@ val verify_mac : inbound -> message:string -> mac:string -> bool
 (** Constant-time comparison with the raw HMAC-SHA256 digest (32 bytes). *)
 val verify_hex_mac : inbound -> message:string -> hex:string -> bool
 (** Constant-time comparison with the lowercase hex HMAC-SHA256 digest (64 chars). *)
+val verify_vercel : inbound -> message:string -> hex:string -> bool
+(** Verify Vercel's body signature only on an inbound [Vercel_v1] binding.
+    Other protocols never fall back to Vercel's HMAC-SHA1 algorithm. *)
+
 val verify_token : inbound -> candidate:string -> bool
 (** Constant-time comparison with the resolved shared token. *)
 val mac : outbound -> message:string -> string

@@ -90,7 +90,7 @@ let payload ~protocol ~body =
   match protocol with
   | Config.Masc_v1 -> Result.map (fun event -> event.payload) (masc_envelope body)
   | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1 | Config.Slack_v1
-  | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Bearer_v1 ->
+  | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1 ->
       parse_body body
 
 let slack_challenge ~protocol data =
@@ -102,7 +102,7 @@ let slack_challenge ~protocol data =
        | _ -> None)
   | Config.Slack_v1, (`Null | `Bool _ | `Int _ | `Intlit _ | `Float _ | `String _ | `List _)
   | (Config.Masc_v1 | Config.Standard_v1 | Config.Github_v1 | Config.Stripe_v1
-     | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Bearer_v1), _ ->
+     | Config.Discord_v1 | Config.Linear_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1), _ ->
       None
 
 let payload_result result = Result.map_error (fun why -> Invalid_payload why) result
@@ -126,10 +126,25 @@ let timestamp_ms_in_window ~now ~tolerance ms =
   Float.is_finite now && ms >= 0L
   && Float.abs (Float.floor now -. (Int64.to_float ms /. 1000.)) <= float_of_int tolerance
 
+(* Svix delivers either its branded names or the Standard Webhooks names.
+   A single delivery must use one complete family. Do not splice them. *)
+let standard_headers headers =
+  let present prefix =
+    List.exists (fun field -> header_values (prefix ^ field) headers <> [])
+      ["id"; "timestamp"; "signature"]
+  in
+  let* prefix = match present "webhook-", present "svix-" with
+    | true, false -> Ok "webhook-"
+    | false, true -> Ok "svix-"
+    | false, false | true, true -> Error Invalid_authentication
+  in
+  let* id = one_header (prefix ^ "id") headers in
+  let* timestamp = one_header (prefix ^ "timestamp") headers in
+  let* signatures = one_header (prefix ^ "signature") headers in
+  Ok (id, timestamp, signatures)
+
 let verify_standard inbound ~now ~tolerance headers body =
-  let* delivery_id = one_header "webhook-id" headers in
-  let* timestamp = one_header "webhook-timestamp" headers in
-  let* signatures = one_header "webhook-signature" headers in
+  let* delivery_id, timestamp, signatures = standard_headers headers in
   if not (valid_standard_id delivery_id && timestamp_in_window ~now ~tolerance timestamp)
   then Error Invalid_authentication
   else
@@ -233,13 +248,32 @@ let verify_linear inbound ~now ~tolerance headers body =
     in
     Ok {delivery_id; payload=data}
 
+(* The Vercel profile signs the raw body. Only the recorded JSON event
+   can supply its identity. Older entries without an id use the body digest. *)
+let verify_vercel inbound headers body =
+  let* signature = one_header "x-vercel-signature" headers in
+  if not (Binding.verify_vercel inbound ~message:body ~hex:signature) then Error Invalid_authentication
+  else
+    let* data = payload_result (parse_body body) in
+    let delivery_id = match json_string_field data "id" with
+      | Some id -> id
+      | None -> "vercel:" ^ body_fingerprint body
+    in
+    Ok {delivery_id; payload=data}
+
 let verify_hmac_sha256 inbound headers body =
   let* raw_sig =
-    first_auth_header
-      ["x-signature-256"; "x-hub-signature-256"; "x-webhook-signature";
-       "x-shopify-hmac-sha256"; "x-vercel-signature"; "x-sentry-hook-signature";
-       "linear-signature"; "x-signature"]
-      headers
+    match header_values "sentry-hook-signature" headers, header_values "x-sentry-hook-signature" headers with
+    | _ :: _, _ :: _ -> Error Invalid_authentication
+    | _ :: _, [] -> one_header "sentry-hook-signature" headers
+    | [], _ ->
+        (* Keep the existing custom SHA256 header aliases. Native Vercel
+           deliveries have their own explicitly selected inbound profile. *)
+        first_auth_header
+          ["x-signature-256"; "x-hub-signature-256"; "x-webhook-signature";
+           "x-shopify-hmac-sha256"; "x-vercel-signature"; "x-sentry-hook-signature";
+           "linear-signature"; "x-signature"]
+          headers
   in
   let candidate =
     match strip_prefix_ci ~prefix:"sha256=" raw_sig with
@@ -304,10 +338,11 @@ let authenticate ~inbound ~now ~headers ~body =
   | Config.Stripe_v1, Some tolerance -> verify_stripe inbound ~now ~tolerance headers body
   | Config.Slack_v1, Some tolerance -> verify_slack inbound ~now ~tolerance headers body
   | Config.Linear_v1, tolerance -> verify_linear inbound ~now ~tolerance headers body
+  | Config.Vercel_v1, None -> verify_vercel inbound headers body
   | Config.Hmac_sha256_v1, None -> verify_hmac_sha256 inbound headers body
   | Config.Bearer_v1, None -> verify_bearer inbound headers body
   | Config.Discord_v1, (None | Some _)
-  | (Config.Masc_v1 | Config.Github_v1 | Config.Hmac_sha256_v1 | Config.Bearer_v1), Some _
+  | (Config.Masc_v1 | Config.Github_v1 | Config.Hmac_sha256_v1 | Config.Vercel_v1 | Config.Bearer_v1), Some _
   | (Config.Standard_v1 | Config.Stripe_v1 | Config.Slack_v1), None ->
       Error Invalid_authentication
 
@@ -460,6 +495,7 @@ let encode ~outbound ~now ~delivery_id ~payload =
       let* body = json_body payload in
       let sig_hex = Binding.hex_mac outbound ~message:body in
       Ok {body; headers=["Linear-Signature", sig_hex; "Linear-Delivery", delivery_id] @ headers}
+  | Config.Vercel_v1 -> Error "vercel_v1 is inbound-only"
   | Config.Hmac_sha256_v1 when valid_id delivery_id ->
       let* body = json_body payload in
       let sig_hex = Binding.hex_mac outbound ~message:body in

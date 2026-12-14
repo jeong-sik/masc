@@ -5,6 +5,7 @@ import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { KeeperConfigTab } from './keeper-config-tab'
 import { NO_RUNTIME_ASSIGNMENT_LABEL } from '../runtime/runtime-target-select'
 import { resourceCache } from '../../core/resource-cache'
@@ -1044,8 +1045,8 @@ describe('KeeperConfigTab runtime picker', () => {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       if (url.includes('/api/v1/config/schema')) return envelope(schema)
-      if (url.includes('/api/v1/runtime/resolved')) {
-        return json({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return json(runtimeResolvedGqlBody({
           config_path: '/workspace/.masc/config/runtime.toml',
           default_route: 'runtime-a',
           default_runtime: null,
@@ -1053,7 +1054,7 @@ describe('KeeperConfigTab runtime picker', () => {
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] },
           assignments: [],
-        })
+        }))
       }
       return json({})
     }))

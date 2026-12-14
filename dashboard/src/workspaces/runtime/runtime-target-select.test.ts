@@ -3,6 +3,7 @@ import { html } from '../../lib/html'
 import { cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { resourceCache } from '../../core/resource-cache'
+import { runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { NOTHING_ANSWERED_NOTICE, NO_RUNTIME_ASSIGNMENT_LABEL, RuntimeTargetSelect } from './runtime-target-select'
 
 const json = (data: unknown, status = 200) =>
@@ -62,7 +63,7 @@ describe('RuntimeTargetSelect', () => {
     const gate: { release: (() => void) | null } = { release: null }
     vi.stubGlobal('fetch', vi.fn(async () => {
       await new Promise<void>((resolve) => { gate.release = resolve })
-      return json(document)
+      return json(runtimeResolvedGqlBody(document))
     }))
     const view = drawSelect('rt-a')
     const select = view.getByLabelText('runtime') as HTMLSelectElement
@@ -82,7 +83,7 @@ describe('RuntimeTargetSelect', () => {
   })
 
   it('does not offer a runtime that is not known to answer', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json(document)))
+    vi.stubGlobal('fetch', vi.fn(async () => json(runtimeResolvedGqlBody(document))))
     const view = drawSelect('')
     const select = view.getByLabelText('runtime') as HTMLSelectElement
 
@@ -94,7 +95,7 @@ describe('RuntimeTargetSelect', () => {
   // reads verified until a runtime is called. The field says why it offers
   // nothing instead of showing an empty select.
   it('says why when nothing is known to answer', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => json({ ...document, runtimes: [runtime('rt-a', 'blocked')] })))
+    vi.stubGlobal('fetch', vi.fn(async () => json(runtimeResolvedGqlBody({ ...document, runtimes: [runtime('rt-a', 'blocked')] }))))
     const view = drawSelect('')
     const select = view.getByLabelText('runtime') as HTMLSelectElement
 

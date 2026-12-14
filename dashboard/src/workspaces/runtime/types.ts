@@ -38,6 +38,7 @@ import {
   type LaneRunsResponse,
 } from '../../api/dashboard-exact-lane-runs'
 import { holdsCallsBack } from './standing-view'
+import { fetchRuntimeResolvedRelay } from './runtime-resolved-relay'
 import type {
   RuntimeProviderAdmission,
   STANDING_CAUSES,
@@ -334,15 +335,14 @@ export const RUNTIME_RESOLVED_TOPICS: readonly string[] = [
   'config',
 ]
 
-/** GET /api/v1/runtime/resolved decoded at the boundary. A payload the schema
- *  rejects arrives as a decode error, not as a partly read value. The Quotas
- *  and Lanes tabs share the `runtime:resolved` cache entry, so both load it
- *  through this one function. */
+/** `Query.runtimeResolved` decoded at the boundary. A payload the mapper
+ *  rejects arrives as a decode error, not as a partly read value. The Quotas,
+ *  Lanes, Pulse, and Keeper runtime picker views share the `runtime:resolved`
+ *  cache entry, so every caller loads it through this one function. */
 export async function loadRuntimeResolved(
   signal: AbortSignal,
 ): Promise<Result<RuntimeResolvedPayload, ApiError>> {
-  const { parseRuntimeResolvedResponse } = await import('../../api/schemas/runtime-resolved')
-  return apiGet('/api/v1/runtime/resolved', { signal, decode: parseRuntimeResolvedResponse })
+  return fetchRuntimeResolvedRelay(signal)
 }
 
 /** One page of GET /api/v1/dashboard/exact-lane-runs, every run kind decoded. */

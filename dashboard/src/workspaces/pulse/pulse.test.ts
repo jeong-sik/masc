@@ -20,6 +20,7 @@ import {
   keeperToolApprovalsData,
   type KeeperToolApprovalWaitFields,
 } from '../../test-support/keeper-tool-approvals'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import {
   buildAttentionQueue,
   buildCompanyFleetGroups,
@@ -632,14 +633,14 @@ describe('PulseWorkspace DOM Integration', () => {
           },
         })
       }
-      if (url.includes('/api/v1/runtime/resolved')) {
+      if (isRuntimeResolvedGqlUrl(url)) {
         // The runtimes the accounts below list, all on one Keeper lane.
         const doc = resolvedFor(accountsOf([
           { scope: 'provider:openrouter', runtime_ids: ['openrouter.claude'], credential_state: 'configured', providers: [{ id: 'openrouter', display_name: 'OpenRouter' }], state: 'not_reported_since_start', windows: [] },
           { scope: 'provider:openai', runtime_ids: ['openai.gpt-5'], credential_state: 'configured', providers: [{ id: 'openai', display_name: 'OpenAI' }], state: 'not_reported_since_start', windows: [] },
           { scope: 'provider:xai', runtime_ids: ['xai.grok'], credential_state: 'missing', providers: [{ id: 'xai', display_name: 'xAI' }], state: 'not_reported_since_start', windows: [] },
         ]))
-        return json({ ...doc, lanes: [{ id: 'main', declared: true, runtime_ids: doc.runtimes.map((rt) => rt.id) }] })
+        return json(runtimeResolvedGqlBody({ ...doc, lanes: [{ id: 'main', declared: true, runtime_ids: doc.runtimes.map((rt) => rt.id) }] }))
       }
       if (url.includes('/api/v1/runtime/accounts')) {
         const now = Math.floor(Date.now() / 1000)
@@ -880,8 +881,8 @@ describe('PulseWorkspace DOM Integration', () => {
       if (path.startsWith('/graphql') && path.includes('PulseDataKeeperAsksQuery')) {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
       }
-      if (path.includes('/api/v1/runtime/resolved')) {
-        return json({
+      if (isRuntimeResolvedGqlUrl(path)) {
+        return json(runtimeResolvedGqlBody({
           generated_at: '2026-12-02T00:00:00Z',
           config_path: 'config/runtime.toml',
           default_runtime_id: 'openai.gpt5',
@@ -889,7 +890,7 @@ describe('PulseWorkspace DOM Integration', () => {
           lanes: [],
           runtimes: [],
           assignments: [],
-        })
+        }))
       }
       if (path.includes('/api/v1/runtime/accounts')) {
         return json({ generated_at_iso: '2026-12-02T00:00:00Z', source: 'runtime.toml', provider_usage_windows_since: 1_795_200_000, provider_usage_windows: [] })
@@ -1221,7 +1222,7 @@ describe('PulseWorkspace DOM Integration', () => {
       if (url.startsWith('/graphql') && url.includes('PulseDataKeeperAsksQuery')) {
         return json({ data: { keeperAsks: { __typename: 'KeeperAsksList', asks: [] } } })
       }
-      if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
+      if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
       return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
     }))
     const view = render(
@@ -1323,7 +1324,7 @@ describe('PulseWorkspace DOM Integration', () => {
       if (url.startsWith('/graphql') && url.includes('PulseDataBoardPostsQuery')) {
         return json({ data: { boardPosts: { posts: [] } } })
       }
-      if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
+      if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
       if (url.includes('/api/v1/dashboard/gate')) return json({ approval_queue: [] })
       if (url.includes('/graphql')) {
         if (url.includes('pulseTaskLoopQuery')) {
@@ -1666,7 +1667,7 @@ describe('PulseWorkspace DOM Integration', () => {
     if (url.includes('/api/v1/runtime/accounts')) {
       return json({ error: ACCOUNTS_REFUSAL }, 403)
     }
-    if (url.includes('/api/v1/runtime/resolved')) return json(EMPTY_RESOLVED)
+    if (isRuntimeResolvedGqlUrl(url)) return json(runtimeResolvedGqlBody(EMPTY_RESOLVED as unknown as Record<string, unknown>))
     return json({ keepers: [], points: [], tree: [], posts: [], data: {} })
   })
 

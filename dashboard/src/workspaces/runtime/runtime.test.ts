@@ -31,6 +31,7 @@ import { currentRoute, navigate as goTo, resetRouterForTests } from '../../route
 import { refreshMusicInstallation } from '../../api/music'
 import { currentSessionEpoch } from '../../core/auth'
 import { makePlayerSession, makeSignedInSession, makeSignedOutSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { RuntimeWorkspace, type WorkspaceInspectPayload } from './index'
 import { blue, browserRack } from './addon-browser.test-fixture'
 import { ProviderAccountsTab } from '../account/provider-accounts-tab'
@@ -666,8 +667,8 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'default',
           default_runtime: null,
@@ -679,7 +680,7 @@ describe('workspaces/runtime', () => {
           ],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -814,8 +815,8 @@ describe('workspaces/runtime', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'pool-a',
           default_runtime: null,
@@ -852,7 +853,7 @@ describe('workspaces/runtime', () => {
           ],
           lanes: [{ id: 'pool-a', declared: true, runtime_ids: ['claude_sub.sonnet', 'codex_b.gpt'] }],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'wkbl-data', assignment_source: 'explicit', resolved: { kind: 'lane', id: 'pool-a' } }],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody(scopes))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -1008,8 +1009,8 @@ describe('workspaces/runtime', () => {
   it('shows Quotas to an Admin as three tabs and moves between them by path', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
       if (isGraphqlOp(url, 'SetupInventoryReadQuery')) return emptySetupInventoryGql()
@@ -1293,15 +1294,15 @@ describe('workspaces/runtime', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'default',
           default_runtime: null,
           runtimes: [],
           lanes: [{ id: 'default', declared: true, runtime_ids: ['rt-0', 'rt-1', 'rt-2'] }],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [{ keeper: 'sangsu', assignment_source: 'default', resolved: { kind: 'lane', id: 'default' } }],
-        })
+        }))
       }
       if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
         return jsonResponse({
@@ -4275,15 +4276,15 @@ describe('workspaces/runtime', () => {
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'primary',
           default_runtime: null,
           runtimes,
           lanes: [{ id: 'primary', declared: true, runtime_ids: ['rt-refused', 'rt-limited', 'rt-paused'] }],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (isGraphqlOp(url, 'LanesTabRuntimeProbeQuery')) {
         return jsonResponse({
@@ -4429,8 +4430,8 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'primary',
           default_runtime: null,
@@ -4450,7 +4451,7 @@ describe('workspaces/runtime', () => {
           }],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ error: 'admin only' }, 403)
@@ -4558,15 +4559,15 @@ describe('workspaces/runtime', () => {
           }],
         })
       }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: null,
           default_route: null,
           default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
@@ -4575,7 +4576,8 @@ describe('workspaces/runtime', () => {
     }) as typeof fetch
 
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
-    await vi.waitFor(() => expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(true))
+    await vi.waitFor(() => expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true))
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(false)
     await flushUi(30)
 
     // Worker never hits admin-only setup/inventory or runtime/config/raw
@@ -4651,15 +4653,15 @@ describe('workspaces/runtime', () => {
           },
         })
       }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: null,
           default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'disabled' })
@@ -4807,15 +4809,15 @@ describe('workspaces/runtime', () => {
       if (isGraphqlOp(url, 'RuntimeConfigRawQuery')) {
         return jsonResponse({ data: { runtimeConfigRaw: { path: '/ws/runtime.toml', sourceRevision: 'rev-1', sourceText: '' } } })
       }
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: null,
           default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
@@ -4854,15 +4856,15 @@ describe('workspaces/runtime', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'primary',
           default_runtime: null,
           runtimes: [],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/dashboard/exact-lane-runs')) {
         return jsonResponse({ runs: [], total: 0, has_more: false })
@@ -5053,9 +5055,10 @@ describe('workspaces/runtime', () => {
     })
     render(html`<${RuntimeWorkspace} subroute="quotas" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`, { container })
     await vi.waitFor(() => {
-      expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(true)
+      expect(seenUrls.some(isRuntimeResolvedGqlUrl)).toBe(true)
       expect(container.querySelector('[data-testid="runtime-quotas-tab"]')).not.toBeNull()
     })
+    expect(seenUrls.some((u) => u.includes('/api/v1/runtime/resolved'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/setup/inventory') || isGraphqlOp(u, 'SetupInventoryReadQuery'))).toBe(false)
     expect(seenUrls.some((u) => u.includes('/api/v1/runtime/config/raw') || isGraphqlOp(u, 'RuntimeConfigRawQuery'))).toBe(false)
     expect(container.querySelector('[data-testid="provider-inventory-toggle"]')).toBeNull()
@@ -5150,7 +5153,7 @@ describe('workspaces/runtime', () => {
     })
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/runtime/resolved')) {
+      if (isRuntimeResolvedGqlUrl(url)) {
         return jsonResponse({ error: 'runtime backend offline' }, 500)
       }
       if (url.startsWith('/graphql') && url.includes('ProviderAccountsReadQuery')) {
@@ -5250,8 +5253,8 @@ describe('workspaces/runtime', () => {
     const nowSec = Math.floor(Date.now() / 1000)
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml',
           default_route: 'default',
           default_runtime: null,
@@ -5279,7 +5282,7 @@ describe('workspaces/runtime', () => {
           ],
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) {
         // Each account lists the runtimes that use it: two accounts of one provider stay apart.
@@ -5372,8 +5375,8 @@ describe('workspaces/runtime', () => {
     if (url.startsWith('/api/v1/auth/whoami')) {
       return jsonResponse({ principal: { kind: 'human', id: 'acct-admin-1' }, role: whoamiRole })
     }
-    if (url.startsWith('/api/v1/runtime/resolved')) {
-      return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
+    if (isRuntimeResolvedGqlUrl(url)) {
+      return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
     }
     if (url.startsWith('/api/v1/runtime/accounts') || url.startsWith('/api/v1/dashboard/provider-usage-history')) {
       return jsonResponse({ error: ACCOUNTS_REFUSAL }, 403)
@@ -5434,11 +5437,11 @@ describe('workspaces/runtime', () => {
     let accountsDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) {
         if (accountsDown) return jsonResponse({ error: 'accounts store restarting' }, 503)
@@ -5491,12 +5494,12 @@ describe('workspaces/runtime', () => {
     let resolvedDown = false
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
+      if (isRuntimeResolvedGqlUrl(url)) {
         if (resolvedDown) return jsonResponse({ error: 'runtime document busy' }, 503)
-        return jsonResponse({
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) {
         return jsonResponse(accountsBody([account({
@@ -5539,11 +5542,11 @@ describe('workspaces/runtime', () => {
   it('says in the accounts section of the now tab that the accounts read failed, and why', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: 'runtime.toml', default_route: 'default', default_runtime: null,
           runtimes: [runtimeRow('acme.coder', 'acme')], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        })
+        }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse({ error: 'accounts body did not parse' }, 400)
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })
@@ -5660,9 +5663,9 @@ describe('workspaces/runtime', () => {
             state: 'not_reported_since_start', windows: [],
           })]))
         }
-        if (url.startsWith('/api/v1/runtime/resolved')) {
+        if (isRuntimeResolvedGqlUrl(url)) {
           resolvedReads += 1
-          return jsonResponse({
+          return jsonResponse(runtimeResolvedGqlBody({
             config_path: 'runtime.toml',
             default_route: 'default',
             default_runtime: null,
@@ -5682,7 +5685,7 @@ describe('workspaces/runtime', () => {
             }],
             lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
             exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-          })
+          }))
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
           return jsonResponse({ state: 'unavailable', reason: 'no history' })
@@ -5741,10 +5744,10 @@ describe('workspaces/runtime', () => {
             state: 'not_reported_since_start', windows: [],
           })]))
         }
-        if (url.startsWith('/api/v1/runtime/resolved')) {
+        if (isRuntimeResolvedGqlUrl(url)) {
           resolvedReads += 1
           if (down) return jsonResponse({ error: 'runtime document busy' }, 503)
-          return jsonResponse({
+          return jsonResponse(runtimeResolvedGqlBody({
             config_path: 'runtime.toml',
             default_route: 'default',
             default_runtime: null,
@@ -5755,7 +5758,7 @@ describe('workspaces/runtime', () => {
             })],
             lanes: [{ id: 'default', declared: true, runtime_ids: ['acme.coder'] }],
             exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-          })
+          }))
         }
         if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
           return jsonResponse({ state: 'unavailable', reason: 'no history' })
@@ -7179,8 +7182,8 @@ describe('workspaces/runtime', () => {
     const runtimeMetricsCalls: string[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.startsWith('/api/v1/runtime/resolved')) {
-        return jsonResponse({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ config_path: null, default_route: null, default_runtime: null, runtimes: [], lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [] }))
       }
       if (url.startsWith('/api/v1/runtime/accounts')) return jsonResponse(accountsBody([]))
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'no history' })

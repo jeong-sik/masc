@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_radio_addon import FakeVoice, MULTI_CHANNEL_TOML, _kst_ts
 from air import AirEngine
 from media_vault import MediaVault
-from models import ControlCommand, LiveConfig, PlaybackMode, SegmentKind, TrackSource
+from models import ControlCommand, LiveConfig, PlaybackMode, SegmentKind, SignalKind, TrackSource
 from store import RadioStore
 
 
@@ -333,12 +333,14 @@ class StandbyTests(unittest.IsolatedAsyncioTestCase):
         self.track(seconds=600)
         self.cue()
         await self.tick()
-        self.assertEqual((await self.tick(10))["speaker"], "station")
+        song = await self.tick(10)
+        self.assertEqual(song["speaker"], "station")
         await self.tick(1)
         await self.tick(1)
-        signals = [json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)]
-        fills = [item for item in signals if item.get("reason") == "station_fill"]
-        self.assertEqual([item["host"] for item in fills], ["host-a"])
+        calls = [json.loads(row["payload_json"]) for row in self.store.due_signals(self.now)
+                 if row["kind"] == SignalKind.BREAK_DUE]
+        self.assertEqual([(c["host"], c["track_segment_id"]) for c in calls if c["channel"] == "main"],
+                         [("host-a", song["id"])])
         self.assertEqual(self.air.realtime_status()["channels"]["main"]["idle_seconds"], 0)
 
     async def test_stop_invalidates_empty_queue_and_outstanding_offers_across_an_opening(self):

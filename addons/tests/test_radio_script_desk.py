@@ -391,6 +391,21 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.main_wakes(), [])
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
+    async def test_retained_before_auto_dj_start_calls_once_across_the_boundary(self):
+        ref = await self.draft(text="The next break.", track_id=None)
+        await self.air.tick()
+        self.retain_review(ref)
+        self.now += self.cfg_live.station.idle_spot_delay_seconds
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        wake = self.host_call()
+        payload = json.loads(wake["payload_json"])
+        self.assertEqual((payload["reason"], payload["track_segment_id"]), ("prepare_script", playing["id"]))
+        self.store.mark_signal_delivered(wake["id"], "received", self.now)
+        self.now += 1
+        await self.air.tick()
+        self.assertEqual(self.main_wakes(), [])
+
     async def test_retained_review_releases_one_track_cue_for_auto_dj_after_restart(self):
         ref = await self.draft(text="The next break.", track_id=None)
         await self.air.tick()

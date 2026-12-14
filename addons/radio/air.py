@@ -1922,62 +1922,6 @@ class AirEngine:
         waiting_for_review = active_host is not None and active_host == reviewing_host
         if waiting_for_review:
             self._clear_host_deadlines(ch.id)
-        lead = self.adaptive_pre_break_seconds(active_host, st)
-
-        if (not waiting_for_review and cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
-                and (not ch.shows or cur["ends_at"] < slot_end)
-                and not has_open_panel and not panel_just_closed and active_host and shift_row):
-            remaining = cur["ends_at"] - now
-            if remaining > 0 and (not has_queued or not self.next_break(ch, now)["script_ready"]):
-                # Start writing while the song plays. The existing pre-break
-                # boundary is a single reminder only when the script is still missing.
-                reason = "pre_break" if remaining <= lead else "prepare_script"
-                bkey = f"{reason}:{ch.id}:{key}:{cur['id']}"
-                if self._last_break_key.get(ch.id) != bkey:
-                    self._last_break_key[ch.id] = bkey
-                    if reason == "pre_break":
-                        self._pre_break_sent[ch.id] = (cur["id"], now)
-                    if reason == "pre_break" or cur["is_fill"]:
-                        self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
-                        self._host_silent_since.setdefault(ch.id, (active_host, key, now))
-                    self.store.enqueue_signal(
-                        binding=self._host_binding(active_host),
-                        kind=SignalKind.BREAK_DUE,
-                        payload={
-                            **break_context,
-                            "reason": reason,
-                            "track_segment_id": cur["id"],
-                            "remaining_seconds": int(remaining),
-                            "adaptive_lead_seconds": int(round(lead)),
-                            "tools": ["radio_status", "radio_search", "radio_speak"],
-                        },
-                        dedup_key=self.scripts.host_call_key(ch.id, active_host, bkey),
-                        coalesce_key=f"break:{ch.id}:{active_host}",
-                        now=now,
-                    )
-                elif st.break_reminder_seconds > 0 and remaining > 5.0:
-                    sent_info = self._pre_break_sent.get(ch.id)
-                    rkey = f"reminder:{ch.id}:{cur['id']}"
-                    if (sent_info is not None and sent_info[0] == cur["id"]
-                            and (now - sent_info[1]) >= st.break_reminder_seconds
-                            and self._reminder_sent_key.get(ch.id) != rkey):
-                        self._reminder_sent_key[ch.id] = rkey
-                        self.store.enqueue_signal(
-                            binding=self._host_binding(active_host),
-                            kind=SignalKind.BREAK_REMINDER,
-                            payload={
-                                **break_context,
-                                "track_segment_id": cur["id"],
-                                "reason": "pre_break_reminder",
-                                "remaining_seconds": int(remaining),
-                                "elapsed_since_wake_seconds": int(now - sent_info[1]),
-                                "tools": ["radio_status", "radio_search", "radio_speak"],
-                            },
-                            dedup_key=self.scripts.host_call_key(ch.id, active_host, rkey),
-                            coalesce_key=f"break:{ch.id}:{active_host}",
-                            now=now,
-                        )
-
         stopped = self.store.stopped_at(ch.id) if cur is None else None
         stop_grace = stopped is not None and now < stopped + st.idle_spot_delay_seconds
         started_fill = False
@@ -2046,6 +1990,64 @@ class AirEngine:
                 self._reset_host_wait(ch.id)
                 self.store.cancel_open_standby_offers(ch.id, reason="closing_covered", now=now)
             return local_action
+        # Resolve coverage first. A track that starts on this tick has the
+        # same cue and delivery ID as one already playing on the next tick.
+        lead = self.adaptive_pre_break_seconds(active_host, st)
+
+        if (cur is not None and cur["kind"] == SegmentKind.TRACK and cur["ends_at"] is not None
+                and (not ch.shows or cur["ends_at"] < slot_end)
+                and not has_open_panel and not panel_just_closed and active_host and shift_row):
+            remaining = cur["ends_at"] - now
+            if remaining > 0 and (not has_queued or not self.next_break(ch, now)["script_ready"]):
+                # Start writing while the song plays. The existing pre-break
+                # boundary is a single reminder only when the script is still missing.
+                reason = "pre_break" if remaining <= lead else "prepare_script"
+                bkey = f"{reason}:{ch.id}:{key}:{cur['id']}"
+                if self._last_break_key.get(ch.id) != bkey:
+                    self._last_break_key[ch.id] = bkey
+                    if reason == "pre_break":
+                        self._pre_break_sent[ch.id] = (cur["id"], now)
+                    if reason == "pre_break" or cur["is_fill"]:
+                        self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
+                        self._host_silent_since.setdefault(ch.id, (active_host, key, now))
+                    self.store.enqueue_signal(
+                        binding=self._host_binding(active_host),
+                        kind=SignalKind.BREAK_DUE,
+                        payload={
+                            **break_context,
+                            "reason": reason,
+                            "track_segment_id": cur["id"],
+                            "remaining_seconds": int(remaining),
+                            "adaptive_lead_seconds": int(round(lead)),
+                            "tools": ["radio_status", "radio_search", "radio_speak"],
+                        },
+                        dedup_key=self.scripts.host_call_key(ch.id, active_host, bkey),
+                        coalesce_key=f"break:{ch.id}:{active_host}",
+                        now=now,
+                    )
+                elif st.break_reminder_seconds > 0 and remaining > 5.0:
+                    sent_info = self._pre_break_sent.get(ch.id)
+                    rkey = f"reminder:{ch.id}:{cur['id']}"
+                    if (sent_info is not None and sent_info[0] == cur["id"]
+                            and (now - sent_info[1]) >= st.break_reminder_seconds
+                            and self._reminder_sent_key.get(ch.id) != rkey):
+                        self._reminder_sent_key[ch.id] = rkey
+                        self.store.enqueue_signal(
+                            binding=self._host_binding(active_host),
+                            kind=SignalKind.BREAK_REMINDER,
+                            payload={
+                                **break_context,
+                                "track_segment_id": cur["id"],
+                                "reason": "pre_break_reminder",
+                                "remaining_seconds": int(remaining),
+                                "elapsed_since_wake_seconds": int(now - sent_info[1]),
+                                "tools": ["radio_status", "radio_search", "radio_speak"],
+                            },
+                            dedup_key=self.scripts.host_call_key(ch.id, active_host, rkey),
+                            coalesce_key=f"break:{ch.id}:{active_host}",
+                            now=now,
+                        )
+
         # A request can arrive midway through a long closing song. Its
         # listener wake starts a fresh wait without a second idle reminder.
         if (ch.shows and active_host and slot_end - now <= HANDOVER_SECONDS
@@ -2057,7 +2059,7 @@ class AirEngine:
         # including across a worker restart. Keep its on-air identity.
         # An ongoing Auto DJ track with a shift uses its normal track cue above.
         in_fill = (cur is not None and cur["is_fill"]
-                   and (started_fill or cur["kind"] == SegmentKind.SPOT or not shift_row))
+                   and (cur["kind"] == SegmentKind.SPOT or not shift_row))
         needs_host = in_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)

@@ -197,14 +197,16 @@ type walk_owner =
   ```ocaml
   type t =
     | Keeper_history of { trace_id : string }
-    | One_shot of one_shot
-  and one_shot =
+    | Sessionless of sessionless
+  and sessionless =
     | Completion_review
     | Slack_guest
   ```
 
-  - 턴 로그, 이어 읽기, request start, compaction 기준점, outbox 를 쓰지 않는 갈래는 `One_shot _` 하나로 본다. `try_provider` 의 같은 모양 variant 도 같이 바꾼다. 다음 일회용 입력을 더할 때 고칠 곳이 `one_shot` 하나로 준다.
-  - 완료 검토의 미디어 검사는 `One_shot Completion_review` 에만 남는다.
+  - 턴 로그, 이어 읽기, request start, compaction 기준점, outbox 를 쓰지 않는 갈래는 `Sessionless _` 하나로 본다. `try_provider` 의 같은 모양 variant 도 같이 바꾼다. 다음 일회용 입력을 더할 때 고칠 곳이 `sessionless` 하나로 준다. 이름을 `One_shot` 으로 하지 않는 것은 walk owner `One_shot_walk` 와 헷갈리기 때문이다(`One_shot_walk` 아래에서 `Keeper_history` 입력도 돈다).
+  - 완료 검토의 미디어 검사는 `Sessionless Completion_review` 에만 남는다.
+  - 세션 기록이 없는 입력은 줄이기 재시도가 없다. 한도를 넘으면 크기 거절로 끝난다. 그래서 넣는 양은 부르는 쪽이 묶는다(§3.5).
+  - 입력 종류가 walk 를 격리하지는 않는다. 격리는 임시 `base_path` 와 일회용 이름이 한다. 그래서 `Sessionless Slack_guest` 를 만드는 곳은 손님 walk 실행기 하나다.
 - 부르는 모양:
   - `run_named` 를 직접 부른다. `initial_messages` 를 넘기기 위해서다.
   - `~base_path`: walk 마다 만드는 임시 폴더. walk 의 switch 가 끝나면 지운다.
@@ -259,7 +261,8 @@ end
 - DM 은 DM 채널 하나를 대화 하나로 본다. DM 은 손님과 Keeper 둘만의 대화라, 메시지마다 새 대화를 만들면 앞 말을 잊는다.
 - 자리: `<base>/.masc/keepers/<keeper>/slack-guests/conversations/<key 의 sha256 앞 16자>.jsonl`. 한 줄은 `{role, text, ts}` 다.
 - 같은 대화의 walk 는 한 번에 하나만 돈다. 같은 대화의 다음 말은 앞 walk 가 끝난 뒤에 돈다.
-- 다음 walk 의 `initial_messages` 는 최근 `[slack_guests] history_messages` 개다. 값은 `runtime.toml` 에 둔다.
+- 다음 walk 의 `initial_messages` 는 최근 `[slack_guests] history_messages` 개 안에서, 바이트 합이 `[slack_guests] history_bytes` 를 넘지 않는 만큼이다. 값은 `runtime.toml` 에 둔다.
+  - 세션 기록이 없는 입력은 한도를 넘으면 줄이지 않고 크기 거절로 끝난다(§3.3). 개수만 묶으면 긴 줄 몇 개가 그 스레드의 다음 말을 모두 실패시킨다.
 - 같은 스레드에 주인과 손님이 함께 쓰면 주인 말은 Keeper 턴으로, 손님 말은 손님 walk 로 간다. 손님 대화는 주인 말을 모른다. §8 에서 다시 본다.
 - 손님 대화는 시간이 지났다고 지우지 않는다. 지우는 일은 §8 에 남긴다.
 - 허락을 취소해도 손님 대화는 지우지 않는다. 채널 허락 하나로 여러 손님이 한 스레드를 쓰기 때문이다.
@@ -329,7 +332,7 @@ end
 
 **묶음 A — 대화만 하는 손님**
 
-1. **손님 walk 의 뼈대**: `Guest_walk` walk owner, `One_shot` 입력 종류 묶기와 `Slack_guest`, 도구 없는 Claude Code 의 strict MCP 인자, 설정 폴더의 작업 폴더 지우기, `Guest_walk` 권한 요청과 `Runtime_lent`(§3.3, §3.4). 시험은 가짜 런타임으로 Keeper 저장소 파일이 그대로인지, 빌린 런타임과 Codex 가 거절되는지 본다.
+1. **손님 walk 의 뼈대**: `Guest_walk` walk owner, `Sessionless` 입력 종류 묶기와 `Slack_guest`, 도구 없는 Claude Code 의 strict MCP 인자(개인 Keeper 턴에도 있는 문제라 단독 PR 로 먼저 낸다), 설정 폴더의 작업 폴더 지우기, `Guest_walk` 권한 요청과 `Runtime_lent`(§3.3, §3.4). 시험은 가짜 런타임으로 Keeper 저장소 파일이 그대로인지, 빌린 런타임과 Codex 가 거절되는지 본다.
 2. **손님 대화와 walk 실행기**: `Guest_conversation`, 대화 append·읽기, 손님 안내 프롬프트, 받은편지함 한 줄을 받아 walk 를 돌리는 실행기(§3.2, §3.5).
 3. **게이트와 받은편지함, 답 보내기**: 게이트 결정과 `person_of_slack_route`(§3.1), 받은편지함 쓰기와 다시 켜기(§3.2), 손님 스레드 답글, `send_reply` 내보내기와 동시 실행 수(§3.6). 여기서 손님 길이 켜진다. 모든 손님이 대화만 한다.
 
@@ -365,7 +368,7 @@ end
 
 ## 7. 운영자가 할 일
 
-- `runtime.toml` 의 `[slack_guests]` 에 `history_messages`, `max_concurrent_walks` 를 적는다.
+- `runtime.toml` 의 `[slack_guests]` 에 `history_messages`, `history_bytes`, `max_concurrent_walks` 를 적는다.
 - 새 저장 자리와 새 사건이라 fresh state 는 필요 없다.
 
 ## 8. 열린 질문

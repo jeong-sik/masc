@@ -72,8 +72,11 @@ the popup appeared, even when the popup has closed since; the popup's own
 `tabId` lists them too while it stays open. A popup whose first address is
 the file itself, such as a download button that opens a new window, closes
 as the download begins, and ego gives that file to no tab. Do not click it
-again. Move a managed tab to the file's address with BrowserGoto, then read
-that tab's downloads.
+again. Move a managed tab to the file's address with BrowserGoto. The move
+fails with the browser's abort (`net::ERR_ABORTED`) because the tab stays
+where it was, and its answer lists in `downloads` what the tab's download
+list gained. Read that tab's downloads for the file, also when `downloads`
+is empty: a download ego reports after the move answers is not in it.
 
 An Ego workflow `fetch` step can set `options.saveAs` to an artifact filename
 such as `report.pdf`, without a directory or control characters. Ego performs

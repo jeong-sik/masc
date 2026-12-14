@@ -688,6 +688,9 @@ let download_row ~root ~tab json =
     Ok ({Browser_downloads.id; context = string_of_int tab; url; filename = Some name; status},source)
   | _ -> Error "ego answered a download without its id, URL, name, state, path or reason"
 
+(* The rows a tab's download list holds: the files its page started and those
+   of the popups it opened, whose [openers] name it. *)
+let tab_download_row = {js|row => row.label === args.label || row.openers.includes(args.label)|js}
 let downloads t args =
   let* tab = match field "tabId" args with
     | Some (`Int tab) -> Ok tab
@@ -696,7 +699,7 @@ let downloads t args =
   let* value = ask t ~step:"page.downloads" ~args:(obj ["label",label]) (String.concat "\n" [
       "  const registry = globalThis.mascDownloads;";
       "  emit({ok: true, value: registry === undefined ? {since: null, rows: []}";
-      "    : {since: registry.since, rows: registry.rows.filter(row => row.label === args.label || row.openers.includes(args.label))}});" ]) in
+      "    : {since: registry.since, rows: registry.rows.filter(" ^ tab_download_row ^ ")}});" ]) in
   let* since, rows = match field "since" value, field "rows" value with
     | Some ((`Null | `String _) as since), Some (`List rows) -> Ok (since, rows)
     | _ -> Error "ego answered downloads without their rows or since when they were watched" in
@@ -952,6 +955,36 @@ let tab_fields = function
   | Some (`Assoc row) -> List.filter (fun (name, _) -> List.mem name ["url";"title";"active"]) row
   | Some _ | None -> []
 
+(* The downloads a tab's list gained while a navigation step ran, from the
+   [downloadsFrom] length the step noted before it navigated. *)
+let downloads_gained = "globalThis.mascDownloads.rows.slice(downloadsFrom).filter(" ^ tab_download_row
+  ^ ").map(row => ({id: row.id, suggestedFilename: row.suggestedFilename}))"
+let started_downloads value = match field "downloads" value with
+  | Some (`List rows) ->
+    List.fold_right (fun row started ->
+      let* started = started in
+      match field "id" row, field "suggestedFilename" row with
+      | Some (`String id), Some (`String name) when Option.is_some (Uuidm.of_string id) ->
+        Ok (obj ["downloadId",str id;"suggestedFilename",str name] :: started)
+      | _ -> Error "ego answered a download the step started without its id or name") rows (Ok [])
+  | Some _ | None -> Error "ego answered the step without the downloads it started"
+let started_fields = function [] -> [] | _ :: _ as started -> ["downloads",`List started]
+(* The rows a tab's list gained include those of popups it opened, so the note
+   says what the list gained, not what the tab started. A tab not listed
+   after the step cannot be read, so the note then gives no read to do. *)
+let started_note ~listed id = function
+  | [] -> ""
+  | started ->
+    let gained = match started with
+      | [_] -> "a download"
+      | _ -> Printf.sprintf "%d downloads" (List.length started) in
+    if listed then Printf.sprintf "; tab %d's download list gained %s while this step ran (receipt downloads): read that tab's downloads" id gained
+    else Printf.sprintf "; tab %d's download list gained %s while this step ran, but the tab was not listed afterwards" id gained
+(* A step's own failure stays in front of a malformed downloads answer. *)
+let navigation_error = function
+  | Some (`String error) -> error ^ "; "
+  | Some _ | None -> ""
+
 (* ego answers a new page with p<n> active. *)
 let open_tab t url =
   let* () = http_url url in
@@ -967,46 +1000,59 @@ let open_tab t url =
       "  else {";
       "    args.label = page.label;";
       watch_managed_page;
+      "    const downloadsFrom = globalThis.mascDownloads.rows.length;";
       "    let failure = null;";
       "    try { await page.goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }";
       "    const tab = " ^ row_after ^ ";";
-      "    emit({ok: true, value: {label: page.label, error: failure, tab: tab === undefined ? null : {url: tab.url, title: tab.title, active: tab.active}}});";
+      "    emit({ok: true, value: {label: page.label, error: failure, tab: tab === undefined ? null : {url: tab.url, title: tab.title, active: tab.active}, downloads: " ^ downloads_gained ^ "}});";
       "  }" ]) with
   | Error failure -> Error (effect_failure ~unknown failure)
   | Ok value ->
     match field "label" value with
     | Some (`String label) ->
       let id = remember t (Managed label) in
-      let created = ["tabId",`Int id;"action",str "open_tab";"created",`Bool true] in
-      (match field "error" value, field "tab" value with
-       | Some `Null, Some (`Assoc _ as tab) -> Ok (obj (created @ tab_fields (Some tab)))
-       | Some (`String error), _ ->
-         Error (Live.Partial_failure {tab_id = id; receipt = obj created;
-           message = Printf.sprintf "New tab was opened as tabId %d on this connection. %s. Do not open another tab to retry; inspect it with this clientId and tabId." id error})
-       | Some `Null, (None | Some _) ->
-         Error (Live.Partial_failure {tab_id = id; receipt = obj created;
-           message = Printf.sprintf "New tab was opened as tabId %d on this connection and was not listed afterwards; inspect it with this clientId and tabId." id})
-       | (None | Some _), _ -> Error (Live.Outcome_unknown ("ego answered the new tab outside its answer frame; " ^ unknown)))
+      let created started = ["tabId",`Int id;"action",str "open_tab";"created",`Bool true] @ started_fields started in
+      (match field "error" value, field "tab" value, started_downloads value with
+       | error, _, Error detail ->
+         Error (Live.Partial_failure {tab_id = id; receipt = obj (created []);
+           message = Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. Do not open another tab to retry; inspect it with this clientId and tabId." id (navigation_error error) detail})
+       | Some `Null, Some (`Assoc _ as tab), Ok started -> Ok (obj (created started @ tab_fields (Some tab)))
+       | Some (`String error), tab, Ok started ->
+         let listed = match tab with Some (`Assoc _) -> true | Some _ | None -> false in
+         Error (Live.Partial_failure {tab_id = id; receipt = obj (created started);
+           message = Printf.sprintf "New tab was opened as tabId %d on this connection. %s%s. Do not open another tab to retry; inspect it with this clientId and tabId." id error (started_note ~listed id started)})
+       | Some `Null, (None | Some _), Ok started ->
+         Error (Live.Partial_failure {tab_id = id; receipt = obj (created started);
+           message = Printf.sprintf "New tab was opened as tabId %d on this connection and was not listed afterwards%s; inspect it with this clientId and tabId." id (started_note ~listed:false id started)})
+       | (None | Some _), _, Ok _ -> Error (Live.Outcome_unknown ("ego answered the new tab outside its answer frame; " ^ unknown)))
     | Some _ | None -> Error (Live.Outcome_unknown ("ego answered the new tab without its page label; " ^ unknown))
 
 (* A step that moves a page answers where the page is now. The script catches
    what the page step threw and reads the tab's row after it, so a failure
    with a row is a known partial effect; without a row the outcome is
-   unknown. *)
-let moved_page_answer = String.concat "\n" [
+   unknown. It also answers the downloads the tab's list gained while it
+   ran. An address that is a file does not move the page: page.goto rejects
+   with the browser's abort and the download starts on that tab, whose wait
+   the step armed before it navigated (measured with ego 0.6.4.33 on
+   2026-12-14: the wait settled before page.goto rejected, directly and
+   through a redirect). [body] navigates and sets [failure]. *)
+let moved_page body = String.concat "\n" ([
+  "    const downloadsFrom = globalThis.mascDownloads.rows.length;" ] @ body @ [
   "    const after = " ^ row_after ^ ";";
-  "    emit({ok: true, value: {error: failure, tab: after === undefined ? null : {url: after.url, title: after.title}}});" ]
+  "    emit({ok: true, value: {error: failure, tab: after === undefined ? null : {url: after.url, title: after.title}, downloads: " ^ downloads_gained ^ "}});" ])
 let unknown_move id = Printf.sprintf "list this connection's tabs and read tab %d before another step" id
 let settled ~id ~action = function
   | Error failure -> Error (effect_failure ~unknown:(unknown_move id) failure)
   | Ok value ->
-    let receipt tab = obj (["tabId",`Int id;"action",str action] @ tab_fields tab) in
-    match field "error" value, field "tab" value with
-    | Some `Null, Some (`Assoc _ as tab) -> Ok (receipt (Some tab))
-    | Some (`String error), Some (`Assoc _ as tab) ->
-      Error (Live.Partial_failure {tab_id = id; message = error; receipt = receipt (Some tab)})
-    | Some (`String error), (None | Some _) -> Error (Live.Outcome_unknown (error ^ "; " ^ unknown_move id))
-    | (None | Some _), _ ->
+    let receipt tab started = obj (["tabId",`Int id;"action",str action] @ tab_fields tab @ started_fields started) in
+    match field "error" value, field "tab" value, started_downloads value with
+    | error, _, Error detail -> Error (Live.Outcome_unknown (navigation_error error ^ detail ^ "; " ^ unknown_move id))
+    | Some `Null, Some (`Assoc _ as tab), Ok started -> Ok (receipt (Some tab) started)
+    | Some (`String error), Some (`Assoc _ as tab), Ok started ->
+      Error (Live.Partial_failure {tab_id = id; message = error ^ started_note ~listed:true id started; receipt = receipt (Some tab) started})
+    | Some (`String error), (None | Some _), Ok started ->
+      Error (Live.Outcome_unknown (error ^ started_note ~listed:false id started ^ "; " ^ unknown_move id))
+    | (None | Some _), _, Ok _ ->
       Error (Live.Outcome_unknown (Printf.sprintf "ego answered the %s outside its answer frame; %s" action (unknown_move id)))
 
 let goto t args =
@@ -1022,9 +1068,9 @@ let goto t args =
   settled ~id ~action:"goto" (run_native_step t ~step:"page.goto" ~args:(obj ["label",str label;"url",str url;"tabId",`Int id;"timeoutMs",`Int timeout]) (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    let failure = null;";
-      "    try { await task.page(args.label).goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }";
-      moved_page_answer;
+      moved_page [
+        "    let failure = null;";
+        "    try { await task.page(args.label).goto(args.url, {timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }" ];
       "  }" ]))
 
 (* Recovery must not enter unblocked_managed_page: its Page.info preflight
@@ -1050,9 +1096,9 @@ let reload t id =
   settled ~id ~action:"reload" (run_native_step t ~step:"page.reload" ~args:(obj ["label",str label;"tabId",`Int id;"timeoutMs",`Int timeout]) (String.concat "\n" [
       "  const reason = " ^ message ^ ";";
       unblocked_managed_page;
-      "    let failure = null;";
-      "    try { await task.page(args.label).reload({timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }";
-      moved_page_answer;
+      moved_page [
+        "    let failure = null;";
+        "    try { await task.page(args.label).reload({timeout: args.timeoutMs}); } catch (error) { failure = reason(error); }" ];
       "  }" ]))
 
 (* Location, locale and time zone go through the Page's CDP session, as the
@@ -1516,6 +1562,7 @@ let traverse t id ~action ~delta ~side interaction =
       "    if (history === null) emit({ok: false, before: true, error: \"the history of tab \" + args.tabId + \" could not be read: \" + unread});";
       "    else if (entry === undefined) emit({ok: false, before: true, error: \"tab \" + args.tabId + \" has no \" + args.side + \" page in its history\"});";
       "    else {";
+      moved_page [
       "      let failure = null;";
       "      try {";
       "        await page.cdp(\"Page.navigateToHistoryEntry\", {entryId: entry.id});";
@@ -1526,8 +1573,7 @@ let traverse t id ~action ~delta ~side interaction =
       "          await page.waitForTimeout(args.pollMs);";
       "        }";
       "        await page.waitForLoadState(undefined, {timeout: Math.max(1, answerBy - Date.now())});";
-      "      } catch (error) { failure = reason(error); }";
-      moved_page_answer;
+      "      } catch (error) { failure = reason(error); }" ];
       "    }";
       "  }" ]))
 

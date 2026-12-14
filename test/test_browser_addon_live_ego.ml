@@ -347,9 +347,9 @@ def run(script,answer):
         time.sleep({'late':2.5,'retire':30}.get(mode,0))
         answer({'label':'p1','answer':{'answer':json.dumps({'url':'https://fixture.test/','title':'Fixture','text':'hi','chars':2,'truncated':False})}})
     elif step=='page.open':
-        answer({'label':'p2','error':None,'tab':{'url':args['url'],'title':'Opened','active':True}})
+        answer({'label':'p2','error':None,'tab':{'url':args['url'],'title':'Opened','active':True},'downloads':[]})
     elif step=='page.goto':
-        answer({'error':None,'tab':{'url':args['url'],'title':'Moved'}})
+        answer({'error':None,'tab':{'url':args['url'],'title':'Moved'},'downloads':[]})
     elif step=='page.target':
         answer({'answer':json.dumps({'url':'https://fixture.test/','point':{'x':0.25,'y':0.5},
             'viewport':{'documentId':'d1','width':800,'height':600,'scrollX':0,'scrollY':0}})})

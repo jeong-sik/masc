@@ -669,29 +669,45 @@ describe('PulseWorkspace DOM Integration', () => {
           ],
         })
       }
-      if (url.includes('/api/v1/runtime/metrics')) {
+      if (url.startsWith('/graphql') && url.includes('PulseDataRuntimeMetricsQuery')) {
         return json({
-          history: {
-            state: 'ready',
-            window_minutes: 1440,
-            observed_at: Math.floor(Date.now() / 1000),
-            attributed_entries: 12,
-            unattributed_entries: 0,
-            runtimes: [
-              {
-                runtime_id: 'openai.gpt-5',
-                entry_count: 12,
-                success_count: 12,
-                error_count: 0,
-                total_tool_calls: 3,
-                total_input_tokens: 10_000,
-                total_output_tokens: 2_000,
-                total_cache_read_tokens: null,
-                total_cost_usd: 1.45,
-                p50_latency_ms: 800,
-                p95_latency_ms: 1500,
-              },
-            ],
+          data: {
+            runtimeMetrics: {
+              __typename: 'RuntimeMetricsReady',
+              observedAt: Math.floor(Date.now() / 1000),
+              windowMinutes: 1440,
+              bucketMinutes: 60,
+              attributedEntries: 12,
+              attributedReadings: 12,
+              unattributedEntries: 0,
+              runtimes: [
+                {
+                  runtimeId: 'openai.gpt-5',
+                  entryCount: 12,
+                  readingCount: 12,
+                  errorCount: 0,
+                  totalInputTokens: 10_000,
+                  totalOutputTokens: 2_000,
+                  cachedInput: null,
+                  totalCostUsd: 1.45,
+                  p50LatencyMs: 800,
+                  p95LatencyMs: 1500,
+                  buckets: [],
+                },
+              ],
+            },
+          },
+        })
+      }
+      if (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery')) {
+        return json({
+          data: {
+            worldMemory: {
+              state: 'AVAILABLE',
+              digest: { text: 'ok', wikiCount: 14, artifactCount: 7 },
+              claims: Array.from({ length: 42 }, (_, i) => ({ claimId: `c-${i}` })),
+              conflicts: [{ fromFactId: 'f-1' }],
+            },
           },
         })
       }
@@ -726,9 +742,6 @@ describe('PulseWorkspace DOM Integration', () => {
       }
       if (url.includes('/api/v1/dashboard/board')) {
         return json({ posts: [{ id: 'b1', title: 'Review handoff', body: 'Over to @e-masc-the-leader', author: 'code-reviewer-sister', comment_count: 2 }] })
-      }
-      if (url.includes('/api/v1/memory/world')) {
-        return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: { ledger_state: 'available', inventory: { claims_count: 42, facts_count: 120, conflicts_count: 1 }, briefing: { status: 'ready', text: 'ok' }, world_mvcc: { wiki_count: 14, artifact_count: 7 } } })
       }
       if (url.includes('/api/v1/candle/ledger')) {
         return json({ schema_version: 1, instance_id: 'i1', generated_at_unix: 1, data: { ledger_state: 'missing', total_events: 0, policy: { configuration: 'off', disabled_reason: null, pricing_mode: 'off', half_life: { mode: 'off', half_life_hours: null } }, supply: { issued_milli: '0', burned_milli: '0', circulating_milli: '0', active_keepers: 0 } } })
@@ -826,8 +839,33 @@ describe('PulseWorkspace DOM Integration', () => {
       if (path.includes('/api/v1/runtime/accounts')) {
         return json({ generated_at_iso: '2026-12-02T00:00:00Z', source: 'runtime.toml', provider_usage_windows_since: 1_795_200_000, provider_usage_windows: [] })
       }
-      if (path.includes('/api/v1/runtime/metrics')) {
-        return json({ state: 'ready', window_minutes: 1440, observed_at: 1_795_200_000, attributed_entries: 0, unattributed_entries: 0, runtimes: [] })
+      if (path.startsWith('/graphql') && path.includes('PulseDataRuntimeMetricsQuery')) {
+        return json({
+          data: {
+            runtimeMetrics: {
+              __typename: 'RuntimeMetricsReady',
+              observedAt: 1_795_200_000,
+              windowMinutes: 1440,
+              bucketMinutes: 60,
+              attributedEntries: 0,
+              attributedReadings: 0,
+              unattributedEntries: 0,
+              runtimes: [],
+            },
+          },
+        })
+      }
+      if (path.startsWith('/graphql') && path.includes('PulseDataWorldMemoryQuery')) {
+        return json({
+          data: {
+            worldMemory: {
+              state: 'MISSING',
+              digest: null,
+              claims: [],
+              conflicts: [],
+            },
+          },
+        })
       }
       if (path.includes('/api/v1/dashboard/shell')) {
         return json({ scorecard_24h: { unanswered_rejections: 0, oldest_unanswered_rejection_at: null } })
@@ -1027,7 +1065,7 @@ describe('PulseWorkspace DOM Integration', () => {
     await loadPulseBundle('manual')
     expect(requestedUrls).toEqual([])
 
-    // 2. Signed-in worker loads unified member routes (skips admin-only /api/v1/runtime/metrics);
+    // 2. Signed-in worker loads unified member routes (skips admin-only Query.runtimeMetrics);
     //    404 approvals/asks render "1건 · 일부 미확인"
     authSession.value = makeSignedInSession({ accountId: 'acc-1', role: 'worker' })
     resourceCache.clearAll()
@@ -1042,9 +1080,12 @@ describe('PulseWorkspace DOM Integration', () => {
     })
     expect(requestedUrls.some((u) => u.includes('/api/v1/gate/keepers'))).toBe(true)
     expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataKeeperCostsQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataWorldMemoryQuery'))).toBe(true)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
     expect(requestedUrls.some(isKeeperToolApprovalsRead)).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/keepers/asks'))).toBe(true)
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
+    expect(requestedUrls.some((u) => u.startsWith('/graphql') && u.includes('PulseDataRuntimeMetricsQuery'))).toBe(false)
     // The operator accounts are an Admin read: a worker sends none and sees
     // the open turns alone on the Quotas line.
     expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/accounts'))).toBe(false)
@@ -1508,7 +1549,11 @@ describe('PulseWorkspace DOM Integration', () => {
     authSession.value = makeSignedInSession({ accountId: 'acc-pulse-err', role: 'admin' })
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/api/v1/memory/world') || url.includes('/api/v1/candle/ledger') || url.includes('/api/v1/gate/keepers')) {
+      if (
+        (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery'))
+        || url.includes('/api/v1/candle/ledger')
+        || url.includes('/api/v1/gate/keepers')
+      ) {
         return new Response(JSON.stringify({ error: 'backend timeout' }), {
           status: 503,
           headers: { 'Content-Type': 'application/json' },
@@ -1525,6 +1570,148 @@ describe('PulseWorkspace DOM Integration', () => {
       expect(alerts.some((t) => t.includes('Candle 조회 실패'))).toBe(true)
     })
     expect(view.container.textContent).not.toContain('등록된 Keeper 없음')
+  })
+
+  it('populates the shared runtime:metrics:24h cache and World Memory card from GraphQL queries and surfaces GraphQL errors', async () => {
+    authSession.value = makeSignedInSession({ accountId: 'acc-pulse-gql', role: 'admin' })
+    const requestedUrls: string[] = []
+    let mode: 'ready' | 'unavailable_and_error' = 'ready'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input)
+      requestedUrls.push(url)
+      const json = (data: unknown) =>
+        new Response(JSON.stringify(data), { status: 200, headers: { 'Content-Type': 'application/json' } })
+      if (url.startsWith('/graphql') && url.includes('PulseDataRuntimeMetricsQuery')) {
+        if (mode === 'unavailable_and_error') {
+          return json({
+            data: {
+              runtimeMetrics: {
+                __typename: 'RuntimeMetricsUnavailable',
+                cause: 'DIRECTORY_UNAVAILABLE',
+              },
+            },
+          })
+        }
+        return json({
+          data: {
+            runtimeMetrics: {
+              __typename: 'RuntimeMetricsReady',
+              observedAt: 1_795_200_100,
+              windowMinutes: 1440,
+              bucketMinutes: 60,
+              attributedEntries: 15,
+              attributedReadings: 14,
+              unattributedEntries: 1,
+              runtimes: [{
+                runtimeId: 'anthropic.claude',
+                entryCount: 15,
+                readingCount: 14,
+                errorCount: 2,
+                totalInputTokens: 25_000,
+                totalOutputTokens: 5_000,
+                cachedInput: { inputTokens: 20_000, cacheReadTokens: 12_000, sampleCount: 10 },
+                totalCostUsd: 4.25,
+                p50LatencyMs: 620,
+                p95LatencyMs: 1450,
+                buckets: [{
+                  tsStart: 1_795_196_400,
+                  entryCount: 5,
+                  errorCount: 1,
+                  inputTokens: 8_000,
+                  outputTokens: 1_500,
+                  cacheReadTokens: 4_000,
+                  cachedInput: { inputTokens: 6_000, cacheReadTokens: 4_000, sampleCount: 4 },
+                }],
+              }],
+            },
+          },
+        })
+      }
+      if (url.startsWith('/graphql') && url.includes('PulseDataWorldMemoryQuery')) {
+        if (mode === 'unavailable_and_error') {
+          return json({
+            data: null,
+            errors: [{ message: 'world memory db unreadable' }],
+          })
+        }
+        return json({
+          data: {
+            worldMemory: {
+              state: 'AVAILABLE',
+              digest: { text: 'World briefing', wikiCount: 9, artifactCount: 4 },
+              claims: [{ claimId: 'c1' }, { claimId: 'c2' }, { claimId: 'c3' }],
+              conflicts: [{ fromFactId: 'f1' }],
+            },
+          },
+        })
+      }
+      return json({ keepers: [], points: [], tree: [], posts: [], pending: [], asks: [], data: {} })
+    }))
+
+    await loadPulseBundle('manual')
+    expect(requestedUrls.some((u) => u.includes('/api/v1/runtime/metrics'))).toBe(false)
+    expect(requestedUrls.some((u) => u.includes('/api/v1/memory/world'))).toBe(false)
+    const bundle = readPulseBundle()
+    expect(bundle.runtimeMetrics24h).toMatchObject({
+      kind: 'value',
+      data: {
+        state: 'ready',
+        windowMinutes: 1440,
+        bucketMinutes: 60,
+        observedAt: 1_795_200_100,
+        attributedEntries: 15,
+        attributedReadings: 14,
+        unattributedEntries: 1,
+        runtimes: [{
+          runtime_id: 'anthropic.claude',
+          entry_count: 15,
+          reading_count: 14,
+          error_count: 2,
+          total_input_tokens: 25_000,
+          total_output_tokens: 5_000,
+          cached_input: { input_tokens: 20_000, cache_read_tokens: 12_000, sample_count: 10 },
+          total_cost_usd: 4.25,
+          p50_latency_ms: 620,
+          p95_latency_ms: 1450,
+          buckets: [{
+            ts_start: 1_795_196_400,
+            entry_count: 5,
+            error_count: 1,
+            input_tokens: 8_000,
+            output_tokens: 1_500,
+            cache_read_tokens: 4_000,
+            cached_input: { input_tokens: 6_000, cache_read_tokens: 4_000, sample_count: 4 },
+          }],
+        }],
+      },
+    })
+    expect(bundle.worldMemory).toMatchObject({
+      kind: 'value',
+      data: {
+        source: 'world_memory_db',
+        ledger_state: 'available',
+        claims_count: 3,
+        facts_count: 3,
+        conflicts_count: 1,
+        briefing_status: 'current',
+        briefing_text: 'World briefing',
+        wiki_count: 9,
+        artifact_count: 4,
+      },
+    })
+
+    mode = 'unavailable_and_error'
+    resourceCache.clearAll()
+    const view = render(html`<${PulseWorkspace} subroute="" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`)
+    await waitFor(() => {
+      const next = readPulseBundle()
+      expect(next.runtimeMetrics24h).toMatchObject({
+        kind: 'value',
+        data: { state: 'unavailable', reason: 'directory_unavailable' },
+      })
+      const alerts = [...view.container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? '')
+      expect(alerts.some((t) => t.includes('World Memory 조회 실패') && t.includes('world memory db unreadable'))).toBe(true)
+    })
   })
 
   it('refetches taskLoop on task SSE topic while ignoring unrelated board/keeper_turn/candle SSE topics', async () => {

@@ -196,7 +196,7 @@ class IntervalChecks:
         self._refresh = {}
         self._is_current = {}
         self._revalidated = set()
-        self._choices: dict[str, tuple[Path, MusicSlot, Interval]] = {}
+        self._choices: dict[str, tuple[Path, MusicSlot, Interval | None]] = {}
 
     def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
         current = self._choices.get(slot.channel)
@@ -212,6 +212,12 @@ class IntervalChecks:
         """Scheduling hint only. A stream still needs a fresh check."""
         choice = self._choice(folder, slot)
         return choice is not None and choice.digest == digest
+
+    def checking(self, folder: Path, slot: MusicSlot) -> bool:
+        """Only the first, undecided scan can defer a provider."""
+        key = folder, slot
+        existing = self._choices.get(slot.channel)
+        return key in self._pending and (existing is None or existing[:2] != key)
 
     async def _scan(self, folder: Path, slot: MusicSlot):
         # Repeating an expensive full scan on the ready cue could miss
@@ -239,22 +245,25 @@ class IntervalChecks:
             return
         folder, slot = key
         item = task.result()
-        if item is None or self._choice(folder, slot) is item:
+        existing = self._choices.get(slot.channel)
+        if existing is not None and existing[:2] == key and existing[2] is item:
             return
         # Never let a finished revalidation or stale slot evict a newer active pin.
         if revalidated or (is_current is not None and not is_current()):
             return
-        existing = self._choices.get(slot.channel)
         # A stage cue may resume after a later-started song ends. Compare
         # slot order only when the caller cannot check the live schedule.
         if (is_current is None and existing is not None and existing[0] == folder
                 and self._is_older_slot(existing[1], slot)):
             return
+        # A completed miss releases waiting receivers. _scan still checks the
+        # catalog on the next request, so a new approval can take effect.
         self._choices[slot.channel] = folder, slot, item
         if notify is not None:
             notify()
 
-    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None) -> Interval | None:
+    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None, is_current=None,
+                     budget: float = AIR_TICK_SECONDS) -> Interval | None:
         key = folder, slot
         task = self._pending.get(key)
         if task is None or task.done():
@@ -267,7 +276,8 @@ class IntervalChecks:
         if refresh is not None:
             # An optional alternative gets one clock tick in the on-air
             # response. When it is ready, send a single cue for a fresh read.
-            await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
+            if budget > 0:
+                await asyncio.wait({task}, timeout=budget)
             if not task.done():
                 self._refresh.setdefault(task, refresh)
                 return None

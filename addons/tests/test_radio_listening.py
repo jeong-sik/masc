@@ -400,6 +400,7 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(scan.call_count, 1)
                     for row in current:
                         self.assertEqual(row["track"]["id"], SONG)
+                        self.assertIs(row.get("station_music_pending"), True)
                         self.assertNotIn("station_music", row)
                     async with client.get(urls[0] + "/track/" + LOCAL, headers={"Range": "bytes=0-4"}) as part:
                         self.assertEqual(part.status, 206)
@@ -409,13 +410,110 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                     # A second full scan would miss the on-air deadline again.
                     release.clear()
                     for url in urls:
-                        self.assertEqual((await read(url))["station_music"]["audio_url"], self.url)
+                        resolved = await read(url)
+                        self.assertNotIn("station_music_pending", resolved)
+                        self.assertEqual(resolved["station_music"]["audio_url"], self.url)
             finally:
                 release.set()
             self.assertEqual(notices, ["main"])
             self.catalog.write_text("[]")
             for url in urls:
                 self.assertNotIn("station_music", await read(url))
+
+    async def test_slow_empty_catalog_releases_an_external_fallback_once(self):
+        import listening
+        import threading
+
+        self.store.start_segment(self.seg["id"], self.now)
+        release = threading.Event()
+        ready = asyncio.Event()
+        notices = []
+
+        def observe(channel, reason, category, data):
+            if reason == "interval_ready":
+                notices.append(channel)
+                ready.set()
+
+        def unavailable(*args):
+            if not release.wait(timeout=5):
+                raise TimeoutError("catalog scan did not finish")
+            return None
+
+        self.air.add_change_listener(observe)
+        self.addCleanup(self.air.remove_change_listener, observe)
+        with patch.object(listening, "station_interval", side_effect=unavailable):
+            try:
+                self.assertIs((await self.on_air()).get("station_music_pending"), True)
+                release.set()
+                await asyncio.wait_for(ready.wait(), 5)
+                # Another slow scan of the same empty pool must not defer
+                # the fallback again or generate a loop of readiness events.
+                release.clear()
+                current = await self.on_air()
+                self.assertNotIn("station_music_pending", current)
+                self.assertNotIn("station_music", current)
+                self.assertEqual(current["track"]["id"], SONG)
+            finally:
+                release.set()
+            await self.on_air()
+        self.assertEqual(notices, ["main"])
+        self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
+
+    async def test_rollover_registers_a_fresh_lookup_for_the_song_in_the_response(self):
+        import listening
+
+        self.store.start_segment(self.seg["id"], self.now)
+        next_song = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG,
+                                               duration=190, now=self.now)
+        original = listening.IntervalChecks.select
+        ready = asyncio.Event()
+
+        def notify(channel, reason, category, data):
+            if channel == "main" and reason == "interval_ready":
+                ready.set()
+
+        async def rollover(checks, folder, slot, **options):
+            result = await original(checks, folder, slot, **options)
+            if slot.id == self.seg["id"]:
+                self.now += 190
+                self.store.finish_segment(slot.id, now=self.now)
+                self.store.start_segment(next_song["id"], self.now)
+            return result
+
+        self.air.add_change_listener(notify)
+        self.addCleanup(self.air.remove_change_listener, notify)
+        with patch.object(listening.IntervalChecks, "select", rollover):
+            current = await self.on_air()
+            self.assertEqual(current["id"], next_song["id"])
+            self.assertNotIn("station_music", current)
+            self.assertIs(current.get("station_music_pending"), True)
+            await asyncio.wait_for(ready.wait(), 5)
+        self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
+
+    async def test_slow_revalidation_does_not_publish_a_stale_master_or_wait_for_a_new_scan(self):
+        import listening
+        import threading
+
+        self.store.start_segment(self.seg["id"], self.now)
+        self.assertEqual((await self.on_air())["station_music"]["audio_url"], self.url)
+        release = threading.Event()
+        read = listening.Interval.read_slice
+
+        def slow(interval, start, end):
+            if not release.wait(timeout=5):
+                raise TimeoutError("revalidation did not finish")
+            return read(interval, start, end)
+
+        with patch.object(listening.Interval, "read_slice", slow):
+            try:
+                current = await self.on_air()
+                self.assertNotIn("station_music", current)
+                self.assertNotIn("station_music_pending", current)
+                self.catalog.write_text("[]")
+            finally:
+                release.set()
+            self.assertNotIn("station_music", await self.on_air())
+        self.assertEqual((await self.client.get(self.url)).status, 404)
 
     async def test_ready_channel_can_stream_during_another_channels_cold_scan(self):
         import listening
@@ -767,6 +865,7 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
             try:
                 first = await (await self.client.get("/on-air?ch=main")).json()
                 self.assertEqual(first["stage"]["id"], cue["id"])
+                self.assertIs(first["stage"].get("station_music_pending"), True)
                 self.assertNotIn("station_music", first["stage"])
             finally:
                 release.set()

@@ -4054,6 +4054,122 @@ const withOriginal = snap => ({
   ...snap, playing: { ...snap.playing, station_music: original, remaining: 118 },
 });
 
+function checkingSong(remaining, extra) {
+  const state = announcedSong(remaining, { ...extra, station_music_pending: true });
+  delete state.playing.announced_interval;
+  return state;
+}
+
+test("a pending station check never opens an Apple card before an announced recording", async t => {
+  for (const choice of ["station", "auto"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.listening.select(choice);
+    const next = announcedSong(110);
+    r.radio.sync(checkingSong(111));
+    await flush();
+    assert.equal(r.embed.children.length, 0, choice);
+    assert.deepEqual(r.audio.plays, []);
+    r.radio.sync(next);
+    await flush();
+    assert.equal(r.audio.src, original.audio_url);
+    assert.deepEqual(r.audio.plays, [0]);
+    assert.equal(r.embed.children.length, 0);
+  }
+});
+
+test("a confirmed miss or explicit service choice releases the pending station check", async t => {
+  for (const action of ["miss", "switch"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    const next = apple("123");
+    r.radio.sync({ ...next, playing: { ...next.playing, station_music_pending: true } });
+    await flush();
+    assert.equal(r.embed.children.length, 0);
+    if (action === "switch") r.listening.select("apple_music");
+    else r.radio.sync(next);
+    await flush();
+    assert.match(r.embed.children[0].src, /apple/);
+  }
+});
+
+test("a pending scan keeps local masters, connected automatic choices and a short cut", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  const next = announcedSong(4);
+  const checking = checkingSong(5).playing;
+  assert.equal(r.listening.choose(checking, { apple: true }).provider, "apple_music");
+  r.listening.select("station");
+  const track = { ...checking.track, alternatives: [{ audio_url: "/track/local:abcdefgh" }] };
+  assert.equal(r.listening.choose({ ...checking, track }, {}).track.audio_url, "/track/local:abcdefgh");
+  r.radio.sync({ ...next, playing: checking });
+  await flush();
+  assert.equal(r.embed.children.length, 0);
+  r.radio.sync(next);
+  assert.ok(r.signals.length);
+  assert.equal(r.embed.children.length, 0);
+});
+
+test("a recheck preserves a station notice across focus and only resumes a confirmed file", async t => {
+  for (const action of ["pause", "refresh", "change"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    r.radio.sync(announcedSong(40));
+    await flush();
+    r.advance(12);
+    r.audio.currentTime = 12;
+    if (action !== "refresh") {
+      r.audio.paused = true;
+      r.radio.onVisible();
+      r.audio.paused = false;
+    }
+    r.radio.sync(checkingSong(28), 0, { force: true });
+    r.radio.sync(checkingSong(27));
+    await flush();
+    assert.deepEqual(r.audio.plays, [0]);
+    const resolved = announcedSong(26);
+    if (action === "change") resolved.playing.announced_interval.audio_url = "/interval/" + "b".repeat(64) + ".mp3";
+    r.radio.sync(resolved);
+    await flush();
+    assert.deepEqual(r.audio.plays, action === "refresh" ? [0] : [0, action === "pause" ? 12 : 0], action);
+  }
+});
+
+test("a pending check drops a withdrawn local alternative and handles local failure", async t => {
+  for (const action of ["withdraw", "error"]) {
+    const r = receiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    const local = { audio_url: "/track/local:abcdefgh" };
+    const extra = { track: { apple_song: "111", alternatives: [local] } };
+    r.radio.sync(checkingSong(80, extra));
+    await flush();
+    r.radio.sync(checkingSong(75, action === "withdraw" ? undefined : extra));
+    if (action === "withdraw") assert.equal(r.audio.onended, null);
+    else r.audio.onerror();
+    await flush();
+    r.radio.sync(announcedSong(74, action === "withdraw" ? {} : extra));
+    await flush();
+    assert.deepEqual(r.audio.plays, [40, 0], action);
+    assert.equal(r.elements.hear.hidden, true);
+  }
+});
+
+test("an in-progress station signal keeps its cut through a slow check", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.listening.select("station");
+  r.radio.sync(announcedSong(5));
+  const tones = [...r.signals];
+  r.advance(1);
+  r.radio.sync(checkingSong(4));
+  assert.ok(tones.length && tones.every(tone => !tone.disconnected));
+  r.radio.sync(announcedSong(3));
+  assert.equal(r.signals.length, tones.length);
+});
+
 test("a newly declared video follows the selected player and a failed one stays retired", async () => {
   let events;
   const loads = [];
@@ -4533,7 +4649,7 @@ test("a short station signal never interrupts an already playing fallback on a f
 });
 
 test("a listener who paused the playing fallback does not hear the short station signal", async t => {
-  for (const refresh of ["poll", "return", "recovery"]) {
+  for (const refresh of ["poll", "return", "recovery", "pending"]) {
     const r = videoReceiver();
     t.after(() => r.radio.stop());
     r.listening.select("station");
@@ -4545,6 +4661,7 @@ test("a listener who paused the playing fallback does not hear the short station
     r.playing(110);
     r.pause();
     if (refresh === "return") r.radio.onVisible();
+    if (refresh === "pending") r.radio.sync(checkingSong(6, { track }));
     r.advance(5);
     r.radio.sync(announcedSong(5, { track }), 0, { force: refresh === "recovery" });
     await flush();

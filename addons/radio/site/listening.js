@@ -275,6 +275,17 @@
     // Automatic selection avoids sending an unconnected listener to a sign-in screen.
     const favorites = originals.filter(item => item.provider === preferred);
     const fallback = [];
+    if (!station && seg.station_music_pending === true && (preferred === "station" || preferred === "auto")) {
+      // A cold check can span several polls. Keep an active deck in place
+      // while waiting, and never start an embed just to replace it.
+      const current = !pendingSelection && (ready.pausedRoute || ready.playingRoute);
+      const active = current && (originals.find(item => item.key === current) ||
+        (selected?.key === current && (selected.substitute || selected.signal) && selected));
+      const usable = preferred === "station" ? favorites : pool;
+      const choices = active ? [active, ...usable.filter(item => item !== active)] : usable;
+      return [...choices.filter(item => !unavailable.has(item.key)),
+        { key: "station:checking", provider: "station", checking: true, track: {} }];
+    }
     if (/^\/interval\/[a-f0-9]{64}\.mp3$/.test(station?.audio_url)) {
       const after = station.music_after;
       const legacy = !introduced && after === undefined && station.manual_only === undefined;
@@ -385,7 +396,10 @@
     const planned = seg.title || [seg.track.artist, seg.track.title].filter(Boolean).join(" – ");
     const name = labels[route.provider][language];
     let note;
-    if (route.signal) {
+    if (route.checking) {
+      badge.textContent = language ? "방송국 음원" : "STATION AUDIO";
+      note = language ? "방송국 음원을 확인하고 있어요." : "Checking station audio.";
+    } else if (route.signal) {
       badge.textContent = language ? "방송국 신호" : "STATION SIGNAL";
       title.textContent = language ? "잠시 후 다음 순서가 이어집니다" : "Joining the next segment";
       cue.hidden = true;

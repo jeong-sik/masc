@@ -31,7 +31,7 @@ from external_intake import AgentAuthenticator
 from hub import BroadcastHub
 from inputs import Refusal
 from media_vault import HEX64_RE
-from listening import LocalMaster, MusicSlot, station_interval
+from listening import IntervalChecks, LocalMaster, MusicSlot
 from models import (
     LiveConfig,
     PlaybackMode,
@@ -296,6 +296,7 @@ def build_app(
     apple_token_file: Path | None = None,
     spotify: SpotifySync | None = None,
     sse_keepalive_seconds: float = SSE_KEEPALIVE_SECONDS,
+    interval_checks: IntervalChecks | None = None,
 ) -> web.Application:
     origin_norm = _normalize_origin(allowed_origin)
     apple_csp_cache: dict[str, object] = {"stamp": None, "csp": CSP}
@@ -453,6 +454,9 @@ def build_app(
         broadcaster.close_all()
 
     app.on_shutdown.append(_shutdown_sse)
+    checks = interval_checks or IntervalChecks()
+    if interval_checks is None:
+        app.on_cleanup.append(lambda _: checks.close())
 
     def _public_stage_cue(cid: str) -> dict | None:
         if hub is None or store.mode() != PlaybackMode.LIVE:
@@ -604,9 +608,10 @@ def build_app(
                 return
 
     def music_slot(channel: str, item: dict) -> MusicSlot:
-        start, end = ((item["started_at"], item["ends_at"]) if "started_at" in item
-                      else (item["started"], item["until"]))
-        return MusicSlot(channel, item["id"], start, end, config.station.tz())
+        if "started_at" in item:
+            return MusicSlot(channel, item["id"], item["started_at"], item["ends_at"],
+                             config.station.tz(), store.interval_rotation(channel))
+        return MusicSlot(channel, item["id"], item["started"], item["until"], config.station.tz())
 
     def active_music():
         if store.mode() != PlaybackMode.LIVE:
@@ -629,11 +634,16 @@ def build_app(
             yield track, None
             yield from other_recordings(track["id"], seconds)
 
-    async def selected_interval(slot: MusicSlot):
+    async def selected_interval(slot: MusicSlot, *, snapshot=False):
         if not config.station.station_music or config.last_error or not config.data_dir:
             return None
-        async with media_sem:
-            return await asyncio.to_thread(station_interval, config.data_dir, slot)
+
+        def refresh():
+            if (config.station.station_music and not config.last_error
+                    and any(now == slot for now, _, _ in active_music())):
+                air.notify_change(slot.channel, "interval_ready")
+
+        return await checks.select(config.data_dir, slot, refresh=refresh if snapshot else None)
 
     async def snapshot(cid: str):
         payload = air.public_on_air(cid)
@@ -673,7 +683,7 @@ def build_app(
                     current["backchannel"]["audio_base64"] = base64.b64encode(loaded[1]).decode("ascii")
         if slot:
             window = music_slot(cid, slot)
-            interval = await selected_interval(window)
+            interval = await selected_interval(window, snapshot=True)
             # The slot or its authority can change during the disk read.
             payload, current = await snapshot(cid)
             if current:
@@ -938,7 +948,11 @@ def build_app(
         digest = request.match_info["digest"]
         if not HEX64_RE.fullmatch(digest) or store.mode() != PlaybackMode.LIVE:
             raise web.HTTPNotFound()
-        for window, _, _ in list(active_music()):
+        # A different channel's cold catalog must not block an advertised
+        # recording. Revalidate the chosen file and slot in either order.
+        windows = [window for window, _, _ in active_music()]
+        windows.sort(key=lambda slot: not checks.matches(config.data_dir, slot, digest))
+        for window in windows:
             interval = await selected_interval(window)
             if not interval or interval.digest != digest:
                 continue
@@ -1527,6 +1541,7 @@ async def start_web_servers(
     spotify: SpotifySync | None = None,
 ):
     runners: list[web.AppRunner] = []
+    interval_checks = IntervalChecks()
     try:
         parsed_origin = urlsplit(_normalize_origin(origin))
         primary_app = build_app(
@@ -1537,6 +1552,7 @@ async def start_web_servers(
             agent_auth=agent_auth,
             apple_token_file=apple_token_file,
             spotify=spotify,
+            interval_checks=interval_checks,
         )
         primary_runner = web.AppRunner(primary_app, access_log=None, auto_decompress=False)
         await primary_runner.setup()
@@ -1554,6 +1570,7 @@ async def start_web_servers(
                 agent_auth=agent_auth,
                 apple_token_file=apple_token_file,
                 spotify=spotify,
+                interval_checks=interval_checks,
             )
             local_runner = web.AppRunner(local_app, access_log=None, auto_decompress=False)
             await local_runner.setup()
@@ -1563,10 +1580,14 @@ async def start_web_servers(
     except BaseException:
         for r in reversed(runners):
             await r.cleanup()
+        await interval_checks.close()
         raise
 
     async def shutdown():
-        for r in reversed(runners):
-            await r.cleanup()
+        try:
+            for r in reversed(runners):
+                await r.cleanup()
+        finally:
+            await interval_checks.close()
 
     return shutdown

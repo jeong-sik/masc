@@ -241,6 +241,270 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((await self.client.get(self.url)).status, 404)
         self.assertEqual(self.store.current_segment("main")["track_id"], SONG)
 
+    async def test_listeners_share_a_channel_rotation_without_replacing_the_requested_track(self):
+        self.master.rename(self.introduced)
+        row, = json.loads(self.catalog.read_text())
+        row.update(music_after=4, manual_only=False, months=[6], channels=["main"])
+        pool = [row]
+        for title in ("바닷길", "그늘"):
+            audio = (title.encode() + self.body)[:len(self.body)]
+            digest = hashlib.sha256(audio).hexdigest()
+            path = master_path(self.folder, digest, True)
+            path.write_bytes(audio)
+            path.chmod(0o600)
+            pool.append({**row, "key": title, "title": title, "digest": digest})
+        # A repeated entry or an ineligible seasonal release must not take a turn.
+        self.catalog.write_text(json.dumps([*pool, row, {**row, "months": [7], "title": "7월"}]))
+        offered = []
+        for i in range(7):
+            seg = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190,
+                                             now=self.now, seg_id=f"request-{i}") if i else self.seg
+            self.store.start_segment(seg["id"], self.now)
+            current = await self.on_air()
+            self.assertEqual((current["id"], current["track"]["id"]), (seg["id"], SONG))
+            choice = current["announced_interval"]
+            self.assertEqual(choice["music_after"], 4)
+            self.assertEqual((await self.on_air())["announced_interval"], choice)
+            url = choice["audio_url"]
+            self.assertEqual((await self.client.get(url, headers={"Range": "bytes=0-5"})).status, 206)
+            if offered:
+                self.assertEqual((await self.client.get(offered[-1])).status, 404)
+            offered.append(url)
+            self.now += 190
+            self.store.finish_segment(seg["id"], now=self.now)
+        self.assertEqual(len(set(offered[:3])), 3)
+        self.assertEqual(offered[:-3], offered[3:])
+
+    async def test_unplayable_masters_do_not_take_turns_or_displace_valid_music(self):
+        self.master.rename(self.introduced)
+        row, = json.loads(self.catalog.read_text())
+        row.update(music_after=4, manual_only=False, months=[6], channels=["main"])
+        b, c = (bytes([n]) * len(self.body) for n in (42, 86))
+        middle = {**row, "title": "둘", "digest": hashlib.sha256(b).hexdigest()}
+        last = {**row, "title": "셋", "digest": hashlib.sha256(c).hexdigest()}
+        missing = master_path(self.folder, middle["digest"], True)
+        other = master_path(self.folder, last["digest"], True)
+        other.write_bytes(c)
+        other.chmod(0o600)
+        self.catalog.write_text(json.dumps([row, middle, last]))
+        await self.air.tick()
+
+        async def rotate():
+            titles = []
+            for _ in range(4):
+                current = await self.on_air()
+                shown = current["announced_interval"]
+                titles.append(shown["title"])
+                resp = await self.client.get(shown["audio_url"], headers={"Range": "bytes=0-1"})
+                self.assertEqual(await resp.read(), self.body[:2] if shown["title"] == row["title"] else c[:2])
+                self.now += 190
+                self.store.finish_segment(current["id"], now=self.now)
+                nxt = self.store.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190, now=self.now)
+                self.store.start_segment(nxt["id"], self.now)
+            self.assertEqual(set(titles[:2]), {row["title"], last["title"]})
+            self.assertEqual(titles[2:], titles[:2])
+
+        with self.subTest(reason="missing"):
+            await rotate()
+        missing.write_bytes(c)
+        missing.chmod(0o600)
+        with self.subTest(reason="wrong digest, same size"):
+            await rotate()
+        missing.write_bytes(b)
+        self.catalog.write_text(json.dumps([row, {**middle, "seconds": 19}, last]))
+        with self.subTest(reason="wrong duration"):
+            await rotate()
+        self.catalog.write_text(json.dumps([row, middle, last]))
+        slots = [MusicSlot("main", str(i), self.now, self.now + 190, self.live.station.tz(), i)
+                 for i in (1, 2, 3)]
+        opened = [station_interval(self.root, slot).title for slot in slots]
+        self.assertEqual(set(opened), {row["title"], middle["title"], last["title"]})
+        # A repaired master can later change again without changing its length.
+        missing.write_bytes(c)
+        self.assertEqual({station_interval(self.root, slot).title for slot in slots},
+                         {row["title"], last["title"]})
+
+    async def test_withdrawal_during_the_rotation_scan_does_not_advertise_a_stale_url(self):
+        import listening
+        a, = json.loads(self.catalog.read_text())
+        other = b"0" * len(self.body)
+        b = {**a, "digest": hashlib.sha256(other).hexdigest(), "title": "둘"}
+        second = master_path(self.folder, b["digest"], False)
+        second.write_bytes(other)
+        second.chmod(0o600)
+        catalog = json.dumps([a, b])
+        self.catalog.write_text(catalog)
+        await self.air.tick()
+        slot = MusicSlot("main", self.seg["id"], self.now, self.now + 190,
+                         self.live.station.tz(), self.store.interval_rotation("main"))
+        first = station_interval(self.root, slot).public()["audio_url"]
+        original = listening._verified
+        for withdrawal in ("approval", "file"):
+            def withdraw(path, digest, stamp):
+                valid = original(path, digest, stamp)
+                if path == second:
+                    if withdrawal == "approval":
+                        self.catalog.write_text("[]")
+                    else:
+                        (self.folder / first.rsplit("/", 1)[-1]).unlink()
+                return valid
+
+            self.catalog.write_text(catalog)
+            with self.subTest(withdrawal=withdrawal), patch.object(listening, "_verified", withdraw):
+                self.assertNotIn("station_music", await self.on_air())
+            self.assertEqual((await self.client.get(first)).status, 404)
+
+    async def test_two_receivers_share_cold_validation_and_can_still_tune_in(self):
+        from aiohttp import ClientSession
+        import listening
+        import threading
+
+        await self.air.tick()
+        public = unused_port()
+        local = unused_port()
+        while local == public:
+            local = unused_port()
+        urls = [f"http://127.0.0.1:{port}" for port in (public, local)]
+        search = TrackSearcher(self.store, music_dir=self.music, allow_youtube=False)
+        close = await radio_web.start_web_servers(
+            self.store, self.live, search, self.air, origin=urls[0], port=public, local_port=local,
+        )
+        self.addAsyncCleanup(close)
+        ready = asyncio.Event()
+        notices = []
+
+        def cue(channel, reason, category, data):
+            if reason == "interval_ready":
+                notices.append(channel)
+                ready.set()
+
+        self.air.add_change_listener(cue)
+        self.addCleanup(self.air.remove_change_listener, cue)
+        release = threading.Event()
+        resolver = listening.station_interval
+
+        def cold(*args):
+            if not release.wait(timeout=5):
+                raise TimeoutError("a cold optional master blocked the scheduled track")
+            return resolver(*args)
+
+        async with ClientSession() as client:
+            async def read(url):
+                async with client.get(url + "/on-air?ch=main") as resp:
+                    self.assertEqual(resp.status, 200)
+                    return (await resp.json())["playing"]
+
+            try:
+                with patch.object(listening, "station_interval", side_effect=cold) as scan:
+                    current = await asyncio.gather(*(read(url) for url in urls * 2))
+                    self.assertEqual(scan.call_count, 1)
+                    for row in current:
+                        self.assertEqual(row["track"]["id"], SONG)
+                        self.assertNotIn("station_music", row)
+                    async with client.get(urls[0] + "/track/" + LOCAL, headers={"Range": "bytes=0-4"}) as part:
+                        self.assertEqual(part.status, 206)
+                        self.assertEqual(await part.read(), b"local")
+                    release.set()
+                    await asyncio.wait_for(ready.wait(), 5)
+                    # A second full scan would miss the on-air deadline again.
+                    release.clear()
+                    for url in urls:
+                        self.assertEqual((await read(url))["station_music"]["audio_url"], self.url)
+            finally:
+                release.set()
+            self.assertEqual(notices, ["main"])
+            self.catalog.write_text("[]")
+            for url in urls:
+                self.assertNotIn("station_music", await read(url))
+
+    async def test_ready_channel_can_stream_during_another_channels_cold_scan(self):
+        import listening
+        import threading
+
+        self.now = _kst_ts(16, 10)
+        self.store.start_segment(self.seg["id"], self.now)
+        movie = self.store.enqueue_segment(channel="cinema", kind=SegmentKind.TRACK, track_id=SONG,
+                                           duration=190, now=self.now)
+        self.store.start_segment(movie["id"], self.now)
+        data = await (await self.client.get("/on-air?ch=cinema")).json()
+        self.assertEqual(data["playing"]["station_music"]["audio_url"], self.url)
+        release = threading.Event()
+
+        def cold(folder, slot):
+            if slot.channel == "main" and not release.wait(timeout=5):
+                raise TimeoutError("catalog blocked the ready channel")
+            return station_interval(folder, slot)
+
+        try:
+            with patch.object(listening, "station_interval", side_effect=cold):
+                self.assertNotIn("station_music", await self.on_air())
+                part = await self.client.get(self.url, headers={"Range": "bytes=0-4"})
+                self.assertEqual(part.status, 206)
+                self.assertEqual(await part.read(), self.body[:5])
+        finally:
+            release.set()
+
+    async def test_one_cancelled_listener_cannot_cancel_another_listeners_verification(self):
+        import listening
+        import threading
+
+        checks = listening.IntervalChecks()
+        self.addAsyncCleanup(checks.close)
+        slot = MusicSlot("main", "slot", self.now, self.now + 190, self.live.station.tz(), 1)
+        loop = asyncio.get_running_loop()
+        started = asyncio.Event()
+        release = threading.Event()
+
+        def cold(*args):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise TimeoutError("verification did not resume")
+            return station_interval(*args)
+
+        with patch.object(listening, "station_interval", side_effect=cold) as scan:
+            first = asyncio.create_task(checks.select(self.root, slot))
+            try:
+                await asyncio.wait_for(started.wait(), 5)
+                first.cancel()
+                with self.assertRaises(asyncio.CancelledError):
+                    await first
+                second = asyncio.create_task(checks.select(self.root, slot))
+                await asyncio.sleep(0)
+            finally:
+                release.set()
+            self.assertEqual((await second).digest, self.digest)
+            self.assertEqual(scan.call_count, 1)
+
+    async def test_rotation_commits_only_when_this_channel_starts_music_and_survives_reopen(self):
+        self.assertIsNone(self.store.interval_rotation("main"))
+        with self.assertRaises(RuntimeError):
+            with self.store.transaction():
+                self.store.start_segment(self.seg["id"], self.now)
+                raise RuntimeError("interrupted playout")
+        self.assertIsNone(self.store.interval_rotation("main"))
+        self.store.start_segment(self.seg["id"], self.now)
+        self.assertIsNone(self.store.start_segment(self.seg["id"], self.now))
+        for channel in ("cinema", "main"):
+            item = self.store.enqueue_segment(channel=channel, kind=SegmentKind.TRACK, track_id=SONG,
+                                              duration=190, now=self.now)
+            if channel == "main":
+                self.assertIsNone(self.store.start_segment(item["id"], self.now))
+                self.store.cancel_queued(channel)
+            else:
+                self.store.start_segment(item["id"], self.now)
+        self.store.finish_segment(self.seg["id"], now=self.now + 190)
+        spot = self.store.enqueue_segment(kind=SegmentKind.SPOT, duration=8, speaker="station", now=self.now + 190)
+        self.store.start_segment(spot["id"], self.now + 190)
+        self.store.finish_segment(spot["id"], now=self.now + 198)
+        reopened = RadioStore(self.root / "state")
+        self.addCleanup(reopened.close)
+        self.assertEqual(reopened.interval_rotation("main"), 1)
+        self.assertEqual(reopened.interval_rotation("cinema"), 1)
+        song = reopened.enqueue_segment(kind=SegmentKind.TRACK, track_id=SONG, duration=190, now=self.now + 198)
+        reopened.start_segment(song["id"], self.now + 198)
+        self.assertEqual(reopened.interval_rotation("main"), 2)
+        self.assertEqual(reopened.interval_rotation("cinema"), 1)
+
     async def test_out_of_season_recordings_do_not_change_the_draw_for_an_existing_song(self):
         row, = json.loads(self.catalog.read_text())
         row.update(music_after=5, months=[6], manual_only=False)
@@ -326,6 +590,22 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         track = (await self.on_air())["track"]
         self.assertEqual([row["id"] for row in track["alternatives"]], ["ABCDEFGHIJK"])
         self.assertEqual((await self.client.get("/track/" + LOCAL)).status, 404)
+
+    async def test_withdrawal_while_checking_a_standalone_cue_hides_the_interval(self):
+        import listening
+        self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",
+                                      "duration": 90, "apple_music": SONG[6:]})
+        original = listening._verified
+
+        def withdraw(path, digest, stamp):
+            self.catalog.write_text("[]")
+            return original(path, digest, stamp)
+
+        with patch.object(listening, "_verified", side_effect=withdraw):
+            data = await (await self.client.get("/on-air?ch=main")).json()
+        self.assertEqual((await self.client.get(self.url)).status, 404)
+        self.assertNotIn("station_music", data["stage"])
+        self.assertIsNone(self.store.interval_rotation("main"))
 
     async def test_standalone_cue_authorizes_only_while_it_is_the_music_source(self):
         cue = self.hub.stage.cue("host-a", {"channel": "main", "mode": "audio", "title": "무대",

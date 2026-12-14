@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import tzinfo
@@ -13,7 +14,7 @@ import os
 from pathlib import Path
 import stat
 
-from models import identity, plain, read_private_file, token
+from models import AIR_TICK_SECONDS, MAX_CONFIG_BYTES, identity, plain, read_private_file, token
 from station_breaks import Rotation
 
 # The station interval format is a 128 kbit/s CBR MP3, without tags or a Xing header.
@@ -55,7 +56,9 @@ def _master(path: Path):
         yield stream
 
 
-@lru_cache(maxsize=128)
+# An approved catalog can hold more than 128 entries. Its byte limit bounds
+# the number of distinct SHA-256 strings that can participate in one pass.
+@lru_cache(maxsize=MAX_CONFIG_BYTES // len(hashlib.sha256().hexdigest()))
 def _verified(path: Path, digest: str, stamp: tuple) -> bool:
     with _master(path) as stream:
         return (_stamp(stream) == stamp and hashlib.file_digest(stream, "sha256").hexdigest() == digest
@@ -69,6 +72,7 @@ class MusicSlot:
     start: float
     end: float
     tz: tzinfo
+    rotation: int | None = None
 
 
 @dataclass(frozen=True)
@@ -150,9 +154,17 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
             continue
     if not eligible:
         return None
-    # Out-of-season releases must neither bias nor reshuffle today's draw.
-    first = int(identity("radio-interval", slot.id), 16) % len(eligible)
-    for digest, title, seconds, after, manual in eligible[first:] + eligible[:first]:
+    # Preserve the per-cue draw for standalone stage music and a track already
+    # on air at upgrade. In this case we can stop at the first playable entry.
+    if slot.rotation is None:
+        first = int(identity("radio-interval", slot.id), 16) % len(eligible)
+        eligible = eligible[first:] + eligible[:first]
+    # A failed master must not give its neighbour an extra turn.
+    playable = {}
+    approval = hashlib.sha256(catalog).digest()
+    for digest, title, seconds, after, manual in eligible:
+        if digest in playable:
+            continue
         try:
             path = master_path(folder, digest, after is not None)
             with _master(path) as stream:
@@ -160,10 +172,88 @@ def station_interval(data_dir: Path | None, slot: MusicSlot) -> Interval | None:
             if not math.isclose(interval_seconds(stamp[0]), seconds, abs_tol=1 / _BYTES_PER_SECOND):
                 continue
             if _verified(path, digest, stamp):
-                return Interval(folder, digest, title, stamp, hashlib.sha256(catalog).digest(), after, manual)
+                item = Interval(folder, digest, title, stamp, approval, after, manual)
+                if slot.rotation is None:
+                    return item if item.read_slice(0, 0) is not None else None
+                playable[digest] = item
         except (ValueError, OSError):
             continue
-    return None
+    if not playable or slot.rotation is None:
+        return None
+    offset = int(identity("radio-interval", slot.channel), 16)
+    selected = list(playable.values())[(offset + slot.rotation - 1) % len(playable)]
+    # The rest of the pool can take time to verify. Recheck the chosen
+    # file and catalog with the streaming reader before publishing its URL.
+    return selected if selected.read_slice(0, 0) is not None else None
+
+
+class IntervalChecks:
+    """Share active scans and pin a verified choice for each live song."""
+
+    def __init__(self):
+        self._lock = asyncio.Lock()
+        self._pending = {}
+        self._refresh = {}
+        self._choices: dict[str, tuple[Path, MusicSlot, Interval]] = {}
+
+    def _choice(self, folder: Path | None, slot: MusicSlot) -> Interval | None:
+        current = self._choices.get(slot.channel)
+        return current[2] if current and current[:2] == (folder, slot) else None
+
+    def matches(self, folder: Path | None, slot: MusicSlot, digest: str) -> bool:
+        """Scheduling hint only. A stream still needs a fresh check."""
+        choice = self._choice(folder, slot)
+        return choice is not None and choice.digest == digest
+
+    async def _scan(self, folder: Path, slot: MusicSlot):
+        # Repeating an expensive full scan on the ready cue could miss
+        # every subsequent snapshot too. Validate just this choice first.
+        choice = self._choice(folder, slot)
+        if choice is not None:
+            if await asyncio.to_thread(choice.read_slice, 0, 0) is not None:
+                return choice
+            if self._choice(folder, slot) is choice:
+                del self._choices[slot.channel]
+        # Both channels may need the same cold master. Leave the voice and
+        # Range read budget free even when verifying a large catalog.
+        async with self._lock:
+            return await asyncio.to_thread(station_interval, folder, slot)
+
+    def _finished(self, key, task):
+        if self._pending.get(key) is task:
+            del self._pending[key]
+        notify = self._refresh.pop(task, None)
+        if task.cancelled() or task.exception() is not None:
+            return
+        folder, slot = key
+        item = task.result()
+        if item is not None and self._choice(folder, slot) is not item:
+            self._choices[slot.channel] = folder, slot, item
+            if notify is not None:
+                notify()
+
+    async def select(self, folder: Path, slot: MusicSlot, *, refresh=None) -> Interval | None:
+        key = folder, slot
+        task = self._pending.get(key)
+        if task is None or task.done():
+            task = self._pending[key] = asyncio.create_task(self._scan(folder, slot))
+            task.add_done_callback(lambda done: self._finished(key, done))
+        if refresh is not None:
+            # An optional alternative gets one clock tick in the on-air
+            # response. When it is ready, send a single cue for a fresh read.
+            await asyncio.wait({task}, timeout=AIR_TICK_SECONDS)
+            if not task.done():
+                self._refresh.setdefault(task, refresh)
+                return None
+        return await asyncio.shield(task)
+
+    async def close(self):
+        self._refresh.clear()
+        pending = list(self._pending.values())
+        for task in pending:
+            task.cancel()
+        await asyncio.gather(*pending, return_exceptions=True)
+        self._choices.clear()
 
 
 @dataclass

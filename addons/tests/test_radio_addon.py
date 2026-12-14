@@ -3875,7 +3875,34 @@ models = ["runtime", "eleven_flash_v2_5"]
         })
         self.assertTrue(answer["isError"])
         self.assertEqual(answer["structuredContent"]["code"], "queue_changed")
+        latest = self.air.queue_revision("host-b", "cinema", self.now)
+        self.assertNotEqual(latest, previous)
+        retry = await self._call_keeper("host-b", "radio_speak", {
+            "channel": "cinema", "queue_revision": latest, "consent": True, "text": "One more thing.",
+        })
+        self.assertTrue(retry["isError"])
+        self.assertEqual(retry["structuredContent"]["code"], "no_airtime")
         self.assertFalse(self.voice.calls)
+        self.assertFalse(self.store.queued_segments("cinema"))
+
+    async def test_signoff_during_synthesis_cannot_reserve_a_song_without_an_opening(self):
+        self.now = _kst_ts(18, 0) - 13
+        self._add_breaks()
+        await self.air.tick(self.now)
+        synthesize = self.voice.synthesize
+
+        async def synthesize_during_signoff(*args, **kwargs):
+            self.now = self.store.current_segment("cinema")["ends_at"]
+            await self.air.tick(self.now)
+            return await synthesize(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", synthesize_during_signoff):
+            message = await self._call_keeper("host-b", "radio_speak", {
+                "channel": "cinema", "text": "One last song.", "track_id": self.track["id"], "consent": True,
+            })
+        self.assertTrue(message["isError"])
+        self.assertEqual(message["structuredContent"]["code"], "no_airtime")
+        self.assertEqual(len(self.voice.calls), 1)
         self.assertFalse(self.store.queued_segments("cinema"))
 
     async def test_station_fill_does_not_hide_a_cancelled_insert_or_a_timed_notice(self):

@@ -2310,6 +2310,14 @@ class AirEngine:
         if self._shutting_down or self._host_turns.get(channel) is not turn:
             raise ValueError("Channel stopped while preparing the broadcast")
 
+    def _check_presenter_opening(self, ch: ChannelConfig, now: float):
+        if not ch.shows:
+            return
+        _, _, end = ch.current_show(now, self.config.station.tz())
+        current = self.current_air(ch, now)
+        if current and current["ends_at"] >= end and self._idle_notice(current):
+            raise Refusal("no_airtime", "The station break fills the rest of this programme.")
+
     async def speak(
         self,
         *,
@@ -2409,6 +2417,7 @@ class AirEngine:
         ch = self._resolve_channel(channel, actor, ts)
         self._check_host_authority(st, ch, actor, ts)
         self.check_queue(actor, ch.id, ts, queue_revision)
+        self._check_presenter_opening(ch, ts)
 
         eff_host, _, _, _ = self.effective_host(ch, ts, st.tz())
         issued = self._programme_key(ch, ts)
@@ -2548,6 +2557,7 @@ class AirEngine:
 
             with self.store.transaction():
                 check_inputs(post_ts)
+                self._check_presenter_opening(ch_post, post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,
@@ -2743,6 +2753,7 @@ class AirEngine:
         speaker = actor or eff_host or st.default_host or "station"
         with self.store.transaction():
             self.check_queue(actor, ch.id, ts, queue_revision)
+            self._check_presenter_opening(ch, ts)
             if req_row:
                 self.scripts.check_request_available(ch.id, req_row["id"], ts)
             seg = self.store.enqueue_segment(

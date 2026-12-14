@@ -17,7 +17,7 @@ from models import LiveConfig, PlaybackMode, RequestStatus, SegmentKind, SignalK
 from patchbay_signal import event_id
 from search import TrackSearcher
 from store import RadioStore
-from worker import RadioWorker, pump_signals_once
+from worker import RadioWorker, deliver_signal, pump_signals_once
 
 
 EDITOR = "copy-editor"
@@ -415,7 +415,7 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
     def retain_review(self, ref):
         signal, = [s for s in self.store.due_signals(self.now, limit=50)
                    if s["kind"] == SignalKind.SCRIPT_REVIEW]
-        self.assertEqual(json.loads(signal["payload_json"]), {**ref, "channel": "main"})
+        self.assertEqual(self.event(ref), event_id("radio", signal["binding"], signal["id"]))
         grant = event_id("radio", signal["binding"], signal["id"])
         self.store.mark_signal_delivered(signal["id"], grant, self.now)
         return grant
@@ -441,6 +441,33 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.event(ref))
         await self.call("night-editor", "radio_scripts", grant=reminder, rejected=True)
         self.assertEqual(len(self.voice.calls), 1)
+
+    async def test_paused_review_reminder_keeps_its_id_and_does_not_hide_an_initial_review(self):
+        ref = await self.draft()
+        self.retain_review(ref)
+        self.now += self.air.scripts._review_window()
+        self.air.scripts.reconcile("main", self.now)
+        reminder = self.event(ref)
+        with patch("worker.deliver", return_value=(None, False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(send.call_args.kwargs["script_ref"], {**ref, "channel": "main"})
+        self.now += 30
+        retry, = self.store.due_signals(self.now)
+        other = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)
+        for mode in (PlaybackMode.REHEARSAL, PlaybackMode.OFF):
+            self.store.set_mode(mode)
+            first, = self.store.due_signals(self.now, limit=1)
+            self.assertEqual(json.loads(first["payload_json"])["script_id"], other["script_id"])
+            with patch("worker.deliver") as send:
+                await deliver_signal(self.air, self.root, 8935, "radio", retry)
+            send.assert_not_called()
+        self.store.set_mode(PlaybackMode.LIVE)
+        self.assertEqual(self.event(ref), reminder)
+        with patch("worker.deliver", return_value=(reminder, False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(send.call_args.args[4], retry["id"])
+        self.assertTrue(send.call_args.kwargs["retry"])
+        await self.call(EDITOR, "radio_script_review", **ref, decision="approve", grant=reminder)
 
     async def test_one_review_reminder_after_retention_survives_restarts_and_keeps_the_original_grant(self):
         ref = await self.draft()

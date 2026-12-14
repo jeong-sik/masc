@@ -156,9 +156,11 @@ class ScriptDesk:
     def _signal(self, row: dict, kind: SignalKind, now: float, *, reminder: bool = False):
         review = kind == SignalKind.SCRIPT_REVIEW
         binding = "script_review" if review else binding_id("script", row["author"])
+        payload = {k: row[k] for k in ("script_id", "revision", "channel")}
+        if reminder:
+            payload["review_reminder"] = True  # Local outbox flag, omitted from the signed reference.
         delivery = self.store.enqueue_signal(
-            binding=binding, kind=kind,
-            payload={k: row[k] for k in ("script_id", "revision", "channel")},
+            binding=binding, kind=kind, payload=payload,
             dedup_key=f"{row['script_id']}:{row['revision']}" + (":reminder" if reminder else ""),
             coalesce_key=f"script:{row['script_id']}", now=now,
         )

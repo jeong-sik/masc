@@ -2228,7 +2228,10 @@ async def _deliver_one_signal(
         if sig.get("attempts", 0) > 0:
             options["retry"] = True
         if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
-            options["script_ref"] = json.loads(sig["payload_json"])
+            ref = json.loads(sig["payload_json"])
+            if ref.pop("review_reminder", False) and store.mode() != PlaybackMode.LIVE:
+                return  # Playback may have paused since due_signals selected this batch.
+            options["script_ref"] = ref
         receipt, terminal = await deliver(
             workspace, port, installation, sig["binding"], sig["id"], sig["kind"], **options
         )

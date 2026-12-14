@@ -3669,7 +3669,8 @@ class RadioStore:
         # Filter before LIMIT so paused cues cannot hide human requests.
         # Older installations issued panel signals at script submission. Hold
         # those rows until playout without discarding their delivery identity.
-        if self.mode() != PlaybackMode.LIVE:
+        live = self.mode() == PlaybackMode.LIVE
+        if not live:
             exclude = exclude.union(LIVE_ONLY_SIGNALS)
         rows = self.db.execute(
             """
@@ -3677,6 +3678,7 @@ class RadioStore:
             WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
               AND kind NOT IN (SELECT value FROM json_each(?))
               AND COALESCE(NULLIF(return_binding, ''), binding) NOT IN (SELECT value FROM json_each(?))
+              AND (? OR kind != ? OR json_type(payload_json, '$.review_reminder') IS NOT 'true')
               AND (kind != ? OR (? AND json_type(payload_json, '$.prepare')='true') OR NOT EXISTS (
                   SELECT 1 FROM panel_asks a JOIN segments s ON s.id=a.ask_segment_id
                   WHERE a.id=json_extract(signals.payload_json, '$.ask_id')
@@ -3684,8 +3686,8 @@ class RadioStore:
               ))
             ORDER BY priority DESC, created_at ASC LIMIT ?
             """,
-            (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), SignalKind.PANEL_ASK,
-             prepare_panel, max(1, min(int(limit), 50))),
+            (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), live, SignalKind.SCRIPT_REVIEW,
+             SignalKind.PANEL_ASK, prepare_panel, max(1, min(int(limit), 50))),
         ).fetchall()
         return [dict(r) for r in rows]
 

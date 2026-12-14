@@ -52,7 +52,13 @@ def _air_content(data):
     # Only compare public content. The listener's elapsed time and reaction
     # counters can change even between simultaneous requests for the same cue.
     def cue(value):
-        return {k: v for k, v in (value or {}).items() if k not in ("elapsed", "remaining")}
+        fields = {k: v for k, v in (value or {}).items() if k not in ("elapsed", "remaining")}
+        # A cue check can include the same active recording inline. Keep its
+        # URL, timing and caption in the comparison so withdrawal still wins.
+        part = fields.get("backchannel")
+        if isinstance(part, dict) and part.get("audio_url") and "audio_base64" in part:
+            fields["backchannel"] = {k: v for k, v in part.items() if k != "audio_base64"}
+        return fields
 
     return identity({k: v for k, v in data.items() if k not in ("now", "playing", "stage", "reactions")},
                     cue(data.get("playing")), cue(data.get("stage")))

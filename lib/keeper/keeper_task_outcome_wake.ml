@@ -51,15 +51,15 @@ let wake_producer_keeper ~wake_policy ~notify ~(config : Workspace_utils_backend
   | exn -> Durable_wake_failed { keeper_name; detail = Printexc.to_string exn }
 ;;
 
+type approval_outcome = Approval_delivery of delivery | Approval_superseded
+
 let wake_approved_producer
       ~(config : Workspace_utils_backend_setup.config)
-      ~producer
-      ~task_id
-      ~verification_id
-      ~authority
+      ~(item : Masc_domain.pending_completion_approval)
   =
+  let { Masc_domain.task_id; verification_id; producer; authority; _ } = item in
   match producer_keeper ~config ~producer ~task_id with
-  | Error delivery -> delivery
+  | Error delivery -> Approval_delivery delivery
   | Ok keeper_name ->
     let outcome : Keeper_event_queue.task_outcome =
       { to_task_id = task_id
@@ -77,12 +77,20 @@ let wake_approved_producer
       ; payload = Keeper_event_queue.Task_outcome outcome
       }
     in
-    (match
-       Keeper_registry_event_queue.enqueue_durable_result
-         ~base_path:config.base_path
-         keeper_name
-         stimulus
-     with
-     | Error detail -> Durable_queue_failed { keeper_name; detail }
-     | Ok () ->
-       wake_producer_keeper ~wake_policy ~notify:ignore ~config ~keeper_name)
+    let publication =
+      Keeper_shutdown_intake_fence.run_durable_intake_if_open
+        ~base_path:config.base_path ~keeper_name (fun intake_token ->
+          Workspace_task_approval_outbox.deliver_if_pending config ~item
+            ~deliver:(fun () ->
+              Keeper_registry_event_queue.enqueue_durable_deferred_notifications_result
+                ~intake_token ~base_path:config.base_path keeper_name stimulus))
+    in
+    let failed detail = Approval_delivery (Durable_queue_failed { keeper_name; detail }) in
+    match publication with
+    | Keeper_shutdown_intake_fence.Intake_shutdown_reserved operation_id ->
+      failed (Keeper_registry_event_queue.shutdown_reserved_detail operation_id)
+    | Keeper_shutdown_intake_fence.Intake_committed (Error detail) -> failed detail
+    | Keeper_shutdown_intake_fence.Intake_committed (Ok Workspace_task_approval_outbox.Superseded) ->
+      Approval_superseded
+    | Keeper_shutdown_intake_fence.Intake_committed (Ok (Workspace_task_approval_outbox.Published notify)) ->
+      Approval_delivery (wake_producer_keeper ~wake_policy ~notify ~config ~keeper_name)

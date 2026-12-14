@@ -329,13 +329,9 @@ let post_verdict_board
       ~content
       ~post_kind:Board.System_post
       ~meta_json:(verification_verdict_metadata ~authority ~task_id ~verification_id ~verdict)
-        (* Unlisted: a rejection reaches the producer as a typed stimulus
-           ([Completion_authority_wakeup]); an approval wakes nobody — the
-           task leaves the backlog as Done, and the producer's current task
-           was already cleared at submission
-           ([Keeper_current_task_reconcile] counts only Claimed and
-           InProgress as owned). So no keeper needs to discover the verdict
-           receipt. *)
+        (* Completion_authority_wakeup delivers both verdicts from the
+           committed outboxes. An approval is carried to the next eligible
+           turn. No Keeper depends on discovering this Board receipt. *)
       ~visibility:Board.Unlisted
       ~hearth:"verification"
       ()

@@ -26,6 +26,7 @@
   heard it (#59512).
 - A shared link to a Markdown artifact (`/shared/artifacts/<id>`) is served with the same foundation stylesheet as an HTML artifact that declares `data-masc-foundation="on"`: theme colours in the reader's light or dark scheme, the 860px reading column and section spacing, and the artifact's title in the browser tab. Raw HTML stays escaped (#59525).
 - A table inside `<div role="region">`, as Markdown tables are rendered, keeps its cell words whole and scrolls sideways within the region instead of splitting short words to fit the column; the HTML artifact design skill tells authors to wrap wide tables that way (#59525).
+- Dashboard Runtime and Host Config read views (prompts, presets, model metrics, keeper efficiency, skills catalog, tool quality, setup inventory, quotas keeper costs, runtime probe, raw runtime config, and runtime parameters) now fetch over Relay `GET /graphql` queries with generated types, exhaustive union/enum decoders, and weak-ETag revalidation (#59534).
 
 ### Fixed
 

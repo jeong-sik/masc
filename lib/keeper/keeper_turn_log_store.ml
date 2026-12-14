@@ -23,7 +23,7 @@ type tail =
       ; last : Log.line
       }
 
-type undecodable =
+type undecodable = Keeper_turn_log_decode.undecodable =
   | Not_json
   | Malformed of Keeper_memory_os_types.wire_error
 
@@ -50,11 +50,7 @@ let read_error_to_string = function
   | Moved_while_reading -> "the turn log changed while its tail was read"
 ;;
 
-let decode row =
-  match Yojson.Safe.from_string row with
-  | exception Yojson.Json_error (_ : string) -> Error Not_json
-  | json -> Result.map_error (fun error -> Malformed error) (Codec.of_json json)
-;;
+let decode = Keeper_turn_log_decode.row
 
 type scanned =
   { at : int

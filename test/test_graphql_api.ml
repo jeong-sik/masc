@@ -4627,6 +4627,126 @@ let test_verification_requests_task_id_filter () =
   Alcotest.(check (list (pair string string)))
     "unknown taskId returns empty page" [] (request_ids_of missing)
 
+let test_verification_requests_total_and_required_artifacts_error () =
+  let open Yojson.Safe.Util in
+  with_workspace @@ fun ~base_path ~config ->
+  let valid_output task_title artifacts =
+    `Assoc
+      [ ("required_artifacts", `List (List.map (fun s -> `String s) artifacts))
+      ; ("submitted_evidence", `List [])
+      ; ("task_title", `String task_title)
+      ]
+  in
+  let malformed_artifacts_output =
+    `Assoc
+      [ ("required_artifacts", `Int 42)
+      ; ("submitted_evidence", `List [])
+      ; ("task_title", `String "Malformed artifacts task")
+      ]
+  in
+  ignore
+    (ok_or_fail "create ver-a1"
+       (Masc.Verification.create_request ~base_path ~task_id:"task-alpha"
+          ~output:(valid_output "Alpha 1" [ "plan.md" ])
+          ~criteria:[ "a1 green" ] ~worker:"keeper-a" ~request_id:"ver-a1" ()));
+  ignore
+    (ok_or_fail "create ver-a2"
+       (Masc.Verification.create_request ~base_path ~task_id:"task-alpha"
+          ~output:(valid_output "Alpha 2" [ "plan.md" ])
+          ~criteria:[ "a2 green" ] ~worker:"keeper-a" ~request_id:"ver-a2" ()));
+  ignore
+    (ok_or_fail "create ver-b1"
+       (Masc.Verification.create_request ~base_path ~task_id:"task-beta"
+          ~output:malformed_artifacts_output
+          ~criteria:[ "b1 green" ] ~worker:"keeper-b" ~request_id:"ver-b1" ()));
+  let run_page query =
+    let json = exec_ok ~config query in
+    Alcotest.(check int) "no GraphQL errors" 0
+      (match json |> member "errors" with
+       | `Null -> 0
+       | e -> List.length (to_list e));
+    json |> member "data" |> member "verificationRequests"
+  in
+  let unfiltered_page =
+    run_page
+      "{ verificationRequests(view: ALL, limit: 2) { total truncated requests { requestId } } }"
+  in
+  Alcotest.(check int) "unfiltered total counts all 3 requests" 3
+    (unfiltered_page |> member "total" |> to_int);
+  Alcotest.(check bool) "unfiltered limit=2 is truncated" true
+    (unfiltered_page |> member "truncated" |> to_bool);
+  Alcotest.(check int) "unfiltered limit=2 returns 2 rows" 2
+    (unfiltered_page |> member "requests" |> to_list |> List.length);
+  let alpha_first_page =
+    run_page
+      "{ verificationRequests(view: ALL, taskId: \"task-alpha\", limit: 1) { \
+       total truncated requests { requestId requiredArtifacts \
+       requiredArtifactsError submittedEvidenceError evidenceProjectionError } } }"
+  in
+  Alcotest.(check int) "task-alpha total counts both matching requests" 2
+    (alpha_first_page |> member "total" |> to_int);
+  Alcotest.(check bool) "task-alpha limit=1 is truncated" true
+    (alpha_first_page |> member "truncated" |> to_bool);
+  (match alpha_first_page |> member "requests" |> to_list with
+   | [ row ] ->
+       Alcotest.(check (list string)) "valid request preserves requiredArtifacts"
+         [ "plan.md" ]
+         (row |> member "requiredArtifacts" |> to_list |> List.map to_string);
+       Alcotest.(check (option string)) "valid request has null requiredArtifactsError"
+         None (row |> member "requiredArtifactsError" |> to_string_option);
+       Alcotest.(check (option string)) "valid request has null submittedEvidenceError"
+         None (row |> member "submittedEvidenceError" |> to_string_option);
+       Alcotest.(check (option string)) "valid request has null evidenceProjectionError"
+         None (row |> member "evidenceProjectionError" |> to_string_option)
+   | rows ->
+       Alcotest.failf "expected 1 task-alpha row, got %d" (List.length rows));
+  let alpha_second_page =
+    run_page
+      "{ verificationRequests(view: ALL, taskId: \"task-alpha\", limit: 1, offset: 1) { \
+       total truncated requests { requestId } } }"
+  in
+  Alcotest.(check int) "task-alpha offset=1 keeps total=2" 2
+    (alpha_second_page |> member "total" |> to_int);
+  Alcotest.(check bool) "task-alpha offset=1 limit=1 is not truncated" false
+    (alpha_second_page |> member "truncated" |> to_bool);
+  let beta_page =
+    run_page
+      "{ verificationRequests(view: ALL, taskId: \"task-beta\") { \
+       total truncated requests { requestId requiredArtifacts \
+       requiredArtifactsError submittedEvidenceError evidenceProjectionError } } }"
+  in
+  Alcotest.(check int) "task-beta total is 1" 1
+    (beta_page |> member "total" |> to_int);
+  Alcotest.(check bool) "task-beta is not truncated" false
+    (beta_page |> member "truncated" |> to_bool);
+  (match beta_page |> member "requests" |> to_list with
+   | [ row ] ->
+       Alcotest.(check (list string)) "malformed required_artifacts projects empty list"
+         [] (row |> member "requiredArtifacts" |> to_list |> List.map to_string);
+       let expected_err =
+         Some
+           "malformed current-schema field \"required_artifacts\": expected an array of strings"
+       in
+       Alcotest.(check (option string)) "requiredArtifactsError surfaces malformed field"
+         expected_err
+         (row |> member "requiredArtifactsError" |> to_string_option);
+       Alcotest.(check (option string)) "submittedEvidenceError remains null"
+         None (row |> member "submittedEvidenceError" |> to_string_option);
+       Alcotest.(check (option string)) "evidenceProjectionError matches aggregate"
+         expected_err
+         (row |> member "evidenceProjectionError" |> to_string_option)
+   | rows ->
+       Alcotest.failf "expected 1 task-beta row, got %d" (List.length rows));
+  let missing_page =
+    run_page
+      "{ verificationRequests(view: ALL, taskId: \"task-missing\") { \
+       total truncated requests { requestId } } }"
+  in
+  Alcotest.(check int) "missing taskId has total=0" 0
+    (missing_page |> member "total" |> to_int);
+  Alcotest.(check bool) "missing taskId is not truncated" false
+    (missing_page |> member "truncated" |> to_bool)
+
 let test_repositories_and_repository_pulls_fields () =
   let open Yojson.Safe.Util in
   with_workspace @@ fun ~base_path ~config ->
@@ -9959,6 +10079,8 @@ let () =
             `Quick test_verification_summary_query
         ; test_case "verificationRequests filters by taskId with trim and blank fallback"
             `Quick test_verification_requests_task_id_filter
+        ; test_case "verificationRequests exposes total across pages and requiredArtifactsError"
+            `Quick test_verification_requests_total_and_required_artifacts_error
         ] )
     ; ( "repositories"
       , [ test_case "exposes syncInterval, updatedAt, aliases and RepositoryPulls.keepers union"

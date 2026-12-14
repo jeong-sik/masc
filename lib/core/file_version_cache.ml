@@ -161,3 +161,271 @@ let keep_replacement t path version value =
     | Some current when same_version current version -> Ok value
     | Some _ | None -> Error ()))
 ;;
+
+module Strict = struct
+  type version =
+    { device : int
+    ; inode : int
+    ; kind : Unix.file_kind
+    ; size : int
+    ; mtime : float
+    ; ctime : float
+    ; perm : int
+    ; uid : int
+    ; gid : int
+    }
+
+  let kind_tag = function
+    | Unix.S_REG -> 0
+    | Unix.S_DIR -> 1
+    | Unix.S_CHR -> 2
+    | Unix.S_BLK -> 3
+    | Unix.S_LNK -> 4
+    | Unix.S_FIFO -> 5
+    | Unix.S_SOCK -> 6
+  ;;
+
+  let version_of_stats (stats : Unix.stats) =
+    { device = stats.Unix.st_dev
+    ; inode = stats.Unix.st_ino
+    ; kind = stats.Unix.st_kind
+    ; size = stats.Unix.st_size
+    ; mtime = stats.Unix.st_mtime
+    ; ctime = stats.Unix.st_ctime
+    ; perm = stats.Unix.st_perm
+    ; uid = stats.Unix.st_uid
+    ; gid = stats.Unix.st_gid
+    }
+  ;;
+
+  let stat_regular path =
+    match Unix.stat path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
+      Some (version_of_stats stats)
+    | _stats -> None
+    | exception Unix.Unix_error _ -> None
+  ;;
+
+  let lstat_regular path =
+    match Unix.lstat path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
+      Some (version_of_stats stats)
+    | _stats -> None
+    | exception Unix.Unix_error _ -> None
+  ;;
+
+  let lstat_any path =
+    match Unix.lstat path with
+    | stats -> Some (version_of_stats stats)
+    | exception Unix.Unix_error _ -> None
+  ;;
+
+  let same_version left right =
+    left.device = right.device
+    && left.inode = right.inode
+    && Int.equal (kind_tag left.kind) (kind_tag right.kind)
+    && left.size = right.size
+    && Float.equal left.mtime right.mtime
+    && Float.equal left.ctime right.ctime
+    && left.perm = right.perm
+    && left.uid = right.uid
+    && left.gid = right.gid
+  ;;
+
+  let same_stats_version (stats : Unix.stats) (v : version) =
+    stats.Unix.st_dev = v.device
+    && stats.Unix.st_ino = v.inode
+    && Int.equal (kind_tag stats.Unix.st_kind) (kind_tag v.kind)
+    && stats.Unix.st_size = v.size
+    && Float.equal stats.Unix.st_mtime v.mtime
+    && Float.equal stats.Unix.st_ctime v.ctime
+    && stats.Unix.st_perm = v.perm
+    && stats.Unix.st_uid = v.uid
+    && stats.Unix.st_gid = v.gid
+  ;;
+
+  type 'a slot =
+    { version : version option
+    ; mutable value : 'a option
+    ; mutable readers : int
+    }
+
+  type 'a t =
+    { slots : (string, 'a slot) Hashtbl.t
+    ; mutex : Mutex.t
+    ; max_entries : int
+    ; forget_gen : int Atomic.t
+    }
+
+  type read_stamp =
+    { stamp_version : version
+    ; stamp_forget_gen : int
+    }
+
+  let create ?(max_entries = 256) () =
+    let max_entries = max 1 max_entries in
+    { slots = Hashtbl.create (min max_entries 32)
+    ; mutex = Mutex.create ()
+    ; max_entries
+    ; forget_gen = Atomic.make 0
+    }
+  ;;
+
+  type 'a lookup =
+    | Kept of 'a
+    | Decode of 'a slot
+
+  type 'a completion =
+    | Publish of 'a
+    | Leave_unfilled
+    | File_changed
+
+  let insert_slot_locked t path slot =
+    if not (Hashtbl.mem t.slots path) && Hashtbl.length t.slots >= t.max_entries
+    then Hashtbl.clear t.slots;
+    Hashtbl.replace t.slots path slot
+  ;;
+
+  let lookup t path ~seen current =
+    Mutex.protect t.mutex (fun () ->
+      let attached = Hashtbl.find_opt t.slots path in
+      if not (Option.equal ( == ) seen attached)
+      then None
+      else
+        let slot =
+          match attached with
+          | Some slot when Option.equal same_version slot.version current -> slot
+          | Some _ | None ->
+            let slot = { version = current; value = None; readers = 0 } in
+            insert_slot_locked t path slot;
+            slot
+        in
+        match slot.value with
+        | Some value -> Some (Kept value)
+        | None ->
+          slot.readers <- slot.readers + 1;
+          Some (Decode slot))
+  ;;
+
+  let finish t path slot completion =
+    Mutex.protect t.mutex (fun () ->
+      match Hashtbl.find_opt t.slots path with
+      | Some current when current == slot ->
+        (match completion with
+         | File_changed -> Hashtbl.remove t.slots path
+         | Publish value ->
+           slot.readers <- slot.readers - 1;
+           slot.value <- Some value
+         | Leave_unfilled ->
+           slot.readers <- slot.readers - 1;
+           if slot.readers = 0 && Option.is_none slot.value
+           then Hashtbl.remove t.slots path)
+      | Some _ | None -> ())
+  ;;
+
+  let forget t path =
+    Mutex.protect t.mutex (fun () ->
+      Atomic.incr t.forget_gen;
+      Hashtbl.remove t.slots path)
+  ;;
+
+  let clear t =
+    Mutex.protect t.mutex (fun () ->
+      Atomic.incr t.forget_gen;
+      Hashtbl.clear t.slots)
+  ;;
+
+  let rec load_slow ~inspect t path ~decode =
+    let seen = Mutex.protect t.mutex (fun () -> Hashtbl.find_opt t.slots path) in
+    let current = inspect path in
+    match lookup t path ~seen current with
+    | None -> load_slow ~inspect t path ~decode
+    | Some (Kept value) -> Ok value
+    | Some (Decode slot) ->
+      let completion = ref Leave_unfilled in
+      Fun.protect ~finally:(fun () -> finish t path slot !completion) (fun () ->
+        let decoded = decode () in
+        (match decoded, current with
+         | Ok value, Some before ->
+           completion :=
+             (match inspect path with
+              | Some after when same_version before after -> Publish value
+              | Some _ | None -> File_changed)
+         | Ok _, None | Error _, (Some _ | None) -> ());
+        decoded)
+  ;;
+
+  let load_with ~stat_fn ~inspect t path ~decode =
+    match stat_fn path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
+      Mutex.lock t.mutex;
+      (match Hashtbl.find t.slots path with
+       | { version = Some cached; value = Some value; readers = _ }
+         when same_stats_version stats cached ->
+         Mutex.unlock t.mutex;
+         Ok value
+       | { version = Some _ | None; value = Some _ | None; readers = _ } ->
+         Mutex.unlock t.mutex;
+         load_slow ~inspect t path ~decode
+       | exception Not_found ->
+         Mutex.unlock t.mutex;
+         load_slow ~inspect t path ~decode
+       | exception exn ->
+         let bt = Printexc.get_raw_backtrace () in
+         Mutex.unlock t.mutex;
+         Printexc.raise_with_backtrace exn bt)
+    | _stats -> load_slow ~inspect t path ~decode
+    | exception Unix.Unix_error _ -> load_slow ~inspect t path ~decode
+  ;;
+
+  let load_regular t path ~decode =
+    load_with ~stat_fn:Unix.stat ~inspect:stat_regular t path ~decode
+  ;;
+
+  let load_lstat_regular t path ~decode =
+    load_with ~stat_fn:Unix.lstat ~inspect:lstat_regular t path ~decode
+  ;;
+
+  let find_regular t path =
+    match Unix.stat path with
+    | stats when Int.equal (kind_tag stats.Unix.st_kind) (kind_tag Unix.S_REG) ->
+      Mutex.lock t.mutex;
+      (match Hashtbl.find t.slots path with
+       | { version = Some cached; value = Some value; readers = _ }
+         when same_stats_version stats cached ->
+         Mutex.unlock t.mutex;
+         Some value
+       | { version = Some _ | None; value = Some _ | None; readers = _ } ->
+         Mutex.unlock t.mutex;
+         None
+       | exception Not_found ->
+         Mutex.unlock t.mutex;
+         None
+       | exception exn ->
+         let bt = Printexc.get_raw_backtrace () in
+         Mutex.unlock t.mutex;
+         Printexc.raise_with_backtrace exn bt)
+    | _stats -> None
+    | exception Unix.Unix_error _ -> None
+  ;;
+
+  let stamp_regular t path =
+    let stamp_forget_gen = Atomic.get t.forget_gen in
+    Option.map
+      (fun stamp_version -> { stamp_version; stamp_forget_gen })
+      (stat_regular path)
+  ;;
+
+  let remember_regular t path stamp value =
+    match stat_regular path with
+    | Some after when same_version stamp.stamp_version after ->
+      Mutex.protect t.mutex (fun () ->
+        if Int.equal (Atomic.get t.forget_gen) stamp.stamp_forget_gen
+        then
+          insert_slot_locked
+            t
+            path
+            { version = Some after; value = Some value; readers = 0 })
+    | Some _ | None -> ()
+  ;;
+end

@@ -466,6 +466,106 @@ let test_concurrent_hot_hits_and_in_place_forget_see_latest () =
   check int "decoded once after explicit forget" (runs_after_first + 1) !runs
 ;;
 
+let test_strict_unchanged_and_chmod_invalidates () =
+  with_file
+  @@ fun path ->
+  write path "one";
+  pin_mtime path pinned_mtime;
+  Fun.protect
+    ~finally:(fun () -> try Unix.chmod path 0o600 with Unix.Unix_error _ -> ())
+    (fun () ->
+      Unix.chmod path 0o644;
+      let cache = File_version_cache.Strict.create ~max_entries:4 () in
+      let runs = ref 0 in
+      let decode () =
+        incr runs;
+        Ok (Printf.sprintf "run-%d" !runs)
+      in
+      let load_strict () =
+        match File_version_cache.Strict.load_regular cache path ~decode with
+        | Ok v -> v
+        | Error () -> fail "strict decode failed"
+      in
+      let first = load_strict () in
+      let second = load_strict () in
+      check bool "unchanged strict file reuses kept value" true (first == second);
+      check int "decoded once" 1 !runs;
+      Unix.chmod path 0o000;
+      pin_mtime path pinned_mtime;
+      let after_chmod = load_strict () in
+      check string "chmod 000 invalidates even with pinned mtime" "run-2" after_chmod;
+      check int "decoded again after chmod" 2 !runs)
+;;
+
+let test_strict_lstat_rejects_symlinks () =
+  with_file
+  @@ fun target ->
+  write target "target-body";
+  let link = target ^ ".link" in
+  Unix.symlink target link;
+  Fun.protect
+    ~finally:(fun () -> try Sys.remove link with Sys_error _ -> ())
+    (fun () ->
+      let lstat_cache = File_version_cache.Strict.create ~max_entries:4 () in
+      let decode, runs = counting_decode link in
+      let run_lstat () =
+        match File_version_cache.Strict.load_lstat_regular lstat_cache link ~decode with
+        | Ok v -> v
+        | Error () -> fail "lstat decode failed"
+      in
+      ignore (run_lstat () : string);
+      ignore (run_lstat () : string);
+      check int "symlink is never cached by load_lstat_regular" 2 !runs;
+      let stat_cache = File_version_cache.Strict.create ~max_entries:4 () in
+      let decode_stat, runs_stat = counting_decode link in
+      let run_stat () =
+        match File_version_cache.Strict.load_regular stat_cache link ~decode:decode_stat with
+        | Ok v -> v
+        | Error () -> fail "stat decode failed"
+      in
+      ignore (run_stat () : string);
+      ignore (run_stat () : string);
+      check int "symlink target cached once by load_regular" 1 !runs_stat;
+      replace target "updated-body";
+      check string "target replacement invalidates symlink entry" "updated-body" (run_stat ());
+      check int "redecoded after target replacement" 2 !runs_stat)
+;;
+
+let test_strict_stamp_remember_and_bound () =
+  with_file
+  @@ fun p1 ->
+  with_file
+  @@ fun p2 ->
+  with_file
+  @@ fun p3 ->
+  write p1 "a";
+  write p2 "b";
+  write p3 "c";
+  let cache = File_version_cache.Strict.create ~max_entries:2 () in
+  let require_stamp path =
+    match File_version_cache.Strict.stamp_regular cache path with
+    | Some s -> s
+    | None -> fail ("expected stamp for regular file: " ^ path)
+  in
+  let stamp = require_stamp p1 in
+  File_version_cache.Strict.forget cache p1;
+  File_version_cache.Strict.remember_regular cache p1 stamp "stale";
+  check (option string) "forget prevents stale remember" None
+    (File_version_cache.Strict.find_regular cache p1);
+  let stamp1 = require_stamp p1 in
+  File_version_cache.Strict.remember_regular cache p1 stamp1 "fresh-a";
+  check (option string) "fresh remember is visible" (Some "fresh-a")
+    (File_version_cache.Strict.find_regular cache p1);
+  let stamp2 = require_stamp p2 in
+  File_version_cache.Strict.remember_regular cache p2 stamp2 "fresh-b";
+  let stamp3 = require_stamp p3 in
+  File_version_cache.Strict.remember_regular cache p3 stamp3 "fresh-c";
+  check (option string) "newest entry kept within bound" (Some "fresh-c")
+    (File_version_cache.Strict.find_regular cache p3);
+  check (option string) "older entry evicted when max_entries exceeded" None
+    (File_version_cache.Strict.find_regular cache p1)
+;;
+
 let () =
   run
     "file version cache"
@@ -508,6 +608,14 @@ let () =
             test_a_decode_overtaken_by_a_kept_write_keeps_nothing
         ; test_case "a written value for a missing file is not kept" `Quick
             test_a_written_value_for_a_missing_file_is_not_kept
+        ] )
+    ; ( "strict"
+      , [ test_case "unchanged file cached and chmod 000 invalidates" `Quick
+            test_strict_unchanged_and_chmod_invalidates
+        ; test_case "lstat rejects symlinks while stat tracks target" `Quick
+            test_strict_lstat_rejects_symlinks
+        ; test_case "stamp/remember respects forget and max_entries bound" `Quick
+            test_strict_stamp_remember_and_bound
         ] )
     ]
 ;;

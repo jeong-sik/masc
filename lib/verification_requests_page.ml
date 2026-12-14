@@ -118,18 +118,37 @@ let queue_view_requested = function
 
     Every status is named so a new one has to be given an answer here rather
     than inheriting "not waiting" from a catch-all. *)
+type awaiting_tasks_snapshot =
+  { awaiting_backlog : Masc_domain.backlog
+  ; awaiting_live : awaiting_task list
+  }
+
+(* Warm [Workspace_backlog] reads return the exact same immutable [backlog]
+   pointer; reuse its extracted awaiting list instead of scanning every task. *)
+let last_awaiting_tasks : awaiting_tasks_snapshot option Atomic.t =
+  Atomic.make None
+
 let awaiting_tasks (backlog : Masc_domain.backlog) : awaiting_task list =
-  List.filter_map
-    (fun (task : Masc_domain.task) ->
-      match task.Masc_domain.task_status with
-      | Masc_domain.AwaitingVerification { verification_id; _ } ->
-        Some { request_id = verification_id }
-      | Masc_domain.Todo
-      | Masc_domain.Claimed _
-      | Masc_domain.InProgress _
-      | Masc_domain.Done _
-      | Masc_domain.Cancelled _ -> None)
-    backlog.Masc_domain.tasks
+  match Atomic.get last_awaiting_tasks with
+  | Some cached when cached.awaiting_backlog == backlog ->
+    cached.awaiting_live
+  | Some _ | None ->
+    let live =
+      List.filter_map
+        (fun (task : Masc_domain.task) ->
+          match task.Masc_domain.task_status with
+          | Masc_domain.AwaitingVerification { verification_id; _ } ->
+            Some { request_id = verification_id }
+          | Masc_domain.Todo
+          | Masc_domain.Claimed _
+          | Masc_domain.InProgress _
+          | Masc_domain.Done _
+          | Masc_domain.Cancelled _ -> None)
+        backlog.Masc_domain.tasks
+    in
+    Atomic.set last_awaiting_tasks
+      (Some { awaiting_backlog = backlog; awaiting_live = live });
+    live
 
 (** The view [requested] asks for, with the backlog join it needs read from
     [config]. A backlog that cannot be read is carried, never replaced by the
@@ -488,24 +507,54 @@ type page =
 type sorted_snapshot =
   { raw : listed list
   ; sorted : listed list
+  ; total : int
+  ; by_task_id : (string, listed list * int) Hashtbl.t
   }
 
+let build_sorted_snapshot (rows : listed list) : sorted_snapshot =
+  let sorted = sort_desc rows in
+  let total = ref 0 in
+  let by_task_id : (string, listed list * int) Hashtbl.t = Hashtbl.create 64 in
+  (* Fold in reverse so consing into each task's bucket preserves [sorted]'s
+     exact descending [created_at] order and stable tie-breaking. *)
+  List.iter
+    (fun (r : listed) ->
+      incr total;
+      let prev_rows, prev_count =
+        match Hashtbl.find_opt by_task_id r.listed_task_id with
+        | Some bucket -> bucket
+        | None -> [], 0
+      in
+      Hashtbl.replace by_task_id r.listed_task_id (r :: prev_rows, prev_count + 1))
+    (List.rev sorted);
+  { raw = rows; sorted; total = !total; by_task_id }
+
 (* Warm [Verification.list_projected] calls return the same physical [readable]
-   list pointer from the settled directory snapshot; reuse its descending sort
-   for unfiltered pages instead of re-sorting thousands of entries per request. *)
+   list pointer from the settled directory snapshot; reuse its descending sort,
+   total count, and per-task index instead of rescanning thousands of entries. *)
 let last_sorted_all : sorted_snapshot option Atomic.t = Atomic.make None
+
+let sorted_all_snapshot (rows : listed list) : sorted_snapshot =
+  match Atomic.get last_sorted_all with
+  | Some cached when cached.raw == rows -> cached
+  | Some _ | None ->
+    let snap = build_sorted_snapshot rows in
+    Atomic.set last_sorted_all (Some snap);
+    snap
 
 let sorted_for_page ~view rows task_id =
   match view, task_id with
   | All_requests, (None | Some "") ->
-    (match Atomic.get last_sorted_all with
-     | Some cached when cached.raw == rows -> cached.sorted
-     | Some _ | None ->
-       let sorted = sort_desc rows in
-       Atomic.set last_sorted_all (Some { raw = rows; sorted });
-       sorted)
-  | All_requests, Some _ | Awaiting_operator _, (None | Some _) ->
-    sort_desc (filter_by_task_id rows task_id)
+    let snap = sorted_all_snapshot rows in
+    snap.sorted, snap.total
+  | All_requests, Some id ->
+    let snap = sorted_all_snapshot rows in
+    (match Hashtbl.find_opt snap.by_task_id id with
+     | Some bucket -> bucket
+     | None -> [], 0)
+  | Awaiting_operator _, (None | Some _) ->
+    let sorted = sort_desc (filter_by_task_id rows task_id) in
+    sorted, List.length sorted
 
 let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) result =
   let limit = clamp_limit limit in
@@ -513,8 +562,7 @@ let read_page ~base_path ?task_id ?limit ?offset ?view () : (page, string) resul
   let view = match view with Some v -> v | None -> All_requests in
   Result.map
     (fun { rows; read; awaiting } ->
-  let sorted = sorted_for_page ~view rows task_id in
-  let total = List.length sorted in
+  let sorted, total = sorted_for_page ~view rows task_id in
   let shown = sorted |> List.drop offset |> take limit in
   { view = queue_view_requested view
   ; limit

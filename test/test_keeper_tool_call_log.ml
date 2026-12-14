@@ -3790,6 +3790,90 @@ let test_read_window_result_rejects_unreadable_month_and_day_file () =
       Alcotest.fail ("window read did not recover after restore: " ^ detail))
 ;;
 
+let test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault () =
+  with_tmp_log (fun () ->
+    let store = log_store () in
+    let log_ok () =
+      Keeper_tool_call_log.log_call
+        ~keeper_name:"alice" ~tool_name:"masc_status"
+        ~input:(`Assoc []) ~output_text:"ok" ~result_bytes:2
+        ~wire_outcome:Tool_result.Ok ~duration_ms:2.0 ()
+    in
+    log_ok ();
+    log_ok ();
+    Unix.sleepf 0.08;
+    let summary_ok sampling =
+      match Dashboard_http_tool_quality.aggregate_summary sampling with
+      | Ok summary -> summary
+      | Error (Keeper_tool_call_log.Index_unavailable detail) -> Alcotest.fail detail
+    in
+    let win = Dashboard_http_tool_quality.select_sampling ~window_hours:1.0 () in
+    let rec_n = Dashboard_http_tool_quality.select_sampling ~n:10 () in
+    let w1 = summary_ok win in
+    let w2 = summary_ok win in
+    Alcotest.(check int) "window warm total" 2 w1.Dashboard_http_tool_quality.Summary.total;
+    Alcotest.(check int) "window warm hit total" 2 w2.Dashboard_http_tool_quality.Summary.total;
+    let r1 = summary_ok rec_n in
+    let r2 = summary_ok rec_n in
+    Alcotest.(check int) "recent warm total" 2 r1.Dashboard_http_tool_quality.Summary.total;
+    Alcotest.(check int) "recent warm hit total" 2 r2.Dashboard_http_tool_quality.Summary.total;
+    log_ok ();
+    Alcotest.(check int) "window sees log_call immediately" 3
+      (summary_ok win).Dashboard_http_tool_quality.Summary.total;
+    Alcotest.(check int) "recent sees log_call immediately" 3
+      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total;
+    let day_path =
+      match Dated_jsonl.range_day_file_paths_result store
+              ~since:"1970-01-01" ~until:"9999-12-31" with
+      | Ok (path :: _) -> path
+      | Ok [] -> Alcotest.fail "expected tool call day file"
+      | Error error -> Alcotest.fail (Dated_jsonl.read_error_to_string error)
+    in
+    let month_path = Filename.dirname day_path in
+    let saved_month = month_path ^ ".saved" in
+    Unix.rename month_path saved_month;
+    Out_channel.with_open_bin month_path (fun _ -> ());
+    Fun.protect
+      ~finally:(fun () ->
+        Sys.remove month_path;
+        Unix.rename saved_month month_path)
+      (fun () ->
+        match Dashboard_http_tool_quality.aggregate_summary win with
+        | Error (Keeper_tool_call_log.Index_unavailable _) -> ()
+        | Ok _ -> Alcotest.fail "unreadable month dir must not return cached window summary");
+    Alcotest.(check int) "window recovers after restore" 3
+      (summary_ok win).Dashboard_http_tool_quality.Summary.total;
+    (* Warm recent_summary_cache on the settled store, then tamper with a
+       continuity file in-place: recent_n must fail closed instead of serving
+       the cached summary. *)
+    Unix.sleepf 0.08;
+    Alcotest.(check int) "recent settled warm" 3
+      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total;
+    Alcotest.(check int) "recent settled hit" 3
+      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total;
+    let continuity_dir = Filename.concat (Dated_jsonl.base_dir store) ".continuity" in
+    let continuity_file =
+      match
+        Sys.readdir continuity_dir
+        |> Array.to_list
+        |> List.filter (fun name -> Filename.check_suffix name ".json")
+      with
+      | name :: _ -> Filename.concat continuity_dir name
+      | [] -> Alcotest.fail "expected continuity .json record after recent_n read"
+    in
+    let saved_continuity = Fs_compat.load_file continuity_file in
+    Out_channel.with_open_bin continuity_file (fun oc -> output_string oc "{corrupt");
+    Fun.protect
+      ~finally:(fun () ->
+        Out_channel.with_open_bin continuity_file (fun oc -> output_string oc saved_continuity))
+      (fun () ->
+        match Dashboard_http_tool_quality.aggregate_summary rec_n with
+        | Error (Keeper_tool_call_log.Index_unavailable _) -> ()
+        | Ok _ -> Alcotest.fail "tampered continuity record must not return cached recent_n summary");
+    Alcotest.(check int) "recent recovers after continuity restore" 3
+      (summary_ok rec_n).Dashboard_http_tool_quality.Summary.total)
+;;
+
 let sqlite_data_version db =
   let stmt = Sqlite3.prepare db "PRAGMA data_version" in
   Fun.protect ~finally:(fun () -> ignore (Sqlite3.finalize stmt : Sqlite3.Rc.t)) (fun () ->
@@ -4128,6 +4212,8 @@ let () =
             test_read_index_rejects_unlistable_month
         ; eio_test "read_window_result rejects unreadable month dir and day file"
             test_read_window_result_rejects_unreadable_month_and_day_file
+        ; eio_test "tool quality aggregate caches settled reads and invalidates on write/fault"
+            test_dashboard_aggregate_caches_settled_and_invalidates_on_write_and_fault
         ; eio_test "unchanged warm and cold reads skip SQLite write transactions"
             test_read_index_skips_sqlite_writes_on_unchanged_files
         ; eio_test "warm fast path still rejects tampered or missing continuity records"

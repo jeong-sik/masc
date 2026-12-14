@@ -405,6 +405,35 @@ let test_persisted_hourly_rejections_match_tool_failures () =
       Alcotest.(check int) "tool successes retain both successful calls" 2 tool.success_count
     | tools -> Alcotest.failf "expected one tool, got %d" (List.length tools))
 
+let test_tool_activity_settled_cache_and_window_expiry () =
+  with_tmpdir (fun masc_root ->
+    let keeper_name = "settled-activity-keeper" in
+    Fs_compat.mkdir_p (Trajectory.trajectories_dir masc_root keeper_name);
+    let path = Trajectory.trajectory_path masc_root keeper_name "settled" in
+    let row ~ts ~duration label =
+      mk_entry ~ts ~gate:Trajectory.Pass "tool_execute" duration label
+      |> Trajectory.entry_to_json |> Yojson.Safe.to_string
+    in
+    Out_channel.with_open_bin path (fun oc ->
+      output_string oc
+        (row ~ts:1000. ~duration:10 "r1" ^ "\n"
+         ^ row ~ts:1100. ~duration:20 "r2" ^ "\n"
+         ^ row ~ts:1200. ~duration:30 "r3" ^ "\n"));
+    Unix.sleepf 0.08;
+    let count_of (act : Trajectory.tool_activity) =
+      List.fold_left (fun acc (s : Trajectory.tool_stat) -> acc + s.call_count) 0 act.tools
+    in
+    let a1 = Trajectory.read_tool_activity ~masc_root ~keeper_name ~since:1050. ~retain_since:1000. in
+    Alcotest.(check int) "initial window counts 2 rows" 2 (count_of a1);
+    let a2 = Trajectory.read_tool_activity ~masc_root ~keeper_name ~since:1090. ~retain_since:1000. in
+    Alcotest.(check int) "shifted cutoff inside bounds hits cache" 2 (count_of a2);
+    let a3 = Trajectory.read_tool_activity ~masc_root ~keeper_name ~since:1100.5 ~retain_since:1000. in
+    Alcotest.(check int) "cutoff past 1100. expires row immediately" 1 (count_of a3);
+    Out_channel.with_open_gen [Open_wronly; Open_append; Open_binary] 0 path (fun oc ->
+      output_string oc (row ~ts:1300. ~duration:40 "r4" ^ "\n"));
+    let a4 = Trajectory.read_tool_activity ~masc_root ~keeper_name ~since:1100.5 ~retain_since:1000. in
+    Alcotest.(check int) "appended row visible immediately" 2 (count_of a4))
+
 let test_hourly_empty () =
   let timeline = Trajectory.hourly_timeline [] in
   Alcotest.(check int) "empty" 0 (List.length timeline)
@@ -1085,6 +1114,8 @@ let () =
         test_persisted_hourly_rejections_match_tool_failures;
       Alcotest.test_case "tool activity follows time and trace changes" `Quick
         test_tool_activity_follows_trace_changes;
+      Alcotest.test_case "tool activity settled cache respects window expiry and appends" `Quick
+        test_tool_activity_settled_cache_and_window_expiry;
       Alcotest.test_case "empty input" `Quick test_hourly_empty;
     ]);
     ("json_serialization", [

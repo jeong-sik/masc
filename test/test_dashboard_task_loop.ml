@@ -283,6 +283,96 @@ let test_how_a_row_reads () =
      | E.Event _ | E.Unreadable_loop_row | E.Not_a_loop_row -> false)
 ;;
 
+let test_read_caches_settled_log_and_sees_appends_and_faults () =
+  let base_path = Filename.temp_dir "masc-task-loop-cache-" "" in
+  Fun.protect ~finally:(fun () -> Fs_compat.remove_tree base_path) @@ fun () ->
+  let config = Masc.Workspace.default_config base_path in
+  let store =
+    Dated_jsonl.open_store
+      (Dated_jsonl.Store.at (Masc.Workspace.dated_store_root config) Dated_jsonl.Store.Root.Events)
+  in
+  let now = Unix.gettimeofday () in
+  let t1 = now -. 120.0 in
+  let t2 = now -. 60.0 in
+  let t3 = now -. 10.0 in
+  let append_transition task_id ts =
+    Dated_jsonl.append_at store ~ts
+      (`Assoc
+         [ "type", `String "task_transition"
+         ; "task", `String task_id
+         ; "from_status", `String "in_progress"
+         ; "to_status", `String "awaiting_verification"
+         ; "ts", `String (Masc_domain.iso8601_of_unix_seconds ts)
+         ])
+  in
+  let append_verdict task_id verdict ts =
+    Dated_jsonl.append_at store ~ts
+      (`Assoc
+         [ "type", `String "task_completion_verdict"
+         ; "task_id", `String task_id
+         ; "verdict", `String verdict
+         ; "ts", `String (Masc_domain.iso8601_of_unix_seconds ts)
+         ])
+  in
+  append_transition "t-a" t1;
+  append_verdict "t-a" "approved" t2;
+  Unix.sleepf 0.08;
+  let read_ok ~window_start ~window_end =
+    match L.read config ~window_start ~window_end with
+    | Ok reading -> reading
+    | Error err -> Alcotest.fail (Dated_jsonl.read_error_to_string err)
+  in
+  let r1 = read_ok ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) in
+  Alcotest.(check int) "initial approved" 1 r1.L.loop.L.approved;
+  Alcotest.(check int) "initial rejected" 0 r1.L.loop.L.rejected;
+  let r2 = read_ok ~window_start:(now -. 590.0) ~window_end:(now +. 70.0) in
+  Alcotest.(check int) "warm hit keeps approved" 1 r2.L.loop.L.approved;
+  Alcotest.(check (float 0.001)) "warm hit stamps requested window_end" (now +. 70.0) r2.L.loop.L.window_end;
+  append_verdict "t-b" "rejected" t3;
+  let r3 = read_ok ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) in
+  Alcotest.(check int) "appended rejection visible immediately" 1 r3.L.loop.L.rejected;
+  let month_path =
+    match
+      Dated_jsonl.range_day_file_paths_result store
+        ~since:(Jsonl_writer.day_key ~ts:t1)
+        ~until:(Jsonl_writer.day_key ~ts:t3)
+    with
+    | Ok (path :: _) -> Filename.dirname path
+    | Ok [] -> Alcotest.fail "expected at least one event day file"
+    | Error err -> Alcotest.fail (Dated_jsonl.read_error_to_string err)
+  in
+  let saved_month = month_path ^ ".saved" in
+  Unix.rename month_path saved_month;
+  Out_channel.with_open_bin month_path (fun _ -> ());
+  Fun.protect
+    ~finally:(fun () ->
+      Sys.remove month_path;
+      Unix.rename saved_month month_path)
+    (fun () ->
+      match L.read config ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) with
+      | Error (Dated_jsonl.Not_a_directory _) -> ()
+      | Error
+          (( Dated_jsonl.Invalid_offset _
+           | Dated_jsonl.Invalid_date_range _
+           | Dated_jsonl.Invalid_layout_entry _
+           | Dated_jsonl.Non_regular_file _
+           | Dated_jsonl.Io_error _ ) as err) ->
+        Alcotest.fail ("unexpected error: " ^ Dated_jsonl.read_error_to_string err)
+      | Ok _ -> Alcotest.fail "unreadable month dir must not return cached reading");
+  let r4 = read_ok ~window_start:(now -. 600.0) ~window_end:(now +. 60.0) in
+  Alcotest.(check int) "recovers after restore" 1 r4.L.loop.L.rejected;
+  match L.read config ~window_start:(now +. 172_800.0) ~window_end:now with
+  | Error (Dated_jsonl.Invalid_date_range _) -> ()
+  | Error
+      (( Dated_jsonl.Invalid_offset _
+       | Dated_jsonl.Not_a_directory _
+       | Dated_jsonl.Invalid_layout_entry _
+       | Dated_jsonl.Non_regular_file _
+       | Dated_jsonl.Io_error _ ) as err) ->
+    Alcotest.fail ("expected Invalid_date_range, got " ^ Dated_jsonl.read_error_to_string err)
+  | Ok _ -> Alcotest.fail "reversed day range must return Invalid_date_range"
+;;
+
 let () =
   let case name f = Alcotest.test_case name `Quick f in
   Alcotest.run
@@ -306,5 +396,6 @@ let () =
         ; case "the report as JSON" test_the_report_as_json
         ] )
     ; "rows", [ case "how a row reads" test_how_a_row_reads ]
+    ; "store", [ case "settled read caches and invalidates on append or fault" test_read_caches_settled_log_and_sees_appends_and_faults ]
     ]
 ;;

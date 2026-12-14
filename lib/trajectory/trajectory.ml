@@ -939,14 +939,67 @@ type tool_activity = {
   latest_ts : float option;
 }
 
+type activity_file_stamp = {
+  af_dev : int;
+  af_ino : int;
+  af_size : int;
+  af_perm : int;
+  af_uid : int;
+  af_gid : int;
+  af_mtime : float;
+  af_ctime : float;
+}
+
+let activity_settle_window_s = 0.05
+let activity_prune_drift_s = 3600.0
+let tool_activity_cache_max_keepers = 256
+let keeper_summary_cache_max = 4
+
+let lstat_regular_activity_file path =
+  match Unix.lstat path with
+  | { Unix.st_kind = Unix.S_REG
+    ; st_dev; st_ino; st_size; st_perm; st_uid; st_gid; st_mtime; st_ctime; _ } ->
+    Some { af_dev = st_dev; af_ino = st_ino; af_size = st_size
+         ; af_perm = st_perm; af_uid = st_uid; af_gid = st_gid
+         ; af_mtime = st_mtime; af_ctime = st_ctime }
+  | { Unix.st_kind =
+        Unix.S_DIR | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK
+    ; _ } -> None
+  | exception Unix.Unix_error _ -> None
+
+let activity_file_stamp_equal (a : activity_file_stamp) (b : activity_file_stamp) =
+  a.af_dev = b.af_dev
+  && a.af_ino = b.af_ino
+  && a.af_size = b.af_size
+  && a.af_perm = b.af_perm
+  && a.af_uid = b.af_uid
+  && a.af_gid = b.af_gid
+  && Float.equal a.af_mtime b.af_mtime
+  && Float.equal a.af_ctime b.af_ctime
+
+let activity_stat_settled ~now (st : activity_file_stamp) =
+  now -. st.af_mtime >= activity_settle_window_s
+  && now -. st.af_ctime >= activity_settle_window_s
+
 type retained_activity = {
   cursor : Dated_jsonl.append_cursor;
   retained_since : float;
   samples : Tool_sample.t list;
+  tail_samples : Tool_sample.t list;
+  settled_stat : activity_file_stamp option;
+}
+
+type cached_activity_summary = {
+  cas_files : retained_activity String_map.t;
+  cas_retained_since : float;
+  cas_excluded_max_ts : float;
+  cas_included_min_ts : float;
+  cas_activity : tool_activity;
 }
 
 type keeper_activity_cache = {
   files : retained_activity String_map.t Atomic.t;
+  summaries : cached_activity_summary list Atomic.t;
   mutable last_read_at : float;
 }
 
@@ -960,11 +1013,30 @@ let tool_activity_cache_for ~retain_since dir =
     Hashtbl.filter_map_inplace (fun _ cache ->
       if cache.last_read_at < retain_since then None else Some cache) tool_activity_cache;
     match Hashtbl.find_opt tool_activity_cache dir with
-    | Some cache -> cache.last_read_at <- now; cache.files
+    | Some cache -> cache.last_read_at <- now; cache
     | None ->
-      let files = Atomic.make String_map.empty in
-      Hashtbl.add tool_activity_cache dir { files; last_read_at = now };
-      files)
+      while Hashtbl.length tool_activity_cache >= tool_activity_cache_max_keepers do
+        let victim =
+          Hashtbl.fold
+            (fun k v best ->
+               match best with
+               | None -> Some (k, v.last_read_at)
+               | Some (_, oldest) ->
+                 if v.last_read_at < oldest then Some (k, v.last_read_at) else best)
+            tool_activity_cache None
+        in
+        match victim with
+        | None -> ()
+        | Some (k, _) -> Hashtbl.remove tool_activity_cache k
+      done;
+      let entry =
+        { files = Atomic.make String_map.empty
+        ; summaries = Atomic.make []
+        ; last_read_at = now
+        }
+      in
+      Hashtbl.add tool_activity_cache dir entry;
+      entry)
 
 let samples_since since = List.filter (fun (s : Tool_sample.t) -> s.ts >= since)
 
@@ -979,32 +1051,107 @@ let read_activity_fallback path ~f =
         else fold_trace_contents path ~init:[] ~f (really_input_string channel stats.st_size))
   with Sys_error _ | End_of_file | Unix.Unix_error _ -> []
 
-let rec read_activity_file ~retain_since path previous =
-  let cursor, samples =
+let combine_tail_and_samples ~tail_samples ~samples =
+  match tail_samples with
+  | [] -> samples
+  | tail -> tail @ samples
+
+let rec read_activity_file ~now_wall ~retain_since path previous =
+  let fast_hit =
     match previous with
-    | Some file when file.retained_since <= retain_since ->
-      Some file.cursor, samples_since retain_since file.samples
-    | Some _ | None -> None, []
+    | Some file when Float.compare file.retained_since retain_since <= 0 ->
+      (match file.settled_stat, lstat_regular_activity_file path with
+       | Some expected, Some observed
+         when activity_file_stamp_equal expected observed
+              && activity_stat_settled ~now:now_wall observed ->
+         if retain_since -. file.retained_since <= activity_prune_drift_s then
+           Some
+             ( combine_tail_and_samples ~tail_samples:file.tail_samples ~samples:file.samples
+             , Some file
+             , true )
+         else
+           let samples = samples_since retain_since file.samples in
+           let tail_samples = samples_since retain_since file.tail_samples in
+           let pruned = { file with retained_since = retain_since; samples; tail_samples } in
+           Some (combine_tail_and_samples ~tail_samples ~samples, Some pruned, false)
+       | Some _, Some _ | Some _, None | None, Some _ | None, None -> None)
+    | Some _ | None -> None
   in
-  let add samples json =
-    match decode_tool_call ~since:retain_since json with
-    | Some call -> call.sample :: samples
-    | None -> samples
+  match fast_hit with
+  | Some hit -> hit
+  | None ->
+    let cursor, samples =
+      match previous with
+      | Some file when file.retained_since <= retain_since ->
+        Some file.cursor, samples_since retain_since file.samples
+      | Some _ | None -> None, []
+    in
+    let add samples json =
+      match decode_tool_call ~since:retain_since json with
+      | Some call -> call.sample :: samples
+      | None -> samples
+    in
+    let fold samples = function
+      | Dated_jsonl.Parsed json -> add samples json
+      | Dated_jsonl.Malformed_json _ -> samples
+    in
+    let stat_before = lstat_regular_activity_file path in
+    match Dated_jsonl.fold_private_file_appended_entries_result path ~cursor ~init:samples ~f:fold with
+    | Ok (Dated_jsonl.Appended ((samples, tail), cursor)) ->
+      let now_after = Unix.gettimeofday () in
+      let stat_after = lstat_regular_activity_file path in
+      let settled_stat =
+        match stat_before, stat_after with
+        | Some s1, Some s2
+          when activity_file_stamp_equal s1 s2
+               && activity_stat_settled ~now:now_wall s1
+               && activity_stat_settled ~now:now_after s2 -> Some s2
+        | Some _, Some _ | Some _, None | None, Some _ | None, None -> None
+      in
+      let tail_samples = Option.fold ~none:[] ~some:(fold []) tail in
+      let retained = { cursor; retained_since = retain_since; samples; tail_samples; settled_stat } in
+      combine_tail_and_samples ~tail_samples ~samples, Some retained, false
+    | Ok Dated_jsonl.Cursor_invalidated when Option.is_some cursor ->
+      read_activity_file ~now_wall ~retain_since path None
+    | Ok Dated_jsonl.Cursor_invalidated | Error _ ->
+      (* A file may have moved between inspection and opening. Answer using
+         the ordinary read, while only a verified read can advance the cursor. *)
+      read_activity_fallback path ~f:add, previous, false
+
+let rec take_summaries n = function
+  | [] -> []
+  | _ when n <= 0 -> []
+  | x :: rest -> x :: take_summaries (n - 1) rest
+
+let lookup_activity_summary summaries ~files ~since =
+  if not (Float.is_finite since) then None
+  else
+    List.find_map
+      (fun (entry : cached_activity_summary) ->
+        if entry.cas_files == files
+           && Float.compare since entry.cas_retained_since >= 0
+           && Float.compare since entry.cas_excluded_max_ts > 0
+           && Float.compare since entry.cas_included_min_ts <= 0
+        then Some entry.cas_activity
+        else None)
+      summaries
+
+let record_activity_summary cache ~files ~retained_since ~excluded_max_ts ~included_min_ts activity =
+  let entry =
+    { cas_files = files
+    ; cas_retained_since = retained_since
+    ; cas_excluded_max_ts = excluded_max_ts
+    ; cas_included_min_ts = included_min_ts
+    ; cas_activity = activity
+    }
   in
-  let fold samples = function
-    | Dated_jsonl.Parsed json -> add samples json
-    | Dated_jsonl.Malformed_json _ -> samples
+  let rec update () =
+    let current = Atomic.get cache.summaries in
+    let same_files = List.filter (fun (e : cached_activity_summary) -> e.cas_files == files) current in
+    let next = entry :: take_summaries (keeper_summary_cache_max - 1) same_files in
+    if not (Atomic.compare_and_set cache.summaries current next) then update ()
   in
-  match Dated_jsonl.fold_private_file_appended_entries_result path ~cursor ~init:samples ~f:fold with
-  | Ok (Dated_jsonl.Appended ((samples, tail), cursor)) ->
-    let retained = { cursor; retained_since = retain_since; samples } in
-    Option.fold ~none:samples ~some:(fold samples) tail, Some retained
-  | Ok Dated_jsonl.Cursor_invalidated when Option.is_some cursor ->
-    read_activity_file ~retain_since path None
-  | Ok Dated_jsonl.Cursor_invalidated | Error _ ->
-    (* A file may have moved between inspection and opening. Answer using
-       the ordinary read, while only a verified read can advance the cursor. *)
-    read_activity_fallback path ~f:add, previous
+  update ()
 
 let read_tool_activity ~masc_root ~keeper_name ~since ~retain_since =
   let retain_since = min since retain_since in
@@ -1015,33 +1162,76 @@ let read_tool_activity ~masc_root ~keeper_name ~since ~retain_since =
     { tools = []; timeline = []; latest_ts = None }
   | paths ->
     let cache = tool_activity_cache_for ~retain_since dir in
-    let previous = Atomic.get cache in
-    let files, samples =
-      List.fold_left (fun (files, rows) path ->
-        let samples, retained =
-          read_activity_file ~retain_since path (String_map.find_opt path previous)
+    let previous = Atomic.get cache.files in
+    let now_wall = Unix.gettimeofday () in
+    let files, samples_lists, all_reused, path_count =
+      List.fold_left (fun (files, rows, reused, count) path ->
+        let samples, retained, file_reused =
+          read_activity_file ~now_wall ~retain_since path (String_map.find_opt path previous)
         in
         let files =
           match retained with
           | Some file -> String_map.add path file files
           | None -> files
         in
-        files, samples :: rows) (String_map.empty, []) paths
+        files, samples :: rows, (reused && file_reused), count + 1)
+        (String_map.empty, [], true, 0) paths
     in
-    (* A concurrent refresh may have started from the same cursor. Use its
-       publication if it wins, without delaying this request or overwriting it. *)
-    ignore (Atomic.compare_and_set cache previous files);
-    (* The projections only use per-tool and per-hour order. Keep physical
-       traversal order for tied timestamps, as the detailed reader's stable
-       timestamp sort would. *)
-    let samples = List.concat samples |> samples_since since in
-    let latest_ts =
-      List.fold_left (fun latest (s : Tool_sample.t) ->
-        match latest with
-        | Some ts when ts >= s.ts -> latest
-        | Some _ | None -> Some s.ts) None samples
+    let files =
+      if all_reused && path_count = String_map.cardinal previous then previous
+      else (
+        (* A concurrent refresh may have started from the same cursor. Use its
+           publication if it wins, without delaying this request or overwriting it. *)
+        ignore (Atomic.compare_and_set cache.files previous files);
+        files)
     in
-    { tools = aggregate_samples samples; timeline = timeline_of_samples samples; latest_ts }
+    let files_stable =
+      files == Atomic.get cache.files
+      && path_count = String_map.cardinal files
+    in
+    let cached =
+      if files_stable
+      then lookup_activity_summary (Atomic.get cache.summaries) ~files ~since
+      else None
+    in
+    match cached with
+    | Some activity -> activity
+    | None ->
+      (* The projections only use per-tool and per-hour order. Keep physical
+         traversal order for tied timestamps, as the detailed reader's stable
+         timestamp sort would. *)
+      let all_samples = List.concat samples_lists in
+      let included_rev = ref [] in
+      let excluded_max_ts = ref Float.neg_infinity in
+      let included_min_ts = ref Float.infinity in
+      let latest_ts = ref None in
+      let all_finite = ref (Float.is_finite since && Float.is_finite retain_since) in
+      List.iter (fun (s : Tool_sample.t) ->
+        if not (Float.is_finite s.ts) then all_finite := false;
+        if s.ts >= since then (
+          included_rev := s :: !included_rev;
+          if Float.compare s.ts !included_min_ts < 0 then included_min_ts := s.ts;
+          match !latest_ts with
+          | Some ts when ts >= s.ts -> ()
+          | Some _ | None -> latest_ts := Some s.ts)
+        else if Float.compare s.ts !excluded_max_ts > 0 then
+          excluded_max_ts := s.ts) all_samples;
+      let samples = List.rev !included_rev in
+      let activity =
+        { tools = aggregate_samples samples
+        ; timeline = timeline_of_samples samples
+        ; latest_ts = !latest_ts
+        }
+      in
+      if files_stable && !all_finite then (
+        let max_retained_since =
+          String_map.fold
+            (fun _ (file : retained_activity) acc -> Float.max acc file.retained_since)
+            files retain_since
+        in
+        record_activity_summary cache ~files ~retained_since:max_retained_since
+          ~excluded_max_ts:!excluded_max_ts ~included_min_ts:!included_min_ts activity);
+      activity
 
 (* ================================================================ *)
 (* Read trajectory from JSONL (for replay/eval)                     *)

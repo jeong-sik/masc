@@ -13,6 +13,20 @@ type succession_chain_scope =
   | Chain_scope_full
   | Chain_scope_bounded
 
+type attachment_media_kind =
+  | Media_image
+  | Media_audio
+  | Media_video
+  | Media_document
+
+let attachment_media_kind_of (kind : Attachment_store.media_kind) :
+    attachment_media_kind =
+  match kind with
+  | Attachment_store.Image -> Media_image
+  | Attachment_store.Audio -> Media_audio
+  | Attachment_store.Video -> Media_video
+  | Attachment_store.Document -> Media_document
+
 type post_row = {
   pr_post : Board.post;
   pr_author_karma : int;
@@ -320,10 +334,10 @@ let make_fields ~authorize =
   let attachment_media_kind_typ =
     Schema.enum "BoardAttachmentMediaKind"
       ~values:
-        [ Schema.enum_value "IMAGE" ~value:Attachment_store.Image
-        ; Schema.enum_value "AUDIO" ~value:Attachment_store.Audio
-        ; Schema.enum_value "VIDEO" ~value:Attachment_store.Video
-        ; Schema.enum_value "DOCUMENT" ~value:Attachment_store.Document
+        [ Schema.enum_value "IMAGE" ~value:Media_image
+        ; Schema.enum_value "AUDIO" ~value:Media_audio
+        ; Schema.enum_value "VIDEO" ~value:Media_video
+        ; Schema.enum_value "DOCUMENT" ~value:Media_document
         ]
   in
   let attachment_origin_typ =
@@ -513,7 +527,8 @@ let make_fields ~authorize =
         ; Schema.field "kind"
             ~typ:(Schema.non_null attachment_media_kind_typ)
             ~args:Arg.[]
-            ~resolve:(fun _ (m : Attachment_store.meta) -> m.kind)
+            ~resolve:(fun _ (m : Attachment_store.meta) ->
+              attachment_media_kind_of m.kind)
         ; Schema.field "bytes"
             ~typ:(Schema.non_null Schema.int)
             ~args:Arg.[]

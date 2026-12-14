@@ -99,7 +99,7 @@
   let ytLastSeek = null;
   let ytBlockTimer = null;
   let ytBufferWatch = null;
-  let ytPausedBufferSeq = null;
+  let ytBufferPause = null;
   let ytRetrySegId = null;
   let ytRetryCount = 0;
 
@@ -838,7 +838,7 @@
   }
 
   function youtubeFailed(mySeq, errorCode) {
-    if (mySeq !== seq || mySeq === ytPausedBufferSeq || !tuned || activeSource !== "youtube"
+    if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube"
         || !activeSegId || retryPlayer(mySeq)) return;
     // Bound both initialization and playback retries for a slot without a backup.
     if (ytRetrySegId !== activeSegId) {
@@ -869,7 +869,7 @@
   }
 
   function youtubeBlocked(mySeq, buffering = false) {
-    if (mySeq !== seq || mySeq === ytPausedBufferSeq || !tuned || activeSource !== "youtube" || ytPlaying) return;
+    if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
     // A rebuffer is not evidence that the original recording failed.
     if (buffering || outputSilent() || !retryPlayer(mySeq)) requestGesture();
   }
@@ -981,8 +981,8 @@
             }
             // A pause that cancels a stall must survive refocus and late
             // provider callbacks. Playing or loading a new deck releases it.
-            if (isPlaying) ytPausedBufferSeq = null;
-            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) ytPausedBufferSeq = ytLoadSeq;
+            if (isPlaying) ytBufferPause = null;
+            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) ytBufferPause = { seq: ytLoadSeq };
             if (ev.data !== YT.PlayerState.BUFFERING) clearYouTubeBufferWatch();
             else if (ytPlaying) watchYouTubeBuffer(p, ytLoadSeq);
             ytPlaying = isPlaying;
@@ -1562,7 +1562,7 @@
     if (activeSource === "spotify") return Boolean(spotifyRequest || spSoloist) && !spPlaying && !spSoloist?.pending;
     // Keep a mid-song stall on its own clock through refocus. Reloading
     // the same video would replace that watch with a startup timeout.
-    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && ytPausedBufferSeq !== seq
+    if (activeSource === "youtube") return !ytPlaying && !ytBufferWatch && ytBufferPause?.seq !== seq
       && (!ytLastSeek?.pending || gestureSeq === seq);
     if (activeSource === "apple_music") {
       return Boolean(mkInitPromise) || (mkOwner !== null && (!mkPlaying || mkInstance?.isPlaying === false));
@@ -1579,7 +1579,7 @@
     applyVolume();
     if (outputSilent()) resumeProvider = false;
     if (!wasSilent || outputSilent() || !tuned || !lastSyncOnAir) return;
-    if (ytPausedBufferSeq === seq) return;
+    if (ytBufferPause?.seq === seq) return;
     if (awaitingFirstSnapshot) {
       resumeProvider = gestureSeq === seq || providerNeedsStart();
       return;
@@ -2318,10 +2318,12 @@
     async connectAppleMusic() {
       const mySeq = seq;
       const fallback = activeFallbackMeta;
+      const pause = ytBufferPause;
       const inst = await ensureMusicKitConfigured();
       await inst.authorize();
       const target = fallback?.appleSeq ?? mySeq;
       if (target === seq && inst.isAuthorized) {
+        if (fallback?.appleSong && pause === ytBufferPause) ytBufferPause = null;
         if (failedAppleSegId === activeSegId && fallback?.appleSong) listening?.reset();
         failedAppleSegId = null;
       }
@@ -2404,6 +2406,7 @@
       if (hearBtn) hearBtn.hidden = true;
       if (!pendingAfterVoice && retryVaultVideo()) return muted;
       const resumeSeq = seq;
+      const pause = ytBufferPause;
       const waiting = awaitingFirstSnapshot;
       if (waiting && providerNeedsStart()) resumeProvider = true;
       const resync = () => {
@@ -2420,6 +2423,10 @@
         }
         if (activeStageVideo && vaultVideo && vaultVideo.paused) {
           activeStageVideo = null;
+        }
+        if (ytBufferPause?.seq === resumeSeq) {
+          if (pause !== ytBufferPause) return;
+          ytBufferPause = null;
         }
         if (activeFallbackMeta?.appleSong && resumeAuthorizedApple(resumeSeq)) return;
         if (activeSource === "youtube" && ytPlayer && ytPlaying) {
@@ -2537,6 +2544,7 @@
         drift: lastSyncExtraDrift,
         announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
         failedFallbackVideos,
+        pausedRoute: ytBufferPause?.seq === seq && seg?.id === activeSegId ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });

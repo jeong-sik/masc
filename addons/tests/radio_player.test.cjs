@@ -1906,9 +1906,10 @@ async function appleWithVideo(overrides = {}, browser = {}) {
       seekToTime(time) { events.push(time); },
       ...overrides,
     }); }) },
-    YT: { Player: class {
+    YT: { PlayerState: { PLAYING: 1, PAUSED: 2, BUFFERING: 3, ENDED: 0 }, Player: class {
       constructor(el, options) { video = options.events; setImmediate(() => video.onReady()); }
       loadVideoById({ videoId }) { events.push(videoId); }
+      getCurrentTime() { return 2; }
       playVideo() {}
       stopVideo() { events.push("stop video"); }
     } },
@@ -1928,6 +1929,46 @@ test("an existing Apple grant takes over from the same video at live time withou
   grant(true);
   await flush();
   assert.deepEqual(events, ["a".repeat(11), "stop video", "111", "play", 5]);
+  radio.stop();
+});
+
+test("restoring Apple access cannot start a paused fallback until the listener chooses to play", async () => {
+  for (const action of ["connect", "hear", "select", "next"]) {
+    const { radio, grant, video, events, listening } = await appleWithVideo();
+    for (const data of [1, 3, 2]) video.onStateChange({ data });
+    grant(true);
+    await flush();
+    assert.deepEqual(events, ["a".repeat(11)], action);
+    radio.onVisible();
+    radio.sync(track("intro", { apple_song: "111", fallback_video: "a".repeat(11) }));
+    await flush();
+    assert.deepEqual(events, ["a".repeat(11)], action);
+    if (action === "connect") await radio.connectAppleMusic();
+    if (action === "hear") radio.unmuteNow();
+    if (action === "select") listening.select("apple_music");
+    if (action === "next") radio.sync(track("next", { apple_song: "222" }));
+    await flush();
+    assert.deepEqual(events.slice(-3), [action === "next" ? "222" : "111", "play", 2], action);
+    radio.stop();
+  }
+});
+
+test("a newer pause wins when Apple Connect finishes after a second stall", async () => {
+  let accept;
+  const { radio, grant, video, events } = await appleWithVideo({
+    authorize() { return new Promise(resolve => { accept = () => { this.isAuthorized = true; resolve(); }; }); },
+  });
+  grant(false);
+  await flush();
+  const pause = () => { for (const data of [1, 3, 2]) video.onStateChange({ data }); };
+  pause();
+  const pending = radio.connectAppleMusic();
+  await flush();
+  pause();
+  accept();
+  assert.equal(await pending, true);
+  await flush();
+  assert.deepEqual(events, ["a".repeat(11)]);
   radio.stop();
 });
 

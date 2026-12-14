@@ -90,6 +90,7 @@ module Subject = struct
         ; conversation_id : Conversation_id.t
         }
     | Slack_link of Slack_link_id.t
+    | Slack_guest_grant of Slack_guest_grant_id.t
 
   let equal a b =
     match a, b with
@@ -107,6 +108,7 @@ module Subject = struct
     | Keeper_conversation x, Keeper_conversation y ->
       User_id.equal x.owner y.owner && Conversation_id.equal x.conversation_id y.conversation_id
     | Slack_link x, Slack_link y -> Slack_link_id.equal x y
+    | Slack_guest_grant x, Slack_guest_grant y -> Slack_guest_grant_id.equal x y
     | ( ( Grant _
         | Credential _
         | Principal _
@@ -119,7 +121,8 @@ module Subject = struct
         | Registration _
         | Policy _
         | Keeper_conversation _
-        | Slack_link _ )
+        | Slack_link _
+        | Slack_guest_grant _ )
       , ( Grant _
         | Credential _
         | Principal _
@@ -132,7 +135,8 @@ module Subject = struct
         | Registration _
         | Policy _
         | Keeper_conversation _
-        | Slack_link _ ) ) -> false
+        | Slack_link _
+        | Slack_guest_grant _ ) ) -> false
   ;;
 
   let to_string = function
@@ -150,6 +154,7 @@ module Subject = struct
     | Keeper_conversation { owner; conversation_id } ->
       "keeper_conversation:" ^ User_id.to_string owner ^ "/" ^ Conversation_id.to_string conversation_id
     | Slack_link id -> "slack_link:" ^ Slack_link_id.to_string id
+    | Slack_guest_grant id -> "slack_guest_grant:" ^ Slack_guest_grant_id.to_string id
   ;;
 end
 

@@ -41,6 +41,7 @@ let pat = Subject.Pat (get (Pat_id.of_string "pat-1"))
 let service_credential = Subject.Service_credential (get (Service_credential_id.of_string "cred-1"))
 let player_credential = Subject.Player_credential (get (Player_credential_id.of_string "player-cred-1"))
 let slack_link = Subject.Slack_link (get (Slack_link_id.of_string "link-1"))
+let slack_guest_grant = Subject.Slack_guest_grant (get (Slack_guest_grant_id.of_string "guest-1"))
 
 let keeper_conversation =
   Subject.Keeper_conversation
@@ -64,6 +65,7 @@ let subjects =
   ; policy
   ; keeper_conversation
   ; slack_link
+  ; slack_guest_grant
   ]
 ;;
 let authz event subject = C.Authz { event; subject }

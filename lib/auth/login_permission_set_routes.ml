@@ -191,6 +191,8 @@ let state_status = function
   | S.Session _
   | S.Slack_link_unreadable _
   | S.Slack_link _
+  | S.Slack_guest_unreadable _
+  | S.Slack_guest _
   | S.Pat_unreadable _
   | S.Pat _
   | S.Service_credential_unreadable _

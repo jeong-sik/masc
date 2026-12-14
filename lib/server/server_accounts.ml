@@ -139,6 +139,7 @@ let add_routes_of_people login ~slack ~env ~base_path router =
   router
   |> Server_login_http.add_routes login
   |> Server_login_http.add_slack_link_routes { Slack_link_routes.login; slack }
+  |> Server_login_http.add_slack_guest_routes (Server_login_http.slack_guest_routes login)
   |> Server_login_http.add_person_routes login ~env ~base_path
   |> Server_account_console.add_routes
 ;;

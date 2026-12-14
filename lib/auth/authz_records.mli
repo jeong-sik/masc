@@ -103,7 +103,10 @@ end
     principal it names (design 4.2-2). [Slack_link] is the link of a Slack
     account to a person, which lets that Slack account act as the person
     through a Slack app until it is unlinked (user decision 2026-12-14), so
-    the unlink is an intent too. *)
+    the unlink is an intent too. [Slack_guest_grant] is a grant that lets a
+    Slack person or a Slack channel talk to one Keeper through its Slack app
+    until it is revoked (the same decision), so the revocation is an intent
+    too. *)
 module Subject : sig
   type t =
     | Grant of Grant_id.t
@@ -122,6 +125,7 @@ module Subject : sig
         ; conversation_id : Conversation_id.t
         }
     | Slack_link of Slack_link_id.t
+    | Slack_guest_grant of Slack_guest_grant_id.t
 
   val equal : t -> t -> bool
   val to_string : t -> string

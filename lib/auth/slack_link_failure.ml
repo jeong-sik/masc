@@ -69,6 +69,8 @@ let of_state_refusal = function
     Not_allowed
   | S.Before_bootstrap (_ : Authz_record.Kind.t) | S.Accounts_off (_ : Authz_record.Kind.t) -> Unavailable
   | S.Slack_link_unreadable _
+  | S.Slack_guest_unreadable _
+  | S.Slack_guest _
   | S.Pat_unreadable _
   | S.Pat _
   | S.Registration_unreadable _

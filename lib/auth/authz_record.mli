@@ -127,6 +127,11 @@ module Kind : sig
       (** A person links a Slack account to themselves, or unlinks it, so a
           Slack app answers that Slack account as them (user decision
           2026-12-14). The body is that of {!Authz_slack_link_event}. *)
+    | Slack_guest
+      (** The owner of a Keeper lets a Slack person or a Slack channel talk to
+          the Keeper through its Slack app without a masc account, or ends
+          that grant (user decision 2026-12-14). The body is that of
+          {!Authz_slack_guest_event}. *)
 
   val all : t list
   val to_string : t -> string
@@ -168,7 +173,11 @@ end
     principal never writes one. A [Slack_link] record is written by an
     authenticated principal: the person who links or unlinks their own Slack
     account. That the author is an active human and the owner of the link is
-    a question of the state ({!Authz_slack_link_state}). *)
+    a question of the state ({!Authz_slack_link_state}). A [Slack_guest]
+    record is written by an authenticated principal too: the owner of a
+    Person Keeper, or an Admin for an Operator Keeper, who grants or revokes
+    a Slack guest of it. Which of them may is a question of the state
+    ({!Authz_slack_guest_state}). *)
 val admits : Kind.t -> Author.t -> bool
 
 (** Where the next record goes: its position and the hash it must carry. *)

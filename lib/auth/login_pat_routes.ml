@@ -99,6 +99,8 @@ let state_answer ~text = function
   | S.Session _
   | S.Slack_link_unreadable _
   | S.Slack_link _
+  | S.Slack_guest_unreadable _
+  | S.Slack_guest _
   | S.Service_credential_unreadable _
   | S.Service_credential _
   | S.Player_credential_unreadable _

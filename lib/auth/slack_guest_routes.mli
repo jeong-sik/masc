@@ -1,0 +1,61 @@
+(* Answers the routes through which the owner of a Keeper lets
+   Slack people and channels talk to it without a masc account, sees them,
+   and ends that. The grants are records only: nothing reads them yet to
+   decide whom the Keeper's Slack app answers. *)
+
+(** The Slack guests of a Keeper, from the browser (user decision
+    2026-12-14), all at [/api/v1/auth/keepers/slack-guests] ({!path}):
+    - [GET ?keeper=<engine name>]: {!list}.
+    - [POST]: {!grant}.
+    - [DELETE]: {!revoke}.
+
+    Each acts through a browser session ({!Login_routes.acting_reading}); a
+    PAT or another credential does not reach them. The [POST] and the
+    [DELETE] change something, so they come from this origin with the CSRF
+    token of the session, as every route of a session does. Each first asks
+    [may_change] whether the person of the session may change the Keeper,
+    and answers 403 when not, whether the Keeper is there or not. The state
+    judges the record again inside the zone ({!Authz_slack_guest_state}).
+
+    Like {!Login_routes}, this module holds no HTTP type. *)
+
+(** What the routes share. [may_change state signed_in keeper] says whether
+    the person of [signed_in] may change the Keeper of engine name [keeper] in
+    [state]: the server judges it with [Keeper_access.check] for that browser
+    session at [Private_mutate], which admits the owner of a Person Keeper and
+    an Admin on an Operator Keeper. *)
+type t =
+  { login : Login_routes.t
+  ; may_change :
+      Authz_state.t -> Authz_browser_session.signed_in -> Authz_types.Engine_name.t -> bool
+  }
+
+(** ["/api/v1/auth/keepers/slack-guests"]. *)
+val path : string
+
+(** [query] holds [keeper] once and nothing else. The answer is a 200
+    [{"grants": [...]}]: each live grant of the Keeper as
+    [{"grant_id", "kind": "person", "team_id", "slack_user_id"}] or
+    [{"grant_id", "kind": "channel", "team_id", "channel_id"}], in the order
+    of their ids, from the trusted snapshot that judged the session. Another
+    query is a 400. *)
+val list
+  :  t
+  -> Authz_browser_request.request
+  -> query:(string * string) list
+  -> Login_routes.answer
+
+(** [body] is
+    [{"keeper": ..., "kind": "person", "team_id": ..., "slack_user_id": ...}]
+    or [{"keeper": ..., "kind": "channel", "team_id": ..., "channel_id": ...}],
+    with these members in this order, each a string. The answer is a 200
+    [{"grant_id": ...}], a 409 when the Keeper has a live grant of the same
+    guest, or a JSON [{"error": ...}]: a 400 for a body that does not parse,
+    a 403 for a Keeper the person may not change, a 503 when the zone cannot
+    be trusted. *)
+val grant : t -> Authz_browser_request.request -> body:string -> Login_routes.answer
+
+(** [body] is [{"keeper": ..., "grant_id": ...}]. The answer is a 204, a 404
+    for an id that names no live grant of that Keeper (a grant of another
+    Keeper gets the same 404), or a JSON [{"error": ...}]. *)
+val revoke : t -> Authz_browser_request.request -> body:string -> Login_routes.answer

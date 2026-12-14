@@ -73,6 +73,19 @@ val add_slack_link_routes
   -> Http_server_eio.Router.t
   -> Http_server_eio.Router.t
 
+(** The routes of {!Slack_guest_routes} with the judgment of the server: the
+    person of a browser session may change a Keeper when
+    [Keeper_access.check] admits that session at [Private_mutate], with the
+    role and the narrowing read in the same state and no PAT. *)
+val slack_guest_routes : Login_routes.t -> Slack_guest_routes.t
+
+(** Registers [GET], [POST] and [DELETE] of {!Slack_guest_routes.path}, each
+    as [Self_authenticated Browser_session]. *)
+val add_slack_guest_routes
+  :  Slack_guest_routes.t
+  -> Http_server_eio.Router.t
+  -> Http_server_eio.Router.t
+
 (** [/auth/oidc/callback]: the redirect of a Google login client is this
     path on the address of the server. *)
 val google_callback_path : string

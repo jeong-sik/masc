@@ -132,6 +132,18 @@ let test_revocation_round_trip_and_rejects () =
   (match Re.of_body slack_link_body with
    | Ok back -> Alcotest.(check bool) "round trip Slack link subject" true (Re.equal slack_link back)
    | Error err -> Alcotest.failf "round trip failed: %s" (Re.error_to_string err));
+  (* A Slack guest grant reads back, and its label is on disk. *)
+  let slack_guest =
+    { Re.subject = Subject.Slack_guest_grant (ok_or_fail (Slack_guest_grant_id.of_string "guest-1")) }
+  in
+  let slack_guest_body = ok_or_fail (Re.to_body slack_guest) in
+  Alcotest.(check string)
+    "the Slack guest grant subject JSON"
+    {|{"subject":{"type":"slack_guest_grant","id":"guest-1"}}|}
+    (Authz_body.to_string slack_guest_body);
+  (match Re.of_body slack_guest_body with
+   | Ok back -> Alcotest.(check bool) "round trip Slack guest grant subject" true (Re.equal slack_guest back)
+   | Error err -> Alcotest.failf "round trip failed: %s" (Re.error_to_string err));
   (match Re.of_body (body_of (`String "x")) with
    | Error Re.Not_an_object -> ()
    | Ok _ | Error (Re.Wrong_members | Re.Invalid_subject) -> Alcotest.fail "expected Not_an_object");

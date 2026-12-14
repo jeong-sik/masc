@@ -546,6 +546,200 @@ class PublicReceiverTests(unittest.IsolatedAsyncioTestCase):
         self.inventory.write_text("{}")
         self.assertEqual((await self.get(audio)).status, 404)
 
+    async def test_security_headers_cover_errors_and_malformed_upstream_snapshots_fail_safe(self):
+        required = {
+            "Content-Security-Policy", "X-Content-Type-Options", "X-Frame-Options",
+            "Referrer-Policy", "Cross-Origin-Resource-Policy", "Cache-Control",
+        }
+        bad_host = await self.get("/station", Host="other.example")
+        self.assertEqual(bad_host.status, 403)
+        self.assertTrue(required.issubset(bad_host.headers))
+        self.assertEqual(bad_host.headers["Cache-Control"], "no-store")
+
+        bad_method = await self.client.delete("/station", headers=self.address)
+        self.assertEqual(bad_method.status, 405)
+        self.assertTrue(required.issubset(bad_method.headers))
+
+        bad_encoding = await self.get("/station", **{"Content-Encoding": "gzip"})
+        self.assertEqual(bad_encoding.status, 415)
+        self.assertTrue(required.issubset(bad_encoding.headers))
+
+        await self.origin.close()
+        unknown_ch = await self.get("/on-air?ch=missing")
+        self.assertEqual(unknown_ch.status, 400)
+        self.assertTrue(required.issubset(unknown_ch.headers))
+
+        audio_url = (await (await self.get()).json())["playing"]["audio_url"]
+        unsat = await self.get(audio_url, Range="bytes=9000-")
+        self.assertEqual(unsat.status, 416)
+        self.assertEqual(unsat.headers["Accept-Ranges"], "bytes")
+        self.assertEqual(unsat.headers["Cache-Control"], "no-store")
+        self.assertTrue(required.issubset(unsat.headers))
+
+        # Corrupt / non-JSON / schema-invalid upstream 200 snapshots return 503 with security headers.
+        corrupt_app = web.Application()
+
+        async def broken(req):
+            if req.path == "/station":
+                return web.Response(text="{truncated", content_type="application/json")
+            return web.json_response({"mode": "live"})  # missing channel
+
+        corrupt_app.router.add_route("*", "/{tail:.*}", broken)
+        corrupt_origin = TestServer(corrupt_app, port=self.port)
+        await corrupt_origin.start_server()
+        self.addAsyncCleanup(corrupt_origin.close)
+
+        for path in ("/station", "/on-air"):
+            resp = await self.get(path)
+            self.assertEqual(resp.status, 503)
+            self.assertEqual(resp.headers["Cache-Control"], "no-store")
+            self.assertTrue(required.issubset(resp.headers))
+            payload = await resp.json()
+            self.assertIn("error", payload)
+
+    async def test_concurrent_disconnected_on_air_and_clip_boundary_do_not_return_503(self):
+        await self.origin.close()
+        # Corrupt the preferred winter clip so the receiver must fall back to the evergreen ID.
+        winter = self.audio / (self.clips[1]["sha256"] + ".mp3")
+        winter.write_bytes(b"corrupted")
+        first_call = threading.Event()
+        release_call = threading.Event()
+        real_audio = Reserve.audio
+
+        def slow_once(reserve, clip):
+            if clip.title == "winter" and not first_call.is_set():
+                first_call.set()
+                release_call.wait(3)
+            return real_audio(reserve, clip)
+
+        with patch.object(Reserve, "audio", slow_once):
+            req1 = asyncio.create_task(self.get("/on-air"))
+            self.assertTrue(await asyncio.to_thread(first_call.wait, 3))
+            req2 = asyncio.create_task(self.get("/on-air"))
+            await asyncio.sleep(0.05)
+            release_call.set()
+            r1, r2 = await asyncio.gather(req1, req2)
+        self.assertEqual((r1.status, r2.status), (200, 200))
+        b1, b2 = await r1.json(), await r2.json()
+        self.assertEqual(b1["playing"]["id"], b2["playing"]["id"])
+        self.assertIn("ID", b1["playing"]["title"])
+
+        # Advance the clock past item.end during the disk read: receiver should advance cleanly.
+        advanced = False
+
+        def advance_past_end(reserve, clip):
+            nonlocal advanced
+            data = real_audio(reserve, clip)
+            if not advanced:
+                advanced = True
+                self.now += clip.duration + 1
+            return data
+
+        with patch.object(Reserve, "audio", advance_past_end):
+            resp = await self.get("/on-air")
+        self.assertEqual(resp.status, 200)
+        body = await resp.json()
+        self.assertEqual(body["playing"]["kind"], "spot")
+        self.assertGreaterEqual(body["playing"]["ends_at"], self.now)
+
+    async def test_reserve_audio_caches_verified_bytes_and_invalidates_on_change(self):
+        import receiver_breaks
+        reserve = Reserve.load(self.home)
+        clip = next(c for c in reserve.clips if c.title == "winter")
+        real_read = receiver_breaks.read_private_file
+        mp3_reads = 0
+
+        def counting_read(path, **kw):
+            nonlocal mp3_reads
+            if path.suffix == ".mp3":
+                mp3_reads += 1
+            return real_read(path, **kw)
+
+        with patch.object(receiver_breaks, "read_private_file", side_effect=counting_read):
+            first = reserve.audio(clip)
+            second = reserve.audio(clip)
+            third = reserve.audio(clip)
+        self.assertIsNotNone(first)
+        self.assertEqual(first, second)
+        self.assertEqual(second, third)
+        self.assertEqual(mp3_reads, 1)
+
+        # Mutating master bytes or approval immediately invalidates the cache.
+        master = self.audio / (self.clips[1]["sha256"] + ".mp3")
+        original = master.read_bytes()
+        master.write_bytes(b"tampered")
+        self.assertIsNone(reserve.audio(clip))
+        master.write_bytes(original)
+        self.assertEqual(reserve.audio(clip), original)
+        self.inventory.write_text("{}")
+        self.assertIsNone(reserve.audio(clip))
+
+    async def test_load_library_survives_malformed_json_errors_and_forwards_ffmpeg(self):
+        import public_receiver
+        import station_breaks
+
+        with patch.object(Reserve, "load", side_effect=RecursionError("deep json")):
+            app = build_receiver(origin="https://radio.example", port=self.port,
+                                 data=self.home, clock=lambda: self.now)
+            other = TestClient(TestServer(app))
+            await other.start_server()
+            self.addAsyncCleanup(other.close)
+            await asyncio.wait_for(app[BREAKS_CHECKED].wait(), 3)
+            res = await other.get("/on-air", headers=self.address)
+            self.assertEqual(res.status, 200)
+
+        probed = []
+
+        def record_probe(ffmpeg_bin, target):
+            probed.append(ffmpeg_bin)
+            return 30.0
+
+        with patch.object(station_breaks, "probe_audio_duration", side_effect=record_probe):
+            reserve = Reserve.load(self.home, ffmpeg="/opt/homebrew/bin/ffmpeg")
+        self.assertTrue(reserve.clips)
+        self.assertTrue(probed)
+        self.assertEqual(set(probed), {"/opt/homebrew/bin/ffmpeg"})
+
+        captured = {}
+
+        def fake_build(**kwargs):
+            captured.update(kwargs)
+            return web.Application()
+
+        with patch.object(public_receiver, "build_receiver", side_effect=fake_build), \
+                patch.object(public_receiver.web, "run_app"), \
+                patch.object(public_receiver.os, "umask"), \
+                patch.object(public_receiver.logging, "basicConfig"):
+            public_receiver.main([
+                "--origin", "https://radio.example",
+                "--public-port", "19424",
+                "--listen-port", "19426",
+                "--data-dir", str(self.home),
+                "--ffmpeg", "/opt/homebrew/bin/ffmpeg",
+            ])
+        self.assertEqual(captured["ffmpeg"], "/opt/homebrew/bin/ffmpeg")
+        self.assertEqual(public_receiver.CONNECTOR_LIMIT, 64)
+        self.assertEqual(public_receiver.BODY_READ_TIMEOUT, 5.0)
+        self.assertEqual(public_receiver.STREAM_WRITE_TIMEOUT, 15.0)
+
+    async def test_slow_request_body_times_out_with_security_headers(self):
+        import public_receiver
+
+        async def slow_read(self_req):
+            await asyncio.sleep(1.0)
+            return b"{}"
+
+        with patch.object(public_receiver, "BODY_READ_TIMEOUT", 0.05), \
+                patch.object(web.BaseRequest, "read", slow_read):
+            resp = await self.client.post(
+                "/request?ch=main",
+                headers={**self.address, "Content-Type": "application/json"},
+                data=b'{"x":1}',
+            )
+        self.assertEqual(resp.status, 408)
+        self.assertEqual(resp.headers["X-Frame-Options"], "DENY")
+        self.assertEqual(resp.headers["Cache-Control"], "no-store")
+
 @unittest.skipIf(web is None, "aiohttp required")
 class ContinuityClockTests(unittest.TestCase):
     def setUp(self):
@@ -625,3 +819,72 @@ class ContinuityClockTests(unittest.TestCase):
         self.clock.observe_station({**self.info, "selected_channel": "cinema", "channels": [main, self.cinema]},
                                    2, requested_at=13)
         self.assertEqual(self.clock.air_view("main", 13)["playing"]["id"], "a")
+
+    def test_schedule_rotation_future_credit_edits_and_containing_window_preserve_track(self):
+        schedule_before = [
+            {"start": 0, "end": 300, "title": "Morning", "credit": "Host A", "is_current": True},
+            {"start": 300, "end": 600, "title": "Noon", "credit": "Host B", "is_current": False},
+        ]
+        clock = Continuity()
+        clock.observe_station({**self.info, "schedule": schedule_before}, 1, requested_at=20)
+        clock.observe_air({**self.air, "now": 25}, 2)
+        self.assertEqual(clock.sampled_at["main"], 25)
+
+        # Future show credit edit must not clear active track or sampled_at.
+        future_edit = [
+            schedule_before[0],
+            {"start": 300, "end": 600, "title": "Noon", "credit": "Guest C", "is_current": False},
+        ]
+        self.assertTrue(clock.observe_station({**self.info, "schedule": future_edit}, 3, requested_at=30))
+        self.assertEqual(clock.sampled_at["main"], 25)
+        self.assertEqual(clock.air_view("main", 35)["playing"]["id"], "a")
+
+        # Active window shortened from [0, 300] to [0, 250], still containing track [10, 195].
+        shortened = [{"start": 0, "end": 250, "title": "Morning", "credit": "Host A", "is_current": True}]
+        self.assertTrue(clock.observe_station({**self.info, "schedule": shortened}, 4, requested_at=40))
+        self.assertEqual(clock.sampled_at["main"], 25)
+        self.assertEqual(clock.air_view("main", 45)["playing"]["id"], "a")
+
+        # Regular show handoff with tomorrow rotation keeps a track playing inside the new active window.
+        noon_song = {
+            **self.air, "now": 305,
+            "playing": {**self.air["playing"], "id": "noon-track", "started_at": 300, "ends_at": 480},
+        }
+        clock.observe_station({**self.info, "schedule": schedule_before}, 5, requested_at=299)
+        clock.observe_air(noon_song, 6)
+        rotated = [
+            {"start": 300, "end": 600, "title": "Noon", "credit": "Host B", "is_current": True},
+            {"start": 86400, "end": 86700, "title": "Morning", "credit": "Host A", "is_current": False},
+        ]
+        self.assertTrue(clock.observe_station({**self.info, "schedule": rotated}, 7, requested_at=306))
+        self.assertEqual(clock.sampled_at["main"], 305)
+        self.assertEqual(clock.air_view("main", 310)["playing"]["id"], "noon-track")
+
+        # Removing the active window clears the track and sampled_at.
+        self.assertTrue(clock.observe_station({**self.info, "schedule": []}, 8, requested_at=311))
+        self.assertNotIn("main", clock.tracks)
+        self.assertNotIn("main", clock.sampled_at)
+
+    def test_out_of_order_station_polls_ignore_volatile_channel_fields(self):
+        newer_main = {
+            **self.main, "playing_id": "seg-2", "playing_kind": "voice", "playing_title": "B",
+            "state": "waiting", "show_title": "Late Show", "show_hours": "20:00-22:00",
+            "next_show": None, "credit": "Host B", "on_schedule": True,
+        }
+        older_main = {
+            **self.main, "playing_id": "seg-1", "playing_kind": "track", "playing_title": "A",
+            "state": "live", "show_title": "Evening", "show_hours": "18:00-20:00",
+            "next_show": {"title": "Late Show"}, "credit": "Host A", "on_schedule": True,
+        }
+        self.assertTrue(self.clock.observe_station(
+            {**self.info, "channels": [newer_main, self.cinema]}, 5, requested_at=20,
+        ))
+        # Out-of-order poll with only volatile channel metadata differences must succeed (not 503).
+        self.assertTrue(self.clock.observe_station(
+            {**self.info, "channels": [older_main, self.cinema]}, 4, requested_at=19,
+        ))
+        # Structural difference (on_schedule changed) must still be rejected.
+        self.assertFalse(self.clock.observe_station(
+            {**self.info, "channels": [{**older_main, "on_schedule": False}, self.cinema]},
+            3, requested_at=18,
+        ))

@@ -1,18 +1,51 @@
 """The public receiver's short station breaks. No Lane state or voice archive."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections import OrderedDict
+from dataclasses import dataclass, field
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
+import stat
 import tempfile
+import threading
 from zoneinfo import ZoneInfo
 
-from models import identity, read_private_file
+from models import MAX_CONFIG_BYTES, identity, read_private_file
 from station_breaks import MAX_MP3_BYTES, StationClip, load_breaks_document
 
 LOG = logging.getLogger("radio.receiver")
+RESERVE_CACHE_MAX = 16
+VOLATILE_CHANNEL_FIELDS = frozenset({
+    "playing_id", "playing_kind", "playing_title", "state",
+    "show_title", "show_hours", "next_show", "credit",
+})
+
+
+def _private_stamp(path: Path, *, max_bytes: int) -> tuple[int, ...] | None:
+    try:
+        dir_fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    try:
+        pinfo = os.fstat(dir_fd)
+        if pinfo.st_uid != os.geteuid() or pinfo.st_mode & 0o022:
+            return None
+        info = os.lstat(path.name, dir_fd=dir_fd)
+    except OSError:
+        return None
+    finally:
+        os.close(dir_fd)
+    if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+            or info.st_mode & 0o022 or info.st_size > max_bytes):
+        return None
+    return (
+        pinfo.st_dev, pinfo.st_ino, pinfo.st_mode, pinfo.st_uid,
+        info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns,
+        info.st_size, info.st_mode, info.st_uid, info.st_nlink,
+    )
 
 
 def _air_content(data):
@@ -31,17 +64,25 @@ class Reserve:
     home: Path
     approval: bytes
     clips: tuple[StationClip, ...]
+    approval_stamp: tuple[int, ...] | None = field(default=None, compare=False, repr=False)
+    _cache: OrderedDict[str, tuple[tuple[int, ...], tuple[int, ...], bytes]] = field(
+        default_factory=OrderedDict, compare=False, repr=False,
+    )
+    _lock: threading.Lock = field(default_factory=threading.Lock, compare=False, repr=False)
 
     @classmethod
-    def load(cls, home: Path) -> Reserve:
-        approval = read_private_file(home / "station-breaks.json")
+    def load(cls, home: Path, *, ffmpeg: str | None = None) -> Reserve:
+        approval_path = home / "station-breaks.json"
+        approval_stamp = _private_stamp(approval_path, max_bytes=MAX_CONFIG_BYTES)
+        approval = read_private_file(approval_path)
         # Use the producer's parser and audio measurements without touching its playback cache.
         with tempfile.TemporaryDirectory() as scratch:
-            reel = load_breaks_document(json.loads(approval), home, Path(scratch))
-            if not reel or read_private_file(home / "station-breaks.json") != approval:
+            reel = load_breaks_document(json.loads(approval), home, Path(scratch), ffmpeg=ffmpeg)
+            if (not reel or read_private_file(approval_path) != approval
+                    or _private_stamp(approval_path, max_bytes=MAX_CONFIG_BYTES) != approval_stamp):
                 raise ValueError("The break library changed while checking it")
             required = [c for c in reel.short if c.rotation.evergreen_notice]
-            return cls(home, approval, tuple(reel.music + required))
+            return cls(home, approval, tuple(reel.music + required), approval_stamp=approval_stamp)
 
     def current(self) -> bool:
         try:
@@ -51,12 +92,39 @@ class Reserve:
 
     def audio(self, clip: StationClip) -> bytes | None:
         name = clip.filename.removeprefix("station-")
+        audio_path = self.home / "station-breaks" / name
+        approval_path = self.home / "station-breaks.json"
+        audio_stamp = _private_stamp(audio_path, max_bytes=MAX_MP3_BYTES)
+        approval_stamp = _private_stamp(approval_path, max_bytes=MAX_CONFIG_BYTES)
+        if audio_stamp is None or approval_stamp is None:
+            with self._lock:
+                self._cache.pop(name, None)
+            return None
+        if self.approval_stamp is None or approval_stamp != self.approval_stamp:
+            if not self.current():
+                with self._lock:
+                    self._cache.clear()
+                return None
+        with self._lock:
+            cached = self._cache.get(name)
+            if cached is not None and cached[0] == audio_stamp and cached[1] == approval_stamp:
+                self._cache.move_to_end(name)
+                return cached[2]
         try:
-            data = read_private_file(self.home / "station-breaks" / name, max_bytes=MAX_MP3_BYTES)
+            data = read_private_file(audio_path, max_bytes=MAX_MP3_BYTES)
             if name == hashlib.sha256(data).hexdigest() + ".mp3" and self.current():
+                if (_private_stamp(audio_path, max_bytes=MAX_MP3_BYTES) == audio_stamp
+                        and _private_stamp(approval_path, max_bytes=MAX_CONFIG_BYTES) == approval_stamp):
+                    with self._lock:
+                        self._cache[name] = (audio_stamp, approval_stamp, data)
+                        self._cache.move_to_end(name)
+                        while len(self._cache) > RESERVE_CACHE_MAX:
+                            self._cache.popitem(last=False)
                 return data
         except (ValueError, OSError):
             pass
+        with self._lock:
+            self._cache.pop(name, None)
         return None
 
 
@@ -174,15 +242,67 @@ class Continuity:
                 and channel.get("playing_kind", item.get("kind")) == item.get("kind")
                 and channel.get("playing_title", item.get("title")) == item.get("title"))
 
+    @staticmethod
+    def _channel_structure(channels):
+        return {
+            key: {k: v for k, v in ch.items() if k not in VOLATILE_CHANNEL_FIELDS}
+            for key, ch in channels.items()
+        }
+
+    @staticmethod
+    def _window_spans(windows):
+        return tuple((s["start"], s["end"]) for s in (windows or ()))
+
+    @staticmethod
+    def _window_at(windows, at):
+        return next(((s["start"], s["end"]) for s in (windows or ()) if s["start"] <= at < s["end"]), None)
+
+    @staticmethod
+    def _current_window_span(windows):
+        return next(((s["start"], s["end"]) for s in (windows or ()) if s.get("is_current")), None)
+
+    @classmethod
+    def _active_window_changed(cls, previous, current, at):
+        if previous is None:
+            return True
+        if at is not None:
+            return cls._window_at(previous, at) != cls._window_at(current, at)
+        has_current = lambda ws: not ws or any("is_current" in s for s in ws)
+        if (previous or current) and has_current(previous) and has_current(current):
+            return cls._current_window_span(previous) != cls._current_window_span(current)
+        return cls._window_spans(previous) != cls._window_spans(current)
+
+    @classmethod
+    def _track_in_active_window(cls, track, windows, at):
+        if not track or not windows:
+            return False
+        start, end = track.get("started_at"), track.get("ends_at")
+        if start is None or end is None:
+            return False
+        if at is not None:
+            active = cls._window_at(windows, at)
+            return bool(active and active[0] <= start <= end <= active[1])
+        if any("is_current" in s for s in windows):
+            active = cls._current_window_span(windows)
+            return bool(active and active[0] <= start <= end <= active[1])
+        return any(s["start"] <= start <= end <= s["end"] for s in windows)
+
     def observe_station(self, data, seq, *, requested_at=None):
         # Never retain a queued script, a credential or a request as backup content.
         station = data["station"]
-        channels = {ch["id"]: ch for ch in data["channels"]}
+        raw_channels = data["channels"]
+        if (not isinstance(station, dict) or not isinstance(raw_channels, list)
+                or not isinstance(data["schedule"], list)):
+            raise ValueError("Incomplete receiver schedule")
+        mode = station["mode"]
+        if not isinstance(mode, str):
+            raise ValueError("Invalid station mode")
+        channels = {ch["id"]: ch for ch in raw_channels}
         cid = data["selected_channel"]
-        if cid not in channels or not isinstance(data["schedule"], list):
+        if cid not in channels or any("schedule_mode" not in ch for ch in channels.values()):
             raise ValueError("Incomplete receiver schedule")
         tz = ZoneInfo(station["timezone"])
-        self._station_mode(station["mode"], seq)
+        self._station_mode(mode, seq)
         if seq < self.revoked_at:
             return False
         if (cid in self.channels and channels[cid]["schedule_mode"] != self.channels[cid]["schedule_mode"]
@@ -225,19 +345,23 @@ class Continuity:
         if cid not in self.channels:
             return False
         windows = data["schedule"]
+        at = requested_at if requested_at is not None else self.sampled_at.get(cid)
         if seq < self.schedule_at.get(cid, -1):
-            return (station == self.station and channels == self.channels
-                    and windows == self.schedule.get(cid))
+            return (station == self.station
+                    and self._channel_structure(channels) == self._channel_structure(self.channels)
+                    and not self._active_window_changed(self.schedule.get(cid), windows, at))
+        previous_windows = self.schedule.get(cid)
         self.schedule_at[cid] = seq
-        if windows != self.schedule.get(cid):
-            self.schedule[cid] = windows
+        self.schedule[cid] = windows
+        if self._active_window_changed(previous_windows, windows, at):
             self.playing.pop(cid, None)
-            if seq >= self.air_at.get(cid, -1):
+            if (not self._track_in_active_window(self.tracks.get(cid), windows, at)
+                    and seq >= self.air_at.get(cid, -1)):
                 self.air_at[cid] = seq
                 self.sampled_at.pop(cid, None)
                 self.last_content.pop(cid, None)
                 self.tracks.pop(cid, None)
-        return self.station["mode"] == station["mode"]
+        return self.station["mode"] == mode
 
     @property
     def live(self):

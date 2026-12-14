@@ -482,24 +482,35 @@ let refused_turn denial =
    what the gateway saw when the message arrived: an unlink made while the
    message waited in the queue stops the turn. The gateway's judgment of the
    same account only decides whether to queue the message and what notice to
-   send (Server_slack_sender_gate). *)
+   send (Server_slack_sender_gate). A guest is answered outside the Keeper's
+   turns (RFC a-keeper-answers-its-slack-guests §3.1), so an account that is
+   a guest now does not turn a queued message into a turn for anyone. *)
 let person_of_slack_route ~keeper_name
     (route : Keeper_continuation_channel.t option)
   : (Authz_types.User_id.t, Agent_core.Error.t) result
   =
   match route with
-  | Some (Keeper_continuation_channel.Slack { sender_team_id; user_id; _ }) ->
+  | Some
+      (Keeper_continuation_channel.Slack
+         { sender_team_id; user_id; team_id; channel_id; direct_messages_team_id; _ }) ->
+    let place =
+      match direct_messages_team_id with
+      | Some (_ : string) -> Slack_sender_access.Direct_message
+      | None -> Slack_sender_access.Channel { team_id; channel_id }
+    in
     (match
        Slack_sender_access.decide
          (Runtime_account_access.keeper_access_environment ())
-         ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id
+         ~keeper:keeper_name ~sender_team_id ~sender_user_id:user_id ~place
      with
      | Slack_sender_access.Linked_and_allowed person -> Ok person
      | Slack_sender_access.Zone_uncertain (_ : Authz_zone.uncertain)
      | Slack_sender_access.No_access_environment ->
        refused_turn Authz_decision.Authorization_uncertain
+     | Slack_sender_access.Guest { grant = _; linked = _ }
      | Slack_sender_access.Not_linked
      | Slack_sender_access.Linked_not_allowed (_ : Slack_sender_access.refusal)
+     | Slack_sender_access.Guest_refused { linked = _; refusal = _ }
      | Slack_sender_access.Links_not_in_force ->
        refused_turn Authz_decision.Invocation_not_allowed)
   | Some

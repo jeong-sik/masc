@@ -124,9 +124,12 @@ let with_installation f =
     f t)
 ;;
 
-let decide (t : F.t) ?(team_id = Some team) ~keeper account =
+let general = "C0GENERAL"
+let in_general = A.Channel { team_id = Some team; channel_id = general }
+
+let decide (t : F.t) ?(team_id = Some team) ?(place = in_general) ~keeper account =
   A.decide (Runtime_account_access.Multi_account_zone t.zone) ~keeper ~sender_team_id:team_id
-    ~sender_user_id:account
+    ~sender_user_id:account ~place
 ;;
 
 let code = A.decision_code
@@ -141,22 +144,25 @@ let an_admin_talks_to_an_operator_keeper () =
     | other -> failf "the Admin was turned away: %s" (code other))
 ;;
 
+(* A linked person the Keeper refuses is asked about guest grants; with none
+   they are refused as before, now saying they are linked. *)
 let a_member_does_not_talk_to_an_operator_keeper () =
   with_installation (fun t ->
-    check string "a member on an Operator Keeper" "keeper_refuses"
+    check string "a member on an Operator Keeper" "linked_guest_refused_not_a_guest"
       (code (decide t ~keeper:operator_keeper "U0MEMBER1"));
     check string "the member on their own Person Keeper" "linked_and_allowed"
       (code (decide t ~keeper:person_keeper "U0MEMBER1"));
-    check string "an Admin on another person's Person Keeper" "keeper_refuses"
+    check string "an Admin on another person's Person Keeper" "linked_guest_refused_not_a_guest"
       (code (decide t ~keeper:person_keeper "U0ADMIN1")))
 ;;
 
 let an_unlinked_account_is_asked_to_link () =
   with_installation (fun t ->
-    check string "no link names it" "not_linked" (code (decide t ~keeper:operator_keeper "U0STRANGER"));
-    check string "the Admin's id in another workspace" "not_linked"
+    check string "no link names it" "guest_refused_not_a_guest"
+      (code (decide t ~keeper:operator_keeper "U0STRANGER"));
+    check string "the Admin's id in another workspace" "guest_refused_not_a_guest"
       (code (decide t ~team_id:(Some "T0OTHER") ~keeper:operator_keeper "U0ADMIN1"));
-    check string "an event that names no workspace" "not_linked"
+    check string "an event that names no workspace" "guest_refused_not_a_guest"
       (code (decide t ~team_id:None ~keeper:operator_keeper "U0ADMIN1")))
 ;;
 
@@ -187,11 +193,136 @@ let links_are_not_in_force_without_accounts () =
   check string "a test with operator access" "links_not_in_force"
     (code
        (A.decide Runtime_account_access.Test_operator_access ~keeper:operator_keeper
-          ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER"));
+          ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER" ~place:in_general));
   check string "no access published" "no_access_environment"
     (code
        (A.decide Runtime_account_access.No_keeper_access ~keeper:operator_keeper
-          ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER"))
+          ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER" ~place:in_general))
+;;
+
+(* ---- guests: which refusals fall through to the guest grants ---- *)
+
+let skip_for_superuser () = if Unix.geteuid () = 0 then skip ()
+
+let grant (t : F.t) ~author ~keeper subject =
+  match
+    Authz_slack_guest.grant t.zone ~author
+      ~engine_name:(get (Authz_types.Engine_name.of_string keeper))
+      ~subject ~draw:(fun () -> "grant-" ^ keeper)
+  with
+  | Ok (_ : Authz_types.Slack_guest_grant_id.t) -> ()
+  | Error error -> failf "no grant was written: %s" (Authz_slack_guest.error_to_string error)
+;;
+
+let person_subject account =
+  Authz_slack_guest_event.Person
+    { team_id = get (Authz_types.Slack_team_id.of_string team)
+    ; slack_user_id = get (Authz_types.Slack_user_id.of_string account)
+    }
+;;
+
+let general_subject =
+  Authz_slack_guest_event.Channel
+    { team_id = get (Authz_types.Slack_team_id.of_string team)
+    ; channel_id = get (Authz_types.Slack_channel_id.of_string general)
+    }
+;;
+
+(* [write] cannot append its record: the log is read-only while the zone
+   writes it, so the store keeps an intent that no record follows, and the
+   next start holds its block (design 8.3). *)
+let blocked (t : F.t) write =
+  Unix.chmod t.log_path 0o400;
+  Fun.protect ~finally:(fun () -> Unix.chmod t.log_path 0o600) (fun () ->
+    if write t then fail "the read-only log took the record");
+  match
+    Authz_zone.open_at_start ~changes:None ~now_ms:t.now_ms ~log_path:t.log_path
+      ~store_path:t.store_path
+  with
+  | Ok zone -> { t with zone }
+  | Error error -> failf "zone not reopened: %s" (Authz_zone.open_error_to_string error)
+;;
+
+(* One account on the Operator Keeper, without and then with an Admin's
+   grant of it: [setup] makes the refusal, [held] a refusal that needs the
+   zone reopened, which is made after the grant. *)
+let fall_through ?(setup = fun (_ : F.t) -> ()) ?held ~account ~absent ~present label =
+  let run ~granted =
+    with_installation (fun t ->
+      setup t;
+      if granted then grant t ~author:t.admin_user_id ~keeper:operator_keeper (person_subject account);
+      let t =
+        match held with
+        | None -> t
+        | Some write -> blocked t write
+      in
+      code (decide t ~keeper:operator_keeper account))
+  in
+  check string (label ^ ", no grant") absent (run ~granted:false);
+  check string (label ^ ", granted") present (run ~granted:true)
+;;
+
+(* RFC a-keeper-answers-its-slack-guests §3.1: only an account no link names
+   and a linked person the Keeper refuses become guests. A held unlink, a
+   disabled person, a held revocation of the person and a person without the
+   turn permission stay refused though a grant names them; a person the
+   Keeper answers stays theirs. *)
+let only_two_refusals_fall_through_to_a_guest_grant () =
+  fall_through ~account:"U0STRANGER" ~absent:"guest_refused_not_a_guest" ~present:"guest"
+    "not linked";
+  fall_through ~account:"U0MEMBER1" ~absent:"linked_guest_refused_not_a_guest"
+    ~present:"linked_guest" "linked, the Keeper refuses";
+  fall_through ~account:"U0PLAYER1" ~absent:"lacks_turn_permission"
+    ~present:"lacks_turn_permission" "no turn permission";
+  fall_through ~account:"U0PLAYER1"
+    ~setup:(fun t -> disable t t.player_user_id)
+    ~absent:"principal_inactive" ~present:"principal_inactive" "a disabled person";
+  fall_through ~account:"U0ADMIN1" ~absent:"linked_and_allowed" ~present:"linked_and_allowed"
+    "the Keeper answers the person";
+  skip_for_superuser ();
+  fall_through ~account:"U0MEMBER1"
+    ~held:(fun t ->
+      Result.is_ok
+        (Authz_slack_link.unlink t.zone ~person:t.worker_user_id
+           (get (Authz_types.Slack_link_id.of_string "link-u0member1"))))
+    ~absent:"link_revocation_pending" ~present:"link_revocation_pending" "a held unlink";
+  fall_through ~account:"U0PLAYER1"
+    ~held:(fun t ->
+      Result.is_ok
+        (Authz_zone.commit t.zone
+           { Authz_zone.author =
+               Authz_records.Author.Authenticated (Authz_types.Principal.Human t.admin_user_id)
+           ; kind = Authz_record.Kind.Principal
+           ; body =
+               get
+                 (Authz_principal_event.to_body
+                    (Authz_principal_event.Disabled { user_id = t.player_user_id }))
+           }))
+    ~absent:"principal_revocation_pending" ~present:"principal_revocation_pending"
+    "a held revocation of the person"
+;;
+
+(* A grant of a channel names the workspace that holds it and the channel; a
+   direct message is no channel, and an event that names no workspace of the
+   writer matches no grant. A tool approval button is judged by the link
+   alone. *)
+let a_channel_grant_lets_its_writers_in () =
+  with_installation (fun t ->
+    grant t ~author:t.admin_user_id ~keeper:operator_keeper general_subject;
+    let stranger ?team_id ?place () = code (decide t ?team_id ?place ~keeper:operator_keeper "U0STRANGER") in
+    check string "in the channel" "guest" (stranger ());
+    check string "a direct message" "guest_refused_not_a_guest" (stranger ~place:A.Direct_message ());
+    check string "the channel's workspace unknown" "guest_refused_not_a_guest"
+      (stranger ~place:(A.Channel { team_id = None; channel_id = general }) ());
+    check string "a channel of that id in another workspace" "guest_refused_not_a_guest"
+      (stranger ~place:(A.Channel { team_id = Some "T0OTHER"; channel_id = general }) ());
+    check string "the writer's workspace unknown" "guest_refused_not_a_guest"
+      (stranger ~team_id:None ());
+    check string "the button of the same writer" "not_linked"
+      (code
+         (A.decide_presser (Runtime_account_access.Multi_account_zone t.zone)
+            ~keeper:operator_keeper ~sender_team_id:(Some team) ~sender_user_id:"U0STRANGER")
+           .A.decision))
 ;;
 
 (* ---- Keeper_access: a linked person is judged as their browser session ---- *)
@@ -313,6 +444,16 @@ let an_unlink_while_the_message_waits_stops_the_turn () =
     check string "unlinked before it started" "refused" (turn_owner ~route person_keeper))
 ;;
 
+(* A guest is answered outside the Keeper's turns: a queued message of an
+   account that is now a guest starts no turn. *)
+let a_guest_s_message_starts_no_turn () =
+  with_installation (fun t ->
+    grant t ~author:t.worker_user_id ~keeper:person_keeper (person_subject "U0STRANGER");
+    check string "the gate sees a guest" "guest"
+      (code (decide t ~place:A.Direct_message ~keeper:person_keeper "U0STRANGER"));
+    check string "the turn" "refused" (turn_owner ~route:(dm_route "U0STRANGER") person_keeper))
+;;
+
 let an_operator_keeper_s_turn_does_not_read_the_route () =
   with_installation (fun t ->
     ignore (t : F.t);
@@ -330,12 +471,18 @@ let () =
         ; test_case "a disabled owner" `Quick a_disabled_owner_does_not_talk
         ; test_case "links not in force" `Quick links_are_not_in_force_without_accounts
         ] )
+    ; ( "guest"
+      , [ test_case "which refusals fall through" `Quick
+            only_two_refusals_fall_through_to_a_guest_grant
+        ; test_case "a channel grant" `Quick a_channel_grant_lets_its_writers_in
+        ] )
     ; ( "keeper_access"
       , [ test_case "as their session" `Quick a_linked_person_is_judged_as_their_session ] )
     ; ( "turn"
       , [ test_case "the owner's DM" `Quick the_owner_s_slack_message_starts_their_keeper_s_turn
         ; test_case "anyone else" `Quick an_account_that_is_not_the_owner_starts_no_turn
         ; test_case "unlinked while queued" `Quick an_unlink_while_the_message_waits_stops_the_turn
+        ; test_case "a guest" `Quick a_guest_s_message_starts_no_turn
         ; test_case "an Operator Keeper" `Quick an_operator_keeper_s_turn_does_not_read_the_route
         ] )
     ]

@@ -1,9 +1,9 @@
 (* Who a Keeper answers through a Slack app (user decision 2026-12-14): the
    gateway against a real zone ({!Slack_sender_gate_rig}) on the turn path,
-   the ambient path, the app's Messages tab and a tool approval button, and
-   the pure verdicts ({!Slack_sender_gate_verdict_cases}). A refusal is told
-   apart by its receipt and by the notice its variant gives, never by the
-   wording. *)
+   the ambient path, the app's Messages tab and a tool approval button, its
+   guests ({!Slack_guest_gateway_cases}), and the pure verdicts
+   ({!Slack_sender_gate_verdict_cases}). A refusal is told apart by its
+   receipt and by the notice its variant gives, never by the wording. *)
 
 open Alcotest
 open Masc
@@ -13,18 +13,7 @@ module Access = Slack_sender_access
 module A = Slack_tool_approval
 module Gw = Slack_gateway_state
 
-let notice_of = function
-  | Gate.Turned_away { notice = Some text; receipt = _ } -> text
-  | Gate.Turned_away { notice = None; receipt = _ } | Gate.Admitted -> fail "nothing is told"
-;;
-
-(* What a turned-away writer on the turn path is told for [decision]. *)
-let told decision =
-  notice_of
-    (Gate.verdict ~path:Gate.Turn
-       ~link_page:(Gate.link_page_url ~base_url:(Some Rig.base_url) ~sender_team_id:(Some Rig.team))
-       decision)
-;;
+let told = Rig.told
 
 let nothing_kept_of (rig : Rig.t) account =
   check bool (account ^ " was not looked up") false (List.mem account !(rig.looked_up));
@@ -219,6 +208,8 @@ let () =
             a_mention_is_judged_by_the_writers_own_workspace
         ; test_case "an event dropped unread" `Quick an_event_dropped_unread_names_nobody
         ] )
+    ; "guest", Slack_guest_gateway_cases.cases
+    ; "guest reply token", Slack_guest_gateway_cases.reply_token_cases
     ; ( "ambient"
       , [ test_case "kept only when admitted" `Quick ambient_writers_are_kept_only_when_admitted ] )
     ; ( "messages tab"

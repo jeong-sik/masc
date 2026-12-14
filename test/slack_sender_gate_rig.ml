@@ -3,7 +3,8 @@
    [other_channel] to [other_keeper], which is no Operator Keeper. The
    Admin's and a member's Slack accounts are linked through ID tokens signed
    with the shared fixture key. No network: no bot token is set, and every
-   ephemeral, suggested prompt and [users.info] lookup is caught. *)
+   ephemeral, suggested prompt and [users.info] lookup is caught, and so is
+   the wake of the guest walk runner. *)
 
 open Alcotest
 open Masc
@@ -61,6 +62,9 @@ type receipt = (Gw.ingress_receipt, Gw.ingress_refusal) result
 type t =
   { fixture : F.t
   ; submit : Gw.slack_event -> receipt
+  ; own_app : Gw.slack_event -> receipt  (** Through [keeper]'s own app, in [team]. *)
+  ; thread : Gw.slack_event -> receipt
+        (** A thread reply the trigger policy left to the host. *)
   ; ambient : Gw.slack_event -> receipt
   ; open_home : user_id:string -> receipt
       (** The Messages tab of [keeper]'s own app, opened in [team]. *)
@@ -72,6 +76,9 @@ type t =
   ; drain : unit -> unit  (** Runs what both Keepers' lanes hold. *)
   ; kept : unit -> int * int  (** Attention rows and queued stimuli of [keeper]. *)
   ; remembered : string -> string option  (** The name kept on disk for a Slack id. *)
+  ; woken : string list ref  (** The Keepers whose guest walk runner was woken, newest first. *)
+  ; guest_rows : unit -> Keeper_slack_guest_inbox_line.received list
+        (** The [received] rows of [keeper]'s guest inbox, in order. *)
   }
 
 let display_name user_id = "name of " ^ user_id
@@ -140,9 +147,24 @@ let with_rig f =
   in
   let prompts_sent = ref 0 in
   let context_cache = Slack_context_cache.create () in
+  let woken = ref [] in
+  let wake_before = Atomic.get G.guest_wake in
+  Atomic.set G.guest_wake (fun ~engine_name -> woken := engine_name :: !woken);
+  Eio.Switch.on_release sw (fun () -> Atomic.set G.guest_wake wake_before);
+  let guest_rows () =
+    match Keeper_slack_guest_inbox.load ~base_path:base_dir ~engine_name:keeper with
+    | Error error -> fail (Keeper_slack_guest_inbox.error_to_string error)
+    | Ok inbox ->
+      List.map
+        (fun (entry : Keeper_slack_guest_inbox_table.entry) -> entry.received)
+        (Keeper_slack_guest_inbox_table.entries (Keeper_slack_guest_inbox.table inbox))
+  in
+  let own_app_gateway =
+    G.Keeper_gateway { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" }
+  in
   let open_home ~user_id =
     G.For_testing.submit_event
-      ~app:(G.Keeper_gateway { keeper_name = keeper; team_id = team; bot_token = "xoxb-fixture" })
+      ~app:own_app_gateway
       ~context_cache
       ~set_suggested_prompts:(fun ~token:_ ~channel_id:_ ~title:_ ~prompts:_ ->
         incr prompts_sent;
@@ -177,6 +199,14 @@ let with_rig f =
         G.For_testing.submit_event ~app:G.Shared_gateway ~team_id:host_team ~deliver:ignore
           ~user_directory ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
           ~dispatch_for_delivery ~clock ~base_dir
+    ; own_app =
+        G.For_testing.submit_event ~app:own_app_gateway ~deliver:ignore ~user_directory
+          ~approval_trigger_policy:Gw.Mention_or_thread ~post_ephemeral ingress
+          ~dispatch_for_delivery ~clock ~base_dir
+    ; thread =
+        G.For_testing.submit_thread_message ~app:G.Shared_gateway ~team_id:host_team
+          ~deliver:ignore ~user_directory ~post_ephemeral ingress ~dispatch_for_delivery ~clock
+          ~base_dir
     ; ambient =
         G.For_testing.submit_ambient_event ~app:G.Shared_gateway ~team_id:host_team
           ~user_directory ingress ~dispatch_for_delivery ~clock ~base_dir
@@ -192,6 +222,8 @@ let with_rig f =
         (fun id ->
           Keeper_connector_names.recall ~base_dir ~connector:State.channel
             ~scope:Keeper_connector_names.Person ~id)
+    ; woken
+    ; guest_rows
     }
 ;;
 
@@ -212,13 +244,28 @@ let stop_the_log (rig : t) =
   | Ok (_ : Authz_zone.trusted) -> fail "the zone still trusts its state with the log stopped"
 ;;
 
-let message ?(channel_id = channel) ?(sender_team_id = Some team) ?(mentions_bot = true) ~user_id
-    ~ts () =
+let message ?(channel_id = channel) ?(thread_ts = Some "1710000000.000001")
+    ?(conversation = None) ?(team_id = Some host_team) ?(text = "wake the keeper")
+    ?(sender_team_id = Some team) ?(mentions_bot = true) ~user_id ~ts () =
   Gw.Message_create
-    { channel_id; thread_ts = Some "1710000000.000001"; user_id; user_name = None
-    ; text = "wake the keeper"; ts; parent_user_id = None; mentioned_user_ids = []
-    ; mentions_bot; bot_id = None; files = []; conversation = None; team_id = Some host_team
+    { channel_id; thread_ts; user_id; user_name = None
+    ; text; ts; parent_user_id = None; mentioned_user_ids = []
+    ; mentions_bot; bot_id = None; files = []; conversation; team_id
     ; sender_team_id; context_entities = [] }
+;;
+
+(* An Admin lets [subject] talk to [keeper], by the grant [draw] names. *)
+let grant_guest ?(draw = "guest-grant-1") (rig : t) subject =
+  match
+    Authz_slack_guest.grant rig.fixture.zone ~author:rig.fixture.admin_user_id
+      ~engine_name:
+        (match Authz_types.Engine_name.of_string keeper with
+         | Ok name -> name
+         | Error (_ : Authz_id.error) -> fail "the Keeper name is no engine name")
+      ~subject ~draw:(fun () -> draw)
+  with
+  | Ok grant_id -> Authz_types.Slack_guest_grant_id.to_string grant_id
+  | Error error -> failf "no grant was written: %s" (Authz_slack_guest.error_to_string error)
 ;;
 
 let ignored_label = function
@@ -237,4 +284,20 @@ let receipt_label = function
   | Ok Gw.Durable_accepted -> "durable"
   | Ok (Gw.Intentionally_ignored reason) -> ignored_label reason
   | Error (Gw.Retryable_refusal (_ : string)) -> "retryable"
+;;
+
+let notice_of : type paths. paths Server_slack_sender_gate.verdict -> string = function
+  | Server_slack_sender_gate.Turned_away { notice = Some text; receipt = _ } -> text
+  | Server_slack_sender_gate.Turned_away { notice = None; receipt = _ }
+  | Server_slack_sender_gate.Admitted
+  | Server_slack_sender_gate.Guest_admitted _ -> fail "nothing is told"
+;;
+
+(* What a turned-away writer on the turn path is told for [decision]. *)
+let told decision =
+  notice_of
+    (Server_slack_sender_gate.verdict ~path:Server_slack_sender_gate.Turn
+       ~link_page:
+         (Server_slack_sender_gate.link_page_url ~base_url:(Some base_url) ~sender_team_id:(Some team))
+       decision)
 ;;

@@ -93,6 +93,7 @@ type slack_event =
       ; text : string
       ; ts : string
       ; files : inbound_file list
+      ; team_id : string option
       ; sender_team_id : string option
       }
   | Reaction_added of
@@ -703,6 +704,7 @@ let decode_event ~bot_user_id ~team_id ~event_type ~payload =
            ; text
            ; ts
            ; files = decode_inbound_files payload
+           ; team_id
            ; sender_team_id = sender_team_id payload
            })
   | "reaction_added" ->

@@ -15,8 +15,17 @@
     The gateway reads the sender's workspace from the event; the workspace
     the app was installed in is not the sender's in a Slack Connect channel.
 
-    One judgment reads the zone once and judges the link and the Keeper on
-    that one snapshot. *)
+    A Slack person the Keeper does not answer as a masc person may still be
+    its guest (RFC a-keeper-answers-its-slack-guests §3.1): the owner of the
+    Keeper let the person, or the channel they write in, talk to it
+    ({!Authz_slack_guest.admits}). Only an account no live link names, and a
+    linked person the Keeper refuses, are asked that. Every other refusal
+    stands: a held unlink, a disabled person or one whose revocation is held,
+    and a person the Admin left without the turn permission are not let in
+    through a guest grant.
+
+    One judgment reads the zone once and judges the link, the Keeper and the
+    guest grant on that one snapshot. *)
 
 (** Why a linked Slack account does not make the Keeper answer. *)
 type refusal =
@@ -39,10 +48,27 @@ type refusal =
 type decision =
   | Linked_and_allowed of Authz_types.User_id.t
       (** The Keeper answers, for this person. *)
+  | Guest of
+      { grant : Authz_types.Slack_guest_grant_id.t
+      ; linked : bool
+            (** A live link names the account, of a person the Keeper
+                refuses. *)
+      }
+      (** The Keeper answers its guest, as the grant lets it: not with a turn
+          of the Keeper. *)
   | Not_linked
       (** No live link names the account, or the event named no workspace
-          or ids that are not Slack's: the person links their account. *)
+          or ids that are not Slack's: the person links their account.
+          {!decide} asks the guest grants instead and never gives it;
+          {!decide_presser} does. *)
   | Linked_not_allowed of refusal
+      (** {!decide} gives [Keeper_refuses] only through {!Guest_refused}. *)
+  | Guest_refused of
+      { linked : bool  (** A live link names the account. *)
+      ; refusal : Authz_slack_guest.refusal
+      }
+      (** Not linked, or linked to a person the Keeper refuses, and no guest
+          grant lets the account in. *)
   | Links_not_in_force
       (** The installation does not run with accounts ([Off] or
           [Not_bootstrapped]), or the process is a test with operator
@@ -56,17 +82,39 @@ type decision =
 (** A short code for a log line. It names no person and no text. *)
 val decision_code : decision -> string
 
-(** [decide environment ~keeper ~sender_team_id ~sender_user_id] judges the
-    sender of one Slack event for the Keeper of engine name [keeper].
-    [sender_team_id] is the sender's own workspace as the event names it. *)
+(** Where the event was written, for a grant of a channel. *)
+type place =
+  | Direct_message
+      (** A direct message with the app, or a message in the app's Messages
+          tab. Its channel id is made for one pair of people, so no channel
+          grant names it. *)
+  | Channel of
+      { team_id : string option
+            (** The workspace the Events API wrapper names
+                ([payload.team_id]): the one the app was installed in. The
+                [message] and the [app_mention] of one mention name the same
+                one. When the wrapper names none, the gateway's own. Through
+                Slack Connect it is neither the writer's nor always the
+                channel's host. *)
+      ; channel_id : string
+      }
+
+(** [decide environment ~keeper ~sender_team_id ~sender_user_id ~place]
+    judges the sender of one Slack event for the Keeper of engine name
+    [keeper]. [sender_team_id] is the sender's own workspace as the event
+    names it: a grant of a person names it with the person's id. A grant of
+    a channel names [place]'s workspace and channel. A workspace that is
+    [None], or an id that is not Slack's, matches no grant. *)
 val decide
   :  Runtime_account_access.keeper_access_environment
   -> keeper:string
   -> sender_team_id:string option
   -> sender_user_id:string
+  -> place:place
   -> decision
 
-(** The presser of a tool approval button: the {!decide} decision, and
+(** The presser of a tool approval button: the {!decide} decision without
+    the guest grants, since a guest never settles a tool approval, and
     whether [keeper] is an Operator Keeper, the only Keeper whose tool
     approvals Slack settles ({!Keeper_access.check} with
     [Operator_keeper_turn] and [Private_mutate]). Both are read in one

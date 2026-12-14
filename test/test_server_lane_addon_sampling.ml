@@ -307,6 +307,11 @@ max_reply_bytes=4194304
   if primary_reply=`Thinking then
     check string "thinking-only failure preserves its exact provider stop reason" "max_tokens"
       (member "failed_attempts" host |> Yojson.Safe.Util.to_list |> List.hd |> text "provider_stop_reason");
+  if primary_reply = `Quota then (
+    let scope = Runtime_instance.quota_scope_of_runtime primary in
+    match Runtime_quota_window.spent ~scope ~now:(Time_compat.now ()) with
+    | Some { cause = Refused Payment_refused; rest = Observed_until _ } -> ()
+    | _ -> fail "sampling lost the undated HTTP 402 payment observation");
   let expected_http_count = ref (List.length expected_paths) in
   (match primary_reply with
    | `Rate_limit | `Quota ->

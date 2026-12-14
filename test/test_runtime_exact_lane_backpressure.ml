@@ -375,11 +375,28 @@ let test_http_structured_403_records_quota env () =
     (fun ~server resolved ->
       let result = execute_first_slot env resolved
         ~validate:(fun _ -> Agent_core.Exact_output.Accept ()) in
-      Lane.observe ~resolved result;
-      let scope = runtime_scope secondary in
-      (match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
-       | Some { cause = Refused Provider_quota_refused; rest = Observed_until _ } -> ()
-       | _ -> fail "a structured 403 should record provider quota");
+      let check_quota result =
+        Lane.observe ~resolved result;
+        let scope = runtime_scope secondary in
+        match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+        | Some { cause = Refused Provider_quota_refused; rest = Observed_until _ } -> ()
+        | _ -> fail "a structured 403 should record provider quota"
+      in
+      check_quota result;
+      (* The transport promotes structured 403 to a typed Hard_quota.
+         Also exercise a direct refusal with the same dispatch evidence. *)
+      Runtime_quota_window.reset_for_testing ();
+      let module Exact = Agent_core.Exact_output in
+      (match result with
+       | Error (Exact.Flow_execution_terminal
+           { cause = Exact.Flow_exact_execution_failed { candidate; cause; evidence }
+           ; prior_rejections }) ->
+         let cause = { cause with Exact.cause = Exact.Provider_response_refused
+           { refusal = Exact.Payment_required; http_status = 403; retry_after_s = None } } in
+         check_quota (Error (Exact.Flow_execution_terminal
+           { cause = Exact.Flow_exact_execution_failed { candidate; cause; evidence }
+           ; prior_rejections }))
+       | _ -> fail "expected an HTTP failure receipt");
       check int "one HTTP refusal" 1 (Atomic.get server.posts))
 
 let test_http_answer_clears_undated_account_before_semantic_validation env () =

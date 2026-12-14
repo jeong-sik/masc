@@ -307,8 +307,9 @@ let route_of_api_error (api : Llm_provider.Retry.api_error) =
   | Llm_provider.Candidate_fault.Binding Account_access -> rotate Authorization_refused
   | Llm_provider.Candidate_fault.Binding Account ->
     (* Account ownership alone does not prove an HTTP 402. *)
-    let source = hard_quota_source (Agent_core.Error.Api api) in
-    observe (Hard_quota (Option.value source ~default:Provider_quota_refused))
+    (match hard_quota_source (Agent_core.Error.Api api) with
+     | Some source -> observe (Hard_quota source)
+     | None -> exhaust Contract_violation)
   | Llm_provider.Candidate_fault.Binding Model_absent ->
     rotate Model_unavailable
   | Llm_provider.Candidate_fault.Binding Rate_limit -> observe Rate_limited

@@ -56,7 +56,7 @@ let note_answered ~started_at (runtime : Runtime_instance.t option) = Option.ite
 
 let note_provider_failure ~started_at runtime error =
   let module Route = Keeper_runtime_failure_route in
-  let cause = Agent_core.Error.Provider (Llm_provider.Error.of_http_error error) in
+  let cause = Agent_core.Provider_failure_attribution.core_error_of_http_error error in
   match Route.route_of_error ~boundary:Route.Agent_core_execution cause with
   | Route.Retry_after_observed {retry_class=Rate_limited;retry_after} ->
       Option.iter (fun (runtime : Runtime_instance.t) -> Runtime_candidate_backpressure.note_rate_limit

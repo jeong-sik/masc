@@ -1298,6 +1298,10 @@ class RadioStore:
                     "UPDATE segments SET status = ?, ends_at = ? WHERE id = ?",
                     (status.value, ts, seg_id),
                 )
+                # A cancelled follow-up never gave its guest a chance to
+                # answer. Close the invitation before the timeout sweep.
+                if status == SegmentStatus.CANCELLED and (ask := self.question_for_segment(seg_id)):
+                    self._withdraw_question(ask["id"], "question_cancelled", ts)
             else:
                 self.db.execute(
                     "UPDATE segments SET status = ?, ends_at = COALESCE(ends_at, ?) WHERE id = ?",
@@ -1634,6 +1638,35 @@ class RadioStore:
         row = self.db.execute("SELECT * FROM panel_asks WHERE ask_segment_id=?", (segment_id,)).fetchone()
         return dict(row) if row else None
 
+    # Compare admissions within this thread even when clocks tie. A pickup
+    # can only refer to answers already submitted when the host queued it.
+    # A later retraction of a completed broadcast does not undo its airtime.
+    _PANEL_CONTEXT_CURRENT = """
+        NOT EXISTS (
+            SELECT 1 FROM panel_asks prior
+            JOIN segments q ON q.id=prior.ask_segment_id AND q.rowid<line.rowid
+                AND q.programme_key IS line.programme_key
+            LEFT JOIN segments r ON r.id=prior.reply_segment_id
+            WHERE prior.channel=line.channel AND prior.thread_id=line.thread_id
+              AND (q.status IN ('cancelled','failed','skipped')
+                OR (q.started_at IS NULL AND (prior.state NOT IN ('open','answered') OR q.created_at<:cutoff))
+                OR (r.rowid<line.rowid AND (r.status IN ('cancelled','failed','skipped')
+                    OR (r.status='queued' AND r.created_at<:cutoff))))
+        )
+    """
+
+    def panel_context_current(self, segment_id: str, now: float) -> bool:
+        # A guest reply belongs to its question, a song to its introduction.
+        # Never treat either as a later host turn by its own insertion time.
+        return self.db.execute(
+            f"""SELECT 1 FROM segments line
+                WHERE line.id=COALESCE(
+                    (SELECT ask_segment_id FROM panel_asks WHERE reply_segment_id=:id),
+                    (SELECT intro_segment_id FROM track_intros WHERE track_segment_id=:id), :id)
+                  AND {self._PANEL_CONTEXT_CURRENT}""",
+            {"id": segment_id, "cutoff": self.queue_cutoff(now)},
+        ).fetchone() is not None
+
     def reply_origin_current(self, reply_id: str, now: float, *, starting: bool = False) -> bool:
         """A prepared answer can wait behind its question but cannot air alone."""
         row = self.db.execute(
@@ -1757,6 +1790,11 @@ class RadioStore:
         cid = slug(channel_id, "channel")
         ts = time.time() if now is None else now
         with self.transaction():
+            # The idle-playback stop marker is cleared by the next song. Keep
+            # the private decisions closed across playback, even on a tied clock.
+            last = self.db.execute("SELECT MAX(rowid) FROM segments WHERE channel=?", (cid,)).fetchone()[0]
+            if last is not None:
+                self.set_meta(f"panel_closed_through:{cid}", str(last))
             cur = self.db.execute(
                 "UPDATE panel_asks SET state = ?, decline_reason = ?, updated_at = ? "
                 "WHERE channel = ? AND state = ?",
@@ -1840,22 +1878,27 @@ class RadioStore:
                     seen.append(participant)
         return seen
 
-    def prepared_panel_decisions(self, channel: str, host: str, programme: str, now: float) -> list[dict]:
+    def prepared_panel_decisions(self, channel: str, host: str, programme: str, now: float,
+                                 *, ask_id: str | None = None) -> list[dict]:
         """Recover decisions from the current booth even after Patchbay acknowledged the wake."""
         rows = self.db.execute(
-            """SELECT a.id AS ask_id, a.thread_id, a.guest, a.updated_at AS decided_at,
+            f"""SELECT a.id AS ask_id, a.thread_id, a.guest, a.updated_at AS decided_at,
                       CASE a.state WHEN 'answered' THEN 'accept' ELSE 'decline' END AS decision
                FROM panel_asks a
-               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
-                 AND q.speaker=a.host AND q.thread_id=a.thread_id
+               JOIN segments line ON line.id=a.ask_segment_id AND line.channel=a.channel
+                 AND line.speaker=a.host AND line.thread_id=a.thread_id
                LEFT JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
-                 AND r.speaker=a.guest AND r.thread_id=a.thread_id AND r.programme_key=q.programme_key
-               WHERE a.host=? AND a.channel=? AND q.programme_key=? AND q.started_at IS NULL
-                 AND q.created_at>=? AND (?5 IS NULL OR q.created_at>?5)
-                 AND ((a.state='declined' AND q.status IN ('queued','cancelled'))
-                   OR (a.state='answered' AND q.status='queued' AND r.status='queued'))
+                 AND r.speaker=a.guest AND r.thread_id=a.thread_id AND r.programme_key=line.programme_key
+               WHERE a.host=:host AND a.channel=:channel AND line.programme_key=:programme
+                 AND line.started_at IS NULL AND line.created_at>=:cutoff AND line.rowid>:closed
+                 AND (:stopped IS NULL OR line.created_at>:stopped) AND (:id IS NULL OR a.id=:id)
+                 AND ((a.state='declined' AND line.status IN ('queued','cancelled'))
+                   OR (a.state='answered' AND line.status='queued' AND r.status='queued'))
+                 AND {self._PANEL_CONTEXT_CURRENT}
                ORDER BY a.updated_at DESC, a.rowid DESC LIMIT 20""",
-            (host, channel, programme, self.queue_cutoff(now), self.stopped_at(channel)),
+            {"host": host, "channel": channel, "programme": programme, "cutoff": self.queue_cutoff(now),
+             "closed": int(self.get_meta(f"panel_closed_through:{channel}", "0")),
+             "stopped": self.stopped_at(channel), "id": ask_id},
         )
         return [{**row, "prepared": True} for row in rows]
 
@@ -3550,7 +3593,7 @@ class RadioStore:
         for sid in ids:
             ask = self.question_for_segment(sid)
             if ask:
-                self._withdraw_expired_question(ask["id"], now)
+                self._withdraw_question(ask["id"], "queue_expired", now)
             # A guest did accept this turn. Keep their decision and only
             # retire the pending host notice for the unplayed recording.
             reply = self.db.execute(
@@ -3561,8 +3604,8 @@ class RadioStore:
                 self._withdraw_panel_notice(SignalKind.PANEL_REPLY, reply["id"])
         return ids
 
-    def _withdraw_expired_question(self, ask_id: str, now: float):
-        if self.resolve_panel_ask(ask_id, AskState.WITHDRAWN, decline_reason="queue_expired", now=now):
+    def _withdraw_question(self, ask_id: str, reason: str, now: float):
+        if self.resolve_panel_ask(ask_id, AskState.WITHDRAWN, decline_reason=reason, now=now):
             self._withdraw_panel_notice(SignalKind.PANEL_ASK, ask_id)
 
     def recover_expired_panel_asks(self, now: float):
@@ -3576,7 +3619,7 @@ class RadioStore:
                 (self.queue_cutoff(now),),
             ).fetchall()
             for row in rows:
-                self._withdraw_expired_question(row["id"], now)
+                self._withdraw_question(row["id"], "queue_expired", now)
 
     def _withdraw_panel_notice(self, kind: SignalKind, ask_id: str):
         self.db.execute(

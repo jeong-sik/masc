@@ -2067,6 +2067,103 @@ id = "cinema" """))
         self.assertTrue(self.air.question_live(ask, self.now + self.config.station.panel_ask_timeout_seconds - 1))
         self.assertFalse(self.air.question_live(ask, self.now + self.config.station.panel_ask_timeout_seconds))
 
+    async def test_retracting_a_prepared_exchange_retires_only_its_unplayed_followups(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        other = await self.air.speak(actor="host-a", consent=True, text="다른 이야기입니다.", ask_guest="guest-c")
+        thread = first["panel_ask"]["thread_id"]
+        second = await self.air.speak(actor="host-a", consent=True, text="그 소리가 어디서 들려요?",
+                                      thread_id=thread, ask_guest="host-b")
+        second_answer = (await self.air.panel_reply(
+            actor="host-b", ask_id=second["panel_ask"]["ask_id"], decision=ReplyDecision.ACCEPT,
+            consent=True, text="두 번째 소절이에요."))["segment"]
+        closing = await self.air.speak(actor="host-a", consent=True, text="그럼 {song} 듣죠.",
+                                       thread_id=thread, track_id=self.track["id"])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual(await self._prepared_decisions("host-a"), [])
+        self.assertEqual([s["id"] for s in self.air.public_on_air("main")["up_next"]],
+                         [other["voice_segment"]["id"]])
+        self.assertEqual((await self.finish_current())["id"], other["voice_segment"]["id"])
+        await self.finish_current()
+        for line in (second["voice_segment"], second_answer, closing["voice_segment"], closing["track_segment"]):
+            item = self.store.get_segment(line["id"])
+            self.assertEqual(item["status"], "cancelled")
+            self.assertIsNone(item["started_at"])
+
+    async def test_skipping_prepared_question_cancels_host_pickup_and_releases_the_next_guest(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        second = await self.air.speak(actor="host-a", consent=True, text="이 해석은 어떻게 들으셨어요?",
+                                      thread_id=first["panel_ask"]["thread_id"], ask_guest="host-b")
+        await self.finish_current()
+        await self.air.control(actor="host-a", command=ControlCommand.SKIP, channel="main")
+        self.assertIsNone(self.store.get_segment(second["voice_segment"]["id"])["started_at"])
+        self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "withdrawn")
+        self.assertFalse(self.worker._inbox_payload("host-b", "main", True)["questions"])
+
+    async def test_retracting_a_later_guest_does_not_cancel_the_earlier_exchange(self):
+        first = await self._question_during_music()
+        answer = await self.answer_panel(first)
+        thread = first["panel_ask"]["thread_id"]
+        second = await self.air.speak(actor="host-a", consent=True, text="다음 질문입니다.",
+                                      thread_id=thread, ask_guest="guest-c")
+        await self.answer_panel(second)
+        closing = await self.air.speak(actor="host-a", consent=True, text="답변 감사합니다.", thread_id=thread)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=second["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(closing["voice_segment"]["id"])["status"], "cancelled")
+
+    async def test_withdrawn_reply_after_question_started_keeps_its_song_but_not_the_pickup(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.answer_panel(first)
+        pickup = await self.air.speak(actor="host-a", consent=True, text="그 소리 저도 좋아합니다.",
+                                      thread_id=first["panel_ask"]["thread_id"])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], first["track_segment"]["id"])
+        self.assertEqual(self.store.get_segment(pickup["voice_segment"]["id"])["status"], "cancelled")
+
+    async def test_withdrawing_late_reply_keeps_turn_queued_before_it(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.finish_current()
+        second = await self.air.speak(actor="host-a", consent=True, text="다른 악기는요?",
+                                      thread_id=first["panel_ask"]["thread_id"], ask_guest="guest-c")
+        answer = await self.answer_panel(second)
+        await self.answer_panel(first)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], answer["id"])
+
+    async def _decline_before_air(self):
+        turn = await self._question_during_music()
+        aid = turn["panel_ask"]["ask_id"]
+        await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.DECLINE)
+        notice = next(s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_REPLY
+                      and json.loads(s["payload_json"])["ask_id"] == aid)
+        return notice, json.loads(notice["payload_json"])
+
+    async def test_prepared_decline_expires_with_the_queue_even_before_a_tick(self):
+        notice, payload = await self._decline_before_air()
+        with patch.object(RadioStore, "AUDIO_RETENTION_SECONDS", 30):
+            self.assertTrue(self.air.signal_current(notice, payload, self.now + 30))
+            self.assertFalse(self.air.signal_current(notice, payload, self.now + 31))
+
+    async def test_channel_stop_retires_prepared_decline_across_new_playout(self):
+        notice, payload = await self._decline_before_air()
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+        self.assertTrue(self.air.signal_current(notice, payload, self.now))
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+        self.assertFalse(self.air.signal_current(notice, payload, self.now))
+        latest, current = await self._decline_before_air()
+        self.assertFalse(self.air.signal_current(notice, payload, self.now))
+        self.assertTrue(self.air.signal_current(latest, current, self.now))
+        self.assertEqual([d["ask_id"] for d in await self._prepared_decisions("host-a")], [current["ask_id"]])
+
     async def test_removed_panelist_loses_the_unanswered_invitation_even_before_tick(self):
         self._add_substitute()
         line = await self.air.speak(actor="host-a", text="A question", consent=True, ask_guest="guest-c")

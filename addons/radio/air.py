@@ -624,10 +624,9 @@ class AirEngine:
             if kind == SignalKind.PANEL_REPLY and ask["state"] == AskState.DECLINED and payload.get("prepared"):
                 # The early decline itself retires the question. Its presenter
                 # still needs the decision in order to write a replacement.
-                line = self.store.get_segment(ask["ask_segment_id"])
-                return bool(line and line["started_at"] is None and ask["host"] == host
-                            and sig["binding"] == self._host_binding(host)
-                            and self._belongs_to_programme(line, ch, self._programme_key(ch, now), now))
+                key = self._programme_key(ch, now)
+                return bool(key and ask["host"] == host and sig["binding"] == self._host_binding(host)
+                            and self.store.prepared_panel_decisions(ch.id, host, key, now, ask_id=ask["id"]))
             try:
                 self._check_guest_duty(st, ch, ask, now)
             except ValueError:
@@ -1357,6 +1356,8 @@ class AirEngine:
             return False
         if seg["status"] == SegmentStatus.QUEUED:
             if seg["created_at"] < self.store.queue_cutoff(now) or not self.scripts.can_queue(seg["id"], now):
+                return False
+            if seg["thread_id"] and not self.store.panel_context_current(seg["id"], now):
                 return False
         if not seg["is_panel"] and not seg["thread_id"]:
             if seg["speaker"] not in (None, "station") and self.store.is_relief_segment(seg["id"]):

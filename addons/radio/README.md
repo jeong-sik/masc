@@ -958,7 +958,10 @@ Keeper can see the early question in `radio_inbox` with `phase="preparing"`.
 They can decline or answer with `consent=true`. Once the question starts,
 the phase becomes `live` and the ordinary response deadline begins.
 A prepared answer can be retracted, and it cannot play after a failed,
-cancelled or skipped question. The host sees up to 20 advance decisions for
+cancelled or skipped question. If a question is skipped or a guest retracts
+an unplayed answer, the station drops queued follow-ups that depended on
+that exchange, including songs attached to those follow-ups.
+The host sees up to 20 advance decisions for
 unplayed questions in `radio_status.channel.prepared_panel_decisions`. Each
 entry has an invitation ID and `accept` or `decline`, even after the cue was
 delivered. For actual appearances use the playout log.

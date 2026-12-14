@@ -110,6 +110,10 @@ masc 는 블록 종류 허용 목록을 만들지 않는다. 판정은 Slack 이
 기존 `limit_blocks_for_slack` 은 초과분을 버리고 앞 49개에 생략 안내를 붙인다(`keeper_chat_slack.ml:347-352`).
 이 경로에서 50개에 이미지를 하나 더하면 원래의 마지막 블록과 이미지가 함께 사라질 수 있다.
 승인 뒤 다시 보낼 때와 §3.4 의 도구에도 같은 계산을 적용한다.
+
+승인을 요청할 때 템플릿을 채운 `blocks`, 각 이미지 자리의 첨부 참조, 대상 스레드와 본문을 함께 보여 주고 그 결과를 저장한다.
+대기 중 템플릿이 바뀌어도 승인받은 블록을 다시 채우지 않는다. 게시 때에는 저장된 첨부 자리만 업로드 결과로 치환한다.
+같은 첨부와 읽기 권한을 재확인할 수 없으면 해당 위치를 알리고 전송을 중단한다.
 원시 `blocks` 와 템플릿의 모든 URL 필드도 §3.3 의 `https://` 전용 검증과 시크릿 쿼리 가림을 거친다.
 
 두 방법 모두 층 0 에서 잰다(§5).
@@ -280,7 +284,7 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 **바뀌는 자료 모양(층 5b).**
 
 - operation 의 `connector_attachments` 항목은 지금 `{kind:"slack_image", attachment_id}` 하나다(`lib/keeper/keeper_chat_operation_payload.ml:463-475`). 층 5b(§5)에서 이것을 `{kind:"slack_file", file_id, name, mimetype, size, url}` 로 바꾼다. `kind` 와 `file_id` 는 필수이고 나머지 필드의 미수신 값은 `null` 이다.
-- 층 5b 는 hard cut 이다. 옛 `slack_image` 항목 reader 는 만들지 않는다. 층 5b 의 changelog 에 `Fresh state required` 를 적는다. 업그레이드 시점에 큐에 남아 있는 옛 `slack_image` 첨부 포함 Slack operation 은 strict reader 가 거절한다(첨부 없는 Slack operation 이나 다른 커넥터 operation 은 영향 없다).
+- 기존 `slack_image`를 담은 대기 작업의 처리 방식은 아직 미정이다(§8). 첨부가 없는 Slack 작업과 다른 커넥터의 작업은 그대로 처리한다.
 - 턴 시작 로더는 지금 이미지만 받는다(`server_routes_http_keeper_stream.ml:731-735`). 층 5b 에서 문서와 `Text` 를 받게 넓힌다.
 
 주변(ambient) 메시지와 기록 읽기(poll) 길은 바꾸지 않는다(§4).
@@ -309,6 +313,12 @@ Builder 안의 JSON 을 그대로 옮기지 않는다. 사용 조건을 확인�
 - 클릭은 메시지 ts 대신 `action_ts` 로 센다. operation 중복 키는 `slack-action-<action_ts>` 다(지금 메시지는 `slack-msg-<ts>`, `server_slack_in_process_gateway.ml:830`). 주의 기록 키(`slack:<conv>:<ts>`, `:320-331`)와 `external_message_id`(`:274`)도 `action_ts` 를 쓴다. 메시지 ts 를 쓰면 투표 메시지의 두 번째 클릭이 첫 클릭과 같은 것으로 버려진다.
 - **`once` `chat.update` 컨테이너 범위와 형제 버튼 보존**: `once` 치환은 **모든 요소가 그 Keeper 의 `once` 버튼인 단독 최상위 `actions` 블록**에만 적용한다. 발송 시점(템플릿·원시 `blocks`)에서 `carousel` `cards[].buttons`, `section.accessory`, 또는 `multi`·`url` 형제 버튼이 섞인 `actions` 블록에 `once` 를 넣으면 거절한다. 수신 시점에서도 `chat.update` 전에 `message.blocks` 의 해당 블록이 최상위 `actions` 블록이고 모든 요소가 그 Keeper 의 `once` 버튼인지 확인해, 맞을 때만 「<사람>이 「승인」을 눌렀어요」 한 줄로 바꾼다. 맞지 않으면 형제 버튼이나 본문·카드를 지우지 않도록 `chat.update` 를 생략하고 로그만 남긴다. 바뀌기 전에 거의 같이 눌린 인가된 클릭은 각각 Keeper 에게 간다. Keeper 는 두 클릭을 모두 본다.
 
+**접수와 화면 갱신 순서**
+
+1. 클릭한 시점에 연결이 바뀌었다면 누른 사람에게만 이유를 알린다. 이 경우 턴을 만들거나 메시지를 고치지 않는다.
+2. 클릭을 operation으로 저장한다. 저장에 실패하면 버튼을 남기고 누른 사람에게 다시 시도할 수 있다고 알린다.
+3. 저장이 확인된 뒤에만 `once` 표시를 바꾼다. `chat.update`만 실패하면 클릭이 접수됐음을 누른 사람에게 알리고 표시 실패를 기록한다. 같은 클릭을 다시 받아도 새 턴을 만들지 않는다.
+
 도구 승인 버튼(`masc_tool_approval_*`)은 지금 규칙 그대로다.
 승인 클릭은 masc 가 올린 메시지의 ts 와 맞아야 통과한다(`server_slack_in_process_gateway.ml:1306-1321`).
 Keeper 가 같은 `action_id` 로 버튼을 만들어도 승인이 되지 않는다.
@@ -335,9 +345,9 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 | 1 | 거절 이유 돌려주기(§3.1) | 일부러 `alert` 블록을 보낸 Keeper 결과에 json-pointer 문장이 있다 |
 | 2 | 블록 + 파일(§3.2) | `data_table` 과 PNG 한 장이 한 메시지에 보인다. 템플릿 중첩 `attachment_id` 가 Gate 입력과 50블록 사전 계산에 포함된다. 블록 49개와 이미지 한 개는 보존하고 50개와 이미지 한 개는 업로드 전에 거절한다. 본문 게시 뒤 파일만 거절되면 해당 파일 재시도 후에도 본문은 한 번만 보인다 |
 | 3 | 템플릿 읽기·검사·채우기, 읽기 도구, seed 8개(§3.3) | seed 8개를 예시로 채워 보낸 결과가 모두 `ok` 다. `fields` 2,000자·`*`/`\n` 치환, `value` 128자 제한, `https://` 전용 URL·시크릿 쿼리 가림, `once` 단독 `actions` 제약, 단조 증가 `n` 이 검사된다 |
-| 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 비-`Model_generated` 중첩 `attachment_id` 는 거절된다 |
-| 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 자리 옮기기와 `slack_file` hard cut 은 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
-| 6 | 템플릿 버튼(§3.6) | 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll` 에 두 사람이 누르면 턴이 둘이다 |
+| 4 | 턴을 끝내지 않는 블록 도구(§3.4) | 한 턴에서 표 메시지를 올리고, 거절된 블록을 고쳐 다시 올리고, 최종 답까지 낸다. `mrkdwn`/`markdown` 의 `<!channel>` 만 풀어 쓰고 `plain_text`·URL·`value` 는 손상되지 않는다. `broadcast` 요소, 외부 `image_url`, 출처를 확인할 수 없는 원시 `slack_file` 참조는 거절된다. `cards[].image`에 `Connector_inbound` 첨부를 넣으면 업로드와 게시가 모두 0건이다 |
+| 5 | 받은 파일(§3.5). 저장소 `Text` 계약과 256 KiB reader 상한은 5a, Slack 내려받기 시점 변경과 §8에서 정한 대기 작업 처리는 5b 다 | PDF·CSV·PNG 를 보낸 턴에서 Keeper 가 셋의 내용을 말한다. `200 text/html` 로그인 페이지와 HTML/SVG 시작 파일은 거절되고, 256 KiB 초과 `Text` 는 `Output_too_large` 로 거절되며 저장소에 남는다 |
+| 6 | 템플릿 버튼(§3.6) | 인가된 운영자가 `approval` 버튼을 누르면 `label` 과 불투명 `value` 가 분리된 턴이 생기고 단독 `actions` 블록이 한 줄로 바뀐다. 비인가 채널 멤버·Slack Connect 외부 사용자는 ephemeral 거절되고 메시지가 바뀌지 않는다. `poll`에 두 사람이 누르면 턴이 둘이다. 저장에 실패하면 버튼을 남기고 표시만 실패하면 접수된 클릭을 한 번만 처리한다 |
 
 층 1 은 혼자 쓸모가 있고 작다. 먼저 낸다.
 
@@ -363,7 +373,7 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 
 - 앱 봇 scope 에 `files:read`·`files:write` 가 있는지 본다. `docs/CONNECTOR-CONFIG-SCHEMA.md` 의 manifest 에는 있다. 더했으면 앱을 다시 설치한다.
 - 층 6 을 쓰려면 앱의 Interactivity 를 켠다. Socket Mode 라 요청 URL 은 필요 없다.
-- 층 5b 를 올리는 릴리스는 Fresh state required 다(§3.5).
+- 층 5b 배포 전 §8의 전환 방식을 정하고 대기 중인 이미지 첨부 작업 수, 처리 결과와 재전송 안내를 확인한다.
 
 ## 8. 열린 질문
 
@@ -373,3 +383,6 @@ PR 하나는 출력 20k 토큰 안이다. native stack 으로 쌓는다.
 - 메시지 하나의 `data_visualization` 2개 제한은 Slackbot MCP 응답 문서에 있다. 일반 메시지에도 있는가.
 - §3.5 의 인라인 읽기 상한(256 KiB, `Output_too_large`)을 넘는 큰 `Text` 파일(수 MB CSV·로그)과 미지원 파일(zip 등)은 Keeper sandbox 에 놓아 도구로 읽게 할 것인가.
 - 워크스페이스가 자기 템플릿을 더하게 할 것인가. 더한다면 같은 id 는 어느 쪽이 이기는가.
+- 층 5b에서 기존 Slack 이미지 작업을 어떻게 처리할 것인가. 두 방안 중 하나를 정해 5b의 회귀시험과 변경 기록에 반영한다.
+  - 기존 `slack_image` 읽기를 유지하면 큐에 있는 이미지와 새로 들어오는 이미지를 기존 첨부 경로로 처리한다. 이미지 이외의 파일부터 `slack_file`로 받는다.
+  - 모든 파일을 한 번에 전환하면 릴리스에 `Fresh state required`를 명시한다. 전환 전에 기존 큐를 비우고 남은 구형 작업은 실패 이유와 함께 종료해 재시도 대상에서 제외한다. 원래 스레드에 재전송 요청을 한 번 남긴다. 안내를 전하지 못하면 운영자가 작업 ID와 미전달 사유를 확인할 수 있게 한다.

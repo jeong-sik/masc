@@ -2322,7 +2322,7 @@ async def pump_signals_once(
                 when = float(clock())
                 ready = air.return_ready(item, json.loads(item["payload_json"]), when)
                 if ready is not True:
-                    store.hold_return(item["id"], when, expired=ready is False)
+                    store.hold_signal(item["id"], when, expired=ready is False)
                     return
             if air is not None:
                 await deliver_signal(air, workspace, port, installation, item)
@@ -2361,7 +2361,11 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
     if (wire and air.news_config_error) or (editorial and awaiting_refresh(air, sig["binding"], payload, now)):
         store.defer_signal(sig["id"], now + 15)
         return
-    if not air.signal_current(sig, payload, now):
+    current = air.signal_current(sig, payload, now)
+    if current is None:
+        store.hold_signal(sig["id"], now, expired=False)
+        return
+    if not current:
         if wire and store.edition_pending(payload["channel"], payload.get("items"), now):
             st = air.config.station
             ch = next((c for c in st.channels if c.enabled and c.id == payload["channel"]), None)

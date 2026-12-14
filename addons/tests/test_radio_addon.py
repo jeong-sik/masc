@@ -2344,6 +2344,106 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual([c.args[3] for c in send.await_args_list if c.args[5] == SignalKind.PANEL_ASK],
                          ["panel-guest-c"])
 
+    async def test_live_invitation_waits_for_its_original_output_after_a_lost_receipt(self):
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        first, = await self._pump_invitations(receipt=None)
+        self.now += 2
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        self.now += 1
+        self.air.wired_outputs.add("panel-guest-c")
+        retry, = await self._pump_invitations()
+        self.assertEqual(retry.args, first.args)
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_keeps_its_assigned_return_after_panel_removal(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        sent, = await self._pump_invitations()
+        self.assertEqual(sent.args[3], "return-guest-c")
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_live_invitation_cannot_resume_after_the_reply_deadline(self):
+        await self.air.speak(actor="host-a", text="Your thoughts?", consent=True, ask_guest="guest-c")
+        first, = await self._pump_invitations(receipt=None)
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.now += 2
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        self.air.wired_outputs.add("panel-guest-c")
+        self.now += self.config.station.panel_ask_timeout_seconds
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertFalse(self.store.signal_pending(first.args[4]))
+
+    async def _pump_invitations(self, *, receipt="retained"):
+        from worker import pump_signals_once
+
+        with patch("worker.deliver", return_value=(receipt, False)) as send:
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        return [call for call in send.await_args_list if call.args[5] == SignalKind.PANEL_ASK]
+
+    async def test_prepared_wake_waits_for_the_same_wire_after_a_lost_receipt(self):
+        await self._question_during_music()
+        first, = await self._pump_invitations(receipt=None)
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.now += 3
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        self.assertEqual(await self._pump_invitations(), [])
+        self.air.wired_outputs.add("panel-guest-c")
+        self.now += 1
+        pending, = [s for s in self.store.due_signals(self.now) if s["kind"] == SignalKind.PANEL_ASK]
+        self.assertEqual(pending["attempts"], 1)
+        retried, = await self._pump_invitations()
+        self.assertEqual(retried.args, first.args)
+        self.assertEqual(retried.kwargs["context"], {"channel": "main"})
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_wire_recovery_respects_the_live_deadline(self):
+        await self._question_during_music()
+        first, = await self._pump_invitations(receipt=None)
+        self.air.wired_outputs.remove("panel-guest-c")
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        self.air.wired_outputs.add("panel-guest-c")
+        self.now += self.config.station.panel_ask_timeout_seconds
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertFalse(self.store.signal_pending(first.args[4]))
+
+    async def test_withdrawal_cancels_a_prepared_wake_waiting_for_its_wire(self):
+        turn = await self._question_during_music()
+        first, = await self._pump_invitations(receipt=None)
+        self.air.wired_outputs.remove("panel-guest-c")
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertTrue(self.store.signal_pending(first.args[4]))
+        await self.air.panel_withdraw(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"])
+        self.air.wired_outputs.add("panel-guest-c")
+        self.now += 1
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertFalse(self.store.signal_pending(first.args[4]))
+
+    async def test_prepared_wake_keeps_the_named_return_when_only_the_panel_output_is_removed(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+        self.air.wired_outputs.remove("panel-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        self.assertEqual(await self._pump_invitations(), [])
+        self.assertFalse(self.worker._inbox_payload("guest-c", "main", True)["questions"])
+        await self.finish_current()
+        call, = await self._pump_invitations()
+        self.assertEqual(call.args[3], "return-guest-c")
+        self.assertEqual(call.kwargs["context"], {"channel": "main"})
+        self.assertEqual(await self._pump_invitations(), [])
+
     async def test_prepared_wake_resumes_a_superseded_invitation_on_its_original_wire(self):
         from worker import pump_signals_once
 

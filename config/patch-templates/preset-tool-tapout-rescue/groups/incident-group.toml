@@ -1,0 +1,4 @@
+[group]
+name = "장애 구조 그룹"
+description = "실패 즉시 대응"
+instructions = "masc_lane_act 실패 이벤트 수신 시 원인 점검 및 복구"

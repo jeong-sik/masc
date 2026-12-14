@@ -1,0 +1,4 @@
+[group]
+name = "보안 감사 그룹"
+description = "주기 호출 검수"
+instructions = "게시 도구 호출 내역을 주기 단위로 검토하고 판정"

@@ -421,6 +421,7 @@ type patch_view = {
 type template_view = {
   template_id : string;
   template_patch : patch_view;
+  template_groups : Keeper_group_config.t list;
 }
 
 type tool_port_view = {
@@ -1312,9 +1313,11 @@ let project_patch ~installed ~all_patches ~(passages : passages) ~loop_of
 (* A template is projected like a patch with no passage record, so its
    cables have no last delivery: that history belongs to a saved patch. It
    delivers nothing until it is saved as one, so it is on no loop. *)
-let project_template (doc : Patchbay_toml.patch_doc) : template_view =
+let project_template ({ patch = doc; groups } : Patchbay_templates.template) :
+    template_view =
   {
     template_id = doc.id;
+    template_groups = groups;
     template_patch =
       (* Templates are projected at module init, before any workspace is
          read, so no add-on is installed for them. A template seat names a
@@ -2217,7 +2220,11 @@ let load_snapshot ~(config : Workspace_utils.config)
       List.map
         (sanitize_refused ~base_path ~config_root ~access ~dir_label:"patches")
         refused_patches;
-    templates = shipped_template_views @ List.map project_template fusion_templates;
+    templates =
+      shipped_template_views
+      @ List.map
+          (fun patch -> project_template { Patchbay_templates.patch; groups = [] })
+          fusion_templates;
     refused_templates = shipped_template_refusals @ List.map refused_file_of_patch fusion_refusals;
     available_tools;
     available_addons;
@@ -3715,6 +3722,30 @@ let make_fields (type ctx)
             ~resolve:(fun _ (p : patch_view) -> p.self_running_loop)
         ]
   in
+  let template_group_typ =
+    let text name get =
+      Schema.field name
+        ~typ:(Schema.non_null Schema.string)
+        ~args:Arg.[]
+        ~resolve:(fun _ (g : Keeper_group_config.t) -> get g)
+    in
+    let texts name get =
+      Schema.field name
+        ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+        ~args:Arg.[]
+        ~resolve:(fun _ (g : Keeper_group_config.t) -> get g)
+    in
+    Schema.obj "PatchbayTemplateGroup"
+      ~doc:"A group file a patch template carries, as it would be saved."
+      ~fields:
+        [ text "id" (fun g -> Patchbay_first_class.slug_to_string g.id)
+        ; text "name" (fun g -> g.name)
+        ; text "description" (fun g -> g.description)
+        ; text "instructions" (fun g -> g.instructions)
+        ; texts "goals" (fun g -> g.goals)
+        ; texts "requiredIdentities" (fun g -> g.required_identities)
+        ]
+  in
   let template_typ =
     Schema.obj "PatchbayTemplate"
       ~fields:
@@ -3726,6 +3757,14 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null patch_typ)
             ~args:Arg.[]
             ~resolve:(fun _ (t : template_view) -> t.template_patch)
+        ; Schema.field "groups"
+            ~doc:
+              "The groups a folder template carries in groups/<id>.toml, sorted by id. Empty for a template that is a patch alone. Applying the template creates a carried group the workspace does not have and uses one it has as it is."
+            ~typ:
+              (Schema.non_null
+                 (Schema.list (Schema.non_null template_group_typ)))
+            ~args:Arg.[]
+            ~resolve:(fun _ (t : template_view) -> t.template_groups)
         ]
   in
   let tool_category_typ =

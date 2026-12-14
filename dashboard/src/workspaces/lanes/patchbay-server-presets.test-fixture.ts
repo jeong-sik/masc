@@ -9,7 +9,10 @@ const directory = resolve(process.cwd(), '../config/patch-templates')
 const templates: readonly PatchbayTemplate[] = JSON.parse(execFileSync('python3', ['-c', `
 import json, pathlib, sys, tomllib
 result = []
-for path in sorted(pathlib.Path(sys.argv[1]).glob('*.toml')):
+root = pathlib.Path(sys.argv[1])
+# A template is <id>.toml, or <id>/patch.toml beside the groups it carries.
+files = [(p.stem, p) for p in root.glob('*.toml')] + [(p.parent.name, p) for p in root.glob('*/patch.toml')]
+for template_id, path in sorted(files):
     data = tomllib.loads(path.read_text())
     header = data['patch']
     utilities = []
@@ -20,11 +23,11 @@ for path in sorted(pathlib.Path(sys.argv[1]).glob('*.toml')):
         wake=c.get('wake','now').upper(), whenFilter=c.get('when','any'),
         excludeActor=c.get('exclude_actor',False), gate=c.get('gate'))
         for c in data.get('cables', [])]
-    patch = dict(id=path.stem, name=header['name'], description=header.get('description',''),
+    patch = dict(id=template_id, name=header['name'], description=header.get('description',''),
         enabled=header.get('enabled',True), operatorAuthority=header.get('operator_authority',False),
         archetype=header.get('archetype'), cover=header.get('cover'), toml=path.read_text(),
         utilities=utilities,cables=cables)
-    result.append(dict(templateId=path.stem,patch=patch))
+    result.append(dict(templateId=template_id,patch=patch))
 print(json.dumps(result))
 `, directory], { encoding: 'utf8' }))
 

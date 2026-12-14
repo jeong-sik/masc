@@ -3292,6 +3292,16 @@ type PatchbaySwitchBranch {
 type PatchbayTemplate {
   templateId: String!
   patch: PatchbayPatch!
+  groups: [PatchbayTemplateGroup!]!
+}
+
+type PatchbayTemplateGroup {
+  id: String!
+  name: String!
+  description: String!
+  instructions: String!
+  goals: [String!]!
+  requiredIdentities: [String!]!
 }
 
 enum PatchbayToolCategory {

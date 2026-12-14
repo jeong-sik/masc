@@ -1,0 +1,4 @@
+[group]
+name = "운영 기록 그룹"
+description = "이력 동봉 기록"
+instructions = "상태 전이 성공 신호를 요약 기록"

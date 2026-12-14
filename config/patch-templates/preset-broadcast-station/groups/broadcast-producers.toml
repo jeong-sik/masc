@@ -1,0 +1,4 @@
+[group]
+name = "제작 PD"
+description = "기획·미디어 제작·외부 요청 선별"
+instructions = "외부 Agent 요청 접수, 영상·이미지·음악 생성, 대본 및 큐시트 제출"

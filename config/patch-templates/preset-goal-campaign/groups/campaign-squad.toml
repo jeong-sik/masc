@@ -1,0 +1,4 @@
+[group]
+name = "목표 실행 그룹"
+description = "목표 작업 수행"
+instructions = "목표 참조가 붙은 작업을 실행하고 산출물을 발행"

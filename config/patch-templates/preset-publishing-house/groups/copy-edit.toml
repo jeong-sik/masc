@@ -1,0 +1,4 @@
+[group]
+name = "교열·교정 그룹"
+description = "팩트체크·교정"
+instructions = "팩트체크·교정·교열 work-stealing"

@@ -1632,7 +1632,9 @@ let test_shell_fleet_observation () =
         Server_auth.For_testing.restore_server_state previous;
         Config_dir_resolver.reset ())
       (fun () ->
-        Eio_main.run (fun _ ->
+        Eio_main.run (fun env ->
+          Eio.Switch.run @@ fun sw ->
+          let pool = Domain_pool.create ~sw ~domain_count:1 (Eio.Stdenv.domain_mgr env) in
           let state = Mcp_server.For_testing.create_state ~base_path:dir in
           Server_auth.For_testing.restore_server_state (Some state);
           let config = Mcp_server.workspace_config state in
@@ -1653,7 +1655,10 @@ let test_shell_fleet_observation () =
           in
           let open Yojson.Safe.Util in
           let runtime = member "runtime_resolution" in
-          let views () = Server_dashboard_http_core.dashboard_shell_payloads config in
+          let views () =
+            Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () ->
+              Server_dashboard_http_core.dashboard_shell_payloads config)
+          in
           let paired = during "one shared read for the running count and both views" 1. views in
           let has_ledger json = List.mem_assoc "keeper_reaction_ledger" (to_assoc (runtime json)) in
           Alcotest.(check bool) "full reads the ledger" true (has_ledger paired.shell);
@@ -1681,6 +1686,12 @@ let test_shell_fleet_observation () =
           let module Info = Server_dashboard_http_runtime_info in
           let _, fleet = Info.shell_runtime_resolution config in
           let fleet = Option.get fleet in
+          let count = Server_routes_http_runtime_health_fleet.paired_running_count in
+          Alcotest.(check (option int)) "no readable persisted Keeper" (Some 0)
+            (count ~config fleet);
+          let other = Workspace.default_config (Filename.concat dir "other") in
+          Alcotest.(check (option int)) "count does not cross workspace boundaries" None
+            (count ~config:other fleet);
           let profiles () = Server_routes_http_runtime_health_fleet.read_shell_profiles config in
           let light profiles () =
             Info.shell_light_runtime_resolution ~profiles ~fleet:(Some fleet) config
@@ -1694,6 +1705,8 @@ let test_shell_fleet_observation () =
           (match Mcp_server.set_workspace_config state config with
            | Error error -> Alcotest.fail (Mcp_server.workspace_switch_error_to_string error)
            | Ok () -> ());
+          Alcotest.(check (option int)) "count expires on same-path replacement" None
+            (count ~config fleet);
           let _, replacement = Info.shell_runtime_resolution config in
           let has_another runtime =
             runtime |> member "keeper_fleet_safety" |> member "autoboot_enabled_keeper_names"

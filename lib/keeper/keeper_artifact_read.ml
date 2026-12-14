@@ -463,11 +463,17 @@ type artifact_read_error =
 
 (* A stored result's marker carries two hashes, and a caller that passes the
    answer fingerprint finds no artifact (#49396). The refusal names the one
-   this tool reads. *)
+   this tool reads. A lane observation is the other source of this failure: its
+   receipt.output_sha256 digests the whole observation and is not the image's
+   own hash, so a caller that saw an image in that observation must pass the
+   attachment_id the screen tool result named as stored media. keeper_image_read
+   already says so; this tool read lane receipts too, so it says the same. *)
 let artifact_missing_message =
   "artifact does not exist. A stored result's marker names its artifact in \
    sha256=; its answer_sha256= value is an answer fingerprint and names no \
-   artifact."
+   artifact. If this sha256 is a lane observation's receipt.output_sha256, it \
+   digests the whole observation, not the media it carried: pass the \
+   attachment_id that a screen tool result named as stored media instead."
 
 let read_page ~base_path (request : request) =
   let store = Tool_blob_store.create ~base_path in

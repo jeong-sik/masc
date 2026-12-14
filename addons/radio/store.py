@@ -3381,7 +3381,8 @@ class RadioStore:
         ).fetchone()
         return int(row["c"]) if row else 0
 
-    def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset()) -> list[dict]:
+    def due_signals(self, now: float, limit: int = 20, *, exclude: frozenset[SignalKind] = frozenset(),
+                    busy: frozenset[str] = frozenset()) -> list[dict]:
         # Filter before LIMIT so paused cues cannot hide human requests.
         # Older installations issued panel signals at script submission. Hold
         # those rows until playout without discarding their delivery identity.
@@ -3392,6 +3393,7 @@ class RadioStore:
             SELECT * FROM signals
             WHERE delivered_at IS NULL AND terminal_error IS NULL AND next_attempt_at <= ?
               AND kind NOT IN (SELECT value FROM json_each(?))
+              AND COALESCE(NULLIF(return_binding, ''), binding) NOT IN (SELECT value FROM json_each(?))
               AND (kind != ? OR NOT EXISTS (
                   SELECT 1 FROM panel_asks a JOIN segments s ON s.id=a.ask_segment_id
                   WHERE a.id=json_extract(signals.payload_json, '$.ask_id')
@@ -3399,7 +3401,8 @@ class RadioStore:
               ))
             ORDER BY priority DESC, created_at ASC LIMIT ?
             """,
-            (now, json.dumps(sorted(exclude)), SignalKind.PANEL_ASK, max(1, min(int(limit), 50))),
+            (now, json.dumps(sorted(exclude)), json.dumps(sorted(busy)), SignalKind.PANEL_ASK,
+             max(1, min(int(limit), 50))),
         ).fetchall()
         return [dict(r) for r in rows]
 

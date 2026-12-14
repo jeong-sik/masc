@@ -100,11 +100,11 @@ def find_applied_instance(snapshot: dict, installation: str) -> dict:
     return inst
 
 
-def verify_workspace_server(base: Path, port: int) -> None:
+def verify_workspace_server(base: Path, port: int, *, timeout: int = OPERATOR_TIMEOUT) -> None:
     """Confirm that `port` is owned by `base` before reading or transmitting session cookies."""
     cmd = ["masc", "setup-server", "--base-path", str(base), "--port", str(port)]
     try:
-        raw = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=OPERATOR_TIMEOUT)
+        raw = subprocess.check_output(cmd, stderr=subprocess.DEVNULL, timeout=timeout)
     except FileNotFoundError:
         raise RadioCtlError("Install masc or add it to PATH before connecting") from None
     except PermissionError:
@@ -129,7 +129,7 @@ class RadioOperatorClient:
         self.port = _port(port)
         self.installation = _slug(installation, "installation")
         self.timeout = max(5, min(int(timeout), 300))
-        verify_workspace_server(self.base, self.port)
+        verify_workspace_server(self.base, self.port, timeout=self.timeout)
         try:
             cookie = read_session_cookie(self.base)
         except OSError:
@@ -188,7 +188,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--base-path", type=Path, required=True)
     parser.add_argument("--masc-port", type=int, required=True)
     parser.add_argument("--installation", default="radio")
-    parser.add_argument("--timeout", type=int, default=None, help="HTTP request timeout in seconds (default 10, or 130 for generate)")
+    parser.add_argument("--timeout", type=int, default=None,
+                        help="Seconds for the workspace check and each HTTP request (5–300, default 10, or 130 for generate)")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
     sub.add_parser("status", help="Show station, channels, tracks, and revision")

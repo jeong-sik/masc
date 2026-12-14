@@ -452,6 +452,22 @@ class InstallerAndCliTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.installer.install_radio(self._base_args(root, data_dir))
 
+    def test_radio_ctl_timeout_also_covers_the_workspace_probe(self):
+        def probe(cmd, *, timeout, **kwargs):
+            if timeout < 12:
+                raise self.ctl.subprocess.TimeoutExpired(cmd, timeout)
+            return json.dumps({"server_answers": True, "status": "other_workspace"}).encode()
+
+        with tempfile.TemporaryDirectory() as tmp, \
+             patch.object(self.ctl.subprocess, "check_output", side_effect=probe), \
+             patch.object(self.ctl, "read_session_cookie") as cookie, patch.object(self.ctl, "HTTPConnection") as http:
+            with self.assertRaisesRegex(self.ctl.RadioCtlError, "timed out"):
+                self.ctl.RadioOperatorClient(Path(tmp), 8935, timeout=5)
+            with self.assertRaisesRegex(self.ctl.RadioCtlError, "different workspace"):
+                self.ctl.RadioOperatorClient(Path(tmp), 8935, timeout=45)
+            cookie.assert_not_called()
+            http.assert_not_called()
+
     def test_radio_ctl_session_and_input_hardening(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp) / "ws"

@@ -3005,6 +3005,111 @@ end_hour = 24"""
         replacement, = self.store.open_standby_offers(channel="main")
         self.assertNotEqual(replacement["relief_host"], offer["relief_host"])
 
+    async def test_signal_loop_starts_a_dj_while_a_different_receipt_is_pending(self):
+        entered, release, heard = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        calls = []
+
+        async def deliver(_ws, _port, _inst, binding, signal_id, _kind, **_kwargs):
+            calls.append(binding)
+            if binding == "desk-editor":
+                entered.set()
+                await release.wait()
+            else:
+                heard.set()
+            return "receipt-" + signal_id, False
+
+        # A backlog on one route can fill the page before the DJ is due.
+        for n in range(25):
+            self.store.enqueue_signal(binding="desk-editor", kind=SignalKind.HUMAN_REPLY,
+                                      payload={"channel": "main"}, dedup_key=f"desk-{n}", now=n + 1)
+        with patch("worker.deliver", deliver):
+            task = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
+            try:
+                await asyncio.wait_for(entered.wait(), 3)
+                dj = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                               payload={"channel": "main"}, dedup_key="dj", now=50)
+                await asyncio.wait_for(heard.wait(), 3)
+                self.assertEqual(calls, ["desk-editor", "mic-host-a"])
+                self.assertFalse(self.store.signal_pending(dj))
+            finally:
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+                release.set()
+        self.assertEqual(self.store.pending_signals_count(), 25)
+
+    async def test_signal_loop_serializes_return_wires_and_releases_all_workers_on_stop(self):
+        from worker import SIGNAL_BATCH_CONCURRENCY
+
+        started = asyncio.Event()
+        release = asyncio.Event()
+        active, stopped, seen = set(), set(), []
+
+        async def deliver(_ws, _port, _inst, target, signal_id, _kind, **_options):
+            seen.append(target)
+            active.add(target)
+            if len(seen) == SIGNAL_BATCH_CONCURRENCY:
+                started.set()
+            try:
+                await release.wait()
+            finally:
+                active.remove(target)
+                stopped.add(target)
+            return signal_id, False
+
+        count = SIGNAL_BATCH_CONCURRENCY + 3
+        for i in range(count):
+            sig = self.store.enqueue_signal(binding=f"desk-{i}", kind=SignalKind.HUMAN_REPLY,
+                                            payload={"channel": "main"}, dedup_key=f"note-{i}", now=i + 1)
+            if i < 2:
+                self.store.db.execute("UPDATE signals SET return_binding='return-shared' WHERE id=?", (sig,))
+        with patch("worker.deliver", deliver), patch.object(self.air, "return_ready", return_value=True):
+            loop = asyncio.create_task(signal_loop(self.air, self.root, 8935, "radio"))
+            try:
+                await asyncio.wait_for(started.wait(), 3)
+                self.assertEqual(len(active), SIGNAL_BATCH_CONCURRENCY)
+                self.assertEqual(seen.count("return-shared"), 1)
+            finally:
+                loop.cancel()
+                await asyncio.gather(loop, return_exceptions=True)
+                release.set()
+        self.assertFalse(active)
+        self.assertEqual(stopped, set(seen))
+        self.assertEqual(self.store.pending_signals_count(), count)
+
+    async def test_signal_retry_keeps_the_signed_event_and_checks_the_late_receipt(self):
+        import patchbay_signal
+
+        sid = self.store.enqueue_signal(binding="mic-host-a", kind=SignalKind.HUMAN_REPLY,
+                                        payload={"channel": "main"}, dedup_key="slow-host", now=1)
+        expected = patchbay_signal.event_id("radio", "mic-host-a", sid)
+        bodies = []
+
+        class SlowReceiver:
+            def __init__(self, *args, **_kwargs):
+                self.returncode = None
+                self.timeout = float(args[args.index("--max-time") + 1])
+
+            async def communicate(self, body):
+                bodies.append(body)
+                if self.timeout < 9:
+                    self.returncode = 28
+                    return b"", b""
+                self.returncode = 0
+                receipt = {"state": "already_retained", "event_id": expected}
+                return json.dumps(receipt).encode() + b"\n202", b""
+
+        with patch.object(patchbay_signal, "signing_key", return_value=b"k" * 32), \
+             patch.object(patchbay_signal.shutil, "which", return_value="/usr/bin/curl"), \
+             patch.object(patchbay_signal.asyncio, "create_subprocess_exec", side_effect=SlowReceiver):
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+            self.assertTrue(self.store.signal_pending(sid))
+            self.clock.advance(3)
+            await pump_signals_once(self.store, self.root, 8935, "radio", air=self.air)
+        self.assertEqual(len(bodies), 2)
+        self.assertEqual(bodies[0], bodies[1])
+        delivery = self.store.db.execute("SELECT receipt_id FROM signals WHERE id=?", (sid,)).fetchone()
+        self.assertEqual(delivery[0], expected)
+
     async def test_signal_loop_waits_before_retrying_unrecorded_delivery(self):
         for outcome in ("sent", "rejected", "error"):
             with self.subTest(outcome=outcome):

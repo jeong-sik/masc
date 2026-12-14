@@ -2205,6 +2205,8 @@ async def _deliver_one_signal(
         sig = dict(sig, binding=sig["return_binding"])
     try:
         options = {"context": context} if context is not None else {}
+        if sig.get("attempts", 0) > 0:
+            options["retry"] = True
         if sig["kind"] in (SignalKind.SCRIPT_REVIEW, SignalKind.SCRIPT_CHANGES, SignalKind.SCRIPT_QUEUED):
             options["script_ref"] = json.loads(sig["payload_json"])
         receipt, terminal = await deliver(
@@ -2225,6 +2227,31 @@ async def _deliver_one_signal(
         store.fail_signal(sig["id"], clock())
 
 
+class _SignalDeliveries:
+    """Keep a single outstanding receipt per actual Patchbay destination."""
+
+    def __init__(self, wake: asyncio.Event):
+        self.wake = wake
+        self.jobs: dict[str, asyncio.Task] = {}
+
+    def start(self, destination, delivery):
+        task = asyncio.create_task(delivery)
+        self.jobs[destination] = task
+        task.add_done_callback(lambda _: self.wake.set())
+
+    def collect(self):
+        for destination, task in list(self.jobs.items()):
+            if task.done():
+                del self.jobs[destination]
+                # Surface storage errors to the normal retry delay.
+                task.result()
+
+    async def close(self):
+        for task in self.jobs.values():
+            task.cancel()
+        await asyncio.gather(*self.jobs.values(), return_exceptions=True)
+
+
 async def pump_signals_once(
     store: RadioStore,
     workspace: Path,
@@ -2235,16 +2262,16 @@ async def pump_signals_once(
     now: float | None = None,
     limit: int = 20,
     max_concurrency: int = SIGNAL_BATCH_CONCURRENCY,
+    deliveries: _SignalDeliveries | None = None,
 ) -> int:
-    """Deliver up to one highest-priority due signal per binding concurrently per wave.
-
-    Capping to one signal per binding per wave prevents a slow/unresponsive binding
-    with multiple queued signals from head-of-line blocking newly arrived urgent signals
-    on other bindings while preserving strict per-binding priority order.
-    """
+    """Send one due signal per route, sharing slots across the live loop's iterations."""
     clock = air.clock if air is not None else time.time
     ts = float(clock()) if now is None else now
-    due = store.due_signals(ts, limit=limit)
+    busy = frozenset(deliveries.jobs) if deliveries else frozenset()
+    capacity = max(1, max_concurrency) - len(busy)
+    if capacity <= 0:
+        return 0
+    due = store.due_signals(ts, limit=limit, busy=busy)
     if not due:
         return 0
     first_per_binding: dict[str, dict] = {}
@@ -2275,6 +2302,15 @@ async def pump_signals_once(
                 await deliver_signal(air, workspace, port, installation, item)
             else:
                 await _deliver_one_signal(store, workspace, port, installation, item)
+
+    if deliveries is not None:
+        started = 0
+        for destination, item in first_per_binding.items():
+            if started >= capacity:
+                break
+            deliveries.start(destination, _run_one(item))
+            started += 1
+        return started
 
     results = await asyncio.gather(*(_run_one(item) for item in first_per_binding.values()), return_exceptions=True)
     # Finish the other bindings before retrying a wave whose state was not recorded.
@@ -2333,11 +2369,14 @@ async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, 
         return
     wake_event = asyncio.Event()
     store.register_signal_listener(wake_event.set)
+    deliveries = _SignalDeliveries(wake_event)
     try:
         while True:
             wake_event.clear()
             try:
-                sent = await pump_signals_once(store, workspace, port, installation, air=air)
+                deliveries.collect()
+                sent = await pump_signals_once(store, workspace, port, installation, air=air,
+                                               deliveries=deliveries)
                 if sent > 0:
                     continue
             except asyncio.CancelledError:
@@ -2352,6 +2391,7 @@ async def signal_loop(air: AirEngine, workspace: Path | None, port: int | None, 
                 pass
     finally:
         store.unregister_signal_listener(wake_event.set)
+        await deliveries.close()
 
 
 def _validate_optional_spotify_toml(path: Path | None) -> bool:

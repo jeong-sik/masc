@@ -1534,6 +1534,31 @@ let bind_direct_messages ~team_id ~keeper_name =
   State.bind_direct_messages ~team_id ~keeper_name ~actor_name:"test"
   |> expect_value |> ignore
 
+let check_activity_team ~base_path ~keeper ~team_id =
+  let readers = Option.to_list (External_activity.keeper keeper) in
+  match External_activity.page ~base_path ~readers ~before:None with
+  | Error _ -> fail "could not read Slack activity"
+  | Ok page ->
+      let open Yojson.Safe.Util in
+      match page |> member "entries" |> to_list with
+      | [row] ->
+          check string "the event's workspace is visible" team_id (row |> member "tenant_id" |> to_string);
+          check bool "no DM or channel address in activity" true
+            (member "channel_id" row = `Null && member "label" row = `Null)
+      | _ -> fail "expected a single Slack receipt"
+
+let test_ambient_workspace_does_not_rewrite_attention () =
+  with_bound_slack @@ fun env sw base ->
+  let event = direct_message ~conversation:Gw.Public_channel ~channel_id:"C123"
+    ~team_id:"T111" ~ts:"1710000099.000001" () in
+  expect_ingress (ambient_admit env sw base ~team_id:"T222" event);
+  check_activity_team ~base_path:base ~keeper:"luna" ~team_id:"T111";
+  match Keeper_external_attention.load_events ~base_path:base ~keeper_name:"luna" with
+  | [Keeper_external_attention.Recorded
+       {conversation = {surface = Slack {team_id; _}; _}; _}] ->
+      check (option string) "durable gateway identity is unchanged" (Some "T222") team_id
+  | _ -> fail "expected one stored Slack item"
+
 let test_a_direct_message_reaches_the_workspace_keeper () =
   with_bound_slack @@ fun env sw base ->
   bind_direct_messages ~team_id:"T123" ~keeper_name:"sol";
@@ -1544,7 +1569,8 @@ let test_a_direct_message_reaches_the_workspace_keeper () =
   check (list string) "the direct-messages row's Keeper takes the turn"
     [ "sol" ] dispatched;
   check (list string) "a DM without a mention is direct attention"
-    [ "direct_message" ] (attention_urgencies base ~keeper_name:"sol")
+    [ "direct_message" ] (attention_urgencies base ~keeper_name:"sol");
+  check_activity_team ~base_path:base ~keeper:"sol" ~team_id:"T123"
 
 let test_another_workspaces_row_does_not_answer () =
   with_bound_slack @@ fun env sw base ->
@@ -2886,6 +2912,8 @@ let () =
             test_binding_store_failure_does_not_enqueue
         ; test_case "own bot mention reads as the bound Keeper" `Quick
             test_own_bot_mention_reads_as_the_bound_keeper
+        ; test_case "ambient receipt uses the event workspace without changing the route" `Quick
+            test_ambient_workspace_does_not_rewrite_attention
         ; test_case "a DM reaches the workspace's Keeper" `Quick
             test_a_direct_message_reaches_the_workspace_keeper
         ; test_case "another workspace's DM row does not answer" `Quick

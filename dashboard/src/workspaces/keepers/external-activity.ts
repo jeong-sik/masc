@@ -46,7 +46,7 @@ export type Receipt = Common & (
       | { readonly kind: 'webhook_rejected'; readonly state: 'rejected'; readonly http: number }
       | (Outbound & { kind: 'webhook_out' })
     )
-  | { readonly service: Channel; readonly keeper: string; readonly http: null }
+  | { readonly service: Channel; readonly keeper: string; readonly http: null; readonly tenantId: string | null }
     & ((Inbound & { kind: 'message' | 'ambient' }) | (Outbound & { kind: 'post' | 'reply' }))
 )
 
@@ -93,6 +93,11 @@ function decodeReceipt(value: unknown): Receipt {
   if (typeof ts !== 'number' || ts <= 0 || !Number.isFinite(new Date(ts * 1000).getTime())) return invalid()
   if (keeper !== null && (typeof keeper !== 'string' || !keeper.trim())) return invalid()
   const base = { id: id(value.id), ts, label: value.label === null ? null : label(value.label) }
+  if (value.tenant_id != null && service !== 'slack' && service !== 'discord') return invalid()
+  // Do not merge a malformed identifier into another workspace by stripping
+  // characters from it. A missing displayable id still leaves a valid receipt.
+  const observed = value.tenant_id == null ? null : label(value.tenant_id)
+  const tenantId = observed === value.tenant_id ? observed : null
   if (service === 'webhook') {
     if (!base.label) return invalid()
     const receiptId = decodeReceiptId(value.receipt_id)
@@ -116,9 +121,9 @@ function decodeReceipt(value: unknown): Receipt {
   }
   if (service !== 'slack' && service !== 'discord' && service !== 'telegram' && service !== 'imessage') return invalid()
   if (keeper === null || installation !== null || http !== null) return invalid()
-  if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...base, keeper, service, kind, state, http }
+  if ((kind === 'message' || kind === 'ambient') && state === 'received') return { ...base, keeper, service, kind, state, http, tenantId }
   if ((kind === 'post' || kind === 'reply') && (state === 'confirmed' || state === 'not_sent' || state === 'unconfirmed')) {
-    return { ...base, keeper, service, kind, state, http }
+    return { ...base, keeper, service, kind, state, http, tenantId }
   }
   return invalid()
 }

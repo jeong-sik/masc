@@ -328,10 +328,10 @@ let announce_settled ~base_path ~keeper_name ~operation_id =
     ~scope:(`Operation { keeper_name; operation_id = Keeper_operation_id.to_string operation_id })
     `Discord_reply
 
-let dispatch ~sw ~root ~base_path ~path ~operation_id admission send =
+let dispatch ~sw ~root ~base_path ~path ~operation_id ~guild_id admission send =
   let worker = admission.worker in
   let notify = External_activity_capture.chat ~base_path ~keeper:admission.keeper_name
-      ~key:(Keeper_operation_id.to_string operation_id) Discord in
+      ~key:(Keeper_operation_id.to_string operation_id) (Discord { guild_id }) in
   if Option.is_some (Eio.Switch.get_error sw) then (
     unregister worker;
     false)
@@ -429,7 +429,7 @@ let send_response ~sw ~root ~base_path ~actor ~resolve_origin ~is_current ~send 
              | Error _ -> unregister admission.worker; storage_error
              | Ok (Some prior) -> unregister admission.worker; existing prior
              | Ok None ->
-               if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id admission (fun () ->
+               if dispatch ~sw ~root ~base_path ~path ~operation_id:request.operation_id ~guild_id admission (fun () ->
                     if is_current ~keeper_name:request.keeper_name ~guild_id origin
                     then send ~content:request.content ~attachments origin
                     else Refused Binding_changed)

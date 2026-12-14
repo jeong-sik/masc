@@ -657,6 +657,17 @@ let test_replay_connector_post_preserves_discord_and_slack_coordinates () =
        in
        check bool "Slack replay completed" true
          (slack_result.disposition = Tool_result.Completed ());
+       let module Activity = Masc.External_activity in
+       let readers = Option.to_list (Activity.keeper meta.name) in
+       (match Activity.page ~base_path ~readers ~before:None with
+        | Error _ -> fail "could not read posted activity"
+        | Ok page ->
+            let open Yojson.Safe.Util in
+            let tenants = page |> member "entries" |> to_list
+              |> List.map (fun row -> row |> member "tenant_id" |> to_string_option)
+              |> List.sort_uniq (Option.compare String.compare) in
+            check (list (option string)) "posts retain the workspace in their continuation"
+              [Some "T-SLACK-77"; Some "guild-42"] tenants);
        match Store.load ~base_dir:base_path ~keeper_name:meta.name with
        (* The text post, the file post, the text of the half-sent voice post,
           the chunk of the partly posted message and the Slack post each persist

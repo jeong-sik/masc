@@ -320,7 +320,7 @@ let slack_attention_surface ~team_id ~channel_id ~channel_name ~thread_ts =
 let slack_attention_key ~channel_id ~ts =
   Printf.sprintf "slack:%s:%s" (slack_conversation_id ~channel_id) ts
 
-let record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
+let record_external_attention ~activity_team_id ~base_dir ~keeper_name ~team_id ~channel_id
     ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content ~mentions_bot
     ~route ~urgency =
   let surface =
@@ -360,7 +360,11 @@ let record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
         @ metadata_opt "slack_thread_ts" thread_ts
     }
   in
-  let* () = match Keeper_external_attention.record ~base_path:base_dir item with
+  (* The event workspace may differ from the gateway's login. Keep the
+     activity label separate from the durable attention and replay route. *)
+  let* () =
+    match Keeper_external_attention.record ?slack_activity_team_id:activity_team_id
+            ~base_path:base_dir item with
     | `Recorded | `Duplicate _ -> Ok ()
     | `Error error ->
       Log.Server.warn "slack external attention record failed (channel=%s keeper=%s): %s"
@@ -849,6 +853,7 @@ let accept_inbound ~app ~context_cache ~resolved_binding ~dispatch_for_delivery
     let channel_name = resolve_channel_name ~base_dir ~token:(gateway_bot_token app) ~channel_id in
     let attention_event_id =
       record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
+        ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
         ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text
         ~mentions_bot:(mentions_bot || is_app_mention) ~route:"triggered"
         ~urgency
@@ -1712,6 +1717,7 @@ let handle_ambient ~app ~recover_triggered ?binding ?user_directory ?bot_user_id
     end else
       let channel_name = resolve_channel_name ~base_dir ~token:(gateway_bot_token app) ~channel_id in
       let* original = record_external_attention ~base_dir ~keeper_name ~team_id ~channel_id
+        ~activity_team_id:(effective_team_id ~app ~event_team_id ~gateway_team_id:team_id)
         ~channel_name ~thread_ts ~ts ~user_id ~user_name ~content:text ~mentions_bot
         ~route:"ambient" ~urgency:Keeper_external_attention.Ambient
         |> Result.map_error (fun detail -> Gw.Retryable_refusal detail) in
@@ -1925,7 +1931,7 @@ module For_testing = struct
   let submit_ambient_event = submit_ambient_event
   let submit_thread_message = submit_thread_message
   let suggested_prompts_for_keeper = suggested_prompts_for_keeper
-  let record_external_attention = record_external_attention
+  let record_external_attention = record_external_attention ~activity_team_id:None
   let resolve_event_identity = resolve_event_identity
 end
 

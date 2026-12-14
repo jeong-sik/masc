@@ -138,8 +138,12 @@ val dedup_window_bytes : int
     window, if any, and does not include earlier rows. Exposed for tests that
     need to size input past the window. *)
 
-val record : base_path:string -> item -> record_result
-(** Appends [Recorded item] unless [event_id] already appears within the
+val record : ?slack_activity_team_id:string -> base_path:string -> item -> record_result
+(** [slack_activity_team_id] labels the Slack activity receipt only. If
+    omitted, the activity uses the item's workspace when known. The durable
+    item and its routing identity are unchanged.
+
+    Appends [Recorded item] unless [event_id] already appears within the
     last {!dedup_window_bytes} of the log or in the one row crossing its
     start. The scan and append share one admission lock with strict readers.
     A new item's persisted [received_at]

@@ -419,6 +419,8 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                   <button type="button" className="ct-keeper" aria-label=${keeper + ' Keeper만 보기'}
                     onClick=${() => patch({ keepers: [keeper] })}>@<bdi>${keeper}</bdi></button>`}
                 ${row.flow === 'tool' && state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
+                ${row.flow !== 'tool' && row.receipt.service !== 'webhook' && row.receipt.tenantId && html`
+                  <span className="ct-scope">${row.receipt.service === 'slack' ? '워크스페이스' : '서버'} <bdi>${row.receipt.tenantId}</bdi></span>`}
                 ${row.flow !== 'tool' && row.receipt.label && html`
                   <span className="ct-destination">
                     ${row.receipt.service === 'webhook' ? html`<bdi>${row.receipt.installation}</bdi> / <bdi>${row.receipt.label}</bdi>`

@@ -204,6 +204,10 @@ Use **도구 호출** to return to just the tool result cards.
   to edit `[[webhooks]]`. The server applies the file on its next configuration
   pass. Check delivery results in the timeline and worker status in Add-ons.
   See [Connect a webhook to Patchbay](guides/lane-webhooks.md).
+- When Slack workspace or Discord server IDs were recorded on receipt or
+  reply, search by ID to distinguish identically named channels. Earlier
+  records and posts without a known origin have no ID. Changing a current
+  binding never reassigns past activity.
 - Slack and Discord messages, ambient observations, replies and posts can
   appear even for Keepers without attached tools. Supported Telegram and
   iMessage paths also record activity. Webhooks with no assigned Keeper

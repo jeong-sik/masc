@@ -48,6 +48,27 @@ let room = function
   | Discord { guild_id = None; _ } | Dashboard _ | Webhook _
   | Agent | Broadcast | Gate _ -> None
 
+let post_channel service ~channel_id continuation =
+  match continuation with
+  | Some (Keeper_continuation_channel.Slack
+            { channel_id = origin; team_id; direct_messages_team_id; _ })
+    when service = `Slack && String.equal origin channel_id ->
+      (* A DM carries the workspace of the binding that admitted it, even
+         when the gateway's auth.test had no team or named a different one. *)
+      let team_id = match direct_messages_team_id with
+        | Some _ as bound -> bound
+        | None -> team_id in
+      A.Slack { team_id }
+  | Some (Keeper_continuation_channel.Discord { channel_id = origin; guild_id; _ })
+    when service = `Discord && String.equal origin channel_id ->
+      A.Discord { guild_id }
+  | Some (Keeper_continuation_channel.Slack _ | Discord _ | Dashboard _ | Telegram _
+         | Imessage _ | Gate _ | Keeper _ | Unrouted _)
+  | None ->
+      match service with
+      | `Slack -> A.Slack { team_id = None }
+      | `Discord -> A.Discord { guild_id = None }
+
 let reply_key ~operation_id ~first_seq =
   Yojson.Safe.to_string (`List [`String operation_id; `Int first_seq])
 

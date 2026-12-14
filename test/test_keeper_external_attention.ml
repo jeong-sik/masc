@@ -101,6 +101,7 @@ let test_discord_ambient_activity () =
       Alcotest.(check int) "one observation" 1 (List.length rows);
       let row = List.hd rows in
       Alcotest.(check string) "observed channel" "discord" (member "service" row |> to_string);
+      Alcotest.(check string) "originating server" "guild-1" (member "tenant_id" row |> to_string);
       Alcotest.(check string) "no claim that the Keeper replied" "ambient" (member "kind" row |> to_string);
       Alcotest.(check bool) "omit private text" true (member "content" row = `Null)
 

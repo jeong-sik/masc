@@ -888,3 +888,14 @@ class ContinuityClockTests(unittest.TestCase):
             {**self.info, "channels": [{**older_main, "on_schedule": False}, self.cinema]},
             3, requested_at=18,
         ))
+
+    def test_poll_started_before_the_hour_can_confirm_the_new_show_song(self):
+        song = {**self.air["playing"], "started_at": 300, "ends_at": 485}
+        self.clock.observe_air({**self.air, "now": 300.1, "playing": song}, 2)
+        # Both requests crossed the hour. The station response confirms the
+        # same song in the new programme, even though the poll began earlier.
+        after = {**self.info, "channels": [{**self.main, "playing_id": song["id"]}, self.cinema],
+                 "schedule": [{"start": 300, "end": 600, "is_current": True}]}
+        self.assertTrue(self.clock.observe_station(after, 3, requested_at=299.99))
+        self.assertEqual(self.clock.sampled_at.get("main"), 300.1)
+        self.assertEqual(self.clock.air_view("main", 301)["playing"]["remaining"], 184)

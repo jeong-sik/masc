@@ -280,7 +280,9 @@ class Continuity:
         if start is None or end is None:
             return False
         if at is not None:
-            active = cls._window_at(windows, at)
+            # A poll started just before the hour can already report the
+            # next song. Use the programme containing that confirmed start.
+            active = cls._window_at(windows, max(at, start))
             return bool(active and active[0] <= start <= end <= active[1])
         if any("is_current" in s for s in windows):
             active = cls._current_window_span(windows)

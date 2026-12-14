@@ -1018,8 +1018,11 @@ receiver runs under a separate service supervisor on the same machine.
 Use the public worker port and the same origin as the station. Keep the
 Spotify local mirror and MASC operator port private.
 
-From a checked-out release with Radio's Python dependencies and FFmpeg on
-the path, run the following command in the foreground.
+Run the receiver in the foreground from a checked-out release with Radio's
+Python dependencies. It uses `ffprobe` to verify clip durations. If your
+service supervisor omits the media tools from `PATH`, add `--ffmpeg` with
+the path to the FFmpeg executable installed alongside `ffprobe`. Set this
+option separately from the Lane installer.
 
 ```sh
 python3 -B addons/radio/public_receiver.py \

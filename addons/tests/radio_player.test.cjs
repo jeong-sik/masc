@@ -300,6 +300,27 @@ const station = (now, part, finished = null, ch = "main") => ({
   finished_voice_ids: Array.isArray(finished) ? finished : (finished ? [finished] : []),
 });
 
+test("recovery from a station break starts the live song without a speech delay", async () => {
+  const { radio, decodes, starts, advance, audio } = receiver();
+  // A late join has no preceding observation of the handoff.
+  const outage = station(126, {
+    ...voice(30, 26), id: "bridge", kind: "spot", music_after: 3, remaining: 4,
+    audio_url: "/voice/bridge-" + "1".repeat(64) + ".mp3",
+  });
+  radio.sync({ ...outage, continuity: true });
+  await flush();
+  decodes.shift()(speech(30));
+  await flush();
+  assert.equal(starts[0].offset, 26);
+  const staleEnd = starts[0].source.onended;
+  advance(1);
+  const result = radio.sync(station(127, { ...song(2), duration: 180, remaining: 178 }));
+  staleEnd();
+  radio.stop();
+  assert.notEqual(result, "deferred");
+  assert.deepEqual(audio.plays, [2]);
+});
+
 test("tuned listeners hear a quiet first word and finish a short intro before joining the song", async () => {
   const { radio, decodes, starts, audio, advance } = receiver();
   radio.sync(station(10, song(5)));

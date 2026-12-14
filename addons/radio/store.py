@@ -1099,23 +1099,30 @@ class RadioStore:
                 elif isinstance(entry.get("soundcloud_url"), str) and entry["soundcloud_url"].strip():
                     vid = entry["soundcloud_url"].strip()
                     inferred_src = TrackSource.SOUNDCLOUD
-                elif isinstance(entry.get("video"), str) and entry["video"].strip():
-                    vid = entry["video"].strip()
-                    inferred_src = TrackSource.YOUTUBE
                 else:
-                    fallback = entry.get("id") or entry.get("url")
-                    if isinstance(fallback, str) and fallback.strip():
-                        vid = fallback.strip()
-                        if spotify_track_uri(vid):
+                    # Old exports can contain an unrelated video alongside
+                    # a canonical song ID. Resolve the selected provider first.
+                    for ref in (entry.get("id"), entry.get("url")):
+                        if not isinstance(ref, str) or not (value := ref.strip()):
+                            continue
+                        if spotify_track_uri(value):
                             inferred_src = TrackSource.SPOTIFY
-                        elif apple_song_id(vid) or vid.startswith("apple:"):
+                        elif (apple_song_id(value) or value.startswith("apple:")
+                              or (explicit_src == TrackSource.APPLE_MUSIC and APPLE_SONG_RE.fullmatch(value))):
                             inferred_src = TrackSource.APPLE_MUSIC
-                        elif soundcloud_track_url(vid):
+                        elif soundcloud_track_url(value):
                             inferred_src = TrackSource.SOUNDCLOUD
-                        elif vid.startswith("vault:"):
+                        elif value.startswith("vault:"):
                             inferred_src = TrackSource.VAULT
-                        else:
+                        elif video_id(value):
                             inferred_src = TrackSource.YOUTUBE
+                        else:
+                            continue
+                        vid = value
+                        break
+                    if vid is None and explicit_src in (None, TrackSource.YOUTUBE):
+                        vid = video_id(entry.get("video"))
+                        inferred_src = TrackSource.YOUTUBE
                 artist = entry.get("artist")
                 title = entry.get("title")
                 seconds = entry.get("seconds")

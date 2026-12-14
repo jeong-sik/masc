@@ -73,20 +73,9 @@
   let voiceTailTimer = null;
   const voiceBufferCache = Object.create(null);
   const voiceCacheOrder = [];
-  const failedFallbackVideos = Object.create(null);
-  let failedFallbackCount = 0;
-
-  function markFallbackVideoFailed(vid) {
-    if (!vid) return;
-    if (!Object.prototype.hasOwnProperty.call(failedFallbackVideos, vid)) {
-      if (failedFallbackCount >= 64) {
-        for (const k of Object.keys(failedFallbackVideos)) delete failedFallbackVideos[k];
-        failedFallbackCount = 0;
-      }
-      failedFallbackVideos[vid] = true;
-      failedFallbackCount += 1;
-    }
-  }
+  // The standalone player has no RadioListening selector. Give it the
+  // same per-segment lifetime for failed alternatives.
+  const standaloneFailures = new Set();
 
   let lastSyncOnAir = null;
   let lastSyncAt = 0;
@@ -121,7 +110,6 @@
   let mkPlaying = false;
   let mkQueueChange = null;
   let mkOwner = null;
-  let failedAppleSegId = null;
 
   let scApiPromise = null;
   let scWidget = null;
@@ -198,11 +186,15 @@
     return Boolean(capabilities.apple_music && mkInstance && mkInstance.isAuthorized);
   }
 
+  function appleUnavailable(song) {
+    return listening ? listening.appleUnavailable(song) : standaloneFailures.has("apple:" + song);
+  }
+
   function fallbackVideo(track) {
     if (!Array.isArray(track?.alternatives)) return null;
     const match = track.alternatives.find(item => item?.source === "youtube"
       && typeof item.video === "string" && VIDEO_RE.test(item.video)
-      && !Object.prototype.hasOwnProperty.call(failedFallbackVideos, item.video));
+      && !standaloneFailures.has(item.video));
     return match?.video ?? null;
   }
 
@@ -247,7 +239,7 @@
   }
 
   function changeAfterFailure(seg, fallback, drift) {
-    if (fallback) markFallbackVideoFailed(fallback.videoId);
+    if (!listening && fallback) standaloneFailures.add(fallback.videoId);
     window.RadioPlayer.sync(lastSyncOnAir, drift, { force: true });
     // An explicit Connect may still be awaiting consent for this exact song.
     // Link only this handoff, never a later tune-in to the same segment.
@@ -423,12 +415,12 @@
     }
   }
 
-  function retryPlayer(mySeq) {
+  function retryPlayer(mySeq, appleSong = null) {
     const seg = listening?.slot(lastSyncOnAir);
     if (!tuned || mySeq !== seq || activeKind !== "track" || !seg || seg.id !== activeSegId) return false;
     const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
     const remaining = Number.isFinite(seg.remaining) ? seg.remaining : seg.duration - seg.elapsed;
-    if (drift >= remaining || !listening.failed(remaining - drift)) return false;
+    if (drift >= remaining || !listening.failed(remaining - drift, appleSong)) return false;
     changeAfterFailure(seg, activeFallbackMeta, drift);
     return true;
   }
@@ -745,6 +737,7 @@
     awaitingTuneAt = null;
     activeRoute = null;
     listening?.reset();
+    standaloneFailures.clear();
     activeStageYtId = null;
     lastSyncOnAir = null;
     if (!keepBuffer) discardNextVoice();
@@ -886,7 +879,7 @@
       ytRetrySegId = activeSegId;
       ytRetryCount = 0;
     }
-    if (activeFallbackMeta && (errorCode === 101 || errorCode === 150 || ytRetryCount >= 1)) {
+    if (!listening && activeFallbackMeta && (errorCode === 101 || errorCode === 150 || ytRetryCount >= 1)) {
       useOriginalTrack(mySeq);
       return;
     }
@@ -1339,7 +1332,7 @@
     const seg = lastSyncOnAir.playing;
     if (!embed && !(activeSource === "youtube" && activeFallbackMeta?.appleSong
         && activeFallbackMeta.segId === seg?.id && seg.track?.apple_song === activeFallbackMeta.appleSong
-        && failedAppleSegId !== seg.id)) return;
+        && !appleUnavailable(activeFallbackMeta.appleSong))) return;
     if (awaitingFirstSnapshot) {
       // A successful Connect changes the deck of an otherwise identical
       // Apple card. The current poll still owns the handoff and its offset.
@@ -1393,7 +1386,7 @@
       if (!current()) return;
     }
     mkPlaying = false;
-    if (isAppleMusicReady() && failedAppleSegId !== activeSegId) {
+    if (isAppleMusicReady() && !appleUnavailable(songId)) {
       mkOwner = mySeq;
       const superseded = () => {
         if (current() && mkOwner === mySeq) {
@@ -1458,14 +1451,13 @@
         // Keep using the matching video on later polls until a new selection
         // or an explicit reconnect, without bouncing between failed players.
         const seg = lastSyncOnAir?.playing;
-        if (seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
-          failedAppleSegId = seg.id;
-          if (retryPlayer(mySeq)) return;
+        if (!listening && seg?.id === activeSegId && seg.track?.apple_song === songId && fallbackVideo(seg.track)) {
+          standaloneFailures.add("apple:" + songId);
           const drift = (performance.now() - lastSyncAt) / 1000 + lastSyncExtraDrift;
           window.RadioPlayer.sync(lastSyncOnAir, drift);
           return;
         }
-        if (retryPlayer(mySeq)) return;
+        if (retryPlayer(mySeq, songId)) return;
       }
     }
     if (current()) {
@@ -2510,8 +2502,11 @@
       const target = fallback?.appleSeq ?? mySeq;
       if (target === seq && inst.isAuthorized) {
         if (fallback?.appleSong && pause === ytBufferPause) ytBufferPause = null;
-        if (failedAppleSegId === activeSegId && fallback?.appleSong) listening?.reset();
-        failedAppleSegId = null;
+        const song = fallback?.appleSong || lastSyncOnAir?.playing?.track?.apple_song;
+        if (song) {
+          if (listening) listening.retryApple(song);
+          else standaloneFailures.delete("apple:" + song);
+        }
       }
       resumeAuthorizedApple(target);
       return Boolean(inst.isAuthorized);
@@ -2561,7 +2556,6 @@
         // An absent or expired card delays the first sync until a fresh poll.
         awaitingTuneAt = performance.now();
         spApiUnavailable = false;
-        failedAppleSegId = null;
         ensureAudioContext();
         startMeterLoop();
       } else {
@@ -2755,12 +2749,12 @@
       const position = pausedInterval || intervalPosition();
       pausedInterval = null;
       const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
+      if (!listening && !sameSong) standaloneFailures.clear();
       const paused = sameSong && ytBufferPause?.seq === seq;
       const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
-        failedFallbackVideos,
         playingRoute: sameSong && playing && !force ? activeRoute : null,
         pausedRoute: paused ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
@@ -2771,7 +2765,7 @@
       const tr = seg?.kind === "track" && !listening?.exhausted ? route?.track || seg.track : null;
       listening?.render(seg);
       const segHasYouTube = Boolean(tr && tr.video && VIDEO_RE.test(tr.video));
-      const fallbackYt = route ? null : fallbackVideo(tr);
+      const fallbackYt = listening ? null : fallbackVideo(tr);
       const spId = tr ? extractSpotifyId(tr.spotify_id || tr.spotify_uri) : null;
       const apId = tr && typeof tr.apple_song === "string" && APPLE_SONG_RE.test(tr.apple_song) ? tr.apple_song : null;
       const scUrl = tr ? safeSoundCloudUrl(tr.soundcloud_url || tr.url) : null;
@@ -2781,7 +2775,7 @@
         : null;
       const useSpotifyFallbackYt = Boolean(spId && !canUseDesktop() && fallbackYt);
       const useAppleFallbackYt = Boolean(apId && fallbackYt
-        && (!isAppleMusicReady() || failedAppleSegId === seg.id));
+        && (!isAppleMusicReady() || appleUnavailable(apId)));
       const segHasAudio = Boolean(
         segHasVoice || segHasYouTube || spId || apId || scUrl || directUrl || route?.signal
       );

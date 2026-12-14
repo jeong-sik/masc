@@ -597,8 +597,8 @@ def build_app(
         return store.get_track(tid) or {"id": tid, "source": source, "title": cue["title"]}
 
     def other_recordings(track: dict):
-        # A handover can shorten the slot. Only the original catalog duration
-        # can identify an edit, both for advertisement and for file access.
+        # Compare the declared recordings at their catalog durations. A
+        # handover may shorten the slot without changing either recording.
         track_id, seconds = track["id"], track.get("seconds")
         station = config.station
         if config.last_error or seconds is None:

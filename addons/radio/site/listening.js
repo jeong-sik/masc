@@ -221,6 +221,10 @@
     window.RadioPlayer?.reselect?.();
   }
 
+  function providerKey(provider, code, connected) {
+    return [provider, code, connected].join(":");
+  }
+
   function candidate(track, primary, ready) {
     if (!track || typeof track !== "object") return null;
     let provider;
@@ -246,7 +250,7 @@
     const connected = provider === "apple_music" ? ready.apple
       : provider === "spotify" ? primary && ready.soloist
       : provider !== "soundcloud";
-    return { key: [provider, code, connected].join(":"), provider, track, primary, connected };
+    return { key: providerKey(provider, code, connected), provider, track, primary, connected };
   }
 
   function options(seg, ready) {
@@ -257,9 +261,10 @@
       const other = candidate(track, false, ready);
       if (!other || (other.provider === "youtube" && track.source !== "youtube")) continue;
       if (other.provider === "youtube" && ["apple_music", "spotify"].includes(primary?.provider)) {
-        if (ready.failedFallbackVideos?.[track.video]) continue;
         other.fallbackVideo = true;
-        if (preferred === "auto" && primary.provider === "apple_music") other.appleSong = seg.track.apple_song;
+        if (primary.provider === "apple_music" && (preferred === "auto" || preferred === "apple_music")) {
+          other.appleSong = seg.track.apple_song;
+        }
       }
       originals.push(other);
     }
@@ -338,9 +343,11 @@
     return selected;
   }
 
-  function failed(remaining = Infinity) {
+  function failed(remaining = Infinity, appleSong = null) {
     if (!selected?.hasNext || remaining <= selected.required) return false;
-    unavailable.add(selected.key);
+    // Authorization may have completed after choose() selected an embed.
+    // Retire the MusicKit route that actually failed.
+    unavailable.add(appleSong ? providerKey("apple_music", appleSong, true) : selected.key);
     return true;
   }
 
@@ -409,6 +416,8 @@
   window.RadioListening = {
     slot, choose, failed, reset, render, configure, select, tuneLabel, bindControls, closePanel,
     cancelPendingSelection() { pendingSelection = false; },
+    appleUnavailable(song) { return unavailable.has(providerKey("apple_music", song, true)); },
+    retryApple(song) { unavailable.delete(providerKey("apple_music", song, true)); },
     get prefersStation() { return preferred === "station"; },
     get exhausted() { return !selected && unavailable.size > 0; },
   };

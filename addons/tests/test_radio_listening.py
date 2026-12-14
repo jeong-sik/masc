@@ -573,6 +573,27 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.store.db.execute("SELECT fallback_video FROM tracks WHERE id=?", (SONG,)).fetchone()[0],
                          old_video)
 
+    async def test_seed_preserves_provider_ids_and_urls_ahead_of_an_old_video(self):
+        spotify = "z" * 22
+        apple = "23456789"
+        cases = [
+            ({"id": "apple:" + apple}, "apple:" + apple, TrackSource.APPLE_MUSIC),
+            ({"url": "https://music.apple.com/us/song/" + apple}, "apple:" + apple, TrackSource.APPLE_MUSIC),
+            ({"id": "spotify:track:" + spotify}, "spotify:track:" + spotify, TrackSource.SPOTIFY),
+            ({"url": "https://open.spotify.com/track/" + spotify}, "spotify:track:" + spotify, TrackSource.SPOTIFY),
+        ]
+        shadow = "staleMatch1"
+        seed = {"artist": "Same Artist", "title": "Same Title", "seconds": 190, "video": shadow}
+        for fields, expected, source in cases:
+            for declared in ({}, {"source": source}):
+                with self.subTest(fields=fields, declared=declared):
+                    row = {**seed, **fields, **declared}
+                    self.assertEqual(self.store.seed_library_bytes(json.dumps([row]).encode()), 1)
+                    self.assertEqual(self.store.get_track(expected)["source"], source)
+                    self.assertIsNone(self.store.get_track(shadow))
+        self.assertEqual(self.store.seed_library_bytes(json.dumps([seed]).encode()), 1)
+        self.assertEqual(self.store.get_track(shadow)["source"], TrackSource.YOUTUBE)
+
     async def test_legacy_seed_video_cannot_replace_a_selected_cover_or_the_original(self):
         selected = {"apple_song": "23456789", "artist": "Original Artist", "title": "Same Title",
                     "seconds": 190, "fallback_video": "ZYXWVUTSRQP", "video": "ABCDEFGHIJK"}

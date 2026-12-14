@@ -9,7 +9,7 @@ from pathlib import Path
 import secrets
 
 from audio_files import AudioStamp, read_voice_safe, stat_voice_safe
-from models import PlaybackMode, SegmentKind, playing_at
+from models import VOICE_LOOKAHEAD_SECONDS, PlaybackMode, SegmentKind, playing_at
 
 try:
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -17,7 +17,6 @@ except ImportError:
     AESGCM = None
 
 # Limit speculative transfers. Larger audio still uses the normal live route.
-LOOKAHEAD_SECONDS = 20
 MAX_BUFFER_BYTES = 2 * 1024 * 1024
 CACHE_SLOTS = 8
 
@@ -61,14 +60,14 @@ class VoiceBuffer:
         now = float(self.air.clock())
         if not ch.enabled or not playing_at(current, now):
             return None
-        if not 0 < current["ends_at"] - now <= LOOKAHEAD_SECONDS:
+        if not 0 < current["ends_at"] - now <= VOICE_LOOKAHEAD_SECONDS:
             return None
         queued = self.store.next_queued(channel)
         if queued:
             if queued["kind"] in (SegmentKind.VOICE, SegmentKind.SPOT) and queued.get("audio_file"):
                 return queued["id"], queued["audio_file"]
             return None
-        return self.air.next_station_voice(ch, st, now, current["ends_at"])
+        return self.air.next_station_voice(ch, st, now, current)
 
     def describe(self, channel: str, payload: dict):
         """Only a currently airing segment can release the key to its own bytes."""
@@ -83,7 +82,7 @@ class VoiceBuffer:
                     and playing_at(live, float(self.air.clock())) and live["id"] == current["id"]
                     and live["audio_file"] == entry.filename):
                 current["buffer_key"] = entry.key.hex()
-        if current["remaining"] <= LOOKAHEAD_SECONDS:
+        if current["remaining"] <= VOICE_LOOKAHEAD_SECONDS:
             candidate = self._next(channel)
             if candidate:
                 payload["next_voice_id"] = candidate[0]

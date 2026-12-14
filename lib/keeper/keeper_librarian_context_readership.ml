@@ -33,6 +33,7 @@ let effective_meta reader =
 type withheld =
   | Board_source_unreadable
   | Event_source_undecodable
+  | Invalid_event_time
   | Invalid_verdict
   | Superseded_rejection
   | Rejection_authority_unavailable
@@ -51,7 +52,8 @@ let rejection reader (row : Keeper_event_queue.completion_authority_rejection) =
 let check reader (stimulus : Keeper_event_queue.stimulus) =
   let open Result.Syntax in
   let* () = Keeper_verdict_input.check stimulus |> Result.map_error (fun _ -> Invalid_verdict) in
-  match stimulus.payload with
+  if not (Keeper_event_queue_time.finite stimulus) then Error Invalid_event_time
+  else match stimulus.payload with
   | Keeper_event_queue.Completion_authority_rejected row -> rejection reader row
   | Board_routing_pending _ -> Error Board_source_unreadable
   | Board_signal _ | Board_attention _ ->

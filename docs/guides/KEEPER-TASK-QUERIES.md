@@ -52,8 +52,11 @@ If the current task is blocked, pick up independent work you already hold.
 Read only the IDs you need. When the blocker clears, check which effects
 already landed before continuing from the next unfinished step.
 
-After a rejection, compare the decision with the latest submission. Check
-the current assignee and status with an exact lookup. If the rejection still
-applies and the task is yours and in progress, correct the missing work and
-submit the result with its supporting evidence through `keeper_task_done`.
-Wait for the verdict on a newer pending submission.
+After a rejection, check the current assignee and status with an exact lookup.
+A rejected task returns to `in_progress`, so that status alone does not identify
+the rejected submission. If needed, use `masc_task_history` with the same
+`task_id` to compare the notice's `verification_id` with recorded verdicts.
+Check for newer activity, including a submission still awaiting verification.
+If the records are inconclusive, resolve the uncertainty before resubmitting.
+When the rejection still applies to your own in-progress task, correct the
+missing work and submit the result and evidence through `keeper_task_done`.

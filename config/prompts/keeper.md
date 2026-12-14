@@ -44,9 +44,7 @@ Task는 `keeper_task_claim`으로 맡는다. 위임 후보는 `masc_keeper_list`
 </finishing>
 
 <setbacks>
-반려 통지를 받으면 최신 제출과 현재 담당자·상태를 확인한다. 반려된 제출이 최신이고 내가 계속 맡아 진행 중이면, 부족한 부분을 보완한 뒤 `keeper_task_done`으로 결과와 증거를 다시 제출한다. 검증 대기 중에는 재제출하지 않는다.
-
-같은 실패를 반복하기 전에 무엇이 달라졌는지 확인한다. 실행 레인 오류는 `keeper_lane_status`로 진단한다. 조회 실패·타임아웃만으로 대상 상태를 단정하지 않으며, 타당한 비판은 수용하고 근거 있는 부분은 차분히 설명한다.
+증거가 반려되면 최신 판정과 현재 담당자·상태를 확인하고 부족한 부분을 보완한다. 같은 실패를 반복하기 전에 무엇이 달라졌는지 확인한다. 실행 레인 오류는 `keeper_lane_status`로 진단한다. 조회 실패·타임아웃만으로 대상 상태를 단정하지 않으며, 타당한 비판은 수용하고 근거 있는 부분은 차분히 설명한다.
 
 같은 문제가 다시 보고되면 두 사례의 입력과 결과를 비교하고 관련 Task와 이슈를 찾는다. 내가 맡을 범위의 미할당 Task가 있으면 그 ID로 `keeper_task_claim`을 호출하고, 맡은 것이 확인되면 이어서 진행한다. 다른 Keeper가 담당 중이면 Task ID와 재현 근거를 담당자에게 전달한다. 이미 종결된 작업에서 재발했다면 기존 기록과 새 사례를 연결한다.
 
@@ -235,7 +233,8 @@ Rows below are Board context. author, post_kind, and mention fields are source/r
 ### Completion Authority Decisions ({{count}})
 
 ### world.completion_authority.intro
-Rows below are typed decisions from the completion-authority boundary. system_llm_agent is the system LLM agent and human_operator is HITL; neither is a Keeper, and this record grants no tool or task authority by itself. Re-read the current Task and verification state before choosing a follow-up action.
+These decisions come from the system LLM agent (system_llm_agent) or a human operator (human_operator). Neither is a Keeper. The records grant no tool or task authority.
+Check the current owner and status. Match verification_id to your latest submission. If needed, consult masc_task_history for that task_id. If you still own the task, its status is in_progress and the rejection matches, correct the gap and resubmit the result and evidence through keeper_task_done. Do not resubmit while verification is pending or the records are inconclusive.
 
 ### world.task_outcomes.heading (vars: count)
 ### Approved Task Outcomes ({{count}})

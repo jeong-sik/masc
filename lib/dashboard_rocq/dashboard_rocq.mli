@@ -27,21 +27,23 @@ type t = private
 
 val problem_code : problem -> string
 
-val read : root:string -> report:string -> now:float -> t
-(** A missing report exposes only the registered suites. Only a
-    structurally complete report matching the current manifest can
-    return counts of closed declarations. The publication path must
-    yield identical bytes before and after checking source inputs.
-    The operator controls both inputs.
-    Relative paths resolve from the process working directory. This
-    comparison does not attest to the installed executable. *)
+type scan
 
-module For_testing : sig
-  val read :
-    after_hash:(unit -> unit) -> root:string -> report:string -> now:float -> t
-  (** Place a file replacement between input verification and the final
-      observation of the published report, without global hooks. *)
-end
+val scan : root:string -> report:string -> now:float -> scan
+(** Parse and align the registered suites before hashing any input.
+    Results are opaque until the same publication is confirmed. *)
+
+val finish : scan -> t
+(** Re-read the report on both sides of the final input inventory
+    and metadata check. A replacement or a missing input can require
+    a fresh read. No multi-file transaction is assumed. *)
+
+val read : root:string -> report:string -> now:float -> t
+(** Run [scan] and [finish] in order. A missing report exposes only
+    the registered suites. Only a complete report matching the manifest
+    can return counts of closed declarations. The operator controls
+    both inputs. Relative paths resolve from the process working directory.
+    This comparison does not attest to the installed executable. *)
 
 val source_root : unit -> string
 val report_path : root:string -> string

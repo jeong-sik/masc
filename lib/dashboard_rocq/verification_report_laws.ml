@@ -102,3 +102,27 @@ let review same describe limit suites rows original compare_inputs =
     (match align same describe limit suites rows [] with
      | Reject reason -> Reject reason
      | Accept counts -> settle same original counts (compare_inputs ()))
+
+module Publication =
+ struct
+  (** val prepare :
+      ('a1 -> 'a1 -> bool) -> ('a2 -> 'a1 descriptor) -> int -> 'a2 list ->
+      'a1 row list -> 'a2 verdict **)
+
+  let prepare same describe limit suites rows =
+    match suites with
+    | [] -> Reject Different_inventory
+    | _ :: _ -> align same describe limit suites rows []
+
+  (** val finish :
+      ('a1 -> 'a1 -> bool) -> 'a1 -> ('a2 * int) list -> 'a1 option -> (unit
+      -> 'a1 observation) -> 'a2 verdict **)
+
+  let finish same original counts published confirm =
+    match published with
+    | Some bytes ->
+      if same original bytes
+      then settle same original counts (confirm ())
+      else Reject Bad_report
+    | None -> Reject Bad_report
+ end

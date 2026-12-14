@@ -169,13 +169,19 @@ let full_registry () =
    | _ -> fail "complete receipt");
   let reject code entries =
     report entries;
-    let after_hash () = fail "rejected report must not scan the source tree" in
-    match R.For_testing.read ~root:(file "") ~report:(file "report.json") ~after_hash ~now:101. with
+    match R.read ~root:(file "") ~report:(file "report.json") ~now:101. with
     | R.Stale ([_; _], reason) -> check string "no partial successes" code (R.problem_code reason)
     | _ -> fail "stale report expected"
   in
-  List.iter (reject "inventory_changed")
-    [ [entry]; [entry; second_entry; entry]; [second_entry; entry]; [entry; entry] ];
+  (* A valid row set would fail on the missing library. Alignment
+     failures must take precedence, before reading any inputs. *)
+  let library = file "lib" and hidden = file "hidden" in
+  Unix.rename library hidden;
+  Fun.protect ~finally:(fun () -> Unix.rename hidden library) (fun () ->
+    reject "unreadable_source" [entry; second_entry];
+    List.iter (reject "inventory_changed")
+      [ [entry]; [entry; second_entry; entry]; [second_entry; entry]; [entry; entry] ];
+    reject "invalid_report" [entry; change "closed" (`Int 0) second_entry]);
   List.iter (fun field ->
     reject "inventory_changed" [entry; change field (List.assoc field entry) second_entry])
     ["suite"; "namespace"; "proof"; "extraction"; "listed"];
@@ -211,7 +217,9 @@ let replaced_report () =
   in
   let race after_hash =
     publish receipt;
-    R.For_testing.read ~root:(file "") ~report ~now:101. ~after_hash
+    let pending = R.scan ~root:(file "") ~report ~now:101. in
+    after_hash ();
+    R.finish pending
   in
   require_problem "invalid_report" (race (fun () ->
     replace (change "suites" (`List [`Assoc (change "closed" (`Int 4) entry)]) receipt)));
@@ -225,6 +233,41 @@ let replaced_report () =
   Unix.unlink report;
   match race (fun () -> replace receipt) with
   | R.Verified _ -> () | _ -> fail "republishing identical bytes is harmless"
+;;
+
+let changed_during_verification () =
+  fixture @@ fun file publish read ->
+  let report = file "report.json" in
+  Fs_compat.save_file (file "proofs/suites.tsv") registry;
+  publish receipt;
+  let race action =
+    let pending = R.scan ~root:(file "") ~report ~now:101. in
+    action ();
+    R.finish pending
+  in
+  let replace name =
+    let staged = file "staged" in
+    Fs_compat.save_file staged (String.uppercase_ascii name);
+    Unix.rename staged (file name)
+  in
+  List.iter (fun name ->
+    require_problem "inputs_changed" (race (fun () -> replace name));
+    Fs_compat.save_file (file name) name)
+    ["proofs/demo/Demo.v"; "lib/demo/demo_laws.ml"; "proofs/verify.sh"];
+  let added = file "proofs/demo/Late.v" in
+  require_problem "inventory_changed" (race (fun () -> Fs_compat.save_file added "Proof."));
+  Unix.unlink added;
+  let proof = "proofs/demo/Demo.v" in
+  require_problem "invalid_report" (race (fun () -> replace proof; Unix.unlink report));
+  publish receipt;
+  Fs_compat.save_file (file proof) proof;
+  require_problem "inputs_changed" (race (fun () ->
+    let staged = file "identical" in
+    Fs_compat.save_file staged proof;
+    Unix.rename staged (file proof)));
+  match read () with
+  | R.Verified _ -> ()
+  | _ -> fail "recheck restored inputs"
 ;;
 
 let changed () =
@@ -291,6 +334,7 @@ let () =
              ; test_case "ordered complete registry" `Quick full_registry
              ; test_case "finite verification clock" `Quick invalid_clock
              ; test_case "report replacement during source checks" `Quick replaced_report
+             ; test_case "source changes between hashing and publication" `Quick changed_during_verification
              ; test_case "both directions of the manifest" `Quick changed
              ; test_case "bounded regular files only" `Quick non_regular] ]
 ;;

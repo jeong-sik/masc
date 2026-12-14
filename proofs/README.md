@@ -82,14 +82,16 @@ module paths are excluded from the run.
 | `writer_budget` | `proofs/writer_budget/WriterBudgetLaws.v` | `lib/keeper/keeper_memory_budget_laws.{ml,mli}` | `lib/keeper/keeper_memory_os_render.ml`, `keeper_memory_source_current.ml`, `keeper_memory_commit_notifications.ml`, `keeper_compaction.ml`, `keeper_tool_memory_validation.ml`, `keeper_memory_writers.ml`, `lib/librarian/librarian_machine.ml` | 72 |
 | `memory_balance` | `proofs/memory_balance/MemoryBalanceLaws.v` | `lib/memory_balance_laws/memory_balance_laws.{ml,mli}` | `lib/masc_tui/ui/memory_flow.ml`, `lib/server/server_memory_balance.ml`, `server_world_balance.ml`, `lib/keeper/keeper_memory_journal_trend.ml` and `lib/librarian/librarian_history_effects.ml`, `lib/librarian/librarian_snapshot_change.ml` | 96 |
 | `memory_support` | `proofs/memory_support/MemorySupportLaws.v` | `lib/memory_balance_laws/memory_support_laws.{ml,mli}` | `lib/librarian/librarian_history_inventory.ml`, `lib/keeper/keeper_memory_support_queue.ml` | 40 |
-| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml` and `lib/masc_tui/protocol/wire_rocq.ml` | 9 |
+| `verification_report` | `proofs/verification_report/VerificationReportLaws.v` | `lib/dashboard_rocq/verification_report_laws.{ml,mli}` | `lib/dashboard_rocq/dashboard_rocq.ml`, `rocq_registry.ml` and `lib/masc_tui/protocol/wire_rocq.ml` | 16 |
 
 ### Verification reports
 
-The extracted `review` in `verification_report` aligns the ordered
-registry and report without exposing a partial result. Its acceptance
-theorem gives both directions, including exact count order, natural
-bounds and equality of the two observations of the published bytes.
+The reader uses `Publication.prepare` and `Publication.finish` from
+`verification_report`. It aligns the ordered registry and report
+before hashing. `complete_iff` gives both directions of acceptance,
+including exact count order, natural bounds and equality of the three
+observations of the published bytes. If the intermediate read sees the
+original bytes, `agrees_with_review` recovers the two-read specification.
 The OCaml reader supplies string equality, a nonnegative count decoder,
 JSON and clock checks, and the result of hashing and rechecking files.
 The TUI also uses `valid` through the shared registry when checking each

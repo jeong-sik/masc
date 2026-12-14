@@ -318,34 +318,41 @@ let refusal_label : Server_accounts.refusal -> string = function
   | Server_accounts.Login_client_refused (Server_account_login.Google_client_refused _) ->
     "another login client refusal"
   | Server_accounts.Login_client_refused
+      ( Server_account_login.Slack_client_refused _
+      | Server_account_login.Redirect_not_the_callback { provider = Server_account_login.Slack; _ }
+      | Server_account_login.Redirect_not_on_the_base_url { provider = Server_account_login.Slack; _ }
+      | Server_account_login.Redirect_not_read { provider = Server_account_login.Slack; _ }
+      | Server_account_login.Client_secret_file_refused { provider = Server_account_login.Slack; _ } ) ->
+    "slack client refused"
+  | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_the_callback
-         { provider = Login_routes.Github; callback_path; redirect_path }) ->
+         { provider = Server_account_login.Github; callback_path; redirect_path }) ->
     Printf.sprintf "github redirect on %s, the callback is %s" redirect_path callback_path
   | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_the_callback
-         { provider = Login_routes.Google; callback_path; redirect_path }) ->
+         { provider = Server_account_login.Google; callback_path; redirect_path }) ->
     Printf.sprintf "google redirect on %s, the callback is %s" redirect_path callback_path
   | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_on_the_base_url
-         { provider = Login_routes.Github; base_url_origin; redirect_origin }) ->
+         { provider = Server_account_login.Github; base_url_origin; redirect_origin }) ->
     Printf.sprintf "github redirect on %s, the base URL is on %s" redirect_origin base_url_origin
   | Server_accounts.Login_client_refused
       (Server_account_login.Redirect_not_on_the_base_url
-         { provider = Login_routes.Google; base_url_origin = _; redirect_origin = _ }) ->
+         { provider = Server_account_login.Google; base_url_origin = _; redirect_origin = _ }) ->
     "google redirect not on the base URL"
   | Server_accounts.Login_client_refused
-      (Server_account_login.Redirect_not_read { provider = Login_routes.Github; redirect_uri }) ->
+      (Server_account_login.Redirect_not_read { provider = Server_account_login.Github; redirect_uri }) ->
     Printf.sprintf "github redirect not read: %S" redirect_uri
   | Server_accounts.Login_client_refused
-      (Server_account_login.Redirect_not_read { provider = Login_routes.Google; redirect_uri }) ->
+      (Server_account_login.Redirect_not_read { provider = Server_account_login.Google; redirect_uri }) ->
     Printf.sprintf "google redirect not read: %S" redirect_uri
   | Server_accounts.Login_client_refused
       (Server_account_login.Client_secret_file_refused
-         { provider = Login_routes.Github; path = _; error = _ }) ->
+         { provider = Server_account_login.Github; path = _; error = _ }) ->
     "github client secret file unreadable"
   | Server_accounts.Login_client_refused
       (Server_account_login.Client_secret_file_refused
-         { provider = Login_routes.Google; path = _; error = _ }) ->
+         { provider = Server_account_login.Google; path = _; error = _ }) ->
     "google client secret file unreadable"
   | Server_accounts.Https_listener_refused _ -> "HTTPS listener refused"
   | Server_accounts.Listener_not_bound { host; port = _; reason = _ } ->
@@ -1864,17 +1871,17 @@ let test_builds_a_client_from_its_secret_file () =
         match
           Server_account_login.clients_of_config ~getenv:(fun (_ : string) -> None) configured
         with
-        | Ok { Server_account_login.google = None; github = Some client } ->
+        | Ok { Server_account_login.google = None; github = Some client; slack = _ } ->
           (* The secret the token request sends: the line, without the
              newline that ends the file. *)
           (match List.assoc_opt "client_secret" (Login_client.token_request_fields client) with
            | Some secret -> "built with " ^ secret
            | None -> "built with no secret")
-        | Ok { Server_account_login.google = Some _; github = _ }
-        | Ok { Server_account_login.google = None; github = None } -> "built another client"
+        | Ok { Server_account_login.google = Some _; github = _; slack = _ }
+        | Ok { Server_account_login.google = None; github = None; slack = _ } -> "built another client"
         | Error
             (Server_account_login.Client_secret_file_refused
-               { provider = Login_routes.Github; path = refused; error }) ->
+               { provider = Server_account_login.Github; path = refused; error }) ->
           Alcotest.(check string) "the refusal names the file" path refused;
           Server_account_login.disabled_reason_code
             (Server_account_login.Secret_file_unreadable { path = refused; error })
@@ -1902,7 +1909,7 @@ let test_builds_a_client_from_its_secret_file () =
        with
        | Error
            (Server_account_login.Client_secret_file_refused
-              { provider = Login_routes.Github
+              { provider = Server_account_login.Github
               ; path = (_ : string)
               ; error = Runtime_api_key_file.Control_character
               }) -> ()

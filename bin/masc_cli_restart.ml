@@ -121,6 +121,9 @@ let login_client_remedy : Server_account_login.refusal -> string = function
       | Login_client.Client_refused Login_client.Client_secret_empty)
   | Server_account_login.Github_client_refused
       (Login_client.Secret_variable_unset (_ : string)
+      | Login_client.Client_refused Login_client.Client_secret_empty)
+  | Server_account_login.Slack_client_refused
+      (Login_client.Secret_variable_unset (_ : string)
       | Login_client.Client_refused Login_client.Client_secret_empty) ->
     "The replacement starts with the environment of this command. Export the secret \
      variable here and run restart again."
@@ -136,6 +139,9 @@ let login_client_remedy : Server_account_login.refusal -> string = function
       (Login_client.Client_refused
         (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
   | Server_account_login.Github_client_refused
+      (Login_client.Client_refused
+        (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
+  | Server_account_login.Slack_client_refused
       (Login_client.Client_refused
         (Login_client.Client_id_empty | Login_client.Redirect_uri_not_https))
   | Server_account_login.Redirect_not_the_callback _

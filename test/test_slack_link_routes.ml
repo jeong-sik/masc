@@ -1,0 +1,481 @@
+(* The Slack link routes against the writer zone on real files, with Slack
+   played by the test: the first Admin joins through an invitation, a Member
+   through the allowlist, and each links, lists and unlinks Slack accounts as
+   a browser would. The ID token is signed with an RSA key made for the run.
+   Each case bootstraps a fresh installation in a temporary directory. No
+   network. *)
+
+open Authz_types
+open Authz_records
+module B = Authz_bootstrap
+module Bs = Authz_browser_session
+module E = Authz_invite_event
+module Q = Authz_browser_request
+module R = Login_routes
+module S = Slack_link_routes
+module Z = Authz_zone
+
+let start_ms = 1_700_000_000_000
+let admin_token = String.make 64 'a'
+let client_id = "fixture-client.slack"
+let team = "T0FIXTURE1"
+let user = "U0FIXTURE1"
+
+let get_ok = function
+  | Ok value -> value
+  | Error _ -> Alcotest.fail "fixture value rejected"
+;;
+
+let rec remove_tree path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    Array.iter (fun name -> remove_tree (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | { Unix.st_kind = Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO | Unix.S_SOCK; _ } ->
+    Sys.remove path
+;;
+
+(* ---- Slack, played by the test ---- *)
+
+(* One key for the run: 2048-bit generation is slow. *)
+let key =
+  lazy
+    (Mirage_crypto_rng_unix.use_default ();
+     Jose.Jwk.make_priv_rsa ~use:`Sig (Mirage_crypto_pk.Rsa.generate ~bits:2048 ()))
+;;
+
+let jwks () =
+  Yojson.Safe.to_string
+    (`Assoc [ "keys", `List [ Jose.Jwk.to_pub_json (Jose.Jwk.pub_of_priv (Lazy.force key)) ] ])
+;;
+
+let sign claims =
+  let key = Lazy.force key in
+  match
+    Jose.Jws.sign
+      ~header:(Jose.Header.make_header ~typ:"JWT" key)
+      ~payload:(Yojson.Safe.to_string (`Assoc claims))
+      key
+  with
+  | Ok jws -> Jose.Jws.to_string jws
+  | Error (`Msg message) -> Alcotest.fail message
+;;
+
+(* What Slack answers the next code with: the account the person signs in
+   as, and the nonce the page sent it. [refuses] makes the token endpoint
+   answer [ok: false]. *)
+type slack =
+  { mutable nonce : string
+  ; mutable slack_user : string
+  ; mutable refuses : bool
+  }
+
+let slack_side () = { nonce = ""; slack_user = user; refuses = false }
+
+let slack_get ~url ~headers:_ =
+  if String.equal url Oidc_slack.jwks_uri
+  then Ok { Login_transport.status = 200; headers = []; body = jwks () }
+  else Alcotest.failf "a GET of %s" url
+;;
+
+let slack_post slack ~clock ~url ~headers:_ ~body:_ =
+  if not (String.equal url Oidc_slack.token_endpoint) then Alcotest.failf "a POST to %s" url;
+  let now_s = !clock / 1000 in
+  let answer =
+    if slack.refuses
+    then [ "ok", `Bool false; "error", `String "invalid_code" ]
+    else
+      [ "ok", `Bool true
+      ; ( "id_token"
+        , `String
+            (sign
+               [ "iss", `String Oidc_slack.issuer
+               ; "aud", `String client_id
+               ; "sub", `String "sub-not-the-user-id"
+               ; "nonce", `String slack.nonce
+               ; "iat", `Int now_s
+               ; "exp", `Int (now_s + 3600)
+               ; "https://slack.com/team_id", `String team
+               ; "https://slack.com/user_id", `String slack.slack_user
+               ]) )
+      ]
+  in
+  Ok { Login_transport.status = 200; headers = []; body = Yojson.Safe.to_string (`Assoc answer) }
+;;
+
+let slack_client =
+  get_ok
+    (Login_client.make
+       ~client_id
+       ~client_secret:"fixture-secret"
+       ~redirect_uri:("https://masc.example" ^ S.callback_path))
+;;
+
+(* ---- the installation ---- *)
+
+type installation =
+  { routes : S.t
+  ; zone : Z.t
+  ; clock : int ref  (** Milliseconds since the epoch, read by the routes. *)
+  ; slack : slack
+  ; admin : Bs.Cookie.t
+  ; admin_id : User_id.t
+  ; member : Bs.Cookie.t
+  }
+
+let fresh = ref 0
+
+let draw () =
+  incr fresh;
+  Printf.sprintf "%064x" !fresh
+;;
+
+let sign_in zone ?invite identity =
+  Authz_login.sign_in zone ~now_ms:(fun () -> start_ms) ~draw ~identity ~invite
+;;
+
+let session_for zone user_id =
+  match Bs.issue zone ~user_id ~draw ~replaces:None with
+  | Ok cookie -> cookie
+  | Error error -> Alcotest.failf "no session: %s" (Bs.error_to_string error)
+;;
+
+let instant_of_ms ms =
+  match Ptime.of_float_s (Float.of_int ms /. 1000.) with
+  | Some instant -> instant
+  | None -> Alcotest.fail "the clock left the range of Ptime"
+;;
+
+let request ?(method_ = Q.Unsafe) ?(csrf = true) cookie =
+  { Q.method_
+  ; session_cookie =
+      (match cookie with
+       | None -> Q.No_cookie
+       | Some cookie -> Q.One_cookie (Bs.Cookie.to_value cookie))
+  ; bearer = false
+  ; query_credential = false
+  ; origin = Q.Same_origin
+  ; csrf = (if csrf then Option.map Bs.csrf_token cookie else None)
+  }
+;;
+
+let read cookie = request ~method_:Q.Safe ~csrf:false cookie
+
+let with_installation ?(configured = true) f =
+  Eio_main.run (fun _env ->
+    let root = Filename.temp_dir "slack-link-routes-" "" in
+    Fun.protect
+      ~finally:(fun () -> remove_tree root)
+      (fun () ->
+        let base = Filename.concat root "base" in
+        Unix.mkdir base 0o700;
+        let store = Filename.concat (Filename.concat root "store") "external.jsonl" in
+        let clock = ref start_ms in
+        let now_ms () = !clock in
+        (match
+           B.fresh_bootstrap
+             { B.base_path = base
+             ; config_dir = Some (Filename.concat root "config")
+             ; external_store = store
+             ; workspace_id = get_ok (Workspace_id.of_string "workspace-1")
+             ; now_ms
+             }
+         with
+         | Ok (_ : B.completed) -> ()
+         | Error error -> Alcotest.failf "bootstrap refused: %s" (B.error_to_string error));
+        let log_path = Authz_log.path_of_base_path ~base_path:base in
+        match Z.open_at_start ~changes:None ~now_ms ~log_path ~store_path:store with
+        | Error error -> Alcotest.failf "zone not opened: %s" (Z.open_error_to_string error)
+        | Ok zone ->
+          (match
+             Z.commit
+               zone
+               { Z.author = Author.Local_operator
+               ; kind = Authz_record.Kind.Invite
+               ; body =
+                   get_ok
+                     (E.to_body
+                        (E.Issued
+                           { invite_id = get_ok (Invite_id.of_string "invite-admin")
+                           ; token_digest = E.Token_digest.of_token admin_token
+                           ; expires_at_ms = start_ms + 3_600_000
+                           ; role = E.Admin
+                           }))
+               }
+           with
+           | Ok (_ : Z.committed) -> ()
+           | Error error -> Alcotest.failf "invitation refused: %s" (Z.error_to_string error));
+          let admin_id =
+            match
+              sign_in
+                zone
+                ~invite:(E.Token_digest.of_token admin_token)
+                (get_ok (Authz_external_identity.google ~sub:"111"))
+            with
+            | Ok (Authz_login.Admitted { user_id; _ }) -> user_id
+            | Ok (Authz_login.Signed_in _) | Error _ -> Alcotest.fail "the first Admin did not join"
+          in
+          let admin = session_for zone admin_id in
+          let slack = slack_side () in
+          let login =
+            { R.zone
+            ; transactions = Oidc_login_transaction.create ()
+            ; google = None
+            ; github = None
+            ; get = slack_get
+            ; post = slack_post slack ~clock
+            ; now = (fun () -> instant_of_ms !clock)
+            ; draw
+            }
+          in
+          let registered =
+            Login_allowlist_routes.register
+              login
+              (request (Some admin))
+              ~body:{|{"provider":"github","user_id":7}|}
+          in
+          if R.status_code registered.R.status <> 200
+          then Alcotest.failf "the Member was not registered: %s" registered.R.body;
+          let member =
+            match sign_in zone (get_ok (Authz_external_identity.github ~user_id:7)) with
+            | Ok (Authz_login.Admitted { user_id; _ }) -> session_for zone user_id
+            | Ok (Authz_login.Signed_in _) | Error _ -> Alcotest.fail "the Member did not join"
+          in
+          let routes =
+            { S.login
+            ; slack =
+                (if configured
+                 then Some { S.client = slack_client; cache = Oidc_slack_exchange.cache () }
+                 else None)
+            }
+          in
+          f { routes; zone; clock; slack; admin; admin_id; member }))
+;;
+
+(* ---- what a browser does ---- *)
+
+let code (answer : R.answer) = R.status_code answer.status
+
+let header_values name (answer : R.answer) =
+  List.filter_map
+    (fun (key, value) -> if String.equal key name then Some value else None)
+    answer.headers
+;;
+
+(* The value a [set-cookie] gives the cookie [name]: [Some ""] for a clear. *)
+let cookie_set ~name answer =
+  let prefix = name ^ "=" in
+  List.find_map
+    (fun header ->
+      if String.starts_with ~prefix header
+      then (
+        let rest = String.sub header (String.length prefix) (String.length header - String.length prefix) in
+        Some (List.hd (String.split_on_char ';' rest)))
+      else None)
+    (header_values "set-cookie" answer)
+;;
+
+(* Starts a link as the person of [cookie], and has Slack sign in the
+   browser as [slack_user]: the transaction cookie and the query Slack sends
+   the browser back with. *)
+let started ?(body = "{}") t cookie =
+  let answer = S.start t.routes (request (Some cookie)) ~body in
+  Alcotest.(check int) ("started: " ^ answer.R.body) 200 (code answer);
+  let url =
+    match Yojson.Safe.from_string answer.R.body with
+    | `Assoc [ ("authorization_url", `String url) ] -> Uri.of_string url
+    | _ -> Alcotest.failf "no authorization URL in %S" answer.R.body
+  in
+  let param name =
+    match Uri.get_query_param url name with
+    | Some value -> value
+    | None -> Alcotest.failf "no %s in the authorization URL" name
+  in
+  t.slack.nonce <- param "nonce";
+  let transaction =
+    match cookie_set ~name:Q.transaction_cookie answer with
+    | Some value when not (String.equal value "") -> value
+    | Some _ | None -> Alcotest.fail "no transaction cookie"
+  in
+  transaction, param "state", url
+;;
+
+let came_back ?(session_cookie = Q.No_cookie) ?query t (transaction, state, (_ : Uri.t)) =
+  let query = Option.value query ~default:[ "code", "code-1"; "state", state ] in
+  let answer = S.callback t.routes ~transaction_cookie:(Some transaction) ~session_cookie ~query in
+  Alcotest.(check (option string))
+    "the transaction cookie is cleared"
+    (Some "")
+    (cookie_set ~name:Q.transaction_cookie answer);
+  answer
+;;
+
+(* The links of the person of [cookie] as (id, team, user). *)
+let links t cookie =
+  let answer = S.list t.routes (read (Some cookie)) in
+  Alcotest.(check int) ("listed: " ^ answer.R.body) 200 (code answer);
+  match Yojson.Safe.from_string answer.R.body with
+  | `Assoc [ ("slack_links", `List links); ("connect", `Bool (_ : bool)) ] ->
+    List.map
+      (function
+        | `Assoc
+            [ ("link_id", `String link_id); ("team_id", `String team); ("slack_user_id", `String user) ] ->
+          link_id, team, user
+        | entry -> Alcotest.failf "a listed link %s" (Yojson.Safe.to_string entry))
+      links
+  | _ -> Alcotest.failf "no list in %S" answer.R.body
+;;
+
+let accounts t cookie = List.map (fun (_, team, user) -> team ^ "/" ^ user) (links t cookie)
+
+(* ---- the cases ---- *)
+
+let a_person_links_their_slack_account () =
+  with_installation (fun t ->
+    let ((_, _, url) as back) = started ~body:(Printf.sprintf {|{"team":"%s"}|} team) t t.admin in
+    Alcotest.(check (option string)) "the team is shown first" (Some team) (Uri.get_query_param url "team");
+    let answer = came_back t back in
+    Alcotest.(check int) ("linked: " ^ answer.R.body) 200 (code answer);
+    Alcotest.(check (list string)) "the admin's link" [ team ^ "/" ^ user ] (accounts t t.admin);
+    Alcotest.(check (list string)) "the member has none" [] (accounts t t.member))
+;;
+
+(* A Slack account names one person, the one who linked it included: a
+   second link of it is a 409 and writes nothing. *)
+let an_account_linked_already_is_refused () =
+  with_installation (fun t ->
+    let linked = came_back t (started t t.admin) in
+    Alcotest.(check int) "the first link" 200 (code linked);
+    let by_another = came_back t (started t t.member) in
+    Alcotest.(check int) "by another person" 409 (code by_another);
+    let again = came_back t (started t t.admin) in
+    Alcotest.(check int) "by the same person" 409 (code again);
+    Alcotest.(check (list string)) "the admin keeps one link" [ team ^ "/" ^ user ] (accounts t t.admin);
+    Alcotest.(check (list string)) "the member has none" [] (accounts t t.member);
+    t.slack.slack_user <- "U0FIXTURE2";
+    let other_account = came_back t (started t t.member) in
+    Alcotest.(check int) "another account of the workspace" 200 (code other_account);
+    Alcotest.(check (list string)) "the member's link" [ team ^ "/U0FIXTURE2" ] (accounts t t.member))
+;;
+
+(* A link started by one person does not complete in the browser of
+   another, nor once the session that started it has ended. *)
+let a_link_completes_only_for_the_session_that_started_it () =
+  with_installation (fun t ->
+    let in_another_browser =
+      came_back
+        ~session_cookie:(Q.One_cookie (Bs.Cookie.to_value t.member))
+        t
+        (started t t.admin)
+    in
+    Alcotest.(check int) "the browser of another person" 403 (code in_another_browser);
+    let back = started t t.admin in
+    (match Z.read t.zone with
+     | Error uncertain -> Alcotest.fail (Z.uncertain_to_string uncertain)
+     | Ok trusted ->
+       (match Bs.authenticate trusted ~now_ms:!(t.clock) t.admin with
+        | Error refusal -> Alcotest.fail (Bs.refusal_to_string refusal)
+        | Ok { Bs.user_id; session_id; expires_at_ms = _ } ->
+          (match Bs.sign_out t.zone ~user_id session_id with
+           | Ok () -> ()
+           | Error error -> Alcotest.fail (Bs.error_to_string error))));
+    let signed_out = came_back t back in
+    Alcotest.(check int) "the session ended" 401 (code signed_out);
+    let again = session_for t.zone t.admin_id in
+    Alcotest.(check (list string)) "nothing was linked" [] (accounts t again))
+;;
+
+let a_person_unlinks_only_their_own_link () =
+  with_installation (fun t ->
+    Alcotest.(check int) "linked" 200 (code (came_back t (started t t.admin)));
+    let link_id =
+      match links t t.admin with
+      | [ (link_id, _, _) ] -> link_id
+      | _ -> Alcotest.fail "not one link"
+    in
+    let body = Printf.sprintf {|{"link_id":"%s"}|} link_id in
+    Alcotest.(check int) "by another person" 404 (code (S.unlink t.routes (request (Some t.member)) ~body));
+    Alcotest.(check int) "kept" 1 (List.length (links t t.admin));
+    Alcotest.(check int) "by its person" 204 (code (S.unlink t.routes (request (Some t.admin)) ~body));
+    Alcotest.(check (list string)) "gone" [] (accounts t t.admin);
+    Alcotest.(check int) "twice" 404 (code (S.unlink t.routes (request (Some t.admin)) ~body));
+    (* The account can be linked again once it is unlinked. *)
+    Alcotest.(check int) "linked again" 200 (code (came_back t (started t t.member)));
+    Alcotest.(check (list string)) "the member's link" [ team ^ "/" ^ user ] (accounts t t.member))
+;;
+
+let refused_requests_write_nothing () =
+  with_installation (fun t ->
+    let check label answer expected = Alcotest.(check int) (label ^ ": " ^ answer.R.body) expected (code answer) in
+    check "a start with no session" (S.start t.routes (request None) ~body:"{}") 401;
+    check "a start with no CSRF token" (S.start t.routes (request ~csrf:false (Some t.admin)) ~body:"{}") 403;
+    check "a list with no session" (S.list t.routes (read None)) 401;
+    check "an unlink with no session" (S.unlink t.routes (request None) ~body:{|{"link_id":"x"}|}) 401;
+    check "a team that is not one" (S.start t.routes (request (Some t.admin)) ~body:{|{"team":"t1"}|}) 400;
+    check "another member" (S.start t.routes (request (Some t.admin)) ~body:{|{"scope":"x"}|}) 400;
+    check "an unlink of no id" (S.unlink t.routes (request (Some t.admin)) ~body:"{}") 400;
+    check
+      "a callback with no transaction"
+      (S.callback t.routes ~transaction_cookie:None ~session_cookie:Q.No_cookie ~query:[ "state", "s"; "code", "c" ])
+      401;
+    let back = started t t.admin in
+    let _, state, _ = back in
+    check
+      "a code and an error"
+      (came_back t back ~query:[ "state", state; "code", "c"; "error", "access_denied" ])
+      400;
+    let ((_, refused_state, _) as refused) = started t t.admin in
+    check
+      "Slack refused the person"
+      (came_back t refused ~query:[ "state", refused_state; "error", "access_denied" ])
+      401;
+    let _, other_state, _ = started t t.admin in
+    check "another state" (came_back t back ~query:[ "state", other_state; "code", "c" ]) 401;
+    t.slack.refuses <- true;
+    check "Slack refused the code" (came_back t (started t t.admin)) 401;
+    Alcotest.(check (list string)) "nothing was linked" [] (accounts t t.admin))
+;;
+
+(* With no Slack client the page can still list and unlink, and nothing
+   starts or completes. *)
+let a_server_without_a_slack_client_starts_nothing () =
+  with_installation ~configured:false (fun t ->
+    Alcotest.(check int) "the start" 404 (code (S.start t.routes (request (Some t.admin)) ~body:"{}"));
+    Alcotest.(check int)
+      "the callback"
+      404
+      (code
+         (S.callback
+            t.routes
+            ~transaction_cookie:(Some "x")
+            ~session_cookie:Q.No_cookie
+            ~query:[ "state", "s"; "code", "c" ]));
+    let listed = S.list t.routes (read (Some t.admin)) in
+    Alcotest.(check string)
+      "nothing to connect"
+      {|{"slack_links":[],"connect":false}|}
+      (Yojson.Safe.to_string (Yojson.Safe.from_string listed.R.body)))
+;;
+
+let () =
+  Alcotest.run
+    "slack_link_routes"
+    [ ( "link"
+      , [ Alcotest.test_case "a person links their Slack account" `Quick a_person_links_their_slack_account
+        ; Alcotest.test_case "an account linked already is refused" `Quick an_account_linked_already_is_refused
+        ; Alcotest.test_case
+            "a link completes only for the session that started it"
+            `Quick
+            a_link_completes_only_for_the_session_that_started_it
+        ; Alcotest.test_case "a person unlinks only their own link" `Quick a_person_unlinks_only_their_own_link
+        ] )
+    ; ( "refused"
+      , [ Alcotest.test_case "refused requests write nothing" `Quick refused_requests_write_nothing
+        ; Alcotest.test_case
+            "a server without a Slack client starts nothing"
+            `Quick
+            a_server_without_a_slack_client_starts_nothing
+        ] )
+    ]
+;;

@@ -426,6 +426,48 @@ let add_routes t router =
   |> Server_route.prefix_delete access pat_prefix (revoke_pat t)
 ;;
 
+(* ---- the Slack links of a person (user decision 2026-12-14) ---- *)
+
+let slack_link_page (_ : Httpun.Request.t) reqd =
+  respond reqd (Slack_link_routes.page ~nonce:(Csp_nonce.draw ()))
+;;
+
+let list_slack_links t request reqd =
+  with_browser request reqd (fun browser -> respond reqd (Slack_link_routes.list t browser))
+;;
+
+let start_slack_link t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_link_routes.start t browser ~body)))
+;;
+
+(* Like the callback of a login, it reads the transaction cookie and the
+   query, so it needs no authority. The session cookie is read only to
+   refuse a browser of another person. *)
+let slack_link_callback t request reqd =
+  respond
+    reqd
+    (Slack_link_routes.callback
+       t
+       ~transaction_cookie:(cookie request Q.transaction_cookie)
+       ~session_cookie:(session_cookies request)
+       ~query:(query_of request))
+;;
+
+let unlink_slack_link t request reqd =
+  with_browser request reqd (fun browser ->
+    with_body reqd (fun body -> respond reqd (Slack_link_routes.unlink t browser ~body)))
+;;
+
+let add_slack_link_routes t router =
+  router
+  |> Server_route.get Server_route.Always_public Slack_link_routes.page_path slack_link_page
+  |> Server_route.get access Slack_link_routes.links_path (list_slack_links t)
+  |> Server_route.post access Slack_link_routes.start_path (start_slack_link t)
+  |> Server_route.get access Slack_link_routes.callback_path (slack_link_callback t)
+  |> Server_route.post access Slack_link_routes.unlink_path (unlink_slack_link t)
+;;
+
 (* ---- the pages and the routes of a person (plan, preview scope P3, S1a-3b) ---- *)
 
 let whoami_path = "/api/v1/auth/whoami"

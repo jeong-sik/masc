@@ -2,32 +2,39 @@
 
 let ( let* ) = Result.bind
 
+type provider =
+  | Google
+  | Github
+  | Slack
+
 type refusal =
   | Google_client_refused of Login_client.environment_error
   | Github_client_refused of Login_client.environment_error
+  | Slack_client_refused of Login_client.environment_error
   | Client_secret_file_refused of
-      { provider : Login_routes.provider
+      { provider : provider
       ; path : string
       ; error : Runtime_api_key_file.file_error
       }
   | Redirect_not_the_callback of
-      { provider : Login_routes.provider
+      { provider : provider
       ; callback_path : string
       ; redirect_path : string
       }
   | Redirect_not_on_the_base_url of
-      { provider : Login_routes.provider
+      { provider : provider
       ; base_url_origin : string
       ; redirect_origin : string
       }
   | Redirect_not_read of
-      { provider : Login_routes.provider
+      { provider : provider
       ; redirect_uri : string
       }
 
 let provider_name = function
-  | Login_routes.Google -> "google"
-  | Login_routes.Github -> "github"
+  | Google -> "google"
+  | Github -> "github"
+  | Slack -> "slack"
 ;;
 
 type disabled_reason =
@@ -138,10 +145,9 @@ let disabled_reason_of_environment_error ?env_var = function
 ;;
 
 let disabled_reason_of_config_refusal ?env_var = function
-  | Google_client_refused error ->
-    Login_routes.Google, disabled_reason_of_environment_error ?env_var error
-  | Github_client_refused error ->
-    Login_routes.Github, disabled_reason_of_environment_error ?env_var error
+  | Google_client_refused error -> Google, disabled_reason_of_environment_error ?env_var error
+  | Github_client_refused error -> Github, disabled_reason_of_environment_error ?env_var error
+  | Slack_client_refused error -> Slack, disabled_reason_of_environment_error ?env_var error
   | Client_secret_file_refused { provider; path; error } ->
     provider, Secret_file_unreadable { path; error }
   | Redirect_not_the_callback { provider; callback_path; redirect_path } ->
@@ -165,6 +171,9 @@ let refusal_to_string refusal =
       ^ Login_client.environment_error_to_string error
     | Github_client_refused error ->
       "the github login client of config.json is refused: "
+      ^ Login_client.environment_error_to_string error
+    | Slack_client_refused error ->
+      "the slack client of config.json is refused: "
       ^ Login_client.environment_error_to_string error
     | Client_secret_file_refused { provider; path; error } ->
       Printf.sprintf
@@ -199,11 +208,13 @@ let refusal_to_string refusal =
 type clients =
   { google : Login_routes.google_login option
   ; github : Login_client.t option
+  ; slack : Slack_link_routes.slack option
   }
 
 let callback_path_of = function
-  | Login_routes.Google -> Server_login_http.google_callback_path
-  | Login_routes.Github -> Server_login_http.github_callback_path
+  | Google -> Server_login_http.google_callback_path
+  | Github -> Server_login_http.github_callback_path
+  | Slack -> Slack_link_routes.callback_path
 ;;
 
 (* What the boot compares to decide that the provider
@@ -264,8 +275,9 @@ let has_malformed_https_origin redirect_uri =
 let client_refusal provider (configured : Masc_domain.login_client) error =
   let client_refused error =
     match provider with
-    | Login_routes.Google -> Google_client_refused error
-    | Login_routes.Github -> Github_client_refused error
+    | Google -> Google_client_refused error
+    | Github -> Github_client_refused error
+    | Slack -> Slack_client_refused error
   in
   match error with
   | Login_client.Client_refused Redirect_uri_not_https as error ->
@@ -324,18 +336,26 @@ let clients_of_config ~getenv (configured : Authz_boot_mode_read.login_clients) 
     match configured.google with
     | None -> Ok None
     | Some configured ->
-      let* client = client ~getenv Login_routes.Google configured in
-      let* client = on_the_callback Login_routes.Google client in
+      let* client = client ~getenv Google configured in
+      let* client = on_the_callback Google client in
       Ok (Some { Login_routes.client; cache = Oidc_google_exchange.cache () })
   in
   let* github =
     match configured.github with
     | None -> Ok None
     | Some configured ->
-      let* client = client ~getenv Login_routes.Github configured in
-      Result.map Option.some (on_the_callback Login_routes.Github client)
+      let* client = client ~getenv Github configured in
+      Result.map Option.some (on_the_callback Github client)
   in
-  Ok { google; github }
+  let* slack =
+    match configured.slack with
+    | None -> Ok None
+    | Some configured ->
+      let* client = client ~getenv Slack configured in
+      let* client = on_the_callback Slack client in
+      Ok (Some { Slack_link_routes.client; cache = Oidc_slack_exchange.cache () })
+  in
+  Ok { google; github; slack }
 ;;
 
 type redirect_check =
@@ -360,20 +380,24 @@ let on_the_base_url authority provider client =
          })
 ;;
 
-let redirects_on_the_server ~base_url { google; github } =
+let redirects_on_the_server ~base_url { google; github; slack } =
   match base_url with
   | None -> Ok No_base_url
   | Some authority ->
     let* () =
       match google with
       | None -> Ok ()
-      | Some { Login_routes.client; cache = _ } ->
-        on_the_base_url authority Login_routes.Google client
+      | Some { Login_routes.client; cache = _ } -> on_the_base_url authority Google client
     in
     let* () =
       match github with
       | None -> Ok ()
-      | Some client -> on_the_base_url authority Login_routes.Github client
+      | Some client -> on_the_base_url authority Github client
+    in
+    let* () =
+      match slack with
+      | None -> Ok ()
+      | Some { Slack_link_routes.client; cache = _ } -> on_the_base_url authority Slack client
     in
     Ok Compared_with_the_base_url
 ;;
@@ -449,8 +473,8 @@ let preflight_provider ~getenv ~base_url provider = function
 ;;
 
 let preflight_of_config ~getenv ~base_url (configured : Authz_boot_mode_read.login_clients) =
-  { google = preflight_provider ~getenv ~base_url Login_routes.Google configured.google
-  ; github = preflight_provider ~getenv ~base_url Login_routes.Github configured.github
+  { google = preflight_provider ~getenv ~base_url Google configured.google
+  ; github = preflight_provider ~getenv ~base_url Github configured.github
   }
 ;;
 
@@ -469,7 +493,7 @@ let preflight_to_json { google; github } =
 
 let draw_bytes = 32
 
-let routes ~clock ~zone ({ google; github } : clients) =
+let routes ~clock ~zone ({ google; github; slack = _ } : clients) =
   { Login_routes.zone
   ; transactions = Oidc_login_transaction.create ()
   ; google

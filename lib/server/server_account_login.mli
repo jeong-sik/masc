@@ -10,32 +10,44 @@
     so the seal of a login in flight, the transport to a provider, the wall
     clock and the random source of the two are made the same way. *)
 
+(** The provider a client of [config.json] is registered at. Google and
+    GitHub sign a person in ({!Login_routes.provider}); Slack links a Slack
+    account to a person who signed in ({!Slack_link_routes}). *)
+type provider =
+  | Google
+  | Github
+  | Slack
+
+(** ["google"], ["github"] or ["slack"], the member of [config.json]. *)
+val provider_name : provider -> string
+
 type refusal =
   | Google_client_refused of Login_client.environment_error
   | Github_client_refused of Login_client.environment_error
+  | Slack_client_refused of Login_client.environment_error
   | Client_secret_file_refused of
-      { provider : Login_routes.provider
+      { provider : provider
       ; path : string  (** The [client_secret_file] of the member. *)
       ; error : Runtime_api_key_file.file_error
       }
       (** The file that the member names fails the check of every credential
           file ({!Runtime_api_key_file.read_file}). *)
   | Redirect_not_the_callback of
-      { provider : Login_routes.provider
+      { provider : provider
       ; callback_path : string  (** The path this server answers the callback on. *)
       ; redirect_path : string  (** The path of the [redirect_uri] of the member. *)
       }
       (** The provider would send the browser back to a path this server
           does not answer the callback on. *)
   | Redirect_not_on_the_base_url of
-      { provider : Login_routes.provider
+      { provider : provider
       ; base_url_origin : string  (** The origin of the base URL of the server. *)
       ; redirect_origin : string  (** The origin of the [redirect_uri] of the member. *)
       }
       (** The provider would send the browser back to an origin that is not
           the one the operator configured as the base URL of this server. *)
   | Redirect_not_read of
-      { provider : Login_routes.provider
+      { provider : provider
       ; redirect_uri : string  (** The [redirect_uri] of the member, as written. *)
       }
       (** What stands before the path of the [redirect_uri] is not an origin
@@ -86,7 +98,7 @@ val disabled_reason_to_json : disabled_reason -> Yojson.Safe.t
 
 (** Maps any startup {!refusal} to its provider and structured
     {!disabled_reason}. *)
-val disabled_reason_of_refusal : refusal -> Login_routes.provider * disabled_reason
+val disabled_reason_of_refusal : refusal -> provider * disabled_reason
 
 type provider_preflight =
   | Enabled
@@ -112,6 +124,7 @@ val preflight_to_json : preflight -> Yojson.Safe.t
 type clients =
   { google : Login_routes.google_login option
   ; github : Login_client.t option
+  ; slack : Slack_link_routes.slack option
   }
 
 (** The clients that [config.json] names. The secret of a member is read at
@@ -121,7 +134,8 @@ type clients =
     has to be an [https]
     URL whose path is the callback of its provider
     ({!Server_login_http.google_callback_path},
-    {!Server_login_http.github_callback_path}). The origin of the redirect is
+    {!Server_login_http.github_callback_path},
+    {!Slack_link_routes.callback_path}). The origin of the redirect is
     compared by {!redirects_on_the_server}, once the server knows its own
     address.
 
@@ -138,8 +152,9 @@ type clients =
     is another host. A member that is there and whose client is refused stops the boot:
     a server that left it out would answer 404 on a login the operator
     configured. A member that is not there gives [None], and its routes
-    answer 404 ({!Login_routes.t}). The Google client gets an empty cache of
-    the provider's endpoints and keys. *)
+    answer 404 ({!Login_routes.t}, {!Slack_link_routes.t}). The Google client
+    gets an empty cache of the provider's endpoints and keys, and the Slack
+    client an empty cache of Slack's keys. *)
 val clients_of_config
   :  getenv:(string -> string option)
   -> Authz_boot_mode_read.login_clients

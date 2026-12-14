@@ -62,7 +62,60 @@ export interface TimelineReceipt {
   readonly search: string
 }
 
-export type TimelineRow = TimelineReceipt | TimelineCall
+// These are two distinct observations. A signal is the last recorded
+// firing of a cable id. A pending delivery owns its original jack pair.
+export interface TimelinePatch {
+  readonly flow: 'patch'
+  readonly id: string
+  readonly ts: number
+  readonly patchId: string
+  readonly patch: { readonly kind: 'stored'; readonly name: string } | { readonly kind: 'missing' | 'unverified' }
+  readonly deliveryId: string | null
+  readonly cableId: string
+  readonly from: string | null
+  readonly to: string | null
+  readonly status: string
+  readonly connection: { providerId: 'patchbay'; providerLabel: 'Patchbay' }
+  readonly operation: '마지막 신호' | '전달 대기'
+  readonly outcome: 'signal' | 'pending' | 'attention'
+  readonly instant: Date | null
+  readonly day: string
+  readonly scopes: readonly ActivityScope[]
+  readonly search: string
+}
+
+export type TimelineRow = TimelineReceipt | TimelineCall | TimelinePatch
+export type TimelineOutcome = TimelineRow['outcome']
+
+export function rowKeeper(row: TimelineRow): string | null {
+  switch (row.flow) {
+    case 'tool': return row.entry.keeper
+    case 'in':
+    case 'out': return row.receipt.keeper
+    case 'patch': return null
+  }
+}
+
+function operationKey(row: TimelineRow) {
+  switch (row.flow) {
+    case 'tool': return row.entry.tool
+    case 'in':
+    case 'out': return 'receipt:' + row.receipt.kind
+    // Patch signals and deliveries use the status picker. They are not
+    // individual operations a Keeper can run.
+    case 'patch': return null
+  }
+}
+
+function timestamp(row: TimelineRow) {
+  switch (row.flow) {
+    case 'tool': return row.entry.ts
+    case 'in':
+    case 'out': return row.receipt.ts
+    case 'patch': return row.ts
+  }
+}
+
 export type Flow = TimelineRow['flow']
 
 export function receiptRow(receipt: Receipt): TimelineReceipt {
@@ -78,7 +131,7 @@ export function receiptRow(receipt: Receipt): TimelineReceipt {
   return {
     id: 'receipt:' + receipt.id, receipt, flow: direction, instant, day: calendarDay(instant),
     scopes: receiptScopes(receipt),
-    connection: { providerId: service, providerLabel }, operation, search: normalize(search.join(' ')),
+    connection: { providerId: service, providerLabel }, operation, search: normalizeActivity(search.join(' ')),
     outcome: state === 'unconfirmed' ? 'unsettled' : (state === 'not_sent' || state === 'rejected') ? 'failed' : 'succeeded',
   }
 }
@@ -87,7 +140,7 @@ export function calendarDay(date: Date) {
   return [String(date.getFullYear()).padStart(4, '0'), ...[date.getMonth() + 1, date.getDate()].map(n => String(n).padStart(2, '0'))].join('-')
 }
 
-function normalize(text: string) {
+export function normalizeActivity(text: string) {
   return text.normalize('NFC').toLowerCase().replaceAll(/[\s._-]/g, '')
 }
 
@@ -114,7 +167,7 @@ export function connectorCalls(source: TimelineSource, entries: readonly KeeperT
       id: JSON.stringify([source.name, entry.execution_id, entry.tool, entry.ts, index]),
       entry, source, connection, operation, outcome, instant,
       day: instant ? calendarDay(instant) : '',
-      scopes, search: normalize([entry.keeper, entry.tool, connection.providerLabel, operation,
+      scopes, search: normalizeActivity([entry.keeper, entry.tool, connection.providerLabel, operation,
         ...scopes.map(s => s.label)].join(' ')),
     })
   })
@@ -131,13 +184,13 @@ export interface TimelineFilters {
   readonly from?: string
   readonly to?: string
   readonly tool?: string
-  readonly outcome?: RecordedToolOutcome
+  readonly outcome?: TimelineOutcome
   readonly oldest?: boolean
 }
 
 export function newestFirst(a: TimelineRow, b: TimelineRow) {
   if (!a.instant || !b.instant) return Number(!!b.instant) - Number(!!a.instant)
-  return (b.flow === 'tool' ? b.entry.ts : b.receipt.ts) - (a.flow === 'tool' ? a.entry.ts : a.receipt.ts)
+  return timestamp(b) - timestamp(a)
 }
 
 // Count all the service choices for the selected Keeper, dates and status.
@@ -147,7 +200,7 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   const services = new Set(filters.services)
   const singleService = services.size === 1 ? filters.services?.[0] : undefined
   const selectedScopes = new Set(filters.scopes)
-  const query = normalize(filters.query ?? '')
+  const query = normalizeActivity(filters.query ?? '')
   const counts = new Map<string, number>()
   const latest = new Map<string, TimelineRow>()
   const tools = new Map<string, string>()
@@ -155,14 +208,14 @@ export function timelineOptions<T extends TimelineRow>(rows: readonly T[], filte
   // The clock is a facet of the current selection. Keep its other hours
   // visible while narrowing the list, including midnight (0).
   const hours = Array<number>(24).fill(0)
-  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0 }
+  const directions: Record<Flow, number> = { in: 0, out: 0, tool: 0, patch: 0 }
   let total = 0
   for (const row of rows) {
     const provider = row.connection.providerId
-    const keeper = row.flow === 'tool' ? row.entry.keeper : row.receipt.keeper
-    const operationId = row.flow === 'tool' ? row.entry.tool : 'receipt:' + row.receipt.kind
+    const keeper = rowKeeper(row)
+    const operationId = operationKey(row)
     const matchesFlow = !filters.flow || row.flow === filters.flow
-    if (singleService === provider && matchesFlow) tools.set(operationId, row.operation)
+    if (operationId !== null && singleService === provider && matchesFlow) tools.set(operationId, row.operation)
     if (keepers.size && (keeper === null || !keepers.has(keeper))) continue
     if (selectedScopes.size && !row.scopes.some(scope => selectedScopes.has(scope.key))) continue
     if (filters.outcome && filters.outcome !== row.outcome) continue

@@ -1,5 +1,178 @@
 ## [Unreleased]
 
+## [0.83.65] - 2026-12-14
+
+### Upgrade notes
+
+- An older build cannot decode the `patchbay_event` rows this build writes. For a Keeper's queue and its paused-work disposition receipts it reports `unknown stimulus payload kind: patchbay_event` or `unknown projected source kind: patchbay_event`, and for its reaction ledger `first_reason=unknown_stimulus_kind`. It also reads only Add-on receipt schema 2 and Fusion receipt schema 1, and its `validate-stores` does not check those receipts. Going back is the same hard cut the other way. Let each Keeper take the turns its queue holds, and let every Add-on and Fusion receipt reach `emitted`. Then stop this build, remove both receipt folders, and delete or move aside what the older build's `validate-stores` refuses, as described under Fresh state required (#59419).
+- A Librarian working context that holds an older build's cable wake as a source no longer shows that source. Its next commit removes the source and logs a warning (#59419).
+- After the upgrade, a personal Keeper (one with an account owner) takes rows only from a patch with `operator_authority = true`. Before upgrading, set that line in the file of each patch whose cables reach a personal Keeper. The older build reads the flag only for Add-on action and Fusion cables, so its routing does not change (#59419).
+- To let people link Slack accounts, add a `slack` member (`client_id`, `redirect_uri` set to `<base URL>/auth/slack/link/callback`, and `client_secret_file` or `client_secret_env`) to `.masc/auth/config.json`, and add that Redirect URL and the user scopes `openid` and `profile` to the Slack app. Add the member only after upgrading: earlier versions refuse an unknown member of `config.json` and the server does not start (#59434).
+- Link your Slack account at `/auth/slack/link` right after upgrading: until then a Slack app does not answer you, and it answers no one until `config.json` has a `slack` login client (#59440).
+- Radio stores a prepared panel invitation that has not reached Patchbay yet in `signals.reserved`. An invitation queued before this release may already have been sent, so it waits for its original output. Do not roll back to an earlier worker while invitations are pending. That worker ignores the column. After the next upgrade, an invitation it already sent can repeat once on the shared cue. (#59442)
+
+### Fresh state required
+
+- The Patchbay engine keeps nothing between events, so it no longer reads or writes `<config_root>/patchbay-state.json` or the carry files under `<config_root>/patchbay-carry/`. Group inbox items, open Joins, stall digests and carry rows that an older build holds there are not delivered by this build. Before installing, let the old build deliver them, or note what is outstanding. Then stop the old server and move the file and the folder out of the config root (#59419).
+- A saved patch with `[[inserts]]`, a `join` utility or a Keeper or Group `out.stalled` jack is refused whole and appears in GraphQL `refusedPatches`. Every cable in that patch stops routing. Copies that an earlier build saved of the presets `preset-it-studio`, `preset-publishing-house`, `preset-goal-campaign`, `preset-music-studio` and `preset-watch-radar` (since v0.83.60) and `preset-broadcast-station` (since v0.83.63) have one of these. On the old build, remove those cables and utilities and save the patch, or apply the preset again after upgrading (#59419).
+- A cable wake that an older build has not delivered yet waits as a one-shot `patchbay-wake-*` schedule whose body has a `patchbay` field. An `at_tick` wake is due at the Keeper's next turn tick. This build refuses that body when the schedule comes due, so the schedule fails and its event is not delivered. Stop the old server when no `patchbay-wake-*` schedule is pending (#59419).
+- A cable wake that an older build delivered is a `schedule_due` queue row with a `patchbay` field. This build cannot decode a Keeper queue that holds one: as a waiting row, as the last row the Keeper finished, cancelled or handed over, in its transition log, or as a row an operator handed to it from another Keeper. The server then refuses to start (store `event_queue`). Before installing, let each Keeper take the turns its queue holds, and stop the old server once no `schedule_due` row with `patchbay` waits. If this build's `validate-stores` still refuses a Keeper's queue, move that Keeper's `<base-path>/.masc/keepers/<keeper>/event-queue-v19.json` and `event-queue-transitions-v13.jsonl` aside with the server stopped. The Keeper then starts with an empty queue (#59419).
+- A Keeper's reaction ledger keeps each row the Keeper finished, cancelled or handed over. This build cannot read a ledger row that an older build wrote for a cable wake. `validate-stores` refuses the store `keeper reaction ledger` with `first_reason=invalid_transition_receipt`, and a once-only wake of that Keeper that the ledger does not show delivered is not queued. With the server stopped, delete the `<base-path>/.masc/keepers/<keeper>/reaction-ledger/<generation>/` directory the refusal names, and run the check again until every store passes. The next ask answer pass then queues again every answered ask that Keeper holds. See [the stored-state guide](../docs/guides/DURABLE-STORE-HARD-CUT.md#keeper-reaction-ledgers) (#59419).
+- This build cannot read a paused-work disposition receipt that an older build recorded for a cable wake row. `validate-stores` refuses the store `paused-work disposition receipts`, and that operation ID neither replays its receipt nor records a new one. With the server stopped, delete the receipt file the refusal names, and run the check again until the store passes (#59419).
+- `<config_root>/patchbay-goal-producer.json` written while the old engine refused a Goal row holds `held.reason.kind = "engine_refused_row"`. This build cannot read that file, and Goal jacks stop ringing until it is mended. Before installing, check the file. If `held` is not `null`, stop the old server and remove the file. This build then starts at the end of the Goal ledger, so Goal changes the old build had not routed are not routed (#59419).
+- Add-on chain receipts in `<base-path>/.masc/patchbay/addon-receipts/` move to schema 3 and Fusion receipts to schema 2. The server refuses an older receipt as unreadable. Before installing, on the old build, wait until every receipt's `phase.state` is `emitted`, stop the server, and remove both receipt folders (#59419).
+
+### Known issues
+
+- A login record naming a non-default app account is refused by builds before this one; after a downgrade such a login must sign in again (#59471)
+
+### Added
+
+- Filter GitHub activity by read operation and inspect reviews, issue relationships, commit status and Actions (#59415).
+- Read Google Workspace documents, drafts, shared drive permissions, Chat, contacts and suggested meeting times in activity cards (#59416).
+- Read Jira comment threads and Rovo results alongside Figma layer outlines and recorded design code (#59418).
+- A signed-in person links their Slack account to their masc account with Sign in with Slack at `/auth/slack/link`, and removes the link on the same page (#59434).
+- Inject each Keeper's assigned shared storages (`name` and `read`/`read_write` access) and request-scoped `keeper_artifact_transfer` route into direct and autonomous turns (`Keeper_context_layers.Shared_storage`) without invalidating the shared system prompt KV-cache prefix or emitting bytes when ungranted or denied (#59439).
+- Record durable `Audit_log` entries (`custom:shared_storage_*`) with sanitized metadata and Observability Logs summaries/targets for shared storage preset/S3 registration, S3 probing, Keeper/Lane Add-on grants, removals, and file transfers (#59439).
+- The dashboard's Account workspace has a Slack tab where a person sees, adds and removes their Slack links; after Slack, the link returns to that tab (#59441).
+- Settings > Storage shows the free space, usage and space level of the disk
+  that holds each verified shared folder, and marks a folder that shares a
+  filesystem with the workspace `.masc`. GraphQL `SharedStorageFolder.volume`
+  carries the statvfs reading, measured off the request fiber only when a query
+  selects it; S3/R2 buckets and unverified folders have none (#59443).
+- Browse each Keeper's granted shared storage directories (local, cloud-sync, external drives, and S3/R2 buckets) and preview UTF-8 or binary file metadata inline from the Keeper `Files` tab via operator-only GraphQL queries (`sharedStorageEntries`, `sharedStorageFile`) with `Audit_log` coverage (#59445).
+- Keeper Chat shows autonomous turns (woken by a schedule, a patch cable or an
+  Add-on) among the direct conversation while 「메모리·내부」 is shown. Chat
+  reads them from `/chat/history` only while that choice is on, and they never
+  push direct rows out of the render window (#59446).
+- The connector timeline has its own saved 「Patchbay 표시」 choice next to the
+  Webhook one. Hidden, patch records leave the list, counts and facets; a patch
+  link still shows its records, and an empty list caused by hidden patch rows
+  says so and offers to show them again (#59447).
+- A Keeper can keep logins of several accounts of one service: a login is keyed by Keeper, service and account name (`[a-z0-9-]`, 1–24 characters). The `default` account keeps the existing env names, refresh-token file and catalog/client paths, so attached Keepers need no new login. Other accounts use `NAME__ACCOUNT` env names, a `path.account` refresh-token file, and an account subdirectory for the client record, tool catalog and disconnect receipt (#59448).
+- The `oauth-login`, `identity-refresh`, `oauth/disconnect` and `oauth/attempt-status` routes take an optional `account`. An absent account is `default`; a malformed one is refused with 400 before anything is written or deleted. `attached-tools` rows list the accounts holding a catalog in `accounts` (#59448).
+- Connector timeline renders `atlassian_getAccessibleAtlassianResources` responses (both Rovo `data.resources` and OAuth array shapes) as Atlassian site cards showing verified site links and product access tags without exposing internal `cloudId` UUIDs (#59451).
+- The connector timeline has a saved 「원문 전용 호출 표시」 choice beside the Webhook and Patchbay controls to hide tool calls without a card template while keeping their hidden count, empty-state restore action, and direct tools-link override intact (#59453).
+- Keepers can correct a published `project-agents` Skill with `keeper_skill_update`; a revision that moved since it was read is refused as `stale_content_revision` (#59458)
+- A Keeper's turn offers the tools of every connected account of a service. With one account, tools are offered as the service lists them and every call goes to that account, whatever its name. With several, each tool is offered once with a required `account` argument listing the accounts whose catalog has it; masc removes the argument before the call is approved or sent (#59466).
+- An operator OAuth app can be filed per account name (`POST /api/v1/keepers/oauth/client` takes `account`), so each Google account logs in with the personal-mode app it made; an account without its own app uses the default account's, and the providers listing carries `apps: [{account, app_state}]` (#59471)
+- A Keeper's owner can record Slack guests: Slack people or channels with no masc account that may talk to that Keeper through its Slack app. A Person Keeper's guests are granted and revoked by its owner only, an Operator Keeper's by an Admin only, through `GET`/`POST`/`DELETE /api/v1/auth/keepers/slack-guests` from a browser session. This records the grants only; a Keeper does not answer a guest yet (#59472).
+- The server log records, for each Claude Code turn, when the prompt was
+  written and when MASC started reading the client, and for each SDK MCP
+  handshake step (initialize, notifications/initialized, tools/list) when MASC
+  read the request and when its answer was written, in wall-clock
+  milliseconds with the client session id, so a turn that started without
+  MASC tools can be laid next to the client transcript (#59477).
+- The trigger drawer's Webhook and history tabs show the public HTTPS tunnel of the webhook receiver: its address and a close button while it runs, or (when no configured public origin is set) an open button and the reason it went down while it is stopped. The strip asks the server again every 10 s while it is shown, and says what a server restart does to the address (#59479)
+- Keeper Config shows a Slack guests card to the person who may change the Keeper (the owner of a Person Keeper, an Admin for an Operator Keeper). It lists the granted Slack people and channels, marks a grant whose revocation is held, grants a person or a channel, and revokes one after a confirmation. A Keeper does not answer a guest yet (#59481).
+- A Keeper's settings add another account of a service by name and open its login, show each account as a chip with its tool count or why its catalog does not read, and refresh or detach one account at a time (#59492).
+- The operator app form has an account field, so each Google account files the personal-mode app it made from the dashboard; each account chip says whether it logs in with its own app or the `default` account's (#59492).
+
+### Changed
+
+- A cable delivers an event straight into the receiving Keeper's event queue, one row per event ID. An operator handover of such a row is refused when the receiving Keeper already finished or cancelled that event. The cable's `wake` decides when the Keeper reads it: `now`, at the next tick, or with its next turn (`carry`). A Keeper with spontaneous work disabled still opens a turn at its next periodic boundary for a `carry` row, as it does for an approved Task. A `steer` row wakes the Keeper as a `now` row does and is also shown to a turn that is running, at its next tool boundary. When several cables bring one event to a Keeper at once, its row takes the most urgent of their wakes. Each of those cables records the same outcome on its passage record; active and passive contributors are no longer told apart. A later delivery of that event leaves the row and its wake as they are. A Keeper that is not running loses nothing; the row waits in its queue. A cable wake is no longer a one-shot `patchbay-wake-*` schedule: it has no deadline, does not appear in the schedule list and does not follow a schedule edit (#59419).
+- A `dispatch_one` cable into a Group hands each event at once to one member: an idle one, else a busy one, else a stopped one, chosen among equals by the event ID. The event then waits in that member's queue, even if another member falls idle first. A `broadcast` cable leaves a row with every member it may reach, running or not. It does not reach the member that made the event when the cable sets `exclude_actor`, or a personal member on a patch without `operator_authority`. A `quorum:<k>` cable hands the event to `k` members, idle ones first, when at least `k` may take rows from the patch. Otherwise it delivers nothing, and the passage record says `quorum_short`. Before, group work waited in the group inbox until a running member took it (#59419).
+- A personal Keeper (one with an account owner) takes rows only from a patch with `operator_authority = true`, because its turns run on its owner's runtime. A cable from any other patch delivers nothing to it and records `operator_patch_required` on its passage record. To keep such a delivery, an operator saves the patch with `operator_authority = true` (#59419).
+- Saving a patch whose cables would start a Keeper's turn from that Keeper's own turn end, with no Keeper choosing a step, is refused. A Fusion deliberation, an Add-on action and an Add-on refresh count as steps. The refusal names every cable on the loop. A cable into a Keeper or a Group with `wake = "carry"` breaks the loop. A loop that a Group's members close after the patch was saved does not run either: the delivery that would close it is withheld, and the passage record names it `self_running_loop` (#59419).
+- Each cable keeps a passage record under `<base-path>/.masc/patchbay-passages/`: what it delivered, what a receiver already held, and why a delivery was not made. GraphQL `PatchbayCable.passage`, `patchbayCablePassages` and `Patchbay.passageRecord` read it (#59419).
+- The radio installer writes a new station patch with `operator_authority = true`, and editing it from the dashboard needs CanAdmin. A reinstall keeps an existing patch as it is, so a patch an earlier installer wrote keeps `operator_authority = false` until that line is changed in its file or `--replace-patch` regenerates it (#59419).
+- Board post, comment and upvote jacks and the Keeper approval jacks (`out.approval_requested`, `out.approval_approved`, `out.approval_rejected`) ring (#59419).
+- When a patch file or the patches folder cannot be opened (`io_error`, `dir_error`), or when a Keeper delivery fails with a retryable error (a Keeper queue storage or reaction-ledger read failure, or a webhook body grant write or identity-read failure), events that are kept until delivered wait, and are delivered once the store is readable again: Task moves, webhooks, Goal changes, schedule ticks, and the end of a Fusion deliberation or an Add-on action. A receiver that already holds such an event does not get it again, however late it is delivered. A settled refusal on an ordered source (a Keeper whose shutdown holds its intake, an unregistered webhook recipient, or an Add-on refresh, Add-on act, or Fusion deliberation refusal) is recorded on the passage record and does not stall other receivers behind it. Other events go through the patches that were read (#59419).
+- The end of a Fusion deliberation or an Add-on action that the server listed as owed and could not publish due to a retryable Keeper delivery failure, unreadable patches, or shutdown is published again on the next maintenance tick, as a Task move or a webhook delivery is. One whose stored outcome stays unreadable logs a warning on each tick. An end never listed, such as a receipt the server cannot read when it starts or an Add-on settle that failed, waits for the next start (#59419).
+- The connector timeline shows each saved cable's latest signal, the events it left in Keeper queues and the deliveries it did not make because of a fault, all with the cable's current wiring. It no longer lists pending deliveries with the route planned at the time (#59420).
+- In the Patchbay rack, a saved cable lists its newest passage record lines when its log is opened: the rows it put in Keeper queues and whether each queue still holds the row, the Add-on refreshes and actions it started, and the deliveries it did not make with the reason. The rack also counts, for each saved cable, the rows still waiting in Keeper queues (#59420).
+- A patch whose cables keep one another going with no Keeper choosing a step shows the steps of that loop, as the server names them (#59420).
+- A Patchbay cable is drawn as not delivering when its newest event met a fault and it has delivered nothing since, and as unknown when the server could not read its passage record. The stalled cable state is gone. The open patch's status line and the patch list count the cables that are not delivering (#59420).
+- A Patchbay cable pulses only when its passage record shows a new delivery. A row a Keeper queue already held does not light it, and neither does a newest delivery that moved back (#59420).
+- A Patchbay member card can say `STOPPED` (#59420).
+- Applying the board patrol or the music studio preset no longer creates a leads group for stalled reviews (#59420).
+- A Slack app's Keeper answers only Slack accounts linked to a masc person who may send it a turn, judged as that person's browser session would be (an Admin for an Operator Keeper, the owner for a Person Keeper, and the turn tool's permission). Others get a notice only they see with the link page; their channel messages are not kept and do not wake the Keeper. An Operator Keeper's turn now offers Slack tool approval buttons under every `trigger_policy`, not only `user_only`, and only a presser who passes the same rule settles them (#59440).
+- A service that reads the Keeper's `gh` login (GitHub) accepts only the `default` account on login, refresh and disconnect (#59448).
+- Disconnecting one account leaves the Keeper's other accounts of the service in place, and a new login supersedes only an earlier login of the same account (#59448).
+- Collapsed Atlassian Jira and Confluence connector cards now render sanitized rich Markdown/HTML/ADF previews (with inline code styling and no raw Markdown syntax) while keeping Confluence search excerpts plain and deferring interactive code-diff controls until expanded (#59452).
+- Jira status badges now map Rovo v2 `statusCategory.name` values (`Done`, `In Progress`, `To Do`) when `statusCategory.key` is absent (#59452).
+- The Google Drive card under Settings → Storage shows both routes side by side: the Drive desktop folder, with steps that follow what the server found, and the Google MCP tools, with Google's app-making page drawn step by step (#59461)
+- `[client_setup]` in identity declarations takes typed `steps` (`type_in`, `tick`, `press`, `copy_back`) and `limits` instead of free-text `notes`; a declaration still using `notes` is refused (#59461)
+- A call to any account but `default` records `account` in its approval input, so an "always allow" rule for one account does not match another account's call. The `default` account's approval input is unchanged and existing rules keep matching. An approved call replays as the account it recorded and fails rather than running as another (#59466).
+- A tool whose schema differs between a Keeper's accounts is offered as the most recently listed catalog has it; a call is still checked against the service's own list before sending. A tool whose remote schema already takes `account` is reported unusable when the Keeper holds several accounts (#59466).
+- Listing a Keeper's accounts reports an unreadable catalog directory or account folder instead of reading it as never attached, so a turn does not drop tools silently (#59466).
+- A login records which account's app it used, and renewal and revocation use exactly that app; an app path that exists but cannot be read stops the login instead of reading as no app (#59471)
+- The attached-tools row's `accounts` is now a list of `{account, tool_count, discovered_at}` or `{account, problem}` objects instead of names, and every declared row carries `apps`, `several_accounts` and, when the apps directory cannot be listed, `apps_problem`. The server and dashboard ship together; stored files are unchanged (#59492).
+- A service held only under an account other than `default` shows as connected with its switch, in Keeper settings, Runtime -> Tools and the connector wizard; the fleet connection list counts it as attached, and an unreadable catalog of any account as unreadable (#59492).
+- Settings -> Storage and Runtime -> Tools act on the `default` account only and point to the Keeper's settings when it has others (#59492).
+
+### Removed
+
+- The Join utility, the Keeper and Group `out.stalled` jacks and their stall reports, `[[inserts]]` hooks, Sample & Hold with its causal digests, and carry receipts (#59419).
+- The engine state view (`Patchbay.state`, inbox counts, code-source holds), the pending-delivery list and its filters (`pendingDeliveries`), queued cable wakes (`PatchbayCableWakes`, `PatchbayQueuedWakes`) and a cable's `lastDigest`. The passage record replaces these views (#59419).
+- The dashboard's hook editor, the pending-delivery list, the queued cable wake views and the Join course of the Patchbay walkthrough (#59420).
+
+### Fixed
+
+- Radio keeps an unconfirmed panel invitation on the original output while it reconnects. A guest can receive the same invitation before the live reply deadline without a second wake on another cable. (#59382)
+- Radio can announce an unsent invitation on the shared cue after the question starts if a reinstall removes both the panel output and any assigned return. The question stays private until airtime. (#59383)
+- Radio can recover a panel invitation after a refused local connection. A missing receipt or timeout still keeps the original delivery ID and cable. (#59384)
+- A brief failure to fetch the radio schedule keeps the current song playing. If the audio or video connection also failed, the affected player rejoins at the live position (#59412).
+- Use one repository identity for GitHub activity filters, people and matching links (#59413).
+- Distinguish empty pages, incomplete searches and omitted Gmail conversations in connector results (#59414).
+- Radio waits for the station's first audio check before opening an external player. Connected players and matching local recordings can still start immediately (#59437).
+- A Lane Add-on tool result that stores an image (for example
+  `masc_dos_screen`) now names the stored `attachment_id` in a text block the
+  model reads, not only in the structured data. When `keeper_image_read` finds
+  no blob, its `artifact_not_found` detail adds that a lane observation's
+  `receipt.output_sha256` digests the whole observation, not its image, and
+  that the `attachment_id` a screen tool result named should be passed
+  instead. Error codes and lookup order are unchanged (#59444).
+- `Observability_redact.truncate_json_document` now passes the remaining byte budget down nested objects and arrays instead of halving the budget at every nesting level, keeping complete leading items intact and stopping arrays at element boundaries without redundant parent `_truncated` markers (#59449).
+- `Keeper_oauth_discovery.http_ask` now classifies typed `Masc_http_client.request` failures so origin-level connection failures (`Connect_failed`, `Connect_held_back`, `Invalid_request`, `Pool_unavailable`) short-circuit discovery immediately instead of colliding with the pool's 5s connect backoff on the same origin (#59450).
+- `Server_keeper_oauth.disconnect` now records a metadata discovery failure as `revocation.kind = "not_sent"` with the discovery error detail rather than misreporting `"not_published"` (#59450).
+- A server with neither `SLACK_APP_TOKEN` nor `SLACK_BOT_TOKEN` set no longer reports `SLACK_APP_TOKEN is unset or empty`: the shared Slack app is simply not in use. The connector status and its shared app row carry no error, the dashboard Tools card and the TUI connector card show the shared app as not set up instead of a missing token, the settings badge for no shared token is neutral, and the startup log says so at info level. Setting only one of the two tokens still names the missing one (#59456).
+- Gateway connector status now carries a typed `config_state` (`enabled` / `disabled` / `invalid` with reason) on REST and GraphQL, so the dashboard Tools card, the settings panel, and the TUI connector card separate a switched-off connector, an invalid configuration (including startup and trigger-policy rejections), and an unused shared Slack app instead of inferring them from `enabled` or connector `error` (#59456).
+- `scripts/install-radio.py` refuses a radio update that omits `--station-socket` while the live installation drives a separate station, naming the socket to pass, and refuses a different socket while a station still listens on the live one. Returning the clock to MASC takes the new `--embedded-clock` flag (#59459).
+- A Slack message from a Person Keeper's owner to that Keeper's Slack app now gets an answer. The sender gate admitted it, but the turn was refused when it started because a Slack message carries no dashboard person. The Slack route now carries the writer's own workspace (`sender_team_id`), and a Person Keeper's direct turn without a dashboard person reads its person from the Slack link log when it starts: only the owner's linked account starts the turn, and unlinking while the message waits in the queue stops it. Operator Keeper turns are unchanged (#59460).
+- The dashboard approval queue reads the new `sender_team_id` member of a Slack route. Without it, every approval a Slack turn asked for showed as a broken row instead of an approval to settle (#59460).
+- A Slack route written by this build carries `sender_team_id`, which an earlier build refuses to read: going back to an earlier build leaves those queued messages, operations and approvals unreadable (#59460).
+- The Google app guide no longer tells operators to add more accounts as Test users or warns of a 7-day expiry: the personal-mode app it opens signs in only the account that made it (#59461)
+- On an ego connection, a file that a popup starts after it opens, such as a
+  viewer window that then downloads or a popup that downloads and closes
+  itself, is kept and listed in the downloads of the tab that opened it. A
+  popup whose first address is the file itself is still handed to no tab by
+  ego; the docs point to moving a managed tab to that address (#59462).
+- On an ego connection, moving a tab to a file's address answers the
+  download the tab's list gained instead of a bare `net::ERR_ABORTED`; new
+  tab, reload and back/forward answers list theirs too (#59463).
+- On an ego connection, a new tab opened on a file's address, and the first
+  move of a tab after ego's process restarted, keep the file: a step arms its
+  download wait on the Page handle it acts through (#59464).
+- The radio public receiver no longer serves the continuity broadcast to new listeners, or stalls audio and song requests, once 64 listener streams are open: schedule and snapshot requests use their own connection pool, and streams use a relay pool with no limit of its own (#59468).
+- A stale `keeper_skill_update` now returns the current `SKILL.md` with its revision, and the text an update overwrites is kept under `.masc/skill-history` (#59469)
+- The Google Chat app guide says sending messages is refused: Google asks for user confirmation before a send by default and masc cannot answer that request yet, while finding and reading conversations work. The Drive card says the Drive MCP tools can also create and edit the operator's unshared files, and the folder step names `My Drive` for an English macOS (#59470)
+- Saving Slack tokens for a Keeper's own app or for the shared app now asks Slack about both tokens first (`auth.test`, then `apps.connections.open`). A token Slack refuses answers 400 and no usable answer answers 503; both leave the shared channel rows, the token files and the running connections as they were, and the dashboard says which token was stopped and why (#59475)
+- A Claude Code Keeper turn no longer starts without its masc tools when masc answers the SDK MCP handshake more than 30 s after the prompt. Claude Code now waits for the masc server up to the runtime's admission window (`MCP_TIMEOUT`, 300 s for a Keeper turn) instead of its 30 s default. Past that window the turn still runs without masc tools (#59478).
+- The Slack guest grants check a grant before they let a guest in: a grant whose revocation was given up, or a Person Keeper whose owner is disabled, deleted or held, admits nobody. Deleting the owner also ends the held revocations of their Keepers' grants, which nobody could close afterwards. A grant is revoked with `DELETE /api/v1/auth/keepers/slack-guests/<grant_id>?keeper=<engine_name>`, and the list marks each grant with `revocation_pending` (#59480).
+- A service row whose default catalog does not read keeps its other accounts and its switch state, so a switched-off service can be switched back on (#59492).
+- An apps directory that cannot be listed is reported on the service rows instead of reading as no other apps (#59492).
+- The login completion page no longer says a turn uses only the `default` account's tools (#59492).
+
+### Performance
+
+- Split `KeeperSharedStorageSummaryQuery` out of `SharedStorageQuery` so the Keeper `Files` tab no longer triggers `sharedStoragePresets` cloud/volume scans on mount, added a generation-guarded 10s backend cache for `sharedStoragePresets`, added a 10s success-only `sandbox_level_cache` with a 6s interactive read timeout on `/api/v1/workspace/children`, and capped fallback `microvm_guest_absence_reason` probes to 3s (#59445).
+- Scale Keeper autoboot warmup stagger window proportionally to fleet size (`(keeper_count - 1) * step`, capped by `keeper.keepalive_interval_sec`) and align heartbeat warmup checks with the monotonic cadence clock to prevent restart thundering-herd spikes (#59454).
+- Keeper blocking work (the Chat operation store, owned-job journals, artifact lookup, board attention, session folders) runs its system threads on the host domain instead of the server's main domain, so HTTP requests and Claude Code's MCP tool-list round trips no longer wait for the main domain's lock while it runs (#59487).
+- The attachment, artifact-draft, published-artifact, music, lane add-on and artifact HTTP routes run their blocking store, JSON and thumbnail work on the host domain instead of the server's main domain (#59488).
+- The browser add-on's upload and download brokers, MCP resource reads, backend file writes, process reaping and the other remaining blocking calls outside the TUI run on the host domain instead of the server's main domain (#59489).
+
+### Documentation
+
+- The Patchbay guides describe cables that deliver into Keeper event queues, the loop rule a patch is saved under, the passage record, and which events wait while a patch file cannot be read. The Join, `out.stalled` and `[[inserts]]` sections are gone (#59421).
+- The radio Add-on READMEs send a stalled script review to its cable's passage record. They say that only a patch with `operator_authority = true` delivers to a personal Keeper, that the installer writes one for a new station, and how to set the flag on an existing station patch (#59421).
+- The Keeper turn selection guide lists a Patchbay work event beside an approved Task (#59421).
+
+### Internal
+
+- The authorization log records a Slack account linked to a masc person; a link ends when its person unlinks it or is deleted (#59433).
+- `dune build @check` fails on a direct `Eio_unix.run_in_systhread` under `lib/`, or on an open, include or alias of `Eio_unix` that would hide one; blocking work uses `Systhread_host.run` (#59490).
+
 ## [0.83.64] - 2026-12-14
 
 ### Upgrade notes

@@ -750,7 +750,7 @@ let response_observed = function
           land. *)
        true)
   | Wait_for_stated_release _ ->
-    (* no candidate was called, so the model did not observe the input. *)
+    (* The turn input did not reach the model, even if a scope check ran. *)
     false
 
 let route_is_stall = function
@@ -895,6 +895,5 @@ let route_resumes_on_same_path = function
           failed: sending it again to the same path fails the same way. *)
        false)
   | Wait_for_stated_release _ ->
-    (* every candidate waits for a provider-stated release time that passes
-       with time. *)
+    (* The provider-stated release time will pass. *)
     true

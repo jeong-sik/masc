@@ -78,6 +78,8 @@ type resumed_member =
     projection ran composed none: both are [Not_composed]. *)
 type composed_request =
   | Composed of { transmitted_bytes : int }
+  | Scope_probe_only
+      (** Only the scope check reached the provider. No native turn began. *)
   | Not_composed
 
 (** The bytes, or ["not_composed"]. *)
@@ -900,7 +902,8 @@ module For_testing : sig
       [Untried] candidate is left to defer to, it reads [true], and the
       failure's route passes with time. A turn that started
       [From_runtime_retry] also defers to itself when it reads [false] and
-      the connection did not open, so the request was not sent. An attempt fenced with
+      the connection did not open, or when a scope check alone learned
+      a provider wait. Neither sent the turn. An attempt fenced with
       [Observation_unavailable] defers to itself on the same terms, even
       with candidates left: the fence stops the hand-over, not the resume.
       [member_of] says what each candidate

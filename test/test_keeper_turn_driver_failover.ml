@@ -3931,13 +3931,20 @@ let test_first_candidate_success_keeps_lane_attempt_index_zero () =
 let test_preparation_marker_requires_no_prior_dispatch () =
   let module Internal = Keeper_internal_error in
   let error = Internal.guidance_preparation_unavailable ~field:"managed.guidance" "missing asset" in
-  let run first =
+  let run ?(probe = false) first =
     Driver.For_testing.attempt_runtime_candidates ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
       ~runtime_id:"preparation" ~runtime_id_of:Fun.id
       ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+      ~composed_request_of:(fun ~attempt ->
+        if probe && attempt = 0 then Driver.Scope_probe_only else Driver.Not_composed)
       ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
         if String.equal runtime_id "entered" then
-          attempt_without_effect (Error (retryable_network_error "unknown transport result")) None
+          let cause =
+            if probe then Agent_core.Error.Api
+              (Llm_provider.Retry.RateLimited { retry_after = Some 60.; message = "probe" })
+            else retryable_network_error "unknown transport result"
+          in
+          attempt_without_effect (Error cause) None
         else attempt_rejected_before_dispatch error)
       (if first then ["entered";"preparation"] else ["preparation"]) in
   let failure = function Error error -> error | Ok _ -> Alcotest.fail "expected preparation failure" in
@@ -3945,6 +3952,8 @@ let test_preparation_marker_requires_no_prior_dispatch () =
     (Option.is_some (Internal.guidance_preparation_failure (failure (run false))));
   Alcotest.(check bool) "prior entered/unknown transport removes retry authority" true
     (Option.is_none (Internal.guidance_preparation_failure (failure (run true))));
+  Alcotest.(check bool) "a probe did not send the turn before the next preparation failure" true
+    (Option.is_some (Internal.guidance_preparation_failure (failure (run ~probe:true true))));
   let module Attempt = Masc.Keeper_official_client_attempt in
   let enter error =
     Eio_main.run (fun _ ->
@@ -5936,10 +5945,12 @@ let payment_error =
 let with_probe_scope f =
   with_runtime_config runtime_toml_quota_lane (fun () ->
     let scope = Option.get (Runtime.quota_scope_of_runtime_id "other.test_model") in
-    Runtime_credential_refusal.note_answered ~scope;
-    Fun.protect
-      ~finally:(fun () -> Runtime_credential_refusal.note_answered ~scope)
-      (fun () -> f scope))
+    let clear () =
+      Runtime_quota_window.reset_for_testing ();
+      Runtime_credential_refusal.note_answered ~scope
+    in
+    clear ();
+    Fun.protect ~finally:clear (fun () -> f scope))
 ;;
 
 type probe_attempt =
@@ -5963,6 +5974,8 @@ let run_probe_attempt ~scope ~probe_answers ~sent =
     Scope_probe.around_attempt
       ~now:(fun () -> 1_000.)
       ~scope
+      ~candidate:(quota_lane_candidate "other.test_model")
+      ~waiting_error:(fun ~release_at:_ -> Alcotest.fail "unexpected provider wait")
       ~probe
       ~send:(fun () ->
         incr sends;
@@ -6019,6 +6032,13 @@ let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
          ~model_id:"probe-test" ~base_url:"http://127.0.0.1:1" ())
       with
       system_prompt = Some "a long Keeper prompt"
+    ; system_prompt_cache_prefix = Some "a long"
+    ; explicit_context_cache_ttl_s = Some 60
+    ; cache_session_key = Some "a real turn"
+    ; store = Some true
+    ; cache_system_prompt = true
+    ; cache_extended_ttl = true
+    ; prompt_cache_retention = Some Llm_provider.Provider_config.Prompt_cache_24h
     ; max_tokens = Some 32_000
     ; enable_thinking = Some true
     ; response_format = Llm_provider.Types.JsonMode
@@ -6033,6 +6053,13 @@ let test_the_smallest_request_carries_one_sentence_and_the_bindings_bounds () =
     sent.enable_thinking;
   Alcotest.(check (option string)) "no earlier response" None sent.previous_response_id;
   Alcotest.(check (option string)) "no system prompt" None sent.system_prompt;
+  Alcotest.(check (option string)) "no prefix" None sent.system_prompt_cache_prefix;
+  Alcotest.(check (option int)) "no explicit cache" None sent.explicit_context_cache_ttl_s;
+  Alcotest.(check (option string)) "no turn routing key" None sent.cache_session_key;
+  Alcotest.(check (option bool)) "do not store the probe" (Some false) sent.store;
+  Alcotest.(check bool) "no prefix caching" false sent.cache_system_prompt;
+  Alcotest.(check bool) "no cache extension" false sent.cache_extended_ttl;
+  Alcotest.(check bool) "no turn retention" true (Option.is_none sent.prompt_cache_retention);
   Alcotest.(check bool) "no output format" true (sent.response_format = Llm_provider.Types.Off);
   Alcotest.(check bool) "no tool choice" true (Option.is_none sent.tool_choice);
   Alcotest.(check bool) "no output media" true (Option.is_none sent.output_media);
@@ -6160,6 +6187,29 @@ let test_a_quota_hint_that_names_no_time_is_recorded_as_observed () =
               ~now:(Unix.gettimeofday () +. 1.0)))
       [ None; Some 0.0; Some (-30.0); Some Float.nan ];
     reset_quota_lane_rests ())
+;;
+
+let test_a_wait_learned_during_check_leaves_another_account_callable () =
+  with_runtime_config runtime_toml_quota_lane (fun () ->
+    reset_quota_lane_rests ();
+    Fun.protect ~finally:reset_quota_lane_rests (fun () ->
+      let first = "shared_a.test_model" and other = "other.test_model" in
+      let scope = Option.get (Runtime.quota_scope_of_runtime_id first) in
+      let attempted = ref [] in
+      let try_candidate runtime_id =
+        attempted := runtime_id :: !attempted;
+        if String.equal runtime_id first then (
+          let release_at = Unix.gettimeofday () +. 60. in
+          Runtime_quota_window.note_exhausted ~scope ~source:Payment_refused
+            ~resets_at:release_at;
+          Error (Keeper_internal_error.core_error_of_masc_internal_error
+                   (Provider_paths_waiting { runtime_id; release_at })))
+        else Ok ()
+      in
+      let result = walk_once try_candidate [first; "shared_b.test_model"; other] in
+      Alcotest.(check bool) "other account answers" true (Result.is_ok result);
+      Alcotest.(check (list string)) "skip the held sibling, try the other account"
+        [first; other] (List.rev !attempted)))
 ;;
 
 let test_the_production_answer_test_reads_provider_turns () =
@@ -8178,6 +8228,348 @@ let recorded_walk ?allow_retry ?retry_deferral ?on_lane_terminal_error outcomes 
       ids
   in
   !attempts, result
+;;
+
+let test_wait_during_probe_resumes_on_the_first_available_path () =
+  let primary = "shared_a.test_model" and other = "other.test_model" in
+  let check_wait candidates expected tail delay =
+    with_quota_lane_rests_reset (fun () ->
+      let now = Unix.gettimeofday () in
+      let operation_id = Keeper_operation_id.of_string "kmsg-probe-wait" |> Result.get_ok in
+      let deferred = ref [] in
+      let retry_deferral =
+        collecting_deferral
+          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          deferred
+      in
+      let checked runtime_id =
+        let release_at = now +. 600. in
+        Runtime_quota_window.note_exhausted ~scope:(shared_quota_scope ())
+          ~source:Payment_refused ~resets_at:release_at;
+        Runtime_quota_window.note_exhausted
+          ~scope:(Option.get (Runtime.quota_scope_of_runtime_id other))
+          ~source:Provider_quota_refused ~resets_at:(now +. 60.);
+        Error (Keeper_internal_error.core_error_of_masc_internal_error
+                 (Provider_paths_waiting { runtime_id; release_at }))
+      in
+      let attempts = ref [] in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+          ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch _ ->
+            attempts := (runtime_id, dispatch) :: !attempts)
+          ~attempt_continuation:(fun ~dispatch _ ->
+            match dispatch with
+            | Masc.Keeper_attempt_dispatch.Rejected_before_dispatch ->
+              Runtime_attempt_dispatch.Next_may_dispatch
+            | Dispatched -> Runtime_attempt_dispatch.Original_must_resolve)
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            attempt_without_effect (checked runtime_id) None)
+          candidates in
+      Alcotest.(check bool) "the learned wait stopped the turn before dispatch" true
+        (!attempts = [primary, Masc.Keeper_attempt_dispatch.Rejected_before_dispatch]);
+      (match result with
+       | Error e ->
+         (match Driver.classify_masc_internal_error e with
+          | Some (Driver.Provider_paths_waiting { runtime_id; release_at }) ->
+            Alcotest.(check string) "earliest runtime" expected runtime_id;
+            Alcotest.(check (float 0.001)) "earliest release" (now +. delay) release_at
+          | _ -> Alcotest.fail "lost the provider wait")
+       | Ok _ -> Alcotest.fail "no path was ready");
+      match !deferred with
+      | [lane] ->
+        Alcotest.(check string) "resume the saved operation" expected lane.Driver.next_runtime_id;
+        Alcotest.(check (list string)) "keep remaining paths" tail lane.later_runtime_ids;
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+         | After_path_rest at ->
+           Alcotest.(check (float 0.001)) "retry follows earliest release" (now +. delay) at
+         | _ -> Alcotest.fail "expected a deferred restart")
+      | _ -> Alcotest.fail "resume the checkpoint exactly once")
+  in
+  check_wait [primary] primary [] 600.;
+  check_wait [primary; other] other [primary] 60.
+;;
+
+let test_probe_retry_after ~refusal () =
+  let primary = "shared_a.test_model" and other = "other.test_model" in
+  let run composition later expect_resume =
+    let ids = primary :: later in
+    with_quota_lane_rests_reset (fun () ->
+      let now = Unix.gettimeofday () in
+      let operation_id = Keeper_operation_id.of_string "kmsg-probe-retry" |> Result.get_ok in
+      let deferred = ref [] and reported = ref [] in
+      let retry_deferral =
+        collecting_deferral
+          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          deferred in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~on_attempt_error:(fun ~runtime_id ~attempt:_ ~dispatch error ->
+            reported := (runtime_id, dispatch, error) :: !reported)
+          ~composed_request_of:(fun ~attempt ->
+            if attempt = 0 then composition else Driver.Scope_probe_only)
+          ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ ->
+            attempt_without_effect (Error refusal) None)
+          ids in
+      Alcotest.(check bool) "keep the provider refusal on the lane" true
+        (result = Error refusal);
+      Alcotest.(check bool) "record dispatched failures before scheduling" true
+        (List.rev !reported =
+          List.map (fun id -> id, Masc.Keeper_attempt_dispatch.Dispatched, refusal) ids);
+      match expect_resume, !deferred with
+      | false, [] -> ()
+      | true, [lane] ->
+        Alcotest.(check string) "first release" primary lane.Driver.next_runtime_id;
+        Alcotest.(check (list string)) "all other waiting bindings remain"
+          later lane.later_runtime_ids;
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+         | After_path_rest at ->
+           Alcotest.(check bool) "provider's 60 second wait"
+             true (at >= now +. 60. && at <= Unix.gettimeofday () +. 60.)
+         | _ -> Alcotest.fail "expected the stated wait")
+      | _ -> Alcotest.fail "only an unsent turn should resume, and only once")
+  in
+  run Driver.Scope_probe_only [] true;
+  run Driver.Scope_probe_only [other] true;
+  run (Driver.Composed { transmitted_bytes = 20 }) [] false;
+  run Driver.Not_composed [] false;
+  run (Driver.Composed { transmitted_bytes = 20 }) [other] false;
+  run Driver.Not_composed [other] false
+;;
+
+let test_probe_wait_expires_while_reporting () =
+  with_quota_lane_rests_reset (fun () ->
+    let runtime_id = "shared_a.test_model" in
+    let operation_id = Keeper_operation_id.of_string "kmsg-probe-done" |> Result.get_ok in
+    let deferred = ref [] in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        deferred in
+    let refusal = Agent_core.Error.Api (Agent_core.Retry.RateLimited
+      { retry_after = Some 0.001; message = "short wait" }) in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~on_attempt_error:(fun ~runtime_id:_ ~attempt:_ ~dispatch:_ _ -> Unix.sleepf 0.005)
+        ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+        ~run_attempt:(fun ~idx:_ ~runtime_id:_ _ -> attempt_without_effect (Error refusal) None)
+        [runtime_id] in
+    Alcotest.(check bool) "keep the original response" true (result = Error refusal);
+    match !deferred with
+    | [lane] ->
+      (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start
+               ~now:(Unix.gettimeofday ()) lane with
+       | Claimable_now -> ()
+       | _ -> Alcotest.fail "the wait ended during reporting")
+    | _ -> Alcotest.fail "an elapsed wait must still leave the checkpoint claimable")
+;;
+
+let test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits () =
+  let primary = "shared_a.test_model" and sibling = "shared_b.test_model"
+  and other = "other.test_model" in
+  let dated_429 =
+    Agent_core.Error.Api
+      (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })
+  in
+  let dated_402 =
+    Agent_core.Error.Api
+      (Agent_core.Retry.PaymentRequired { status = 402; retry_after = Some 60.; message = "pay" })
+  in
+  let undated_402 =
+    Agent_core.Error.Api
+      (Agent_core.Retry.PaymentRequired { status = 402; retry_after = None; message = "pay" })
+  in
+  let server_503 =
+    Agent_core.Error.Api (Agent_core.Retry.ServerError { status = 503; message = "down" })
+  in
+  let dns_failure =
+    Agent_core.Error.Api
+      (Agent_core.Retry.Connect_failed
+         { message = "failed to resolve hostname"
+         ; kind = Llm_provider.Http_client.Dns_failure
+         })
+  in
+  (* 1. Earlier candidate learned a dated wait during its probe; last candidate
+        ends on an undated probe refusal (check_wait = None). Keep the earlier
+        wait (and any sibling waiting on the same scope) so the resumed
+        checkpoint is not dropped. *)
+  List.iter (fun (ids, first_err, expected_tail) ->
+    with_quota_lane_rests_reset (fun () ->
+      let now = Unix.gettimeofday () in
+      let operation_id = Keeper_operation_id.of_string "kmsg-probe-tail-undated" |> Result.get_ok in
+      let deferred = ref [] in
+      let retry_deferral =
+        collecting_deferral
+          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          deferred
+      in
+      let result =
+        Driver.For_testing.attempt_runtime_candidates
+          ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+          ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+          ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+          ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+          ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+            let err =
+              if String.equal runtime_id primary then first_err
+              else if String.equal runtime_id other then undated_402
+              else unexpected_candidate runtime_id
+            in
+            attempt_without_effect (Error err) None)
+          ids
+      in
+      Alcotest.(check bool) "keep the final candidate refusal on the lane" true
+        (result = Error undated_402);
+      match !deferred with
+      | [ lane ] ->
+        Alcotest.(check string) "resume on the earlier waiting candidate" primary
+          lane.Driver.next_runtime_id;
+        Alcotest.(check (list string)) "keep all waiting bindings" expected_tail
+          lane.later_runtime_ids;
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+         | After_path_rest at ->
+           Alcotest.(check bool) "preserve earlier candidate's 60 second wait" true
+             (at >= now +. 60. && at <= Unix.gettimeofday () +. 60.)
+         | _ -> Alcotest.fail "expected the earlier stated wait")
+      | _ -> Alcotest.fail "earlier probe wait must preserve the resumed checkpoint"))
+    [ [ primary; other ], dated_429, []
+    ; [ primary; other; sibling ], dated_402, [ sibling ]
+    ];
+  (* 2. K5: callable candidate ends on an undated probe refusal while a sibling
+        in waiting_rest is inside a provider-stated wait. *)
+  with_quota_lane_rests_reset (fun () ->
+    let now = Unix.gettimeofday () in
+    Runtime_quota_window.note_exhausted ~scope:(shared_quota_scope ())
+      ~source:Payment_refused ~resets_at:(now +. 60.);
+    let operation_id = Keeper_operation_id.of_string "kmsg-probe-k5-undated" |> Result.get_ok in
+    let deferred = ref [] and terminal = ref None in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        deferred
+    in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~on_lane_terminal_error:(fun lane_terminal -> terminal := Some lane_terminal)
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~composed_request_of:(fun ~attempt:_ -> Driver.Scope_probe_only)
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          if String.equal runtime_id other
+          then attempt_without_effect (Error undated_402) None
+          else unexpected_candidate runtime_id)
+        [ other; primary ]
+    in
+    Alcotest.(check bool) "keep the callable candidate refusal under K5" true
+      (result = Error undated_402);
+    (match !terminal with
+     | Some lane_terminal ->
+       Alcotest.(check (list string)) "held names the waiting sibling" [ primary ]
+         (List.map (fun (h : Keeper_runtime_walk_evidence.held) -> h.runtime_id) lane_terminal.held)
+     | None -> Alcotest.fail "expected lane terminal error");
+    match !deferred with
+    | [ lane ] ->
+      Alcotest.(check string) "resume on the waiting sibling" primary lane.Driver.next_runtime_id;
+      Alcotest.(check (list string)) "no extra waiting bindings" [] lane.later_runtime_ids;
+      (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+       | After_path_rest at ->
+         Alcotest.(check (float 0.001)) "preserve waiting sibling release time" (now +. 60.) at
+       | _ -> Alcotest.fail "expected the waiting sibling's stated wait")
+    | _ -> Alcotest.fail "K5 waiting sibling must preserve the resumed checkpoint");
+  (* 3. Negative guard: if the final candidate actually sent the turn, do not
+        defer the pre-turn checkpoint using an earlier candidate's probe wait. *)
+  with_quota_lane_rests_reset (fun () ->
+    let operation_id = Keeper_operation_id.of_string "kmsg-probe-tail-sent" |> Result.get_ok in
+    let deferred = ref [] in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        deferred
+    in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~composed_request_of:(fun ~attempt ->
+          if attempt = 0 then Driver.Scope_probe_only
+          else Driver.Composed { transmitted_bytes = 20 })
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          let err = if String.equal runtime_id primary then dated_429 else server_503 in
+          attempt_without_effect (Error err) None)
+        [ primary; other ]
+    in
+    Alcotest.(check bool) "keep the sent turn's failure" true (result = Error server_503);
+    Alcotest.(check int) "do not defer checkpoint once a later candidate sent the turn" 0
+      (List.length !deferred));
+  (* 4. Connection_not_opened guard: a plain DNS/connect failure on the only
+        callable candidate keeps its own stall restart (From_admitted_input)
+        and same-path retry (From_runtime_retry) instead of waiting on another
+        account's 300s stated reset. *)
+  with_quota_lane_rests_reset (fun () ->
+    note_shared_reset_ahead ();
+    let operation_id = Keeper_operation_id.of_string "kmsg-dns-admitted" |> Result.get_ok in
+    let deferred = ref [] and restarts = ref 0 in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint
+           { operation_id
+           ; start = Driver.From_admitted_input { on_input_restart = (fun () -> incr restarts; true) }
+           })
+        deferred
+    in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          if String.equal runtime_id other
+          then attempt_without_effect (Error dns_failure) None
+          else unexpected_candidate runtime_id)
+        [ other; primary ]
+    in
+    Alcotest.(check bool) "DNS failure remains visible" true (result = Error dns_failure);
+    Alcotest.(check int) "From_admitted_input still restarts after DNS failure" 1 !restarts;
+    Alcotest.(check int) "From_admitted_input does not defer onto waiting sibling" 0
+      (List.length !deferred));
+  with_quota_lane_rests_reset (fun () ->
+    note_shared_reset_ahead ();
+    let operation_id = Keeper_operation_id.of_string "kmsg-dns-retry" |> Result.get_ok in
+    let deferred = ref [] in
+    let retry_deferral =
+      collecting_deferral
+        (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+        deferred
+    in
+    let result =
+      Driver.For_testing.attempt_runtime_candidates
+        ~walk_owner:(Driver.Fleet_keeper_turn test_fleet_turn)
+        ~runtime_id:"quota_lane" ~runtime_id_of:Fun.id ~retry_deferral
+        ~emit_runtime_manifest:(fun ?status:_ ?decision:_ _ -> ())
+        ~run_attempt:(fun ~idx:_ ~runtime_id _ ->
+          if String.equal runtime_id other
+          then attempt_without_effect (Error dns_failure) None
+          else unexpected_candidate runtime_id)
+        [ other; primary ]
+    in
+    Alcotest.(check bool) "DNS failure remains visible on retry" true (result = Error dns_failure);
+    match !deferred with
+    | [ lane ] ->
+      Alcotest.(check string) "From_runtime_retry resumes on the connect-failed path, not the 300s waiting sibling"
+        other lane.Driver.next_runtime_id;
+      Alcotest.(check (list string)) "no forced waiting sibling tail" [] lane.later_runtime_ids
+    | _ -> Alcotest.fail "expected same-path deferral on connect-failed candidate")
 ;;
 
 let test_a_walk_leaves_a_candidate_uncalled_before_its_stated_reset () =
@@ -11550,6 +11942,19 @@ let () =
             `Quick test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates;
           Alcotest.test_case "a walk whose every candidate waits calls nothing (K3)" `Quick
             test_k3_walk_whose_every_candidate_waits_calls_nothing;
+          Alcotest.test_case "a wait during a probe preserves the earliest checkpoint retry" `Quick
+            test_wait_during_probe_resumes_on_the_first_available_path;
+          Alcotest.test_case "a probe's dated 402 preserves the pending checkpoint" `Quick
+            (test_probe_retry_after ~refusal:(Agent_core.Error.Api
+               (Agent_core.Retry.PaymentRequired
+                  { status = 402; retry_after = Some 60.; message = "payment" })));
+          Alcotest.test_case "a probe's dated 429 preserves the pending checkpoint" `Quick
+            (test_probe_retry_after ~refusal:(Agent_core.Error.Api
+               (Agent_core.Retry.RateLimited { retry_after = Some 60.; message = "limit" })));
+          Alcotest.test_case "a probe wait can elapse while its failure is reported" `Quick
+            test_probe_wait_expires_while_reporting;
+          Alcotest.test_case "an unsent final candidate keeps earlier and waiting-rest waits" `Quick
+            test_unsent_final_candidate_keeps_earlier_and_waiting_rest_waits;
           Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick
             test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback;
           Alcotest.test_case "a waiting candidate is not a remaining candidate" `Quick
@@ -11637,6 +12042,8 @@ let () =
             test_other_outcomes_send_no_smallest_request_and_note_nothing;
           Alcotest.test_case "a quota hint that names no time is recorded as observed" `Quick
             test_a_quota_hint_that_names_no_time_is_recorded_as_observed;
+          Alcotest.test_case "a wait learned during a check leaves another account callable" `Quick
+            test_a_wait_learned_during_check_leaves_another_account_callable;
           Alcotest.test_case "a deferred suffix waits only while its walk head rests" `Quick
             test_a_deferred_suffix_waits_only_while_its_walk_head_rests;
           Alcotest.test_case "short provider wait keeps a later throttle" `Quick

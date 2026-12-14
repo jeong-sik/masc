@@ -97,6 +97,16 @@ val note_succeeded : scope:scope -> unit
     window is left alone: one call succeeding inside it does not make the
     provider's answer about a time untrue. *)
 
+type payment_observation
+
+val observed_payment : scope:scope -> now:float -> payment_observation option
+(** The live observation of an HTTP 402 without a reset. A usage read,
+    provider quota or stated reset never qualifies. *)
+
+val payment_answered : payment_observation -> unit
+(** Retire only this observation when a small request answers. A newer
+    observation on the same account belongs to its own request. *)
+
 val is_exhausted : scope:scope -> now:float -> bool
 (** Whether ordering should hold [scope] back at [now] — a stated window or
     an observation whose rest has not passed.  This is what {!demote_order}

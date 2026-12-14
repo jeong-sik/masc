@@ -34,6 +34,24 @@ let note_answered ~scope =
 let refused ~scope =
   Stdlib.Mutex.protect mu (fun () -> Hashtbl.find_opt refusals scope)
 
+let resolve_probe ~scope ~observed change =
+  let changed =
+    Stdlib.Mutex.protect mu (fun () ->
+      match Hashtbl.find_opt refusals scope with
+      | Some current when current == observed ->
+        change ();
+        true
+      | Some _ | None -> false)
+  in
+  if changed then Runtime_candidate_backpressure.notify_rest_recorded ()
+
+let probe_answered ~scope observed =
+  resolve_probe ~scope ~observed (fun () -> Hashtbl.remove refusals scope)
+
+let probe_refused ~scope ~at observed =
+  resolve_probe ~scope ~observed (fun () ->
+    Hashtbl.replace refusals scope (Every_request_refused, at))
+
 let refused_at ~scope =
   match refused ~scope with
   | Some ((Credential_rejected | Every_request_refused), at) -> Some at

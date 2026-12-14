@@ -643,12 +643,32 @@ let failure_certainty ~dispatch error =
     | Agent_core.Error.Provider (Llm_provider.Error.RateLimit _ | HardQuota _
         | CapacityExhausted _ | AuthError _ | AuthorizationError _ | ServerError _
         | NotFound _ | InvalidRequest _ | EmptyCompletion _) -> Definite_refusal
+    | Agent_core.Error.Internal_carried _ ->
+      (match Keeper_internal_error.carried_masc_internal_error error with
+       | Some (Keeper_internal_error.Provider_paths_waiting _) -> Before_dispatch
+       | Some
+           ( Keeper_internal_error.Official_client_recovery_required _
+           | Runtime_exhausted _
+           | Resumable_cli_session _
+           | Accept_rejected _
+           | Internal_unhandled_exception _
+           | Internal_bridge_exception _
+           | Internal_contract_rejected _
+           | Incomplete_tool_transcript _
+           | Terminal_effect_failed _
+           | Provider_attempt_effect_fenced _
+           | Tool_correction_lost _
+           | Host_stopped_turn _
+           | Runtime_connection_closed _
+           | Receipt_persistence_failed _
+           | Gate_replay_repair_required _ )
+       | None -> Outcome_unknown)
     | Agent_core.Error.Provider (InvalidConfig _ | ParseError _
         | UnknownVariant _ | ProviderUnavailable _ | NetworkError _ | Connect_failed _
         | Timeout _
         | ProviderTerminal _ | ProviderReportedError _ | ProviderWireError _)
     | Agent_core.Error.Agent _ | Mcp _ | Config _ | Serialization _ | Io _
-    | Orchestration _ | Media _ | Internal _ | Internal_carried _ -> Outcome_unknown
+    | Orchestration _ | Media _ | Internal _ -> Outcome_unknown
 
 type execution_policy = Ordinary_review | Retained_original
 

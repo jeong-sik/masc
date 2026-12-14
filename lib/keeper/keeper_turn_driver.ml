@@ -205,11 +205,12 @@ let same_path_basis_label = function
    none: both are [Not_composed]. *)
 type composed_request =
   | Composed of { transmitted_bytes : int }
+  | Scope_probe_only
   | Not_composed
 
 let composed_request_to_string = function
   | Composed { transmitted_bytes } -> string_of_int transmitted_bytes
-  | Not_composed -> "not_composed"
+  | Scope_probe_only | Not_composed -> "not_composed"
 ;;
 
 (* The candidate error a runtime walk returns as the lane's error, together
@@ -922,6 +923,12 @@ let read_runtime_usage_after_account_refusal runtime =
     ()
 ;;
 
+(* Only a walk which never sent the input can resume from its original
+   checkpoint after a scope check. The held checks are in reverse order. *)
+type 'candidate turn_dispatch =
+  | Turn_not_sent of ('candidate * float) list
+  | Turn_may_have_been_sent
+
 type 'candidate attempt_owner =
   { attempted : 'candidate
   ; attempt_runtime_id : string
@@ -1049,6 +1056,7 @@ let attempt_runtime_candidates
   let rec loop
       ~(observed_overflow : lane_terminal_error option)
       ~(untried : untried_progress)
+      ~turn_dispatch
       idx
     = function
     | [] ->
@@ -1060,8 +1068,8 @@ let attempt_runtime_candidates
               (Printf.sprintf
                  "runtime lane %S exhausted all candidates"
                  runtime_id)))
-    | candidate :: rest -> attempt ~observed_overflow ~untried idx candidate rest
-  and attempt ~observed_overflow ~untried idx candidate rest =
+    | candidate :: rest -> attempt ~observed_overflow ~untried ~turn_dispatch idx candidate rest
+  and attempt ~observed_overflow ~untried ~turn_dispatch idx candidate rest =
     (* A candidate inside a stated wait is not one the walk can go on to
        (K2): counted as remaining, it would make this attempt give up a busy
        account at once for a sibling the walk then does not call. *)
@@ -1119,10 +1127,6 @@ let attempt_runtime_candidates
     let clear_answered_candidate_evidence () =
       observe_standing (Runtime_candidate_standing.Answered { started_at = Some started_at })
     in
-    let _, _, _, dispatch = attempt in
-    (match dispatch with
-     | Keeper_attempt_dispatch.Dispatched -> dispatched_seen := true
-     | Rejected_before_dispatch -> ());
     (match attempt with
      | Ok value, _checkpoint_after, _effect_disposition, _dispatch ->
        emit_runtime_manifest
@@ -1136,6 +1140,14 @@ let attempt_runtime_candidates
        then clear_answered_candidate_evidence ();
        Ok value
      | Error error, checkpoint_after, effect_disposition, dispatch ->
+       let last_composed_request = composed_request_of ~attempt:idx in
+       (* The provider received a scope check, but no turn input. Keep
+          the next candidate's preparation failure eligible for recovery. *)
+       (match dispatch, last_composed_request with
+        | Keeper_attempt_dispatch.Dispatched, (Composed _ | Not_composed) ->
+          dispatched_seen := true
+        | Keeper_attempt_dispatch.Dispatched, Scope_probe_only
+        | Rejected_before_dispatch, (Composed _ | Scope_probe_only | Not_composed) -> ());
        emit_runtime_manifest
          ~status:"failed"
          ~decision:(runtime_failed_decision ~idx ~runtime_id:attempt_runtime_id error)
@@ -1189,6 +1201,17 @@ let attempt_runtime_candidates
            ~has_backup_candidates:(not is_last)
            ~boundary:Keeper_runtime_failure_route.Agent_core_execution
            error
+       in
+       (* A scope check can answer while another attempt records a wait.
+          This wait refused the turn locally. Both error observers need to
+          distinguish it from a refusal sent back by the probe itself. *)
+       let dispatch =
+         match route, last_composed_request with
+         | Keeper_runtime_failure_route.Wait_for_stated_release _, Scope_probe_only ->
+           Keeper_attempt_dispatch.Rejected_before_dispatch
+         | Wait_for_stated_release _, (Not_composed | Composed _)
+         | ( (Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _)
+           , (Scope_probe_only | Not_composed | Composed _) ) -> dispatch
        in
        let record_route_evidence () =
         match route with
@@ -1393,12 +1416,66 @@ let attempt_runtime_candidates
           the rest recorded before the read, and then ends as cancelled. In
           a fiber the report runs shielded from that cancellation, so a report
           that suspends cannot raise a new [Cancelled] over the original. *)
-       let error, route =
+       (* Capture the time before reporting. The callback may outlive a
+          short wait. A release already past makes a retry claimable now,
+          without discarding its checkpoint or starting the wait again. *)
+       let observed_at = Unix.gettimeofday () in
+       let check_release route =
+         let module Route = Keeper_runtime_failure_route in
+         match route, last_composed_request with
+         | ( Route.Wait_for_stated_release { release_at; _ }
+           , (Scope_probe_only | Composed _ | Not_composed) ) ->
+           Some release_at
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Rate_limited
+                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
+               ; retry_after = Some delay
+               }
+           , Scope_probe_only ) ->
+           let until =
+             Runtime_candidate_standing.stated_until ~now:observed_at
+               ~quota_scope_of:(fun _ -> attempt_quota_scope)
+               ~candidate_backpressure_of:(fun _ -> attempt_candidate_backpressure)
+               candidate in
+           Some (Option.value until ~default:(observed_at +. delay))
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Rate_limited
+                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
+               ; retry_after = Some _
+               }
+           , (Composed _ | Not_composed) )
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Rate_limited
+                   | Route.Hard_quota (Route.Payment_refused | Route.Provider_quota_refused) )
+               ; retry_after = None
+               }
+           , (Scope_probe_only | Composed _ | Not_composed) )
+         | ( Route.Retry_after_observed
+               { retry_class =
+                   ( Route.Provider_capacity
+                   | Route.Empty_completion _
+                   | Route.Server_error
+                   | Route.Network_transient
+                   | Route.Connection_not_opened
+                   | Route.Provider_timeout
+                   | Route.Local_admission_timeout )
+               ; retry_after = Some _ | None
+               }
+           , (Scope_probe_only | Composed _ | Not_composed) )
+         | ( (Route.Rotate_now _ | Route.Exhausted_visible_alive _)
+           , (Scope_probe_only | Composed _ | Not_composed) ) ->
+           None
+       in
+       let error, route, check_wait =
          match record_route_evidence () with
          | () ->
            let error, route = promote_usage_confirmed_403 () in
+           let release = check_release route in
            report_attempt_error error ();
-           error, route
+           error, route, release
          | exception (Eio.Cancel.Cancelled _ as cancelled) ->
            let backtrace = Printexc.get_raw_backtrace () in
            (match Fs_compat.execution_context () with
@@ -1475,15 +1552,20 @@ let attempt_runtime_candidates
          else true
        in
        let error_is_retryable =
-         lane_should_retry
-           ~is_last
-           ~allow_retry:true
-           ~allow_accept_no_progress_retry
-           error
+         match route with
+         | Keeper_runtime_failure_route.Wait_for_stated_release _ ->
+           (* This candidate came under a wait during its scope check.
+              The rest of the walk still has its own eligibility. *)
+           not is_last
+         | Keeper_runtime_failure_route.Retry_after_observed _
+         | Keeper_runtime_failure_route.Rotate_now _
+         | Keeper_runtime_failure_route.Exhausted_visible_alive _ ->
+           lane_should_retry
+             ~is_last
+             ~allow_retry:true
+             ~allow_accept_no_progress_retry
+             error
        in
-       (* Read once the attempt has ended, so it is that attempt's last
-          composition and an overflow kept for a later report keeps it. *)
-       let last_composed_request = composed_request_of ~attempt:idx in
        let observed_overflow =
          match observed_overflow with
          | Some _ -> observed_overflow
@@ -1625,6 +1707,21 @@ let attempt_runtime_candidates
              }
          | None -> ()
        in
+       let next_turn_dispatch =
+         match turn_dispatch, check_wait with
+         | Turn_may_have_been_sent, (Some _ | None) -> Turn_may_have_been_sent
+         | Turn_not_sent earlier, Some until ->
+           Turn_not_sent ((candidate, until) :: earlier)
+         | Turn_not_sent _, None ->
+           (match last_composed_request, dispatch with
+            | Scope_probe_only, (Keeper_attempt_dispatch.Dispatched | Rejected_before_dispatch)
+            | (Not_composed | Composed _), Keeper_attempt_dispatch.Rejected_before_dispatch ->
+              turn_dispatch
+            | (Not_composed | Composed _), Keeper_attempt_dispatch.Dispatched ->
+              if Keeper_runtime_failure_route.route_connection_not_opened route
+              then turn_dispatch
+              else Turn_may_have_been_sent)
+       in
        (* The lane has no candidate left to call: an overflow seen anywhere
           in the rotation outranks this candidate's error so the failure
           route and blocker report the deterministic capacity bound. Cascade
@@ -1633,8 +1730,26 @@ let attempt_runtime_candidates
          match observed_overflow with
          | Some overflow -> lane_terminal { overflow with held }
          | None ->
-           defer_to_the_failed_path ();
-           lane_terminal { (this_candidate error) with held }
+           (match next_turn_dispatch, callable_rest with
+            | Turn_not_sent checked_waits, []
+              when (not (tool_results_saved ()))
+                   && not (Keeper_runtime_failure_route.route_connection_not_opened route) ->
+              (match List.rev_append checked_waits waiting_rest with
+               | (first, until) :: later ->
+                 let probe_failure =
+                   match route with
+                   | Keeper_runtime_failure_route.Wait_for_stated_release _ -> None
+                   | Retry_after_observed _ | Rotate_now _ | Exhausted_visible_alive _ ->
+                     Some { (this_candidate error) with held }
+                 in
+                 wait_for_release ?probe_failure ~idx first until later
+               | [] ->
+                 defer_to_the_failed_path ();
+                 lane_terminal { (this_candidate error) with held })
+            | Turn_not_sent _, ([] | _ :: _)
+            | Turn_may_have_been_sent, ([] | _ :: _) ->
+              defer_to_the_failed_path ();
+              lane_terminal { (this_candidate error) with held })
        in
        if not request_retry_admitted
        then lane_terminal (this_candidate error)
@@ -1658,7 +1773,8 @@ let attempt_runtime_candidates
        else if retry_admitted && error_is_retryable
        then (
          match callable_rest, waiting_rest with
-         | _ :: _, _ | [], [] -> loop ~observed_overflow ~untried (idx + 1) rest
+         | _ :: _, _ | [], [] ->
+           loop ~observed_overflow ~untried ~turn_dispatch:next_turn_dispatch (idx + 1) rest
          | [], (_ :: _ as waiting) ->
            (* K5: every candidate left is inside a stated wait, so this
               candidate ends the walk as its last candidate would. [is_last]
@@ -1729,16 +1845,8 @@ let attempt_runtime_candidates
             defer_to_the_failed_path ()
           | false, (Untried_attempted | No_untried_attempted), _ -> ());
          lane_terminal (this_candidate terminal_error)))
-  in
-  (* RFC-provider-path-rest §6.1 (K1, K3): a candidate inside a stated wait
-     goes behind the ones that can be called. When every candidate of the walk
-     is inside a wait its provider stated (K3), end the walk without calling
-     any candidate, returning [Provider_paths_waiting] dated to the earliest
-     stated release with every waiting candidate recorded in [held]. *)
-  match split_by_stated_wait candidates with
-  | [], [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted 0 []
-  | [], ((first_candidate, first_until) :: rest_waiting as waiting) ->
+  and wait_for_release ?probe_failure ~idx first_candidate first_until rest_waiting =
+    let waiting = (first_candidate, first_until) :: rest_waiting in
     let waiting_on, earliest =
       List.fold_left
         (fun ((_, earliest) as best) (candidate, until) ->
@@ -1748,41 +1856,12 @@ let attempt_runtime_candidates
         (runtime_id_of first_candidate, first_until)
         rest_waiting
     in
-    let held =
-      List.map
-        (fun (candidate, until) ->
-           { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
-           ; until
-           })
-        waiting
-    in
     let k3_error =
       core_error_of_masc_internal_error
         (Provider_paths_waiting { runtime_id = waiting_on; release_at = earliest })
     in
-    Log.Keeper.info
-      ?keeper_name:(keeper_name_of_walk_owner walk_owner)
-      "runtime lane %S waits without calling any candidate: all %d candidate(s) \
-       wait for the time their provider stated (earliest %.0f on %s): %s"
-      runtime_id
-      (List.length waiting)
-      earliest
-      waiting_on
-      (String.concat
-         ","
-         (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
-    emit_runtime_manifest
-      ~status:"provider_paths_waiting"
-      ~decision:
-        (`Assoc
-          [ "waiting_on", `String waiting_on
-          ; "release_at", `Float earliest
-          ; "held_count", `Int (List.length waiting)
-          ])
-      Keeper_runtime_manifest.Runtime_routed;
-    (* Preserve a direct chat retry that resumed from a saved checkpoint:
-       no request was sent, so the checkpoint must not be dropped while the
-       walk waits for its earliest stated release. *)
+    (* Neither an entry wait nor a wait learned during a scope check sent
+       the turn. Preserve a resumed checkpoint until the earliest release. *)
     (match retry_deferral with
      | Some
          { continuation =
@@ -1806,7 +1885,7 @@ let attempt_runtime_candidates
          ~status:"deferred_same_path"
          ~decision:
            (`Assoc
-             [ "idx", `Int 0
+             [ "idx", `Int idx
              ; "runtime_id", `String waiting_on
              ; "operation_id", `String (Keeper_operation_id.to_string operation_id)
              ; "route", `String "wait_for_stated_release:provider_paths_waiting"
@@ -1831,20 +1910,60 @@ let attempt_runtime_candidates
          ; on_deferred = _
          }
      | None -> ());
-    lane_terminal
-      { origin_runtime_id = waiting_on
-      ; origin_attempt = 0
-      ; lane_error = k3_error
-      ; checkpoint_after = None
-      ; last_composed_request = Not_composed
-      ; held
-      }
+    match probe_failure with
+    | Some terminal -> lane_terminal terminal
+    | None ->
+      let held =
+        List.map
+          (fun (candidate, until) ->
+             { Keeper_runtime_walk_evidence.runtime_id = runtime_id_of candidate
+             ; until
+             })
+          waiting
+      in
+      Log.Keeper.info
+        ?keeper_name:(keeper_name_of_walk_owner walk_owner)
+        "runtime lane %S holds the turn: all %d remaining candidate(s) \
+         wait for the time their provider stated (earliest %.0f on %s): %s"
+        runtime_id
+        (List.length waiting)
+        earliest
+        waiting_on
+        (String.concat
+           ","
+           (List.map (fun (candidate, _) -> runtime_id_of candidate) waiting));
+      emit_runtime_manifest
+        ~status:"provider_paths_waiting"
+        ~decision:
+          (`Assoc
+            [ "waiting_on", `String waiting_on
+            ; "release_at", `Float earliest
+            ; "held_count", `Int (List.length waiting)
+            ])
+        Keeper_runtime_manifest.Runtime_routed;
+      lane_terminal
+        { origin_runtime_id = waiting_on
+        ; origin_attempt = idx
+        ; lane_error = k3_error
+        ; checkpoint_after = None
+        ; last_composed_request = Not_composed
+        ; held
+        }
+  in
+  (* RFC-provider-path-rest §6.1 (K1, K3). At entry a lane with no callable
+     candidate waits for the earliest stated release without making a call. *)
+  match split_by_stated_wait candidates with
+  | [], [] ->
+    loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 []
+  | [], (first_candidate, first_until) :: rest_waiting ->
+    wait_for_release ~idx:0 first_candidate first_until rest_waiting
   | (_ :: _ as callable), [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted 0 callable
+    loop ~observed_overflow:None ~untried:No_untried_attempted ~turn_dispatch:(Turn_not_sent []) 0 callable
   | (_ :: _ as callable), (_ :: _ as waiting) ->
     loop
       ~observed_overflow:None
       ~untried:No_untried_attempted
+      ~turn_dispatch:(Turn_not_sent [])
       0
       (callable @ List.map fst waiting)
 
@@ -2742,7 +2861,7 @@ let run_named
   (* Each walk attempt's last Keeper composition, by walk attempt index: the
      lane's terminal error names the request its candidate composed last
      (RFC-0521 §4.3). Only the Agent Core attempt below writes it. *)
-  let composed_bytes_by_attempt : (int, int) Hashtbl.t = Hashtbl.create 4 in
+  let composition_by_attempt : (int, composed_request) Hashtbl.t = Hashtbl.create 4 in
   (* Sequential candidate attempt loop. On failure we record a manifest row and
      move to the next candidate; on success we record completion and return. *)
   attempt_runtime_candidates
@@ -2755,9 +2874,7 @@ let run_named
     ?on_attempt_error:on_runtime_attempt_error
     ?on_lane_terminal_error:on_runtime_lane_terminal_error
     ~composed_request_of:(fun ~attempt ->
-      match Hashtbl.find_opt composed_bytes_by_attempt attempt with
-      | Some transmitted_bytes -> Composed { transmitted_bytes }
-      | None -> Not_composed)
+      Option.value (Hashtbl.find_opt composition_by_attempt attempt) ~default:Not_composed)
     ~on_attempt_context:(fun ~has_remaining_candidates ->
       current_has_remaining_candidates := has_remaining_candidates)
     ~allow_retry:(fun ~runtime_id:attempt_runtime_id ~attempt error ->
@@ -3030,13 +3147,9 @@ let run_named
       let eager_request_images = match native_runtime, goal_blocks with
         | None, Some blocks -> blocks
         | None, None | Some _, (Some _ | None) -> [] in
-      (* Shadows the caller's inputs with this candidate's dispatch view; the
-         originals stay bound above for the next candidate's own projection. *)
-      let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
-          ; attempt_initial_messages = initial_messages
-          ; attempt_agent_core_checkpoint = agent_core_checkpoint
-          ; attempt_replay_prefix_projection = replay_prefix_projection
-          } =
+      (* Official clients admit their own view at entry. An API attempt
+         must first learn whether it will send the full turn at all. *)
+      let admit_input () =
         match native_runtime with
         | Some _ ->
           Keeper_turn_media.canonical ~goal_blocks ~initial_messages ~agent_core_checkpoint
@@ -3212,22 +3325,21 @@ let run_named
           ~fallback_enable_thinking:enable_thinking
           ()
       in
-      let official_argument_source =
-        match runtime.Runtime_instance.execution with
-        | Runtime_execution.Agent_core _ -> None
-        | Codex_app_server _ | Claude_code _ | Acp _ ->
+      let official_input () =
+        let input = admit_input () in
+        let argument_source =
           Keeper_official_client_host.create_argument_source
             ~base_path ~keeper_name ~seed:argument_demotion_seed
-            ~replay_prefix:replay_prefix_projection
+            ~replay_prefix:input.attempt_replay_prefix_projection
             ~turn_start:(Eio.Lazy.force official_client_turn_boundary)
+        in
+        Log.Keeper.info ~keeper_name
+          "model input references runtime=%s context_owner=official_client argument_source_available=%b"
+          attempt_runtime_id
+          (Option.is_some argument_source);
+        input.attempt_goal_blocks, input.attempt_initial_messages,
+        input.attempt_agent_core_checkpoint, argument_source
       in
-      (match runtime.Runtime_instance.execution with
-       | Runtime_execution.Agent_core _ -> ()
-       | Codex_app_server _ | Claude_code _ | Acp _ ->
-         Log.Keeper.info ~keeper_name
-           "model input references runtime=%s context_owner=official_client argument_source_available=%b"
-           attempt_runtime_id
-           (Option.is_some official_argument_source));
       let guidance_entry = ref false in
       let on_guidance_prepared () =
         let open Result.Syntax in
@@ -3239,6 +3351,9 @@ let run_named
         else result in
       match runtime.Runtime_instance.execution with
       | Runtime_execution.Codex_app_server config ->
+        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
+          official_input ()
+        in
         let ( reset_model_input_observation
             , on_model_input_window_observation
             , record_transmitted_model_input
@@ -3427,6 +3542,9 @@ let run_named
         , fence_if_streamed_user_text codex_attempt.outcome.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence codex_attempt.outcome ~finalized:codex_result )
       | Runtime_execution.Acp config ->
+        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
+          official_input ()
+        in
         let pending_history = ref None in
         let ( reset_model_input_observation
             , on_model_input_window_observation
@@ -3569,6 +3687,9 @@ let run_named
         , fence_if_streamed_user_text acp_attempt.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence acp_attempt ~finalized:acp_result )
       | Runtime_execution.Claude_code config ->
+        let goal_blocks, initial_messages, agent_core_checkpoint, official_argument_source =
+          official_input ()
+        in
         let ( reset_model_input_observation
             , on_model_input_window_observation
             , record_transmitted_model_input
@@ -3738,7 +3859,6 @@ let run_named
         , fence_if_streamed_user_text claude_attempt.effect_disposition
         , Keeper_official_client_attempt.dispatch_evidence claude_attempt ~finalized:claude_result )
       | Runtime_execution.Agent_core sealed ->
-       let request_input = Eio.Lazy.force continuity in
        Keeper_turn_account.with_call_slot
          ~has_remaining_candidates:!current_has_remaining_candidates
          ~runtime
@@ -3895,6 +4015,75 @@ let run_named
               }
             | (None, _, _ | Some _, Some _, _ | Some _, None, Tool_verdict) -> None
           in
+          (* Check an unexplained refusal or an observed 402 without a reset
+             before assembling this turn. Respect a provider wait learned
+             during the check (RFC-provider-path-rest §6.1 K1). *)
+          Keeper_scope_probe.around_attempt
+            ~now:Unix.gettimeofday
+            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
+            ~candidate:runtime.candidate_backpressure
+            ~waiting_error:(fun ~release_at ->
+              Keeper_internal_error.core_error_of_masc_internal_error
+                (Provider_paths_waiting { runtime_id = attempt_runtime_id; release_at }))
+            ~probe:(fun () ->
+              let outcome =
+                Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
+              in
+              emit_runtime_manifest ~status:"probed"
+                ~decision:
+                  (`Assoc
+                    [ "routing_action", `String "smallest_request_sent"
+                    ; "runtime_id", `String attempt_runtime_id
+                    ; "routing_reason", `String (Keeper_scope_probe.outcome_label outcome)
+                    ])
+                Keeper_runtime_manifest.Runtime_routed;
+              outcome)
+            ~error_of:(fun (result, _, _, _) ->
+              match result with
+              | Ok (_ : named_run_result) -> None
+              | Error error -> Some error)
+            ~skipped:(fun error ->
+              Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
+              (* The provider saw the probe. The native turn never began,
+                 so it has no execution journal to read. A wait learned by
+                 another attempt during the probe rejects this attempt before
+                 dispatching the turn. *)
+              Hashtbl.replace composition_by_attempt idx Scope_probe_only;
+              Option.iter (fun observe -> observe Request_observation.Not_dispatched)
+                on_request_evidence;
+              let dispatch =
+                match Keeper_internal_error.carried_masc_internal_error error with
+                | Some (Keeper_internal_error.Provider_paths_waiting _) ->
+                  Keeper_attempt_dispatch.Rejected_before_dispatch
+                | Some
+                    ( Keeper_internal_error.Official_client_recovery_required _
+                    | Runtime_exhausted _
+                    | Resumable_cli_session _
+                    | Accept_rejected _
+                    | Internal_unhandled_exception _
+                    | Internal_bridge_exception _
+                    | Internal_contract_rejected _
+                    | Incomplete_tool_transcript _
+                    | Terminal_effect_failed _
+                    | Provider_attempt_effect_fenced _
+                    | Tool_correction_lost _
+                    | Host_stopped_turn _
+                    | Runtime_connection_closed _
+                    | Receipt_persistence_failed _
+                    | Gate_replay_repair_required _ )
+                | None -> Keeper_attempt_dispatch.Dispatched
+              in
+              ( Error error
+              , None
+              , Keeper_provider_attempt_effect.No_effect_observed
+              , dispatch ))
+            ~send:(fun () ->
+          let { Keeper_turn_media.attempt_goal_blocks = goal_blocks
+              ; attempt_initial_messages = initial_messages
+              ; attempt_agent_core_checkpoint = agent_core_checkpoint
+              ; attempt_replay_prefix_projection = replay_prefix_projection
+              } = admit_input () in
+          let request_input = Eio.Lazy.force continuity in
           let try_provider_ctx : Keeper_turn_driver_try_provider.try_provider_ctx =
             { runtime_id = attempt_runtime_id
             ; request_runtime_id = active_id
@@ -4052,7 +4241,7 @@ let run_named
             ; on_response_observed_model_input
             ; on_request_composed =
                 (fun ~transmitted_bytes ->
-                   Hashtbl.replace composed_bytes_by_attempt idx transmitted_bytes)
+                   Hashtbl.replace composition_by_attempt idx (Composed { transmitted_bytes }))
             ; event_bus
             ; runtime_manifest_context
             ; runtime_manifest_append
@@ -4060,39 +4249,6 @@ let run_named
             ; seq_ref
             }
           in
-          (* After a refusal without a reason, the scope's next attempt
-             sends the smallest request before this turn's, and sends this
-             turn's only when that one is not refused the same way (RFC
-             quotas-says-who-works-what-is-usable-and-when-limits-free §4 Q1). *)
-          Keeper_scope_probe.around_attempt
-            ~now:Unix.gettimeofday
-            ~scope:(Runtime_instance.quota_scope_of_runtime runtime)
-            ~probe:(fun () ->
-              let outcome =
-                Keeper_scope_probe.probe ~sw ~net ~provider:runtime.provider.id provider_config
-              in
-              emit_runtime_manifest ~status:"probed"
-                ~decision:
-                  (`Assoc
-                    [ "routing_action", `String "smallest_request_sent"
-                    ; "runtime_id", `String attempt_runtime_id
-                    ; "routing_reason", `String (Keeper_scope_probe.outcome_label outcome)
-                    ])
-                Keeper_runtime_manifest.Runtime_routed;
-              outcome)
-            ~error_of:(fun (result, _, _, _) ->
-              match result with
-              | Ok (_ : named_run_result) -> None
-              | Error error -> Some error)
-            ~skipped:(fun error ->
-              Option.iter (fun consume -> consume ()) on_deferred_runtime_consumed;
-              (* The provider saw the smallest request, and [error] is its
-                 answer: dispatched, though the turn's request was not. *)
-              ( Error error
-              , None
-              , Keeper_provider_attempt_effect.No_effect_observed
-              , Keeper_attempt_dispatch.Dispatched ))
-            ~send:(fun () ->
           (match on_guidance_prepared () with
            | Error error -> Error error, None, Keeper_provider_attempt_effect.No_effect_observed,
                Keeper_attempt_dispatch.Rejected_before_dispatch

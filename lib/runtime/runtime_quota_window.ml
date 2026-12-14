@@ -134,6 +134,29 @@ let live_entry ~scope ~now =
       None
     end
 
+type payment_observation = scope * window
+
+let observed_payment ~scope ~now =
+  Stdlib.Mutex.protect mu (fun () ->
+    match live_entry ~scope ~now with
+    | Some (Observed { cause = Refused Payment_refused; _ } as entry) ->
+      Some (scope, entry)
+    | Some (Observed { cause = Refused Provider_quota_refused | Usage_read; _ })
+    | Some (Until _) | None -> None)
+
+let payment_answered (scope, observed) =
+  (* A sibling may have recorded another refusal, even of the same kind,
+     while the request was on the wire. Each write installs a fresh entry. *)
+  let cleared =
+    Stdlib.Mutex.protect mu (fun () ->
+      match Hashtbl.find_opt windows scope with
+      | Some current when current == observed ->
+        Hashtbl.remove windows scope;
+        true
+      | Some _ | None -> false)
+  in
+  if cleared then Runtime_candidate_backpressure.notify_rest_recorded ()
+
 let active_until ~scope ~now =
   Stdlib.Mutex.protect mu (fun () ->
     match live_entry ~scope ~now with

@@ -8213,6 +8213,52 @@ let recorded_walk ?allow_retry ?retry_deferral ?on_lane_terminal_error outcomes 
   !attempts, result
 ;;
 
+let test_wait_during_probe_resumes_on_the_first_available_path () =
+  let primary = "shared_a.test_model" and other = "other.test_model" in
+  let check_wait candidates expected tail delay =
+    with_quota_lane_rests_reset (fun () ->
+      let now = Unix.gettimeofday () in
+      let operation_id = Keeper_operation_id.of_string "kmsg-probe-wait" |> Result.get_ok in
+      let deferred = ref [] in
+      let retry_deferral =
+        collecting_deferral
+          (Driver.Resume_operation_checkpoint { operation_id; start = Driver.From_runtime_retry })
+          deferred
+      in
+      let checked runtime_id =
+        let release_at = now +. 600. in
+        Runtime_quota_window.note_exhausted ~scope:(shared_quota_scope ())
+          ~source:Payment_refused ~resets_at:release_at;
+        Runtime_quota_window.note_exhausted
+          ~scope:(Option.get (Runtime.quota_scope_of_runtime_id other))
+          ~source:Provider_quota_refused ~resets_at:(now +. 60.);
+        Error (Keeper_internal_error.core_error_of_masc_internal_error
+                 (Provider_paths_waiting { runtime_id; release_at }))
+      in
+      let attempts, result = recorded_walk ~retry_deferral checked candidates in
+      Alcotest.(check (list string)) "only the first account was checked" [primary] attempts;
+      (match result with
+       | Error e ->
+         (match Driver.classify_masc_internal_error e with
+          | Some (Driver.Provider_paths_waiting { runtime_id; release_at }) ->
+            Alcotest.(check string) "earliest runtime" expected runtime_id;
+            Alcotest.(check (float 0.001)) "earliest release" (now +. delay) release_at
+          | _ -> Alcotest.fail "lost the provider wait")
+       | Ok _ -> Alcotest.fail "no path was ready");
+      match !deferred with
+      | [lane] ->
+        Alcotest.(check string) "resume the saved operation" expected lane.Driver.next_runtime_id;
+        Alcotest.(check (list string)) "keep remaining paths" tail lane.later_runtime_ids;
+        (match Masc.Keeper_direct_runtime_continuation.For_testing.retry_start ~now lane with
+         | After_path_rest at ->
+           Alcotest.(check (float 0.001)) "retry follows earliest release" (now +. delay) at
+         | _ -> Alcotest.fail "expected a deferred restart")
+      | _ -> Alcotest.fail "resume the checkpoint exactly once")
+  in
+  check_wait [primary] primary [] 600.;
+  check_wait [primary; other] other [primary] 60.
+;;
+
 let test_a_walk_leaves_a_candidate_uncalled_before_its_stated_reset () =
   with_quota_lane_rests_reset (fun () ->
     note_shared_reset_ahead ();
@@ -11583,6 +11629,8 @@ let () =
             `Quick test_a_walk_that_cannot_retry_still_hands_its_suffix_to_waiting_candidates;
           Alcotest.test_case "a walk whose every candidate waits calls nothing (K3)" `Quick
             test_k3_walk_whose_every_candidate_waits_calls_nothing;
+          Alcotest.test_case "a wait during a probe preserves the earliest checkpoint retry" `Quick
+            test_wait_during_probe_resumes_on_the_first_available_path;
           Alcotest.test_case "K3 stated wait and K4 undated budget fallback (#58306)" `Quick
             test_issue_58306_k3_stated_wait_and_k4_undated_budget_fallback;
           Alcotest.test_case "a waiting candidate is not a remaining candidate" `Quick

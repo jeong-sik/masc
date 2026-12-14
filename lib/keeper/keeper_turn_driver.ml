@@ -1641,8 +1641,18 @@ let attempt_runtime_candidates
          match observed_overflow with
          | Some overflow -> lane_terminal { overflow with held }
          | None ->
-           defer_to_the_failed_path ();
-           lane_terminal { (this_candidate error) with held }
+           (match route, callable_rest with
+            | Keeper_runtime_failure_route.Wait_for_stated_release { release_at; _ }, []
+              when not (tool_results_saved ()) ->
+              (* Only the scope check ran. With no new checkpoint, the
+                 original input can resume on the first path to reopen. *)
+              wait_for_release ~idx candidate release_at waiting_rest
+            | ( Keeper_runtime_failure_route.Retry_after_observed _
+              | Keeper_runtime_failure_route.Rotate_now _
+              | Keeper_runtime_failure_route.Exhausted_visible_alive _
+              | Keeper_runtime_failure_route.Wait_for_stated_release _ ), _ ->
+              defer_to_the_failed_path ();
+              lane_terminal { (this_candidate error) with held })
        in
        if not request_retry_admitted
        then lane_terminal (this_candidate error)
@@ -1737,16 +1747,8 @@ let attempt_runtime_candidates
             defer_to_the_failed_path ()
           | false, (Untried_attempted | No_untried_attempted), _ -> ());
          lane_terminal (this_candidate terminal_error)))
-  in
-  (* RFC-provider-path-rest §6.1 (K1, K3): a candidate inside a stated wait
-     goes behind the ones that can be called. When every candidate of the walk
-     is inside a wait its provider stated (K3), end the walk without calling
-     any candidate, returning [Provider_paths_waiting] dated to the earliest
-     stated release with every waiting candidate recorded in [held]. *)
-  match split_by_stated_wait candidates with
-  | [], [] ->
-    loop ~observed_overflow:None ~untried:No_untried_attempted 0 []
-  | [], ((first_candidate, first_until) :: rest_waiting as waiting) ->
+  and wait_for_release ~idx first_candidate first_until rest_waiting =
+    let waiting = (first_candidate, first_until) :: rest_waiting in
     let waiting_on, earliest =
       List.fold_left
         (fun ((_, earliest) as best) (candidate, until) ->
@@ -1770,7 +1772,7 @@ let attempt_runtime_candidates
     in
     Log.Keeper.info
       ?keeper_name:(keeper_name_of_walk_owner walk_owner)
-      "runtime lane %S waits without calling any candidate: all %d candidate(s) \
+      "runtime lane %S holds the turn: all %d remaining candidate(s) \
        wait for the time their provider stated (earliest %.0f on %s): %s"
       runtime_id
       (List.length waiting)
@@ -1788,9 +1790,8 @@ let attempt_runtime_candidates
           ; "held_count", `Int (List.length waiting)
           ])
       Keeper_runtime_manifest.Runtime_routed;
-    (* Preserve a direct chat retry that resumed from a saved checkpoint:
-       no request was sent, so the checkpoint must not be dropped while the
-       walk waits for its earliest stated release. *)
+    (* Neither an entry wait nor a wait learned during a scope check sent
+       the turn. Preserve a resumed checkpoint until the earliest release. *)
     (match retry_deferral with
      | Some
          { continuation =
@@ -1814,7 +1815,7 @@ let attempt_runtime_candidates
          ~status:"deferred_same_path"
          ~decision:
            (`Assoc
-             [ "idx", `Int 0
+             [ "idx", `Int idx
              ; "runtime_id", `String waiting_on
              ; "operation_id", `String (Keeper_operation_id.to_string operation_id)
              ; "route", `String "wait_for_stated_release:provider_paths_waiting"
@@ -1841,12 +1842,20 @@ let attempt_runtime_candidates
      | None -> ());
     lane_terminal
       { origin_runtime_id = waiting_on
-      ; origin_attempt = 0
+      ; origin_attempt = idx
       ; lane_error = k3_error
       ; checkpoint_after = None
       ; last_composed_request = Not_composed
       ; held
       }
+  in
+  (* RFC-provider-path-rest §6.1 (K1, K3). At entry a lane with no callable
+     candidate waits for the earliest stated release without making a call. *)
+  match split_by_stated_wait candidates with
+  | [], [] ->
+    loop ~observed_overflow:None ~untried:No_untried_attempted 0 []
+  | [], (first_candidate, first_until) :: rest_waiting ->
+    wait_for_release ~idx:0 first_candidate first_until rest_waiting
   | (_ :: _ as callable), [] ->
     loop ~observed_overflow:None ~untried:No_untried_attempted 0 callable
   | (_ :: _ as callable), (_ :: _ as waiting) ->

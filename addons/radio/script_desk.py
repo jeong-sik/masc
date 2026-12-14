@@ -9,7 +9,7 @@ import secrets
 from typing import TYPE_CHECKING
 
 from models import (
-    AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentStatus, SignalKind,
+    AIR_TICK_SECONDS, NewsroomKind, NewsroomStatus, PlaybackMode, RequestStatus, SegmentKind, SegmentStatus, SignalKind,
     binding_id, identity, plain, spoken, token,
 )
 from news_wire import selected_article
@@ -564,10 +564,12 @@ class ScriptDesk:
         return None
 
     @staticmethod
-    def _fits_intro(row: dict, voice: dict, now: float) -> bool:
+    def _fits_intro(row: dict, voice: dict, now: float, *, requested_seconds: float = 0.0) -> bool:
         # Leave one air tick for the actual handoff. A continuous channel has no deadline.
         deadline = json.loads(row["context_json"]).get("end")
-        return deadline is None or now + voice["duration"] + AIR_TICK_SECONDS < deadline
+        finish = now + voice["duration"]
+        return deadline is None or (finish + AIR_TICK_SECONDS < deadline
+                                    and finish + requested_seconds <= deadline)
 
     def needs_previous_song(self, segment_id: str) -> bool:
         """Only a reviewed back announcement must immediately follow the last song."""
@@ -591,6 +593,16 @@ class ScriptDesk:
             self._QUEUED + " WHERE s.voice_segment_id=? OR s.track_segment_id=?",
             (segment_id, segment_id),
         ).fetchone()
+
+    def has_pending_song_request(self, channel: str, segment_id: str) -> bool:
+        if self.store.has_pending_request(channel, segment_id):
+            return True
+        # Older approved pairs linked the request only at start_item.
+        row = self._queued(segment_id)
+        if not row or row["channel"] != channel or row["track_segment_id"] != segment_id:
+            return False
+        request = json.loads(row["copy_json"]).get("request_id")
+        return bool(request and self._request_pending(request))
 
     def _queue_reason(self, row, now: float, *, start_at: float, starting: bool = False) -> str | None:
         """Validate the pending pair without resolving the air queue recursively."""
@@ -622,8 +634,12 @@ class ScriptDesk:
             if not recent or recent[0]["id"] != copy["previous_segment_id"]:
                 return "previous_song_changed"
         guest = copy["ask_guest"]
-        if (row["track_segment_id"] or guest) and not self._fits_intro(row, row, start_at):
-            return "intro_too_late"
+        # A queued reservation can move earlier. At the actual start
+        # of the introduction, the entire requested recording must fit.
+        if row["track_segment_id"] or guest:
+            song = copy["recording"] if starting and copy["request_id"] else None
+            if not self._fits_intro(row, row, start_at, requested_seconds=song["seconds"] if song else 0):
+                return "intro_too_late"
         if guest and (not station.panel_allowed(station.channel(channel), now, guest)
                       or guest in self.air.busy_hosts(station, now, channel)):
             return "guest_unavailable"
@@ -666,6 +682,15 @@ class ScriptDesk:
         channel = seg["channel"]
         row = self._queued(seg["id"])
         if row is None:
+            # A live introduction can wait behind a station break. Keep a
+            # closing line that already reached handover when recorded.
+            if (until is not None and seg["kind"] == SegmentKind.VOICE
+                    and seg["created_at"] < now and seg["created_at"] + seg["duration"] < until):
+                song = self.store.requested_song_after(channel, seg["id"])
+                if song and now + seg["duration"] + song[1] > until:
+                    self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
+                    self.store.finish_segment(song[0], SegmentStatus.CANCELLED, now)
+                    return None
             return self.store.start_segment(seg["id"], now, until=until)
         if reason := self._queue_reason(row, now, start_at=now, starting=True):
             self._cancel_pair(row, reason, now)

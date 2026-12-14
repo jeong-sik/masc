@@ -575,6 +575,50 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         return self.store.add_listener_request(listener_name="listener", query_text="바다",
                                                track_id=self.track["id"], now=self.now)["id"]
 
+    async def test_approved_intro_cannot_announce_a_listener_song_that_will_not_fit(self):
+        self.now = _kst_ts(23, 59)
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        result = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual(result["cancellation_reason"], "intro_too_late")
+        self.assertEqual((result["voice_status"], result["track_status"]), ("cancelled", "cancelled"))
+        self.assertIsNone(self.store.get_segment(result["voice_segment_id"])["started_at"])
+        self.assertEqual(self.store.check_listener_request(rid, "main", self.track["id"])["status"], "pending")
+        self.air.scripts.check_request_available("main", rid, self.now)
+
+    async def test_late_start_cancels_both_parts_of_an_approved_request_before_the_intro(self):
+        end = _kst_ts(23, 59) + 60
+        self.now = end - self.track["seconds"] - 12
+        await self.call("host-a", "radio_speak", text=REVISION, delivery="ad_lib", consent=True)
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        result = await self.review(EDITOR, **ref, decision="approve")
+        self.assertEqual((result["voice_status"], result["track_status"]), ("queued", "queued"))
+        self.now = self.store.current_segment("main")["ends_at"] + 0.2
+        await self.air.tick()
+        item = await self.call(None, "radio_scripts", script_id=ref["script_id"])
+        self.assertEqual(item["cancellation_reason"], "intro_too_late")
+        self.assertEqual((item["voice_status"], item["track_status"]), ("cancelled", "cancelled"))
+        self.assertIsNone(self.store.get_segment(item["voice_segment_id"])["started_at"])
+        self.assertEqual(self.store.check_listener_request(rid, "main", self.track["id"])["status"], "pending")
+
+    async def test_restored_request_without_a_segment_link_needs_the_full_recording(self):
+        end = _kst_ts(23, 59) + 60
+        self.now = end - self.track["seconds"] - 6
+        rid = self.request()
+        ref = await self.draft(request_id=rid)
+        await self.review(EDITOR, **ref, decision="approve")
+        song, = self.store.queued_segments("main")
+        # Older workers attached this request only when the song started.
+        self.store.db.execute("UPDATE listener_requests SET reply_segment_id=NULL WHERE id=?", (rid,))
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        self.now = self.store.current_segment("main")["ends_at"] + 0.2
+        await self.air.tick()
+        self.assertEqual(self.store.get_segment(song["id"])["status"], "cancelled")
+        self.assertEqual(self.store.check_listener_request(rid, "main", self.track["id"])["status"], "pending")
+        self.air.scripts.check_request_available("main", rid, self.now)
+
     async def test_show_handoff_after_restart_cancels_pair_before_invitation_or_credit(self):
         self.now = _kst_ts(23, 59)
         other = self.store.upsert_track(track_id="ZYXWVUTSRQP", source=TrackSource.YOUTUBE,

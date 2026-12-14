@@ -838,7 +838,9 @@ A search verifies a recording without reserving a slot. Check what is playing
 again before speaking about the previous song. After a station break, `no_airtime`
 means the line, song introduction or guest handoff no longer fits. A shorter
 signoff can still end exactly on the hour. A listener's request remains pending
-if the recording would be cut short by the scheduled handover after that break.
+if the recording would be cut short by the scheduled handover. The station
+checks for enough time again when the song is about to start, including when
+a previous song or a delayed clock tick has used up the remaining time.
 
 Use `scripts/install-radio.py` for all Lane deployments. Publish from the local
 `main` branch at the current remote `origin/main` commit. The installer checks

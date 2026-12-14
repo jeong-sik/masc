@@ -1187,6 +1187,39 @@ id = "lounge"''',
         self.assertEqual(offer["relief_host"], "host-b")
         self.assertTrue(self.air.standby_current(offer, self.clock()))
 
+    async def test_profiled_standby_fails_without_the_station_provider_and_can_retry(self):
+        self._write_station(STATION_TOML + '\n[participants.speech.relief-e]\nmodels=["supertonic"]\n')
+        self.config.reload_strict()
+        local = self.air.dialogue_voice = FakeVoice(self.store.audio_dir)
+        await self.air.tick()
+        self.clock.advance(95)
+        await self.air.tick()
+        offer, = self.store.open_standby_offers(channel="main")
+        params = {"offer_id": offer["id"], "decision": "accept", "consent": True,
+                  "text": "오늘은 {song} 함께 들으시죠!", "track_id": self.track["id"]}
+        with patch.object(local, "synthesize", return_value=(None, 0)):
+            failure = await self._keeper("relief-e", "radio_standby_reply", params)
+            self.assertTrue(failure["isError"])
+            self.assertFalse(self.store.queued_segments("main"))
+            self.assertEqual(self.store.get_standby_offer(offer["id"])["state"], "open")
+        result = await self._keeper("relief-e", "radio_standby_reply", params)
+        self.assertFalse(result["isError"], result)
+        self.assertEqual([s for s, _ in local.calls], ["relief-e"])
+        self.assertNotIn("relief-e", [s for s, _ in self.voice.calls])
+
+    async def test_speaker_profile_follows_a_news_reader_but_not_station_spots(self):
+        self._write_station(STATION_TOML + '\n[participants.speech.news-ed]\nmodels=["supertonic"]\n')
+        self.config.reload_strict()
+        local = self.air.dialogue_voice = FakeVoice(self.store.audio_dir)
+        await self._queued_desk()
+        self.assertEqual([s for s, _ in local.calls], ["news-ed"])
+        spot = await self._keeper("news-ed", "radio_newsroom", {
+            "action": "submit", "kind": "spot", "channel": "main", "consent": True, "air_now": True,
+            "title": "Break", "body": "잠시 알립니다.",
+        })
+        self.assertFalse(spot["isError"], spot)
+        self.assertEqual(self.voice.calls[-1][0], "spot:news-ed")
+
     async def test_standby_one_song_relief_failover_consent_and_rotation(self):
         # Main channel goes idle -> advance past standby_failover_seconds (90s)
         await self.air.tick()

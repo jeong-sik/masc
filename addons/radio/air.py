@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -68,7 +69,7 @@ from standby import Standby
 from station_breaks import PreparedBreak, StationBreaks, StationClip
 from news_wire import PublisherPreviews, retire_news, selected_article
 from store import RadioStore
-from voice import DialogueChime, SpeechTiming, VoiceSynthesizer, voice_stamp
+from voice import DialogueChime, DialogueVoices, SpeechTiming, VoiceSynthesizer, voice_stamp
 
 LOG = logging.getLogger("radio.air")
 HANDOVER_SECONDS = 4 * 60
@@ -266,7 +267,7 @@ class AirEngine:
         config: LiveConfig,
         voice: VoiceSynthesizer,
         *,
-        dialogue_voice: VoiceSynthesizer | None = None,
+        dialogue_voice: DialogueVoices | VoiceSynthesizer | None = None,
         dialogue_chime: DialogueChime | None = None,
         prepare_panel: bool = False,
         local_playback: LocalPlayback | None = None,
@@ -751,7 +752,8 @@ class AirEngine:
             return interval
         return min(interval, max(0.0, self._next_boundary - float(self.clock())))
 
-    async def _discard_standby(self, channels):
+    def _discard_standby(self, channels) -> asyncio.Future:
+        """Detach and cancel this generation now, then wait for only its tasks."""
         tasks = []
         for channel in channels:
             if self.breaks:
@@ -760,8 +762,7 @@ class AirEngine:
             if buffer:
                 buffer.clear()
                 tasks.extend(t for t in (buffer.pending, buffer.track_task) if t)
-        if tasks:
-            await asyncio.gather(*tasks, return_exceptions=True)
+        return asyncio.gather(*tasks, return_exceptions=True)
 
     async def _apply_local_action(self, action: tuple[str, dict | None] | None):
         if action is None:
@@ -780,6 +781,7 @@ class AirEngine:
     async def shutdown(self):
         async with self._tick_lock:
             self._shutting_down = True
+            drained = self._discard_standby(list(self._standby))
             self._host_turns.clear()
             tasks = [t for t in self._fallback_tasks.values() if not t.done()]
             for task in tasks:
@@ -790,7 +792,7 @@ class AirEngine:
         # Close the cue gate before waiting on any subprocess. A slow local
         # monitor or standby render must not hold the playout lock.
         await self.panel_mix.stop()
-        await self._discard_standby(list(self._standby))
+        await drained
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
         self._fallback_tasks.clear()
@@ -1146,6 +1148,27 @@ class AirEngine:
                     and line["started_at"] is None and line["channel"] == ch.id
                     and line["speaker"] == ask["host"] and line["thread_id"] == ask["thread_id"]
                     and self._question_can_air(ch, line, now))
+
+    def inbox_history(self, ask: dict, now: float, *, preparing: bool, limit: int = 10) -> list[dict]:
+        history = self.store.aired_thread_history(ask["channel"], ask["thread_id"], limit)
+        if not preparing:
+            return history
+        # The addressed guest has already seen these questions and supplied
+        # the answers. Do not infer participation from a shared thread alone.
+        ch = self.config.station.channel(ask["channel"])
+        key = self._programme_key(ch, now)
+        for question, reply in self.store.earlier_panel_pairs(ask, limit):
+            if not (question and self._matches_programme(reply, ch, key, now)
+                    and self._voice_ready(reply)):
+                continue
+            if question["started_at"] is None:
+                if not (self._matches_programme(question, ch, key, now) and self._voice_ready(question)):
+                    continue
+                history.append(question)
+            history.append(reply)
+        if current := self.store.get_segment(ask["ask_segment_id"]):
+            history.append(current)
+        return history[-limit:]
 
     def question_live(self, ask: dict, now: float) -> bool:
         st = self.config.station
@@ -2327,6 +2350,39 @@ class AirEngine:
                 queue_revision=queue_revision, now=now, mark_effect=mark_effect,
             )
 
+    def speaker_voice(self, speaker: str, *, dialogue: bool = False):
+        """Honor named routes for introductions, relief, bulletins and conversations alike."""
+        profile = self.config.station.speech.get(speaker)
+        renderer = self.dialogue_voice
+        if profile and profile.models:
+            if renderer is None:
+                raise ValueError("No renderer available for the configured speaker models")
+            return renderer
+        if dialogue and (not isinstance(renderer, DialogueVoices) or renderer.default is not None):
+            return renderer
+        return None
+
+    async def render_speech(
+        self, renderer: DialogueVoices | VoiceSynthesizer, speaker: str, words: str, *,
+        station: StationConfig, key: str, eligible: Callable[[], bool], timing: SpeechTiming | None = None,
+    ) -> tuple[str | None, float]:
+        """Check the speaker's plan even if it was absent when the default provider started."""
+        original = station.speech.get(speaker)
+
+        def current():
+            return (not self._shutting_down and self.config.station.speech.get(speaker) == original
+                    and not self.config.last_error and eligible())
+
+        if (isinstance(renderer, DialogueVoices)
+                or getattr(type(renderer), "synthesize", None) is VoiceSynthesizer.synthesize):
+            return await renderer.synthesize(speaker, words, key=key, language=station.language,
+                                             timing=timing or SpeechTiming.NORMAL, eligible=current)
+        # Older single-renderer adapters only accept timing on the dialogue path.
+        if not current():
+            return None, 0.0
+        options = {} if timing is None else {"timing": timing}
+        return await renderer.synthesize(speaker, words, key=key, language=station.language, **options)
+
     def _host_timing(self, ch: ChannelConfig, thread_id: str, guest: str | None, now: float) -> SpeechTiming:
         if self.prepare_panel:
             count = self.store.count_segments(SegmentStatus.QUEUED, ch.id)
@@ -2434,40 +2490,60 @@ class AirEngine:
                     mark_effect()
                 return result
 
-        if approval is None:
-            if track_id:
-                self.scripts.check_unreserved(ch.id, track_id, ts)
+        def check_inputs(at: float):
+            self.check_queue(actor, ch.id, at, queue_revision)
+            self._check_intro(ch.id, track, previous_id, now=at)
             if req_row:
-                self.scripts.check_request_available(ch.id, req_row["id"], ts)
+                self.store.check_listener_request(req_row["id"], ch.id, track_id)
+            if approval is not None:
+                self.scripts.check_approval(approval, at)
+            else:
+                if track_id:
+                    self.scripts.check_unreserved(ch.id, track_id, at)
+                if req_row:
+                    self.scripts.check_request_available(ch.id, req_row["id"], at)
+
+        check_inputs(ts)
         # Only the broadcast clock schedules lookups for committed segments.
         audio_key = f"speak:{ch.id}:{speaker}:{ts}:{os.urandom(6).hex()}"
-        if self.dialogue_voice and effective_thread_id is not None:
-            audio_file, dur = await self.dialogue_voice.synthesize(
-                speaker, words, key=audio_key, language=st.language,
-                timing=self._host_timing(ch, effective_thread_id, clean_guest, ts),
-            )
-        else:
-            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+        renderer = self.speaker_voice(speaker, dialogue=effective_thread_id is not None)
+        timing = (self._host_timing(ch, effective_thread_id, clean_guest, ts)
+                  if renderer and effective_thread_id else None)
+
+        def check_presenter(at: float):
+            self._check_turn(ch.id, turn)
+            station = self.config.station
+            channel = station.channel(ch.id)
+            self._check_host_authority(station, channel, actor, at)
+            if self._programme_key(channel, at) != issued:
+                raise ValueError("Programme changed during speech synthesis")
+            if thread_id is not None and not self.thread_current(effective_thread_id, channel, at):
+                raise ValueError("Panel exchange changed during speech synthesis")
+            if clean_guest and not station.panel_allowed(channel, at, clean_guest):
+                raise ValueError("The guest is no longer on the panel roster")
+            if clean_guest is not None and clean_guest in self.busy_hosts(station, at, channel.id):
+                raise ValueError(f"'{clean_guest}' is now hosting another channel")
+            return station, channel
+
+        def eligible():
+            at = float(self.clock()) if now is None else now
+            check_presenter(at)
+            check_inputs(at)
+            # The host may prepare an introduction while the channel is paused.
+            return self.store.mode() != PlaybackMode.REHEARSAL
+
+        audio_file, dur = await self.render_speech(
+            renderer or self.voice, speaker, words, key=audio_key, station=st, timing=timing, eligible=eligible,
+        )
         post_ts = float(self.clock()) if now is None else now
 
         created_ask = None
         track_seg = None
         try:
-            self._check_turn(ch.id, turn)
+            # Re-verify invariants after async TTS synthesis before committing DB side effects
+            st_post, ch_post = check_presenter(post_ts)
             if not audio_file:
                 raise ValueError("Speech synthesis unavailable. The introduction and track were not queued.")
-            # Re-verify invariants after async TTS synthesis before committing DB side effects
-            st_post = self.config.station
-            ch_post = st_post.channel(ch.id)
-            self._check_host_authority(st_post, ch_post, actor, post_ts)
-            if self._programme_key(ch_post, post_ts) != issued:
-                raise ValueError("Programme changed during speech synthesis")
-            if thread_id is not None and not self.thread_current(effective_thread_id, ch_post, post_ts):
-                raise ValueError("Panel exchange changed during speech synthesis")
-            if clean_guest and not st_post.panel_allowed(ch_post, post_ts, clean_guest):
-                raise ValueError("The guest is no longer on the panel roster")
-            if clean_guest is not None and clean_guest in self.busy_hosts(st_post, post_ts, ch_post.id):
-                raise ValueError(f"'{clean_guest}' is now hosting another channel")
             if self.store.mode() == PlaybackMode.REHEARSAL:
                 if audio_file:
                     _safe_unlink(self.store.audio_dir / audio_file)
@@ -2480,11 +2556,8 @@ class AirEngine:
                     "ask_guest": clean_guest,
                 }
 
-            if effective_thread_id is not None and not audio_file:
-                raise ValueError("Host dialogue audio unavailable. Please retry this turn.")
             with self.store.transaction():
-                self.check_queue(actor, ch_post.id, post_ts, queue_revision)
-                self._check_intro(ch.id, track, previous_id, now=post_ts)
+                check_inputs(post_ts)
                 voice_seg = self.store.enqueue_segment(
                     channel=ch_post.id,
                     programme_key=issued,
@@ -2522,8 +2595,6 @@ class AirEngine:
                 if approval is None or (clean_guest and self._preparation_wired(clean_guest)):
                     created_ask = self._announce(voice_seg, clean_guest, clean_prompt, post_ts)
                 if req_row:
-                    if approval is None:
-                        self.scripts.check_request_available(ch_post.id, req_row["id"], post_ts)
                     self.store.attach_listener_request(req_row["id"], track_seg or voice_seg)
                 takeover = self._reclaim_fill(ch_post, turn, post_ts)
         except BaseException:
@@ -2793,6 +2864,14 @@ class AirEngine:
         speaker = ask["guest"]
         speaker_name = st.participant_credit(speaker)
 
+        def check_callout(station: StationConfig, at: float):
+            if clean_callout is None:
+                return
+            busy = self.busy_hosts(station, at, ch_id)
+            available = station.active_panelists(ch_id, at, exclude=speaker, busy=busy)
+            if not any(p["handle"] == clean_callout for p in available):
+                raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
+
         clean_callout: str | None = None
         if callout_guest is not None:
             clean_callout = handle(callout_guest)
@@ -2800,18 +2879,18 @@ class AirEngine:
                 raise ValueError("Cannot call out yourself as the next panel guest")
             if clean_callout == ask["host"]:
                 raise ValueError("Host already holds the next turn; omit callout_guest to return to the host")
-            extra_busy = self.busy_hosts(st, ts, ch_id)
-            eligible_co = {
-                p["handle"]
-                for p in st.active_panelists(ch_id, ts, exclude=speaker, busy=extra_busy)
-                if p["handle"] != ask["host"]
-            }
-            if clean_callout not in eligible_co:
-                raise ValueError(f"'{clean_callout}' is not an available co-panelist on channel '{ch_id}'")
+            check_callout(st, ts)
 
         issued = self._programme_key(ch, ts)
         audio_key = f"panel-reply:{aid}:{os.urandom(8).hex()}"
-        if self.dialogue_voice:
+        # Freeze only the private answers this guest could see at submission.
+        # A late answer or a retry can have a different playout order.
+        sources = ()
+        if preparing and ask["turn_index"] > 1:
+            sources = tuple(s["id"] for s in self.inbox_history(ask, ts, preparing=True)
+                            if s["is_panel"] and s["started_at"] is None)
+        timing = None
+        if renderer := self.speaker_voice(speaker, dialogue=True):
             question = self.store.get_segment(ask["ask_segment_id"]) if ask.get("ask_segment_id") else None
             adjacent = question and (
                 question["status"] == SegmentStatus.QUEUED
@@ -2825,11 +2904,20 @@ class AirEngine:
             timing = SpeechTiming.REPLY if adjacent else SpeechTiming.NORMAL
             if preparing:
                 timing = SpeechTiming.PICKUP
-            audio_file, dur = await self.dialogue_voice.synthesize(
-                speaker, words, key=audio_key, language=st.language, timing=timing,
-            )
-        else:
-            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+
+        def eligible():
+            check = float(self.clock()) if now is None else now
+            self.store.check_prepared_sources(sources, check)
+            check_callout(self.config.station, check)
+            current = self.store.get_panel_ask(aid)
+            return bool(current and current["guest"] == speaker and
+                        (self.question_live(current, check) or
+                         (preparing and self.question_preparing(current, check))))
+
+        audio_file, dur = await self.render_speech(
+            renderer or self.voice, speaker, words, eligible=eligible, key=audio_key,
+            station=st, timing=timing,
+        )
         post_ts = float(self.clock()) if now is None else now
 
         try:
@@ -2846,20 +2934,13 @@ class AirEngine:
                 raise ValueError("Programme changed during panel speech synthesis")
             if not ch_post.enabled:
                 raise ValueError(f"Channel '{ch_id}' was disabled while synthesizing")
-            if clean_callout is not None:
-                extra_busy_post = self.busy_hosts(st_post, post_ts, ch_id)
-                eligible_post = {
-                    p["handle"]
-                    for p in st_post.active_panelists(ch_id, post_ts, exclude=speaker, busy=extra_busy_post)
-                    if p["handle"] != ask["host"]
-                }
-                if clean_callout not in eligible_post:
-                    raise ValueError(f"'{clean_callout}' is no longer available as a co-panelist on channel '{ch_id}'")
+            check_callout(st_post, post_ts)
             if self.store.mode() == PlaybackMode.REHEARSAL:
                 raise ValueError("Rehearsal started while rendering the panel reply")
             if not audio_file:
                 raise ValueError("Panel audio unavailable. Please retry the open invitation.")
             with self.store.transaction():
+                self.store.check_prepared_sources(sources, post_ts)
                 if not self.store.panel_reply_allowed(aid, post_ts - st_post.panel_ask_timeout_seconds):
                     raise ValueError("Panel ask expired or closed while synthesizing")
                 seg = self.store.enqueue_segment(
@@ -2881,6 +2962,7 @@ class AirEngine:
                 )
                 if not ok:
                     raise ValueError("Panel ask was withdrawn or closed while synthesizing")
+                self.store.attach_prepared_sources(seg["id"], sources)
                 self._check_panel_room(ch_post, seg, post_ts)
                 reply_payload: dict = {
                     "channel": ch_id,
@@ -3021,7 +3103,6 @@ class AirEngine:
             self._host_turns.pop(channel_id, None)
             self._fallback_channels.pop(channel_id, None)
             self._retire_fallbacks()
-            await self._discard_standby([channel_id])
             self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
             for row in self.store.outstanding_shifts(ts):
@@ -3039,9 +3120,11 @@ class AirEngine:
                 if channel_id == self.local.playing_channel:
                     stop_local = True
             result = {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+            drained = self._discard_standby([channel_id])
         if stop_local:
             await self._apply_local_action(("stop", None))
         self.notify_change(None, "channel_config", category="config")
+        await drained
         return result
 
     async def standby_reply(
@@ -3108,7 +3191,22 @@ class AirEngine:
 
         issued = self._programme_key(ch, ts)
         audio_key = f"standby:{oid}:{os.urandom(6).hex()}"
-        audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
+
+        def eligible():
+            at = float(self.clock()) if now is None else now
+            latest = self.store.get_standby_offer(oid)
+            if not (self.store.mode() == PlaybackMode.LIVE and latest and latest["relief_host"] == speaker
+                    and self.standby_current(latest, at)):
+                return False
+            if track_id:
+                self.scripts.check_unreserved(ch_id, track_id, at)
+            self._check_intro(ch_id, track, previous_id, now=at)
+            return True
+
+        renderer = self.speaker_voice(speaker) or self.voice
+        audio_file, dur = await self.render_speech(
+            renderer, speaker, words, key=audio_key, station=st, eligible=eligible,
+        )
         post_ts = float(self.clock()) if now is None else now
 
         track_seg = None
@@ -3250,59 +3348,85 @@ class AirEngine:
                 return draft
             if item:
                 self.scripts.check_newsroom_available(item["id"])
+            # Direct news can render alongside the host. Share the booth's
+            # lifetime without taking its lock, so STOP invalidates both.
+            turn = self._host_turns.setdefault(ch.id, _Booth())
+        elif turn is None:
+            raise ValueError("The reviewed newsroom recording is unavailable")
+
+        def check_bulletin(at: float, *, duration: float | None = None):
+            # Provider changes are read-only. Select and record the final source only
+            # when the finished recording is admitted inside the playout transaction.
+            self._check_turn(ch.id, turn)
+            station = self.config.station
+            channel = station.channel(ch.id)
+            if not channel.enabled or self.store.mode() != PlaybackMode.LIVE:
+                raise ValueError(f"Channel '{ch.id}' is no longer live")
+            if self._programme_key(channel, at) != issued:
+                raise ValueError("Missing newsroom audio or programme changed during synthesis")
+            if actor and actor in self.busy_hosts(station, at, ch.id):
+                raise ValueError("Newsroom presenter is busy on another channel")
+            if actor is not None and not station.is_newsroom(actor):
+                if st.is_newsroom(actor):
+                    raise ValueError("Newsroom assignment was withdrawn")
+                self._check_host_authority(station, channel, actor, at)
+
+            credit, deadline = src.get("source"), expires
+            if item is not None:
+                latest = self.store.get_newsroom_item(item["id"])
+                if (not latest or latest["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
+                        or self.store.wire_edition(latest) != self.store.wire_edition(item)):
+                    raise ValueError("The newsroom item or its edition changed during synthesis")
+                latest = selected_article(self, latest, at, allow_stored=True, commit=duration is not None)
+                if latest is None:
+                    raise ValueError("The original feed was removed during synthesis")
+                credit, deadline = latest.get("source"), self.store.news_deadline(latest)
+                if credit and credit["published_at"] > at:
+                    raise ValueError("Publication is in the future")
+                if approval is None:
+                    self.scripts.check_newsroom_available(item["id"])
+            if deadline is not None or channel.shows:
+                active = self.current_air(channel, at)
+                earliest = active["ends_at"] if active else at
+                finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, duration or 0)
+                if ((deadline is not None and finish > deadline)
+                        or (channel.shows and finish > channel.current_show(at, station.tz())[2])):
+                    raise ValueError("Bulletin cannot finish before its deadline")
+            return channel, credit
+
+        def eligible():
+            at = float(self.clock()) if now is None else now
+            check_bulletin(at)
+            if approval is not None:
+                self.scripts.check_approval(approval, at)
+            return True
 
         audio_key = f"newsroom:{src.get('id', 'new')}:{os.urandom(6).hex()}"
+        seg_kind = SegmentKind.SPOT if kind == NewsroomKind.SPOT else SegmentKind.VOICE
         if kind == NewsroomKind.SPOT and callable(getattr(type(self.voice), "synthesize_spot", None)):
+            # Single-provider adapters predate the between-provider check.
+            options = {}
+            if type(self.voice).synthesize_spot is VoiceSynthesizer.synthesize_spot:
+                options["eligible"] = eligible
+            else:
+                eligible()
             audio_file, dur = await self.voice.synthesize_spot(
-                speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright",
+                speaker, words, key=audio_key, language=st.language, kind="promo", mood="bright", **options,
             )
-            seg_kind = SegmentKind.SPOT
         else:
-            audio_file, dur = await self.voice.synthesize(speaker, words, key=audio_key, language=st.language)
-            seg_kind = SegmentKind.SPOT if kind == NewsroomKind.SPOT else SegmentKind.VOICE
+            personal = self.speaker_voice(speaker) if actor and kind == NewsroomKind.BULLETIN else None
+            audio_file, dur = await self.render_speech(
+                personal or self.voice, speaker, words, key=audio_key, station=st, eligible=eligible,
+            )
         post_ts = float(self.clock()) if now is None else now
 
         try:
-            if approval is not None:
-                if not audio_file or turn is None:
+            if not audio_file:
+                if approval is not None:
                     raise ValueError("The reviewed newsroom recording is unavailable")
-                self._check_turn(ch.id, turn)
-            st_post = self.config.station
-            ch_post = st_post.channel(ch.id)
-            if not ch_post.enabled or self.store.mode() != PlaybackMode.LIVE:
-                raise ValueError(f"Channel '{ch.id}' is no longer live")
-            if not audio_file or self._programme_key(ch_post, post_ts) != issued:
                 raise ValueError("Missing newsroom audio or programme changed during synthesis")
-            if actor and actor in self.busy_hosts(st_post, post_ts, ch.id):
-                raise ValueError("Newsroom presenter is busy on another channel")
-            if actor is not None and not st_post.is_newsroom(actor):
-                if st.is_newsroom(actor):
-                    raise ValueError("Newsroom assignment was withdrawn")
-                self._check_host_authority(st_post, ch_post, actor, post_ts)
             with self.store.transaction():
-                # The same edition may still be available via a shorter-lived
-                # feed after synthesis. Commit only its current credit and window.
-                if item is not None:
-                    latest = self.store.get_newsroom_item(item["id"])
-                    if (not latest or latest["status"] not in (NewsroomStatus.PENDING, NewsroomStatus.APPROVED)
-                            or self.store.wire_edition(latest) != self.store.wire_edition(item)):
-                        raise ValueError("The newsroom item or its edition changed during synthesis")
-                    latest = selected_article(self, latest, post_ts, allow_stored=True, commit=True)
-                    if latest is None:
-                        raise ValueError("The original feed was removed during synthesis")
-                    source = latest.get("source")
-                    expires = self.store.news_deadline(latest)
-                    if source and source["published_at"] > post_ts:
-                        raise ValueError("Publication is in the future")
-                if expires is not None or ch_post.shows:
-                    active = self.current_air(ch_post, post_ts)
-                    earliest = active["ends_at"] if active else post_ts
-                    finish = earliest + self.store.reserved_seconds(ch.id) + max(1.0, dur)
-                    if ((expires is not None and finish > expires)
-                            or (ch_post.shows and finish > ch_post.current_show(post_ts, st_post.tz())[2])):
-                        raise ValueError("Bulletin cannot finish before its deadline")
-                if approval is None and item:
-                    self.scripts.check_newsroom_available(item["id"])
+                ch_post, source = check_bulletin(post_ts, duration=dur)
                 seg = self.store.enqueue_segment(
                     channel=ch.id,
                     kind=seg_kind,
@@ -3532,6 +3656,7 @@ class AirEngine:
 
         local_action: tuple[str, dict | None] | None = None
         result: dict | None = None
+        drained = None
         async with self._tick_lock:
             ts = float(self.clock()) if now is None else now
             st = self.config.station
@@ -3548,7 +3673,7 @@ class AirEngine:
                     self.store.cancel_open_standby_offers(station_ch.id, reason="paused", now=ts)
                 self._fallback_channels.clear()
                 self._retire_fallbacks()
-                await self._discard_standby(list(self._standby))
+                drained = self._discard_standby(list(self._standby))
                 local_action = ("stop", None)
                 result = {"channel": ch.id, "mode": PlaybackMode.OFF.value}
             elif command == ControlCommand.RESUME:
@@ -3569,7 +3694,6 @@ class AirEngine:
                 self._fallback_channels.pop(ch.id, None)
                 self._retire_fallbacks()
                 self._host_turns.pop(ch.id, None)
-                await self._discard_standby([ch.id])
                 ts = float(self.clock()) if now is None else now
                 with self.store.transaction():
                     self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
@@ -3584,6 +3708,9 @@ class AirEngine:
                             local_action = ("stop", None)
                 self._reset_host_wait(ch.id)
                 result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
+                # A panel or relief renderer may resume while standby drains.
+                # Close its invitation before yielding to another producer.
+                drained = self._discard_standby([ch.id])
         if result is None:
             raise ValueError(f"Unknown control command: {command}")
         await self._apply_local_action(local_action)
@@ -3592,4 +3719,6 @@ class AirEngine:
             f"control:{command.value}",
             category="config",
         )
+        if drained is not None:
+            await drained
         return result

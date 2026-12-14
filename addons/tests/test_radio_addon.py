@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 import json
 import os
@@ -10,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -1936,6 +1938,261 @@ id = "cinema" """))
                          ["host-a", "guest-c"])
         self.assertEqual(self.store.get_panel_ask(aid)["reply_segment_id"], reply["id"])
 
+    async def _prepared_followup(self, turn, guest="guest-c", question="한 박이요? 그럼 제가 지각한 거네요?"):
+        reply = await self._call_keeper("host-a", "radio_speak", {
+            "channel": "main", "text": question, "question": "답을 이어주세요.",
+            "thread_id": turn["panel_ask"]["thread_id"], "ask_guest": guest, "consent": True,
+        })
+        self.assertFalse(reply["isError"], reply)
+        return reply["structuredContent"]
+
+    async def _panel_inbox_entry(self, turn, guest="guest-c", *, history=True):
+        response = await self._call_keeper(guest, "radio_inbox", {"channel": "main", "include_history": history})
+        self.assertFalse(response["isError"], response)
+        return next(q for q in response["structuredContent"]["questions"]
+                    if q["ask_id"] == turn["panel_ask"]["ask_id"])
+
+    async def test_prepared_history_keeps_the_guests_own_words_and_the_actual_followup(self):
+        first = await self._question_during_music()
+        answer = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": first["panel_ask"]["ask_id"], "consent": True, "decision": "accept",
+            "text": "베이스가 한 박 먼저 왔지예.",
+        })
+        self.assertFalse(answer["isError"], answer)
+        segment = answer["structuredContent"]["segment"]
+        second = await self._prepared_followup(first)
+        expected = [first["voice_segment"]["id"], segment["id"], second["voice_segment"]["id"]]
+        self.assertNotIn("thread_history", await self._panel_inbox_entry(second, history=False))
+        for started in range(4):
+            with self.subTest(started=started):
+                entry = await self._panel_inbox_entry(second)
+                history = entry["thread_history"]
+                self.assertEqual([s["id"] for s in history], expected)
+                self.assertEqual([s["started_at"] is not None for s in history], [n < started for n in range(3)])
+                self.assertEqual(history[1]["text"], segment["text"])
+                self.assertEqual(history[-1]["text"], second["voice_segment"]["text"])
+                self.assertNotEqual(history[-1]["text"], entry["question"])
+            if started < 3:
+                await self.finish_current()
+
+    async def test_prepared_history_does_not_disclose_another_guests_draft_or_a_future_turn(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        await self.answer_panel(first)
+        other = await self._prepared_followup(first, "host-b", "다른 악기는요?")
+        own = await self._prepared_followup(first)
+        later = await self._prepared_followup(first, question="나중 질문입니다.")
+        await self.answer_panel(later)
+        visitor = await self._panel_inbox_entry(other, "host-b")
+        self.assertEqual([s["id"] for s in visitor["thread_history"]], [other["voice_segment"]["id"]])
+        self.assertNotIn("guest-c", [p["handle"] for p in visitor["thread_participants"]])
+        history = (await self._panel_inbox_entry(own))["thread_history"]
+        self.assertEqual([s["text"] for s in history],
+                         [first["voice_segment"]["text"], "I hear the bass.", own["voice_segment"]["text"]])
+
+    async def test_prepared_history_forgets_a_retracted_reply_immediately(self):
+        first = await self._question_during_music()
+        reply = await self.answer_panel(first)
+        second = await self._prepared_followup(first)
+        before = await self._panel_inbox_entry(second)
+        self.assertEqual([s["id"] for s in before["thread_history"]],
+                         [first["voice_segment"]["id"], reply["id"], second["voice_segment"]["id"]])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        after = await self._call_keeper("guest-c", "radio_inbox", {"channel": "main", "include_history": True})
+        self.assertFalse(after["isError"], after)
+        self.assertEqual(after["structuredContent"]["questions"], [])
+        self.assertNotIn(reply["id"], json.dumps(after))
+
+    async def test_withdrawing_a_late_answer_keeps_the_earlier_followup_in_the_inbox(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        song = await self.finish_current()
+        second = await self._prepared_followup(first)
+        self.now += 1
+        late = await self.answer_panel(first)
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [second["voice_segment"]["id"], late["id"]])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        entry = await self._panel_inbox_entry(second)
+        self.assertEqual([s["id"] for s in entry["thread_history"]],
+                         [first["voice_segment"]["id"], song["id"], second["voice_segment"]["id"]])
+
+    async def test_prepared_history_omits_an_unplayable_exchange_before_the_next_tick(self):
+        first = await self._question_during_music()
+        answer = await self.answer_panel(first)
+        second = await self._prepared_followup(first)
+        for segment_id in (first["voice_segment"]["id"], answer["id"]):
+            with self.subTest(segment=segment_id):
+                audio = self.store.audio_dir / self.store.get_segment(segment_id)["audio_file"]
+                saved = audio.rename(audio.with_suffix(".missing"))
+                try:
+                    history = (await self._panel_inbox_entry(second))["thread_history"]
+                    self.assertEqual([s["id"] for s in history], [second["voice_segment"]["id"]])
+                finally:
+                    saved.rename(audio)
+
+    async def test_prepared_history_follows_question_order_when_answers_arrive_out_of_order(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        two = await self.answer_panel(second)
+        one = await self.answer_panel(first)
+        third = await self._prepared_followup(second, question="그다음은요?")
+        history = (await self._panel_inbox_entry(third))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [
+            first["voice_segment"]["id"], one["id"], second["voice_segment"]["id"], two["id"],
+            third["voice_segment"]["id"],
+        ])
+
+    async def test_prepared_history_uses_the_real_position_of_a_late_answer(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        self.assertEqual((await self.finish_current())["kind"], "track")
+        second = await self._prepared_followup(first)
+        self.now += 1
+        late = await self.answer_panel(first)
+        q1 = first["voice_segment"]["id"]
+        q2 = second["voice_segment"]["id"]
+        song = first["track_segment"]["id"]
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")], [q2, late["id"]])
+        history = (await self._panel_inbox_entry(second))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [q1, song, q2])
+
+        ready = await self.answer_panel(second)
+        third = await self._prepared_followup(second, question="다른 악기도 있었어요?")
+        q3 = third["voice_segment"]["id"]
+        expected = [q2, ready["id"], late["id"], q3]
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")], expected)
+        history = (await self._panel_inbox_entry(third))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [q1, song, *expected])
+
+    async def _withdraw_first_prepared_reply(self, first):
+        self.assertEqual((await self.finish_current())["id"], first["voice_segment"]["id"])
+        result = await self._call_keeper("guest-c", "radio_panel_withdraw", {
+            "ask_id": first["panel_ask"]["ask_id"]})
+        self.assertFalse(result["isError"], result)
+
+    async def test_prepared_history_retraction_stops_the_quoted_answer_but_keeps_its_question(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        one = await self.answer_panel(first)
+        history = (await self._panel_inbox_entry(second))["thread_history"]
+        self.assertEqual(history[-2]["id"], one["id"])
+        result = await self._call_keeper("guest-c", "radio_panel_reply", {
+            "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+            "text": "As I said, " + history[-2]["text"]})
+        self.assertFalse(result["isError"], result)
+        two = result["structuredContent"]["segment"]
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [first["voice_segment"]["id"], one["id"], second["voice_segment"]["id"], two["id"]])
+        await self._withdraw_first_prepared_reply(first)
+        self.assertEqual(await self._prepared_decisions("host-a"), [])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        await self.finish_current()
+        self.assertEqual(self.store.get_segment(two["id"])["status"], "cancelled")
+        self.assertIsNone(self.store.get_segment(two["id"])["started_at"])
+
+    async def test_prepared_history_does_not_link_a_different_guests_reply(self):
+        self.now = _kst_ts(12)
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first, guest="host-b")
+        await self.answer_panel(first)
+        history = (await self._panel_inbox_entry(second, "host-b"))["thread_history"]
+        self.assertEqual([s["id"] for s in history], [second["voice_segment"]["id"]])
+        result = await self._call_keeper("host-b", "radio_panel_reply", {
+            "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+            "text": "피아노에 집중해 보세요."})
+        self.assertFalse(result["isError"], result)
+        await self._withdraw_first_prepared_reply(first)
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], result["structuredContent"]["segment"]["id"])
+
+    async def test_prepared_history_does_not_link_an_earlier_submission_scheduled_after_the_question(self):
+        self.air.prepare_panel = True
+        first = await self.ask_before_music()
+        await self.finish_current()
+        second = await self._prepared_followup(first)
+        self.now += 1
+        late = await self.answer_panel(first)
+        ready = await self.answer_panel(second)
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [second["voice_segment"]["id"], ready["id"], late["id"]])
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], ready["id"])
+
+    async def test_prepared_history_retraction_during_render_allows_a_fresh_reply(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        await self.answer_panel(first)
+        render = self.voice.synthesize
+
+        async def retract(*args, **kwargs):
+            await self._withdraw_first_prepared_reply(first)
+            return await render(*args, **kwargs)
+
+        with patch.object(self.voice, "synthesize", side_effect=retract):
+            result = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+                "text": "아까 그 베이스 말이에요."})
+        self.assertTrue(result["isError"])
+        self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "open")
+        fresh = await self.answer_panel(second)
+        self.assertEqual((await self.finish_current())["id"], second["voice_segment"]["id"])
+        self.assertEqual((await self.finish_current())["id"], fresh["id"])
+
+    async def test_prepared_history_retraction_blocks_the_next_voice_provider(self):
+        from voice import DialogueVoices
+
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        await self.answer_panel(first)
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.config.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
+
+        async def unavailable(*args, **kwargs):
+            await self._withdraw_first_prepared_reply(first)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=unavailable) as render:
+            result = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": second["panel_ask"]["ask_id"], "decision": "accept", "consent": True,
+                "text": "그 베이스가 참 좋았죠."})
+            self.assertTrue(result["isError"])
+            render.assert_awaited_once()
+        self.assertEqual(self.store.get_panel_ask(second["panel_ask"]["ask_id"])["state"], "open")
+
+    async def test_prepared_history_retraction_cancels_indirect_unplayed_replies(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        third = await self._prepared_followup(second)
+        one = await self.answer_panel(first)
+        two = await self.answer_panel(second)
+        await self.finish_current()
+        self.assertEqual((await self.finish_current())["id"], one["id"])
+        # The first answer is on air. Only the second is still a private source.
+        three = await self.answer_panel(third)
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        for reply in (two, three):
+            self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
+        self.assertEqual([s["id"] for s in self.store.queued_segments("main")],
+                         [second["voice_segment"]["id"], third["voice_segment"]["id"]])
+        self.assertIsNone(self.store.db.execute("SELECT 1 FROM prepared_reply_sources").fetchone())
+
+    async def test_prepared_history_releases_references_after_full_playout(self):
+        first = await self._question_during_music()
+        second = await self._prepared_followup(first)
+        one = await self.answer_panel(first)
+        two = await self.answer_panel(second)
+        for expected in (first["voice_segment"], one, second["voice_segment"]):
+            self.assertEqual((await self.finish_current())["id"], expected["id"])
+        self.assertIsNone(self.store.db.execute("SELECT 1 FROM prepared_reply_sources").fetchone())
+        await self.air.panel_withdraw(actor="guest-c", ask_id=first["panel_ask"]["ask_id"])
+        self.assertEqual((await self.finish_current())["id"], two["id"])
+
     async def test_preparation_never_routes_an_unpublished_question_to_the_shared_cue(self):
         self.air.wired_outputs.discard("panel-guest-c")
         await self._question_during_music()
@@ -2228,6 +2485,464 @@ id = "cinema" """))
         self.assertEqual(self.store.get_segment(turn["voice_segment"]["id"])["status"], "skipped")
         self.assertEqual(self.store.get_segment(reply["id"])["status"], "cancelled")
 
+    async def test_only_the_speaker_gets_their_private_dialect_and_editorial_direction(self):
+        from voice import DialogueVoices
+
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
+                                                 ffmpeg="test-encoder")
+        self.assertIsNone(self.air.speaker_voice("guest-c", dialogue=True))
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+dialect = "부산"
+direction = "리듬의 구체적인 차이 한 가지를 짚어주세요."
+models = ["supertonic"]
+supertonic_voice = "M2"
+""", encoding="utf-8")
+        self.config.reload_strict()
+        self.assertIs(self.air.speaker_voice("guest-c"), self.air.dialogue_voice)
+        self.assertIsNone(self.air.speaker_voice("host-a", dialogue=True))
+        await self._question_during_music()
+        guest = await self._call_keeper("guest-c", "radio_inbox", {})
+        self.assertIn("backchannel", guest["structuredContent"]["questions"][0])
+        profile = guest["structuredContent"]["questions"][0]["my_speech"]
+        self.assertEqual(profile, {"dialect": "부산", "direction": "리듬의 구체적인 차이 한 가지를 짚어주세요."})
+        for who in ("host-a", "guest-c"):
+            status = (await self._call_keeper(who, "radio_status", {"channel": "main"}))["structuredContent"]
+            self.assertEqual(status["my_speech"], profile if who == "guest-c" else {})
+        self.assertNotIn("부산", json.dumps(self.air.public_on_air("main"), ensure_ascii=False))
+
+    async def _profiled_guest(self):
+        from voice import DialogueVoices
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.config.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir,
+                                                 ffmpeg="test-encoder")
+        turn = await self._question_during_music()
+        return turn["panel_ask"]["ask_id"]
+
+    async def _queued_flash(self, action):
+        from voice import DialogueModel
+
+        aid = await self._profiled_guest()
+        loop = asyncio.get_running_loop()
+        waiting, release = asyncio.Event(), threading.Event()
+
+        class DelayedWorker(ThreadPoolExecutor):
+            delay_next = False
+
+            def submit(self, fn, /, *args, **kwargs):
+                if not self.delay_next:
+                    return super().submit(fn, *args, **kwargs)
+                self.delay_next = False
+
+                def after_delay():
+                    # This job already owns a worker, so cancelling the asyncio
+                    # task alone cannot remove it from the executor queue.
+                    loop.call_soon_threadsafe(waiting.set)
+                    if not release.wait(timeout=5):
+                        raise AssertionError("Timed out waiting to release the queued renderer")
+                    return fn(*args, **kwargs)
+
+                return super().submit(after_delay)
+
+        pool = DelayedWorker(max_workers=1)
+        loop.set_default_executor(pool)
+        synthesize = VoiceSynthesizer.synthesize
+
+        async def observe(renderer, *args, **kwargs):
+            pool.delay_next = renderer.dialogue_model == DialogueModel.FLASH
+            return await synthesize(renderer, *args, **kwargs)
+
+        with (
+            patch.object(VoiceSynthesizer, "synthesize", observe),
+            patch.object(VoiceSynthesizer, "_synth_runtime_tts_sync", return_value=False),
+            patch.object(VoiceSynthesizer, "_synth_elevenlabs_sync", return_value=False) as flash,
+        ):
+            job = asyncio.create_task(self.air.panel_reply(
+                actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT, consent=True, text="베이스죠."))
+            job.add_done_callback(lambda _: waiting.set())
+            try:
+                await waiting.wait()
+                self.assertFalse(job.done())
+                if action == "withdraw":
+                    await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+                elif action == "stop":
+                    await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+                elif action == "profile":
+                    self.cfg_path.write_text(self.cfg_path.read_text().replace(
+                        '"runtime", "eleven_flash_v2_5"', '"supertonic"'))
+                    self.config.reload_strict()
+                elif action == "cancel":
+                    job.cancel()
+                    with self.assertRaises(asyncio.CancelledError):
+                        await job
+            finally:
+                release.set()
+            if action != "cancel":
+                with self.assertRaises(ValueError):
+                    await job
+            await asyncio.to_thread(lambda: None)  # The delayed worker has returned.
+            if action == "allow":
+                flash.assert_called_once()
+            else:
+                flash.assert_not_called()
+
+    async def test_delayed_provider_runs_if_the_invitation_is_current(self):
+        await self._queued_flash("allow")
+
+    async def test_delayed_provider_rechecks_withdrawal(self):
+        await self._queued_flash("withdraw")
+
+    async def test_delayed_provider_rechecks_stop(self):
+        await self._queued_flash("stop")
+
+    async def test_delayed_provider_rechecks_the_guest_profile(self):
+        await self._queued_flash("profile")
+
+    async def test_delayed_provider_stops_on_task_cancellation(self):
+        await self._queued_flash("cancel")
+
+    async def test_cancelling_standby_during_synthesis_blocks_the_next_provider(self):
+        from models import Spot
+
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        started, release = asyncio.Event(), threading.Event()
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+        buffer = self.air._buffer("main")
+
+        def busy(*args, **options):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise AssertionError("Timed out waiting to release the standby renderer")
+            return False
+
+        with (
+            patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=busy),
+            patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as fallback,
+            patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+            patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+        ):
+            pending = buffer.pending = asyncio.create_task(buffer._render(Spot("test", "안내", "잠시만요."), "ko"))
+            pending.add_done_callback(lambda _: started.set())
+            try:
+                await started.wait()
+                self.assertFalse(pending.done())
+                await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+            finally:
+                release.set()
+            await asyncio.to_thread(lambda: None)
+            fallback.assert_not_called()
+
+    async def test_first_guest_profile_stops_the_default_chain_before_runtime(self):
+        from voice import DialogueVoices
+
+        turn = await self._question_during_music()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+
+        def switch_to_local(*args, **kwargs):
+            self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.guest-c]
+models = ["supertonic"]
+""")
+            return False
+
+        with (
+            patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=switch_to_local) as first,
+            patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as runtime,
+            patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+            patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+        ):
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=turn["panel_ask"]["ask_id"],
+                                           decision=ReplyDecision.ACCEPT, consent=True, text="베이스죠.")
+            first.assert_called_once()
+            runtime.assert_not_called()
+
+    def _enable_speaker_fallback(self):
+        from voice import DialogueVoices
+
+        self.cfg_path.write_text(MULTI_CHANNEL_TOML + """
+[participants.speech.host-a]
+models = ["runtime", "eleven_flash_v2_5"]
+[participants.speech.guest-c]
+models = ["runtime", "eleven_flash_v2_5"]
+""")
+        self.config.reload_strict()
+        self.air.dialogue_voice = DialogueVoices(self.config, None, audio_dir=self.store.audio_dir)
+
+    async def _assert_no_new_provider(self, operation, revoke):
+        async def unavailable(*args, **kwargs):
+            revoke()
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=unavailable) as synth:
+            with self.assertRaises(ValueError):
+                await operation
+            synth.assert_awaited_once()
+        self.assertFalse(self.store.queued_segments("main"))
+        self.assertIsNone(self.store.current_segment("main"))
+
+    async def test_standby_fallback_requires_a_current_offer(self):
+        from models import StandbyState
+
+        self._enable_speaker_fallback()
+        for reason in ("decline", "expires", "return"):
+            with self.subTest(reason=reason):
+                ch = self.config.station.channel("main")
+                offer = self.store.create_standby_offer(
+                    channel="main", slot_start=ch.current_show(self.now, self.config.station.tz())[1],
+                    primary_host="host-a", programme_key=self.air._programme_key(ch, self.now),
+                    relief_host="guest-c", expires_at=self.now + 120, now=self.now,
+                )
+
+                def end_offer():
+                    if reason == "decline":
+                        self.store.resolve_standby_offer(offer["id"], StandbyState.DECLINED, now=self.now)
+                    elif reason == "return":
+                        self.store.cancel_open_standby_offers("main", now=self.now)
+                    else:
+                        self.now = offer["expires_at"]
+
+                await self._assert_no_new_provider(self.air.standby_reply(
+                    actor="guest-c", offer_id=offer["id"], decision=ReplyDecision.ACCEPT,
+                    consent=True, text="오늘은 제가 왔습니다.",
+                ), end_offer)
+
+    async def test_named_bulletin_fallback_stops_on_dismissal(self):
+        from models import NewsroomKind, NewsroomStatus
+
+        self._enable_speaker_fallback()
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+
+        def dismiss():
+            self.store.update_newsroom_item(item["id"], status=NewsroomStatus.DISMISSED,
+                                            handled_by="host-a", now=self.now)
+
+        await self._assert_no_new_provider(
+            self.air.air_newsroom_item(item=item, actor="host-a", consent=True), dismiss,
+        )
+
+    async def test_stop_discards_a_direct_bulletin_and_blocks_the_next_voice_model(self):
+        from models import NewsroomKind, NewsroomStatus
+
+        self._enable_speaker_fallback()
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+        # Stop twice at the same clock value. A timestamp cannot identify this turn.
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+        for success in (False, True):
+            with self.subTest(success=success):
+                async def stopped(speaker, words, **options):
+                    await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+                    return await self.voice.synthesize(speaker, words) if success else (None, 0)
+
+                with patch.object(VoiceSynthesizer, "synthesize", side_effect=stopped) as renderer:
+                    with self.assertRaises(ValueError):
+                        await self.air.air_newsroom_item(item=item, actor="host-a", consent=True)
+                    renderer.assert_awaited_once()
+                self.assertIsNone(self.store.current_segment("main"))
+                self.assertFalse(self.store.queued_segments("main"))
+                self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], NewsroomStatus.PENDING)
+                self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
+
+    async def test_stop_blocks_fallback_for_anonymous_news_and_station_spots(self):
+        from models import NewsroomKind, NewsroomStatus
+
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+        loop = asyncio.get_running_loop()
+
+        def stop_during_render(*args, **options):
+            stop = self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+            asyncio.run_coroutine_threadsafe(stop, loop).result()
+            return False
+
+        for kind, actor in ((NewsroomKind.BULLETIN, None), (NewsroomKind.SPOT, None),
+                            (NewsroomKind.SPOT, "host-a")):
+            with self.subTest(kind=kind, actor=actor):
+                item = self.store.create_newsroom_item(kind=kind, author="host-a", title="소식",
+                                                       body="다음 방송은 내일입니다.", now=self.now)
+                with (
+                    patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=stop_during_render) as first,
+                    patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as runtime,
+                    patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+                    patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+                ):
+                    with self.assertRaises(ValueError):
+                        await self.air.air_newsroom_item(item=item, actor=actor, consent=True)
+                    first.assert_called_once()
+                    self.assertEqual(first.call_args.kwargs["spot_kind"],
+                                     "promo" if kind == NewsroomKind.SPOT else None)
+                    runtime.assert_not_called()
+                self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], NewsroomStatus.PENDING)
+                self.assertFalse(self.store.queued_segments("main"))
+
+    async def test_standby_cleanup_allows_other_channels_to_play_and_preserves_new_work(self):
+        for command in (ControlCommand.STOP, ControlCommand.PAUSE, None):
+            with self.subTest(command=command):
+                started, draining, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+                async def pending_spot():
+                    started.set()
+                    try:
+                        await asyncio.Future()
+                    finally:
+                        draining.set()
+                        await release.wait()
+
+                old = self.air._buffer("main")
+                old.pending = asyncio.create_task(pending_spot())
+                await started.wait()
+                stopping = asyncio.create_task(
+                    self.air.close_channel_runtime("main") if command is None
+                    else self.air.control(actor=None, command=command, channel="main")
+                )
+                await draining.wait()
+                try:
+                    self.assertFalse(self.air._tick_lock.locked())
+                    self.assertNotIn("main", self.air._standby)
+                    if command == ControlCommand.PAUSE:
+                        await self.air.control(actor=None, command=ControlCommand.RESUME, channel="main")
+                    await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+                    await self.air.speak(actor="host-b", channel="cinema", text="영화 이야기입니다.", consent=True)
+                    self.assertEqual(self.store.current_segment("cinema")["speaker"], "host-b")
+                    new = self.air._buffer("main")
+                    self.assertIsNot(new, old)
+                finally:
+                    release.set()
+                    await stopping
+                self.assertIs(self.air._standby["main"], new)
+
+    async def test_stopping_revokes_the_invitation_before_waiting_for_background_audio(self):
+        aid = await self._profiled_guest()
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def first_provider(*args, **kwargs):
+            started.set()
+            await resume.wait()
+            return None, 0
+
+        async def drain(channels):
+            resume.set()
+            with self.assertRaises(ValueError):
+                await reply
+
+        with (
+            patch.object(VoiceSynthesizer, "synthesize", side_effect=first_provider) as renderer,
+            patch.object(self.air, "_discard_standby", side_effect=drain),
+        ):
+            reply = asyncio.create_task(self.air.panel_reply(
+                actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT, consent=True, text="베이스요.",
+            ))
+            reply.add_done_callback(lambda _: started.set())
+            await started.wait()
+            await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+            renderer.assert_awaited_once()
+
+    async def test_stop_on_another_channel_does_not_cancel_the_presenters_news(self):
+        from models import NewsroomKind
+
+        self._enable_speaker_fallback()
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+
+        async def stop_elsewhere(speaker, words, **options):
+            await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+            return await self.voice.synthesize(speaker, words)
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=stop_elsewhere):
+            result = await self.air.air_newsroom_item(item=item, actor="host-a", consent=True)
+        self.assertEqual(self.store.current_segment("main")["id"], result["segment"]["id"])
+
+    async def test_host_fallback_cannot_cross_a_programme_change(self):
+        self._enable_speaker_fallback()
+
+        def next_show():
+            self.now += 86400
+
+        await self._assert_no_new_provider(
+            self.air.speak(actor="host-a", consent=True, text="다음 곡입니다."), next_show,
+        )
+
+    async def test_fallback_honors_the_presenters_queue_revision(self):
+        self._enable_speaker_fallback()
+        revision = self.air.queue_revision("host-a", "main", self.now)
+
+        async def another_recording(*args, **kwargs):
+            self.store.enqueue_segment(channel="main", kind=SegmentKind.SPOT, title="Station", duration=12, now=self.now)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=another_recording) as synth:
+            result = await self._call_keeper("host-a", "radio_speak", {
+                "channel": "main", "text": "이어서 신청곡입니다.", "consent": True, "queue_revision": revision,
+            })
+            synth.assert_awaited_once()
+        self.assertEqual(result["structuredContent"]["code"], "queue_changed")
+        self.assertEqual([seg["kind"] for seg in self.store.queued_segments("main")], [SegmentKind.SPOT])
+
+    async def test_fallback_stops_if_a_listener_request_was_handled(self):
+        self._enable_speaker_fallback()
+        req = self.store.add_listener_request(channel="main", listener_name="청취자", query_text="편지를 읽어주세요.")
+
+        def dismiss():
+            self.store.update_listener_request(req["id"], status=RequestStatus.DISMISSED)
+
+        await self._assert_no_new_provider(
+            self.air.speak(actor="host-a", consent=True, text="잘 들었습니다.", request_id=req["id"]), dismiss,
+        )
+
+    async def test_fallback_stops_when_the_requested_co_panelist_takes_another_channel(self):
+        self.now = _kst_ts(15, 59)
+        aid = await self._profiled_guest()
+
+        async def handover(*args, **kwargs):
+            self.now = _kst_ts(16, 0)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=handover) as synth:
+            with self.assertRaises(ValueError):
+                await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                           consent=True, text="건반은 어때요?", callout_guest="host-b")
+            synth.assert_awaited_once()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], AskState.OPEN)
+
+    async def test_withdrawal_stops_a_new_paid_reply_after_an_unavailable_runtime(self):
+        aid = await self._profiled_guest()
+
+        async def withdraw(*args, **options):
+            await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+            return None, 0
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=withdraw) as synth:
+            result = await self._call_keeper("guest-c", "radio_panel_reply", {
+                "ask_id": aid, "decision": "accept", "consent": True, "text": "드럼이요."})
+            self.assertTrue(result["isError"])
+            synth.assert_awaited_once()
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "withdrawn")
+
+    async def test_withdrawal_stops_a_new_paid_backchannel_after_an_unavailable_runtime(self):
+        aid = await self._profiled_guest()
+
+        async def render(speaker, words, **options):
+            if options["timing"] == SpeechTiming.BACKCHANNEL:
+                await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+                return None, 0
+            options.pop("eligible")
+            return await self.voice.synthesize(speaker, words, **options)
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=render) as synth:
+            await self.air.panel_reply(actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT,
+                                       consent=True, text="베이스요.", backchannel={"text": "어.", "at_ms": 1700})
+            await asyncio.gather(*self.air.panel_mix.jobs)
+            self.assertEqual(synth.await_count, 2)
+        self.assertFalse(self.air.panel_mix.clips)
+        self.assertEqual(self.store.get_panel_ask(aid)["state"], "withdrawn")
+
     async def test_host_can_pick_up_an_accepted_turn_without_the_music_lead(self):
         self.air.dialogue_voice = self.voice
         turn = await self._question_during_music()
@@ -2319,6 +3034,56 @@ id = "cinema" """))
             await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
             stop.assert_awaited_once()
             self.assertEqual(self.store.current_segment("main")["id"], qid)
+
+    async def test_shutdown_cancels_standby_before_a_slow_panel_monitor_can_release_a_fallback(self):
+        from models import Spot
+        from panel_mix import Backchannel, Clip
+
+        loop = asyncio.get_running_loop()
+        loop.set_default_executor(ThreadPoolExecutor(max_workers=1))
+        started, release = asyncio.Event(), threading.Event()
+        stopping, silence = asyncio.Event(), asyncio.Event()
+        self.air.voice = VoiceSynthesizer(self.store.audio_dir, runtime_tts=True)
+        buffer = self.air._buffer("main")
+        mix = self.air.panel_mix
+        mix.monitored = "playing"
+        mix.clips["playing"] = Clip("playing", "reply", Backchannel("네.", 1200), "monitor.mp3", 0.4, "Guest")
+
+        def busy(*args, **options):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(timeout=5):
+                raise AssertionError("Standby provider was never released")
+            return False
+
+        async def slow_stop():
+            stopping.set()
+            await silence.wait()
+
+        with (
+            patch.object(mix.monitor, "stop_async", side_effect=slow_stop),
+            patch.object(self.air.voice, "_synth_elevenlabs_sync", side_effect=busy),
+            patch.object(self.air.voice, "_synth_runtime_tts_sync", return_value=False) as fallback,
+            patch.object(self.air.voice, "_synth_supertonic_sync", return_value=False),
+            patch.object(self.air.voice, "_synth_macos_say_sync", return_value=False),
+        ):
+            pending = buffer.pending = asyncio.create_task(buffer._render(Spot("test", "안내", "잠시만요."), "ko"))
+            closing = None
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                closing = asyncio.create_task(self.air.shutdown())
+                await asyncio.wait_for(stopping.wait(), 2)
+                self.assertFalse(self.air._tick_lock.locked())
+                release.set()
+                await asyncio.wait_for(asyncio.gather(pending, return_exceptions=True), 2)
+                await asyncio.wait_for(asyncio.to_thread(lambda: None), 2)
+                self.assertFalse(closing.done())
+                fallback.assert_not_called()
+                self.assertTrue(pending.cancelled())
+            finally:
+                release.set()
+                silence.set()
+                if closing is not None:
+                    await asyncio.wait_for(closing, 2)
 
     async def test_shutdown_silences_the_guest_before_draining_other_renders(self):
         from panel_mix import Backchannel, Clip

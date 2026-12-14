@@ -55,6 +55,7 @@ class PanelMix:
 
     def available(self, ask: dict) -> bool:
         return bool(self.air.dialogue_voice and self.air.dialogue_voice.ffmpeg
+                    and self.air.speaker_voice(ask["guest"], dialogue=True)
                     and self.air._preparation_wired(ask["guest"])
                     and ask["ask_segment_id"] and not self.closed)
 
@@ -101,13 +102,16 @@ class PanelMix:
     async def _render(self, question_id: str, reply: dict, cue: Backchannel):
         filename = None
         try:
-            question = self.store.get_segment(question_id)
-            now = float(self.air.clock())
-            if not self._valid(question, reply["id"], now) or not self._fits(question, cue, now):
+            def eligible():
+                question = self.store.get_segment(question_id)
+                now = float(self.air.clock())
+                return self._valid(question, reply["id"], now) and self._fits(question, cue, now)
+
+            if not eligible():
                 return
-            filename, duration = await self.air.dialogue_voice.synthesize(
-                reply["speaker"], cue.text, key=f"backchannel:{reply['id']}",
-                language=self.air.config.station.language, timing=SpeechTiming.BACKCHANNEL,
+            filename, duration = await self.air.render_speech(
+                self.air.dialogue_voice, reply["speaker"], cue.text, eligible=eligible, key=f"backchannel:{reply['id']}",
+                station=self.air.config.station, timing=SpeechTiming.BACKCHANNEL,
             )
             now = float(self.air.clock())
             question = self.store.get_segment(question_id)

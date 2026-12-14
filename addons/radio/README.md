@@ -942,13 +942,14 @@ publish the installation without `--station-socket` and reattach it in MASC.
 
 To give panel conversations a dedicated voice provider, add one
 `--dialogue-model` option to the installation command. Omitting it keeps
-the station's normal synthesis chain. Intros outside a thread and station
-spots retain their existing profiles.
+the station's normal synthesis chain for speakers without a model list.
+Station spots retain their existing profiles.
 
 | Option | How each turn is rendered |
 | --- | --- |
 | `--dialogue-model runtime` | Use `masc voice-render --agent <speaker>` first. The [workspace TTS configuration](../../docs/VOICE-RUNBOOK.md) selects the voice for each Keeper, including OpenAI-compatible endpoints. The worker needs `masc` on its PATH and access to the workspace server. |
 | `--dialogue-model eleven_flash_v2_5` | Use the [ElevenLabs streaming TTS endpoint](https://elevenlabs.io/docs/api-reference/text-to-speech/stream) and the station language. |
+| `--dialogue-model supertonic` | Use local Supertonic only. Supply `--voice-python`, `--voice-model-dir` and FFmpeg. The helper uses two CPU threads for inference and no automatic downloads. |
 | `--dialogue-model eleven_v4_turbo` | Use the [ElevenLabs dialogue WebSocket](https://elevenlabs.io/docs/eleven-api/guides/how-to/websockets/realtime-tdd). Install `aiohttp` in the worker's Python environment. |
 
 Both ElevenLabs options use the existing key and speaker mappings in
@@ -962,6 +963,23 @@ WebSocket clip is queued. A failed render leaves the turn uncommitted
 and an open invitation available for retry. Rehearsal cannot publish a
 reply to a live invitation. Use `--runtime-tts` to include the workspace
 fallback for direct ElevenLabs calls.
+
+Independently, `[participants.speech.<handle>]` in the
+external station TOML can set a private `dialect` and `direction` and an
+ordered `models` list of dialogue model IDs. The list is exhaustive for that
+speaker's own introductions, relief shifts, named news bulletins and dialogue.
+These explicit lists work even without a station-wide model. Each listed ElevenLabs model
+requires a direct speaker mapping in `voices.json`. For `supertonic_voice`,
+use the name of an installed `voice_styles/<name>.json` preset such as `F2`.
+Use up to 250 ASCII letters, digits, underscores or hyphens, with no leading
+hyphen. The workspace controls routing within
+`runtime`. Profiles without a model list keep the installed defaults.
+Before trying another provider, the station rechecks the speaker's plan,
+authority and any applicable script or bulletin. A request already sent
+to a paid service can incur charges even when its audio is discarded.
+Only the speaker sees the wording guidance via `my_speech`. The renderer
+receives the actual line. Audition each voice for the intended accent.
+See the [Korean station example](README.ko.md#화자마다-말투와-음성-모델-고르기).
 
 Add `--prepare-panel` to the installer or worker to send the named guest
 a single Patchbay cue when a live question has been rendered and queued,
@@ -983,6 +1001,16 @@ unplayed questions in `radio_status.channel.prepared_panel_decisions`. Each
 entry has an invitation ID and `accept` or `decline`, even after the cue was
 delivered. For actual appearances use the playout log.
 
+During preparation, `radio_inbox(include_history=true)` includes the addressed
+guest's own accepted exchanges scheduled before this question in `thread_history`.
+A late reply scheduled after the question stays out of its history. Use the host's
+actual `text` to respond when `question` is a summary. Lines with a null
+`started_at` are private until playout. Other guests cannot read those lines.
+If a guest withdraws a line, the station also cancels their unplayed replies
+prepared with that line in their private history. If withdrawal interrupts
+recording, read the open invitation again before replying. An independent
+question already queued before that line can still play.
+
 For several quick turns, send the first question with `ask_guest`, continue
 on the returned `thread_id`, and attach the song to the closing line. Each
 guest still decides whether to reply. A reply ready by the question's end
@@ -995,7 +1023,7 @@ lead and the reply keeps its full tail. Later replies, closing lines
 and ordinary song introductions get the normal padding. The provider's
 own pauses, playout clock and network also affect the audible gap.
 
-With both `--prepare-panel` and a dialogue model, a prepared answer uses
+With `--prepare-panel` and a dialogue model for the speaker, a prepared answer uses
 an 80 ms lead and a 160 ms tail. An immediate return to the host in the
 same thread uses an 80 ms lead. With FFmpeg the invited Keeper can include an optional
 `backchannel` object with their own `text` and `at_ms` from the start of

@@ -767,12 +767,17 @@ class ScriptDesk:
         track_id = copy["track_id"]
         return _recording(self.store.get_track(track_id)) if track_id else None
 
-    def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
-        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=voice["id"])
-        copy = json.loads(row["copy_json"])
+    def check_approval(self, approval: Approval, now: float, *, admitted_voice: str | None = None) -> dict:
+        row = self._pending(approval.script_id, approval.revision, State.REVIEW, now, admitted_voice=admitted_voice)
         if (self.store.mode() != PlaybackMode.LIVE or approval.event_id != row["review_event_id"]
-                or approval.reviewer == row["author"]
-                or voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
+                or approval.reviewer == row["author"]):
+            raise ValueError("The programme, recording or approved copy changed")
+        return row
+
+    def commit(self, approval: Approval, voice: dict, track: dict | None, now: float):
+        row = self.check_approval(approval, now, admitted_voice=voice["id"])
+        copy = json.loads(row["copy_json"])
+        if (voice["speaker"] != row["author"] or voice["channel"] != row["channel"]
                 or voice["text"] != copy["text"] or _recording(track["track"] if track else None) != copy["recording"]
                 or (track["text"] if track else None) != copy["listen_for"]):
             raise ValueError("The programme, recording or approved copy changed")

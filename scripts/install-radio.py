@@ -893,7 +893,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dialogue-chime", action="store_true",
                         help="Play one brief station ID when a question ends before its guest reply is ready")
     parser.add_argument("--dialogue-model", choices=list(DialogueModel),
-                        help="Use workspace TTS or a dedicated ElevenLabs model for panel conversations")
+                        help="Enable voice profiles with a default workspace, Supertonic or ElevenLabs dialogue model")
     parser.add_argument("--runtime-tts", action="store_true", help="Enable MASC runtime TTS fallback (masc voice-render)")
     parser.add_argument("--voice-python", type=str, help="Optional Python binary with local Supertonic TTS")
     parser.add_argument("--voice-model-dir", type=Path, help="Optional local Supertonic model directory")

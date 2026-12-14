@@ -218,6 +218,33 @@ CREATE INDEX IF NOT EXISTS idx_asks_open_guest ON panel_asks(created_at, channel
 CREATE INDEX IF NOT EXISTS idx_asks_decision ON panel_asks(channel, updated_at)
     WHERE state IN ('declined','expired');
 
+-- Only pending, private references between a guest's own recordings.
+-- A finished source is public. A cancelled source also retires any
+-- unplayed reply that could repeat it, including indirect quotations.
+CREATE TABLE IF NOT EXISTS prepared_reply_sources (
+    source_id TEXT NOT NULL REFERENCES segments(id),
+    reply_id TEXT NOT NULL REFERENCES segments(id),
+    PRIMARY KEY(source_id, reply_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_prepared_reply ON prepared_reply_sources(reply_id);
+CREATE TRIGGER IF NOT EXISTS retire_prepared_reply_sources AFTER UPDATE OF status ON segments
+WHEN NEW.is_panel=1 AND NEW.status IN ('finished','cancelled','failed','skipped')
+    AND EXISTS (SELECT 1 FROM prepared_reply_sources WHERE source_id=NEW.id OR reply_id=NEW.id)
+BEGIN
+    UPDATE segments SET status='cancelled' WHERE status='queued' AND id IN (
+        WITH RECURSIVE affected(id) AS (
+            SELECT reply_id FROM prepared_reply_sources WHERE source_id=NEW.id AND NEW.status!='finished'
+            UNION
+            SELECT r.reply_id FROM prepared_reply_sources r JOIN affected a ON r.source_id=a.id
+        )
+        SELECT id FROM affected
+    );
+    DELETE FROM prepared_reply_sources WHERE source_id=NEW.id OR reply_id=NEW.id;
+    DELETE FROM prepared_reply_sources WHERE NEW.status!='finished' AND EXISTS (
+        SELECT 1 FROM segments WHERE id=reply_id AND status='cancelled'
+    );
+END;
+
 CREATE TABLE IF NOT EXISTS listener_requests (
     id TEXT PRIMARY KEY,
     channel TEXT NOT NULL DEFAULT 'main',
@@ -1217,8 +1244,11 @@ class RadioStore:
         ).fetchone()
         return self._row_to_segment(row) if row else None
 
-    def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0) -> list[dict]:
+    def queued_segments(self, channel: str = "main", limit: int = 20, *, offset: int = 0,
+                        only_ids: tuple[str, ...] | None = None) -> list[dict]:
         cid = slug(channel, "channel")
+        subset = "AND s.id IN (SELECT value FROM json_each(?))" if only_ids is not None else ""
+        params = (json.dumps(only_ids),) if only_ids is not None else ()
         # An accepted reply ready by the end of its question shares that
         # question's place, before the song. A later reply keeps its own
         # place, so it cannot split another DJ's introduction and track.
@@ -1227,7 +1257,7 @@ class RadioStore:
         # Only insertion order distinguishes consecutive admissions with
         # identical timestamps. The question is always inserted before its reply.
         rows = self.db.execute(
-            """
+            f"""
             SELECT s.* FROM segments s
             LEFT JOIN panel_asks a ON s.is_panel = 1 AND a.reply_segment_id = s.id
                 AND a.channel = s.channel AND a.state = ?
@@ -1238,12 +1268,13 @@ class RadioStore:
                      ORDER BY started_at DESC, rowid DESC LIMIT 1)
                 )))
                 AND (q.ends_at IS NULL OR s.created_at <= q.ends_at)
-            WHERE s.channel = ? AND s.status = ?
+            WHERE s.channel = ? AND s.status = ? {subset}
             ORDER BY COALESCE(q.rowid, s.rowid), s.rowid
             LIMIT ? OFFSET ?
             """,
             (AskState.ANSWERED.value, SegmentStatus.QUEUED.value, SegmentStatus.PLAYING.value,
-             SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, max(1, min(int(limit), 100)), offset),
+             SegmentStatus.FINISHED.value, cid, cid, SegmentStatus.QUEUED.value, *params,
+             max(1, min(int(limit), 100)), offset),
         ).fetchall()
         return [self._row_to_segment(r) for r in rows]
 
@@ -1986,15 +2017,63 @@ class RadioStore:
             "answered_at": float(row["updated_at"]),
         }
 
-    def thread_history(self, thread_id: str, limit: int = 12) -> list[dict]:
+    def aired_thread_history(self, channel: str, thread_id: str, limit: int) -> list[dict]:
+        # A fresh conversation rarely fills the history window. Look up that
+        # thread directly to avoid scanning every programme on this channel.
         rows = self.db.execute(
             """
-            SELECT * FROM segments WHERE thread_id = ?
-            ORDER BY rowid DESC LIMIT ?
+            SELECT * FROM segments INDEXED BY idx_segments_thread
+            WHERE thread_id = ? AND channel = ? AND started_at IS NOT NULL
+            ORDER BY started_at DESC, rowid DESC LIMIT ?
             """,
-            (thread_id, max(1, min(int(limit), 30))),
+            (thread_id, channel, limit),
         ).fetchall()
         return [self._row_to_segment(r) for r in reversed(rows)]
+
+    def earlier_panel_pairs(self, ask: dict, limit: int) -> list[tuple[dict | None, dict]]:
+        """The addressed guest's own answers scheduled before this particular question."""
+        rows = self.db.execute(
+            """SELECT q.id, r.id FROM panel_asks a
+               JOIN segments q ON q.id=a.ask_segment_id AND q.channel=a.channel
+                 AND q.thread_id=a.thread_id AND q.speaker=a.host AND q.is_panel=0
+               JOIN segments r ON r.id=a.reply_segment_id AND r.channel=a.channel
+                 AND r.thread_id=a.thread_id AND r.speaker=a.guest AND r.is_panel=1
+                 AND r.programme_key=q.programme_key
+               WHERE a.channel=? AND a.thread_id=? AND a.host=? AND a.guest=?
+                 AND a.turn_index<? AND a.state='answered' AND r.status='queued'
+               ORDER BY a.turn_index DESC LIMIT ?""",
+            (ask["channel"], ask["thread_id"], ask["host"], ask["guest"], ask["turn_index"], limit),
+        ).fetchall()
+        questions = {reply: question for question, reply in rows}
+        if not questions:
+            return []
+        # A prompt reply moves next to its question. A late one can end up
+        # behind the follow-up. Use the playout order for the candidate IDs.
+        target = ask["ask_segment_id"]
+        ids = (*questions, target)
+        pairs = []
+        for segment in self.queued_segments(ask["channel"], limit=len(ids), only_ids=ids):
+            if segment["id"] == target:
+                return pairs
+            pairs.append((self.get_segment(questions[segment["id"]]), segment))
+        return []  # The follow-up left the queue.
+
+    def check_prepared_sources(self, sources: tuple[str, ...], now: float):
+        if sources and self.db.execute(
+            """SELECT 1 FROM json_each(?) ref LEFT JOIN segments s ON s.id=ref.value
+               WHERE s.id IS NULL OR s.status IN ('cancelled','failed','skipped')
+                  OR (s.status='queued' AND s.created_at<?) LIMIT 1""",
+            (json.dumps(sources), self.queue_cutoff(now)),
+        ).fetchone():
+            raise ValueError("Earlier prepared reply retired. Read radio_inbox again before answering.")
+
+    def attach_prepared_sources(self, reply_id: str, sources: tuple[str, ...]):
+        if sources:
+            self.db.execute(
+                """INSERT INTO prepared_reply_sources(source_id,reply_id)
+                   SELECT s.id, ? FROM json_each(?) ref JOIN segments s ON s.id=ref.value
+                   WHERE s.status IN ('queued','playing')""", (reply_id, json.dumps(sources)),
+            )
 
     # ---- Listener Requests & Reactions ----
 

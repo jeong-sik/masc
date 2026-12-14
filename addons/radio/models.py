@@ -38,6 +38,9 @@ PRIVATE_RE = re.compile(r"(?i)(?:https?://|www\.|://|/Users/|/home/|(?:\d[ -]?){
 BRACKET_RE = re.compile(r"[\[\]<>]")
 
 MAX_CONFIG_BYTES = 512 * 1024
+# Supertonic resolves --style NAME as voice_styles/NAME.json. Reserve the
+# suffix within a 255-byte filesystem component. Presets are ASCII below.
+MAX_SUPERTONIC_PRESET = 255 - len(".json")
 AIR_TICK_SECONDS = 0.2
 TIMED_WINDOW_SECONDS = 8 * 60
 VOICE_LOOKAHEAD_SECONDS = 20
@@ -99,6 +102,13 @@ class ControlCommand(StrEnum):
     RESUME = "resume"
     SKIP = "skip"
     STOP = "stop"
+
+
+class DialogueModel(StrEnum):
+    RUNTIME = "runtime"
+    FLASH = "eleven_flash_v2_5"
+    TURBO = "eleven_v4_turbo"
+    SUPERTONIC = "supertonic"
 
 
 class ReplyDecision(StrEnum):
@@ -711,6 +721,44 @@ def _recordings(groups: list) -> tuple[Recording, ...]:
 
 
 @dataclass(frozen=True)
+class SpeechProfile:
+    """Private presenter direction and the operator's explicit order of voice providers."""
+
+    dialect: str | None = None
+    direction: str | None = None
+    models: tuple[DialogueModel, ...] = ()
+    supertonic_voice: str | None = None
+
+    @classmethod
+    def parse(cls, item: dict) -> "SpeechProfile":
+        if not isinstance(item, dict):
+            raise ValueError("Each participants.speech entry must be a table")
+        _strict_keys(item, {"dialect", "direction", "models", "supertonic_voice"}, "participants.speech")
+        choices = item.get("models", [])
+        if not isinstance(choices, list) or ("models" in item and not choices):
+            raise ValueError("Provide a nonempty list of speech models in preferred order")
+        models = tuple(DialogueModel(name) for name in choices)
+        if len(set(models)) != len(models):
+            raise ValueError("A speech model can only be tried once per turn")
+        preset = item.get("supertonic_voice")
+        if preset is not None and (
+            not isinstance(preset, str) or len(preset) > MAX_SUPERTONIC_PRESET
+            or not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_-]*", preset)
+            or DialogueModel.SUPERTONIC not in models
+        ):
+            raise ValueError("supertonic_voice requires a local preset name without a leading dash "
+                             f"(up to {MAX_SUPERTONIC_PRESET} characters) and supertonic in models")
+        return cls(
+            spoken(item["dialect"], 80) if "dialect" in item else None,
+            spoken(item["direction"], 480) if "direction" in item else None,
+            models, preset,
+        )
+
+    def directions(self) -> dict:
+        return {k: v for k, v in (("dialect", self.dialect), ("direction", self.direction)) if v}
+
+
+@dataclass(frozen=True)
 class StationConfig:
     name: str = "MASC Radio"
     motto: str = ""
@@ -735,6 +783,7 @@ class StationConfig:
     allow_open_hosting: bool = False
     default_host: str | None = None
     credits: dict[str, str] = field(default_factory=dict)
+    speech: dict[str, SpeechProfile] = field(default_factory=dict)
     hosts: tuple[str, ...] = ()
     panelists: tuple[str, ...] = ()
     standby_hosts: tuple[str, ...] = ()
@@ -1153,7 +1202,7 @@ class StationConfig:
         part = raw.get("participants", {})
         if not isinstance(part, dict):
             raise ValueError("[participants] must be a table")
-        _strict_keys(part, {"hosts", "panelists", "standby_hosts", "newsroom", "credits",
+        _strict_keys(part, {"hosts", "panelists", "standby_hosts", "newsroom", "credits", "speech",
                             "calendar_editor", "news_editor"}, "[participants]")
         raw_hosts = part.get("hosts", [])
         raw_panels = part.get("panelists", [])
@@ -1179,6 +1228,10 @@ class StationConfig:
         if not isinstance(credits_raw, dict):
             raise ValueError("[participants.credits] must be a table")
         credits = {handle(k): plain(v, 40) for k, v in credits_raw.items()}
+        speech_raw = part.get("speech", {})
+        if not isinstance(speech_raw, dict):
+            raise ValueError("[participants.speech] must be a table")
+        speech = {handle(k): SpeechProfile.parse(v) for k, v in speech_raw.items()}
 
         if "channels" in raw and "shows" in raw:
             raise ValueError("Use either [[channels]] or top-level [[shows]], not both")
@@ -1231,11 +1284,14 @@ class StationConfig:
             max_consecutive_spots=max_spots, auto_dj_enabled=auto_dj,
             trust_cf_headers=trust_cf,
             allow_open_hosting=allow_open, default_host=default_host,
-            credits=credits, hosts=hosts, panelists=panelists,
+            credits=credits, speech=speech, hosts=hosts, panelists=panelists,
             standby_hosts=standby_hosts, newsroom=newsroom, channels=ch_tuple,
             calendar_editor=editor("calendar_editor"), news_editor=editor("news_editor"),
         )
-        return replace(cfg, revision=identity("station-config-v2", asdict(cfg)))
+        snapshot = asdict(cfg)
+        if not speech:
+            snapshot.pop("speech")
+        return replace(cfg, revision=identity("station-config-v2", snapshot))
 
 
 def load_spotify_toml(path: Path) -> tuple[str, str]:

@@ -19,6 +19,7 @@ type failure =
   | Registry_owner_not_paused of Keeper_state_machine.phase
   | Queue_replay_failed of string
   | Queue_commit_failed of string
+  | Operation_conflict
 
 type success =
   { transition : Keeper_registry_event_queue.transition_result

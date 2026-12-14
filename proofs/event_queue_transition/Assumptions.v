@@ -127,3 +127,11 @@ Print Assumptions Restoration.confirm_iff.
 Print Assumptions Restoration.confirm_has_evidence.
 Print Assumptions Restoration.intent_mismatch.
 Print Assumptions Restoration.compact_alone.
+Print Assumptions Claim.applied_iff.
+Print Assumptions Claim.occupied_iff.
+Print Assumptions Claim.failure_iff.
+Print Assumptions Claim.refused_no_write.
+Print Assumptions Claim.vacancy.
+Print Assumptions Claim.ownership.
+Print Assumptions Claim.interleavings.
+Print Assumptions Claim.first_visible.

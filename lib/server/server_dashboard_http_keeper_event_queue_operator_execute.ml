@@ -310,16 +310,32 @@ let project_transition_result ~base_path ~keeper_name result =
     finish receipt projected
 ;;
 
-let execute_cancellation ~base_path ~keeper_name prepared =
+let new_operation config ~keeper_name ~operator_operation_id commit =
+  let* result =
+    Keeper_paused_work_disposition_receipt.with_queue_operation
+      config ~keeper_name ~operator_operation_id commit
+  in
+  match result with
+  | Some committed -> Ok committed
+  | None -> Error ("operation ID already belongs to paused work: " ^ operator_operation_id)
+;;
+
+let execute_cancellation ~config ~base_path ~keeper_name prepared =
   let cancellation = prepared.cancellation in
-  Keeper_registry_event_queue.cancel_pending_accepted_result
-    ~base_path
-    keeper_name
-    ~applied_at:prepared.applied_at
-    ~cancellation
-  |> Result.map (fun result ->
-    project_transition_result ~base_path ~keeper_name result
-    |> transition_outcome cancellation.source)
+  let commit () =
+    Keeper_registry_event_queue.cancel_pending_accepted_result
+      ~base_path keeper_name ~applied_at:prepared.applied_at ~cancellation
+  in
+  let* source = Keeper_event_queue_persistence.load_state_result ~base_path ~keeper_name in
+  let* prior = Keeper_event_queue_state.accepted_pending_cancellation_replay cancellation source in
+  let* result =
+    match prior with
+    | Some _ -> commit ()
+    | None ->
+      new_operation config ~keeper_name ~operator_operation_id:cancellation.operator_operation_id commit
+  in
+  Ok (project_transition_result ~base_path ~keeper_name result
+      |> transition_outcome cancellation.source)
 ;;
 
 let target_projection_failure_json transition_id detail =
@@ -394,29 +410,23 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
     let* current = Keeper_event_queue_persistence.validate_existing_state_read_only_result
         ~base_path ~keeper_name in
     let* prior = Keeper_event_queue_state.accepted_pending_transfer_replay transfer current in
-    let paused = Keeper_paused_work_transfer_transaction.confirmed_transfer_result
-        config ~from_keeper:keeper_name ~operator_operation_id:transfer.operator_operation_id in
-    let* () =
-      match prior with
-      | Some _ -> Ok ()
-      | None ->
-        (* A paused-work intent may have been saved just before the
-           source ACK was interrupted. Its own transaction must resume it. *)
-        let* intent = paused in
-        match intent with
-        | Some _ -> Error "resume this operation through the paused-work transfer"
-        | None ->
-          Keeper_registry_event_queue.check_fresh_transfer_result
-            ~intake_token:target_intake_token ~base_path ~transfer
-    in
-    let* source_result =
+    let commit () =
       Keeper_registry_event_queue.transfer_pending_accepted_result
         ~intake_token:source_intake_token
-        ~base_path
-        keeper_name
-        ~applied_at:prepared.applied_at
-        ~transfer
+        ~base_path keeper_name ~applied_at:prepared.applied_at ~transfer
       |> Result.map_error Keeper_registry_event_queue.transfer_pending_error_to_string
+    in
+    let* source_result =
+      match prior with
+      | Some _ -> commit ()
+      | None ->
+        new_operation config ~keeper_name ~operator_operation_id:transfer.operator_operation_id
+          (fun () ->
+             let* () =
+               Keeper_registry_event_queue.check_fresh_transfer_result
+                 ~intake_token:target_intake_token ~base_path ~transfer
+             in
+             commit ())
     in
     match source_result with
     | Keeper_registry_event_queue.Transition_committed_followup_failed _ ->
@@ -426,7 +436,13 @@ let execute_transfer ~config ~base_path ~keeper_name prepared =
       (* Until the destination confirms this exact operation, the source
          outbox is the maintenance worker's only way to retry delivery. *)
       let place () =
-        let* intent = paused in
+        let* intent =
+          match prior with
+          | None -> Ok None
+          | Some _ ->
+            Keeper_paused_work_transfer_transaction.confirmed_transfer_result
+              config ~from_keeper:keeper_name ~operator_operation_id:transfer.operator_operation_id
+        in
         let* () = match intent with
           | None -> Ok ()
           | Some (accepted, applied_at)
@@ -586,7 +602,7 @@ let replay_committed_request ~config ~base_path ~keeper_name request =
      | Some (Cancellation_projected witness) ->
        Ok (Some (projected_outcome witness))
      | Some (Cancellation_current prepared) ->
-       execute_cancellation ~base_path ~keeper_name prepared
+       execute_cancellation ~config ~base_path ~keeper_name prepared
        |> Result.map Option.some)
   | Transfer
       { source_ref
@@ -659,7 +675,7 @@ let run_admitted_request
      | Cancellation_projected witness ->
        Ok (projected_outcome witness)
      | Cancellation_current prepared ->
-       execute_cancellation ~base_path ~keeper_name prepared)
+       execute_cancellation ~config ~base_path ~keeper_name prepared)
   | Transfer
       { source_ref
       ; source_incarnation

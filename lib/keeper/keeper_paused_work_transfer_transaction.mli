@@ -67,8 +67,10 @@ val error_to_string : error -> string
 val confirmed_transfer_result :
   Workspace.config -> from_keeper:string -> operator_operation_id:string ->
   ((Keeper_registry_event_queue.accepted_transfer * float) option, string) result
-(** Read the exact paused-work intent and its request time under the
-    receipt lock. Other actions sharing this operation id are conflicts. *)
+(** For an already committed transfer, read the exact paused-work intent
+    and its request time under the receipt lock. A confirmed legacy receipt
+    for another action cannot have originated this transfer and supplies
+    no intent. Fresh operations must use the writer lock instead. *)
 
 val project_committed_target_if_receipted :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->

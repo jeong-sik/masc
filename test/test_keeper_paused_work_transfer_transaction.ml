@@ -539,6 +539,7 @@ let stage_source_ack ?(applied_at = 2.) config ~from_keeper ~to_keeper ~source_t
        Receipt.save_if_absent lock config receipt)
    with
    | Ok (Ok Receipt.Created) -> ()
+   | Ok (Ok Receipt.Queue_conflict) -> Alcotest.fail "source operation already taken"
    | Ok (Ok (Receipt.Existing _)) -> Alcotest.fail "prepared receipt already existed"
    | Ok (Error detail) | Error detail -> Alcotest.fail detail);
   let causal : Keeper_registry_event_queue.accepted_transfer =

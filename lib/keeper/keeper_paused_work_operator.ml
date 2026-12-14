@@ -300,6 +300,7 @@ let error_class = function
       { cause =
           ( Resume.Reservation_conflict _
           | Resume.Receipt_conflict _
+          | Resume.Operation_conflict
           | Resume.Durable_owner_identity_changed
           | Resume.Durable_owner_not_paused
           | Resume.Registry_owner_identity_changed
@@ -310,7 +311,8 @@ let error_class = function
   | Cancellation_rejected
       (Cancellation.Failed
         { cause =
-            ( Cancellation.Durable_owner_not_paused
+            ( Cancellation.Operation_conflict
+            | Cancellation.Durable_owner_not_paused
             | Cancellation.Registry_owner_not_paused _
             )
         ; _

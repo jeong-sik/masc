@@ -695,6 +695,7 @@ let complete_resume_missing_registry_lane
       | Keeper_paused_work_resume_transaction.Receipt_lock_failed _
       | Keeper_paused_work_resume_transaction.Receipt_read_failed _
       | Keeper_paused_work_resume_transaction.Receipt_conflict _
+      | Keeper_paused_work_resume_transaction.Operation_conflict
       | Keeper_paused_work_resume_transaction.Receipt_write_failed _
       | Keeper_paused_work_resume_transaction.Durable_meta_read_failed _
       | Keeper_paused_work_resume_transaction.Durable_meta_missing

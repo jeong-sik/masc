@@ -460,6 +460,29 @@ let test_tui_resume_attempts_use_distinct_receipts () =
       (Queue.to_list (State.pending queue) = [ source ]))
 ;;
 
+let test_resume_intent_blocks_cancel () =
+  with_pending_lane ~paused:true @@ fun config keeper_name request ->
+  let module Operator = Keeper_paused_work_operator in
+  let base_path = config.Workspace.base_path in
+  let load () = Persistence.load_state_result ~base_path ~keeper_name |> require_ok "load queue" in
+  let before = load () in
+  let meta = Keeper_meta_store.read_meta config keeper_name
+    |> require_ok "load metadata" |> require_some "metadata" in
+  let receipt : Disposition_receipt.t =
+    { keeper_name; expected_trace_id = meta.runtime.trace_id
+    ; operator_operation_id = request.operator_operation_id
+    ; requested_at = 5.; operation = Resume_owner } in
+  let stored = Disposition_receipt.with_keeper_lock config ~keeper_name (fun lock ->
+      Disposition_receipt.save_if_absent lock config receipt)
+    |> require_ok "lock intent" |> require_ok "save resume" in
+  Alcotest.(check bool) "intent created" true (stored = Created);
+  (match Operator.execute config ~keeper_name (Cancel_pending request) with
+   | Error error when Operator.error_class error = `Conflict -> ()
+   | Error error -> Alcotest.fail (Operator.error_to_string error)
+   | Ok _ -> Alcotest.fail "paused cancellation overrode another intent");
+  Alcotest.(check bool) "pending preserved" true (before = load ())
+;;
+
 let test_resume_owner_completes_prepared_receipt_projection () =
   with_seeded_owner ~paused:true (fun config keeper_name _source ->
     let request = resume_request "operator-resume-prepared" in
@@ -481,6 +504,7 @@ let test_resume_owner_completes_prepared_receipt_projection () =
          Disposition_receipt.save_if_absent lock config prepared)
      with
      | Ok (Ok Disposition_receipt.Created) -> ()
+     | Ok (Ok Disposition_receipt.Queue_conflict) -> Alcotest.fail "resume id taken"
      | Ok (Ok (Disposition_receipt.Existing _)) ->
        Alcotest.fail "prepared Resume_owner receipt already existed"
      | Ok (Error detail) | Error detail -> Alcotest.fail detail);
@@ -712,6 +736,8 @@ let () =
             "pending cancellation commits exact remove"
             `Quick
             test_pending_cancellation_commits_exact_remove
+        ; Alcotest.test_case "paused cancellation cannot take a resume id"
+            `Quick test_resume_intent_blocks_cancel
         ; Alcotest.test_case
             "pending cancellation busy has zero mutation"
             `Quick

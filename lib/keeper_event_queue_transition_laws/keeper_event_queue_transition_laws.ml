@@ -593,3 +593,20 @@ module Restoration =
        | Some b -> Confirm b
        | None -> Incomplete)
  end
+
+module Claim =
+ struct
+  (** val claim :
+      (unit -> (bool, 'a2) result) -> (unit -> ('a1, 'a2) result) -> ('a1
+      option, 'a2) result **)
+
+  let claim occupied save =
+    match occupied () with
+    | Ok value ->
+      if value
+      then Ok None
+      else (match save () with
+            | Ok a -> Ok (Some a)
+            | Error e -> Error e)
+    | Error e -> Error e
+ end

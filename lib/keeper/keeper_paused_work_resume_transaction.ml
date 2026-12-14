@@ -11,6 +11,7 @@ type failure =
   | Receipt_read_failed of string
   | Receipt_conflict of Keeper_paused_work_disposition_receipt.t
   | Receipt_write_failed of string
+  | Operation_conflict
   | Durable_meta_read_failed of string
   | Durable_meta_missing
   | Durable_owner_identity_changed
@@ -62,6 +63,7 @@ let failure_to_string = function
       "Resume_owner operation ID conflicts with keeper=%s requested_at=%.17g"
       receipt.keeper_name
       receipt.requested_at
+  | Operation_conflict -> "Resume_owner operation ID already belongs to a queue transition"
   | Receipt_write_failed detail -> "Resume_owner receipt write failed: " ^ detail
   | Durable_meta_read_failed detail -> "Resume_owner durable meta read failed: " ^ detail
   | Durable_meta_missing -> "Resume_owner durable Keeper metadata is missing"
@@ -277,6 +279,7 @@ let run_owned receipt_lock token config ~keeper_name request =
            receipt
        with
        | Error detail -> Error (Receipt_write_failed detail)
+       | Ok Queue_conflict -> Error Operation_conflict
        | Ok Created -> Ok (receipt, Committed)
        | Ok (Existing existing)
          when Keeper_paused_work_disposition_receipt.equal existing receipt ->

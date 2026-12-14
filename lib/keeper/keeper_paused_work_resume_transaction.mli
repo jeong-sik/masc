@@ -14,6 +14,7 @@ type failure =
   | Receipt_read_failed of string
   | Receipt_conflict of Keeper_paused_work_disposition_receipt.t
   | Receipt_write_failed of string
+  | Operation_conflict
   | Durable_meta_read_failed of string
   | Durable_meta_missing
   | Durable_owner_identity_changed

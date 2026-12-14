@@ -299,3 +299,20 @@ module Receipt =
        | Verdict.Conflict -> Confirm_queue)
     | Verdict.Withhold -> Withhold
  end
+
+module Occurrence =
+ struct
+  (** val select : count_class -> bool -> bool -> selection_decision **)
+
+  let select count same_source same_generation =
+    selection_decide count ((&&) same_source same_generation)
+
+  (** val restore : ('a1 -> bool) -> 'a1 -> 'a1 option -> 'a1 option **)
+
+  let restore matches current legacy =
+    if matches current
+    then Some current
+    else (match legacy with
+          | Some old -> if matches old then Some old else None
+          | None -> None)
+ end

@@ -63,3 +63,9 @@ Print Assumptions Receipt.queue_only_iff.
 Print Assumptions Receipt.interrupted_import.
 Print Assumptions Receipt.new_requires_both_absent.
 Print Assumptions Receipt.source_contradiction_blocks.
+Print Assumptions Occurrence.select_iff.
+Print Assumptions Occurrence.publish_iff.
+Print Assumptions Occurrence.restored_has_evidence.
+Print Assumptions Occurrence.restored_has_origin.
+Print Assumptions Occurrence.no_unmatched_delivery.
+Print Assumptions Occurrence.preserve_original.

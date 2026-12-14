@@ -157,8 +157,8 @@ val confirm_pending_result :
   refresh:(Keeper_event_queue.t -> unit) ->
   base_path:string -> keeper_name:string -> source_incarnation:int64 ->
   Keeper_event_queue.stimulus -> (unit, string) result
-(** Validate a pending source fingerprint and its exact admission revision
-    under the owner lock. Never insert, move or replace an item. An unchanged
+(** Validate a pending source and its exact admission revision under the
+    owner lock. A scheduled post must identify exactly one pending wake. Never insert, move or replace an item. An unchanged
     snapshot still needs strict confirmation on a cold or interrupted retry.
     Run [after_commit] after a successful checkpoint, or [refresh] on an
     already confirmed generation. Both update the current queue cell under

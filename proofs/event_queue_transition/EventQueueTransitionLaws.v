@@ -821,3 +821,70 @@ Theorem source_contradiction_blocks digest queue :
 Proof. destruct digest, queue; cbv; intuition congruence. Qed.
 
 End Receipt.
+
+(** A pending schedule row is indexed by its enclosing post. Reprioritizing
+    the same row keeps the post, but two such rows are ambiguous. Recheck
+    both the originally observed typed value and its admission generation.
+    A compact source uses the same restoration candidates as a full one. *)
+Module Occurrence.
+
+Definition select count (same_source same_generation : bool) :=
+  selection_decide count (same_source && same_generation).
+
+Theorem select_iff count same_source same_generation :
+  select count same_source same_generation = SEL_Exact <->
+    count = CC_One /\ same_source = true /\ same_generation = true.
+Proof.
+  destruct count, same_source, same_generation; cbv; intuition congruence.
+Qed.
+
+Theorem publish_iff count same_source same_generation confirmed checkpoint retired :
+  Publication.publish_pending count (same_source && same_generation)
+    confirmed checkpoint retired = true <->
+    select count same_source same_generation = SEL_Exact /\
+    (confirmed = true \/ checkpoint = true /\ retired = true).
+Proof. rewrite Publication.publish_iff, select_iff, andb_true_iff. tauto. Qed.
+
+Section Reconstruction.
+Context {A : Type} (matches : A -> bool) (current : A).
+
+Definition restore (legacy : option A) :=
+  if matches current then Some current
+  else match legacy with
+       | Some old => if matches old then Some old else None
+       | None => None
+       end.
+
+Theorem restored_has_evidence legacy row :
+  restore legacy = Some row -> matches row = true.
+Proof.
+  unfold restore. destruct (matches current) eqn:E.
+  - intro H. congruence.
+  - destruct legacy as [old|]; [|discriminate].
+    destruct (matches old) eqn:F; [|discriminate].
+    intro H. congruence.
+Qed.
+
+Theorem restored_has_origin legacy row :
+  restore legacy = Some row ->
+  row = current \/ (matches current = false /\ legacy = Some row).
+Proof.
+  unfold restore. destruct (matches current) eqn:E.
+  - intros. left. congruence.
+  - destruct legacy as [old|]; [|discriminate].
+    destruct (matches old); intuition congruence.
+Qed.
+
+Theorem no_unmatched_delivery :
+  restore None = Some current <-> matches current = true.
+Proof. unfold restore. destruct (matches current); intuition congruence. Qed.
+
+Theorem preserve_original old :
+  restore (Some old) = None <->
+    matches current = false /\ matches old = false.
+Proof.
+  unfold restore. destruct (matches current), (matches old); intuition congruence.
+Qed.
+
+End Reconstruction.
+End Occurrence.

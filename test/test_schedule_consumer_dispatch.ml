@@ -3473,6 +3473,122 @@ let test_keeper_wake_reconfirms_unpublished_pending ~workspace_directory () =
       | _ -> fail "expected one recorded scheduled wake")
 ;;
 
+let with_retry_source f =
+  with_workspace @@ fun config ->
+  let request = create_keeper_wake_schedule config in
+  let base_path = config.Workspace_utils.base_path in
+  let stimulus_id = Schedule_occurrence_id.make ~schedule_id:request.schedule_id
+      ~schedule_instance_id:request.schedule_instance_id ~due_at:request.due_at
+      ~payload_digest:(Schedule_domain.payload_digest request.payload)
+    |> Schedule_occurrence_id.to_string in
+  let keeper_name, source =
+    match Server_schedule_consumers.keeper_wake_stimulus_for_occurrence ~request
+        ~occurrence_id:stimulus_id ~due_at:request.due_at ~arrived_at:201. with
+    | Ok pair -> pair
+    | Error detail -> fail detail in
+  let wake = match Keeper_event_queue.scheduled_wake source with
+    | None -> fail "expected keeper wake"
+    | Some wake -> wake in
+  let enqueue row =
+    match Keeper_event_queue_persistence.enqueue_stimulus_if_absent_result
+        ~base_path ~keeper_name row with
+    | Ok Enqueued -> ()
+    | Error message -> fail message
+    | Ok Already_present -> fail "expected a new row in the fixture" in
+  let accept () =
+    Server_schedule_consumers.accept_keeper_wake_occurrence ~base_path ~keeper_name
+      ~expected_owner:keeper_name ~stimulus_id ~now:202. ~wake {source with arrived_at = 202.} in
+  f ~base_path ~keeper_name ~source ~wake ~enqueue ~accept
+
+let test_conflicting_wake ~terminal change () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept ->
+  enqueue {source with payload = Schedule_due (change wake)};
+  if terminal then (
+    let selection = pending_selection_exn ~base_path ~keeper_name in
+    match Keeper_registry_event_queue.terminalize_pending_turn_completed_result
+        ~base_path keeper_name ~selection ~applied_at:201.5 with
+    | Ok (Turn_source_acked (Acked _)) -> ()
+    | _ -> fail "expected terminal source");
+  (match accept () with
+   | Error (Schedule_runner.Retryable_dispatch_failure _) -> ()
+   | _ -> fail "another scheduled payload cannot authorize acceptance");
+  match Keeper_reaction_ledger.event_queue_reaction_evidence_result
+          ~base_path ~keeper_name ~stimulus_id:source.post_id with
+  | Ok (Evidence_complete evidence) -> check bool "no false stimulus repair" false evidence.stimulus_seen
+  | _ -> fail "unreadable fixture ledger"
+
+let new_destination (wake : Keeper_event_queue.scheduled_wake) =
+  match Keeper_continuation_channel.dashboard ~thread_id:"changed-thread" with
+  | Ok channel -> {wake with result_delivery = Some channel}
+  | Error detail -> fail detail
+
+let different_priority (source : Keeper_event_queue.stimulus) =
+  { source with urgency = (match source.urgency with Immediate -> Low | Normal | Low -> Immediate) }
+
+let test_duplicate_pending_priority () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept ->
+  enqueue source;
+  enqueue (different_priority source);
+  let sibling = {source with post_id = "independent";
+      payload = Schedule_due {wake with occurrence_id = "independent"}} in
+  enqueue sibling;
+  let resolve stimulus_id = Server_schedule_consumers.resolve_keeper_wake_occurrence
+      ~base_path ~keeper_name ~stimulus_id in
+  check bool "duplicate priorities are not one entry" true (Result.is_error (resolve source.post_id));
+  (match resolve sibling.post_id with
+   | Ok (Pending_at {source; _}) -> check bool "unrelated post is still usable" true (source = sibling)
+   | _ -> fail "duplicate priorities blocked unrelated work");
+  match accept () with
+  | Error (Schedule_runner.Retryable_dispatch_failure _) -> ()
+  | _ -> fail "two pending entries for one occurrence cannot authorize acceptance"
+
+let test_retry_compatible ~old () =
+  with_retry_source @@ fun ~base_path ~keeper_name ~source ~wake ~enqueue ~accept ->
+  let stored =
+    if old then {source with payload = Schedule_due {wake with occurrence_id = ""}}
+    else different_priority source in
+  enqueue stored;
+  enqueue {post_id = "unrelated"; urgency = Low; arrived_at = infinity; payload = Bootstrap};
+  (match accept () with
+   | Ok (Already_pending name) -> check string "owner unchanged" keeper_name name
+   | _ -> fail "retry lost an existing compatible pending wake");
+  match Keeper_event_queue_persistence.pending_selections_result ~base_path ~keeper_name with
+  | Ok [first; second] ->
+    check bool "preserve exact original source" true (first.source = stored);
+    check bool "unrelated arrival untouched" true (Float.is_infinite second.source.arrived_at)
+  | _ -> fail "retry rewrote the pending entries"
+
+let test_retry_dashboard_source () =
+  with_workspace @@ fun config ->
+  let keeper_name = "schedule-keeper" in
+  let base_path = config.Workspace_utils.base_path in
+  ignore (persist_keeper_meta config keeper_name : Keeper_meta_contract.keeper_meta);
+  let request = create_keeper_wake_schedule config in
+  ignore (tick_ok config ~now:201. |> single_occurrence_id);
+  let selection = pending_selection_exn ~base_path ~keeper_name in
+  let urgency = (different_priority selection.source).urgency in
+  (match Keeper_registry_event_queue.reprioritize_pending_result ~base_path keeper_name
+           ~selection ~urgency with
+   | Ok _ -> ()
+   | Error detail -> fail detail);
+  let status () =
+    let page = Server_dashboard_schedule_projection.scheduled_automation_dashboard_json config in
+    let row = dashboard_schedule_row_exn page ~schedule_id:request.schedule_id in
+    Yojson.Safe.Util.(row |> member "keeper_queue_evidence" |> member "projection_status" |> to_string) in
+  check string "dashboard accepts a changed priority" "matched_pending" (status ());
+  let updated = pending_selection_exn ~base_path ~keeper_name in
+  let wake = Option.get (Keeper_event_queue.scheduled_wake updated.source) in
+  let overwrite payload =
+    match Keeper_event_queue_persistence.update_result ~base_path ~keeper_name
+        (fun _ -> Keeper_event_queue.enqueue Keeper_event_queue.empty
+          {updated.source with payload = Schedule_due payload}) with
+    | Ok () -> ()
+    | Error detail -> fail detail in
+  overwrite {wake with occurrence_id = ""};
+  check string "dashboard recognizes pre-upgrade occurrence" "matched_pending" (status ());
+  overwrite (new_destination wake);
+  check string "dashboard rejects a changed recipient" "evidence_invalid" (status ())
+
 let test_keeper_wake_durable_state_failure_retries_same_occurrence () =
   with_workspace
   @@ fun config ->
@@ -6037,7 +6153,22 @@ to = "keeper:observer.in.inbox"
 
 let () =
   run "Schedule_consumer_dispatch"
-    [ ( "patchbay_feedback",
+    [ ( "occurrence_source",
+        [ test_case "pending message conflict" `Quick
+            (test_conflicting_wake ~terminal:false (fun w -> {w with message = "other"}))
+        ; test_case "completed message conflict" `Quick
+            (test_conflicting_wake ~terminal:true (fun w -> {w with message = "other"}))
+        ; test_case "nested occurrence conflicts with the enclosing post" `Quick
+            (test_conflicting_wake ~terminal:false (fun w -> {w with occurrence_id = "other"}))
+        ; test_case "different result destination" `Quick
+            (test_conflicting_wake ~terminal:false new_destination)
+        ; test_case "different priorities are ambiguous" `Quick test_duplicate_pending_priority
+        ; test_case "pre-upgrade row beside a nonfinite source" `Quick
+            (test_retry_compatible ~old:true)
+        ; test_case "priority change beside a nonfinite source" `Quick
+            (test_retry_compatible ~old:false)
+        ; test_case "dashboard and retry compare the same source" `Quick test_retry_dashboard_source ] )
+    ; ( "patchbay_feedback",
         [ test_case "A1 actual scheduler, queue, close, and new work" `Quick test_patchbay_pair_through_schedule_queue
         ; test_case "A2 actual tool completion and group scheduling" `Quick test_patchbay_tool_group_through_schedule_queue ] )
     ; ( "keeper_wake"

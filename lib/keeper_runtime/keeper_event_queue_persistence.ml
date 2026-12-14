@@ -1445,11 +1445,28 @@ let commit_transform ?before_snapshot_write ?confirm_snapshot
       ?strict_snapshot_durability ?schedule_changed owner ~after_commit transform)
 ;;
 
-let confirm_pending_transform ~source_incarnation source state =
-  let open Result.Syntax in
-  let+ _ = State.resolve_pending_selection
-    ~source_ref:(State.source_snapshot_ref source) ~source_incarnation state in
-  state, ()
+let confirm_pending_transform ~source_incarnation (source : Keeper_event_queue.stimulus) state =
+  let module Laws = Keeper_event_queue_transition_laws in
+  let scheduled = is_scheduled_source source in
+  let matching = State.pending_selections state
+    |> List.filter (fun (entry : State.pending_selection) ->
+      String.equal entry.source.post_id source.post_id
+      && (if scheduled then is_scheduled_source entry.source else entry.source = source)) in
+  (* The post identifies a scheduled occurrence across priority changes.
+     Count before checking the observed source and admission generation:
+     multiple priorities are ambiguous. Never serialize unrelated entries. *)
+  let count, same_source, same_generation =
+    match matching with
+    | [] -> Laws.CC_Zero, false, false
+    | [entry] -> Laws.CC_One, entry.source = source,
+                 Int64.equal entry.admitted_revision source_incarnation
+    | _ :: _ :: _ -> Laws.CC_Many, false, false
+  in
+  match Laws.Occurrence.select count same_source same_generation with
+  | SEL_Exact -> Ok (state, ())
+  | SEL_Not_pending -> Error "pending source was withdrawn"
+  | SEL_Ambiguous -> Error "ambiguous pending occurrence"
+  | SEL_Incarnation_changed -> Error "pending source or its admission revision changed"
 ;;
 
 let confirm_pending_result ~after_commit ~refresh ~base_path ~keeper_name

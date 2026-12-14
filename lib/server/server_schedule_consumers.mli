@@ -124,8 +124,9 @@ val accept_keeper_wake_occurrence :
 (** Accepts one scheduled wake occurrence for [keeper_name], reusing the
     durable occurrence when the queue already holds it. A pending entry must
     pass a fresh check of its full source and incarnation under the resolved
-    owner's lock. A failed checkpoint or a concurrent withdrawal returns a
-    retryable failure before the reaction or acceptance can commit. A new occurrence
+    owner's lock. A withdrawal observed by this check or a failed checkpoint
+    returns a retryable failure before the reaction or acceptance can commit.
+    Later queue operations proceed independently. A new occurrence
     first cancels the schedule's earlier pending occurrences as superseded,
     stamped [now], so the queue holds at most one per schedule. *)
 

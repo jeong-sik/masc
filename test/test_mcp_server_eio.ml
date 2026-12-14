@@ -4832,6 +4832,17 @@ let test_posted_message_resources () =
   Alcotest.(check (list int)) "full JSON snapshot" [ last ] (json "");
   Alcotest.(check (list int)) "full snapshot is newest first" [ last; second ]
     (json ~limit:2 "");
+  let latest =
+    read "masc://messages.json?limit=1" |> Yojson.Safe.from_string
+    |> Yojson.Safe.Util.to_list |> List.hd
+  in
+  let request_id = Yojson.Safe.Util.(latest |> member "request_id" |> to_string) in
+  let staging = Printf.sprintf "%09d_alpha_%s_broadcast.json.tmp-atomic" last request_id in
+  Fs_compat.save_file
+    (Filename.concat (Masc.Workspace.messages_dir config) staging)
+    (Yojson.Safe.to_string latest);
+  Alcotest.(check (list int)) "a staged replacement cannot displace the preceding message"
+    [ last; second ] (json ~limit:2 "");
   Alcotest.(check (list int)) "filter before limiting, still newest first" [ second; first ]
     (json ~limit:2 "&posted_only=true");
   Alcotest.(check (list int)) "lower bound preserves snapshot order" [ second; first ]

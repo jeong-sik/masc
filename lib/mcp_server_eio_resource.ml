@@ -1262,6 +1262,9 @@ let handle_read_resource_eio ?(caller = Anonymous_reader) ?keeper_caller state i
                 try
                   Sys.readdir msgs_path
                   |> Array.to_list
+                  (* Both legacy and current message files end in .json.
+                     An atomic write can also leave a staged sibling in this listing. *)
+                  |> List.filter (fun name -> Filename.check_suffix name ".json")
                   |> List.sort (fun a b -> compare (extract_seq b) (extract_seq a))
                 with
                 | Sys_error detail ->

@@ -134,14 +134,15 @@ let workspace_json ~config messages =
     ]
 ;;
 
-let compute_json ~config ?me ~limit () =
-  let limit = clamp_limit limit in
+let compute_json ~config ?me ~posted_only ~limit () =
   let recent_desc =
     (* [limit] workspace messages, not [limit] messages of which some are
        workspace ones. The old form asked for five times as many and hoped the
        filter left enough; it left none whenever direct messages dominated. *)
     Workspace.get_messages_matching config ~since_seq:0 ~limit
-      ~keep:is_workspace_message
+      ~keep:(fun message ->
+        is_workspace_message message
+        && (not posted_only || Workspace.is_posted_message message))
   in
   let timeline = List.rev recent_desc in
   let messages_json = List.map message_json timeline in
@@ -158,30 +159,29 @@ let compute_json ~config ?me ~limit () =
     ]
 ;;
 
-(* /api/v1/dashboard/workspace was measured at 8-9s under live load.
-   [Workspace.get_messages_raw] is a synchronous scan over the message
-   store and was being executed on the Eio main domain, so other
-   HTTP fibers sharing the domain stalled for the duration.  Cache
-   the response with stale-while-revalidate and run the underlying
-   compute on a worker domain via Domain_pool. *)
-let cache_ttl_sec = 5.0
+let cache_prefix config =
+  let path = config.Workspace.base_path in
+  Printf.sprintf "dashboard.workspace:%d:%s;" (String.length path) path
+;;
 
-let json ~config ?me ~limit () =
+let invalidate config =
+  Dashboard_cache.invalidate_prefix (cache_prefix config)
+;;
+
+(* A second cache around the projection can refill the HTTP response from
+   stale rows after a commit. Keep the scan and encoding on the same worker. *)
+let payload ~config ?me ?(posted_only = false) ~limit ~ttl () =
   let limit = clamp_limit limit in
-  let base_path = config.Workspace.base_path in
   let me_key =
     match me with
     | None -> "none"
     | Some actor -> Printf.sprintf "some:%d:%s" (String.length actor) actor
   in
-  let key =
-    Printf.sprintf
-      "dashboard.workspace:%d:%s;%s;%d"
-      (String.length base_path)
-      base_path
-      me_key
-      limit
-  in
-  Dashboard_cache.get_or_compute key ~ttl:cache_ttl_sec
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () -> compute_json ~config ?me ~limit ()))
+  let key = Printf.sprintf "%s%b;%d;%s" (cache_prefix config) posted_only limit me_key in
+  Dashboard_cache.get_or_compute_payload ~preparation:Http_encodings key ~ttl
+    (Pool_work.cpu ~name:__FUNCTION__ (fun () -> compute_json ~config ?me ~posted_only ~limit ()))
+;;
+
+let json ~config ?me ?posted_only ~limit () =
+  (payload ~config ?me ?posted_only ~limit ~ttl:5.0 ()).json
 ;;

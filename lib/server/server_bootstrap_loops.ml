@@ -1715,10 +1715,7 @@ let install_workspace_message_mutation_invalidation
               change.mention_delivery)])) in
   let callback config ~request_id ~mention_delivery =
     (* No filesystem lookup or fanout while the message write settles. *)
-    Dashboard_cache.invalidate_prefix
-      (Printf.sprintf "dashboard.workspace:%s;" config.Workspace.base_path);
-    Dashboard_cache.invalidate_prefix
-      (Printf.sprintf "workspace:%s:" config.base_path);
+    Dashboard_workspace.invalidate config;
     enqueue {Workspace_message_change.request_id; mention_delivery};
     try invalidate_full_health_snapshot () with
     | Eio.Cancel.Cancelled _ as exn -> raise exn

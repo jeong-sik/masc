@@ -65,6 +65,8 @@
 - Switch between embedded Markdown, source and patch documents in supported file readers and open recorded Drive revisions (#59327).
 - Manage Google Drive, Dropbox and Box connections for each Keeper in Settings → Storage. If a change succeeds but the updated status cannot load, the panel keeps the confirmation and lets you retry the read without sending the change twice (#59374).
 - Auto-discover writable owner-owned external drives (`/Volumes/*`, `/media/<user>/*`, `/run/media/<user>/*`) as one-touch `EXTERNAL_DRIVE` presets in Settings → Storage, and fall back safely from `$HOME` to absolute `$XDG_DATA_HOME/masc-shared` or non-git `<base_path>/shared` on headless Linux/container deployments (#59391).
+- Keepers see the IDs of their other claimed and in-progress tasks alongside the current task in direct and autonomous turns. Ambiguous IDs are excluded (#59409).
+- Add pure AWS Signature Version 4 (`masc.s3_sigv4`) request signing, strict HTTPS endpoint/bucket/credential validation, and streaming `Xmlm` decoders for AWS S3, Cloudflare R2, and S3-compatible object storage (#59424).
 
 ### Changed
 
@@ -75,6 +77,7 @@
 - Clarify who can inspect live verification coverage and check automatic refresh through the observer stream (#59275).
 - After a payment refusal without a retry time, a Keeper first sends a short check on that account. A repeat HTTP 402 skips assembling the conversation. Recovery can add one short model call (#59298).
 - Keepers can discover names with `masc_keeper_list` and compare a shortlist with `masc_keeper_delegate_targets` without loading each detailed profile. Both manuals show when to request queue and roster data together (#59354).
+- Keeper guidance now covers continuing independent work during a block and checking the latest submission before revising rejected evidence (#59410).
 
 ### Fixed
 
@@ -201,6 +204,7 @@
 ### Documentation
 
 - Added an RFC for Keepers answering Slack with rich Block Kit blocks, named templates and files in one message, and reading the files people post (#59303).
+- Added an RFC for one Keeper connecting several accounts of the same OAuth service, such as work and personal Google accounts, with one tool set per service and an account argument (#59406).
 
 ### Internal
 

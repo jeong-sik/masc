@@ -284,8 +284,14 @@ let run_attempt_with ~advance_events ?prepare_observer_registration ?on_verdict 
     let execution_bound = ref false in
     let on_execution = function
       | AR.Admission_refused -> observations := `Assoc ["fact",`String "admission_refused"] :: !observations
-      | Reply_received {runtime_id} -> provider_reached := true;
-        observations := `Assoc ["fact",`String "reply_received";"runtime_id",`String runtime_id] :: !observations
+      | Reply_received {runtime_id;report} -> provider_reached := true;
+        observations := `Assoc ["fact",`String "reply_received";"runtime_id",`String runtime_id] :: !observations;
+        (* The walk names a reply without a report as retryable, and a
+           retained retry must show how each named runtime ended. *)
+        (match report with
+         | AR.No_report_call ->
+           observations := Verifier_review_ending.observation ~runtime_id Verifier_review_ending.Succeeded :: !observations
+         | Verdict_reported -> ())
       | Attempt_failed {runtime_id;certainty;error;failure} ->
         (match certainty with
           | AR.Outcome_unknown -> unknown:=true;provider_reached:=true

@@ -173,8 +173,9 @@ type provider_rest =
     model, permanent for the unchanged request. [Producer_must_act]: nothing
     that time alone changes. The walk reads this when the failure is
     reported. A result without a verdict names the [Reviews_again] candidates
-    in [retryable_runtimes]; a retained walk ({!review_rendered}) empties
-    that list once one candidate's outcome is unknown. *)
+    and every slot that answered without a report ({!No_report_call}) in
+    [retryable_runtimes]; a retained walk ({!review_rendered}) empties that
+    list once one candidate's outcome is unknown. *)
 type candidate_failure =
   | Reviews_again
   | Model_absent
@@ -183,6 +184,16 @@ type candidate_failure =
 (** Whether the typed candidate failure establishes that no reviewer remains
     in flight. Dispatch alone never proves a response was received. *)
 type failure_certainty = Before_dispatch | Definite_refusal | Outcome_unknown
+
+(** Whether a slot's reply called [report_review_verdict]. A reply that
+    called it twice, or with an unreadable decision, ends as a protocol
+    violation and is not a reply here. *)
+type reply_report =
+  | Verdict_reported
+  | No_report_call
+      (** The slot answered and never called the report tool. Nothing about
+          the slot rules out a second review, so the walk names it in
+          [retryable_runtimes]. *)
 
 (** [Attempt_failed.failure] is the classification the walk computed for that
     candidate. A retained walk empties [retryable_runtimes] once one
@@ -196,7 +207,7 @@ type execution_observation =
       ; error:Agent_core.Error.t
       ; failure:candidate_failure
       }
-  | Reply_received of { runtime_id:string }
+  | Reply_received of { runtime_id:string; report:reply_report }
 
 val failure_certainty : dispatch:Runtime_attempt_dispatch.t -> Agent_core.Error.t -> failure_certainty
 

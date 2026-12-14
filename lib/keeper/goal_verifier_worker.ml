@@ -867,8 +867,14 @@ let run ?on_tool_result ?sw ~store ~retained ~authority ~provider_rest () =
     let exception Retention_failed of error in
     let on_execution = function
       | AR.Admission_refused -> facts := `Assoc ["fact", `String "admission_refused"] :: !facts
-      | Reply_received {runtime_id} -> reached := true;
-        facts := `Assoc ["fact", `String "reply_received"; "runtime_id", `String runtime_id] :: !facts
+      | Reply_received {runtime_id; report} -> reached := true;
+        facts := `Assoc ["fact", `String "reply_received"; "runtime_id", `String runtime_id] :: !facts;
+        (* As in [Verifier_review_worker]: a retained retry shows how each
+           runtime the walk named ended. *)
+        (match report with
+         | AR.No_report_call ->
+           facts := Verifier_review_ending.observation ~runtime_id Verifier_review_ending.Succeeded :: !facts
+         | Verdict_reported -> ())
       | Attempt_failed {runtime_id; certainty; error; failure=_} ->
         let fact = match certainty with
           | AR.Before_dispatch -> "before_dispatch"

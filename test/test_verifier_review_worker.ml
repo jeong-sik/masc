@@ -394,6 +394,29 @@ let test_bound_scope_before_dispatch_failure_has_safe_retry () = with_workspace 
     let next=loaded (next_attempt ~lookup:(fun () -> Ok (V.lookup_of_authority a)) store) in
     Alcotest.(check int) "only a definite typed refusal authorizes the linked successor" 1 next))
 
+(* task-4954 (2026-12-14): a slot that answered without calling the report
+   tool was dropped from the retry, so the review waited for another slot's
+   reset. The retained refusal now names it and keeps how it ended. *)
+let test_an_answer_without_a_report_opens_a_linked_retry () = with_workspace (fun config store ->
+  let a=authority config in
+  retain store (original a 0);
+  let calls=ref 0 in
+  with_reviewer (fun ~base_path:_ ?sw:_ ?execution_owner:_ ~evaluator_runtime:_ ~candidate_kind:_ ~prompt:_
+      ?system_prompt:_ ?goal_blocks:_ ~report_tool_schema:_ ~lookup:_ ~on_tool_result:_
+      ~attempt_continuation:_ ~on_runtime_attempt_error:_ () ->
+    incr calls;
+    Ok {AR.selected_runtime_id="fixture-reviewer";evaluator_execution=None;
+      verdict=(if !calls=1 then None else Some (AR.Approve "second look"))}) (fun () ->
+    (match run store a 0 with
+     | Ok {AR.verdict=None;retryable_runtimes=["fixture-reviewer"];_} -> ()
+     | Ok _ | Error _ -> Alcotest.fail "an answer without a report left no retry");
+    let next=loaded (next_attempt ~lookup:(fun () -> Ok (V.lookup_of_authority a)) store) in
+    Alcotest.(check int) "the retained refusal authorizes one linked successor" 1 next;
+    (match run store a next with
+     | Ok {AR.verdict=Some (Approve "second look");_} -> ()
+     | Ok _ | Error _ -> Alcotest.fail "the linked retry did not reach the slot again");
+    Alcotest.(check int) "the same slot was asked twice" 2 !calls))
+
 let test_unknown_and_cancelled_never_redispatch () = with_workspace (fun config store ->
   let a=authority config in retain store (original a 0);
   let calls=ref 0 in
@@ -1637,6 +1660,7 @@ let () =
     Alcotest.test_case "a moved answer format takes the same path" `Quick test_moved_answer_format_takes_the_same_path;
     Alcotest.test_case "retry asks the same question again" `Quick test_known_retry_asks_the_same_question_again;
     Alcotest.test_case "bound scope plus definite pre-dispatch failure can retry safely" `Quick test_bound_scope_before_dispatch_failure_has_safe_retry;
+    Alcotest.test_case "an answer without a report opens a linked retry" `Quick test_an_answer_without_a_report_opens_a_linked_retry;
     Alcotest.test_case "unknown and cancellation never redispatch" `Quick test_unknown_and_cancelled_never_redispatch;
     Alcotest.test_case "wrapped cancellation closes the actual host run" `Quick
       test_wrapped_cancellation_closes_actual_host_run;

@@ -119,6 +119,21 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         await self.review(EDITOR, script_id=ref["script_id"], revision=2, decision="approve")
         self.assertIsNone(await pending())
 
+    async def test_status_can_see_valid_copy_behind_a_stale_pick_without_promoting_it(self):
+        await self.air.tick()
+        stale = await self.draft()
+        following = await self.draft(track_id=None, text=REVISION)
+        self.store.upsert_track(track_id=self.track["id"], source=TrackSource.YOUTUBE,
+                                artist="다른 가수", title="다른 곡", seconds=181)
+        status = await self.call("host-a", "radio_status", channel="main")
+        pending = status["my_active_shift"]["pending_script"]
+        self.assertEqual(pending["script_id"], following["script_id"])
+        self.assertFalse(pending["next_for_review"])
+        self.assertIsNotNone(self.event(stale))
+        self.assertIsNone(self.event(following))
+        await self.air.tick()
+        self.assertIsNotNone(self.event(following))
+
     async def test_disabled_channel_withdraws_unresolved_copy(self):
         await self.air.tick()
         waiting = await self.call("host-b", "radio_speak", text=REVISION, channel="cinema", consent=True)

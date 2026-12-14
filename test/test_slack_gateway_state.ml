@@ -837,10 +837,23 @@ let test_parse_envelope_events_api_missing_event_rejected () =
   | Ok _ -> fail "events_api event_callback missing event must be Error"
   | Error _ -> ()
 
-let test_parse_envelope_disconnect_missing_payload_rejected () =
-  let json = `Assoc [ ("type", `String "disconnect") ] in
-  match S.parse_envelope ~bot_user_id:None json with
-  | Ok _ -> fail "disconnect missing payload must be Error"
+(* The shape Slack sends when it refreshes a connection: [reason] sits
+   beside [type], and there is no payload. *)
+let test_parse_envelope_disconnect_reads_top_level_reason () =
+  let disconnect fields = `Assoc (("type", `String "disconnect") :: fields) in
+  (match
+     S.parse_envelope ~bot_user_id:None
+       (disconnect
+          [ ("reason", `String "refresh_requested")
+          ; ("debug_info", `Assoc [ ("host", `String "wss-111.slack.com") ])
+          ])
+   with
+   | Ok { S.kind = S.Disconnect_env { reason }; _ } ->
+     check string "reason" "refresh_requested" reason
+   | Ok _ -> fail "disconnect parsed to wrong kind"
+   | Error e -> failf "disconnect parse error: %s" e);
+  match S.parse_envelope ~bot_user_id:None (disconnect []) with
+  | Ok _ -> fail "disconnect without reason must be Error"
   | Error _ -> ()
 
 let test_parse_envelope_unknown_type_rejected () =
@@ -1838,8 +1851,8 @@ let () =
             test_parse_envelope_events_api_missing_payload_rejected
         ; test_case "events_api missing event rejected" `Quick
             test_parse_envelope_events_api_missing_event_rejected
-        ; test_case "disconnect missing payload rejected" `Quick
-            test_parse_envelope_disconnect_missing_payload_rejected
+        ; test_case "disconnect reads top-level reason" `Quick
+            test_parse_envelope_disconnect_reads_top_level_reason
         ; test_case "unknown envelope type rejected" `Quick
             test_parse_envelope_unknown_type_rejected
         ; test_case "decode file with everything" `Quick

@@ -526,13 +526,17 @@
     return directAnnounced;
   }
 
-  function stopDirectAudio() {
-    const wasActive = directAudioActive || signalTones.length > 0;
-    for (const tone of signalTones) {
+  function stopSignal() {
+    for (const { tone } of signalTones) {
       tone.stop();
       tone.disconnect();
     }
     signalTones = [];
+  }
+
+  function stopDirectAudio() {
+    const wasActive = directAudioActive || signalTones.length > 0;
+    stopSignal();
     refreshInterval = null;
     directAudioActive = false;
     directAnnounced = null;
@@ -1947,33 +1951,65 @@
     stopVoice();
     stopTrackDecks();
     const ctx = ensureAudioContext();
+    let until = 0;
+    const current = () => tuned && mySeq === seq && refreshInterval !== null;
+    function clearGesture() {
+      if (gestureSeq !== mySeq) return;
+      gestureSeq = null;
+      if (hearBtn) hearBtn.hidden = true;
+    }
+    function sound(updated) {
+      clock = updated;
+      const left = clock.end - clock.position();
+      if (!ctx?.createOscillator || !(left > 0)) return;
+      if (ctx.state !== "running") {
+        stopSignal();
+        until = 0;
+        if (gestureSeq !== mySeq) {
+          requestGesture();
+          ctx.resume().then(() => {
+            if (current() && !awaitingFirstSnapshot && ctx.state === "running") sound(clock);
+          }, () => {});
+        }
+        return;
+      }
+      clearGesture();
+      const start = ctx.currentTime;
+      const end = start + left;
+      if (start >= until) stopSignal();
+      if (!signalTones.length) {
+        // A quiet G–C–E radio ident on the station fader.
+        const notes = [392, 523.25, 659.25];
+        for (const [index, frequency] of notes.entries()) {
+          const at = start + index * left / (notes.length * 2);
+          const tone = ctx.createOscillator();
+          const level = ctx.createGain();
+          tone.frequency.value = frequency;
+          level.gain.value = 0;
+          level.gain.setValueAtTime(0, at);
+          level.gain.linearRampToValueAtTime(0.045, at + Math.min(0.08, (end - at) / 2));
+          tone.connect(level);
+          level.connect(inputFor("station"));
+          tone.start(at);
+          signalTones.push({ tone, gain: level.gain });
+        }
+      } else if (until === end) return;
+      // The audio clock can reach an old cut before the JS timer fires.
+      // Only expired notes need a new start. Retarget live notes in place.
+      for (const { tone, gain } of signalTones) {
+        if (until > start) gain.cancelScheduledValues(Math.min(until, end));
+        gain.linearRampToValueAtTime(0, end);
+        tone.stop(end);
+      }
+      until = end;
+    }
     scheduleCut(clock, () => {
-      if (!tuned || mySeq !== seq) return;
+      if (!current()) return;
       stopDirectAudio();
+      clearGesture();
       activeDeckKey = null;
       onTrackEndedCb?.();
-    });
-    const left = clock.end - clock.position();
-    if (!ctx?.createOscillator || !(left > 0)) return;
-    // A quiet G–C–E radio ident. The envelope follows the available air
-    // time and the station fader, without fetching or sampling a song.
-    const start = ctx.currentTime;
-    const end = start + left;
-    const notes = [392, 523.25, 659.25];
-    for (const [index, frequency] of notes.entries()) {
-      const at = start + index * left / (notes.length * 2);
-      const tone = ctx.createOscillator();
-      const level = ctx.createGain();
-      tone.frequency.value = frequency;
-      level.gain.setValueAtTime(0, at);
-      level.gain.linearRampToValueAtTime(0.045, at + Math.min(0.08, (end - at) / 2));
-      level.gain.linearRampToValueAtTime(0, end);
-      tone.connect(level);
-      level.connect(inputFor("station"));
-      tone.start(at);
-      tone.stop(end);
-      signalTones.push(tone);
-    }
+    }, sound);
   }
 
   function playDirectAudio(url, clock, mySeq, route) {
@@ -2483,7 +2519,8 @@
       // Compare elapsed clocks, independent of the speech catch-up rate.
       const missedAudio = voiceClock && audioCtx &&
         (performance.now() - voiceClock.wall) / 1000 - (audioCtx.currentTime - voiceClock.at) > 1;
-      if ((voiceSource && (suspended || missedAudio)) || retryDirect || retryProvider) {
+      const retrySignal = activeSource === "station" && !directAudioActive && suspended;
+      if ((voiceSource && (suspended || missedAudio)) || retrySignal || retryDirect || retryProvider) {
         if (retryDirect) pausedInterval = intervalPosition();
         // The successor may already be buffered. Its channel, ID and live
         // key are rechecked by updateVoiceBuffer on the next poll.
@@ -2533,7 +2570,9 @@
       rememberListening();
       const ctx = ensureAudioContext();
       applyVolume();
-      if (hearBtn) hearBtn.hidden = true;
+      // A blocked signal has no media element with its own retry control.
+      const waitingForSignal = activeSource === "station" && !directAudioActive && gestureSeq === seq;
+      if (hearBtn && !waitingForSignal) hearBtn.hidden = true;
       if (!pendingAfterVoice && retryVaultVideo()) return muted;
       const resumeSeq = seq;
       const pause = ytBufferPause;
@@ -2545,6 +2584,7 @@
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
         if (activeSource === "voice" && (voiceSource || continuousVoice || completedVoiceSeq === seq)) return;
+        if (signalTones.length && ctx?.state === "running") return;
         const drift = ((performance.now() - lastSyncAt) / 1000) + lastSyncExtraDrift;
         const clock = playbackClock(lastSyncOnAir.playing || lastSyncOnAir.stage);
         if (clock.position() >= clock.end) {

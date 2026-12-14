@@ -31,6 +31,7 @@ function mount() {
 function receiver(overrides = {}, options = {}) {
   const { onDecode = () => {} } = options;
   let now = 0;
+  let context;
   const audio = media();
   const video = media();
   const embed = mount();
@@ -61,8 +62,9 @@ function receiver(overrides = {}, options = {}) {
     requestAnimationFrame(fn) { frame = fn; return 1; }, addEventListener() {},
     fetch: async () => ({ ok: true, arrayBuffer: async () => new ArrayBuffer(1) }),
     AudioContext: class {
-      get state() { return "running"; }
-      get currentTime() { return now; }
+      constructor() { context = this; }
+      state = "running";
+      currentTime = now;
       createGain() {
         return {
           gain: {
@@ -106,8 +108,12 @@ function receiver(overrides = {}, options = {}) {
     frame();
     return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
   }
-  return { radio, signals, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
-    signal() { frame(); return elements["vu-mode"].textContent; }, advance(seconds) { now += seconds; } };
+  return { radio, context, signals, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+    signal() { frame(); return elements["vu-mode"].textContent; },
+    advance(seconds) {
+      now += seconds;
+      if (context?.state === "running") context.currentTime += seconds;
+    } };
 }
 
 function speech(duration) {
@@ -4189,6 +4195,99 @@ test("a short station join stays local and hands off at the scheduled cut", asyn
   r.decodes[0](speech(12));
   await flush();
   assert.equal(r.starts[0].offset, 0);
+});
+
+test("a revised short cut extends the audible signal even after the old tones ended", t => {
+  for (const delay of [0.5, 1.5]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    r.radio.sync(announcedSong(1));
+    const old = new Set(r.signals);
+    r.advance(delay);
+    r.radio.sync(announcedSong(5));
+    const count = r.signals.length;
+    r.advance(1);
+    r.radio.sync(announcedSong(4));
+    assert.equal(r.signals.length, count);
+    const end = delay + 5;
+    assert.ok(r.signals.some(s => !s.disconnected && s.at <= r.context.currentTime
+      && (delay < 1 || !old.has(s)) && s.until === end
+      && s.to.gain.events.some(([value, at]) => value === 0 && at === end)
+      && !s.to.gain.events.some(([value, at]) => value === 0 && at > s.at && at < end)),
+      "signal should reach the new cut after " + delay + " seconds");
+    r.advance(4);
+    r.fire(4000);
+    assert.ok(r.signals.every(s => s.disconnected));
+  }
+});
+
+test("a late local error uses the short station signal when its backup notice no longer fits", async t => {
+  const r = timedReceiver();
+  t.after(() => r.radio.stop());
+  r.listening.select("station");
+  const track = { audio_url: "/track/local:" + "c".repeat(64) };
+  r.audio.readyState = 0;
+  r.radio.sync(announcedSong(8, { track }));
+  r.advance(3);
+  r.audio.onerror();
+  await flush();
+  assert.ok(r.signals.some(s => !s.disconnected && s.until === 8));
+  const count = r.signals.length;
+  r.radio.sync(announcedSong(5, { track }));
+  assert.equal(r.signals.length, count);
+  assert.equal(r.elements.hear.hidden, true);
+  assert.deepEqual(r.audio.plays, []);
+  r.advance(5);
+  r.fire(5000);
+  assert.ok(r.signals.every(s => s.disconnected));
+});
+
+test("a blocked station signal offers a gesture until unlock or cut and never replays expired audio", async t => {
+  for (const action of ["unlock", "resume", "expire"]) {
+    const r = timedReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    let ended = 0;
+    r.radio.setOnTrackEnded(() => { ended++; });
+    r.context.state = "suspended";
+    let release;
+    const pending = new Promise(resolve => { release = resolve; });
+    r.context.resume = () => action === "unlock" ? Promise.reject({ name: "NotAllowedError" }) : pending;
+    r.radio.sync(announcedSong(5));
+    await flush();
+    assert.equal(r.elements.hear.hidden, false, action);
+    if (action !== "resume") {
+      r.radio.unmuteNow();
+      await flush();
+      assert.equal(r.elements.hear.hidden, false, "the browser still blocks this gesture");
+    }
+    if (action !== "expire") {
+      r.advance(2);
+      if (action === "unlock") {
+        r.context.resume = async () => { r.context.state = "running"; };
+        r.radio.unmuteNow();
+      } else {
+        r.context.state = "running";
+        release();
+      }
+      await flush();
+      assert.equal(r.elements.hear.hidden, true);
+      assert.ok(r.signals.some(s => !s.disconnected && s.until === r.context.currentTime + 3));
+      r.advance(3);
+      r.fire(action === "unlock" ? 3000 : 5000);
+    } else {
+      r.advance(5);
+      r.fire(5000);
+      assert.equal(r.elements.hear.hidden, true);
+      r.context.state = "running";
+      release();
+      await flush();
+    }
+    assert.equal(ended, 1);
+    assert.ok(r.signals.every(s => s.disconnected));
+    assert.equal(r.elements.hear.hidden, true);
+  }
 });
 
 test("a delayed station introduction can yield to the local signal without launching the original", async t => {

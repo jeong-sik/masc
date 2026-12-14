@@ -660,3 +660,12 @@
   .connector-entry > a { align-items: flex-start; }
   .connector-avatar { width: 2.3rem; height: 2.3rem; }
 }
+
+.connector-results .cp-quote {
+  margin: .25rem 0;
+  border-inline-start: 3px solid var(--line-2);
+  padding-inline-start: var(--sp-3);
+  font-size: .92em;
+  overflow-wrap: anywhere;
+}
+.connector-results .cp-quote p { margin: 0; white-space: pre-wrap; }

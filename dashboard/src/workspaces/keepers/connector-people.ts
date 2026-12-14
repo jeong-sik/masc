@@ -16,11 +16,12 @@ export const CurrentPhotos = createContext<Photos | null>(null)
 export function useResultPhotos(items: readonly ConnectorItem[]) {
   const { urls, hosts } = useMemo(() => {
     const remote = new Set<string>()
-    const collect = (person?: ConnectorPerson) => {
-      const avatar = person?.avatar
+    const collectAvatar = (avatar?: string) => {
       if (avatar && !avatar.startsWith('data:')) remote.add(avatar)
     }
+    const collect = (person?: ConnectorPerson) => collectAvatar(person?.avatar)
     for (const item of items) {
+      collectAvatar(item.portrait)
       item.people?.forEach(collect)
       item.replies?.forEach(reply => reply.people?.forEach(collect))
       item.comments?.forEach(comment => collect(comment.author))
@@ -74,6 +75,12 @@ export function ConnectorPortrait({ avatar, name }: Pick<ConnectorPerson, 'name'
   return html`<button type="button" className="cr-avatar" data-tint=${tint}
     title=${new URL(avatar).hostname + '에서 프로필 사진 불러오기'} aria-label=${name + ' 프로필 사진 불러오기'}
     onClick=${() => photos.request(avatar)}>${initials}<${Camera} size=${10} aria-hidden="true" /></button>`
+}
+
+export function itemPortrait(item: ConnectorItem) {
+  if (item.kind !== 'message' && !item.portrait) return null
+  const avatar = item.portrait ?? item.people?.[0]?.avatar
+  return html`<${ConnectorPortrait} key=${avatar ?? item.title} avatar=${avatar} name=${item.title} />`
 }
 
 export function ConnectorByline({ person, label = true }: { readonly person: ConnectorPerson; readonly label?: boolean }) {

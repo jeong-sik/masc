@@ -4,7 +4,7 @@ import { DataTable, type DataTableColumn } from '../../components/primitives/dat
 import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
-import { bylines, ConnectorPortrait, CurrentPhotos, useResultPhotos } from './connector-people'
+import { bylines, CurrentPhotos, itemPortrait, useResultPhotos } from './connector-people'
 import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension } from './connector-model'
 
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
@@ -84,8 +84,7 @@ function columns(fields: readonly Dimension[], items: readonly ConnectorItem[]):
     {
       id: 'title', header: '제목', width: '16rem', sortable: true, accessor: item => item.title,
       cell: item => html`<span className="cr-table-title">
-        ${item.kind === 'message' && html`<${ConnectorPortrait} key=${item.people?.[0]?.avatar ?? item.title}
-          name=${item.title} avatar=${item.people?.[0]?.avatar} />`}
+        ${itemPortrait(item)}
         ${item.href
           ? html`<a href=${item.href} target="_blank" rel="noopener noreferrer"><bdi>${item.title}</bdi></a>`
           : html`<bdi>${item.title}</bdi>`}

@@ -17,6 +17,7 @@ export const serviceName = {
   spotify: 'Spotify', applemusic: 'Apple Music', youtube: 'YouTube', daw: 'DAW', figma: 'Figma',
   masc: 'MASC', vscode: 'VS Code', ide: 'IDE', xcode: 'Xcode', adb: 'ADB', playwright: 'Playwright', 'ego-lite': 'ego-lite',
   microsoft: 'Microsoft', google: 'Google', googledocs: 'Google Docs', googleslides: 'Google Slides',
+  googlechat: 'Google Chat', googlecontacts: 'Google Contacts',
   googlecalendar: 'Google Calendar', dropbox: 'Dropbox', icloud: 'iCloud', ppt: 'PowerPoint', hwp: '한글', docs: 'Docs',
 }
 export type Service = keyof typeof serviceName
@@ -41,6 +42,7 @@ export const columnNames = {
   editor: '마지막 편집자', access: '접근', organizer: '주최자', guests: '참석 대상',
   reporter: '보고자', priority: '우선순위', version: '버전', comments: '댓글', replies: '답글', files: '파일 수',
   head: '변경 브랜치', base: '대상 브랜치', added: '추가', deleted: '삭제', labels: '라벨',
+  email: '이메일', timeZone: '시간대', unread: '읽지 않음',
   sender: '보낸 사람', recipient: '받는 사람', size: '크기', start: '시작', end: '종료', endExclusive: '종료일(미포함)', location: '위치',
 }
 export type Dimension = keyof typeof columnNames
@@ -131,8 +133,16 @@ export const assigneeIdentity = Symbol('assigneeIdentity')
 export interface ConnectorItem {
   readonly [assigneeIdentity]?: string
   readonly durationMs?: number
+  readonly portrait?: string
+  readonly grids?: readonly SheetResult[]
   readonly steps?: readonly ActionStep[]
   readonly replies?: readonly ConnectorItem[]
+  readonly quote?: {
+    readonly author?: string
+    readonly source?: string
+    readonly text?: string
+    readonly files: readonly ConnectorFile[]
+  }
   readonly message?: readonly MessageBlock[]
   readonly recording?: Recording
   readonly properties?: readonly ProjectField[]
@@ -176,6 +186,7 @@ export interface SheetResult {
 }
 export interface ListResult {
   readonly kind: 'list'
+  readonly note?: string
   readonly emptyLabel?: string
   readonly items: readonly ConnectorItem[]
   readonly page?: {
@@ -183,7 +194,7 @@ export interface ListResult {
     readonly incomplete: boolean
     readonly total?: number
     readonly unreadCount?: number
-    readonly excluded?: { readonly minimum?: number; readonly reasons?: readonly string[] }
+    readonly excluded?: { readonly drafts?: boolean; readonly minimum?: number; readonly reasons?: readonly string[] }
   }
 }
 export interface DocumentPage {
@@ -194,6 +205,7 @@ export interface DocumentPage {
 }
 export interface DocumentResult {
   readonly kind: 'document'
+  readonly note?: string
   readonly layout: 'slides' | 'document'
   readonly title: string
   readonly href: string | null

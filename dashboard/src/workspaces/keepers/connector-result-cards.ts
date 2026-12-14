@@ -20,7 +20,7 @@ import { ConnectorMetrics } from './connector-metric-view'
 import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
-import { ConnectorItemViews } from './connector-item-views'
+import { ConnectorItemViews, useConnectorItemView } from './connector-item-views'
 import { ConnectorSlackBody } from './connector-slack-body'
 import { slackEmoji } from './connector-slack-text'
 import { ActionSteps, OccurrenceChart, statusTone } from './connector-operation-views'
@@ -326,6 +326,9 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
   readonly showLabel?: boolean
   readonly attachments?: readonly AttachmentRef[]
 }) {
+  // Empty pages unmount the list and its wide view. Keep the selection
+  // with this operation so it survives the next nonempty page.
+  const selection = useConnectorItemView()
   const { service, operation } = result
   const label = serviceName[service] + ' ' + operation
   const view = html`
@@ -347,7 +350,7 @@ function ConnectorResultCards({ result, showLabel = true, attachments, hasGaller
           ? `일정 ${result.page.unreadCount}건을 읽지 못했습니다.` : '검색이 완료되지 않았습니다.'}</p>`}
         ${result.page?.more && html`<p>다음 페이지가 있습니다.</p>`}
         ${result.items.length > 0 && html`
-          <${ConnectorItemViews} items=${result.items}>
+          <${ConnectorItemViews} items=${result.items} selection=${selection}>
             <${Cards} items=${result.items} service=${service} />
           <//>
         `}
@@ -375,7 +378,7 @@ export function ConnectorOutput({ result, inChat = false, inTimeline = false, at
   const [readOriginal, setReadOriginal] = useState(false)
   return html`
     ${result && !(gallery && result.kind === 'images') && html`
-      <${ConnectorResultCards} result=${result} showLabel=${!inChat && !inTimeline}
+      <${ConnectorResultCards} key=${result.service + ':' + result.operation} result=${result} showLabel=${!inChat && !inTimeline}
         attachments=${attachments} hasGallery=${!!gallery} />
     `}
     ${gallery && html`

@@ -165,6 +165,8 @@ describe('Recorded workflow results', () => {
     expect(view.container.innerHTML).not.toContain('internal-')
     view.rerender(card(['A', 'C', '0']))
     expect(view.queryByText(/· Delay/)).toBeNull()
+    view.rerender(card([]))
+    expect(view.getByText('검색 결과가 없습니다.')).toBeTruthy()
     view.rerender(card(['C']))
     expect(view.queryByText('C · Delay')).toBeNull()
     expect(view.container.innerHTML).not.toContain('internal-')

@@ -148,12 +148,17 @@ function ResultTable({ items, fields, filter, clear }: {
   `
 }
 
-export function ConnectorItemViews({ items, children }: {
+export function useConnectorItemView() {
+  return useState<View>({ kind: 'cards' })
+}
+
+export function ConnectorItemViews({ items, children, selection }: {
+  readonly selection: ReturnType<typeof useConnectorItemView>
   readonly items: readonly ConnectorItem[]
   readonly children: ReactNode
 }) {
   const fields = useMemo(() => dimensions.filter(field => items.some(item => item.metadata[field] !== undefined)), [items])
-  const [view, setView] = useState<View>({ kind: 'cards' })
+  const [view, setView] = selection
   const [picked, setPicked] = useState<Dimension | null>(null)
   const field = picked && fields.includes(picked) ? picked : fields[0]
   const photos = useResultPhotos(items)

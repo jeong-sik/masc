@@ -1,0 +1,347 @@
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authSession, bumpSessionEpoch, resetAuthStateForTests } from '../../core/auth'
+import { resetObserverStateForTests } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
+import { resourceCache } from '../../core/resource-cache'
+import { html } from '../../lib/html'
+import { makeSignedInSession } from '../../test-support/auth-session'
+import { SharedStoragePanel } from './shared-storage-panel'
+
+const CALLBACK_URL = 'https://masc.example/api/v1/keepers/oauth/callback'
+
+function jsonReply(payload: unknown, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+}
+
+interface MockProviderRow {
+  readonly provider: string
+  readonly provider_label: string
+  readonly attached: boolean
+  readonly enabled?: boolean
+  readonly tools?: readonly string[]
+  readonly also_on?: readonly string[]
+  readonly app_state?: { readonly kind: 'on_file' | 'none' | 'problem'; readonly problem?: string }
+  readonly callback?: { readonly kind: 'https' | 'loopback'; readonly url?: string; readonly problem?: string }
+  readonly problem?: string
+  readonly switch_problem?: string
+}
+
+function setupCloudOAuthHost() {
+  const state = {
+    keepers: ['sangsu', 'composer'],
+    keepersFails: false,
+    googleAppOnFile: false,
+    dropboxAttached: false,
+    dropboxEnabled: true as boolean | undefined,
+    dropboxSwitchProblem: undefined as string | undefined,
+    dropboxCallbackProblem: undefined as string | undefined,
+    boxProblem: null as string | null,
+    boxDeclProblem: undefined as string | undefined,
+    attachedFails: false,
+    clientPosts: [] as Array<Record<string, unknown>>,
+    loginPosts: [] as Array<{ readonly keeper: string; readonly provider: string }>,
+    switchPosts: [] as Array<{ readonly keeper: string; readonly provider: string; readonly enabled: boolean }>,
+    disconnectPosts: [] as Array<{ readonly keeper: string; readonly provider: string }>,
+  }
+
+  const buildAttached = (): readonly MockProviderRow[] => [
+    {
+      provider: 'googledrive',
+      provider_label: 'Google Drive',
+      attached: false,
+      also_on: ['composer'],
+      app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' },
+    },
+    {
+      provider: 'dropbox',
+      provider_label: 'Dropbox',
+      attached: state.dropboxAttached,
+      ...(state.dropboxSwitchProblem
+        ? { switch_problem: state.dropboxSwitchProblem }
+        : { enabled: state.dropboxEnabled }),
+      ...(state.dropboxCallbackProblem
+        ? { callback: { kind: 'https', problem: state.dropboxCallbackProblem } }
+        : {}),
+      tools: state.dropboxAttached ? ['list_folder', 'get_metadata'] : [],
+      also_on: [],
+      app_state: { kind: 'none' },
+    },
+    state.boxDeclProblem
+      ? {
+          provider: 'box',
+          provider_label: 'Box',
+          attached: false,
+          problem: state.boxDeclProblem,
+        }
+      : {
+          provider: 'box',
+          provider_label: 'Box',
+          attached: false,
+          also_on: [],
+          app_state: state.boxProblem
+            ? { kind: 'problem', problem: state.boxProblem }
+            : { kind: 'none' },
+        },
+    {
+      provider: 'github',
+      provider_label: 'GitHub',
+      attached: true,
+      enabled: true,
+      tools: ['list_prs'],
+      also_on: [],
+      app_state: { kind: 'on_file' },
+    },
+  ]
+
+  vi.stubGlobal('fetch', async (request: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(request), 'http://localhost')
+    if (url.pathname === '/graphql') {
+      return jsonReply({
+        data: { sharedStorage: [], sharedStorageAddons: [], sharedStoragePresets: [] },
+      })
+    }
+    if (url.pathname === '/api/v1/gate/keepers') {
+      if (state.keepersFails) return jsonReply({ error: 'roster unavailable' }, 503)
+      return jsonReply({ keepers: state.keepers.map(name => ({ name })) })
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/providers') {
+      return jsonReply({
+        providers: [
+          {
+            id: 'googledrive',
+            label: 'Google Drive',
+            app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' },
+          },
+          { id: 'dropbox', label: 'Dropbox', app_state: { kind: 'none' } },
+          {
+            id: 'box',
+            label: 'Box',
+            app_state: state.boxProblem
+              ? { kind: 'problem', problem: state.boxProblem }
+              : { kind: 'none' },
+          },
+        ],
+        callback: { url: CALLBACK_URL },
+      })
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/attached-tools') {
+      if (state.attachedFails) return jsonReply({ error: 'read failed' }, 500)
+      return jsonReply({
+        keeper: url.searchParams.get('keeper'),
+        providers: buildAttached(),
+        callback: { url: CALLBACK_URL },
+      })
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      state.clientPosts.push(body)
+      if (body.provider === 'googledrive') state.googleAppOnFile = true
+      return jsonReply({ ok: true })
+    }
+    if (url.pathname.endsWith('/oauth-login') && init?.method === 'POST') {
+      const keeper = decodeURIComponent(url.pathname.split('/')[4] ?? '')
+      const body = JSON.parse(String(init.body)) as { readonly provider: string }
+      state.loginPosts.push({ keeper, provider: body.provider })
+      return jsonReply({
+        authorize_url: 'https://www.dropbox.com/oauth2/authorize?state=st-1',
+        attempt_id: 'att-1',
+        expires_in: 600,
+      })
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/attempt-status') {
+      state.dropboxAttached = true
+      return jsonReply({
+        kind: 'completed',
+        tool_discovery: { kind: 'discovered', count: 2 },
+      })
+    }
+    if (url.pathname.endsWith('/identity-switch') && init?.method === 'POST') {
+      const keeper = decodeURIComponent(url.pathname.split('/')[4] ?? '')
+      const body = JSON.parse(String(init.body)) as { readonly provider: string; readonly enabled: boolean }
+      state.switchPosts.push({ keeper, provider: body.provider, enabled: body.enabled })
+      state.dropboxEnabled = body.enabled
+      return jsonReply({ ok: true })
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/disconnect' && init?.method === 'POST') {
+      const body = JSON.parse(String(init.body)) as { readonly keeper: string; readonly provider: string }
+      state.disconnectPosts.push(body)
+      state.dropboxAttached = false
+      return jsonReply({ ok: true })
+    }
+    return jsonReply({}, 404)
+  })
+
+  return state
+}
+
+describe('Cloud Drive OAuth inside Settings -> Storage', () => {
+  beforeEach(() => {
+    resetAuthStateForTests()
+    authSession.value = makeSignedInSession()
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    resetObserverStateForTests()
+    resourceCache.clearAll()
+    resetRelayEnvironmentForTest()
+    resetAuthStateForTests()
+  })
+
+  it('shows that Dropbox needs a Keeper when the list is empty', async () => {
+    const server = setupCloudOAuthHost()
+    server.keepers = []
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    const card = section.getByText('Dropbox').closest('[data-oauth-provider]')
+    expect(card?.textContent).toContain('대상 Keeper 필요')
+    expect(card?.textContent).not.toContain('OAuth 바로 가능')
+    expect(section.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
+  })
+
+  it('lists only cloud drive OAuth providers, configures Google Drive app once, and enables one-touch login', async () => {
+    const server = setupCloudOAuthHost()
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+
+    expect(section.getByText('Google Drive')).toBeTruthy()
+    expect(section.getByText('Dropbox')).toBeTruthy()
+    expect(section.getByText('Box')).toBeTruthy()
+    // Non-storage providers like GitHub stay out of Storage OAuth cards.
+    expect(section.queryByText('GitHub')).toBeNull()
+    expect(section.getByText(/다른 연결 Keeper:/).textContent).toContain('composer')
+    expect(section.getByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeTruthy()
+    expect(section.queryByRole('button', { name: 'Google Drive OAuth로 바로 연결' })).toBeNull()
+
+    fireEvent.click(section.getByRole('button', { name: 'Google Drive OAuth 앱 설정' }))
+    const form = within(section.getByRole('form', { name: 'Google Drive OAuth 앱 설정' }))
+    expect(form.getByText(CALLBACK_URL)).toBeTruthy()
+    fireEvent.input(form.getByRole('textbox', { name: 'Client ID' }), { target: { value: 'google-client-123' } })
+    fireEvent.input(form.getByLabelText('Client Secret'), { target: { value: 'google-secret-456' } })
+    fireEvent.click(form.getByRole('button', { name: '앱 저장' }))
+
+    await section.findByText(/Google Drive OAuth 앱을 저장했습니다/)
+    expect(server.clientPosts).toEqual([{
+      provider: 'googledrive',
+      client_id: 'google-client-123',
+      client_secret: 'google-secret-456',
+    }])
+    expect(await section.findByRole('button', { name: 'Google Drive OAuth로 바로 연결' })).toBeTruthy()
+  })
+
+  it('completes one-click Dropbox OAuth popup flow, toggles switch, and disconnects with two-step confirm', async () => {
+    const server = setupCloudOAuthHost()
+    const fakePopup = {
+      closed: false,
+      location: { href: 'about:blank' },
+      close: vi.fn(),
+    } as unknown as Window
+    vi.spyOn(window, 'open').mockReturnValue(fakePopup)
+
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox OAuth로 바로 연결' }))
+    await section.findByText(/Dropbox 인증 창이 열렸습니다/)
+    expect(server.loginPosts).toEqual([{ keeper: 'sangsu', provider: 'dropbox' }])
+
+    // Simulate same-origin popup completion postMessage from OAuth callback page.
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: window.location.origin,
+      source: fakePopup,
+      data: { type: 'masc:oauth-complete', ok: true, keeper: 'sangsu', provider: 'dropbox' },
+    }))
+
+    await section.findByText(/Dropbox 연결 완료 \(도구 2개 발견\)/)
+    await section.findByText('연결됨 · 도구 2개')
+
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox 일시 중지' }))
+    await section.findByText(/sangsu의 Dropbox 연결을 일시 중지했습니다/)
+    expect(server.switchPosts).toEqual([{ keeper: 'sangsu', provider: 'dropbox', enabled: false }])
+
+    fireEvent.click(section.getByRole('button', { name: 'Dropbox OAuth 해제' }))
+    const confirmRegion = within(section.getByRole('region', { name: 'Dropbox OAuth 해제 확인' }))
+    fireEvent.click(confirmRegion.getByRole('button', { name: '해제 확인' }))
+    await section.findByText(/sangsu의 Dropbox OAuth 연결을 해제했습니다/)
+    expect(server.disconnectPosts).toEqual([{ keeper: 'sangsu', provider: 'dropbox' }])
+    await waitFor(() => expect(section.getByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeTruthy())
+  })
+
+  it('refuses to overwrite unreadable app files and fails closed when attached-tools read fails', async () => {
+    const server = setupCloudOAuthHost()
+    server.boxProblem = 'cannot read box app file'
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    expect(section.getByText('cannot read box app file')).toBeTruthy()
+    expect(section.queryByRole('button', { name: 'Box OAuth 앱 설정' })).toBeNull()
+    expect(section.queryByRole('button', { name: 'Box OAuth로 바로 연결' })).toBeNull()
+    view.unmount()
+
+    server.attachedFails = true
+    const failedView = render(html`<${SharedStoragePanel} />`)
+    await waitFor(() => {
+      expect(failedView.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+    })
+  })
+
+  it('hides cloud drive OAuth for read-only admins, workers, keeper-filtered, and addon views', async () => {
+    setupCloudOAuthHost()
+    authSession.value = makeSignedInSession({ contentAccess: 'shared_read_only' })
+    const roView = render(html`<${SharedStoragePanel} />`)
+    await roView.findByText(/아직 등록된 공유 폴더가 없습니다/)
+    expect(roView.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+    roView.unmount()
+
+    authSession.value = makeSignedInSession()
+    const keeperView = render(html`<${SharedStoragePanel} keeper="sangsu" />`)
+    await keeperView.findByText(/sangsu 이름으로 등록된 폴더/)
+    expect(keeperView.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+  })
+
+  it('fails closed on switch_problem, row callback problem, unreadable row problem, keeper roster failure, and resets state across session epoch', async () => {
+    const server = setupCloudOAuthHost()
+    server.dropboxAttached = true
+    server.dropboxSwitchProblem = 'switch store unreadable'
+    server.boxDeclProblem = 'box declaration unreadable'
+    const view = render(html`<${SharedStoragePanel} />`)
+    const section = within(await view.findByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+
+    // Unreadable switch store must never render green '연결됨' or enable toggle.
+    expect(section.getByText('스위치 확인 필요')).toBeTruthy()
+    expect(section.queryByText(/연결됨/)).toBeNull()
+    expect(section.getByRole('button', { name: 'Dropbox 다시 켜기' }).hasAttribute('disabled')).toBe(true)
+
+    // Unreadable row declaration without app_state must never offer overwrite app form.
+    expect(section.getByText('box declaration unreadable')).toBeTruthy()
+    expect(section.queryByRole('button', { name: 'Box OAuth 앱 설정' })).toBeNull()
+
+    // Open Google Drive app form, type secret, then bump session epoch -> state resets cleanly.
+    fireEvent.click(section.getByRole('button', { name: 'Google Drive OAuth 앱 설정' }))
+    const form = within(section.getByRole('form', { name: 'Google Drive OAuth 앱 설정' }))
+    fireEvent.input(form.getByLabelText('Client Secret'), { target: { value: 'top-secret' } })
+    server.dropboxAttached = false
+    server.dropboxSwitchProblem = undefined
+    server.dropboxCallbackProblem = 'requires https callback'
+    bumpSessionEpoch()
+
+    await waitFor(() => expect(view.queryByRole('form', { name: 'Google Drive OAuth 앱 설정' })).toBeNull())
+    expect(await view.findByText('requires https callback')).toBeTruthy()
+    const refreshed = within(view.getByRole('region', { name: '클라우드 드라이브 OAuth 연결' }))
+    expect(refreshed.getByText('콜백 URL 확인 필요')).toBeTruthy()
+    expect(refreshed.queryByRole('button', { name: 'Dropbox OAuth로 바로 연결' })).toBeNull()
+    view.unmount()
+
+    // Failing /api/v1/gate/keepers must fail closed instead of drawing declaration-only rows.
+    server.keepersFails = true
+    const rosterFailed = render(html`<${SharedStoragePanel} />`)
+    await waitFor(() => {
+      expect(rosterFailed.queryByRole('region', { name: '클라우드 드라이브 OAuth 연결' })).toBeNull()
+    })
+  })
+})

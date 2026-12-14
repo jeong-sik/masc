@@ -14,6 +14,7 @@ import {
   registerPresetFolder, removeSharedFolder, saveGrant,
   type GrantEdit, type PresetRegistrationInput, type Receipt,
 } from './storage-grants'
+import { StorageCloudOAuth } from './storage-cloud-oauth'
 import { StorageQuickConnect } from './storage-quick-connect'
 import './shared-storage.css'
 
@@ -335,6 +336,7 @@ export function SharedStoragePanel({ keeper, addon, workerState }: {
         <${FolderCard} key=${folder.name} folder=${folder} controls=${controlsFor(folder)} />
       `)}
       <p className="storage-note">경로 상태는 서버의 로컬 폴더를 기준으로 합니다. 클라우드 동기화 상태는 각 앱에서 확인하세요.</p>
+      ${!addon && !keeper && allowed && html`<${StorageCloudOAuth} />`}
       ${!addon && html`<${RegistrationGuide} expanded=${observed?.length === 0 && presets.length === 0} />`}
     </section>
   `

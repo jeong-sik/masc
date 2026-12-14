@@ -156,6 +156,9 @@ let load_agent_core_for_save ~keeper_name ~session_dir ~session_id =
 let load_agent_core_tail_for_save ~keeper_name ~session_dir ~session_id ~from =
   load_agent_core_as ~read_use:(Read_tail_for_save { keeper_name; from }) ~session_dir ~session_id
 
+let load_agent_core_proven ~session_dir ~session_id =
+  load_agent_core_as ~read_use:Read_proven ~session_dir ~session_id
+
 (** Message count of the canonical checkpoint. Answered from the canonical
     summary while the file on disk is the one the summary was taken from;
     otherwise from the head on disk, with no object read.

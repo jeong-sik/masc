@@ -35,3 +35,23 @@ val tail_shows_prefix :
   messages:int ->
   chain:Agent_core.Checkpoint_objects.chain ->
   (bool, prefix_error) result
+
+type before_base_error =
+  | Before_base_unreadable of Keeper_checkpoint_store_decode.checkpoint_load_error
+  | Base_chain_unreadable of checkpoint_ref_load_error
+  | Base_moved
+      (** The stored head's chain at [base_messages] is not [base_chain]:
+          another writer replaced or cut the messages before the base after
+          the tail was read. *)
+
+val before_base_error_to_string : before_base_error -> string
+
+(** The stored head's first [base.base_messages] messages, checked by the
+    chain at the base, with the read's proof dropped
+    ({!Keeper_checkpoint_store_load.load_agent_core_proven}). [Ok []] for a
+    base at message 0, with nothing read. *)
+val load_agent_core_before_base :
+  session_dir:string ->
+  session_id:string ->
+  base:Agent_core.Checkpoint_objects.tail_base ->
+  (Agent_core.Types.message list, before_base_error) result

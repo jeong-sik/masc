@@ -74,7 +74,7 @@ let load_agent_core_before_base ~session_dir ~session_id ~(base : Objects.tail_b
   if base.base_messages = 0
   then Ok []
   else
-    match load_agent_core_as ~read_use:Read_proven ~session_dir ~session_id with
+    match load_agent_core_proven ~session_dir ~session_id with
     | Error error -> Error (Before_base_unreadable error)
     | Ok (checkpoint, proof) ->
       (match

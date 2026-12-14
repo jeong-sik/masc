@@ -1903,12 +1903,14 @@ let anchor_covers_past ~read_end (anchor : Keeper_compaction.compaction_anchor) 
    atoms before its read end, so a range that opens past that read end
    leaves the atoms between them to the anchor, when it covers one. Without
    a working state the anchor stands in for every atom left out, a completed
-   tool round the turn dropped from its own atoms included. Under a working
+   tool round the turn dropped from its own atoms included, and a tail's
+   messages before its base ([first_message] past 0). Under a working
    state a dropped round alone does not bring the anchor: whether the anchor
    covers that round is not read here. *)
-let anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anchor messages =
+let anchor_rides
+      ~working_state ~first_message ~first_atom ~has_dropped_current_turn_atoms anchor messages =
   match (working_state : Keeper_model_input_ledger.working_state option) with
-  | None -> first_atom > 0 || has_dropped_current_turn_atoms
+  | None -> first_atom > 0 || first_message > 0 || has_dropped_current_turn_atoms
   | Some { Keeper_model_input_ledger.read_end; text = _ } ->
     first_atom > read_end && anchor_covers_past ~read_end anchor messages
 ;;
@@ -1938,7 +1940,9 @@ let project_range_start_with_anchor
   let anchor_ahead =
     match compaction_anchor with
     | Some anchor
-      when anchor_rides ~working_state ~first_atom ~has_dropped_current_turn_atoms anchor messages ->
+      when anchor_rides
+             ~working_state ~first_message ~first_atom ~has_dropped_current_turn_atoms anchor
+             messages ->
       [ Keeper_compaction.anchor_to_message anchor ]
     | Some _ | None -> []
   in
@@ -1984,11 +1988,12 @@ let project_range_start
 
 (* Whether a range that left [first_atom] atoms out left one out that
    [working_state] does not stand in for: an anchor committed after the
-   range was composed belongs in it. *)
+   range was composed belongs in it. A tail leaves out its messages before
+   the base ([first_message] past 0) too. *)
 let leaves_out_past_working_state
-      ~(working_state : Keeper_model_input_ledger.working_state option) ~first_atom =
+      ~(working_state : Keeper_model_input_ledger.working_state option) ~first_message ~first_atom =
   match working_state with
-  | None -> first_atom > 0
+  | None -> first_atom > 0 || first_message > 0
   | Some { Keeper_model_input_ledger.read_end; text = _ } -> first_atom > read_end
 ;;
 
@@ -3119,6 +3124,7 @@ let bounded_model_input_projection
         if anchor_updated
            && leaves_out_past_working_state
                 ~working_state:view.composed.working_state
+                ~first_message:(Keeper_turn_history.front_first_message ctx.history_front)
                 ~first_atom:view.composed.projection.Runtime_model_input_tail_window.dropped_atoms
         then build_view ()
         else Ok view

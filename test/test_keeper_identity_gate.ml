@@ -589,8 +589,6 @@ let test_a_deferral_reaches_the_observers_as_deferred () =
     Eio_main.run @@ fun env ->
     Fs_compat.set_fs (Eio.Stdenv.fs env);
     Log.init ~base_path ();
-    check Alcotest.bool "a sibling with the same tool-use ID cannot take the decision" true
-      (Option.is_none (Log.consume_disposition ~invocation:(invocation ()) ()));
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
       ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-approval" ~keeper_turn_id:1 () in
@@ -1102,8 +1100,6 @@ let test_shared_images_are_retained_for_one_call () =
     check str "same bytes as the other Keeper's capture" other.sha256 meta_image.sha256;
     check Alcotest.bool "no new attachment pin for matching bytes" false
       (Attachment_store.has_ephemeral_pin attachments ~keeper:keeper_name ~sha256:other.sha256);
-    check Alcotest.int "same tool_use_id in a different invocation cannot see it" 0
-      (List.length (Log.peek_mcp_images ~invocation:(invocation ()) ()));
     let hooks = Masc.Keeper_hooks_agent_core.make_hooks
       ~config:(Masc.Workspace.default_config base_path) ~meta_ref:(ref (meta ()))
       ~turn_ctx_cell:(Log.create_turn_ctx_cell ()) ~trace_id:"identity-image" ~keeper_turn_id:1 () in

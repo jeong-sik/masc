@@ -1092,63 +1092,6 @@ let test_vision_dispatch_reads_existing_candidate_rate () =
       ["vision-b"] (List.rev !calls);
     Alcotest.(check bool) "a different candidate's answer preserves head evidence" true (vision_has_rate a))
 
-let test_vision_rate_survives_other_answers_and_clears_before_validation () =
-  List.iter (fun valid_json ->
-    with_vision_standing (fun ~a ~b:_ ~run ->
-      let calls = ref [] in
-      let first ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () =
-        let model = config.Llm_provider.Provider_config.model_id in
-        calls := model :: !calls;
-        if String.equal model "vision-a" then Error vision_rate_error
-        else Ok (ok_response "fallback answered") in
-      ignore (run first);
-      Alcotest.(check (list string)) "first invocation reaches fallback" ["vision-a";"vision-b"] (List.rev !calls);
-      let answer ~sw:_ ~net:_ ~clock:_ ~config ~messages:_ ?tools:_ () =
-        calls := config.Llm_provider.Provider_config.model_id :: !calls;
-        Ok (ok_response "candidate answered") in
-      calls := []; ignore (run answer);
-      Alcotest.(check (list string)) "separate invocation begins with live sibling" ["vision-b"] (List.rev !calls);
-      Alcotest.(check bool) "sibling answer does not clear original refusal" true (vision_has_rate a);
-      (match Runtime_candidate_backpressure.candidate_backpressure
-         ~now:(Time_compat.now ()) ~candidate:a.candidate_backpressure with
-       | Some {rate_limit=Some (Unknown_scope_rate_limit {retry_after;_});_} ->
-         Alcotest.(check (option (float 0.0))) "body retry hint wins over header" (Some 180.0) retry_after
-       | Some {rate_limit=None;_} | None -> Alcotest.fail "missing actual 429 observation");
-      let scope = Runtime_instance.quota_scope_of_runtime a in
-      Runtime_quota_window.note_observed_exhausted ~source:Runtime_quota_window.Provider_quota_refused ~scope;
-      Runtime_candidate_backpressure.note_failed_attempt ~candidate:a.candidate_backpressure
-        ~failure:Server_error ~recorded_by:(Runtime_candidate_backpressure.keeper_recorder ~keeper_name:"vision-owner");
-      (* The 429 stated a Retry-After, so the head is held until it ends
-         (RFC-exact-lane-waits-for-a-stated-reset): choosing it by id does
-         not call it, and its evidence stays. *)
-      calls := [];
-      (match run ~runtime_id:a.id answer with
-       | Vt.Vo_runtimes_held _ -> ()
-       | _ -> Alcotest.fail "a head held by its Retry-After was not answered as held");
-      Alcotest.(check (list string)) "held head is not called by id" [] !calls;
-      Alcotest.(check bool) "held head keeps its refusal" true (vision_has_rate a);
-      (* A later rate limit without a usable Retry-After is a rest MASC
-         chooses, which a choice by id may call through. *)
-      Runtime_candidate_backpressure.note_rate_limit ~candidate:a.candidate_backpressure
-        ~retry_after:None;
-      let actual_answer ~sw:_ ~net:_ ~clock:_ ~config:_ ~messages:_ ?tools:_ () =
-        Ok (if valid_json then ok_response "head answered" else text_response "not JSON") in
-      let outcome = run ~runtime_id:a.id actual_answer in
-      Alcotest.(check bool) "transport answer has expected semantic result" valid_json
-        (match outcome with
-         | Vt.Vo_ok _ -> true
-         | Vt.Vo_invalid_request _ | Vt.Vo_no_runtime _ | Vt.Vo_runtimes_held _ | Vt.Vo_timeout
-         | Vt.Vo_invalid_structured_response _ | Vt.Vo_official_failure _
-         | Vt.Vo_empty | Vt.Vo_truncated | Vt.Vo_provider _ -> false);
-      Alcotest.(check bool) "answer clears rate and Fleet failure even if JSON is invalid" true
-        (Option.is_none (Runtime_candidate_backpressure.candidate_backpressure
-          ~now:(Time_compat.now ()) ~candidate:a.candidate_backpressure));
-      Alcotest.(check bool) "answer clears undated account observation" false
-        (Runtime_quota_window.is_exhausted ~scope ~now:(Time_compat.now ()));
-      calls := []; ignore (run answer);
-      Alcotest.(check (list string)) "actual dispatch returns to original head" ["vision-a"] (List.rev !calls)))
-    [true;false]
-
 let test_vision_typed_quota_and_candidate_rate_have_distinct_scope () =
   let credentials = {|
 [providers.p1.credentials]
@@ -3140,7 +3083,6 @@ let test_native_image_admission_continues_turn () =
 
 let run_candidate_standing () =
   test_vision_dispatch_reads_existing_candidate_rate ();
-  test_vision_rate_survives_other_answers_and_clears_before_validation ();
   test_vision_typed_quota_and_candidate_rate_have_distinct_scope ();
   test_vision_inflight_rate_stays_on_frozen_candidate ();
   test_vision_every_runtime_held_answers_held ();

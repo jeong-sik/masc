@@ -24,39 +24,68 @@ const HUNK_HEADER_RE = /^@@\s+-(\d+)(?:,(\d+))?\s+\+(\d+)(?:,(\d+))?\s+@@/
 
 // File markers and changed code can both begin with +++ or ---. Only
 // lines inside the hunk's two declared ranges consume line numbers.
-export function parseUnifiedDiffRows(diffText: string): readonly UnifiedDiffRow[] {
+function scanUnifiedDiff(diffText: string, rows?: UnifiedDiffRow[]) {
   const lines = diffText.replace(/\r\n/g, '\n').split('\n')
   if (lines.at(-1) === '') lines.pop()
-  const rows: UnifiedDiffRow[] = []
+  let valid = true
+  let added = 0
+  let deleted = 0
   let range: { old: number; next: number; removed: number; added: number } | undefined
   for (const line of lines) {
     if (line.startsWith('@@')) {
+      if (range?.removed || range?.added) valid = false
       const m = HUNK_HEADER_RE.exec(line)
       range = m && m.slice(1).every(n => n === undefined || Number.isSafeInteger(Number(n))) ? {
         old: Number(m[1]), next: Number(m[3]), removed: Number(m[2] ?? 1), added: Number(m[4] ?? 1),
       } : undefined
-      rows.push({ kind: 'hunk', oldLine: null, newLine: null, text: line })
+      if (!range) valid = false
+      rows?.push({ kind: 'hunk', oldLine: null, newLine: null, text: line })
       continue
     }
     if (line.startsWith('\\ ')) {
-      rows.push({ kind: 'ctx', oldLine: null, newLine: null, text: line })
+      rows?.push({ kind: 'ctx', oldLine: null, newLine: null, text: line })
       continue
     }
     if (range && (range.added || range.removed)) {
       const add = line.startsWith('+')
       const del = line.startsWith('-')
-      if ((add || del || line.startsWith(' ')) && (add || range.removed > 0) && (del || range.added > 0)) {
-        rows.push({ kind: add ? 'add' : del ? 'del' : 'ctx', text: line,
-          oldLine: add ? null : range.old++, newLine: del ? null : range.next++ })
-        if (!add) range.removed--
-        if (!del) range.added--
+      // Git diff.suppressBlankEmpty omits the prefix on blank context.
+      const context = line === '' || line.startsWith(' ')
+      if ((add || del || context) && (add || range.removed > 0) && (del || range.added > 0)) {
+        if (add) added++
+        if (del) deleted++
+        rows?.push({ kind: add ? 'add' : del ? 'del' : 'ctx', text: line,
+          oldLine: add ? null : range.old, newLine: del ? null : range.next })
+        if (!add) {
+          range.old++
+          range.removed--
+        }
+        if (!del) {
+          range.next++
+          range.added--
+        }
         continue
       }
+      valid = false
     }
     range = undefined
-    rows.push({ kind: classifyUnifiedDiffLine(line), oldLine: null, newLine: null, text: line })
+    const kind = classifyUnifiedDiffLine(line)
+    if (kind === 'add' || kind === 'del') valid = false
+    rows?.push({ kind, oldLine: null, newLine: null, text: line })
   }
+  return valid && !range?.removed && !range?.added ? { added, deleted } : null
+}
+
+export function parseUnifiedDiffRows(diffText: string): readonly UnifiedDiffRow[] {
+  const rows: UnifiedDiffRow[] = []
+  scanUnifiedDiff(diffText, rows)
   return rows
+}
+
+// Require complete declared ranges for connector cards. Other diff previews
+// can still show an excerpt, without allocating every row for each file here.
+export function unifiedDiffStats(diffText: string) {
+  return scanUnifiedDiff(diffText)
 }
 
 // Pair each adjacent run of removals and insertions in source order.

@@ -42,6 +42,15 @@ describe('UnifiedDiffView', () => {
     expect(rows[3]?.kind).toBe('add')
   })
 
+  it('counts an empty context line before code that resembles file markers', () => {
+    const rows = parseUnifiedDiffRows([
+      '@@ -7,2 +11,2 @@', '', '---old', '+++new', '--- a/next', '+++ b/next', '',
+    ].join('\n'))
+    expect(rows.slice(1).map(({ kind, oldLine, newLine }) => [kind, oldLine, newLine])).toEqual([
+      ['ctx', 7, 11], ['del', 8, null], ['add', null, 12], ['ctx', null, null], ['ctx', null, null],
+    ])
+  })
+
   it('renders semantic classes without inline styles, toggles wrap, copies diff, and highlights syntax', async () => {
     const writeText = vi.fn(async () => undefined)
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })

@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from 'react'
+import { memo, useState, type ChangeEvent } from 'react'
 import { ExternalLink, FileDiff, Search } from 'lucide-react'
 import { UnifiedDiffView } from '../../components/common/unified-diff'
 import { html } from '../../lib/html'
@@ -18,9 +18,17 @@ function language(path?: string) {
 
 // Mount one patch at a time. Filtering a file list never starts a new
 // request, and changing the selection in wide view keeps it on return.
+const ActivePatch = memo(UnifiedDiffView)
+
 export function ConnectorChangeView({ changes }: { readonly changes: ChangeSet }) {
+  const paths = JSON.stringify(changes.files.map(file => [file.filename, file.previous]))
+  return html`<${FileReview} key=${paths} changes=${changes} />`
+}
+
+function FileReview({ changes }: { readonly changes: ChangeSet }) {
   const [query, setQuery] = useState('')
-  const [selected, select] = useState<FileChange>()
+  const [selectedIndex, select] = useState(0)
+  const selected = changes.files[selectedIndex]
   const search = query.trim().toLowerCase()
   const visible = search ? changes.files.filter(file => [file.filename, file.previous].some(
     path => path?.toLowerCase().includes(search))) : changes.files
@@ -44,7 +52,7 @@ export function ConnectorChangeView({ changes }: { readonly changes: ChangeSet }
             </label>
             <div>
               ${visible.map((file, i) => html`<button key=${i} type="button" aria-pressed=${file === current}
-                onClick=${() => select(file)} title=${file.filename}>
+                onClick=${() => select(changes.files.indexOf(file))} title=${file.filename}>
                 <bdi>${file.filename ?? '파일 이름 미제공'}</bdi>${stats(file)}
               </button>`)}
             </div>
@@ -58,7 +66,7 @@ export function ConnectorChangeView({ changes }: { readonly changes: ChangeSet }
               <bdi>${current.filename}</bdi>${!current.patch && stats(current)}
             </div>`}
             ${current.patch
-              ? html`<${UnifiedDiffView} key=${changes.files.indexOf(current)} diffText=${current.patch}
+              ? html`<${ActivePatch} key=${changes.files.indexOf(current)} diffText=${current.patch}
                   language=${language(current.filename)} allowSplit />`
               : html`<p>변경 코드가 응답에 없습니다.</p>`}
           </div>

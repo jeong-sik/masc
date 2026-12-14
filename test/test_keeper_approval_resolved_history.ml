@@ -470,6 +470,40 @@ let test_bounds_are_clamped base_path =
   check int "a limit inside the range is kept" 5 under.resolved_limit
 ;;
 
+let test_resolved_tail_settled_cache_and_invalidation base_path =
+  seed_resolved ~base_path ~ts:(now -. minutes 10) ~id:"r1" ();
+  seed_resolved ~base_path ~ts:(now -. minutes 120) ~id:"r2" ();
+  seed_noise ~base_path ~ts:(now -. minutes 5) ~count:50;
+  Unix.sleepf 0.07;
+  let h1 = AQ.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 () in
+  let h2 = AQ.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 () in
+  check (list string) "first settled read" [ "r1" ] (ids h1);
+  check (list string) "second settled read" [ "r1" ] (ids h2);
+  let wider = AQ.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:180 () in
+  check (list string) "wider window filters cached tail live" [ "r1"; "r2" ] (ids wider);
+  seed_resolved ~base_path ~ts:(now -. minutes 2) ~id:"r3" ();
+  let after_append =
+    AQ.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 ()
+  in
+  check (list string) "external append invalidates settled cache immediately"
+    [ "r3"; "r1" ] (ids after_append);
+  Unix.sleepf 0.07;
+  ignore (AQ.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 ());
+  let day_file = audit_day_file ~base_path (now -. minutes 2) in
+  let saved = In_channel.with_open_bin day_file In_channel.input_all in
+  let oc = open_out_gen [ Open_append; Open_creat; Open_wronly ] 0o644 day_file in
+  Fun.protect ~finally:(fun () -> close_out oc) (fun () -> output_string oc "{broken\n");
+  (match Audit.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 () with
+   | Error _ -> ()
+   | Ok _ -> fail "malformed JSONL append must invalidate settled cache");
+  Out_channel.with_open_bin day_file (fun ch -> output_string ch saved);
+  let repaired =
+    AQ.list_recent_resolved ~base_path ~now_ts:now ~limit:10 ~window_minutes:60 ()
+  in
+  check (list string) "repaired day file is not hidden by prior error"
+    [ "r3"; "r1" ] (ids repaired)
+;;
+
 let () =
   run
     "keeper_approval_resolved_history"
@@ -510,6 +544,8 @@ let () =
     ; ( "judge evidence"
       , [ test_case "judge evidence passes through" `Quick
             (with_store test_judge_evidence_passes_through)
+        ; test_case "settled resolved-tail cache invalidates on append or corruption" `Quick
+            (with_store test_resolved_tail_settled_cache_and_invalidation)
         ] )
     ]
 ;;

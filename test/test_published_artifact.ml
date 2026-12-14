@@ -1057,6 +1057,43 @@ let test_link_addresses_the_artifact_detail_route () =
   Alcotest.(check string) "fixed revision link"
     ("/dashboard/#/knowledge/artifacts/" ^ id ^ "?revision=3") (A.url ~revision:3 id)
 
+let test_catalog_settled_cache_hit_and_tamper_invalidation () = with_base (fun base_path ->
+  let artifact, _ = publish ~base_path (request "settled catalog report") in
+  let dir = catalog_dir base_path in
+  let file = metadata_path base_path artifact.id in
+  Unix.sleepf 0.07;
+  let l1 = S.list ~base_path |> store_ok in
+  let l2 = S.list ~base_path |> store_ok in
+  Alcotest.(check bool) "settled clean catalog listing hits cache" true
+    (l1.artifacts == l2.artifacts);
+  Alcotest.(check int) "one artifact listed" 1 (List.length l1.artifacts);
+  ignore (publish ~base_path (request "second catalog report"));
+  let after_publish = S.list ~base_path |> store_ok in
+  Alcotest.(check bool) "publish invalidates catalog cache immediately" false
+    (l1.artifacts == after_publish.artifacts);
+  Alcotest.(check int) "two artifacts listed after publish" 2
+    (List.length after_publish.artifacts);
+  Unix.sleepf 0.07;
+  let l3 = S.list ~base_path |> store_ok in
+  let l4 = S.list ~base_path |> store_ok in
+  Alcotest.(check bool) "re-settled catalog caches again" true
+    (l3.artifacts == l4.artifacts);
+  Unix.chmod dir 0o777;
+  Fun.protect ~finally:(fun () -> Unix.chmod dir 0o700) (fun () ->
+    check_unavailable (S.list ~base_path));
+  Unix.sleepf 0.07;
+  let l5 = S.list ~base_path |> store_ok in
+  let l6 = S.list ~base_path |> store_ok in
+  Alcotest.(check bool) "catalog cache warms again after chmod recovery" true
+    (l5.artifacts == l6.artifacts);
+  let held = Filename.concat base_path "held-settled-artifact.json" in
+  Unix.rename file held;
+  Fun.protect ~finally:(fun () -> Unix.unlink file; Unix.rename held file) (fun () ->
+    Unix.symlink held file;
+    let symlinked = S.list ~base_path |> store_ok in
+    Alcotest.(check int) "symlink replacement invalidates settled catalog cache" 1
+      (List.length symlinked.diagnostics)))
+
 let () = Eio_main.run (fun _ ->
   Alcotest.run "published reports"
     ["durable catalog", [
@@ -1066,6 +1103,8 @@ let () = Eio_main.run (fun _ ->
       Alcotest.test_case "reject malformed UTF-8 at publication and read" `Quick test_utf8_boundaries;
       Alcotest.test_case "unsafe directory is unavailable, not empty" `Quick test_unsafe_directory;
       Alcotest.test_case "metadata symlink is unavailable" `Quick test_metadata_symlink;
+      Alcotest.test_case "settled catalog cache hits and invalidates on write or tamper" `Quick
+        test_catalog_settled_cache_hit_and_tamper_invalidation;
       Alcotest.test_case "extract media refs from Markdown and HTML" `Quick test_extract_media_refs_markdown_and_html;
       Alcotest.test_case "Artifact exists error fidelity and HTTP/Keeper media refs projection" `Quick test_exists_and_http_projection;
       Alcotest.test_case "Wiki HTTP embeds, media_refs, backlinks and embed lint" `Quick test_wiki_http_embeds_media_refs_and_lint];

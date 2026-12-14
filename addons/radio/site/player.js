@@ -1010,10 +1010,11 @@
               } catch (_) {}
               return;
             }
-            // A pause that cancels a stall must survive refocus and late
-            // provider callbacks. Playing or loading a new deck releases it.
+            // Keep a paused stall or station fallback silent across polls
+            // and refocus. Playing or loading a new deck releases it.
             if (isPlaying) ytBufferPause = null;
-            else if (ytBufferWatch && ev.data === YT.PlayerState.PAUSED) {
+            else if (ev.data === YT.PlayerState.PAUSED
+                && (ytBufferWatch || (ytPlaying && activeRoute && listening?.prefersStation))) {
               ytBufferPause = { seq: ytLoadSeq };
               // Supersede a choice waiting for the first poll after focus.
               // The saved preference still applies to the next song.

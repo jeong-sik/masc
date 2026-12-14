@@ -4361,6 +4361,31 @@ test("a short station signal never interrupts an already playing fallback on a f
   }
 });
 
+test("a listener who paused the playing fallback does not hear the short station signal", async t => {
+  for (const restore of [false, true]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    const track = { video: "B".repeat(11) };
+    const first = announcedSong(10, { track });
+    delete first.playing.announced_interval;
+    r.radio.sync(first);
+    await flush();
+    r.playing(110);
+    r.pause();
+    if (restore) r.radio.onVisible();
+    r.advance(5);
+    r.radio.sync(announcedSong(5, { track }));
+    await flush();
+    assert.equal(r.signals.length, 0);
+    assert.deepEqual(r.loads, [110]);
+    assert.deepEqual(r.stops, []);
+    r.listening.select("station");
+    await flush();
+    assert.ok(r.signals.some(s => !s.disconnected));
+  }
+});
+
 test("an explicit station choice still replaces an already playing provider near the cut", async t => {
   const r = videoReceiver();
   t.after(() => r.radio.stop());

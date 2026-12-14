@@ -1,0 +1,33 @@
+File "lib/refused.ml", line 3, characters 15-40:
+Error: Eio_unix.run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 4, characters 17-42:
+Error: Eio_unix.run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 5, characters 27-52:
+Error: Eio_unix.run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 6, characters 15-23:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 8, characters 5-13:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 9, characters 19-27:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 10, characters 34-42:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 11, characters 8-16:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 12, characters 13-58:
+Error: Eio_unix.Private.Thread_pool.run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 13, characters 23-39:
+Error: this names Eio_unix.Private, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 14, characters 18-56:
+Error: Eio_unix__Thread_pool.run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 15, characters 34-79:
+Error: Eio_unix.Private.Thread_pool.Run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 17, characters 26-34:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 18, characters 26-34:
+Error: this names Eio_unix, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+File "lib/refused.ml", line 19, characters 19-58:
+Error: Eio_unix__.Thread_pool.run_in_systhread starts its thread on the caller's domain. Call Systhread_host.run, which starts it on the host domain (RFC-main-domain-scheduler-latency, section 7.7).
+File "lib/refused.ml", line 20, characters 28-46:
+Error: this names Eio_unix__.Private, after which Eio_unix.run_in_systhread can be called without its module path. Name the submodule it uses instead.
+Error: --allow gone.ml holds no direct system-thread call any more; drop it from the rule.

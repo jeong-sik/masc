@@ -22,10 +22,10 @@ let with_workspace f =
   let base_path = temp_dir () in
   Keeper_approval_queue.For_testing.reset_runtime_state ();
   Audit.For_testing.reset_store ();
-  Graphql_dashboard_gate.clear_caches_for_test ();
+  Graphql_dashboard_gate.For_testing.clear_caches ();
   Fun.protect
     ~finally:(fun () ->
-      Graphql_dashboard_gate.clear_caches_for_test ();
+      Graphql_dashboard_gate.For_testing.clear_caches ();
       Keeper_approval_queue.For_testing.reset_runtime_state ();
       Audit.For_testing.reset_store ();
       Fs_compat.remove_tree base_path)
@@ -708,7 +708,7 @@ let test_recent_resolved_paging_and_clamping () =
 (* 6. Warm cache hit, force bypass, and Audit.subscribe_written invalidation. *)
 let test_warm_cache_hit_force_and_invalidation () =
   with_workspace @@ fun ~base_path ~config ->
-  Graphql_dashboard_gate.clear_caches_for_test ();
+  Graphql_dashboard_gate.For_testing.clear_caches ();
   let q_cached =
     "{ dashboardGate(limit: 10, windowMinutes: 60) { recentResolved { __typename ... on DashboardGateRecentResolvedReady { items { approvalId } } } } }"
   in
@@ -719,22 +719,22 @@ let test_warm_cache_hit_force_and_invalidation () =
   Alcotest.(check int)
     "cold read is 1 miss"
     1
-    (Graphql_dashboard_gate.recent_resolved_cache_misses_for_test ());
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
   ignore (exec_ok ~config q_cached : Yojson.Safe.t);
   Alcotest.(check int)
     "warm repeat hits cache (still 1 miss)"
     1
-    (Graphql_dashboard_gate.recent_resolved_cache_misses_for_test ());
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
   ignore (exec_ok ~config q_force : Yojson.Safe.t);
   Alcotest.(check int)
     "force:true bypasses cache (2 misses)"
     2
-    (Graphql_dashboard_gate.recent_resolved_cache_misses_for_test ());
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
   ignore (exec_ok ~config q_cached : Yojson.Safe.t);
   Alcotest.(check int)
     "post-force repeat hits cache (still 2 misses)"
     2
-    (Graphql_dashboard_gate.recent_resolved_cache_misses_for_test ());
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
   let now = Unix.gettimeofday () in
   ignore
     (Audit.record_resolved
@@ -763,7 +763,7 @@ let test_warm_cache_hit_force_and_invalidation () =
   Alcotest.(check int)
     "audit write invalidates cache immediately (3 misses)"
     3
-    (Graphql_dashboard_gate.recent_resolved_cache_misses_for_test ());
+    (Graphql_dashboard_gate.For_testing.recent_resolved_cache_misses ());
   Alcotest.(check (list string))
     "newly written resolved row visible immediately"
     [ "ap-live-write" ]

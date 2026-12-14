@@ -17,9 +17,11 @@ val make_fields :
     [authorize] must enforce [CanReadState] before accessing workspace Gate
     state. *)
 
-val clear_caches_for_test : unit -> unit
-(** Drop all process-local caches so tests begin from a clean cold state. *)
+module For_testing : sig
+  val clear_caches : unit -> unit
+  (** Drop all process-local caches so tests begin from a clean cold state. *)
 
-val recent_resolved_cache_misses_for_test : unit -> int
-(** Count of cold [Keeper_approval.Audit.list_recent_resolved] scans executed
-    since process start or the last {!clear_caches_for_test}. *)
+  val recent_resolved_cache_misses : unit -> int
+  (** Count of cold [Keeper_approval.Audit.list_recent_resolved] scans executed
+      since process start or the last {!clear_caches}. *)
+end

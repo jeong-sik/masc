@@ -307,19 +307,21 @@ let resolved_cache : (string * int * int, cached_resolved) Hashtbl.t =
   Hashtbl.create 16
 ;;
 
-let recent_resolved_cache_misses : int Atomic.t = Atomic.make 0
+let recent_resolved_cache_misses_count : int Atomic.t = Atomic.make 0
 
-let clear_caches_for_test () =
-  File_version_cache.Strict.clear gate_mode_cache;
-  File_version_cache.Strict.clear approval_rules_cache;
-  Stdlib.Mutex.protect resolved_cache_mu (fun () ->
-    Hashtbl.clear resolved_cache);
-  Atomic.set recent_resolved_cache_misses 0
-;;
+module For_testing = struct
+  let clear_caches () =
+    File_version_cache.Strict.clear gate_mode_cache;
+    File_version_cache.Strict.clear approval_rules_cache;
+    Stdlib.Mutex.protect resolved_cache_mu (fun () ->
+      Hashtbl.clear resolved_cache);
+    Atomic.set recent_resolved_cache_misses_count 0
+  ;;
 
-let recent_resolved_cache_misses_for_test () =
-  Atomic.get recent_resolved_cache_misses
-;;
+  let recent_resolved_cache_misses () =
+    Atomic.get recent_resolved_cache_misses_count
+  ;;
+end
 
 (* ── Pure projection helpers ─────────────────────────────────────────────── *)
 
@@ -337,12 +339,6 @@ let resolve_window_minutes = function
       window
       ~low:Audit.recent_resolved_min_window_minutes
       ~high:Audit.recent_resolved_max_window_minutes
-;;
-
-let input_preview_of_json (json : Yojson.Safe.t) =
-  let previewed = Observability_redact.preview_json_strings ~max_len:200 json in
-  let raw = Yojson.Safe.to_string previewed in
-  Observability_redact.redact_preview ~max_len:200 raw
 ;;
 
 let exact_attempt_status_kind_of = function
@@ -750,7 +746,7 @@ let read_recent_resolved ~base_path ~now_ts ~limit ~window_minutes ~force :
   match cached_hit with
   | Some value -> Resolved_ready value
   | None ->
-    ignore (Atomic.fetch_and_add recent_resolved_cache_misses 1);
+    ignore (Atomic.fetch_and_add recent_resolved_cache_misses_count 1);
     let computed =
       Domain_pool_ref.submit_io_or_inline ~name:__FUNCTION__ (fun () ->
         match
@@ -1595,7 +1591,7 @@ let make_fields (type ctx)
             ~typ:(Schema.non_null Schema.string)
             ~args:Arg.[]
             ~resolve:(fun _ (p : pending_item) ->
-              input_preview_of_json p.entry.input)
+              Keeper_approval_queue_projection.input_preview_of_json p.entry.input)
         ; Schema.field "summaryStatus"
             ~typ:(Schema.non_null summary_status_typ)
             ~args:Arg.[]

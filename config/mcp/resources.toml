@@ -104,17 +104,17 @@ description = "Canonical help index for MCP-exposed MASC tools"
 mime_type = "text/markdown"
 
 [[resource_templates]]
-uri_template = "masc://messages{?since_seq,limit}"
+uri_template = "masc://messages{?since_seq,limit,posted_only}"
 name = "Messages (range)"
 title = "Messages by Range"
-description = "Read messages with optional since_seq and limit"
+description = "Read latest messages or page forward with since_seq. Set posted_only=true to count only recorded external, operator and Keeper posts toward limit."
 mime_type = "text/markdown"
 
 [[resource_templates]]
-uri_template = "masc://messages.json{?since_seq,limit}"
+uri_template = "masc://messages.json{?since_seq,limit,posted_only}"
 name = "Messages (range, JSON)"
 title = "Messages by Range (JSON)"
-description = "Read messages as JSON with optional since_seq and limit"
+description = "Read the newest messages above since_seq as JSON. Set posted_only=true to count only recorded external, operator and Keeper posts toward limit."
 mime_type = "application/json"
 
 [[resource_templates]]

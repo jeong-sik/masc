@@ -33,6 +33,7 @@ let effective_meta reader =
 type withheld =
   | Board_source_unreadable
   | Event_source_undecodable
+  | Invalid_event_time
   | Invalid_verdict
   | Superseded_rejection
   | Rejection_authority_unavailable
@@ -51,6 +52,7 @@ let rejection reader (row : Keeper_event_queue.completion_authority_rejection) =
 let check reader (stimulus : Keeper_event_queue.stimulus) =
   let open Result.Syntax in
   let* () = Keeper_verdict_input.check stimulus |> Result.map_error (fun _ -> Invalid_verdict) in
+  let* () = if Float.is_finite stimulus.arrived_at then Ok () else Error Invalid_event_time in
   match stimulus.payload with
   | Keeper_event_queue.Completion_authority_rejected row -> rejection reader row
   | Board_routing_pending _ -> Error Board_source_unreadable
@@ -59,7 +61,9 @@ let check reader (stimulus : Keeper_event_queue.stimulus) =
      | Ok (Some meta) when Keeper_board_audience.can_project_queued_stimulus ~meta stimulus ->
        Ok ()
      | Ok (Some _) | Ok None | Error _ -> Error Board_source_unreadable)
-  | Bootstrap | Fusion_completed _ | Schedule_due _
+  | Schedule_due wake ->
+    if Float.is_finite wake.due_at then Ok () else Error Invalid_event_time
+  | Bootstrap | Fusion_completed _
   | Connector_attention _ | Hitl_resolved _ | Ask_answered _
   | Task_outcome _ | Task_cancelled _
   | Workspace_message _ | Delegate_completed _ | Composition_completed _

@@ -58,6 +58,26 @@ let pocket id sources : Context.pocket =
   {id; merge_contexts=[]; sources=List.map (fun (s : Context.source) -> s.reference) sources;
    context=id; next_steps=[]; completeness=Current}
 
+let test_damaged_clock_siblings () =
+  with_workspace @@ fun ~base_path ~keepers_dir config ->
+  let healthy = approval "task-normal" keeper_name in
+  let bad_arrival : Q.stimulus =
+    {post_id="broken-arrival"; payload=Bootstrap; urgency=Normal; arrived_at=Float.nan} in
+  let bad_schedule : Q.stimulus =
+    {post_id="broken-due"; urgency=Normal; arrived_at=1.;
+     payload=Schedule_due {occurrence_id="broken-due"; schedule_instance_id="instance";
+       schedule_id="schedule"; due_at=Float.infinity; title=None; message="wake";
+       payload_digest="digest"; result_delivery=None; patchbay=None}} in
+  ok (Keeper_event_queue_persistence.update_result ~base_path ~keeper_name
+        (fun queue -> List.fold_left Q.enqueue queue [bad_arrival; healthy; bad_schedule]));
+  let before = ids (pending ~base_path) in
+  check int "all three sources are persisted" 3 (List.length before);
+  check (list string) "only healthy events enter the preview" [healthy.post_id] (ids (preview config));
+  let capture = Keeper_librarian_context_io.capture ~base_path ~keepers_dir ~keeper_name in
+  check int "healthy event still reaches context" 1 (List.length capture.sources);
+  ignore (Yojson.Safe.to_string (Context.prompt_json capture));
+  check (list string) "the queue is unchanged" before (ids (pending ~base_path))
+
 let test_old_approval () =
   with_workspace @@ fun ~base_path ~keepers_dir config ->
   let legacy = approval "task-old" (" " ^ keeper_name) in
@@ -144,4 +164,5 @@ let () =
   run "verdict readership"
     ["model inputs",
      [test_case "original spelling and transfer" `Quick test_old_approval
+     ;test_case "damaged event clocks leave healthy model inputs available" `Quick test_damaged_clock_siblings
      ;test_case "current, unavailable and superseded rejection" `Quick test_superseded_rejection]]

@@ -664,6 +664,7 @@ let withheld_label = function
   | Keeper_librarian_context_readership.Rejection_authority_unavailable -> "unverified rejection"
   | Keeper_librarian_context_readership.Board_source_unreadable -> "board"
   | Keeper_librarian_context_readership.Event_source_undecodable -> "undecodable"
+  | Keeper_librarian_context_readership.Invalid_event_time -> "invalid event time"
 
 let test_readership_shows_whole_pockets_of_readable_sources () =
   with_store @@ fun ~base_path ~keepers_dir:_ ->

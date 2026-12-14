@@ -3567,9 +3567,10 @@ class RadioStore:
     def _signal_id(binding: str, kind: SignalKind, dedup_key: str) -> str:
         return identity("radio-sig-v2", binding, kind.value, dedup_key)
 
-    def activate_prepared_invitation(self, guest: str, dedup_key: str, now: float, *, shared: bool) -> bool:
+    def activate_prepared_invitation(self, guest: str, dedup_key: str, now: float, *, outputs: set[str]) -> bool:
         """At playout, keep any delivery that could already have reached Patchbay."""
-        sig_id = self._signal_id(binding_id("panel", guest), SignalKind.PANEL_ASK, dedup_key)
+        panel = binding_id("panel", guest)
+        sig_id = self._signal_id(panel, SignalKind.PANEL_ASK, dedup_key)
         with self.transaction():
             if not self.db.execute(
                 "SELECT 1 FROM signals WHERE id=? AND json_type(payload_json,'$.prepare')='true'",
@@ -3585,7 +3586,7 @@ class RadioStore:
                      AND (terminal_error IS NULL OR terminal_error IN ('superseded', 'max_attempts'))""",
                 (now, sig_id),
             )
-            if shared and cur.rowcount and self.share_unsent_invitation(sig_id, now):
+            if cur.rowcount and panel not in outputs and self._share_unsent_invitation(sig_id, now, outputs):
                 return True
         if cur.rowcount:
             self._notify_signal_listeners()
@@ -3593,18 +3594,25 @@ class RadioStore:
         # Do not issue a second event through the shared channel.
         return True
 
-    def share_unsent_invitation(self, signal_id: str, now: float) -> bool:
+    def _share_unsent_invitation(self, signal_id: str, now: float, outputs: set[str]) -> bool:
         """Replace a never-dispatched private wake after its question went live."""
+        if "cue" not in outputs:
+            return False
         with self.transaction():
-            closed = self.db.execute(
-                """UPDATE signals SET terminal_error='rerouted', panel_unsent=0
-                   WHERE id=? AND kind=? AND panel_unsent=1 AND return_binding IS NULL
+            row = self.db.execute(
+                """SELECT binding, return_binding, payload_json FROM signals
+                   WHERE id=? AND kind=? AND panel_unsent=1
                      AND live_retry_base IS NOT NULL AND delivered_at IS NULL AND terminal_error IS NULL""",
                 (signal_id, SignalKind.PANEL_ASK),
-            )
-            if not closed.rowcount:
+            ).fetchone()
+            # If only the return cable disappeared, wait for it. If only
+            # the panel output disappeared, the assigned return still works.
+            if not row or row["binding"] in outputs or row["return_binding"] in outputs:
                 return False
-            row = self.db.execute("SELECT payload_json FROM signals WHERE id=?", (signal_id,)).fetchone()
+            self.db.execute(
+                "UPDATE signals SET terminal_error='rerouted', panel_unsent=0 WHERE id=?",
+                (signal_id,),
+            )
             payload = json.loads(row["payload_json"])
             del payload["prepare"]
             self.enqueue_signal(binding="cue", kind=SignalKind.PANEL_ASK, payload=payload,
@@ -3704,12 +3712,17 @@ class RadioStore:
         ).fetchall()
         return [dict(r) for r in rows]
 
-    def hold_signal(self, signal_id: str, now: float, *, expired: bool):
+    def hold_signal(self, signal: dict, now: float, *, expired: bool, outputs: set[str]):
         """Waiting on playout or a missing output does not consume an attempt."""
+        # Reinstallation can also occur after the question starts but before
+        # the first send. Let the pump reserve the new destination separately.
+        if (not expired and signal.get("panel_unsent") and self.mode() == PlaybackMode.LIVE
+                and self._share_unsent_invitation(signal["id"], now, outputs)):
+            return
         self.db.execute(
             """UPDATE signals SET terminal_error=?, next_attempt_at=?
                WHERE id=? AND delivered_at IS NULL AND terminal_error IS NULL""",
-            ("superseded" if expired else None, now + 1.0, signal_id),
+            ("superseded" if expired else None, now + 1.0, signal["id"]),
         )
 
     def begin_signal_delivery(self, signal: dict) -> bool:

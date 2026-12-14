@@ -2447,6 +2447,43 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.now += 1
         self.assertEqual(await self._pump_invitations(), [])
 
+    async def test_prepared_wake_without_either_private_output_can_use_the_live_cue(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        await self.finish_current()
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+        self.assertEqual(shared.kwargs["context"], {"channel": "main"})
+
+    async def test_prepared_wake_without_either_private_output_after_playout(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+        await self.finish_current()
+        await self._restart_for_panel(connected=False)
+        self.assertEqual(await self._pump_invitations(), [])
+        shared, = await self._pump_invitations()
+        self.assertEqual(shared.args[3], "cue")
+
+    async def test_prepared_wake_lost_return_receipt_never_switches_to_cue(self):
+        self.air.wired_outputs.add("return-guest-c")
+        self.store.configure_returns(self.config.station, self.air.wired_outputs)
+        await self._question_during_music()
+        first, = await self._pump_invitations(receipt=None)
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+        self.now += 1
+        self.assertEqual(await self._pump_invitations(), [])
+        self.air.wired_outputs.add("return-guest-c")
+        self.now += 1
+        retry, = await self._pump_invitations()
+        self.assertEqual(first.args[3], "return-guest-c")
+        self.assertEqual(retry.args, first.args)
+
     async def test_prepared_wake_cancelled_during_send_cannot_move_to_a_new_wire(self):
         from worker import deliver_signal
 

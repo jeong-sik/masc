@@ -2325,7 +2325,7 @@ async def pump_signals_once(
                 when = float(clock())
                 ready = air.return_ready(item, json.loads(item["payload_json"]), when)
                 if ready is not True:
-                    store.hold_signal(item["id"], when, expired=ready is False)
+                    store.hold_signal(item, when, expired=ready is False, outputs=air.wired_outputs)
                     return
             if air is not None:
                 await deliver_signal(air, workspace, port, installation, item)
@@ -2366,12 +2366,7 @@ async def deliver_signal(air: AirEngine, workspace: Path, port: int, installatio
         return
     current = air.signal_current(sig, payload, now)
     if current is None:
-        # A restart can also remove the direct output after playout began
-        # but before the pump dispatched the invitation.
-        if (sig.get("panel_unsent") and "cue" in air.wired_outputs
-                and store.share_unsent_invitation(sig["id"], now)):
-            return
-        store.hold_signal(sig["id"], now, expired=False)
+        store.hold_signal(sig, now, expired=False, outputs=air.wired_outputs)
         return
     if not current:
         if wire and store.edition_pending(payload["channel"], payload.get("items"), now):

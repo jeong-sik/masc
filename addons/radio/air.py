@@ -2697,7 +2697,7 @@ class AirEngine:
         dedup_key = f"ask:{ask['id']}"
         binding = self._panel_binding(ask["guest"])
         if not prepare and self.store.activate_prepared_invitation(
-            ask["guest"], dedup_key, now, shared=binding == "cue" and binding in self.wired_outputs,
+            ask["guest"], dedup_key, now, outputs=self.wired_outputs,
         ):
             return
         self.store.enqueue_signal(

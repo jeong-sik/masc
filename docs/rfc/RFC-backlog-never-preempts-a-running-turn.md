@@ -250,7 +250,7 @@ flowchart LR
 - Task 대기열: 받을 수 있는 Task 일곱 개를 싣고 나머지는 "(N more — read them with keeper_tasks_list)" 로 줄이며, 최근에 늘어난 세 개를 따로 싣는다(`keeper_unified_prompt.ml:975-978`, `:1653-1691`, `config/prompts/keeper.md:437`).
 - Workspace memory 는 `keeper_workspace_memory_read` 를, Librarian 문단은 `keeper_artifact_read` 를 가리킨다.
 
-**안내문과 도구만 두면 도구가 잘 불리지 않는다.** 기억 검색은 도구와 "사실 N개" 안내문이 이미 있는데 도구 호출 276,804건 중 2,201건(0.80%)이다. 도구를 쓴 턴 100개당 검색한 턴은 `claude_code` 1.45 에서 `antigravity` 12.91 까지다(`RFC-keeper-recall-reaches-the-turn` 0절, 2.1절).
+**안내문과 도구만 두면 도구가 잘 불리지 않는다.** 기억 검색은 도구와 "사실 N개" 안내문이 이미 있는데 도구 호출 276,804건 중 2,201건(0.80%)이다. 도구를 쓴 턴 100개당 검색한 턴은 `claude_code` 1.45 에서 `antigravity` 12.91 까지다(#53438 에서 지운 `RFC-keeper-recall-reaches-the-turn` 의 0절, 2.1절. 지금은 열리지 않는다).
 
 **읽는 길은 이미 있다.** 대기 선택은 `Keeper_registry_event_queue.pending_selections_result` 로, 대기·실행 중인 채팅 입력은 `Keeper_chat_operation_store.inspect_pending_inputs` 로 읽는다. 뒤의 것은 읽기 전용 SQLite 스냅샷이고 claim 하지 않는다. 둘 다 Librarian 이 쓰고 있다(`keeper_librarian_context_io.ml:22-33`). 운영자용 `masc_keeper_waiting_inventory` 는 같은 큐를 행 단위로 투영한다. 행마다 출처(`event_queue_pending`, `chat_operation_queued`, `chat_operation_running` 등), 운영자 문장(`what`), 깨운 쪽(`wake_producer`), 기다린 시각(`since`)이 있다(`server_keeper_waiting_inventory.ml:40-52`).
 
@@ -439,5 +439,5 @@ flowchart TD
 
 - RFC-0441 — 사람이 기다리는 턴에 양보하는 정책. 이 RFC 는 그 정책(채팅 작업, 승인, 직접 온 대화)을 바꾸지 않고, 그 밖의 멈춤을 없앤다.
 - RFC-0377, `RFC-event-queue-admit-all-ready` — 한 턴이 준비된 행을 묶어서 admit 하는 규칙.
-- `RFC-keeper-recall-reaches-the-turn` — 도구와 안내문을 둔 기억 검색의 호출 비율을 적었다(1.7).
+- `RFC-keeper-recall-reaches-the-turn` — 도구와 안내문을 둔 기억 검색의 호출 비율을 적었다(1.7). #53438 에서 지운 RFC 라 지금은 열리지 않는다.
 - #46120 (시각이 된 예약이 채팅에 밀림), #46133, #46134, #46125, #46109, #46138, #46145, #46202 (1.1 의 변경들), #46437 (직접 작업 턴 완료율 하락), #41157·#41169 (같은 연쇄를 Connector 포인터에서만 막은 fix), #45655, #28809.

@@ -5,7 +5,7 @@ let provider_id = "fixture"
 
 let table_and_publication () =
   let table = Pending.create ~base_path:"isolated-cross-context-oauth" () in
-  let attachment = Pending.capture_attachment table ~keeper ~provider_id in
+  let attachment = Pending.capture_attachment ~account:Keeper_oauth_account.default table ~keeper ~provider_id in
   let publication = match Pending.begin_catalog attachment with
     | Some publication -> publication
     | None -> Alcotest.fail "fresh attachment could not start discovery" in
@@ -29,7 +29,7 @@ let write_catalog path =
 let test_old_listing_cannot_replace_a_newer_refresh () =
   List.iter (fun finish_first ->
     let table = Pending.create ~base_path:"catalog-order-fixture" () in
-    let attachment = Pending.capture_attachment table ~keeper ~provider_id in
+    let attachment = Pending.capture_attachment ~account:Keeper_oauth_account.default table ~keeper ~provider_id in
     let written = ref [] in
     let save ticket version =
       match Pending.publish_catalog ticket ~write:(fun () -> written := version :: !written; Ok ()) with
@@ -51,13 +51,13 @@ let test_old_listing_cannot_replace_a_newer_refresh () =
 
 let test_catalog_observation_is_passive_and_scoped () =
   let table, active = table_and_publication () in
-  let attachment = Pending.capture_attachment table ~keeper ~provider_id in
+  let attachment = Pending.capture_attachment ~account:Keeper_oauth_account.default table ~keeper ~provider_id in
   let observed = Pending.observe_catalog attachment in
   (match Pending.publish_catalog active ~write:(fun () -> Ok ()) with
    | Pending.Published () -> ()
    | Pending.Publication_superseded -> Alcotest.fail "an ordinary read displaced the active refresh"
    | Pending.Publication_failed detail -> Alcotest.fail detail);
-  let other = Pending.capture_attachment table ~keeper ~provider_id:"other" in
+  let other = Pending.capture_attachment ~account:Keeper_oauth_account.default table ~keeper ~provider_id:"other" in
   ignore (Pending.begin_catalog other);
   Alcotest.(check bool) "an unrelated refresh leaves the observation current" true
     (Option.is_some (Pending.begin_catalog_if_unchanged observed));
@@ -90,7 +90,7 @@ let test_domain_publication_precedes_eio_disconnect () =
       await_atomic publishing;
       let detached, resolve_detached = Eio.Promise.create () in
       Eio.Fiber.fork ~sw (fun () ->
-        let result = Pending.retire_scope table ~keeper ~provider_id
+        let result = Pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper ~provider_id
           ~local_delete:(fun () ->
             Atomic.set overlapped (Atomic.get publishing);
             Unix.unlink path;
@@ -138,7 +138,7 @@ let test_eio_publication_precedes_systhread_disconnect () =
       Alcotest.(check bool) "system thread has no Eio handler" true
         (Eio_guard.execution_context () = Eio_guard.Non_eio);
       Atomic.set attempted true;
-      Pending.retire_scope table ~keeper ~provider_id ~local_delete:(fun () ->
+      Pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper ~provider_id ~local_delete:(fun () ->
         Atomic.set overlapped (Atomic.get publishing);
         Unix.unlink path;
         Ok ())) in
@@ -186,10 +186,10 @@ let test_cancelled_publication_releases_non_eio_caller () =
   Alcotest.(check bool) "publication propagates cancellation" true
     (Eio.Promise.await cancelled);
   let result = Eio_unix.run_in_systhread (fun () ->
-    Pending.retire_scope table ~keeper ~provider_id ~local_delete:(fun () -> Ok ())) in
+    Pending.retire_scope ~account:Keeper_oauth_account.default table ~keeper ~provider_id ~local_delete:(fun () -> Ok ())) in
   Alcotest.(check (result unit string)) "cancelled callback releases both gates"
     (Ok ()) result;
-  let attachment = Pending.capture_attachment table ~keeper ~provider_id in
+  let attachment = Pending.capture_attachment ~account:Keeper_oauth_account.default table ~keeper ~provider_id in
   Alcotest.(check bool) "Eio can reuse the table after the raw caller" true
     (Pending.attachment_current attachment)
 

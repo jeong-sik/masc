@@ -88,7 +88,7 @@ Google 문서에 따르면 계정 고르는 화면은 `select_account` 를 보�
 
 - 계정 이름은 운영자가 정한다. 영문 소문자·숫자·하이픈으로 1~24자다. 예: `work`, `home`, `kidsnote`.
 - 파일 이름에는 이름을 그대로 쓴다. 환경 변수 이름에는 `-` 를 쓸 수 없으므로(`lib/keeper/keeper_secret_projection.ml:153`) 대문자로 바꾸고 `-` 를 `_` 로 바꾼다. 이름에 `_` 가 없으므로 두 이름이 같은 변수가 되지 않는다.
-- 로그인을 마치고 쓰기 전에 그 계정의 이름 셋(환경 변수 둘, 파일 하나)을 모두 만들어 본다. 하나라도 안 되면 아무것도 쓰지 않는다. refresh token 만 써 두고 access token 에서 멈추는 일을 막는다.
+- 계정의 이름 셋(환경 변수 둘, 파일 하나)은 선언 이름이 유효하면 늘 유효하다. 환경 변수는 `[A-Za-z0-9_]`, 파일은 `/`·`.`·`..` 만 막고, 계정 이름은 `[a-z0-9-]` 다. 그래서 쓰기 전에 따로 검사하지 않는다. 배포 선언 전부에 가장 긴 이름(24자)을 넣어 실제로 써 보는 시험이 이를 확인한다(`test/test_keeper_oauth_accounts.ml`).
 - 첫 계정의 이름은 `default` 다. `default` 의 저장 위치는 지금과 같다.
 - 다른 이름은 위치에 이름을 붙인다.
 
@@ -96,9 +96,10 @@ Google 문서에 따르면 계정 고르는 화면은 `select_account` 를 보�
 |---|---|---|
 | access token | `GOOGLE_CALENDAR_ACCESS_TOKEN` | `GOOGLE_CALENDAR_ACCESS_TOKEN__WORK` (`work-mail` 이면 `__WORK_MAIL`) |
 | refresh token | `/home/keeper/.google/googlecalendar_refresh_token` | `/home/keeper/.google/googlecalendar_refresh_token.work` |
-| catalog, client | `<provider_id>.json` | `<provider_id>@work.json` |
+| catalog, client, 끊기 영수증 | `<keeper>/<provider_id>.json` | `<keeper>/work/<provider_id>.json` |
 
-이름에서 위치를 만드는 함수는 하나이고 전체 함수다. `default` 를 따로 읽는 reader 가 아니다.
+이름에서 위치를 만드는 함수는 하나이고 전체 함수다(`Keeper_oauth_provider.places`, `Keeper_oauth_account.within`). `default` 를 따로 읽는 reader 가 아니다.
+catalog 와 client 는 파일 이름 대신 하위 폴더로 나눈다. 서비스 id 에 `@` 가 들어갈 수 있어서 `<provider_id>@work.json` 은 두 뜻으로 읽힌다. 하위 폴더는 `.json` 으로 끝나지 않으므로 서비스 목록을 세는 함수가 계정 폴더를 서비스로 읽지 않는다.
 그래서 이미 연결된 Keeper 는 아무것도 다시 하지 않는다. 기존 연결이 그대로 `default` 계정이 된다.
 
 열쇠가 바뀌는 곳:
@@ -106,12 +107,12 @@ Google 문서에 따르면 계정 고르는 화면은 `select_account` 를 보�
 - 로그인 대기 `scope` 에 `account` 를 더한다. 「같은 Keeper·서비스의 새 로그인이 옛 로그인을 밀어낸다」는 규칙은 같은 계정 안에서만 적용한다.
 - `write_finished_credential`, 갱신, `detach_local`, 끊기 영수증은 계정별 위치를 쓴다.
 - 켜고 끄기는 서비스 단위로 둔다. 계정 하나만 끄고 싶으면 그 계정을 끊는다.
-- HTTP 경로 `oauth-login`, `identity-refresh`, `oauth/disconnect` 는 본문에, `oauth/attempt-status`(GET)는 query 에 `account` 를 받는다. 빠지면 400 으로 거절한다. 대시보드와 TUI 가 늘 보낸다.
-- `attached-tools` JSON 과 GraphQL 연결 목록은 서비스마다 계정 목록을 싣는다.
-- catalog 파일 이름을 읽어 연결된 서비스를 세는 두 함수도 `<provider_id>@<계정>.json` 을 읽어야 한다. `attached_provider_ids`(`lib/keeper/keeper_identity_tools.ml:89`)는 지금 이 이름을 서비스 id 로 잘못 읽는다. 그러면 GraphQL `connections_of`(`lib/graphql_keeper_identity_connections.ml:45`)가 그 연결을 조용히 뺀다. `keepers_with`(`:130`)는 `<provider_id>.json` 만 보므로 「다른 Keeper 에도 연결됨」(`also_on`)에서 `work` 로만 연결한 Keeper 가 빠진다.
+- HTTP 경로 `oauth-login`, `identity-refresh`, `oauth/disconnect` 는 본문에, `oauth/attempt-status`(GET)는 query 에 `account` 를 받는다. 빠지면 `default` 다. 있는데 형식이 틀리면 아무것도 쓰거나 지우기 전에 400 으로 거절한다. 그래서 층 1 은 대시보드와 TUI 를 고치지 않아도 된다.
+- `attached-tools` JSON 은 서비스마다 `accounts`(카탈로그가 있는 계정, `default` 먼저)를 싣는다. 그 줄의 도구와 상태는 `default` 계정 것이다. GraphQL 연결 목록은 층 3 에서 싣는다.
+- catalog 를 세는 두 함수: `keepers_with` 는 계정 폴더까지 보므로 `work` 로만 연결한 Keeper 도 「다른 Keeper 에도 연결됨」(`also_on`)에 나온다. `attached_provider_ids` 는 `default` 계정만 센다. 그래서 GraphQL `connections_of`(`lib/graphql_keeper_identity_connections.ml`)는 층 3 전까지 `work` 로만 연결한 서비스를 보이지 않는다. 계정 목록은 `attached_accounts` 가 준다.
 - 원격 webhook 등록은 Linear 토큰을 `LINEAR_ACCESS_TOKEN` 이름으로 읽는다(`lib/server/server_webhook_remote_register.ml:101`). 계속 `default` 계정 토큰을 쓴다. 다른 계정으로 등록하는 길은 이 RFC 에 넣지 않는다.
 - 저장소 클라우드 연결 화면도 서비스만으로 로그인을 연다(`dashboard/src/workspaces/settings/storage-cloud-oauth.ts:347`). 층 3 에서 `account` 를 보낸다.
-- `credential_source` 가 `github_cli` 인 서비스(GitHub)는 토큰을 masc 가 쓰지 않고 `gh` 로그인에서 읽는다(`keeper_identity_tools.ml:358`). 이 서비스는 계정을 하나만 받는다.
+- `credential_source` 가 `github_cli` 인 서비스(GitHub)는 토큰을 masc 가 쓰지 않고 `gh` 로그인에서 읽는다(`keeper_identity_tools.ml:358`). 이 서비스는 계정을 하나만 받는다. `default` 가 아닌 계정으로 로그인을 열면 거절한다.
 
 ### 3.2 도구는 서비스마다 한 벌, 계정은 인자로 고른다
 

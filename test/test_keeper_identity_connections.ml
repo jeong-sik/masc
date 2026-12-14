@@ -47,7 +47,7 @@ let write_file path contents =
   Out_channel.with_open_bin path (fun oc -> Out_channel.output_string oc contents)
 
 let catalog_file ?(provider_id = provider_id) ~base_path ~keeper_name () =
-  Masc.Keeper_identity_tools.catalog_path ~base_path ~keeper_name ~provider_id
+  Masc.Keeper_identity_tools.catalog_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name ~provider_id
 
 let readable_catalog =
   {|{"provider_id":"atlassian","provider_label":"Atlassian","discovered_at":1786000000.0,"tools":[]}|}

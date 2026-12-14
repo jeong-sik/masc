@@ -26,7 +26,7 @@ type keeper_connections =
 let state_of_declared ~base_path ~keeper ~switched_off (provider : Provider.t) =
   match
     Keeper_identity_tools.load ~base_path ~keeper_name:keeper
-      ~provider_id:provider.Provider.id
+      ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
   with
   | Error problem -> Some (Unreadable ("catalog: " ^ problem))
   | Ok None -> None

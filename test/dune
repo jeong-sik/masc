@@ -4124,6 +4124,9 @@
 
 (include stanzas/test_server_keeper_oauth_disconnect.inc)
 
+; One Keeper holding several accounts of one service.
+(include stanzas/test_keeper_oauth_accounts.inc)
+
 ; RFC-0465: open pull requests of registered GitHub repositories.
 (include stanzas/test_server_repository_pulls.inc)
 

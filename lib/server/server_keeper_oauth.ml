@@ -195,6 +195,24 @@ let provider_of_id provider_id =
 
 let identity_dir = Keeper_identity_tools.identity_dir
 
+(* A request that names no account means the first one: the account every
+   login was before a Keeper could hold several. A name that is there and
+   malformed is refused, not read as the first account. *)
+let account_named = function
+  | None -> Ok Keeper_oauth_account.default
+  | Some name -> Keeper_oauth_account.of_string name
+;;
+
+let account_in_body (args : Yojson.Safe.t) =
+  match args with
+  | `Assoc pairs ->
+    (match List.assoc_opt "account" pairs with
+     | None -> account_named None
+     | Some (`String name) -> account_named (Some name)
+     | Some _ -> Error "account is not a string")
+  | _ -> account_named None
+;;
+
 (* Whether an operator app is on file for a provider. Three states, because
    an unreadable app is not an absent one: an operator invited to type an app
    over an unreadable file would replace credentials that may still be good. *)
@@ -272,7 +290,8 @@ let set_client ~base_path ~provider_id ~client_id ~client_secret ~scopes =
         ])
 ;;
 
-let start ?request_authority ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now () =
+let start ?request_authority ?transports ?register ~clock ~(config : Workspace.config) ~keeper ~provider_id
+    ~account ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
   let transports =
@@ -285,11 +304,12 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
     | Some register -> register
     | None -> register_with ~clock
   in
+  let* () = Provider.accepts_account provider account in
   match provider.Provider.credential_source with
   | Provider.Github_cli { hostname } ->
     let attachment =
       Keeper_oauth_pending.capture_attachment (pending_for_base_path base_path)
-        ~keeper ~provider_id:provider.id
+        ~keeper ~provider_id:provider.id ~account
     in
     (match Keeper_github_login_lane.credential ~config ~keeper_name:keeper ~hostname with
      | Error
@@ -314,6 +334,7 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
          (`Assoc
            [ "keeper", `String keeper
            ; "provider", `String provider.Provider.id
+           ; "account", `String (Keeper_oauth_account.to_string account)
            ; "provider_label", `String provider.Provider.label
            ; "attached", `Bool true
            ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
@@ -330,12 +351,14 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
       Result.map_error Session.start_error_to_string
         (Session.start ~discover:transports.Keeper_identity_tools.discover
            ~register ~provider ~app ~client_name
-           ~redirect_uri ~keeper ~pending:(pending_for_base_path base_path) ~now ~ttl_sec:login_window_sec ())
+           ~redirect_uri ~keeper ~account ~pending:(pending_for_base_path base_path) ~now
+           ~ttl_sec:login_window_sec ())
     in
     Ok
       (`Assoc
         [ "keeper", `String keeper
         ; "provider", `String provider.Provider.id
+        ; "account", `String (Keeper_oauth_account.to_string account)
         ; "provider_label", `String provider.Provider.label
         ; "authorize_url", `String started.Session.authorize_url
         ; "attempt_id", `String started.Session.attempt_id
@@ -343,11 +366,12 @@ let start ?request_authority ?transports ?register ~clock ~(config : Workspace.c
         ])
 ;;
 
-let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now =
+let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~account ~now =
   let* provider = provider_of_id provider_id in
+  let* () = Provider.accepts_account provider account in
   let attachment =
     Keeper_oauth_pending.capture_attachment (pending_for_base_path config.base_path)
-      ~keeper ~provider_id:provider.id
+      ~keeper ~provider_id:provider.id ~account
   in
   let* catalog =
     Keeper_identity_tools.refresh ~attachment
@@ -358,6 +382,7 @@ let refresh_tools ~clock ~(config : Workspace.config) ~keeper ~provider_id ~now 
     (`Assoc
       [ "keeper", `String keeper
       ; "provider", `String catalog.Keeper_identity_tools.provider_id
+      ; "account", `String (Keeper_oauth_account.to_string account)
       ; "provider_label", `String catalog.Keeper_identity_tools.provider_label
       ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
       ; ( "tools"
@@ -405,9 +430,20 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
          | Declarations.Unreadable { problem; _ } ->
            `Assoc [ "provider", `String id; "problem", `String problem ]
          | Declarations.Declared provider ->
+           (* The row's tools and state are the default account's. [accounts]
+              names every account holding a catalog, so a login made under
+              another name is not invisible. *)
+           let accounts =
+             ( "accounts"
+             , `List
+                 (List.map
+                    (fun account -> `String (Keeper_oauth_account.to_string account))
+                    (Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
+                       ~provider_id:provider.Provider.id)) )
+           in
            (match
               Keeper_identity_tools.load ~base_path ~keeper_name:keeper
-                ~provider_id:provider.Provider.id
+                ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
             with
             | Error problem ->
               `Assoc [ "provider", `String id; "problem", `String problem ]
@@ -418,6 +454,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool false
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
+                 ; accounts
                  ]
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
@@ -436,6 +473,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
                  ; "keywords", keywords_json provider
                  ; "attached", `Bool true
                  ; "app_state", app_state ~base_path ~provider |> app_state_to_json
+                 ; accounts
                  ]
                  @ client_setup_fields provider
                  @ row_callback_fields ?request_authority provider
@@ -462,6 +500,7 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
 type attached = {
   keeper : string;
   provider_id : string;
+  account : Keeper_oauth_account.t;
   provider_label : string;
   expires_at : float option;
   warning : string option;
@@ -483,9 +522,11 @@ type attached = {
 let write_finished_credential ~base_path ~(provider : Provider.t)
     ~(finished : Session.finished) stage =
   let keeper_name = finished.Session.keeper in
+  let account = finished.Session.account in
+  let places = Provider.places provider ~account in
   let binding_path =
     Keeper_identity_tools.client_binding_path ~base_path ~keeper_name
-      ~provider_id:provider.Provider.id
+      ~provider_id:provider.Provider.id ~account
   in
   let set_env ~name ~value =
     Keeper_secret_projection.set_env_entry ~base_path ~keeper_name
@@ -504,19 +545,19 @@ let write_finished_credential ~base_path ~(provider : Provider.t)
      | None ->
        Keeper_secret_projection.delete_file_entry ~base_path ~keeper_name
          ~scope:Keeper_secret_projection.Keeper_secret
-         ~container_path:provider.Provider.refresh_token_file
+         ~container_path:places.Provider.refresh_file
      | Some value ->
        Keeper_secret_projection.set_file_entry ~base_path ~keeper_name
          ~scope:Keeper_secret_projection.Keeper_secret
-         ~container_path:provider.Provider.refresh_token_file ~value)
+         ~container_path:places.Provider.refresh_file ~value)
   | Keeper_oauth_pending.Client ->
     Store.save_binding ~path:binding_path
       (Store.binding_of_login_client finished.Session.client)
   | Keeper_oauth_pending.Access_token ->
-    set_env ~name:provider.Provider.access_token_env ~value:finished.Session.access_token
+    set_env ~name:places.Provider.token_env ~value:finished.Session.access_token
   | Keeper_oauth_pending.Expiry ->
     (* Clear a previous login's expiry even when this token never expires. *)
-    set_env ~name:provider.Provider.expires_at_env
+    set_env ~name:places.Provider.expiry_env
       ~value:(match expires_at with
         | None -> ""
         | Some expires_at -> Printf.sprintf "%.0f" expires_at)
@@ -575,6 +616,7 @@ let publish_finished ~clock ~(config : Workspace.config) ~state ~finished ~now =
   Ok
     { keeper = keeper_name
     ; provider_id = provider.Provider.id
+    ; account = finished.Session.account
     ; provider_label = provider.Provider.label
     ; expires_at
     ; warning = Session.expiry_warning finished.Session.expiry
@@ -610,9 +652,9 @@ let finish ~clock ~(config : Workspace.config) ~state ~code ~now =
            ignore (Keeper_oauth_pending.finish pending ~state (Error ()));
            Printexc.raise_with_backtrace exn backtrace)
 
-let attempt_status_json ~base_path ~now ~keeper ~provider_id ~attempt_id =
+let attempt_status_json ~base_path ~now ~keeper ~provider_id ~account ~attempt_id =
   let fields = match Keeper_oauth_pending.status (pending_for_base_path base_path)
-      ~now ~keeper ~provider_id ~attempt_id with
+      ~now ~keeper ~provider_id ~account ~attempt_id with
     | None -> ["kind", `String "unavailable"]
     | Some (Awaiting_consent expires_at) ->
         ["kind", `String "awaiting_consent"; "expires_in", `Float (expires_at -. now)]
@@ -688,29 +730,32 @@ let unnamed_client_reason : Store.redeem_error -> string = function
     Printf.sprintf "the login's client %s has an expired secret" client_id
 ;;
 
-let disconnect_receipt_path ~base_path ~keeper_name ~provider_id =
+let disconnect_receipt_path ~base_path ~keeper_name ~provider_id ~account =
   Filename.concat
-    (Filename.concat
-       (Filename.concat (identity_dir ~base_path) "disconnects")
-       (Workspace_utils.safe_filename keeper_name))
+    (Keeper_oauth_account.within account
+       ~dir:
+         (Filename.concat
+            (Filename.concat (identity_dir ~base_path) "disconnects")
+            (Workspace_utils.safe_filename keeper_name)))
     (provider_id ^ ".json")
 ;;
 
 (* The receipt is the record an operator can read after the screen has moved
    on: what was deleted, and what the provider said. Written after the local
    deletion so a receipt never describes work that did not happen. *)
-let write_disconnect_receipt ~base_path ~keeper_name ~provider_id json =
-  let path = disconnect_receipt_path ~base_path ~keeper_name ~provider_id in
+let write_disconnect_receipt ~base_path ~keeper_name ~provider_id ~account json =
+  let path = disconnect_receipt_path ~base_path ~keeper_name ~provider_id ~account in
   Keeper_identity_tools.write_json_snapshot ~path json
 ;;
 
 let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider_id
-    ~now () =
+    ~account ~now () =
   let base_path = config.Workspace.base_path in
   let* provider = provider_of_id provider_id in
+  let* () = Provider.accepts_account provider account in
   let keeper_name = keeper in
   let* detached =
-    Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider
+    Keeper_identity_tools.detach_local ~base_path ~keeper_name ~provider ~account
   in
   let refresh_token = detached.Keeper_identity_tools.refresh_token in
   let tools_removed = detached.Keeper_identity_tools.tools_removed in
@@ -778,6 +823,7 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
     `Assoc
       [ "keeper", `String keeper_name
       ; "provider", `String provider.Provider.id
+      ; "account", `String (Keeper_oauth_account.to_string account)
       ; "provider_label", `String provider.Provider.label
       ; "at", `Float now
       ; ( "deleted"
@@ -786,16 +832,14 @@ let disconnect ?transports ~clock ~(config : Workspace.config) ~keeper ~provider
             ; "tool_catalog", `Bool tools_removed
             ] )
       ; ( "cleared_env"
-        , `List
-            [ `String provider.Provider.access_token_env
-            ; `String provider.Provider.expires_at_env
-            ] )
+        , let places = Provider.places provider ~account in
+          `List [ `String places.Provider.token_env; `String places.Provider.expiry_env ] )
       ; "revocation", revocation_to_json revocation
       ]
   in
   let* () =
     write_disconnect_receipt ~base_path ~keeper_name
-      ~provider_id:provider.Provider.id receipt
+      ~provider_id:provider.Provider.id ~account receipt
   in
   Ok receipt
 ;;

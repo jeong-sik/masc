@@ -154,23 +154,24 @@ let with_disconnect_router f =
 (* Put a Keeper in the state the login route would have left it in: a refresh
    token on file, an access token in the environment scope, and the tool
    catalog written for the provider. *)
-let seed_attachment base_path provider =
+let seed_attachment ?(account = Keeper_oauth_account.default) base_path provider =
   let scope = Masc.Keeper_secret_projection.Keeper_secret in
+  let places = Keeper_oauth_provider.places provider ~account in
   (match
      Masc.Keeper_secret_projection.set_file_entry ~base_path ~keeper_name:keeper ~scope
-       ~container_path:provider.Keeper_oauth_provider.refresh_token_file
+       ~container_path:places.Keeper_oauth_provider.refresh_file
        ~value:"a-refresh-token"
    with
    | Ok () -> ()
    | Error message -> Alcotest.failf "seeding the refresh token failed: %s" message);
   (match
      Masc.Keeper_secret_projection.set_env_entry ~base_path ~keeper_name:keeper ~scope
-       ~name:provider.Keeper_oauth_provider.access_token_env
+       ~name:places.Keeper_oauth_provider.token_env
        ~value:"an-access-token"
    with
    | Ok () -> ()
    | Error message -> Alcotest.failf "seeding the access token failed: %s" message);
-  let attachment = Keeper_oauth_pending.capture_attachment
+  let attachment = Keeper_oauth_pending.capture_attachment ~account
     (Keeper_oauth_pending.for_base_path base_path) ~keeper
     ~provider_id:provider.Keeper_oauth_provider.id in
   let publication = match Keeper_oauth_pending.begin_catalog attachment with
@@ -219,7 +220,7 @@ let test_the_route_removes_the_token_the_catalog_and_writes_a_receipt () =
    | Error message -> Alcotest.failf "reading the refresh token failed: %s" message);
   (* The tool catalog is gone, so the next turn stops offering its tools. *)
   (match
-     Masc.Keeper_identity_tools.load ~base_path ~keeper_name:keeper
+     Masc.Keeper_identity_tools.load ~account:Keeper_oauth_account.default ~base_path ~keeper_name:keeper
        ~provider_id:provider.Keeper_oauth_provider.id
    with
    | Ok None -> ()
@@ -264,10 +265,167 @@ let test_an_unknown_keeper_or_provider_is_refused () =
   check bool "with a reason" true (member answer "error" <> None)
 ;;
 
+let refresh_token_of base_path provider ~account =
+  match
+    Masc.Keeper_secret_projection.read_file_entry ~base_path ~keeper_name:keeper
+      ~scope:Masc.Keeper_secret_projection.Keeper_secret
+      ~container_path:(Keeper_oauth_provider.places provider ~account).Keeper_oauth_provider.refresh_file
+  with
+  | Ok value -> value
+  | Error message -> Alcotest.failf "reading the refresh token failed: %s" message
+;;
+
+let catalog_of base_path provider ~account =
+  match
+    Masc.Keeper_identity_tools.load ~base_path ~keeper_name:keeper
+      ~provider_id:provider.Keeper_oauth_provider.id ~account
+  with
+  | Ok catalog -> catalog
+  | Error message -> Alcotest.failf "reading the catalog failed: %s" message
+;;
+
+let workspace_config_of_fixture () =
+  match Server_auth.current_server_state () with
+  | Some state -> Masc.Mcp_server.workspace_config state
+  | None -> Alcotest.fail "the fixture server state is not installed"
+;;
+
+let work_account () =
+  match Keeper_oauth_account.of_string "work" with
+  | Ok account -> account
+  | Error problem -> Alcotest.failf "work is not an account name: %s" problem
+;;
+
+(* The request names the account; the other account's token and catalog
+   stay, and the receipt is written under the account it describes. *)
+let test_disconnecting_one_account_leaves_the_other () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
+  let provider = provider_or_fail "slack" in
+  let work = work_account () in
+  seed_attachment base_path provider;
+  seed_attachment ~account:work base_path provider;
+  let status, answer =
+    dispatch_json ~router ~headers
+      ~path:"/api/v1/keepers/oauth/disconnect"
+      ~body:
+        (Yojson.Safe.to_string
+           (`Assoc
+             [ "keeper", `String keeper
+             ; "provider", `String provider.Keeper_oauth_provider.id
+             ; "account", `String "work"
+             ]))
+      ()
+  in
+  check int "the route answers 200" 200 status;
+  check bool "and the answer names the account" true
+    (member answer "account" = Some (`String "work"));
+  check bool "the work account's refresh token is gone" true
+    (refresh_token_of base_path provider ~account:work = None);
+  check bool "and its catalog" true (catalog_of base_path provider ~account:work = None);
+  check bool "the default account's refresh token stays" true
+    (refresh_token_of base_path provider ~account:Keeper_oauth_account.default
+     = Some "a-refresh-token");
+  check bool "and so does its catalog" true
+    (Option.is_some (catalog_of base_path provider ~account:Keeper_oauth_account.default));
+  let receipts =
+    Filename.concat
+      (Filename.concat (Masc.Keeper_identity_tools.identity_dir ~base_path) "disconnects")
+      keeper
+  in
+  check bool "the receipt is the work account's" true
+    (Sys.file_exists
+       (Filename.concat (Filename.concat receipts "work")
+          (provider.Keeper_oauth_provider.id ^ ".json")));
+  check bool "and no receipt says the default account was disconnected" false
+    (Sys.file_exists
+       (Filename.concat receipts (provider.Keeper_oauth_provider.id ^ ".json")))
+;;
+
+(* A name that is there and malformed is refused before anything is deleted,
+   not read as the default account. *)
+let test_a_malformed_account_is_refused () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock:_ ~router ~headers ->
+  let provider = provider_or_fail "slack" in
+  seed_attachment base_path provider;
+  List.iter
+    (fun (why, account) ->
+      let status, answer =
+        dispatch_json ~router ~headers
+          ~path:"/api/v1/keepers/oauth/disconnect"
+          ~body:
+            (Yojson.Safe.to_string
+               (`Assoc
+                 [ "keeper", `String keeper
+                 ; "provider", `String provider.Keeper_oauth_provider.id
+                 ; "account", account
+                 ]))
+          ()
+      in
+      check int (why ^ " is a bad request") 400 status;
+      check bool (why ^ " says why") true (member answer "error" <> None))
+    [ "an uppercase name", `String "Work"
+    ; "a path", `String "../default"
+    ; "a number", `Int 3
+    ];
+  check bool "the default account's refresh token is untouched" true
+    (refresh_token_of base_path provider ~account:Keeper_oauth_account.default
+     = Some "a-refresh-token")
+;;
+
+(* gh holds one login per host. Every door that would capture a GitHub
+   login under another account refuses with the provider's own reason --
+   compared exactly, because the gh lookup behind the door also fails in a
+   test and would otherwise pass for the refusal. *)
+let test_a_gh_service_refuses_another_account_at_every_door () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock ~router:_ ~headers:_ ->
+  let config = workspace_config_of_fixture () in
+  let github = provider_or_fail "github" in
+  let work = work_account () in
+  let expected =
+    match Keeper_oauth_provider.accepts_account github work with
+    | Error reason -> reason
+    | Ok () -> Alcotest.fail "github accepted a second account"
+  in
+  let refused door = function
+    | Ok _ -> Alcotest.failf "%s accepted a second GitHub account" door
+    | Error reason -> check string (door ^ " refuses with the provider's reason") expected reason
+  in
+  refused "start"
+    (Server_keeper_oauth.start ~clock ~config ~keeper ~provider_id:"github" ~account:work
+       ~now:0. ());
+  refused "refresh_tools"
+    (Server_keeper_oauth.refresh_tools ~clock ~config ~keeper ~provider_id:"github"
+       ~account:work ~now:0.);
+  refused "disconnect"
+    (Server_keeper_oauth.disconnect ~clock ~config ~keeper ~provider_id:"github"
+       ~account:work ~now:0. ())
+;;
+
+(* The status read names its account in the query. A malformed one is a bad
+   request; a well-formed one with no such attempt is an ordinary answer. *)
+let test_attempt_status_refuses_a_malformed_account () =
+  with_disconnect_router
+  @@ fun ~base_path:_ ~clock:_ ~router ~headers ->
+  let status account =
+    fst
+      (dispatch_json ~meth:"GET" ~router ~headers
+         ~path:
+           (Printf.sprintf
+              "/api/v1/keepers/oauth/attempt-status?keeper=%s&provider=slack&attempt_id=none&account=%s"
+              keeper account)
+         ~body:"" ())
+  in
+  check int "an uppercase account is a bad request" 400 (status "Work");
+  check int "a well-formed one is answered" 200 (status "work")
+;;
+
 module Store = Keeper_oauth_client_store
 
 let binding_path base_path provider =
-  Masc.Keeper_identity_tools.client_binding_path ~base_path ~keeper_name:keeper
+  Masc.Keeper_identity_tools.client_binding_path ~account:Keeper_oauth_account.default ~base_path ~keeper_name:keeper
     ~provider_id:provider.Keeper_oauth_provider.id
 
 let registered client_id =
@@ -295,6 +453,7 @@ let test_a_finished_login_records_the_client_that_redeemed_it () =
   let finished =
     { Keeper_oauth_session.keeper
     ; provider_id = provider.Keeper_oauth_provider.id
+    ; account = Keeper_oauth_account.default
     ; access_token = "new-access"
     ; expiry = Keeper_oauth_session.Renewable { expires_at = Some 100.; refresh_token = "new-refresh" }
     ; client = Store.Registered (registered "this-login")
@@ -364,7 +523,7 @@ let test_disconnect_revokes_with_the_logins_client_and_forgets_it () =
     }
   in
   (match
-     Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ())
+     Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
        ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
    with
    | Ok _ -> ()
@@ -428,7 +587,7 @@ let test_disconnect_sends_no_revoke_without_the_logins_client () =
     in
     let receipt =
       match
-        Server_keeper_oauth.disconnect ~transports ~clock ~config:(workspace_config ())
+        Server_keeper_oauth.disconnect ~account:Keeper_oauth_account.default ~transports ~clock ~config:(workspace_config ())
           ~keeper ~provider_id:provider.Keeper_oauth_provider.id ~now:0. ()
       with
       | Ok receipt -> receipt
@@ -559,7 +718,7 @@ let test_logins_survive_a_moved_callback_and_each_keeper_renews () =
   let login ~keeper ~redirect_uri =
     let started =
       match
-        Keeper_oauth_session.start ~discover:Fake_provider.discover
+        Keeper_oauth_session.start ~account:Keeper_oauth_account.default ~discover:Fake_provider.discover
           ~register:(Fake_provider.register fake) ~provider ~app:None ~client_name:"masc"
           ~redirect_uri ~keeper ~pending ~now:0. ~ttl_sec:600. ()
       with
@@ -600,7 +759,7 @@ let test_logins_survive_a_moved_callback_and_each_keeper_renews () =
     (List.rev_map fst fake.Fake_provider.registrations);
   let renew keeper_name =
     Masc.Keeper_identity_tools.renew_if_needed
-      ~attachment:(Keeper_oauth_pending.capture_attachment pending ~keeper:keeper_name ~provider_id)
+      ~attachment:(Keeper_oauth_pending.capture_attachment ~account:Keeper_oauth_account.default pending ~keeper:keeper_name ~provider_id)
       ~token_post:(Fake_provider.token_post fake) ~discover:Fake_provider.discover ~base_path
       ~keeper_name ~provider ~now:0. ~access_token:"stale" ()
   in
@@ -660,7 +819,7 @@ let test_a_login_names_the_callback_its_provider_accepts () =
   in
   let authorize_redirect ?request_authority provider_id =
     match
-      Server_keeper_oauth.start ?request_authority ~transports ~register ~clock
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ?request_authority ~transports ~register ~clock
         ~config:(workspace_config ()) ~keeper ~provider_id ~now:0. ()
     with
     | Error message -> Alcotest.failf "%s start failed: %s" provider_id message
@@ -717,7 +876,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   let started_at = 1_000. in
   let answer =
     match
-      Server_keeper_oauth.start ~transports ~register ~clock ~config:(workspace_config ())
+      Server_keeper_oauth.start ~account:Keeper_oauth_account.default ~transports ~register ~clock ~config:(workspace_config ())
         ~keeper ~provider_id:"linear" ~now:started_at ()
     with
     | Ok answer -> answer
@@ -737,7 +896,7 @@ let test_a_login_gives_the_seconds_left_to_consent () =
   check bool "the window is open" true (window > 0.);
   check bool "no time on this server's clock is given" true (member answer "expires_at" = None);
   let status now =
-    Server_keeper_oauth.attempt_status_json ~base_path ~now ~keeper ~provider_id:"linear" ~attempt_id
+    Server_keeper_oauth.attempt_status_json ~account:Keeper_oauth_account.default ~base_path ~now ~keeper ~provider_id:"linear" ~attempt_id
   in
   let waiting = status (started_at +. 10.) in
   check bool "it still awaits consent" true
@@ -769,5 +928,13 @@ let () =
             test_a_login_names_the_callback_its_provider_accepts;
           Alcotest.test_case "a login gives the seconds left to consent" `Quick
             test_a_login_gives_the_seconds_left_to_consent;
+          Alcotest.test_case "disconnecting one account leaves the other" `Quick
+            test_disconnecting_one_account_leaves_the_other;
+          Alcotest.test_case "a malformed account is refused" `Quick
+            test_a_malformed_account_is_refused;
+          Alcotest.test_case "a gh service refuses another account at every door" `Quick
+            test_a_gh_service_refuses_another_account_at_every_door;
+          Alcotest.test_case "attempt status refuses a malformed account" `Quick
+            test_attempt_status_refuses_a_malformed_account;
         ] );
     ]

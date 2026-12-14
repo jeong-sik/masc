@@ -318,6 +318,9 @@ and does not carry over to other results. Use **이미지 불러오기** separat
 for remote attachments. Initials or file names remain if an image is unavailable.
 
 **Slack** messages show the sender, channel, local time and reactions.
+Read supported rich text blocks, lists, quotes and inline code directly.
+A complete unified patch in a code block offers side-by-side comparison.
+The reader keeps literal markup as text and does not look up mentions.
 Open **여기서 보기** for attachments beyond the first three. The table
 retains file names, links and precise UTC timestamps. **GitHub** pull
 requests show authors, requested reviewers, assignees and the share of

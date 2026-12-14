@@ -1,3 +1,4 @@
+import type { MessageBlock } from './connector-slack-text'
 import type { Recording } from './connector-recordings'
 import type { Letter } from './connector-mail'
 import type { Agenda } from './connector-calendar'
@@ -126,6 +127,7 @@ export interface ActionStep {
 export interface ConnectorItem {
   readonly durationMs?: number
   readonly steps?: readonly ActionStep[]
+  readonly message?: readonly MessageBlock[]
   readonly recording?: Recording
   readonly properties?: readonly ProjectField[]
   readonly missingBlocks?: boolean

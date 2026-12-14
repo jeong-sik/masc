@@ -1,3 +1,4 @@
+import { slackText } from './connector-slack-text'
 import { projectTemplates } from './connector-projects'
 import { mailTemplates } from './connector-mail'
 import { calendarTemplates } from './connector-calendar'
@@ -38,8 +39,8 @@ function slackSender(row: Row): ConnectorPerson | undefined {
   return { field: 'sender', name, avatar }
 }
 
-function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
-  const text = asString(row.text)
+function slackMessage(row: Row, envelope: Row | null, transcript = false): ConnectorItem | null {
+  const { excerpt, message } = slackText(row, transcript)
   const sender = slackSender(row)
   const files = Array.isArray(row.files) ? row.files.flatMap(raw => {
     const file = asRecord(raw)
@@ -57,7 +58,7 @@ function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
   }) : []
   const room = row.channel ?? envelope?.channel
   const channel = asString(asRecord(room)?.name) ?? asString(room)
-  if ((!text && !files.length) || !(sender || channel || asString(row.ts))) return null
+  if ((!excerpt && !files.length) || !(sender || channel || asString(row.ts))) return null
   const timestamp = sentAt(row.ts)
   return {
     kind: 'message', title: sender?.name ?? '메시지', href: serviceLink(row.permalink, '.slack.com'),
@@ -66,7 +67,7 @@ function slackMessage(row: Row, envelope: Row | null): ConnectorItem | null {
       channel: channel && '#' + channel.replace(/^#/, ''), updated: timestamp ? undefined : date(row.timestamp),
       replies: nonnegativeInt(row.reply_count), attachments: files.length ? String(files.length) : undefined,
     }),
-    excerpt: text, timestamp,
+    excerpt, message, timestamp,
   }
 }
 
@@ -94,7 +95,7 @@ function slackTranscript(text: string) {
       username: sender && !/[@>]/.test(sender) ? sender : undefined,
       ts: stamp.slice('Message_ts: '.length), permalink: target,
       text: lines.map(line => line.slice(2)).join('\n'),
-    }, null)
+    }, null, true)
     if (!message?.timestamp) return null
     items.push(message)
   }
@@ -107,7 +108,8 @@ const slackMessages: Template['decode'] = (value, envelope) => {
   }
   const messages = asRecord(envelope?.messages)
   if (hasError(messages)) return null
-  return list(Array.isArray(value) ? value : messages?.matches ?? envelope?.messages ?? envelope?.matches, slackMessage, envelope)
+  return list(Array.isArray(value) ? value : messages?.matches ?? envelope?.messages ?? envelope?.matches,
+    (row, context) => slackMessage(row, context), envelope)
 }
 
 function searchHit(row: Row): ConnectorItem | null {
@@ -121,8 +123,9 @@ function searchHit(row: Row): ConnectorItem | null {
 }
 
 export const workspaceTemplates: Registration[] = [
-  ...operations('slack', ['search_messages', 'slack_search_public', 'slack_search_public_and_private',
-    'slack_read_channel', 'slack_read_thread', 'conversations_history', 'conversations_replies'], '메시지', slackMessages),
+  ...operations('slack', ['search_messages', 'slack_search_public', 'slack_search_public_and_private'], '메시지', slackMessages),
+  ...operations('slack', ['slack_read_channel', 'conversations_history'], '채널 대화', slackMessages),
+  ...operations('slack', ['slack_read_thread', 'conversations_replies'], '스레드', slackMessages),
   ...projectTemplates,
   ...mailTemplates,
   ...calendarTemplates,

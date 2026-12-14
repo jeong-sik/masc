@@ -1,0 +1,39 @@
+.csl-body {
+  grid-column: 2 / -1;
+  min-width: 0;
+  font-size: var(--fs-14);
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  color: var(--fg-1);
+}
+.csl-body > :not(.udiff-shell,.rich-code-card) { white-space: pre-wrap; }
+.csl-body > * + * { margin-block-start: .45em; }
+.csl-body a { color: var(--info-fg); text-decoration: underline; text-underline-offset: .15em; }
+.csl-body mark { background: var(--info-soft); color: var(--info-fg); border-radius: 3px; }
+.csl-body blockquote {
+  margin-inline: 0;
+  margin-bottom: 0;
+  padding-inline-start: .85em;
+  border-inline-start: 3px solid var(--line-1);
+  color: var(--fg-2);
+}
+.csl-body :not(pre) > code {
+  font: var(--fs-13) var(--font-mono);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-2);
+  border: 1px solid var(--line-1);
+}
+.connector-results .csl-body :is(ul,ol) {
+  list-style: revert;
+  padding-inline-start: 1.5em;
+  border: none;
+  background: transparent;
+  margin-bottom: 0;
+}
+.connector-row[data-open="false"] > .csl-body { max-height: 16rem; overflow: auto; }
+.csl-body :is(.udiff-toolbar,.rich-code-toolbar) { flex-wrap: wrap; }
+.csl-body .udiff-pre { max-height: 45dvh; }
+@container connector-list (max-width: 31rem) {
+  .csl-body { grid-column: 1 / -1; }
+}

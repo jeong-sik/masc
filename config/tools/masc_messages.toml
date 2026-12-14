@@ -1,8 +1,8 @@
 name = "masc_messages"
 title = "Read Messages"
 description = """
-Read workspace broadcast messages with their sequence number, timestamp, sender,
-and content. Without since_seq, returns the latest messages, newest first.
+Read the workspace log. Use posted_only=true to find announcements and mentions
+among task activity. Without since_seq, returns the latest messages, newest first.
 With since_seq, returns the next messages in ascending sequence order. Pass
 the last displayed sequence as since_seq to read the next page. Default limit: 10.
 """
@@ -18,3 +18,12 @@ name = "limit"
 type = "integer"
 description = "Max messages to return"
 default = 10
+
+[[params]]
+name = "posted_only"
+type = "boolean"
+description = """
+Count only posts with a recorded external, operator or Keeper origin toward limit.
+Includes public log-only notices. Omits system activity and rows without a recorded
+origin. Leave false for the full log."""
+default = false

@@ -132,6 +132,47 @@ let test_formatted_messages_cursor_pages () =
       [third.seq, "third"; fourth.seq, "fourth"];
     check_empty "caught up to latest sequence" (Some fourth.seq))
 
+let test_posted_messages_count_only_posts_on_each_page () =
+  with_test_env ~agent_name:None (fun config ->
+    let send ?msg_type ?sender_origin audience content =
+      match Workspace.broadcast ?msg_type ?sender_origin ~audience config ~from_agent:"alpha" ~content with
+      | Ok receipt -> receipt.seq
+      | Error error -> Alcotest.fail (Workspace.broadcast_error_to_string error)
+    in
+    let post sender_origin =
+      send ~sender_origin Workspace_broadcast.Fleet_conversation
+    in
+    let activity () = send Workspace_broadcast.System_record "Claimed task-1" in
+    let page ?posted_only since_seq =
+      Workspace.get_messages ?posted_only config ~since_seq ~limit:2
+      |> String.split_on_char '\n'
+      |> List.filter_map (fun line ->
+        if String.starts_with ~prefix:"[seq=" line
+        then Some (Scanf.sscanf line "[seq=%d]" Fun.id)
+        else None)
+    in
+    ignore (activity ());
+    (* Same actor and body as a system record, but posted through MCP. *)
+    let first = post Masc_domain.External_request "Claimed task-1" in
+    ignore (activity ());
+    let second = post Masc_domain.Keeper_runtime "@@all shared maintenance" in
+    let third = post Masc_domain.Authenticated_operator "ready" in
+    let fourth = activity () in
+    (* A cache correction retains the original Keeper's origin. The same
+       text as a regular post must still count on the first page. *)
+    let fifth =
+      send ~msg_type:Masc_domain.Msg_cache_invalidated ~sender_origin:Masc_domain.Keeper_runtime
+        Workspace_broadcast.Fleet_conversation "Claimed task-1"
+    in
+    let check = Alcotest.(check (list int)) in
+    check "default log includes activity" [ fifth; fourth ] (page None);
+    check "explicit full log" [ fifth; fourth ] (page ~posted_only:false None);
+    check "latest posts before a burst" [ third; second ] (page ~posted_only:true None);
+    check "first page skips activity" [ first; second ] (page ~posted_only:true (Some 0));
+    check "next page uses the last returned sequence" [ third ]
+      (page ~posted_only:true (Some second));
+    check "no new posts" [] (page ~posted_only:true (Some third)))
+
 let test_repeated_mention_delivers_each_canonical_event () =
   with_test_env (fun config ->
     let previous_activity = Atomic.get Workspace_hooks.activity_emit_fn in
@@ -931,6 +972,8 @@ let () =
         test_get_messages_raw_large_history_keeps_newest_window;
       Alcotest.test_case "formatted output carries a resumable sequence" `Quick
         test_formatted_messages_cursor_pages;
+      Alcotest.test_case "posted messages filter before the limit in both directions" `Quick
+        test_posted_messages_count_only_posts_on_each_page;
       Alcotest.test_case "identical mentions each deliver" `Quick
         test_repeated_mention_delivers_each_canonical_event;
       Alcotest.test_case "failed write suppresses fanout" `Quick

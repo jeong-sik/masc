@@ -165,4 +165,6 @@ let handle_messages ~tool_name ~start_time (ctx : context) : tool_result option 
   let config = ctx.config in
   let since_seq = Safe_ops.json_int_opt "since_seq" ctx.arguments in
   let limit = arg_get_int ctx "limit" 10 in
-  Some (Tool_result.ok ~tool_name ~start_time (Workspace.get_messages config ~since_seq ~limit))
+  let posted_only = Safe_ops.json_bool "posted_only" ctx.arguments in
+  Some (Tool_result.ok ~tool_name ~start_time
+          (Workspace.get_messages ~posted_only config ~since_seq ~limit))

@@ -167,7 +167,7 @@ class ScriptDesk:
         if delivery["status"] == DeliveryState.RETAINED:
             ch = self.air.config.station.channel(row["channel"])
             current = self.air.current_air(ch, now)
-            if current is None or self.air._idle_notice(current):
+            if current is None or current["is_fill"]:
                 return None
         return row["author"]
 

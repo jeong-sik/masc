@@ -797,7 +797,7 @@ id = "lounge"''',
         await self.air.tick()  # Auto-DJ starts 260s track on main
         cur = self.store.current_segment("main")
         self.assertIsNotNone(cur)
-        self.assertIn(cur["id"], self.air._auto_dj_segment_ids)
+        self.assertTrue(cur["is_fill"])
 
         # Advance into pre_break window (160s elapsed > standby_failover_seconds=90, 100s remaining <= 120)
         self.clock.advance(160)

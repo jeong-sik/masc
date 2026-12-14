@@ -32,6 +32,7 @@ from models import (
     APPLE_SONG_RE,
     KEY_RE,
     AskState,
+    FillSource,
     NewsroomKind,
     NewsroomStatus,
     PlaybackMode,
@@ -149,6 +150,7 @@ CREATE TABLE IF NOT EXISTS segments (
     duration REAL NOT NULL,
     programme_key TEXT,
     station_fill INTEGER NOT NULL DEFAULT 0,
+    standby_fill INTEGER NOT NULL DEFAULT 0,
     created_at REAL NOT NULL,
     started_at REAL,
     ends_at REAL
@@ -517,6 +519,10 @@ class RadioStore:
             if "callout_guest" not in columns:
                 self.db.execute("ALTER TABLE panel_asks ADD COLUMN callout_guest TEXT")
             segment_columns = {c["name"] for c in self.db.execute("PRAGMA table_info(segments)")}
+            if "standby_fill" not in segment_columns:
+                # No evidence identifies Auto DJ on older rows. A station
+                # credit alone can also belong to a deliberate insertion.
+                self.db.execute("ALTER TABLE segments ADD COLUMN standby_fill INTEGER NOT NULL DEFAULT 0")
             if "station_fill" not in segment_columns:
                 self.db.execute("ALTER TABLE segments ADD COLUMN station_fill INTEGER NOT NULL DEFAULT 0")
                 # Older releases only recorded the reel. Do not infer automatic
@@ -1173,7 +1179,9 @@ class RadioStore:
         if row is None:
             return None
         seg = dict(row)
-        seg.pop("station_fill", None)
+        # Only untimed station IDs and reel clips are transparent to queue
+        # revisions. Standby music also covers silence but remains a decision.
+        seg["is_fill"] = any((seg.pop("station_fill", 0), seg.pop("standby_fill", 0)))
         if seg["started_at"] is not None and seg["ends_at"] is not None:
             seg["duration"] = max(0.0, seg["ends_at"] - seg["started_at"])
         seg["is_panel"] = bool(seg["is_panel"])
@@ -1306,15 +1314,17 @@ class RadioStore:
         return next(iter(self.queued_segments(channel, limit=1)), None)
 
     def start_segment(self, seg_id: str, now: float, *, until: float | None = None,
-                      station_fill: bool = False) -> dict | None:
+                      fill: FillSource | None = None) -> dict | None:
         with self.transaction():
             row = self.db.execute(
                 "SELECT channel, duration, status, kind, speaker FROM segments WHERE id = ?", (seg_id,)
             ).fetchone()
             if row is None or row["status"] != SegmentStatus.QUEUED.value:
                 return None
-            if station_fill and (row["kind"] != SegmentKind.SPOT or row["speaker"] != "station"):
-                raise ValueError("Only automatic station spots can fill a gap")
+            if fill is not None and (row["speaker"] != "station" or not (
+                    row["kind"] == SegmentKind.SPOT
+                    or (fill == FillSource.STANDBY and row["kind"] == SegmentKind.TRACK))):
+                raise ValueError("Only station spots or automatic songs can fill a gap")
             ends_at = now + max(1.0, float(row["duration"]))
             if until is not None:
                 if until <= now:
@@ -1322,9 +1332,10 @@ class RadioStore:
                 ends_at = min(ends_at, until)
             try:
                 cur = self.db.execute(
-                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ? "
+                    "UPDATE segments SET status = ?, started_at = ?, ends_at = ?, station_fill = ?, standby_fill = ? "
                     "WHERE id = ? AND status = ?",
-                    (SegmentStatus.PLAYING.value, now, ends_at, int(station_fill), seg_id, SegmentStatus.QUEUED.value),
+                    (SegmentStatus.PLAYING.value, now, ends_at,
+                     int(fill == FillSource.STATION), int(fill == FillSource.STANDBY), seg_id, SegmentStatus.QUEUED.value),
                 )
             except sqlite3.IntegrityError:
                 return None

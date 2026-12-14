@@ -391,6 +391,39 @@ class CopyTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.main_wakes(), [])
         self.assertFalse(self.store.open_standby_offers(channel="main"))
 
+    async def test_retained_review_releases_one_track_cue_for_auto_dj_after_restart(self):
+        ref = await self.draft(text="The next break.", track_id=None)
+        await self.air.tick()
+        self.now += self.cfg_live.station.idle_spot_delay_seconds
+        await self.air.tick()
+        playing = self.store.current_segment("main")
+        self.assertEqual(playing["track_id"], self.track["id"])
+        self.assertEqual(self.main_wakes(), [])
+        self.retain_review(ref)
+        await self.air.shutdown()
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        payload = json.loads(self.host_call()["payload_json"])
+        self.assertEqual((payload["reason"], payload["track_segment_id"]), ("prepare_script", playing["id"]))
+        self.now += self.cfg_live.station.standby_failover_seconds
+        await self.air.tick()
+        self.assertEqual(len(self.store.open_standby_offers(channel="main", active_at=self.now)), 1)
+
+    async def test_station_credit_alone_cannot_turn_a_selected_song_into_auto_dj(self):
+        ref = await self.draft(text="The next break.", track_id=None)
+        track = self.store.enqueue_segment(kind=SegmentKind.TRACK, speaker="station", duration=181,
+                                           track_id=self.track["id"], now=self.now)
+        self.store.start_segment(track["id"], self.now)
+        self.retain_review(ref)
+        await self.air.shutdown()
+        self.store.db.execute("ALTER TABLE segments DROP COLUMN standby_fill")
+        self.open_worker()
+        self.air.reconcile_on_boot()
+        await self.air.tick()
+        self.assertEqual(self.store.current_segment("main")["id"], track["id"])
+        self.assertEqual(self.main_wakes(), [])
+
     def retain_review(self, ref):
         event = self.event(ref)
         request, = [s for s in self.store.due_signals(self.now, limit=50)

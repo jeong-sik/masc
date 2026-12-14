@@ -9,7 +9,6 @@ with concurrent web streams.
 from __future__ import annotations
 
 import asyncio
-from collections import deque
 from collections.abc import Callable
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -38,6 +37,7 @@ from models import (
     ChannelConfig,
     ControlCommand,
     Delivery,
+    FillSource,
     LiveConfig,
     NewsroomKind,
     NewsroomStatus,
@@ -343,7 +343,6 @@ class AirEngine:
         self._reminder_sent_key: dict[str, str] = {}
         self._host_silent_since: dict[str, tuple[str, str | None, float]] = {}
         self._active_slot_state: dict[str, tuple[str | None, str | None]] = {}
-        self._auto_dj_segment_ids: deque[str] = deque(maxlen=64)
         self._change_listeners: list = []
 
     def add_change_listener(self, callback) -> None:
@@ -673,7 +672,7 @@ class AirEngine:
                 return False
             if self._covered_handover(ch, row, cur, now):
                 return False
-            if payload.get("reason") == "station_fill" and cur and cur["speaker"] != "station":
+            if payload.get("reason") == "station_fill" and cur and not cur["is_fill"]:
                 return False
             if payload.get("reason") == "idle" and cur and cur["kind"] != SegmentKind.SPOT:
                 return False
@@ -722,9 +721,7 @@ class AirEngine:
             buffer = self._buffer(ch.id)
             current = self.store.current_segment(ch.id)
             if current:
-                if current["kind"] == SegmentKind.TRACK and current["speaker"] == "station":
-                    self._auto_dj_segment_ids.append(current["id"])
-                elif current["kind"] == SegmentKind.SPOT and (current["audio_file"] or "").startswith("station-"):
+                if current["kind"] == SegmentKind.SPOT and self.store.music_offset(current) is not None:
                     self._station_intros[ch.id] = current["id"]
             else:
                 buffer.at_boundary = True
@@ -1940,6 +1937,7 @@ class AirEngine:
                     self._last_break_key[ch.id] = bkey
                     if reason == "pre_break":
                         self._pre_break_sent[ch.id] = (cur["id"], now)
+                    if reason == "pre_break" or cur["is_fill"]:
                         self._pending_wake_at.setdefault((ch.id, active_host), (slot_start, now))
                         self._host_silent_since.setdefault(ch.id, (active_host, key, now))
                     self.store.enqueue_signal(
@@ -2020,7 +2018,6 @@ class AirEngine:
                         started_fill = True
                         self._idle_since.pop(ch.id, None)
                         if cur["kind"] == SegmentKind.TRACK:
-                            self._auto_dj_segment_ids.append(cur["id"])
                             turn = self._host_turns.get(ch.id)
                             if turn is not None and turn.lock.locked():
                                 turn.fill_id = cur["id"]
@@ -2058,7 +2055,9 @@ class AirEngine:
             self._host_silent_since[ch.id] = (active_host, key, now)
         # A review receipt can arrive while the station clip is still playing,
         # including across a worker restart. Keep its on-air identity.
-        in_fill = started_fill or (cur is not None and self._idle_notice(cur))
+        # An ongoing Auto DJ track with a shift uses its normal track cue above.
+        in_fill = (cur is not None and cur["is_fill"]
+                   and (started_fill or cur["kind"] == SegmentKind.SPOT or not shift_row))
         needs_host = in_fill and ch.id not in self._host_silent_since
         if (cur is None or needs_host) and not has_queued:
             idle_start = self._idle_since.get(ch.id, now)
@@ -2095,7 +2094,7 @@ class AirEngine:
             auto_dj_due = (
                 cur is not None
                 and cur["kind"] == SegmentKind.TRACK
-                and cur["id"] in self._auto_dj_segment_ids
+                and cur["is_fill"]
                 and cur["ends_at"] is not None
                 and 0 < (cur["ends_at"] - now) <= lead
             )
@@ -2246,7 +2245,7 @@ class AirEngine:
                 text=clip.notice, title=clip.title, audio_file=clip.filename, now=now,
             )
             started = self.store.start_segment(seg["id"], now, until=slot_end if ch.shows else None,
-                                               station_fill=clip.rotation.minute is None)
+                                               fill=FillSource.STATION if clip.rotation.minute is None else None)
             if started is None:
                 self.store.finish_segment(seg["id"], SegmentStatus.CANCELLED, now)
                 return None

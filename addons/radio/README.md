@@ -1220,6 +1220,8 @@ authorize a review. No editor name or group membership belongs in station data.
    if transport is still retrying the same event.
    After Patchbay retains the request, a gap or station fill can call the
    host for coverage while the assigned editor still has the original draft.
+   The clock records automatic music and notices at playout. On upgrade,
+   an older song without that record keeps playing as a programmed choice.
    A channel stop cancels outstanding copy. Old-show decisions cannot air
    in another show.
 

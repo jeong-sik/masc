@@ -462,7 +462,7 @@ let test_admission_timeout_before_turn_start_is_pre_dispatch () =
          "#!/bin/sh\ncase \"$1\" in --masc-warmup) exit 0 ;; esac\nIFS= read -r request\nexec sleep 30\n";
        Unix.chmod cli_path 0o700;
        let attempt =
-         with_direct_attempt ~admission_timeout_s:2.0 ~base_path ~cli_path
+         with_direct_attempt ~admission_timeout_s:0.5 ~base_path ~cli_path
            (fun ~sw:_ ~attempt ->
               attempt ~system_prompt:"fixture instructions"
                 ~on_transmitted_model_input:(fun _ -> fail "a silent app-server took input") ())
@@ -472,6 +472,40 @@ let test_admission_timeout_before_turn_start_is_pre_dispatch () =
         | Error (Agent_core.Error.Api (Llm_provider.Retry.Timeout _)) -> ()
         | Error error -> fail (Agent_core.Error.to_string error)
         | Ok _ -> fail "a silent app-server completed a turn");
+       check string "dispatch" "rejected_before_dispatch"
+         (match
+            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+          with
+          | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
+          | Dispatched -> "dispatched"))
+;;
+
+(* An app-server that exits right after reading [initialize] submitted no
+   turn/start either: the client's [Process_exited] carries
+   [turn_accepted = false] by construction, so a retained review may move to
+   its next slot like the admission time-out (#59302, #59514 review). *)
+let test_exit_before_turn_start_is_pre_dispatch () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       let cli_path = Filename.concat base_path "codex-exits.sh" in
+       write_file cli_path
+         "#!/bin/sh\ncase \"$1\" in --masc-warmup) exit 0 ;; esac\nIFS= read -r request\nexit 62\n";
+       Unix.chmod cli_path 0o700;
+       let attempt =
+         with_direct_attempt ~base_path ~cli_path
+           (fun ~sw:_ ~attempt ->
+              attempt ~system_prompt:"fixture instructions"
+                ~on_transmitted_model_input:(fun _ -> fail "an exiting app-server took input") ())
+       in
+       let outcome = attempt.Keeper_codex_runtime.outcome in
+       (match outcome.result with
+        | Error error ->
+          (match Keeper_internal_error.carried_masc_internal_error error with
+           | Some (Runtime_connection_closed { turn_accepted = false; _ }) -> ()
+           | _ -> fail (Agent_core.Error.to_string error))
+        | Ok _ -> fail "an exiting app-server completed a turn");
        check string "dispatch" "rejected_before_dispatch"
          (match
             Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
@@ -500,6 +534,10 @@ let () =
             "admission timeout before turn/start is pre-dispatch"
             `Quick
             test_admission_timeout_before_turn_start_is_pre_dispatch
+        ; test_case
+            "exit before turn/start is pre-dispatch"
+            `Quick
+            test_exit_before_turn_start_is_pre_dispatch
         ] )
     ]
 ;;

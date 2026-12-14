@@ -1101,11 +1101,15 @@ let native_posture_note = function
 (* A dispatched turn may have effects even if no tool/text notification made
    it back to MASC. Preserve that uncertainty before mapping its failure into
    provider evidence. Setup failures submitted no turn and remain rotatable. *)
-let timed_out_before_turn_start = function
+let failed_before_turn_start = function
   | Runtime_codex_app_server.Timeout { turn_accepted = (Some false | None); _ } -> true
+  (* [turn_accepted = false] on an exit is the same fence as on a time-out:
+     the client died during initialize, account/read or thread/start, before
+     any complete turn/start frame was written (#59302). *)
+  | Runtime_codex_app_server.Process_exited { turn_accepted = false; _ } -> true
   | Runtime_codex_app_server.Timeout { turn_accepted = Some true; _ }
+  | Runtime_codex_app_server.Process_exited { turn_accepted = true; _ }
   | Runtime_codex_app_server.Turn_input_write_failed _
-  | Runtime_codex_app_server.Process_exited _
   | Runtime_codex_app_server.Reasoning_effort_admission_failed _
   | Runtime_codex_app_server.Account_read_failed _
   | Runtime_codex_app_server.Invalid_config _
@@ -2056,9 +2060,10 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~on_failed
           | Runtime_codex_app_server.Process_exited _
           | Runtime_codex_app_server.Timeout _ ) as error) ->
        observe_failed_dispatch ~observe_transport_uncertain error;
-       (* An admission step timed out and no turn/start was written, so a
-          retained review may move to its next slot (#59302). *)
-       if timed_out_before_turn_start error && not !turn_start_written
+       (* An admission step timed out or the app-server exited, and no
+          turn/start was written, so a retained review may move to its next
+          slot (#59302). *)
+       if failed_before_turn_start error && not !turn_start_written
        then on_input_never_sent ();
        if Runtime_codex_app_server.refused_for_spent_usage error
        then

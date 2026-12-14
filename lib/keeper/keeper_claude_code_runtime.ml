@@ -1953,8 +1953,8 @@ let run_without_lifecycle ~continuation_channel ~on_guidance_prepared ~input_sou
             | Runtime_claude_code.Stopped_by_host _
             | Runtime_claude_code.Unhandled_exception _
             | Runtime_claude_code.Timeout _ ->
-              (* This arm covers every failure listed above it, not only the
-                 time-out. Without a write of the turn input the client cannot
+              (* This arm covers every failure in this or-pattern, not only
+                 the time-out. Without a write of the turn input the client cannot
                  have acted on it, so a retained review may move to its next
                  slot (#59302). *)
               if not !input_write_started then on_input_never_sent ());

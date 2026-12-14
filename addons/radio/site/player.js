@@ -27,6 +27,9 @@
   let tuned = false;
   let muted = false;
   let volume = 0.85;
+  const mixer = window.RadioMixer;
+  const musicLevel = () => volume * (mixer?.gain("music") ?? 1);
+  const inputFor = bus => mixer?.input(bus) || gainNode;
   let activeSegId = null;
   let activeKind = null;
   let activeSource = null;
@@ -395,10 +398,19 @@
     return { end, position: () => initial + (performance.now() - at) / 1000 };
   }
 
+  function gestureSilent() {
+    return activeSource === "youtube" || waitingForVideoAudio() ? musicSilent() : outputSilent();
+  }
+
   function requestGesture() {
     gestureSeq = seq;
-    if (hearBtn) hearBtn.hidden = outputSilent();
-    if (activeSource === "youtube") listening?.render(listening.slot(lastSyncOnAir));
+    if (hearBtn) hearBtn.hidden = gestureSilent();
+    if (activeSource === "youtube") {
+      // A retry after unmuting needs a fresh iframe. Late blocked/error
+      // events from this silent attempt carry no request ID.
+      if (musicSilent()) ytLoadKey = null;
+      listening?.render(listening.slot(lastSyncOnAir));
+    }
   }
 
   function retryPlayer(mySeq) {
@@ -465,6 +477,7 @@
       gainNode.gain.value = muted ? 0 : volume;
       gainNode.connect(analyser);
       analyser.connect(audioCtx.destination);
+      mixer?.attach(audioCtx, gainNode);
     }
     if (audioCtx.state !== "running") {
       audioCtx.resume().catch(() => {});
@@ -472,7 +485,7 @@
     if (directAudio && !directAudioConnected && typeof audioCtx.createMediaElementSource === "function") {
       try {
         const mediaNode = audioCtx.createMediaElementSource(directAudio);
-        mediaNode.connect(gainNode);
+        mediaNode.connect(inputFor("music"));
         directAudio.muted = false;
         directAudio.volume = 1;
         directAudioConnected = true;
@@ -844,6 +857,7 @@
   }
 
   function youtubeFailed(mySeq, errorCode) {
+    // A provider error can invalidate a recording even when the listener muted it.
     if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube"
         || !activeSegId || retryPlayer(mySeq)) return;
     // Bound both initialization and playback retries for a slot without a backup.
@@ -855,7 +869,7 @@
       useOriginalTrack(mySeq);
       return;
     }
-    if (!outputSilent() && ytRetryCount < 1) {
+    if (!musicSilent() && ytRetryCount < 1) {
       ytRetryCount += 1;
       activeDeckKey = null;
       activeSegId = null;
@@ -876,8 +890,8 @@
 
   function youtubeBlocked(mySeq, buffering = false) {
     if (mySeq !== seq || mySeq === ytBufferPause?.seq || !tuned || activeSource !== "youtube" || ytPlaying) return;
-    // A rebuffer is not evidence that the original recording failed.
-    if (buffering || outputSilent() || !retryPlayer(mySeq)) requestGesture();
+    // A rebuffer or a blocked silent start says nothing about the recording.
+    if (buffering || musicSilent() || !retryPlayer(mySeq)) requestGesture();
   }
 
   function clearYouTubeBufferWatch() {
@@ -903,7 +917,7 @@
   function checkYouTubeBuffer() {
     // Keep an expired observation until unmute or the first fresh snapshot.
     // A pause, stop or new song cancels it, even while deferred.
-    if (!ytBufferWatch || ytBufferWatch.timer !== null || outputSilent() || awaitingFirstSnapshot) return;
+    if (!ytBufferWatch || ytBufferWatch.timer !== null || musicSilent() || awaitingFirstSnapshot) return;
     const { player, mySeq, at } = ytBufferWatch;
     ytBufferWatch = null;
     if (player !== ytPlayer || mySeq !== seq || !tuned || activeSource !== "youtube"
@@ -1012,7 +1026,7 @@
             }
             if (ytPlaying) {
               gestureSeq = null;
-              if (p.isMuted && p.isMuted() && !outputSilent() && hearBtn) {
+              if (p.isMuted && p.isMuted() && !musicSilent() && hearBtn) {
                 hearBtn.hidden = false;
               } else if (hearBtn) {
                 hearBtn.hidden = true;
@@ -1103,6 +1117,10 @@
     return muted || volume === 0;
   }
 
+  function musicSilent() {
+    return muted || musicLevel() === 0;
+  }
+
   function mountSpotifyFallbackIframe(spotifyId) {
     if (!spotifyStage) return;
     let mount = document.getElementById("spotify-player");
@@ -1162,14 +1180,14 @@
     stopYouTube();
     stopAppleMusic();
     stopEmbed();
+    const desktop = allowDesktop && canUseDesktop();
     const current = () => mySeq === seq && tuned && activeSource === "spotify"
-      && !outputSilent() && clock.position() < clock.end;
+      && !outputSilent() && (desktop || musicLevel() > 0) && clock.position() < clock.end;
     if (!current()) {
       stopSpotify();
       return;
     }
     const uri = `spotify:track:${spotifyId}`;
-    const desktop = allowDesktop && canUseDesktop();
     if (spSoloist && !desktop) stopSpotify();
     else clearSpotifyFrame();
     if (spotifyStage) spotifyStage.hidden = false;
@@ -1318,7 +1336,7 @@
   }
 
   function mountAppleEmbedIframe(songId) {
-    if (!embedStage || outputSilent()) return;
+    if (!embedStage || musicSilent()) return;
     embedStage.textContent = "";
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
@@ -1467,7 +1485,7 @@
     if (!current()) return;
     // Install the message listener before a cached iframe can emit READY.
     const Widget = await loadSoundCloudAPI().catch(() => null);
-    if (!current()) return;
+    if (!current() || (!Widget && musicSilent())) return;
     const iframe = document.createElement("iframe");
     iframe.className = "embed-iframe";
     iframe.height = "166";
@@ -1498,16 +1516,19 @@
         if (started || !owns()) return;
         started = true;
         try {
-          widget.setVolume(Math.round(volume * 100));
+          widget.setVolume(Math.round(musicLevel() * 100));
           widget.seekTo(Math.floor(clock.position() * 1000));
           widget.play();
         } catch (_) {}
       });
-    } catch (_) {}
+    } catch (_) {
+      if (musicSilent()) stopEmbed();
+    }
   }
 
   function applyVolume() {
     const eff = muted ? 0 : volume;
+    const music = muted ? 0 : musicLevel();
     if (gainNode && audioCtx) {
       gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
     }
@@ -1517,44 +1538,42 @@
           directAudio.volume = 1;
           directAudio.muted = false;
         } else {
-          directAudio.volume = volume;
-          directAudio.muted = muted;
+          directAudio.volume = musicLevel();
+          directAudio.muted = music === 0;
         }
       } catch (_) {}
     }
     if (vaultVideo) {
       try {
-        vaultVideo.volume = volume;
-        vaultVideo.muted = muted || vaultVideoMuteOverride;
+        vaultVideo.volume = musicLevel();
+        vaultVideo.muted = music === 0 || vaultVideoMuteOverride;
       } catch (_) {}
     }
     if (mkInstance) {
-      try { mkInstance.volume = eff; } catch (_) {}
+      try { mkInstance.volume = music; } catch (_) {}
     }
     if (scWidget && !outputSilent()) {
-      try { scWidget.setVolume(Math.round(eff * 100)); } catch (_) {}
+      try { scWidget.setVolume(Math.round(music * 100)); } catch (_) {}
     }
     if (ytPlayer) {
       try {
         if (typeof ytPlayer.setVolume === "function") {
-          ytPlayer.setVolume(Math.round(volume * 100));
+          ytPlayer.setVolume(Math.round(musicLevel() * 100));
         }
-        if (muted && typeof ytPlayer.mute === "function") {
+        if (!music && typeof ytPlayer.mute === "function") {
           ytPlayer.mute();
-        } else if (!muted && typeof ytPlayer.unMute === "function") {
+        } else if (music && typeof ytPlayer.unMute === "function") {
           ytPlayer.unMute();
         }
       } catch (_) {}
     }
-    if (outputSilent()) {
-      discardNextVoice();
-      if (hearBtn) hearBtn.hidden = true;
-      if (activeSource === "spotify" || spPlaying || spSoloist) {
-        stopSpotify();
-      }
-      if (embedStage && !embedStage.hidden) {
-        stopEmbed();
-      }
+    if (outputSilent()) discardNextVoice();
+    if (hearBtn && gestureSilent()) hearBtn.hidden = true;
+    if (musicSilent()) {
+      // Spotify desktop belongs to its app. A receiver fader must not
+      // issue play or stop commands to an already synced device.
+      if ((activeSource === "spotify" || spPlaying || spSoloist) && (!spSoloist || outputSilent())) stopSpotify();
+      if (embedStage && !embedStage.hidden && (!scWidget || outputSilent())) stopEmbed();
     }
   }
 
@@ -1589,7 +1608,7 @@
   function updateOutput(wasSilent) {
     applyVolume();
     if (outputSilent()) resumeProvider = false;
-    if (!wasSilent || outputSilent() || !tuned || !lastSyncOnAir) return;
+    if (!wasSilent || gestureSilent() || !tuned || !lastSyncOnAir) return;
     if (ytBufferPause?.seq === seq) return;
     if (awaitingFirstSnapshot) {
       resumeProvider = gestureSeq === seq || providerNeedsStart();
@@ -1712,7 +1731,7 @@
     return { controller, bytes };
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false) {
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false, bus = "music") {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1835,7 +1854,7 @@
       turn.endsAt = at + end - startOffset;
       if (turn.next) armHandoff(turn);
     }
-    src.connect(gainNode);
+    src.connect(inputFor(bus));
     src.onended = () => {
       if (voiceSource === src) {
         completedVoiceSeq = mySeq;
@@ -2035,7 +2054,7 @@
     ytLoadKey = loadKey;
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
     if (mySeq !== seq || !tuned) return;
-    if (!muted && typeof p.unMute === "function") {
+    if (!muted && musicLevel() && typeof p.unMute === "function") {
       p.unMute();
     }
     if (typeof p.playVideo === "function") {
@@ -2050,10 +2069,10 @@
     if (waitingForVideoAudio() && (!same || muteForSegmentAudio) && hearBtn) hearBtn.hidden = true;
     vaultVideoMuteOverride = Boolean(muteForSegmentAudio);
     if (same) {
-      if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = outputSilent();
+      if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = musicSilent();
       try {
-        vaultVideo.volume = volume;
-        vaultVideo.muted = muted || vaultVideoMuteOverride;
+        vaultVideo.volume = musicLevel();
+        vaultVideo.muted = muted || !musicLevel() || vaultVideoMuteOverride;
       } catch (_) {}
       return;
     }
@@ -2066,14 +2085,14 @@
     }
     vaultVideo.hidden = false;
     vaultVideo.src = url;
-    vaultVideo.volume = volume;
-    vaultVideo.muted = muted || vaultVideoMuteOverride;
+    vaultVideo.volume = musicLevel();
+    vaultVideo.muted = muted || !musicLevel() || vaultVideoMuteOverride;
     startVaultVideo(stageId, clock);
   }
 
   function retryVaultVideo() {
     const stage = lastSyncOnAir?.stage;
-    if (!tuned || awaitingFirstSnapshot || !stage || outputSilent() || !waitingForVideoAudio()) return false;
+    if (!tuned || awaitingFirstSnapshot || !stage || musicSilent() || !waitingForVideoAudio()) return false;
     if (stage.id !== activeStageVideo.id) return false;
     if (hearBtn) hearBtn.hidden = true;
     startVaultVideo(stage.id, playbackClock(stage));
@@ -2098,7 +2117,7 @@
       } catch (_) {
         if (!current()) return;
         attempt.blocked = true;
-        if (!vaultVideoMuteOverride && hearBtn) hearBtn.hidden = outputSilent();
+        if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = musicSilent();
       }
       refreshVisibleMeter();
     };
@@ -2275,6 +2294,19 @@
   });
 
   restoreListening(false);
+  mixer?.onChange((bus, value, previous) => {
+    if (bus === "music") {
+      const suspended = previous === 0 && value > 0 && (
+        (activeSource === "spotify" && !spSoloist)
+        || (activeSource === "apple_music" && mkOwner === null)
+        || (activeSource === "soundcloud" && !scWidget)
+        || (activeSource === "youtube" && !ytPlaying && (gestureSeq === seq || ytBufferWatch?.timer === null))
+        || waitingForVideoAudio()
+      );
+      updateOutput(suspended);
+    }
+    refreshVisibleMeter();
+  });
 
   window.RadioPlayer = {
     refreshStalledMeter() {
@@ -2288,7 +2320,7 @@
       return outputSilent() ? 0 : volume;
     },
     youtubePlayback() {
-      if (activeSource !== "youtube" || !tuned || outputSilent()) return null;
+      if (activeSource !== "youtube" || !tuned || musicSilent()) return null;
       return ytPlaying ? "playing" : gestureSeq === seq ? "retry" : "waiting";
     },
     syncSoloist(channel) {
@@ -2421,7 +2453,7 @@
       const waiting = awaitingFirstSnapshot;
       if (waiting && providerNeedsStart()) resumeProvider = true;
       const resync = () => {
-        if (!tuned || outputSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;
+        if (!tuned || gestureSilent() || waiting || awaitingFirstSnapshot || resumeSeq !== seq) return;
         if (flushPendingAfterVoice(resumeSeq)) return;
         if (!lastSyncOnAir || lastSyncOnAir.state !== "live") return;
         if (!lastSyncOnAir.playing && !lastSyncOnAir.stage) return;
@@ -2767,7 +2799,11 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null).catch(() => {
+        // Bind the original speaker before decoding. A later station poll
+        // must never route a still-audible line through its successor's fader.
+        const bus = seg.is_panel ? "panel" : seg.music_after != null ? "music"
+          : (seg.kind === "spot" || seg.is_newsroom) ? "station" : "host";
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null, bus).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (directUrl) {

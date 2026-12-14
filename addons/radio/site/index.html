@@ -115,6 +115,40 @@
           </div>
         </div>
 
+        <details class="listener-mix" id="listener-mix">
+          <summary><span id="mix-label">My mixer</span><span id="mix-count"></span></summary>
+          <div class="mix-grid">
+            <div class="mix-channel">
+              <label id="mix-host-label" for="mix-host">Host</label>
+              <output id="mix-host-value" for="mix-host">100%</output>
+              <input id="mix-host" type="range" min="0" max="100" value="100">
+              <button id="mix-host-mute" type="button" aria-pressed="false">Mute</button>
+            </div>
+            <div class="mix-channel">
+              <label id="mix-panel-label" for="mix-panel">Guests</label>
+              <output id="mix-panel-value" for="mix-panel">100%</output>
+              <input id="mix-panel" type="range" min="0" max="100" value="100">
+              <button id="mix-panel-mute" type="button" aria-pressed="false">Mute</button>
+            </div>
+            <div class="mix-channel">
+              <label id="mix-music-label" for="mix-music">Music</label>
+              <output id="mix-music-value" for="mix-music">100%</output>
+              <input id="mix-music" type="range" min="0" max="100" value="100">
+              <button id="mix-music-mute" type="button" aria-pressed="false">Mute</button>
+            </div>
+            <div class="mix-channel">
+              <label id="mix-station-label" for="mix-station">Station</label>
+              <output id="mix-station-value" for="mix-station">100%</output>
+              <input id="mix-station" type="range" min="0" max="100" value="100">
+              <button id="mix-station-mute" type="button" aria-pressed="false">Mute</button>
+            </div>
+          </div>
+          <div class="mix-footer">
+            <small id="mix-note"></small>
+            <button type="button" id="mix-reset" class="btn-secondary">Reset</button>
+          </div>
+        </details>
+
         <audio id="direct-audio" preload="auto" hidden></audio>
 
         <div id="yt-stage" class="yt-stage" hidden>
@@ -193,6 +227,7 @@
   </div>
 
   <script src="/listening.js" defer></script>
+  <script src="/mixer.js" defer></script>
   <script src="/player.js" defer></script>
   <script src="/app.js" defer></script>
 </body>

@@ -73,6 +73,7 @@ PACKAGE_FILES = (
     "site/app.js",
     "site/player.js",
     "site/listening.js",
+    "site/mixer.js",
     "site/mark.svg",
 )
 

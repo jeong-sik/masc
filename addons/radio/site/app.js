@@ -941,6 +941,7 @@
       if (data.station && data.station.name) {
         configureRequests(data.station.language);
         window.RadioListening?.configure(data.station.language);
+        window.RadioMixer?.configure(data.station.language);
         window.RadioListening?.render(window.RadioListening.slot(lastOnAir));
         $("station-name").textContent = data.station.name;
         document.title = data.station.name;

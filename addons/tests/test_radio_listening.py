@@ -129,6 +129,7 @@ class RecordingTests(unittest.TestCase):
                 installed = Path(installer.install_radio(args)["manifest_path"]).parent
             self.assertTrue((installed / "listening.py").is_file())
             self.assertTrue((installed / "site/listening.js").is_file())
+            self.assertTrue((installed / "site/mixer.js").is_file())
 
 
 @unittest.skipIf(TestClient is None, "requires aiohttp")
@@ -205,6 +206,7 @@ class ListeningTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.get(self.url, headers={"Range": "bytes=400000-"})).status, 416)
         self.assertEqual((await self.client.get("/interval/" + "0" * 64 + ".mp3")).status, 404)
         self.assertEqual((await self.client.get("/listening.js")).status, 200)
+        self.assertEqual((await self.client.get("/mixer.js")).status, 200)
         self.assertEqual(self.store.current_segment("main")["track_id"], SONG)
         self.store.set_mode(PlaybackMode.OFF)
         self.assertEqual((await self.client.get(self.url)).status, 404)

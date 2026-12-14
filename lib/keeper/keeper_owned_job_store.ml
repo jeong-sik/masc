@@ -367,7 +367,7 @@ let validate_owned_file_blocking ~base_path ~path ~create =
 let validate_owned_file ~base_path ~path ~create =
   protect_io (fun () -> match Fs_compat.execution_context () with
     | Fs_compat.Non_eio -> validate_owned_file_blocking ~base_path ~path ~create
-    | Fs_compat.Eio_fiber -> Eio_unix.run_in_systhread ~label:"owned-job-journal-authority"
+    | Fs_compat.Eio_fiber -> Systhread_host.run ~label:"owned-job-journal-authority"
         (fun () -> validate_owned_file_blocking ~base_path ~path ~create))
 
 let validate_owned_path ~base_path ~job_id ~create =

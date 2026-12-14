@@ -159,7 +159,7 @@ let prepare_operation_store_path pool keeper_name =
   let path = operation_store_path pool keeper_name in
   let keeper_dir = Filename.dirname path in
   try
-    Eio_unix.run_in_systhread ~label:"open Keeper chat operation store" (fun () ->
+    Systhread_host.run ~label:"open Keeper chat operation store" (fun () ->
       (try Unix.mkdir keeper_dir 0o755 with
        | Unix.Unix_error (Unix.EEXIST, _, _) -> ());
       if not (Sys.is_directory keeper_dir)

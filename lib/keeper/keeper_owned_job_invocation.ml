@@ -90,7 +90,7 @@ let validate_path ~base_path ~location ~create =
     check Unix.S_REG location in
   match Fs_compat.execution_context () with
   | Fs_compat.Non_eio -> inspect ()
-  | Fs_compat.Eio_fiber -> Eio_unix.run_in_systhread ~label:"owned-job-invocation-authority" inspect
+  | Fs_compat.Eio_fiber -> Systhread_host.run ~label:"owned-job-invocation-authority" inspect
 
 let check_scope ~base_path ~keeper_name ~invocation (reservation : reservation) =
   let* found = invocation_of_source reservation.source

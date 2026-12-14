@@ -472,7 +472,7 @@ let cache_entry ledger_path =
 
 let run_blocking label operation =
   match Eio.Fiber.is_cancelled () with
-  | true | false -> Eio_unix.run_in_systhread ~label operation
+  | true | false -> Systhread_host.run ~label operation
   | exception Effect.Unhandled _ -> operation ()
 ;;
 

@@ -69,14 +69,17 @@ describe('Workspace connector activity', () => {
     const rows = connectorCalls(slack, [
       call(1, { tool: 'slack_search_messages' }),
       call(2, { tool: 'slack_conversations_history' }),
+      call(3, { tool: 'slack_slack_search_public' }),
     ])
     const pick = { services: ['slack'], tool: 'slack_search_messages' }
     const shown = timelineOptions(rows, pick)
     expect(shown.tools.get('slack_search_messages')).toContain('search_messages')
-    expect(shown.tools.get('slack_conversations_history')).toContain('conversations_history')
+    expect(shown.tools.get('slack_slack_search_public')).toContain('slack_search_public')
+    expect(shown.tools.get('slack_conversations_history')).toBe(rows[1]!.operation)
+    expect(shown.results.map(row => row.entry.tool)).toEqual([pick.tool])
     const empty = timelineOptions(rows, { ...pick, query: 'conversations_history' })
     expect(empty.results).toHaveLength(0)
-    expect(empty.tools.has(pick.tool)).toBe(true)
+    expect(empty.tools.get(pick.tool)).toBe(shown.tools.get(pick.tool))
     expect(timelineOptions(rows, { services: ['slack'], query: 'conversations_history' }).results).toHaveLength(1)
   })
 

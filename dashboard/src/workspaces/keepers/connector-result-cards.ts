@@ -21,6 +21,8 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { ConnectorSlackBody } from './connector-slack-body'
+import { slackEmoji } from './connector-slack-text'
 import { ActionSteps, OccurrenceChart, statusTone } from './connector-operation-views'
 import { Artwork, FrameDiagram, RecordingRow } from './connector-studio-cards'
 import { ConnectorProperties } from './connector-properties'
@@ -175,11 +177,6 @@ const fieldIcons: Partial<Record<Dimension, typeof UserRound>> = {
   attachments: Paperclip, replies: MessagesSquare, base: ArrowRight,
 }
 
-const reactionEmoji = new Map([
-  ['+1', '👍'], ['thumbsup', '👍'], ['eyes', '👀'], ['heart', '❤️'], ['tada', '🎉'],
-  ['white_check_mark', '✅'], ['heavy_check_mark', '✔️'], ['rocket', '🚀'], ['raised_hands', '🙌'], ['fire', '🔥'],
-])
-
 function ChangeBar({ item }: { readonly item: ConnectorItem }) {
   const { added, deleted } = item.metadata
   if (!added || !deleted) return null
@@ -257,7 +254,8 @@ function ResultRow({ item, service, index }: {
       ${!!item.properties?.length && html`<${ConnectorProperties} fields=${item.properties} />`}
       ${item.missingBlocks && html`<small className="ck-missing">일부 블록이 결과에 포함되지 않았습니다.</small>`}
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
-      ${item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
+      ${item.message && html`<${ConnectorSlackBody} blocks=${item.message} />`}
+      ${!item.message && item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
       ${item.bodyFormat && item.bodyText && !item.excerpt && html`<div className="cp-row">
         <${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href} />
       </div>`}
@@ -266,7 +264,7 @@ function ResultRow({ item, service, index }: {
       </div>`}
       ${!!item.reactions?.length && html`<div className="cr-reactions" role="group" aria-label="메시지 반응">
         ${item.reactions.map(({ name, count }, i) => html`<span key=${i} title=${':' + name + ':'}>
-          ${reactionEmoji.get(name) ?? ':' + name + ':'} ${count}</span>`)}
+          ${slackEmoji(name)} ${count}</span>`)}
       </div>`}
       ${!!item.files?.length && html`
         <${ConnectorFiles} files=${open ? item.files : item.files.slice(0, PREVIEW_ROWS)} />
@@ -283,7 +281,7 @@ function ResultRow({ item, service, index }: {
         </button>
         ${open && html`
           <div className="connector-detail">
-            ${(item.excerpt || (!item.bodyFormat && item.bodyText)) && html`
+            ${!item.message && (item.excerpt || (!item.bodyFormat && item.bodyText)) && html`
               ${item.textLabel && html`<small>${item.textLabel}</small>`}
               ${item.bodyFormat && item.bodyText
                 ? html`<${ConnectorProse} source=${item.bodyText} format=${item.bodyFormat} base=${item.href}

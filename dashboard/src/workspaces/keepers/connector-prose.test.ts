@@ -30,6 +30,17 @@ describe('Reading connector documents', () => {
     expect(copy.mock.calls).toEqual([['<br>'], ['a\n'], ['a\nb\n']])
   })
 
+  it.each([
+    ['---\ntitle: Summary\n---\n\nBody', 'hr'],
+    ['Intro\n\n---\n\nBody', 'hr'],
+    ['Intro  \nBody', 'br'],
+    ['Intro<br>Body', 'br'],
+  ])('renders a separator or hard break in %s', (content, tag) => {
+    const view = read('github_fetch_file', { ...file, content })
+    expect(view.container.querySelector('.cp-prose ' + tag)).toBeTruthy()
+    expect(view.container.textContent).toContain('Body')
+  })
+
   it('reads GFM, highlights source, and switches the same file back to plain Markdown', async () => {
     const view = read('github_fetch_file', { ...file, content: text })
     expect(view.getByRole('link', { name: 'guide.md' }).getAttribute('href')).toBe(url)
@@ -169,6 +180,27 @@ describe('GitHub discussion and change provenance', () => {
     }
   })
 
+  it('warns when only part of the named PR file list was returned', () => {
+    const files = [{ filename: 'app.ts', patch: diff }]
+    const direct = read('github_pull_request_read', { ...pull, changed_files: 2, files })
+    expect(direct.getByText('일부 변경만 받았습니다.')).toBeTruthy()
+    expect(direct.getByText('+b')).toBeTruthy()
+    direct.unmount()
+    const wrapped = read('github_fetch_pr', { pull_request: pull, changed_files: 2, files })
+    expect(wrapped.getByText('일부 변경만 받았습니다.')).toBeTruthy()
+    wrapped.unmount()
+    const complete = read('github_pull_request_read', { ...pull, changed_files: 1, files })
+    expect(complete.queryByText('일부 변경만 받았습니다.')).toBeNull()
+  })
+
+  it.each(['truncated', 'too_large', 'has_more'])('leaves a %s file in the original viewer without a code copy control', flag => {
+    const source = { display_title: 'app.ts', encoding: 'utf-8', content: 'function render() {' }
+    const result = connectorResult('github_fetch_file', JSON.stringify({ structuredContent: { ...source, [flag]: true } }))
+    expect(result).toBeNull()
+    const complete = read('github_fetch_file', { ...source, [flag]: false })
+    expect(complete.getByTestId('rich-code-copy-btn')).toBeTruthy()
+  })
+
   it.each(['truncated', 'too_large', 'has_more'])('keeps wrapper %s and the recorded change source', flag => {
     const view = read('github_fetch_pr', {
       pull_request: { ...pull, [flag]: false }, [flag]: true, diff,
@@ -221,6 +253,39 @@ describe('GitHub discussion and change provenance', () => {
       pull_request: { ...pull, url: api }, display_url: pullUrl,
     })
     expect(valid.getByRole('link', { name: '#7 · Test' }).getAttribute('href')).toBe(pullUrl)
+  })
+
+  it('keeps a pull number, title and description alongside the diff for pr_number responses', () => {
+    const view = read('github_get_pr_info', { pr_number: 42, title: 'Track', body: 'Playback', diff })
+    expect(view.getByText('#42 · Track')).toBeTruthy()
+    expect(view.getByText('Playback')).toBeTruthy()
+    expect(view.getByText('+b')).toBeTruthy()
+  })
+
+  it('keeps the rest of a thread readable when a body is empty or masked', () => {
+    const view = read('github_fetch_pr_comments', { comments: [
+      { body: 'First' }, { body: '' }, { body: '[REDACTED]' }, { body: '**Last**' },
+    ] })
+    expect(view.getByText('First')).toBeTruthy()
+    fireEvent.click(view.getByRole('button', { name: '나머지 1건 보기' }))
+    expect(view.getByText('Last').tagName).toBe('STRONG')
+    expect(view.getByText('본문 없음')).toBeTruthy()
+    expect(view.getByText('본문 가림')).toBeTruthy()
+  })
+
+  it('validates browser and API parent coordinates before linking a comment', () => {
+    const target = pullUrl + '#discussion_r12'
+    const comments = [{ body: 'First', html_url: target }]
+    const api = 'https://api.github.com/repos/team/studio/pulls/7/comments'
+    const page = read('github_fetch_pr_comments', { comments, url: api })
+    expect(page.getByRole('link').getAttribute('href')).toBe(target)
+    page.unmount()
+    for (const parent of [{ html_url: pullUrl + '1' }, { url: api.replace('/7/', '/8/') },
+      { display_url: pullUrl, html_url: pullUrl.replace('team', 'other') }]) {
+      const invalid = read('github_fetch_pr_comments', { comments, ...parent })
+      expect(invalid.queryByRole('link')).toBeNull()
+      invalid.unmount()
+    }
   })
 
   it('keeps only links to comments within the recorded discussion', () => {

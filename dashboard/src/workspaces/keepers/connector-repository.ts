@@ -24,20 +24,25 @@ function repository(row: Row) {
     ?? asRecord(row.repository)?.full_name ?? row.repository)?.toLowerCase()
 }
 
-function discussion(row: Row) {
-  const href = serviceLink(row.html_url, 'github.com') ?? serviceLink(row.display_url, 'github.com')
-    ?? serviceLink(row.url, 'github.com')
-  if (!href) return null
-  const match = /^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:\/files)?\/?$/.exec(new URL(href).pathname)
+function discussion(raw: unknown) {
+  const url = serviceLink(raw, 'github.com', 'api.github.com')
+  if (!url) return null
+  const { hostname, pathname } = new URL(url)
+  const api = hostname === 'api.github.com'
+  const match = api
+    ? /^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/([1-9]\d*)(?:\/(?:comments|reviews))?\/?$/.exec(pathname)
+    : /^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/([1-9]\d*)(?:\/files)?\/?$/.exec(pathname)
   if (!match) return null
-  return { href, repo: match[1]!.toLowerCase(), kind: match[2], number: Number(match[3]) }
+  const kind = match[2] === 'pulls' ? 'pull' : match[2]
+  return { href: api ? null : url, repo: match[1]!.toLowerCase(), kind, number: match[3] }
 }
 
 function commentLink(row: Row, envelope: Row | null) {
-  const target = discussion(row)
-  if (!target) return null
-  if (envelope && (asString(envelope.display_url) || asString(envelope.url))) {
-    const parent = discussion({ display_url: envelope.display_url, url: envelope.url })
+  const target = discussion(asString(row.html_url) ?? asString(row.display_url) ?? row.url)
+  if (!target?.href) return null
+  for (const raw of [envelope?.html_url, envelope?.display_url, envelope?.url]) {
+    if (!asString(raw)) continue
+    const parent = discussion(raw)
     if (!parent || parent.repo !== target.repo || parent.number !== target.number || parent.kind !== target.kind) return null
   }
   return target.href
@@ -59,7 +64,8 @@ function fileLink(row: Row, title: string) {
 
 const sourceFile: Template['decode'] = (_, row) => {
   const title = asString(row?.display_title) ?? asString(row?.name)
-  if (!row || !title || row.git_lfs_pointer === true || row.encoding !== 'utf-8'
+  if (!row || !title || row.truncated === true || row.too_large === true || row.has_more === true
+    || row.git_lfs_pointer === true || row.encoding !== 'utf-8'
     || typeof row.content !== 'string' || row.content === '[REDACTED]') return null
   const language = languageTagOfPath(title) ?? ''
   const format = language === 'md' || language === 'markdown' ? 'markdown' : 'code'
@@ -76,7 +82,8 @@ function comment(row: Row, envelope: Row | null): ConnectorItem | null {
   if (hasError(review)) return null
   const status = [asString(row.state), asString(review?.state)].find(state => state && reviewStates.has(state))
   const body = markdownBody(row.body)
-  if (!body && !status) return null
+  if (!status && typeof row.body !== 'string' && row.body !== null) return null
+  const excerpt = body || status ? undefined : asString(row.body) === '[REDACTED]' ? '본문 가림' : '본문 없음'
   const account = asRecord(row.user) ?? asRecord(review?.user)
   const login = asString(account?.login)
   const author = !hasError(account) && login !== '[REDACTED]' ? login : undefined
@@ -89,7 +96,7 @@ function comment(row: Row, envelope: Row | null): ConnectorItem | null {
     kind: 'message', title: author ? '@' + author : status ? '리뷰' : '댓글', href: commentLink(row, envelope),
     people: author ? [{ field: 'sender', name: '@' + author, avatar }] : [],
     metadata: meta({ status, path: path && path + (line ? ':' + line : '') }),
-    bodyFormat: 'markdown', bodyText: body,
+    bodyFormat: 'markdown', bodyText: body, excerpt,
     timestamp: time && Number.isFinite(Date.parse(time)) ? new Date(time).toISOString() : undefined,
   }
 }

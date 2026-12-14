@@ -132,7 +132,7 @@ export function publicToolOutput(text: string, providerContent?: (row: Row) => b
         if (nested === 'skip') break
         const mime = asString(resource.mimeType ?? resource.mime_type)
         if (typeof resource.blob === 'string') addImage(block, resource.blob, mime)
-        if (typeof resource.text === 'string' && mime && !structured && resource.text.trim()
+        if (typeof resource.text === 'string' && !structured && resource.text.trim()
           && resource.text !== '[REDACTED]' && !isSecretJsonValue(resource.text)) {
           documents.push({ text: resource.text, title: publicName(block), mime })
         }

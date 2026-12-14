@@ -55,6 +55,32 @@ describe('Public text resources in file results', () => {
     expect(read({ content: [diff] })).toMatchObject({ kind: 'changes', files: [{ added: 1, deleted: 1 }] })
   })
 
+  it('never shortens a mixed resource response into an apparently complete document', () => {
+    const missing = { type: 'resource', resource: { uri: 'attachment:extra', text: 'Second chapter' } }
+    const read = (content: unknown[]) => connectorResult('docs_read_document', JSON.stringify({ content }))
+    expect.soft(read([md, missing, source])).toBeNull()
+    expect.soft(read([missing, md])).toBeNull()
+    const structured = view('docs_read_document', {
+      content: [md, missing], structuredContent: { title: 'Full text', text: 'Complete' },
+    })
+    expect(structured.getByText('Complete')).toBeTruthy()
+    fireEvent.click(structured.getByText('결과 원문'))
+    expect(structured.getByText('Original')).toBeTruthy()
+  })
+
+  it('checks revision coordinates before choosing a formatter', () => {
+    const input = { fileId: 'demo', revisionId: 'r1' }
+    const revision = { ...input, content: 'First draft', url: 'https://drive.google.com/file/d/other/view' }
+    for (const fields of [{ title: 'Guide', mimeType: 'text/plain' }, { title: 'Guide.md' }]) {
+      const read = (url: string) => connectorResult('googledrive_fetch_file_revision',
+        JSON.stringify({ ...revision, ...fields, url }), input)
+      expect.soft(read(revision.url)).toBeNull()
+      expect(read('https://drive.google.com/file/d/demo/view')).toMatchObject({
+        kind: 'document', href: null, pages: [{ text: revision.content }],
+      })
+    }
+  })
+
   it('keeps the structured page authoritative and never interprets a text copy twice', () => {
     const reader = view('docs_read_document', {
       content: [md], structuredContent: { title: 'Book', pages: [

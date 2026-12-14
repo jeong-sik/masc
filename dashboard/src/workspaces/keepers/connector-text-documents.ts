@@ -16,7 +16,7 @@ const languages = new Map([
 export interface EmbeddedText {
   readonly text: string
   readonly title?: string
-  readonly mime: string
+  readonly mime: string | undefined
 }
 
 export function textPage(title: string, text: string, mime: string, byName = false): DocumentPage | undefined {
@@ -37,6 +37,8 @@ export function textPage(title: string, text: string, mime: string, byName = fal
 export function embeddedDocument(resources: readonly EmbeddedText[]): Presentation | null {
   const pages: DocumentPage[] = []
   for (const resource of resources) {
+    // Dropping a text resource would misnumber the following pages.
+    if (!resource.mime) return null
     const item = textPage(resource.title ?? `문서 ${pages.length + 1}`, resource.text, resource.mime)
     if (!item) return null
     pages.push(item)
@@ -124,10 +126,11 @@ function driveFile(revision: boolean): Template['decode'] {
     if (requested.some(value => value != null && value !== id && !driveLink({ url: value }, id))
       || (revision && [args?.revision_id, args?.revisionId].some(value => value != null && value !== row.revisionId))) return null
     if (args?.download_raw_file === true) return null
+    if (revision && (row.url != null || row.display_url != null) && !driveLink(row, id)) return null
     // The revision reader promises text even when Google omits MIME.
     // Leave unknown file extensions to the existing source-language check.
     const plainRevision = revision && !mime && (!title.includes('.') || /\.(?:txt|text|log)$/i.test(title))
-      && Object.keys(row).every(key => revisionFields.has(key)) && (row.url == null || !!driveLink(row, id))
+      && Object.keys(row).every(key => revisionFields.has(key))
     const doc = textPage(title, row.content, mime ?? (plainRevision ? 'text/plain' : ''), true)
     if (!doc) return null
     return {

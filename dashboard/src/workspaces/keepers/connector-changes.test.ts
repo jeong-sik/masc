@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import * as tokens from '../../components/common/use-code-tokens'
@@ -132,6 +132,31 @@ describe('Reviewing a recorded GitHub change', () => {
       .toMatchObject({ kind: 'changes', files: [{ patch: change }] })
   })
 
+  it('retains the partial marker on a file even when its line totals match', () => {
+    const file = { filename: 'alpha', patch: change, additions: 2, deletions: 1, truncated: true }
+    expect(decode('fetch_pr_file_patch', { patch: file })).toMatchObject({ incomplete: true })
+    expect(decode('fetch_commit', {
+      files: [{ filename: 'alpha', too_large: true }], diff: 'diff --git a/alpha b/alpha\n' + change,
+    })).toMatchObject({ incomplete: true, files: [{ added: 2, deleted: 1 }] })
+  })
+
+  it.each(['compare/main...feat/calendar/view', 'pull/78/files'])('links %s when display_url is empty', part => {
+    const html_url = 'https://github.com/team/studio/' + part
+    const result = decode('compare_commits', { files: [{ filename: 'one', patch: change }], display_url: '', html_url })
+    expect(result).toMatchObject({ kind: 'changes', href: html_url })
+  })
+
+  it('keeps additional named files from a raw diff and does not hide an error in the file list', () => {
+    const diff = 'diff --git a/extra b/extra\n' + change + '\n'
+    for (const patch of [undefined, change]) {
+      const files = [{ filename: 'listed', patch }]
+      expect(decode('fetch_commit', { files, diff })).toMatchObject({
+        files: [{ filename: 'listed' }, { filename: 'extra', patch: diff }],
+      })
+    }
+    expect(decode('fetch_commit', { files: [{ filename: 'listed', error: 'failed' }], diff })).toBeNull()
+  })
+
   it('keeps reported file totals and marks a shorter patch as partial', () => {
     const files = [{ filename: 'alpha', patch: change, additions: 9, deletions: 4 }]
     expect(decode('compare_commits', { files })).toMatchObject({
@@ -171,13 +196,35 @@ describe('Reviewing a recorded GitHub change', () => {
     } finally { line.mockRestore() }
   })
 
+  it('keeps each mail header and Git signature out of the copied file patch', async () => {
+    const mail = (id: string) => [
+      'From ' + id.repeat(40) + ' Mon Sep 17 00:00:00 2001',
+      'From: Contributor <author@example.org>', 'Subject: [PATCH] ' + id, '', '---', '',
+      'diff --git a/' + id + ' b/' + id, '--- a/' + id, '+++ b/' + id,
+      '@@ -1 +1 @@', '-- ', '+after', '',
+    ].join('\r\n')
+    const first = mail('a')
+    const second = mail('b')
+    const diff = first + '\r\n' + second + '-- \r\n2.50.0\r\n\r\n'
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      const view = show('get_pr_diff', { diff })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Diff 복사' })) })
+      expect(writeText).toHaveBeenLastCalledWith(first.slice(first.indexOf('diff --git')))
+      fireEvent.click(view.getByRole('button', { name: /^b\b/ }))
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Diff 복사' })) })
+      expect(writeText).toHaveBeenLastCalledWith(second.slice(second.indexOf('diff --git')))
+    } finally { Reflect.deleteProperty(navigator, 'clipboard') }
+  })
+
   it('shares the original patch with the copy action without normalizing newlines', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     try {
       const patch = change.replaceAll('\n', '\r\n') + '\r\n'
       const view = show('fetch_pr_file_patch', { patch: { filename: 'foo.ts', patch } })
-      fireEvent.click(view.getByRole('button', { name: 'Diff 복사' }))
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Diff 복사' })) })
       expect(writeText).toHaveBeenCalledWith(patch)
     } finally { Reflect.deleteProperty(navigator, 'clipboard') }
   })

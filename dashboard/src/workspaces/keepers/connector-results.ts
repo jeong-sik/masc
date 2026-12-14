@@ -30,7 +30,8 @@ const templates = new Map<string, Template>([
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
   ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', (value, row) =>
     Array.isArray(value) ? recordedChanges({ files: value })
-      : row && row.number == null && row.issue_number == null ? recordedChanges(row) : single(githubPull)(value, row)),
+      : row && row.number == null && row.issue_number == null && row.pr_number == null
+        ? recordedChanges(row) : single(githubPull)(value, row)),
   ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
@@ -168,6 +169,7 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, ver
     bodyFormat: 'markdown', bodyText: markdownBody(row.body),
     changes: pull ? recordedChanges({
       diff: row.diff ?? wrapper?.diff, files: row.files ?? wrapper?.files,
+      changed_files: row.changed_files ?? wrapper?.changed_files,
       display_title: displayTitle, display_url: href,
       truncated: row.truncated === true || wrapper?.truncated === true,
       too_large: row.too_large === true || wrapper?.too_large === true,
@@ -269,6 +271,7 @@ function pageInfo(service: Template['service'], row: Row | null) {
       asRecord(row.response_metadata)?.next_cursor, asRecord(row.next_page)?.offset,
       asRecord(row._links)?.next].some(value => !!asString(value))
   const incomplete = row.incompleteSearch === true || row.incomplete_results === true
+    || (row.truncated === true && ['googlecalendar', 'gmail', 'microsoft', 'resend'].includes(service))
   return more || incomplete ? { more, incomplete } : undefined
 }
 

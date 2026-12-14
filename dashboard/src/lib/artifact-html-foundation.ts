@@ -479,9 +479,7 @@ const MASC_COMPONENT_CSS = `  /* Semantic MASC Foundation Primitives */
   }
 
   .masc-section {
-    display: flex;
-    flex-direction: column;
-    gap: 12px;
+    display: flow-root;
   }
 
   .masc-grid {
@@ -507,9 +505,7 @@ const MASC_COMPONENT_CSS = `  /* Semantic MASC Foundation Primitives */
     border-radius: var(--radius-lg);
     padding: 16px 18px;
     min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 8px;
+    display: flow-root;
   }
 
   .masc-kpi {
@@ -580,9 +576,7 @@ const MASC_COMPONENT_CSS = `  /* Semantic MASC Foundation Primitives */
     border-left: 3px solid var(--info);
     background: var(--bg-1);
     color: var(--fg-2);
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
+    display: flow-root;
   }
 
   .masc-callout[data-tone="ok"] { border-color: var(--ok-border); border-left-color: var(--ok); background: var(--ok-soft); }
@@ -769,6 +763,17 @@ const MASC_COMPONENT_CSS = `  /* Semantic MASC Foundation Primitives */
     font-family: var(--font-mono);
     font-variant-numeric: tabular-nums slashed-zero;
   }
+
+  /* A section, card or callout holds running text. As a flex column it would put every
+     text run and every code, em or a element on a row of its own, so the sentence broke
+     apart. They stay in normal flow, and every element child after the first gets a top
+     margin. These rules come after every primitive, so a primitive's own margin: 0
+     (.masc-kv) does not cancel the space above it. */
+  :where(.masc-section, .masc-card, .masc-callout) > * { margin-block: 0; }
+  .masc-section > * + * { margin-block-start: 12px; }
+  .masc-card > * + * { margin-block-start: 8px; }
+  .masc-callout > * + * { margin-block-start: 6px; }
+  :is(.masc-section, .masc-card, .masc-callout) > * + :is(h1, h2, h3, h4, h5, h6) { margin-block-start: 1.35em; }
 
   @media (max-width: 720px) {
     .masc-split,

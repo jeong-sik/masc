@@ -186,6 +186,7 @@ type status = {
   bot_token_present : bool;
   app_token_present : bool;
   enabled : bool;
+  config_state : Channel_gate_connector.config_state;
   credential_source : Env_config_slack.credential_source;
   updated_at : string;
   last_ready : ready_info option;
@@ -376,10 +377,19 @@ let read_status ~audit_limit =
            false)
       apps_snap.keepers
   in
+  let connector_state = Env_config_slack.connector_state () in
   let connector_enabled =
-    match Env_config_slack.connector_state () with
+    match connector_state with
     | Env_config_slack.Enabled -> true
     | Env_config_slack.Disabled | Env_config_slack.Invalid_configuration _ -> false
+  in
+  let config_state =
+    match startup_error, connector_state with
+    | Some detail, _ -> Channel_gate_connector.Config_invalid detail
+    | None, Env_config_slack.Invalid_configuration detail ->
+      Channel_gate_connector.Config_invalid detail
+    | None, Env_config_slack.Disabled -> Channel_gate_connector.Config_disabled
+    | None, Env_config_slack.Enabled -> Channel_gate_connector.Config_enabled
   in
   let shared_ready = app_present && bot_present && binding_store_read_ok in
   let available =
@@ -439,6 +449,7 @@ let read_status ~audit_limit =
     bot_token_present = bot_present;
     app_token_present = app_present;
     enabled = connector_enabled;
+    config_state;
     credential_source = Env_config_slack.shared_credential_source ();
     updated_at;
     last_ready = app.ready;
@@ -463,6 +474,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         ; bot_token_present = status.bot_token_present
         ; app_token_present = Some status.app_token_present
         ; enabled = Some status.enabled
+        ; config_state = Some status.config_state
         ; trigger_policy =
             Slack_gateway_state.trigger_policy_to_string status.trigger_policy
         ; last_ready_at =

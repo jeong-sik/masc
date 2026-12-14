@@ -66,11 +66,17 @@ type slack_apps_status = {
   folder_error : string option;
 }
 
+type config_state =
+  | Config_enabled
+  | Config_disabled
+  | Config_invalid of string
+
 type gateway = {
   state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
   enabled : bool option;
+  config_state : config_state option;
   trigger_policy : string;
   last_ready_at : string option;
   directory : directory option;
@@ -312,6 +318,17 @@ let slack_apps_fields (status : slack_apps_status) =
         ] )
   ]
 
+let config_state_json = function
+  | Config_enabled -> `Assoc [ "state", `String "enabled" ]
+  | Config_disabled -> `Assoc [ "state", `String "disabled" ]
+  | Config_invalid reason ->
+    let trimmed = String.trim reason in
+    let reason =
+      if String.equal trimmed "" then "invalid connector configuration"
+      else trimmed
+    in
+    `Assoc [ "state", `String "invalid"; "reason", `String reason ]
+
 let gateway_fields (gateway : gateway) =
   [ "gateway_state", `String (gateway_state_label gateway.state)
   ; "bot_token_present", `Bool gateway.bot_token_present
@@ -322,6 +339,9 @@ let gateway_fields (gateway : gateway) =
   @ (match gateway.enabled with
      | None -> []
      | Some enabled -> [ "enabled", `Bool enabled ])
+  @ (match gateway.config_state with
+     | None -> []
+     | Some config_state -> [ "config_state", config_state_json config_state ])
   @ [ "trigger_policy", `String gateway.trigger_policy
     ; "last_ready_at", `String (Option.value ~default:"" gateway.last_ready_at)
     ]

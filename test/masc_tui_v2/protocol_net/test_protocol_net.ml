@@ -6605,7 +6605,50 @@ let test_connector_server_rows_decode () =
          "store broken" reason
    | Ok (Wire_runtime.Bindings_read _) ->
        Alcotest.fail "an unreadable store must not read as no bindings"
-   | Error message -> Alcotest.fail message)
+   | Error message -> Alcotest.fail message);
+  let slack_gateway config_state =
+    parse_json
+      (Printf.sprintf
+         {|{"data":{"gateConnectors":[{"connectorId":"slack",
+            "displayName":"Slack","connection":"OFFLINE","error":null,
+            "bindings":{"__typename":"GateConnectorBindingsRead","targets":[]},
+            "gateway":{"state":"DISCONNECTED","botTokenPresent":false,
+              "appTokenPresent":false,"configState":%s,
+              "triggerPolicy":"mention_or_thread","lastReadyAt":null,
+              "directory":null}}]}}|}
+         config_state)
+  in
+  let decode_config_state json =
+    match Wire_runtime.decode_connectors json with
+    | Ok [ { Wire_runtime.gateway = Some gw; _ } ] -> Ok gw.Wire_runtime.config_state
+    | Ok [ { Wire_runtime.gateway = None; _ } ]
+    | Ok []
+    | Ok (_ :: _ :: _) ->
+        Error "expected one connector with gateway"
+    | Error message -> Error message
+  in
+  (match decode_config_state (slack_gateway {|{"state":"ENABLED","reason":null}|}) with
+   | Ok (Some Wire_runtime.Config_enabled) -> ()
+   | Ok (None | Some (Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _)) ->
+       Alcotest.fail "expected Config_enabled"
+   | Error message -> Alcotest.fail message);
+  (match decode_config_state (slack_gateway {|{"state":"DISABLED","reason":null}|}) with
+   | Ok (Some Wire_runtime.Config_disabled) -> ()
+   | Ok (None | Some (Wire_runtime.Config_enabled | Wire_runtime.Config_invalid _)) ->
+       Alcotest.fail "expected Config_disabled"
+   | Error message -> Alcotest.fail message);
+  (match
+     decode_config_state
+       (slack_gateway {|{"state":"INVALID","reason":"slack.enabled must be a boolean"}|})
+   with
+   | Ok (Some (Wire_runtime.Config_invalid "slack.enabled must be a boolean")) -> ()
+   | Ok (None | Some (Wire_runtime.Config_enabled | Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _)) ->
+       Alcotest.fail "expected Config_invalid with reason"
+   | Error message -> Alcotest.fail message);
+  (match decode_config_state (slack_gateway {|{"state":"INVALID","reason":null}|}) with
+   | Error _ -> ()
+   | Ok (None | Some (Wire_runtime.Config_enabled | Wire_runtime.Config_disabled | Wire_runtime.Config_invalid _)) ->
+       Alcotest.fail "INVALID configState without reason must be rejected")
 
 let test_wave3_live_wire_codecs () =
   (* Surface 1: Fusion runs snapshot, run detail, config presets, board evidence *)

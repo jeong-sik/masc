@@ -223,6 +223,32 @@ describe('parseGateConnectorsResponse', () => {
     expect(connectors[4]?.gateway?.enabled).toBeUndefined()
     expect(connectors[4]?.credential_source).toBeUndefined()
     expect(connectors[5]?.gateway?.enabled).toBeUndefined()
+    const { connectors: withConfigStates } = parseGateConnectorsResponse({
+      connectors: [
+        { ...slackRow, config_state: { state: 'enabled' } },
+        { ...slackRow, enabled: false, config_state: { state: 'disabled' } },
+        {
+          ...slackRow,
+          enabled: false,
+          config_state: { state: 'invalid', reason: 'slack.enabled must be a boolean' },
+        },
+      ],
+    })
+    expect(withConfigStates[0]?.gateway?.config_state).toEqual({ state: 'enabled' })
+    expect(withConfigStates[1]?.gateway?.config_state).toEqual({ state: 'disabled' })
+    expect(withConfigStates[2]?.gateway?.config_state).toEqual({
+      state: 'invalid',
+      reason: 'slack.enabled must be a boolean',
+    })
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...slackRow, config_state: { state: 'broken' } }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...slackRow, config_state: { state: 'invalid' } }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
+    expect(() =>
+      parseGateConnectorsResponse({ connectors: [{ ...slackRow, config_state: { state: 'invalid', reason: '   ' } }] }),
+    ).toThrow(GateConnectorsSchemaDriftError)
     expect(() =>
       parseGateConnectorsResponse({ connectors: [{ ...slackRow, enabled: 'false' }] }),
     ).toThrow(GateConnectorsSchemaDriftError)

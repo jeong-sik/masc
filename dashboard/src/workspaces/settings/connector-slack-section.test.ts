@@ -927,6 +927,23 @@ describe('SlackConnectorSection', () => {
     expect(isSlackDisabled(disabledRow)).toBe(true)
     expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: true } })).toBe(false)
     expect(isSlackDisabled({ ...disabledRow, gateway: { ...disabledRow.gateway!, enabled: undefined } })).toBe(true)
+    expect(
+      isSlackDisabled({
+        ...disabledRow,
+        gateway: { ...disabledRow.gateway!, config_state: { state: 'disabled' } },
+      }),
+    ).toBe(true)
+    expect(
+      isSlackDisabled({
+        ...disabledRow,
+        enabled: false,
+        gateway: {
+          ...disabledRow.gateway!,
+          enabled: false,
+          config_state: { state: 'invalid', reason: 'slack.enabled must be a boolean' },
+        },
+      }),
+    ).toBe(false)
 
     const onMutated = vi.fn()
     const view = render(

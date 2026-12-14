@@ -7907,7 +7907,52 @@ let gate_connector_slack_apps_typ =
             Option.bind s.folder_error non_blank)
       ]
 
+type gate_connector_config_phase =
+  | Gcp_enabled
+  | Gcp_disabled
+  | Gcp_invalid
+[@@deriving enumerate]
+
+let gate_connector_config_phase_name = function
+  | Gcp_enabled -> "ENABLED"
+  | Gcp_disabled -> "DISABLED"
+  | Gcp_invalid -> "INVALID"
+
+let gate_connector_config_phase_typ =
+  Schema.enum "GateConnectorConfigPhase"
+    ~values:
+      (List.map
+         (fun v ->
+           Schema.enum_value (gate_connector_config_phase_name v) ~value:v)
+         all_of_gate_connector_config_phase)
+
+let gate_connector_config_state_typ =
+  Schema.obj "GateConnectorConfigState"
+    ~fields:
+      [ Schema.field "state"
+          ~typ:(Schema.non_null gate_connector_config_phase_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.config_state) ->
+            match s with
+            | Config_enabled -> Gcp_enabled
+            | Config_disabled -> Gcp_disabled
+            | Config_invalid _ -> Gcp_invalid)
+      ; Schema.field "reason"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Channel_gate_connector.config_state) ->
+            match s with
+            | Config_enabled | Config_disabled -> None
+            | Config_invalid reason ->
+              Some
+                (match non_blank reason with
+                 | Some trimmed -> trimmed
+                 | None -> "invalid connector configuration"))
+      ]
+
 (* [appTokenPresent] answers only for a connector that has an app token.
+   [configState] keeps [DISABLED] apart from [INVALID] (with reason) so
+   clients do not infer configuration faults from [enabled] or token flags.
    [lastReadyAt] is null until the transport has been ready once.
    [directory] answers only for a connector that lists its servers.
    [slackApps] answers only for Slack's per-app status table. *)
@@ -7929,6 +7974,11 @@ let gate_connector_gateway_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
             g.app_token_present)
+      ; Schema.field "configState"
+          ~typ:gate_connector_config_state_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
+            g.config_state)
       ; Schema.field "triggerPolicy"
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]

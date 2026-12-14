@@ -379,11 +379,12 @@ describe('GateConnectorStatus', () => {
     const gateway: GateConnectorGateway = {
       ...sample,
       enabled: false,
+      config_state: { state: 'disabled' },
       slackApps: sample.slackApps && {
         ...sample.slackApps,
         apps: sample.slackApps.apps
           .filter((app) => app.kind === 'shared')
-          .map((app) => ({ ...app, error: 'the Slack connector is disabled' })),
+          .map((app) => ({ ...app, error: 'Slack connector disabled by [slack] enabled=false' })),
       },
     }
 
@@ -396,16 +397,59 @@ describe('GateConnectorStatus', () => {
     expect(status.textContent).not.toContain('봇 토큰 없음')
   })
 
-  it('shows an invalid configuration as an error with the server message', () => {
+  it('shows an invalid configuration as an error on both startup (closed) and stdio (not_configured) shapes', () => {
     const sample = sampleSlackGateway()
-    const gateway: GateConnectorGateway = {
+    const reason = 'slack.enabled must be a boolean'
+    const startupGateway: GateConnectorGateway = {
       ...sample,
-      enabled: true,
+      enabled: false,
+      config_state: { state: 'invalid', reason },
       slackApps: sample.slackApps && {
         ...sample.slackApps,
         apps: sample.slackApps.apps
           .filter((app) => app.kind === 'shared')
-          .map((app) => ({ ...app, error: 'invalid Slack configuration' })),
+          .map((app) => ({ ...app, phase: 'closed' as const, error: reason })),
+      },
+    }
+    const startupStatus = render(html`<${GateConnectorStatus} gateway=${startupGateway} />`).getByTestId(
+      'gate-connector-status',
+    )
+    expect(startupStatus.textContent).toContain('게이트웨이 설정 오류')
+    expect(startupStatus.textContent).toContain(reason)
+    expect(startupStatus.textContent).not.toContain('꺼짐')
+    expect(startupStatus.textContent).not.toContain('공유 앱 미설정')
+    expect(startupStatus.textContent).not.toContain('봇 토큰 없음')
+
+    const stdioGateway: GateConnectorGateway = {
+      ...startupGateway,
+      slackApps: startupGateway.slackApps && {
+        ...startupGateway.slackApps,
+        apps: startupGateway.slackApps.apps.map((app) => ({ ...app, phase: 'not_configured' as const })),
+      },
+    }
+    const stdioStatus = render(html`<${GateConnectorStatus} gateway=${stdioGateway} />`).getAllByTestId(
+      'gate-connector-status',
+    )[1]!
+    expect(stdioStatus.textContent).toContain('게이트웨이 설정 오류')
+    expect(stdioStatus.textContent).toContain(reason)
+    expect(stdioStatus.textContent).not.toContain('꺼짐')
+    expect(stdioStatus.textContent).not.toContain('공유 앱 미설정')
+  })
+
+  it('shows a rejected trigger policy as a config error, not a missing bot token, when no shared tokens are set', () => {
+    const sample = sampleSlackGateway()
+    const reason = 'invalid Slack trigger policy'
+    const gateway: GateConnectorGateway = {
+      ...sample,
+      enabled: true,
+      config_state: { state: 'invalid', reason },
+      bot_token_present: false,
+      app_token_present: false,
+      slackApps: sample.slackApps && {
+        ...sample.slackApps,
+        apps: sample.slackApps.apps
+          .filter((app) => app.kind === 'shared')
+          .map((app) => ({ ...app, phase: 'closed' as const, error: reason })),
       },
     }
 
@@ -413,7 +457,9 @@ describe('GateConnectorStatus', () => {
       'gate-connector-status',
     )
     expect(status.textContent).toContain('게이트웨이 설정 오류')
-    expect(status.textContent).toContain('invalid Slack configuration')
+    expect(status.textContent).toContain(reason)
+    expect(status.textContent).not.toContain('봇 토큰 없음')
+    expect(status.textContent).not.toContain('꺼짐')
     expect(status.textContent).not.toContain('공유 앱 미설정')
   })
 

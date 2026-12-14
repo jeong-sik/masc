@@ -128,6 +128,9 @@ function slackAppPhaseView(app: SlackAppRow): PhaseView {
 const SLACK_DISABLED_LEGACY_ERROR = '[slack] enabled=false'
 
 export function isSlackDisabled(row: GateConnectorRow): boolean {
+  if (row.gateway?.config_state !== undefined) {
+    return row.gateway.config_state.state === 'disabled'
+  }
   if (row.enabled === false || row.gateway?.enabled === false) return true
   if (row.enabled === true || row.gateway?.enabled === true) return false
   return row.status === 'offline' && row.error.includes(SLACK_DISABLED_LEGACY_ERROR)

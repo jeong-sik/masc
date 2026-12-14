@@ -53,6 +53,9 @@ const DISCORD_CONNECTOR_ID = 'discord'
 const DISCORD_DISABLED_LEGACY_ERROR = '[discord] enabled=false'
 
 export function isDiscordDisabled(row: GateConnectorRow): boolean {
+  if (row.gateway?.config_state !== undefined) {
+    return row.gateway.config_state.state === 'disabled'
+  }
   if (row.enabled === false || row.gateway?.enabled === false) return true
   if (row.enabled === true || row.gateway?.enabled === true) return false
   return row.status === 'offline' && row.error.includes(DISCORD_DISABLED_LEGACY_ERROR)

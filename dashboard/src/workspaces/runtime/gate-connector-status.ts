@@ -538,41 +538,50 @@ export function GateConnectorStatus({
 }) {
   const directory = gateway.directory
   const slackApps = gateway.slackApps
-  // The server's shared app row is the judgment, not the token flags: a
-  // switched-off or misconfigured connector reports no tokens either.
-  // `not_configured` with no error is a shared app the server does not use;
-  // with an error the connector's configuration is invalid.
+  // The server's `config_state` closed sum separates operator-disabled from
+  // invalid configuration (including trigger-policy and bootstrap rejections),
+  // regardless of whether the shared app row is `not_configured` (stdio) or
+  // `closed` (startup). Only an enabled connector falls through to the shared
+  // app row (`not_configured` with no error = unused) or token flags.
+  const configState = gateway.config_state
   const sharedRow = slackApps?.apps.find((app) => app.kind === 'shared') ?? null
-  const sharedApp: 'off' | 'misconfigured' | 'unused' | 'judged_by_tokens' =
-    slackApps === null
-      ? 'judged_by_tokens'
-      : gateway.enabled === false
-        ? 'off'
-        : sharedRow !== null && sharedRow.phase === 'not_configured'
-          ? sharedRow.error === null
-            ? 'unused'
-            : 'misconfigured'
-          : 'judged_by_tokens'
-  const sharedUnused = sharedApp === 'unused'
+  type ConnectorVerdict =
+    | { readonly kind: 'off' }
+    | { readonly kind: 'misconfigured'; readonly reason: string }
+    | { readonly kind: 'unused' }
+    | { readonly kind: 'judged_by_tokens' }
+  const verdict: ConnectorVerdict =
+    configState?.state === 'disabled'
+      ? { kind: 'off' }
+      : configState?.state === 'invalid'
+        ? { kind: 'misconfigured', reason: configState.reason }
+        : slackApps === null
+          ? { kind: 'judged_by_tokens' }
+          : configState === undefined && gateway.enabled === false
+            ? { kind: 'off' }
+            : sharedRow !== null && sharedRow.phase === 'not_configured' && sharedRow.error === null
+              ? { kind: 'unused' }
+              : { kind: 'judged_by_tokens' }
+  const sharedUnused = verdict.kind === 'unused'
   const keeperApps = slackApps?.apps.filter((app) => app.kind === 'keeper') ?? []
   const openKeeperApps = keeperApps.filter((app) => app.phase === 'open')
   const keeperOnly = sharedUnused && keeperApps.length > 0
-  const state = sharedApp === 'off'
+  const state = verdict.kind === 'off'
     ? { label: '꺼짐', color: 'var(--fg-3)' }
-    : sharedApp === 'misconfigured'
+    : verdict.kind === 'misconfigured'
       ? { label: '설정 오류', color: 'var(--err-fg)' }
       : keeperOnly
-    ? openKeeperApps.length > 0
-      ? openKeeperApps.some((app) => app.connected)
-        ? { label: '연결됨', color: 'var(--ok-fg)' }
-        : { label: '재연결 중', color: 'var(--warn-fg)' }
-      : keeperApps.some((app) => app.phase === 'verifying')
-        ? { label: '확인 중', color: 'var(--warn-fg)' }
-        : { label: '비활성', color: 'var(--fg-3)' }
-    : sharedUnused
-      ? { label: '미설정', color: 'var(--fg-3)' }
-      : GATEWAY_STATE_DISPLAY[gateway.gateway_state]
-  const missingToken = sharedApp !== 'judged_by_tokens'
+        ? openKeeperApps.length > 0
+          ? openKeeperApps.some((app) => app.connected)
+            ? { label: '연결됨', color: 'var(--ok-fg)' }
+            : { label: '재연결 중', color: 'var(--warn-fg)' }
+          : keeperApps.some((app) => app.phase === 'verifying')
+            ? { label: '확인 중', color: 'var(--warn-fg)' }
+            : { label: '비활성', color: 'var(--fg-3)' }
+        : sharedUnused
+          ? { label: '미설정', color: 'var(--fg-3)' }
+          : GATEWAY_STATE_DISPLAY[gateway.gateway_state]
+  const missingToken = verdict.kind !== 'judged_by_tokens'
     ? null
     : !gateway.bot_token_present
       ? '봇 토큰 없음'
@@ -598,12 +607,12 @@ export function GateConnectorStatus({
               : html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
             : sharedUnused
               ? html`<span style=${{ color: 'var(--fg-3)' }}>공유 앱 미설정</span>`
-              : sharedApp === 'off'
+              : verdict.kind === 'off'
                 ? html`<span style=${{ color: 'var(--fg-3)' }}>커넥터 꺼짐</span>`
-                : sharedApp === 'misconfigured'
-                  ? html`<span style=${{ color: 'var(--err-fg)' }}>${sharedRow?.error ?? ''}</span>`
+                : verdict.kind === 'misconfigured'
+                  ? html`<span style=${{ color: 'var(--err-fg)' }}>${verdict.reason}</span>`
                   : '토큰 있음'}
-        ${(sharedApp === 'judged_by_tokens' || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
+        ${(verdict.kind === 'judged_by_tokens' || gateway.last_ready_at !== '') && html`${' · '}READY ${formatIsoTime(gateway.last_ready_at)}`}
       </div>
       <div>
         트리거 <span className="mono">${gateway.trigger_policy}</span>

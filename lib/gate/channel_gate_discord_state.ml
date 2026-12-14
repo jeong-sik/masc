@@ -279,6 +279,7 @@ type status = {
   error : string;
   token_present : bool;
   enabled : bool;
+  config_state : Channel_gate_connector.config_state;
   credential_source : Env_config_discord.credential_source;
   gateway_state : Discord_gateway_state.connection_state;
   binding_store_path : string;
@@ -310,7 +311,20 @@ let read_status ~audit_limit =
   let gateway_state = Discord_gateway_client.connection_state () in
   let startup_error = Atomic.get startup_error_ref in
   let startup_ok = Option.is_none startup_error in
-  let enabled = Env_config_discord.is_enabled () in
+  let connector_state = Env_config_discord.connector_state () in
+  let enabled =
+    match connector_state with
+    | Env_config_discord.Enabled -> true
+    | Env_config_discord.Disabled | Env_config_discord.Invalid_configuration _ -> false
+  in
+  let config_state =
+    match startup_error, connector_state with
+    | Some detail, _ -> Channel_gate_connector.Config_invalid detail
+    | None, Env_config_discord.Invalid_configuration detail ->
+      Channel_gate_connector.Config_invalid detail
+    | None, Env_config_discord.Disabled -> Channel_gate_connector.Config_disabled
+    | None, Env_config_discord.Enabled -> Channel_gate_connector.Config_enabled
+  in
   let unavailable_reason = Env_config_discord.unavailable_reason () in
   let credential_source = Env_config_discord.credential_source () in
   let token_present = Option.is_some (bot_token_opt ()) in
@@ -354,6 +368,7 @@ let read_status ~audit_limit =
     error;
     token_present;
     enabled;
+    config_state;
     credential_source;
     gateway_state;
     binding_store_path;
@@ -432,6 +447,7 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         ; bot_token_present = status.token_present
         ; app_token_present = None
         ; enabled = Some status.enabled
+        ; config_state = Some status.config_state
         ; trigger_policy =
             Discord_gateway_state.trigger_policy_to_string status.trigger_policy
         ; last_ready_at = last_ready_at status

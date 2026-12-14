@@ -1,14 +1,16 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { extractObserverTopics, observerFrame } from '../../core/observer'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
 import { schedulePagePath } from './schedule-observation'
 import { loadSchedulePage } from './schedule-read'
-import { loadTaskSources } from './task-sources'
+import { executionKey, loadTaskSources, type ExecutionTasks } from './task-sources'
 
 afterEach(() => {
   resourceCache.clearAll()
+  resetRelayEnvironmentForTest()
   resetAuthStateForTests()
   vi.unstubAllGlobals()
 })
@@ -23,13 +25,21 @@ it('keeps Task reads fresh for schedule changes and still reads both sources for
       reads.schedules++
       return Response.json({ status: 'ok', schedule_store_known: true, requests: [] })
     }
-    if (url.startsWith('/graphql')) {
+    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
       reads.planning++
       return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
     }
-    if (url.startsWith('/api/v1/dashboard/execution?')) {
+    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')) {
       reads.execution++
-      return Response.json({ tasks: [] })
+      return Response.json({
+        data: {
+          tasks: {
+            __typename: 'TasksSnapshot',
+            currentTasks: [],
+            backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 0, done: 0, cancelled: 0 },
+          },
+        },
+      })
     }
     throw new Error(`Unexpected read ${url}`)
   })
@@ -50,4 +60,139 @@ it('keeps Task reads fresh for schedule changes and still reads both sources for
   announce({ type: 'task_updated' })
   await read()
   expect(reads).toEqual({ planning: 3, execution: 3, schedules: 6 })
+})
+
+it('decodes Query.tasks lifecycles, TaskHandoff variants, unansweredRejection, backlog omitted count, and TasksBacklogUnavailable', async () => {
+  authSession.value = makeSignedInSession({ role: 'worker' })
+  let unavailable = false
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesPlanningQuery')) {
+      return Response.json({ data: { planning: { __typename: 'PlanningSnapshot', goals: [] } } })
+    }
+    if (url.startsWith('/graphql') && url.includes('operationName=TaskSourcesExecutionQuery')) {
+      if (unavailable) {
+        return Response.json({
+          data: {
+            tasks: {
+              __typename: 'TasksBacklogUnavailable',
+              detail: 'backlog.json corrupt',
+            },
+          },
+        })
+      }
+      return Response.json({
+        data: {
+          tasks: {
+            __typename: 'TasksSnapshot',
+            currentTasks: [
+              {
+                id: btoa('Task:t-decoded'),
+                taskId: 't-decoded',
+                title: 'Decoded handoff task',
+                description: 'Verify handoff mapping',
+                priority: 1,
+                createdAt: '2026-12-07T00:00:00Z',
+                lastTransitionAt: '2026-12-07T01:00:00Z',
+                goalId: 'goal-1',
+                lifecycle: { __typename: 'TaskAwaitingVerification', assignee: 'sangsu', verificationId: 'vr-1' },
+                unansweredRejection: { committedAt: '2026-12-07T02:00:00Z', delivery: 'DELIVERED' },
+                handoff: {
+                  __typename: 'TaskHandoffDecoded',
+                  summary: 'Ready for review',
+                  reason: 'blocked on schema',
+                  nextStep: 'run tests',
+                  failureMode: null,
+                  evidenceRefs: ['  ref-1 ', '', 'ref-2'],
+                  updatedAt: '2026-12-07T01:30:00Z',
+                  updatedBy: 'sangsu',
+                },
+              },
+              {
+                id: btoa('Task:t-unreadable'),
+                taskId: 't-unreadable',
+                title: 'Unreadable handoff task',
+                description: '',
+                priority: 3,
+                createdAt: '2026-12-07T00:00:00Z',
+                lastTransitionAt: '2026-12-07T03:00:00Z',
+                goalId: null,
+                lifecycle: { __typename: 'TaskCancelled', cancelledBy: 'admin', reason: 'superseded' },
+                unansweredRejection: null,
+                handoff: { __typename: 'TaskHandoffUnreadable', detail: 'invalid JSON shape' },
+              },
+            ],
+            backlog: { todo: 0, claimed: 0, inProgress: 0, awaitingVerification: 1, done: 5, cancelled: 1 },
+          },
+        },
+      })
+    }
+    throw new Error(`Unexpected read ${url}`)
+  })
+
+  await loadTaskSources('mount')
+  const obs = resourceCache.peek<ExecutionTasks>(executionKey)
+  expect(obs?.kind).toBe('value')
+  if (obs?.kind === 'value') {
+    expect(obs.data.omitted).toBe(5)
+    expect(obs.data.retained).toBe(false)
+    expect(obs.data.tasks).toEqual([
+      {
+        id: 't-decoded',
+        title: 'Decoded handoff task',
+        description: 'Verify handoff mapping',
+        priority: 1,
+        status: 'AwaitingVerification',
+        assignee: 'sangsu',
+        goalId: 'goal-1',
+        verificationId: 'vr-1',
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T01:00:00Z',
+        cancelledBy: null,
+        cancelReason: null,
+        unansweredRejection: {
+          kind: 'read',
+          committedAtMs: Date.parse('2026-12-07T02:00:00Z'),
+          delivery: 'delivered',
+        },
+        handoff: {
+          kind: 'readable',
+          context: {
+            summary: 'Ready for review',
+            reason: 'blocked on schema',
+            next_step: 'run tests',
+            failure_mode: null,
+            evidence_refs: ['ref-1', 'ref-2'],
+            updated_at: '2026-12-07T01:30:00Z',
+            updated_by: 'sangsu',
+          },
+        },
+      },
+      {
+        id: 't-unreadable',
+        title: 'Unreadable handoff task',
+        description: null,
+        priority: 3,
+        status: 'Cancelled',
+        assignee: null,
+        goalId: null,
+        verificationId: null,
+        createdAt: '2026-12-07T00:00:00Z',
+        updatedAt: '2026-12-07T03:00:00Z',
+        cancelledBy: 'admin',
+        cancelReason: 'superseded',
+        unansweredRejection: null,
+        handoff: { kind: 'unreadable' },
+      },
+    ])
+  }
+
+  unavailable = true
+  await loadTaskSources('manual')
+  const failed = resourceCache.peek<ExecutionTasks>(executionKey)
+  expect(failed?.kind).toBe('failed')
+  if (failed?.kind === 'failed') {
+    expect(failed.error.code).toBe('tasks_backlog_unavailable')
+    expect(failed.error.message).toBe('backlog.json corrupt')
+  }
 })

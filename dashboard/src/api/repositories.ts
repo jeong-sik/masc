@@ -1,4 +1,24 @@
-import { del, get, post, type GetOptions } from './core'
+import { graphql } from 'relay-runtime'
+import { fetchRelayQuery, RelayTransportError } from '../core/relay-environment'
+import type { RepositoriesListQuery } from '../__generated__/RepositoriesListQuery.graphql'
+import { del, post, type GetOptions } from './core'
+
+const repositoriesListQuery = graphql`
+  query RepositoriesListQuery {
+    repositories {
+      repoId: id
+      name
+      url
+      codebase
+      resolvedLocalPath
+      defaultBranch
+      status
+      autoSync
+      syncInterval
+      updatedAt
+    }
+  }
+`
 
 export type RepoStatus = 'active' | 'paused' | 'cloning' | 'error' | 'unknown'
 
@@ -209,9 +229,56 @@ export function normalizeRepository(raw: unknown): Repository | null {
   }
 }
 
+type RelayRepository = RepositoriesListQuery['response']['repositories'][number]
+
+function mapRelayRepoStatus(status: RelayRepository['status']): RepoStatus {
+  switch (status) {
+    case 'ACTIVE': return 'active'
+    case 'PAUSED': return 'paused'
+    case 'CLONING': return 'cloning'
+    case 'ERROR': return 'error'
+    default: {
+      const _exhaustive: '%future added value' = status
+      return normalizeRepoStatus(typeof _exhaustive === 'string' ? _exhaustive : undefined)
+    }
+  }
+}
+
+function mapRelayRepository(row: RelayRepository): Repository | null {
+  if (!row || typeof row !== 'object') return null
+  const id = typeof row.repoId === 'string' ? row.repoId : ''
+  const name = typeof row.name === 'string' ? row.name : ''
+  if (!id || !name) return null
+  return {
+    id,
+    name,
+    url: typeof row.url === 'string' ? row.url : '',
+    codebase: typeof row.codebase === 'string' && row.codebase !== '' ? row.codebase : null,
+    local_path: typeof row.resolvedLocalPath === 'string' ? row.resolvedLocalPath : '',
+    default_branch: typeof row.defaultBranch === 'string' && row.defaultBranch !== '' ? row.defaultBranch : 'main',
+    status: mapRelayRepoStatus(row.status),
+    auto_sync: row.autoSync === true,
+    sync_interval: typeof row.syncInterval === 'number' ? row.syncInterval : 300,
+    created_at: null,
+    updated_at: typeof row.updatedAt === 'number' && Number.isFinite(row.updatedAt) ? row.updatedAt : null,
+    git_status: null,
+  }
+}
+
 export async function fetchRepositoriesList(opts: GetOptions = {}): Promise<Repository[]> {
-  const raw = await get<unknown>('/api/v1/repositories', opts)
-  return repositoryRows(raw).map(normalizeRepository).filter((r): r is Repository => r !== null)
+  const res = await fetchRelayQuery<RepositoriesListQuery>(
+    repositoriesListQuery,
+    {},
+    {
+      ...(opts.signal ? { signal: opts.signal } : {}),
+      ...(opts.timeoutMs !== undefined ? { timeoutMs: opts.timeoutMs } : {}),
+    },
+  )
+  if (!res.ok) {
+    throw new RelayTransportError(res.error)
+  }
+  if (!Array.isArray(res.value.repositories)) return []
+  return res.value.repositories.map(mapRelayRepository).filter((r): r is Repository => r !== null)
 }
 
 export async function discoverRepositories(): Promise<Repository[]> {

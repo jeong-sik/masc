@@ -29,6 +29,31 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+function isReposGql(url: string): boolean {
+  return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoriesQuery')
+}
+
+function isPullsGql(url: string): boolean {
+  return url.startsWith('/graphql') && url.includes('operationName=ReposReadsRepositoryPullsQuery')
+}
+
+function gqlReposResponse(repositories: readonly unknown[]): Response {
+  return jsonResponse({ data: { repositories } })
+}
+
+function gqlPullsResponse(repositories: readonly unknown[] = []): Response {
+  return jsonResponse({
+    data: {
+      repositoryPulls: {
+        reader: { __typename: 'PullsReaderReady', ready: true },
+        keepers: { __typename: 'PullsKeepersListed', listed: true },
+        repositoriesError: null,
+        repositories,
+      },
+    },
+  })
+}
+
 const TEST_LOG_INSTANCE = 'inst-live-infra.9'
 
 function logsSseHeaders(idleTimeoutMs = 30_000): Record<string, string> {
@@ -879,20 +904,19 @@ describe('workspaces/infra', () => {
   it('pushes success shell toast on repository sync without inline banner jump', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/repositories') {
-        return jsonResponse({
-          repositories: [{
-            id: 'repo-masc',
-            name: 'masc',
-            url: 'https://github.com/jeong-sik/masc',
-            local_path: '/workspace/masc',
-            default_branch: 'main',
-            status: 'active',
-            auto_sync: true,
-            sync_interval: 300,
-          }],
-        })
+      if (isReposGql(url)) {
+        return gqlReposResponse([{
+          repoId: 'repo-masc',
+          name: 'masc',
+          resolvedLocalPath: '/workspace/masc',
+          status: 'ACTIVE',
+          errorMessage: null,
+          autoSync: true,
+          syncInterval: 300,
+          updatedAt: 1_700_000_000,
+        }])
       }
+      if (isPullsGql(url)) return gqlPullsResponse()
       if (url === '/api/v1/repositories/repo-masc/sync' && init?.method === 'POST') {
         // What the server answers: the row, and what the sync did to the working tree.
         return jsonResponse({ id: 'repo-masc', status: 'active', branches: [], advance: { state: 'already_current' } })
@@ -935,20 +959,19 @@ describe('workspaces/infra', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url === '/api/v1/repositories') {
-        return jsonResponse({
-          repositories: [{
-            id: 'repo-masc',
-            name: 'masc',
-            url: 'https://github.com/jeong-sik/masc',
-            local_path: '/workspace/masc',
-            default_branch: 'main',
-            status: 'active',
-            auto_sync: true,
-            sync_interval: 300,
-          }],
-        })
+      if (isReposGql(url)) {
+        return gqlReposResponse([{
+          repoId: 'repo-masc',
+          name: 'masc',
+          resolvedLocalPath: '/workspace/masc',
+          status: 'ACTIVE',
+          errorMessage: null,
+          autoSync: true,
+          syncInterval: 300,
+          updatedAt: 1_700_000_000,
+        }])
       }
+      if (isPullsGql(url)) return gqlPullsResponse()
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({
           ok: true,
@@ -1358,20 +1381,19 @@ describe('workspaces/infra', () => {
   it('stabilizes Logs pause button width with tnum and tolerates omitted repository activity arrays', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/repositories') {
-        return jsonResponse({
-          repositories: [{
-            id: 'repo-masc',
-            name: 'masc',
-            url: 'https://github.com/jeong-sik/masc',
-            local_path: '/workspace/masc',
-            default_branch: 'main',
-            status: 'active',
-            auto_sync: true,
-            sync_interval: 300,
-          }],
-        })
+      if (isReposGql(url)) {
+        return gqlReposResponse([{
+          repoId: 'repo-masc',
+          name: 'masc',
+          resolvedLocalPath: '/workspace/masc',
+          status: 'ACTIVE',
+          errorMessage: null,
+          autoSync: true,
+          syncInterval: 300,
+          updatedAt: 1_700_000_000,
+        }])
       }
+      if (isPullsGql(url)) return gqlPullsResponse()
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({ ok: true, data: { repo_id: 'repo-masc' } })
       }
@@ -1399,20 +1421,19 @@ describe('workspaces/infra', () => {
   it('surfaces explicit decode errors for malformed non-array Repos activity and Sandboxes payloads', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url === '/api/v1/repositories') {
-        return jsonResponse({
-          repositories: [{
-            id: 'repo-masc',
-            name: 'masc',
-            url: 'https://github.com/jeong-sik/masc',
-            local_path: '/workspace/masc',
-            default_branch: 'main',
-            status: 'active',
-            auto_sync: true,
-            sync_interval: 300,
-          }],
-        })
+      if (isReposGql(url)) {
+        return gqlReposResponse([{
+          repoId: 'repo-masc',
+          name: 'masc',
+          resolvedLocalPath: '/workspace/masc',
+          status: 'ACTIVE',
+          errorMessage: null,
+          autoSync: true,
+          syncInterval: 300,
+          updatedAt: 1_700_000_000,
+        }])
       }
+      if (isPullsGql(url)) return gqlPullsResponse()
       if (url.startsWith('/api/v1/ide/repository-activity')) {
         return jsonResponse({ ok: true, data: { repo_id: 'repo-masc', changes: {} } })
       }
@@ -1500,13 +1521,15 @@ describe('workspaces/infra', () => {
       expect(container.textContent).toContain('microvm_guests[0]')
     })
 
-    // Reject malformed null or missing-id/name rows in /api/v1/repositories instead of silently filtering to 0
+    // Reject malformed null or missing-id/name rows in Query.repositories instead of silently filtering to 0
     for (const badRepos of [
-      { repositories: [null] },
-      { repositories: [{ id: 'repo-only-id' }] },
+      [null],
+      [{ repoId: 'repo-only-id', name: null }],
     ]) {
       globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
-        if (String(input) === '/api/v1/repositories') return jsonResponse(badRepos)
+        const url = String(input)
+        if (isReposGql(url)) return gqlReposResponse(badRepos)
+        if (isPullsGql(url)) return gqlPullsResponse()
         return jsonResponse({})
       }) as typeof fetch
       render(null, { container })
@@ -1525,11 +1548,19 @@ describe('workspaces/infra', () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input)
       seenUrls.push(url)
-      if (url === '/api/v1/repositories') {
-        return jsonResponse({
-          repositories: [{ id: 'repo-1', name: 'masc', url: 'https://example.com/masc', local_path: '/ws/masc', default_branch: 'main', status: 'ready' }],
-        })
+      if (isReposGql(url)) {
+        return gqlReposResponse([{
+          repoId: 'repo-1',
+          name: 'masc',
+          resolvedLocalPath: '/ws/masc',
+          status: 'ACTIVE',
+          errorMessage: null,
+          autoSync: true,
+          syncInterval: 300,
+          updatedAt: 1_700_000_000,
+        }])
       }
+      if (isPullsGql(url)) return gqlPullsResponse()
       return jsonResponse({ error: 'unexpected' }, 404)
     }) as typeof fetch
 
@@ -1556,10 +1587,17 @@ describe('workspaces/infra', () => {
       expect(seenUrls).toContain('/api/v1/git/status?repo_id=repo-1')
       expect(container.querySelector('[data-testid="infra-repo-activity-admin-locked"]')).not.toBeNull()
     })
-    expect([...new Set(seenUrls)].sort()).toEqual([
+    const normalizedUrls = [...new Set(seenUrls.map((u) =>
+      isReposGql(u)
+        ? 'GraphQL:ReposReadsRepositoriesQuery'
+        : isPullsGql(u)
+          ? 'GraphQL:ReposReadsRepositoryPullsQuery'
+          : u,
+    ))].sort()
+    expect(normalizedUrls).toEqual([
       '/api/v1/git/status?repo_id=repo-1',
-      '/api/v1/repositories',
-      '/api/v1/repositories/pulls',
+      'GraphQL:ReposReadsRepositoriesQuery',
+      'GraphQL:ReposReadsRepositoryPullsQuery',
     ])
     const actionBtns = [...container.querySelectorAll('button')].map((b) => b.textContent?.trim() ?? '')
     expect(actionBtns.some((t) => t.includes('저장소 추가') || t === '동기화')).toBe(false)
@@ -1672,15 +1710,19 @@ describe('workspaces/infra', () => {
         repos = []
         return jsonResponse({ ok: true })
       }
-      if (url === '/api/v1/repositories') return jsonResponse({ repositories: repos })
-      if (url === '/api/v1/repositories/pulls') {
-        return jsonResponse({
-          reader: { state: 'ready' },
-          repositories_error: null,
-          keepers: { state: 'listed' },
-          repositories: [],
-        })
+      if (isReposGql(url)) {
+        return gqlReposResponse(repos.map((r) => ({
+          repoId: r.id,
+          name: r.name,
+          resolvedLocalPath: r.local_path,
+          status: r.status.toUpperCase(),
+          errorMessage: null,
+          autoSync: r.auto_sync,
+          syncInterval: r.sync_interval,
+          updatedAt: r.updated_at,
+        })))
       }
+      if (isPullsGql(url)) return gqlPullsResponse()
       if (url.includes('/api/v1/repositories/repo-1/')) return jsonResponse({ state: 'unavailable', error: 'none', changes: [] })
       return jsonResponse({})
     }) as typeof fetch

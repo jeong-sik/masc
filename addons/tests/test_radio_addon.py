@@ -2357,6 +2357,70 @@ models = ["runtime", "eleven_flash_v2_5"]
             self.air.air_newsroom_item(item=item, actor="host-a", consent=True), dismiss,
         )
 
+    async def test_stop_discards_a_direct_bulletin_and_blocks_the_next_voice_model(self):
+        from models import NewsroomKind, NewsroomStatus
+
+        self._enable_speaker_fallback()
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+        # Stop twice at the same clock value. A timestamp cannot identify this turn.
+        await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+        for success in (False, True):
+            with self.subTest(success=success):
+                async def stopped(speaker, words, **options):
+                    await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+                    return await self.voice.synthesize(speaker, words) if success else (None, 0)
+
+                with patch.object(VoiceSynthesizer, "synthesize", side_effect=stopped) as renderer:
+                    with self.assertRaises(ValueError):
+                        await self.air.air_newsroom_item(item=item, actor="host-a", consent=True)
+                    renderer.assert_awaited_once()
+                self.assertIsNone(self.store.current_segment("main"))
+                self.assertFalse(self.store.queued_segments("main"))
+                self.assertEqual(self.store.get_newsroom_item(item["id"])["status"], NewsroomStatus.PENDING)
+                self.assertFalse(list(self.store.audio_dir.glob("*.mp3")))
+
+    async def test_stopping_revokes_the_invitation_before_waiting_for_background_audio(self):
+        aid = await self._profiled_guest()
+        started, resume = asyncio.Event(), asyncio.Event()
+
+        async def first_provider(*args, **kwargs):
+            started.set()
+            await resume.wait()
+            return None, 0
+
+        async def drain(channels):
+            resume.set()
+            with self.assertRaises(ValueError):
+                await reply
+
+        with (
+            patch.object(VoiceSynthesizer, "synthesize", side_effect=first_provider) as renderer,
+            patch.object(self.air, "_discard_standby", side_effect=drain),
+        ):
+            reply = asyncio.create_task(self.air.panel_reply(
+                actor="guest-c", ask_id=aid, decision=ReplyDecision.ACCEPT, consent=True, text="베이스요.",
+            ))
+            reply.add_done_callback(lambda _: started.set())
+            await started.wait()
+            await self.air.control(actor=None, command=ControlCommand.STOP, channel="main")
+            renderer.assert_awaited_once()
+
+    async def test_stop_on_another_channel_does_not_cancel_the_presenters_news(self):
+        from models import NewsroomKind
+
+        self._enable_speaker_fallback()
+        item = self.store.create_newsroom_item(kind=NewsroomKind.BULLETIN, author="host-a",
+                                               title="소식", body="공연은 내일입니다.", now=self.now)
+
+        async def stop_elsewhere(speaker, words, **options):
+            await self.air.control(actor=None, command=ControlCommand.STOP, channel="cinema")
+            return await self.voice.synthesize(speaker, words)
+
+        with patch.object(VoiceSynthesizer, "synthesize", side_effect=stop_elsewhere):
+            result = await self.air.air_newsroom_item(item=item, actor="host-a", consent=True)
+        self.assertEqual(self.store.current_segment("main")["id"], result["segment"]["id"])
+
     async def test_host_fallback_cannot_cross_a_programme_change(self):
         self._enable_speaker_fallback()
 

@@ -3070,7 +3070,6 @@ class AirEngine:
             self._host_turns.pop(channel_id, None)
             self._fallback_channels.pop(channel_id, None)
             self._retire_fallbacks()
-            await self._discard_standby([channel_id])
             self._reset_host_wait(channel_id)
             self._active_slot_state.pop(channel_id, None)
             for row in self.store.outstanding_shifts(ts):
@@ -3088,6 +3087,7 @@ class AirEngine:
                 if channel_id == self.local.playing_channel:
                     stop_local = True
             result = {"cancelled_queued": cancelled, "withdrawn_asks": closed_asks}
+            await self._discard_standby([channel_id])
         if stop_local:
             await self._apply_local_action(("stop", None))
         self.notify_change(None, "channel_config", category="config")
@@ -3314,14 +3314,16 @@ class AirEngine:
                 return draft
             if item:
                 self.scripts.check_newsroom_available(item["id"])
+            # Direct news can render alongside the host. Share the booth's
+            # lifetime without taking its lock, so STOP invalidates both.
+            turn = self._host_turns.setdefault(ch.id, _Booth())
+        elif turn is None:
+            raise ValueError("The reviewed newsroom recording is unavailable")
 
         def check_bulletin(at: float, *, duration: float | None = None):
             # Provider changes are read-only. Select and record the final source only
             # when the finished recording is admitted inside the playout transaction.
-            if approval is not None:
-                if turn is None:
-                    raise ValueError("The reviewed newsroom recording is unavailable")
-                self._check_turn(ch.id, turn)
+            self._check_turn(ch.id, turn)
             station = self.config.station
             channel = station.channel(ch.id)
             if not channel.enabled or self.store.mode() != PlaybackMode.LIVE:
@@ -3652,7 +3654,6 @@ class AirEngine:
                 self._fallback_channels.pop(ch.id, None)
                 self._retire_fallbacks()
                 self._host_turns.pop(ch.id, None)
-                await self._discard_standby([ch.id])
                 ts = float(self.clock()) if now is None else now
                 with self.store.transaction():
                     self.store.set_meta(f"stopped_at:{ch.id}", str(ts))
@@ -3667,6 +3668,9 @@ class AirEngine:
                             local_action = ("stop", None)
                 self._reset_host_wait(ch.id)
                 result = {"channel": ch.id, "stopped": cur["id"] if cur else None, "cancelled_queued": cancelled}
+                # A panel or relief renderer may resume while standby drains.
+                # Close its invitation before yielding to another producer.
+                await self._discard_standby([ch.id])
         if result is None:
             raise ValueError(f"Unknown control command: {command}")
         await self._apply_local_action(local_action)

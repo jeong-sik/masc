@@ -1709,6 +1709,18 @@
   margin-top: 5px;
 }
 
+/* A member and the note on what it lacks for the group, kept on one line together. */
+.pb-member-with-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.pb-member-qualification {
+  font-size: 11.5px;
+  color: var(--pb-ink);
+}
+
 .pb-member {
   display: inline-flex;
   align-items: center;

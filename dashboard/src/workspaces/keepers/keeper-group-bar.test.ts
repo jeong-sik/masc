@@ -197,6 +197,7 @@ describe('KeeperGroupBar', () => {
           instructions: '',
           goals: [],
           members: [],
+          requiredIdentities: [],
           outJacks: [],
         },
       }))

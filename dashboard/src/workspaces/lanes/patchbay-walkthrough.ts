@@ -241,6 +241,7 @@ export function buildWalkthroughSandboxGroups(
       instructions: spec.instructions,
       goals: [],
       members: [],
+      requiredIdentities: [],
       outJacks: [],
     }
   })

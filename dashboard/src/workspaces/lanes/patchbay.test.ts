@@ -106,6 +106,24 @@ import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
+import {
+  readKeeperIdentityConnections,
+  useKeeperIdentityConnections,
+  type IdentityConnection,
+  type KeeperIdentityConnections,
+} from '../keepers/keeper-identity-connections'
+import type { Observed } from '../../core/resource-cache'
+
+// The rack reads Keeper attachments only for a group that names a service. Both calls keep their real
+// behaviour unless a test stands in a read.
+vi.mock('../keepers/keeper-identity-connections', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../keepers/keeper-identity-connections')>()
+  return {
+    ...actual,
+    readKeeperIdentityConnections: vi.fn(actual.readKeeperIdentityConnections),
+    useKeeperIdentityConnections: vi.fn(actual.useKeeperIdentityConnections),
+  }
+})
 
 // A patch left unsaved outlives the rack for the signed-in session. Each test starts a new one.
 beforeEach(() => {
@@ -189,6 +207,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
           { name: 'b-1', status: 'BUSY' },
           { name: 'b-2', status: 'IDLE' },
         ],
+        requiredIdentities: [],
         outJacks: [],
       },
       {
@@ -201,6 +220,7 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
           { name: 'r-1', status: 'IDLE' },
           { name: 'r-2', status: 'BUSY' },
         ],
+        requiredIdentities: [],
         outJacks: [],
       },
     ],
@@ -883,7 +903,7 @@ describe('PatchbayRack DOM integration', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) => {
@@ -1579,6 +1599,7 @@ describe('PatchbayRack DOM integration', () => {
           instructions: 'live',
           goals: ['g-alpha'],
           members: [{ name: 'real-dev-1', status: 'IDLE' }],
+          requiredIdentities: [],
           outJacks: [],
         },
       ],
@@ -2238,12 +2259,22 @@ describe('PatchbayRack DOM integration', () => {
    *  Moving members is a 편집 step, so the rack opens in 편집. */
   const mountWithSpareKeepers = async (
     transport: PatchbayTransport,
-    options: { readonly isAdmin?: boolean; readonly moreGroups?: PatchbaySnapshot['groups'] } = {},
+    options: {
+      readonly isAdmin?: boolean
+      readonly moreGroups?: PatchbaySnapshot['groups']
+      /** The services `builders` asks its members to hold. */
+      readonly buildersRequire?: readonly string[]
+    } = {},
   ) => {
     const base = makeFixtureSnapshot()
     const snapshot: PatchbaySnapshot = {
       ...base,
-      groups: [...base.groups, ...(options.moreGroups ?? [])],
+      groups: [
+        ...base.groups.map((g) =>
+          g.id === 'builders' ? { ...g, requiredIdentities: options.buildersRequire ?? [] } : g,
+        ),
+        ...(options.moreGroups ?? []),
+      ],
       configuredKeeperNames: ['b-1', 'b-2', 'r-1', 'r-2', 'spare'],
     }
     await act(async () => {
@@ -2272,6 +2303,59 @@ describe('PatchbayRack DOM integration', () => {
       ]],
       ['이 그룹에서 빼기', ['b-1', 'b-2']],
     ])
+    // No group names a service, so the rack does not ask which Keepers hold one.
+    expect(vi.mocked(useKeeperIdentityConnections)).toHaveBeenLastCalledWith(false)
+  })
+
+  it('says which members lack a service the group names, and offers the Keepers that hold it first', async () => {
+    const on = (providerId: string): IdentityConnection => ({ providerId, providerLabel: providerId, state: { kind: 'on' } })
+    const off = (providerId: string): IdentityConnection => ({ providerId, providerLabel: providerId, state: { kind: 'off' } })
+    // `acct` is not in the read, so whether it holds the service is not known.
+    const read: Observed<KeeperIdentityConnections> = {
+      kind: 'value',
+      stale: false,
+      updatedAt: 0,
+      data: {
+        byKeeper: new Map([
+          ['b-1', [on('cloudflare')]],
+          ['b-2', [off('cloudflare')]],
+          ['r-1', []],
+          ['r-2', [on('cloudflare'), on('github')]],
+          ['spare', [on('cloudflare')]],
+        ]),
+      },
+    }
+    const reading = vi.mocked(readKeeperIdentityConnections)
+    const realRead = reading.getMockImplementation()
+    reading.mockImplementation(() => read)
+    try {
+      await mountWithSpareKeepers(makeMockTransport([]), { buildersRequire: ['cloudflare'] })
+      expect(vi.mocked(useKeeperIdentityConnections)).toHaveBeenLastCalledWith(true)
+
+      const noteOf = (member: string) =>
+        container.querySelector(`[data-testid="pb-member-qualification-builders:${member}"]`)
+      expect(noteOf('b-1')).toBeNull()
+      expect(noteOf('b-2')?.textContent).toBe('자격 모자람 · cloudflare(꺼짐)')
+      // The note is read with the chip it belongs to.
+      const chip = container.querySelector('[data-testid="pb-member-builders:b-2"]')!
+      expect(chip.getAttribute('aria-describedby')).toBe(noteOf('b-2')?.id)
+      expect(container.querySelector('[data-testid="pb-member-builders:b-1"]')?.hasAttribute('aria-describedby')).toBe(false)
+      // A group that names nothing writes nothing beside its members.
+      expect(container.querySelector('[data-testid^="pb-member-qualification-reviewers:"]')).toBeNull()
+
+      // Holders first, then the one not read, then the one short of the service. Each can still be picked.
+      expect(moveOptions('builders')).toEqual([
+        ['이 그룹에 넣기', [
+          'r-2 (지금 reviewers)',
+          'spare',
+          'acct · 설정 파일이 없어 그룹에 넣을 수 없음 [off]',
+          'r-1 (지금 reviewers) · 자격 모자람 · cloudflare',
+        ]],
+        ['이 그룹에서 빼기', ['b-1', 'b-2']],
+      ])
+    } finally {
+      if (realRead !== undefined) reading.mockImplementation(realRead)
+    }
   })
 
   it('puts a Keeper in a group, moves one from another group, and takes one out', async () => {
@@ -2334,6 +2418,7 @@ describe('PatchbayRack DOM integration', () => {
         instructions: '',
         goals: [],
         members: [],
+        requiredIdentities: [],
         outJacks: [],
       }],
     })
@@ -6178,6 +6263,7 @@ describe('preset previews', () => {
       instructions: '',
       goals: [],
       members: [{ name: 'real-dev-1', status: 'BUSY' }],
+      requiredIdentities: [],
       outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [stored])
@@ -6197,6 +6283,7 @@ describe('preset previews', () => {
       instructions: 'stored instructions',
       goals: [],
       members: [],
+      requiredIdentities: [],
       outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [empty])
@@ -6221,6 +6308,7 @@ describe('walkthrough sandbox groups', () => {
         instructions: '',
         goals: [],
         members: [{ name: 'real-dev-1', status: 'BUSY' }],
+        requiredIdentities: [],
         outJacks: [],
       }
       const some = buildWalkthroughSandboxGroups(track, [stored])
@@ -6240,6 +6328,7 @@ describe('walkthrough sandbox groups', () => {
       instructions: '',
       goals: [],
       members: [],
+      requiredIdentities: [],
       outJacks: [],
     }
     const built = buildWalkthroughSandboxGroups(track, [empty])
@@ -6277,6 +6366,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   description: '',
                   instructions: '',
                   goals: ['g-1'],
+                  requiredIdentities: [],
                   members: [{ name: 'b-1', status: 'IDLE' }],
                   outJacks: [],
                 },
@@ -7007,7 +7097,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(snap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...snap.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
     const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -7151,7 +7241,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7252,7 +7342,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7355,7 +7445,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -7448,7 +7538,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -7593,7 +7683,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         createdGroupIds.push(input.id)
         return ok({
           kind: 'saved',
-          group: { ...input, members: [], outJacks: [] },
+          group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
         })
       },
       setKeeperGroup: async (keeperName, groupId) => {
@@ -7690,7 +7780,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(quietSnap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, requiredIdentities: [], members: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
     }
@@ -7962,7 +8052,7 @@ describe('patchbay interactive walkthrough', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], outJacks: [] },
+        group: { ...input, requiredIdentities: [], members: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) =>
@@ -7982,6 +8072,7 @@ describe('patchbay interactive walkthrough', () => {
         instructions: '',
         goals: [],
         members: [{ name: `${id}-voice`, status: 'IDLE' as const }],
+        requiredIdentities: [],
         outJacks: [],
       })),
     }

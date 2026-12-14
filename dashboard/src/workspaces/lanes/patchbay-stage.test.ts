@@ -1066,6 +1066,7 @@ describe('PatchbayStageView', () => {
       { name: 'b-1', status: 'BUSY' },
       { name: 'b-2', status: 'IDLE' },
     ],
+    requiredIdentities: [],
     outJacks: [],
   }
   /** Tasks go to the builders; one builder, b-1, also has a card of its own, and so does a Keeper in no group. */

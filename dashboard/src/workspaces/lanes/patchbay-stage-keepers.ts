@@ -144,6 +144,7 @@ export function StageCardMembers(props: {
                 observation=${roster.turnsObservation}
                 expanded=${roster.openKeeperKey === key}
                 onClick=${() => roster.onToggleKeeper(key)}
+                describedBy=${null}
               />
             `
           })}

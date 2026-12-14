@@ -70,6 +70,8 @@ export interface PatchbayGroup {
   readonly description: string
   readonly instructions: string
   readonly goals: readonly string[]
+  /** Identity service ids a member should be connected to (`[requires].identity` of the group file). Shown, never enforced. */
+  readonly requiredIdentities: readonly string[]
   readonly members: readonly PatchbayGroupMember[]
   /** The group's 내보냄 jacks the server offers. A group the server did not send, as in a preview, offers none. */
   readonly outJacks: readonly PatchbayOutJack[]

@@ -201,6 +201,7 @@ const patchbayRelayGroupFragment = graphql`
     description
     instructions
     goals
+    requiredIdentities
     members {
       name
       status
@@ -713,6 +714,7 @@ function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
     description: g.description,
     instructions: g.instructions,
     goals: [...g.goals],
+    requiredIdentities: [...g.requiredIdentities],
     members,
     outJacks: g.outJacks.map(mapOutJack),
   }

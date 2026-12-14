@@ -159,6 +159,19 @@ describe('Keeper identity connections', () => {
     expect(readKeeperIdentityConnections().kind).toBe('value')
   })
 
+  it('is loading, not absent, while the roster read is out', () => {
+    vi.mocked(readKeeperRosterSources).mockReturnValue({
+      roster: { kind: 'loading' },
+      turns: { kind: 'loading' },
+    } as unknown as ReturnType<typeof readKeeperRosterSources>)
+    expect(readKeeperIdentityConnections().kind).toBe('loading')
+    vi.mocked(readKeeperRosterSources).mockReturnValue({
+      roster: { kind: 'failed', retryable: true, error: { kind: 'server', status: 503, code: null, message: 'down', retryable: true } },
+      turns: { kind: 'loading' },
+    } as unknown as ReturnType<typeof readKeeperRosterSources>)
+    expect(readKeeperIdentityConnections().kind).toBe('absent')
+  })
+
   it('does not reuse connections from a previous observer with identical Keeper names', async () => {
     listKeepers(['alpha'], 'first')
     answerWith([{ keeper: 'alpha', connections: [{ providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null }] }])

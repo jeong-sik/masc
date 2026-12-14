@@ -33,7 +33,7 @@ import {
   keeperIdentityChanges,
 } from '../../core/keeper-oauth-flow'
 import { fetchRelayQuery } from '../../core/relay-environment'
-import { observedAbsent, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
+import { observedAbsent, observedLoading, resourceCache, type FetchReason, type Observed } from '../../core/resource-cache'
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { readKeeperRosterSources } from './keepers-api'
@@ -177,10 +177,12 @@ export function loadKeeperIdentityConnections(reason: FetchReason): Promise<Obse
 /**
  * The last read about the Keepers the roster lists now, for a component to draw from. A refresh that
  * failed for a reason that may pass leaves the last value, stale, with the failure as `refreshError`.
- * A session that is not a member, and a roster that is not read yet, see none.
+ * A session that is not a member, and a roster that answered without a value, see none. While the roster's
+ * first read is out the answer is loading, so a reader does not take the wait for a read that cannot be made.
  */
 export function readKeeperIdentityConnections(): Observed<KeeperIdentityConnections> {
   if (!canAccessMemberWorkspace(authSession.value)) return observedAbsent(SIGNED_OUT)
+  if (readKeeperRosterSources().roster.kind === 'loading') return observedLoading()
   const listed = listedConnections()
   if (!listed?.keepers.length) return observedAbsent(ROSTER_NOT_READ)
   return resourceCache.observeKeepingLastValue<KeeperIdentityConnections>(listed.key).value

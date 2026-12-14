@@ -64,8 +64,8 @@ Contacts 가 다 그걸 읽습니다. 클라이언트는 원래 서비스가 아
 **Google 계정이 여러 개면** 계정마다 앱을 하나씩 넣습니다. 개인용 페이지로 만든 앱은
 그 앱을 만든 Google 계정 하나만 로그인할 수 있고, 다른 계정은 `client_user_mismatch` 로
 거절됩니다. 각 Google 계정으로 개인용 페이지에 들어가 앱을 만듭니다. 앱을 넣을 때
-`account` 에 Keeper 가 쓰는 계정 이름을 적습니다.
-`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
+`앱 설정` 창의 `계정` 칸에 Keeper 가 쓰는 계정 이름을 적습니다. API 로는
+`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}` 입니다.
 Keeper 하나가 계정 여럿을 가질 수 있습니다.
 [한 서비스의 계정 여러 개](#한-서비스의-계정-여러-개)를 보세요.
 
@@ -76,7 +76,8 @@ Keeper 하나가 계정 여럿을 가질 수 있습니다.
   바꾸려면 `work` 로 다시 로그인합니다.
 - 계정 이름은 이 masc 전체에서 같은 앱을 가리킵니다. 두 Keeper 가 모두 `work` 를 쓰면
   같은 `work` 앱으로 로그인하므로, 둘 다 같은 Google 계정이어야 합니다.
-- 대시보드 `앱 설정` 창은 아직 `default` 앱만 넣습니다.
+- Keeper 설정의 계정 칩에 그 계정이 `자기 앱` 으로 로그인하는지 `default 앱` 으로
+  로그인하는지 나옵니다.
 
 ### 순서
 

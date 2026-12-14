@@ -67,9 +67,10 @@ the control that page shows.
 **With several Google accounts** each account gets an app of its own. An app
 made on the personal setup page signs in only the Google account that made it;
 another account is refused with `client_user_mismatch`. Make one on that page
-while signed in as each account, and enter it with `account` set to the name
-the Keeper uses for that account:
-`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`
+while signed in as each account, and enter it with the app form's `계정`
+(account) field set to the name the Keeper uses for that account. Through the
+API that is
+`{"provider":"gmail","account":"work","client_id":"…","client_secret":"…"}`.
 One Keeper can hold several of them: see
 [Several accounts of one service](#several-accounts-of-one-service).
 
@@ -82,7 +83,8 @@ One Keeper can hold several of them: see
 - An account name means the same app across this masc. Two Keepers that both
   name an account `work` log in with the same `work` app, so both must be the
   same Google account.
-- The dashboard's app form enters the `default` app only, for now.
+- Each account chip in a Keeper's settings says whether that account logs in
+  with its own app (`자기 앱`) or the `default` account's (`default 앱`).
 
 ### In order
 

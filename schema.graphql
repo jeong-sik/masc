@@ -4867,12 +4867,14 @@ type VerificationRequest {
   completionContract: [String!]!
   requiredArtifacts: [String!]!
   submittedEvidence: [String!]!
+  requiredArtifactsError: String
   submittedEvidenceError: String
   evidenceProjectionError: String
   review: VerificationReview!
 }
 
 type VerificationRequestsResult {
+  total: Int!
   truncated: Boolean!
   requests: [VerificationRequest!]!
   backlogError: String

@@ -14849,6 +14849,11 @@ let verification_request_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (o : Verification_requests_page.observed) ->
             o.request.submitted_evidence)
+      ; Schema.field "requiredArtifactsError"
+          ~typ:Schema.string
+          ~args:Arg.[]
+          ~resolve:(fun _ (o : Verification_requests_page.observed) ->
+            o.request.required_artifacts_error)
       ; Schema.field "submittedEvidenceError"
           ~typ:Schema.string
           ~args:Arg.[]
@@ -14868,7 +14873,11 @@ let verification_request_typ =
 let verification_requests_typ =
   Schema.obj "VerificationRequestsResult"
     ~fields:
-      [ Schema.field "truncated"
+      [ Schema.field "total"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : Verification_requests_page.page) -> p.total)
+      ; Schema.field "truncated"
           ~typ:(Schema.non_null Schema.bool)
           ~args:Arg.[]
           ~resolve:(fun _ (p : Verification_requests_page.page) -> p.truncated)

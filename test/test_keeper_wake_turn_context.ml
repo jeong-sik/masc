@@ -1288,7 +1288,7 @@ let test_shared_storage_reaches_direct_and_autonomous_turns_live () =
   Fs_compat.set_fs (Eio.Stdenv.fs env);
   Unix.putenv "MASC_CONFIG_DIR" (Filename.concat base_path ".masc/config");
   let config = Masc.Workspace.default_config base_path in
-  Unix.mkdir (Masc.Workspace.masc_dir config) 0o700;
+  Fs_compat.mkdir_p (Masc.Workspace.masc_dir config);
   let secret_host_dir = Filename.concat base_path "operator-private-host-folder" in
   Unix.mkdir secret_host_dir 0o700;
   let alice_uid = Keeper_id.Uid.generate () in

@@ -27,6 +27,9 @@
   let tuned = false;
   let muted = false;
   let volume = 0.85;
+  const mixer = window.RadioMixer;
+  const musicLevel = () => volume * (mixer?.gain("music") ?? 1);
+  const inputFor = bus => mixer?.input(bus) || gainNode;
   let activeSegId = null;
   let activeKind = null;
   let activeSource = null;
@@ -465,6 +468,7 @@
       gainNode.gain.value = muted ? 0 : volume;
       gainNode.connect(analyser);
       analyser.connect(audioCtx.destination);
+      mixer?.attach(audioCtx, gainNode);
     }
     if (audioCtx.state !== "running") {
       audioCtx.resume().catch(() => {});
@@ -472,7 +476,7 @@
     if (directAudio && !directAudioConnected && typeof audioCtx.createMediaElementSource === "function") {
       try {
         const mediaNode = audioCtx.createMediaElementSource(directAudio);
-        mediaNode.connect(gainNode);
+        mediaNode.connect(inputFor("music"));
         directAudio.muted = false;
         directAudio.volume = 1;
         directAudioConnected = true;
@@ -1498,7 +1502,7 @@
         if (started || !owns()) return;
         started = true;
         try {
-          widget.setVolume(Math.round(volume * 100));
+          widget.setVolume(Math.round(musicLevel() * 100));
           widget.seekTo(Math.floor(clock.position() * 1000));
           widget.play();
         } catch (_) {}
@@ -1508,6 +1512,7 @@
 
   function applyVolume() {
     const eff = muted ? 0 : volume;
+    const music = muted ? 0 : musicLevel();
     if (gainNode && audioCtx) {
       gainNode.gain.setValueAtTime(eff, audioCtx.currentTime);
     }
@@ -1517,31 +1522,31 @@
           directAudio.volume = 1;
           directAudio.muted = false;
         } else {
-          directAudio.volume = volume;
-          directAudio.muted = muted;
+          directAudio.volume = musicLevel();
+          directAudio.muted = music === 0;
         }
       } catch (_) {}
     }
     if (vaultVideo) {
       try {
-        vaultVideo.volume = volume;
-        vaultVideo.muted = muted || vaultVideoMuteOverride;
+        vaultVideo.volume = musicLevel();
+        vaultVideo.muted = music === 0 || vaultVideoMuteOverride;
       } catch (_) {}
     }
     if (mkInstance) {
-      try { mkInstance.volume = eff; } catch (_) {}
+      try { mkInstance.volume = music; } catch (_) {}
     }
     if (scWidget && !outputSilent()) {
-      try { scWidget.setVolume(Math.round(eff * 100)); } catch (_) {}
+      try { scWidget.setVolume(Math.round(music * 100)); } catch (_) {}
     }
     if (ytPlayer) {
       try {
         if (typeof ytPlayer.setVolume === "function") {
-          ytPlayer.setVolume(Math.round(volume * 100));
+          ytPlayer.setVolume(Math.round(musicLevel() * 100));
         }
-        if (muted && typeof ytPlayer.mute === "function") {
+        if (!music && typeof ytPlayer.mute === "function") {
           ytPlayer.mute();
-        } else if (!muted && typeof ytPlayer.unMute === "function") {
+        } else if (music && typeof ytPlayer.unMute === "function") {
           ytPlayer.unMute();
         }
       } catch (_) {}
@@ -1712,7 +1717,7 @@
     return { controller, bytes };
   }
 
-  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false) {
+  async function playVoice(url, clock, mySeq, isTransition, fromStart = false, prepared = null, buffered = null, panelHandoff = false, containsMusic = false, bus = "music") {
     if (!VOICE_PATH_RE.test(url) && !MEDIA_PATH_RE.test(url)) return;
     stopTrackDecks();
     stopVoice();
@@ -1835,7 +1840,7 @@
       turn.endsAt = at + end - startOffset;
       if (turn.next) armHandoff(turn);
     }
-    src.connect(gainNode);
+    src.connect(inputFor(bus));
     src.onended = () => {
       if (voiceSource === src) {
         completedVoiceSeq = mySeq;
@@ -2035,7 +2040,7 @@
     ytLoadKey = loadKey;
     p.loadVideoById({ videoId, startSeconds: Math.floor(offset) });
     if (mySeq !== seq || !tuned) return;
-    if (!muted && typeof p.unMute === "function") {
+    if (!muted && musicLevel() && typeof p.unMute === "function") {
       p.unMute();
     }
     if (typeof p.playVideo === "function") {
@@ -2052,8 +2057,8 @@
     if (same) {
       if (waitingForVideoAudio() && hearBtn) hearBtn.hidden = outputSilent();
       try {
-        vaultVideo.volume = volume;
-        vaultVideo.muted = muted || vaultVideoMuteOverride;
+        vaultVideo.volume = musicLevel();
+        vaultVideo.muted = muted || !musicLevel() || vaultVideoMuteOverride;
       } catch (_) {}
       return;
     }
@@ -2066,8 +2071,8 @@
     }
     vaultVideo.hidden = false;
     vaultVideo.src = url;
-    vaultVideo.volume = volume;
-    vaultVideo.muted = muted || vaultVideoMuteOverride;
+    vaultVideo.volume = musicLevel();
+    vaultVideo.muted = muted || !musicLevel() || vaultVideoMuteOverride;
     startVaultVideo(stageId, clock);
   }
 
@@ -2275,6 +2280,10 @@
   });
 
   restoreListening(false);
+  mixer?.onChange(bus => {
+    if (bus === "music") applyVolume();
+    refreshVisibleMeter();
+  });
 
   window.RadioPlayer = {
     refreshStalledMeter() {
@@ -2767,7 +2776,11 @@
       hadLiveSegment = true;
       if (segHasVoice) {
         activeSource = "voice";
-        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null).catch(() => {
+        // Bind the original speaker before decoding. A later station poll
+        // must never route a still-audible line through its successor's fader.
+        const bus = seg.is_panel ? "panel" : seg.music_after != null ? "music"
+          : (seg.kind === "spot" || seg.is_newsroom) ? "station" : "host";
+        playVoice(seg.audio_url, clock, mySeq, isTransition, witnessed, opts?.download, buffered, panelHandoff, seg.music_after != null, bus).catch(() => {
           if (mySeq === seq && !finishHandoff(continuousVoice)) clearOnError();
         });
       } else if (directUrl) {

@@ -244,6 +244,16 @@ selected, verified master is available via `GET /interval/<digest>.mp3`.
 Remove entries to revoke them, or set `station_music = false` under
 `[station]` to disable this pool. It is empty on a fresh installation.
 
+#### Listener mixer
+
+Open **My mixer** below the master volume. Host, guests, music and station
+announcements have independent levels and mute buttons saved in this browser
+when storage is available. Reset leaves the master volume and mute alone.
+The controls do not change what anybody else hears. An ad with its own bed
+uses the station fader as one recording. Announced interval music uses the
+music fader. For players with their own audio output, including Spotify,
+use that app's controls.
+
 #### Announced listener music
 
 To give a listener a seasonal option during a song, prepare a separate

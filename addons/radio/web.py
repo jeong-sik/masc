@@ -74,6 +74,7 @@ STATIC_FILES = {
     "/dial.css": ("dial.css", "text/css; charset=utf-8"),
     "/app.js": ("app.js", "application/javascript; charset=utf-8"),
     "/listening.js": ("listening.js", "application/javascript; charset=utf-8"),
+    "/mixer.js": ("mixer.js", "application/javascript; charset=utf-8"),
     "/player.js": ("player.js", "application/javascript; charset=utf-8"),
     "/mark.svg": ("mark.svg", "image/svg+xml"),
 }

@@ -6,6 +6,7 @@ const vm = require("node:vm");
 const { webcrypto } = require("node:crypto");
 
 const listening = new vm.Script(fs.readFileSync(require.resolve("../radio/site/listening.js"), "utf8"));
+const mixerScript = new vm.Script(fs.readFileSync(require.resolve("../radio/site/mixer.js"), "utf8"));
 const player = new vm.Script(fs.readFileSync(require.resolve("../radio/site/player.js"), "utf8"));
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
@@ -61,16 +62,21 @@ function receiver(overrides = {}, options = {}) {
     AudioContext: class {
       get state() { return "running"; }
       get currentTime() { return now; }
-      createGain() { return { gain: { setValueAtTime() {} }, connect() {} }; }
+      createGain() {
+        return {
+          gain: { setValueAtTime(v) { this.value = v; }, setTargetAtTime(v) { this.value = v; } },
+          connect(node) { this.to = node; },
+        };
+      }
       createAnalyser() { return { connect() {}, getFloatTimeDomainData(data) { data.fill(sample); } }; }
-      createMediaElementSource() { return { connect() {} }; }
+      createMediaElementSource() { return { connect(node) { audio.to = node; } }; }
       decodeAudioData(buf, resolve) { decodes.push(resolve); onDecode(buf); }
       createBufferSource() {
         const rates = [];
         return {
           playbackRate: { setValueAtTime(rate, at) { rates.push([rate, at]); } },
           start(at, offset) { starts.push({ offset, rates, source: this }); },
-          stop() {}, connect() {}, disconnect() {},
+          stop() {}, connect(node) { this.to = node; }, disconnect() {},
         };
       }
     },
@@ -78,6 +84,7 @@ function receiver(overrides = {}, options = {}) {
   Object.assign(browser, overrides);
   browser.window = browser;
   listening.runInNewContext(browser);
+  mixerScript.runInNewContext(browser);
   player.runInNewContext(browser);
   const radio = browser.RadioPlayer;
   if (options.tune !== false) radio.toggleTune();
@@ -86,7 +93,7 @@ function receiver(overrides = {}, options = {}) {
     frame();
     return { value: elements["vu-db"].textContent, mode: elements["vu-mode"].textContent, lit };
   }
-  return { radio, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
+  return { radio, mixer: browser.RadioMixer, elements, listening: browser.RadioListening, audio, video, embed, decodes, starts, readMeter, spotifyFrame: elements["spotify-player"],
     signal() { frame(); return elements["vu-mode"].textContent; }, advance(seconds) { now += seconds; } };
 }
 
@@ -103,6 +110,53 @@ const song = elapsed => ({
 });
 const stage = elapsed => ({
   id: "screen", elapsed, visual_kind: "video", visual_url: "/media/" + "a".repeat(64),
+});
+
+test("a fader changes the live speaker without restarting or unmuting the master", async () => {
+  for (const [attributes, name] of [[{}, "host"], [{ is_panel: true }, "panel"],
+    [{ kind: "spot" }, "station"], [{ is_newsroom: true }, "station"], [{ kind: "spot", music_after: 5 }, "music"]]) {
+    const { radio, mixer, audio, starts, decodes } = receiver();
+    radio.sync({ state: "live", playing: { ...voice(16, 0), ...attributes } });
+    await flush();
+    mixer.setLevel(name, 36);
+    decodes.shift()(speech(16));
+    await flush();
+    const input = starts[0].source.to;
+    assert.equal(input, mixer.input(name));
+    assert.equal(audio.to, mixer.input("music"));
+    assert.equal(input.gain.value, 0.36);
+    assert.equal(input.to.gain.value, 0.85);
+    radio.toggleMute();
+    mixer.toggleMute(name);
+    assert.equal(input.gain.value, 0);
+    mixer.setLevel(name, 68);
+    assert.equal(input.gain.value, 0);
+    mixer.toggleMute(name);
+    assert.equal(input.gain.value, 0.68);
+    assert.equal(input.to.gain.value, 0);
+    mixer.reset();
+    assert.equal(input.to.gain.value, 0);
+    assert.equal(input.gain.value, 1);
+    assert.equal(starts.length, 1);
+  }
+});
+
+test("the receiver restores valid mix settings even before the AudioContext exists", () => {
+  const values = new Map();
+  const localStorage = { getItem: k => values.get(k), setItem: (k, v) => values.set(k, v) };
+  const first = receiver({ localStorage }, { tune: false }).mixer;
+  first.setLevel("host", 53);
+  first.toggleMute("panel");
+  first.save();
+  const { mixer } = receiver({ localStorage });
+  assert.equal(mixer.gain("host"), 0.53);
+  assert.equal(mixer.gain("panel"), 0);
+  assert.equal(mixer.gain("music"), 1);
+  mixer.reset();
+  assert.equal(receiver({ localStorage }).mixer.gain("panel"), 1);
+  const invalid = receiver({ localStorage: { getItem: () => '{"music":{"level":200},"host":{"mute":"true"}}' } });
+  assert.equal(invalid.mixer.gain("music"), 1);
+  assert.equal(invalid.mixer.gain("host"), 1);
 });
 
 test("a visual-only stage retires a pending voice decode but keeps the video", async () => {
@@ -1791,6 +1845,24 @@ function soundCloudSetup() {
 }
 
 const soundCloud = name => track(name, { soundcloud_url: "https://soundcloud.com/band/" + name });
+
+test("music fader combines with master at provider startup and while playing", async () => {
+  const { radio, mixer, instances } = soundCloudSetup();
+  radio.setVolume(80);
+  radio.sync(soundCloud("first"));
+  mixer.setLevel("music", 50);
+  await flush();
+  const { handlers, events } = instances[0];
+  handlers.ready();
+  assert.deepEqual(events[0], ["volume", 40]);
+  mixer.toggleMute("music");
+  assert.deepEqual(events.at(-1), ["volume", 0]);
+  radio.setVolume(90);
+  assert.deepEqual(events.at(-1), ["volume", 0]);
+  mixer.toggleMute("music");
+  assert.deepEqual(events.at(-1), ["volume", 45]);
+  assert.equal(instances.length, 1);
+});
 
 test("SoundCloud starts at the live millisecond offset once the widget is ready", async () => {
   const { radio, advance, instances, embed } = soundCloudSetup();

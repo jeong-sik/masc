@@ -312,6 +312,9 @@ class AirEngine:
         self._standby: dict[str, Standby] = {}
         self._next_boundary: float | None = None
         self._station_intros: dict[str, str] = {}
+        # Current automatic recording and the first playout identity in the
+        # same uninterrupted opening for a presenter, one pair per channel.
+        self._station_runs: dict[str, tuple[str, tuple]] = {}
         self._fallback_tasks: dict[str, asyncio.Task] = {}
         self._fallback_channels: dict[str, set[str]] = {}
         self._fallback_retry_after: dict[str, float] = {}
@@ -831,10 +834,17 @@ class AirEngine:
         eligible = sorted(s["id"] for s in self.store.queued_ownership(channel)
                           if self._matches_programme(s, ch, key, now))
         current = self.current_air(ch, now)
+        current_id = current["id"] if current else None
+        run = self._station_runs.get(channel)
+        if run and run[0] == current_id and len(entries) == 1 and entries[0][0] == current_id:
+            # Only the live recording has changed. A new insertion, even
+            # one already cancelled, remains visible in playout_identity.
+            entries = [run[1]]
+            current_id = run[1][0]
         revision = identity(
             "radio-queue-v2", self._incarnation.get(), st.revision, self.store.mode().value,
             actor, channel, host, start, end, self.store.stopped_at(channel), entries,
-            key, current["id"] if current else None, eligible,
+            key, current_id, eligible,
         )
         return revision, len(eligible)
 
@@ -2107,6 +2117,12 @@ class AirEngine:
         with self.store.transaction():
             if self.store.current_segment(ch.id) or (not timed_only and self.store.next_queued(ch.id)):
                 return None
+            anchor = None
+            if (ended and ended["kind"] == SegmentKind.SPOT and ended["programme_key"] == key
+                    and clip.rotation.minute is None and self.store.last_insertion_was_fill(ch.id, ended["id"])):
+                previous = self._station_runs.get(ch.id)
+                anchor = (previous[1] if previous and previous[0] == ended["id"] else
+                          (ended["id"], SegmentStatus.PLAYING.value, ended["started_at"], ended["ends_at"]))
             seg = self.store.enqueue_segment(
                 channel=ch.id, kind=SegmentKind.SPOT, programme_key=key,
                 seg_id=plan.segment_id if plan and plan.clip == clip else None,
@@ -2121,6 +2137,10 @@ class AirEngine:
                                            clip.rotation.end)
             if clip.music_after is not None:
                 self.store.record_interlude(seg["id"], now + clip.music_after)
+        if anchor:
+            self._station_runs[ch.id] = (started["id"], anchor)
+        else:
+            self._station_runs.pop(ch.id, None)
         if clip.music_after is not None:
             self._station_intros[ch.id] = started["id"]
         reel.started(ch.id, clip)

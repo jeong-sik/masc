@@ -794,7 +794,12 @@ Upgrade MASC to a server that supports `world.tools.replacement_check` before
 publishing this package. When both workers opt in, a DJ whose turn spans a
 replacement can read the fresh `radio_status`. Search and playout require a
 new decision with the current `queue_revision`. A revision is scoped to the
-worker, participant, channel, slot, host and queue. For a long queue,
+worker, participant, channel, slot, host and queue. While the host's opening
+stays empty, the station can cycle through its automatic announcements and
+introduced originals without invalidating the decision. The actual recording
+and airtime still change in live status. A scheduled ad, skipped item or new
+queue entry requires a fresh decision, even if that entry was cancelled.
+For a long queue,
 follow `channel.next_queue_offset` with `radio_status(queue_offset=...)`
 until it is null. Restart the read if the revision changes between pages.
 A new turn can use the current tools directly. See the [Lane declaration guide](../../docs/guides/lane-addon-toml.md).

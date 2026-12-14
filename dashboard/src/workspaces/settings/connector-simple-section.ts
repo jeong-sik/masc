@@ -23,6 +23,7 @@ import {
 import { formatIsoTime } from '../runtime/types'
 import {
   useConnectorAudit,
+  visibleConnectorRowError,
   type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
@@ -76,22 +77,7 @@ export function extractIMessageChatIdentifier(raw: string): string | null {
 }
 
 export function isSimpleConnectorDisabled(row: GateConnectorRow): boolean {
-  if (row.enabled === false) return true
-  if (row.enabled === true) return false
-  const marker = `[${row.connector_id}] enabled=false`
-  return row.status === 'offline' && row.error.includes(marker)
-}
-
-function visibleSimpleRowError(row: GateConnectorRow, disabled: boolean): string {
-  const trimmed = row.error.trim()
-  if (!trimmed) return ''
-  if (!disabled) return trimmed
-  const marker = `[${row.connector_id}] enabled=false`
-  return trimmed
-    .split(';')
-    .map((part) => part.trim())
-    .filter((part) => part !== '' && !part.includes(marker))
-    .join('; ')
+  return !row.enabled
 }
 
 function telegramTokenPresentOf(row: GateConnectorRow): boolean {
@@ -554,7 +540,7 @@ export function SimpleConnectorSection({
 
   const audit = useConnectorAudit(row.connector_id, refreshNonce)
   const statusBadge = simpleStatusBadgeOf(row, kind, disabled)
-  const visibleError = visibleSimpleRowError(row, disabled)
+  const visibleError = visibleConnectorRowError(row, disabled)
   const telegramTokenPresent = telegramTokenPresentOf(row)
   const telegramCredBadge = telegramCredentialBadgeOf(row)
   const telegramTokenBusy = telegramTokenSaving || telegramTokenDeleting

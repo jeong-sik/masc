@@ -128,6 +128,7 @@ const SAMPLE_CONNECTORS = [
     connected: false,
     error: '',
     binding_store_read_ok: true,
+    enabled: true,
     configured_bindings: [],
   },
   {
@@ -138,6 +139,7 @@ const SAMPLE_CONNECTORS = [
     connected: false,
     error: '',
     binding_store_read_ok: true,
+    enabled: true,
     configured_bindings: [],
   },
 ]
@@ -936,6 +938,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               connected: false,
               error: '',
               binding_store_read_ok: true,
+              enabled: true,
               configured_bindings: [],
             },
             {
@@ -946,6 +949,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               connected: true,
               error: '',
               binding_store_read_ok: true,
+              enabled: true,
               configured_bindings: [],
             },
           ],
@@ -997,6 +1001,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               connected: true,
               error: '',
               binding_store_read_ok: true,
+              enabled: true,
               configured_bindings: bound ? [{ channel_id: '-1001', keeper_name: 'sangsu' }] : [],
             },
             {
@@ -1007,6 +1012,7 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
               connected: true,
               error: 'self-chat target unresolved',
               binding_store_read_ok: true,
+              enabled: true,
               configured_bindings: [],
             },
           ],

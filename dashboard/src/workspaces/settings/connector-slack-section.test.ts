@@ -71,6 +71,7 @@ function sampleSlackRow(overrides: Partial<GateConnectorRow> = {}): GateConnecto
     connected: true,
     error: '',
     binding_store_read_ok: true,
+    enabled: true,
     bindings: {
       kind: 'read',
       rows: [

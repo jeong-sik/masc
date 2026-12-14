@@ -148,7 +148,8 @@ const useConnectorAuditSpy = vi.fn(
     mockAuditByConnector[connectorId] ?? { status: 'ready', entries: [], error: null },
 )
 
-vi.mock('./connectors-shared', () => ({
+vi.mock('./connectors-shared', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./connectors-shared')>()),
   triggerPolicyLabelKo: mockTriggerPolicyLabelKo,
   useConnectorAudit: (connectorId: string, refreshNonce: number) =>
     useConnectorAuditSpy(connectorId, refreshNonce),
@@ -222,6 +223,7 @@ function sampleDiscordRow(overrides: Partial<GateConnectorRow> = {}): GateConnec
     connected: true,
     error: '',
     binding_store_read_ok: true,
+    enabled: true,
     bindings: {
       kind: 'read',
       rows: [],
@@ -280,6 +282,7 @@ function sampleTelegramRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     connected: false,
     error: 'TELEGRAM_BOT_TOKEN is not configured',
     binding_store_read_ok: true,
+    enabled: true,
     bindings: {
       kind: 'read',
       rows: [{ channel_id: '-100999888', keeper_name: 'sangsu' }],
@@ -300,6 +303,7 @@ function sampleIMessageRow(overrides: Partial<GateConnectorRow> = {}): GateConne
     connected: false,
     error: '',
     binding_store_read_ok: true,
+    enabled: true,
     bindings: {
       kind: 'read',
       rows: [{ channel_id: '+821012345678', keeper_name: 'luna' }],
@@ -1213,6 +1217,7 @@ describe('SimpleConnectorSection', () => {
       connected: false,
       error: '',
       binding_store_read_ok: true,
+      enabled: true,
       bindings: { kind: 'read', rows: [] },
       targets: null,
       directMessages: null,

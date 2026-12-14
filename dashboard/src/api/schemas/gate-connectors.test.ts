@@ -10,6 +10,7 @@ const baseRow = {
   binding_store_read_ok: true,
   binding_store_error: '',
   configured_bindings: [{ channel_id: '1001', keeper_name: 'alpha' }],
+  enabled: true,
 }
 
 const discordRow = {
@@ -274,6 +275,7 @@ describe('parseGateConnectorsResponse', () => {
     ['an unknown gateway_state', { ...discordRow, gateway_state: 'sleeping' }],
     ['a gateway block without bot_token_present', { ...slackRow, bot_token_present: undefined }],
     ['a gateway block without its enable switch', { ...slackRow, enabled: undefined }],
+    ['a row without its enable switch', { ...telegramRow, enabled: undefined }],
     ['a gateway block without its config state', { ...discordRow, config_state: undefined }],
     ['a directory block without guild_count', { ...discordRow, guild_count: undefined }],
     ['a binding without a keeper_name', { ...telegramRow, configured_bindings: [{ channel_id: '1001' }] }],

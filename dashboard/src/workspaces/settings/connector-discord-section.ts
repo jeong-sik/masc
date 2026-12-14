@@ -35,6 +35,7 @@ import {
   triggerPolicyLabelKo,
   useConnectorAudit,
   useConnectorNameDirectory,
+  visibleConnectorRowError,
   type ConnectorAuditEntry,
   type ConnectorSectionProps,
 } from './connectors-shared'
@@ -50,7 +51,6 @@ interface StatusBadge {
 }
 
 const DISCORD_CONNECTOR_ID = 'discord'
-const DISCORD_DISABLED_LEGACY_ERROR = '[discord] enabled=false'
 
 export function isDiscordDisabled(row: GateConnectorRow): boolean {
   return row.gateway?.config_state.state === 'disabled'
@@ -59,17 +59,6 @@ export function isDiscordDisabled(row: GateConnectorRow): boolean {
 export function discordConfigInvalidReason(row: GateConnectorRow): string | null {
   const cs = row.gateway?.config_state
   return cs?.state === 'invalid' ? cs.reason : null
-}
-
-function visibleDiscordRowError(error: string, discordDisabled: boolean): string {
-  const trimmed = error.trim()
-  if (!trimmed) return ''
-  if (!discordDisabled) return trimmed
-  return trimmed
-    .split(';')
-    .map((part) => part.trim())
-    .filter((part) => part !== '' && !part.includes(DISCORD_DISABLED_LEGACY_ERROR))
-    .join('; ')
 }
 
 function discordCredentialBadgeOf(row: GateConnectorRow): StatusBadge {
@@ -516,7 +505,7 @@ export function DiscordConnectorSection({
   const directoryBadge = !discordDisabled && configInvalidReason === null && directory
     ? directoryBadgeOf(directory.guild_count, directory.directory_state)
     : null
-  const visibleRowError = visibleDiscordRowError(row.error, discordDisabled)
+  const visibleRowError = visibleConnectorRowError(row, discordDisabled)
   const extraRowError =
     configInvalidReason !== null && visibleRowError === configInvalidReason ? '' : visibleRowError
   const tokenBusy = tokenSaving || tokenDeleting

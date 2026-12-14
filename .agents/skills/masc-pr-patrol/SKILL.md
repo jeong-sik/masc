@@ -108,6 +108,7 @@ gh pr diff <N> --repo jeong-sik/masc
 4. 전체 diff 를 읽는다.
 5. 바뀐 함수와 타입을 부르는 곳을 같은 head 에서 읽는다.
 6. 바뀐 시험이 2번 문장을 실제로 확인하는지 본다. 고치기 전 코드에서도 통과할 시험은 증거가 아니다.
+7. 도구 출력이 비밀처럼 보이는 값(예: `Authorization` 헤더의 `Bearer` 토큰)을 `[REDACTED]` 로 바꾸고 그 줄의 나머지를 지운다. diff 의 `-`/`+` 줄이 똑같아 보이면 소스가 아니라 출력을 의심한다. 글자 사이에 구분자를 넣어 다시 읽으면(`sed 's/./&·/g'`) 차이가 보이고, 내려받은 파일의 `git hash-object` 값을 API 의 파일 sha 와 맞춰 보면 받은 바이트가 맞는지 확인된다(#59582 의 `wire_observer.ml`). 그 값의 본보기는 이 줄에 그대로 적지 않는다. 적으면 셸 출력에서 이 줄 끝이 잘린다.
 
 이전 리뷰, 지난 녹색 CI, 남의 요약은 지금 변경의 증거가 아니다.
 
@@ -124,7 +125,7 @@ gh pr diff <N> --repo jeong-sik/masc
 
 - CI 가 없다는 이유로 PR 을 Draft 로 되돌리거나 승인을 미루지 않는다.
 - 필수 검사 `changes` 와 `type-check` 는 병합할 때 GitHub 이 확인한다.
-- main 의 빌드가 깨져 있으면 그 수리 PR 이 아닌 PR 의 `type-check` 는 깨진 main 과 묶인 머지 커밋에서 같은 좌표로 빨갛다. 실패 좌표가 main 빌드 실패 좌표와 같으면 그 PR 의 결함이 아니다. run 의 `headSha` 나 로그의 `HEAD is now at … into <base>` 줄로 어느 main 과 묶였는지 읽고 `pulls/<N>` 의 `merge_commit_sha` 와 맞춰 본다. 수리 전 main 과 묶인 머지 커밋은 재실행해도, 머지 커밋이 새로 계산되기 전에 재오픈해도 같은 곳에서 빨갛다.
+- main 의 빌드가 깨져 있으면 그 수리 PR 이 아닌 PR 의 `type-check` 는 깨진 main 과 묶인 머지 커밋에서 같은 좌표로 빨갛다. 실패 좌표가 main 빌드 실패 좌표와 같으면 그 PR 의 결함이 아니다. 그 run 이 어느 머지 커밋을 검사했는지는 `type-check` job 로그의 `HEAD is now at … into <base>` 줄(`gh run view --job <type-check job id> --log`)로만 읽는다. run 의 `headSha` 는 PR head 이고, `refs/pull/<N>/merge` 의 현재 값은 그 run 이 묶인 커밋보다 앞설 수 있다. 재실행은 옛 머지 커밋에 고정되고, 새 이벤트로 생긴 run 도 그 순간의 merge ref 가 아니라 그 전 세대 머지 커밋을 받은 일이 두 번 있으니(#59573), 머지 커밋이 새로 묶였다고 적기 전에 그 줄을 읽는다.
 - `dashboard` 검사는 필수가 아니라서 실패해도 병합된다. `dashboard/` 를 바꾼 PR 은 `gh pr checks <N>` 을 한 번 읽고, 실패면 변경 요청을 낸다.
 - 그때 `dashboard` 검사가 아직 돌고 있으면 기다리지 않는다. "안 본 것"에 적고 판정한다. 승인하면 결과가 나오기 전에 병합될 수 있다.
 

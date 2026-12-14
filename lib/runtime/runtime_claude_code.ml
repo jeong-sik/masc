@@ -1054,7 +1054,8 @@ let control_phase_label = function
    written to the client's stdin pipe. Laid next to the client transcript's
    enqueue and dequeue times, a late read_at_ms puts the wait before MASC
    reached the request, and a large handler_ms puts it inside the answer. Tool
-   calls are not handshake steps. *)
+   calls are not handshake steps. The handshake runs after the prompt, so
+   [log_prompt_written] marks where that clock starts on MASC's side. *)
 let handshake_step_label = function
   | Runtime_official_client_mcp.Initialize -> Some "initialize"
   | Runtime_official_client_mcp.Initialized_notification ->
@@ -1076,7 +1077,7 @@ let log_handshake_step
   | None -> ()
   | Some step ->
     Log.Runtime_agent.info
-      "Claude Code SDK MCP handshake step: session=%s step=%s phase=%s \
+      "Claude Code SDK MCP handshake step: session_id=%s step=%s phase=%s \
        read_at_ms=%d answered_at_ms=%d handler_ms=%d"
       session_id
       step
@@ -1084,6 +1085,20 @@ let log_handshake_step
       read_at_ms
       answered_at_ms
       (answered_at_ms - read_at_ms)
+;;
+
+(* written_at_ms: the prompt line has been written to the client's stdin.
+   reading_from_ms: the turn's own callbacks have returned and MASC starts
+   reading the client's frames. A gap between the two is MASC's own work, not
+   time spent waiting for its turn on the scheduler. *)
+let log_prompt_written ~session_id ~written_at_ms ~reading_from_ms =
+  Log.Runtime_agent.info
+    "Claude Code prompt written: session_id=%s written_at_ms=%d \
+     reading_from_ms=%d callbacks_ms=%d"
+    session_id
+    written_at_ms
+    reading_from_ms
+    (reading_from_ms - written_at_ms)
 ;;
 
 let handle_control_request
@@ -3444,9 +3459,14 @@ let run_protocol io ~native_posture ~dynamic_tools ~subscription ~session_mode ~
            ; detail = Printexc.to_string exn
            })
   in
+  let prompt_written_at_ms = Time_compat.now_ms () in
   emit_input_observation input_observer (Input_attribution.written input_observer.input_state);
   let* () = invoke_state_callback ~stage:"prompt sent callback" (fun () ->
     on_prompt_sent (); Ok ()) in
+  log_prompt_written
+    ~session_id
+    ~written_at_ms:prompt_written_at_ms
+    ~reading_from_ms:(Time_compat.now_ms ());
   await_terminal
     io
     ~mcp_session

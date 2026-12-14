@@ -140,6 +140,14 @@ let test_payment_status_and_wait () =
   in
   check_payment ~status:402 ~body:(Http_client.Received {|{"error":{"retry_after":7}}|}) 7.;
   check_payment ~status:402 ~body:(Http_client.Received {|{"error":{}}|}) 60.;
+  check_payment ~status:402 ~body:(Http_client.Received {|{"error":{"retry_after":0}}|}) 60.;
+  check_payment ~status:403
+    ~body:(Http_client.Received {|{"error":{"code":"key_limit_exceeded","retry_after":0}}|}) 60.;
+  List.iter
+    (fun header ->
+       check (option (float 0.)) "invalid header ignored" None
+         (Retry.resolve_retry_after ~body:"{}" ~header:(Some header)))
+    [ Float.nan; Float.infinity; Float.neg_infinity; -1. ];
   check_payment ~status:403
     ~body:(Http_client.Received {|{"error":{"code":"key_limit_exceeded"}}|}) 60.
 ;;

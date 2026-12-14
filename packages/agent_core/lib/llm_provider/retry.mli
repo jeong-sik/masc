@@ -141,12 +141,9 @@ val verdict_of_empty_completion
   -> message:string
   -> empty_completion_verdict
 
-(** Merge a provider's structured [retry_after] evidence: the JSON body wins
-    when {!retry_after_of_json} extracts a finite, non-negative delay
-    ([retry_after], [retryAfter], Google [google.rpc.RetryInfo], or nested
-    [metadata.raw]); the transport's parsed [Retry-After] response header
-    ([Http_retry_after.parse_seconds]) is the fallback. [None] when
-    neither is present or parseable. *)
+(** Prefer a positive delay from {!retry_after_of_json}, then a positive
+    [Retry-After] header. Keep zero when neither states a positive delay.
+    Ignore negative and non-finite hints from either source. *)
 val resolve_retry_after : body:string -> header:float option -> float option
 
 (** Structured machine-readable classification extracted strictly from provider

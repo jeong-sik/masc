@@ -167,12 +167,17 @@ let core_error_to_runtime_outcome err =
     ; body = Llm_provider.Http_client.Received message
     ; retry_after_header = retry_after
     }
-         | PaymentRequired { status; retry_after; message } ->
+         | PaymentRequired { status = 402; retry_after; message } ->
            Llm_provider.Http_client.HttpError
-             { code = status
+             { code = 402
              ; body = Llm_provider.Http_client.Received message
              ; retry_after_header = retry_after
              }
+         | PaymentRequired { retry_after; message; _ } ->
+           (* The diagnostic no longer contains the structured quota signal.
+              Replaying it as a 400, 403 or 422 would lose that judgment. *)
+           Llm_provider.Http_client.ProviderFailure
+             { kind = Hard_quota { retry_after }; message }
          | NotFound { message } ->
            http_error ~code:404 ~body:message
          | ServerError { status; message } ->

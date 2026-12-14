@@ -200,9 +200,10 @@ let resolve_retry_after ~body ~header : float option =
     | Ok json -> retry_after_of_json json
     | Error _ -> None
   in
-  match from_body with
-  | Some _ -> from_body
-  | None -> header
+  match from_body, Option.bind header usable_retry_after with
+  | Some 0., Some seconds when seconds > 0. -> Some seconds
+  | Some _, _ -> from_body
+  | None, from_header -> from_header
 ;;
 
 let json_http_status_opt = function

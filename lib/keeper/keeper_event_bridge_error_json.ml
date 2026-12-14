@@ -136,11 +136,16 @@ let rec agent_failed_error_summary = function
     Agent_core.Error.to_string error
 ;;
 
+let retry_after_json hint =
+  Json_util.float_opt_to_json
+    (Option.bind hint Llm_provider.Provider_wire_boundary.usable_retry_after)
+;;
+
 let core_api_error_fields = function
   | Agent_core.Retry.RateLimited { retry_after; message } ->
     [ "variant", `String "rate_limited"
     ; "message", `String message
-    ; "retry_after_s", Json_util.float_opt_to_json retry_after
+    ; "retry_after_s", retry_after_json retry_after
     ]
   | Agent_core.Retry.Overloaded { message } ->
     [ "variant", `String "overloaded"; "message", `String message ]
@@ -157,7 +162,7 @@ let core_api_error_fields = function
     [ "variant", `String "payment_required"
     ; "status", `Int status
     ; "message", `String message
-    ; "retry_after_s", Json_util.float_opt_to_json retry_after
+    ; "retry_after_s", retry_after_json retry_after
     ]
   | Agent_core.Retry.InvalidRequest { message; reason } ->
     [ "variant", `String "invalid_request"
@@ -412,14 +417,14 @@ let core_provider_error_fields error =
     [ "variant", `String "rate_limited"
     ; "message", `String message
     ; "provider", `String provider
-    ; "retry_after_s", Json_util.float_opt_to_json retry_after
+    ; "retry_after_s", retry_after_json retry_after
     ; "detail", `String detail
     ]
   | Llm_provider.Error.HardQuota { provider; retry_after; detail } ->
     [ "variant", `String "hard_quota"
     ; "message", `String message
     ; "provider", `String provider
-    ; "retry_after_s", Json_util.float_opt_to_json retry_after
+    ; "retry_after_s", retry_after_json retry_after
     ; "detail", `String detail
     ]
   | Llm_provider.Error.CapacityExhausted
@@ -428,7 +433,7 @@ let core_provider_error_fields error =
     ; "message", `String message
     ; "capacity_scope", `String (Llm_provider.Error.capacity_scope_to_string scope)
     ; "affected", Json_util.json_string_list affected
-    ; "retry_after_s", Json_util.float_opt_to_json retry_after
+    ; "retry_after_s", retry_after_json retry_after
     ; "detail", `String detail
     ]
   | Llm_provider.Error.AuthError { provider; detail } ->

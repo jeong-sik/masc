@@ -30,6 +30,26 @@ let test_429_without_hint_stays_none () =
     (Some None)
     (retry_after_of_outcome (KRA.core_error_to_runtime_outcome (rate_limited None)))
 
+let test_account_refusal_roundtrip () =
+  let body =
+    Llm_provider.Http_client.Received
+      {|{"error":{"code":"key_limit_exceeded","message":"limit reached"}}|}
+  in
+  List.iter
+    (fun status ->
+       let api =
+         Llm_provider.Retry.classify_refusal ~retry_after_header:(Some 60.) ~status ~body
+       in
+       match KRA.core_error_to_runtime_outcome (Agent_core.Error.Api api) with
+       | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_client.HttpError
+           { code = 402; retry_after_header = Some 60.; _ })) ->
+         Alcotest.(check int) "only a 402 replays as a payment refusal" 402 status
+       | Some (Runtime_attempt_fsm.Call_err (Llm_provider.Http_client.ProviderFailure
+           { kind = Hard_quota { retry_after = Some 60. }; message = "limit reached" })) ->
+         Alcotest.(check bool) "structured quota stays distinct from 402" true (status <> 402)
+       | _ -> Alcotest.failf "lost quota evidence when replaying HTTP %d" status)
+    [ 400; 402; 403; 422 ]
+
 (* [Retry.Timeout] spans Queue, First_token and Capacity_backpressure
    waits, none of which touched a socket. Routing them to
    [NetworkError { kind = Timeout }] labelled them ETIMEDOUT and dropped the
@@ -118,6 +138,8 @@ let () =
       , [ Alcotest.test_case "threads resolved retry_after" `Quick test_429_threads_resolved_retry_after
         ; Alcotest.test_case "absent hint stays None" `Quick test_429_without_hint_stays_none
         ] )
+    ; ( "account_refusal"
+      , [ Alcotest.test_case "restores source and delay" `Quick test_account_refusal_roundtrip ] )
     ; ( "timeout_phase"
       , [ Alcotest.test_case "phase threads through" `Quick test_timeout_threads_phase
         ; Alcotest.test_case

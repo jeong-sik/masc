@@ -24,11 +24,14 @@ let stored_chain_is ~session_dir proof ~messages ~chain =
       offload_checkpoint_cpu (fun () ->
         Objects.chain_at ~read_object:(Keeper_checkpoint_object_store.read ~session_dir) proof messages))
   with
-  | Error detail -> Error (Prefix_unreadable (Ref_lock_failed detail))
+  | Error detail -> Error (Ref_lock_failed detail)
   | Ok (Ok stored) -> Ok (same_chain stored chain)
   | Ok (Error (Objects.Position_outside _)) -> Ok false
-  | Ok (Error (Objects.Chain_unreadable error)) ->
-    Error (Prefix_unreadable (Ref_read_failed (classify_objects_error error)))
+  | Ok (Error (Objects.Chain_unreadable error)) -> Error (Ref_read_failed (classify_objects_error error))
+
+let shown_by_stored_chain ~session_dir proof ~messages ~chain =
+  stored_chain_is ~session_dir proof ~messages ~chain
+  |> Result.map_error (fun error -> Prefix_unreadable error)
 
 let value_shows_prefix ~session_dir (checkpoint : Agent_core.Checkpoint.t) ~messages ~chain =
   if messages > List.length checkpoint.messages
@@ -42,7 +45,7 @@ let value_shows_prefix ~session_dir (checkpoint : Agent_core.Checkpoint.t) ~mess
       when (Objects.proof_base proof).Objects.base_messages = 0
            && Objects.covers proof checkpoint
            && messages <= Objects.proof_message_count proof ->
-      stored_chain_is ~session_dir proof ~messages ~chain
+      shown_by_stored_chain ~session_dir proof ~messages ~chain
     | Some _ | None -> Ok false
 
 let tail_shows_prefix ~session_dir (tail : tail) ~messages ~chain =
@@ -50,4 +53,35 @@ let tail_shows_prefix ~session_dir (tail : tail) ~messages ~chain =
   then Error Prefix_not_proven
   else if messages > Objects.proof_message_count tail.proof
   then Ok false
-  else stored_chain_is ~session_dir tail.proof ~messages ~chain
+  else shown_by_stored_chain ~session_dir tail.proof ~messages ~chain
+
+type before_base_error =
+  | Before_base_unreadable of checkpoint_load_error
+  | Base_chain_unreadable of checkpoint_ref_load_error
+  | Base_moved
+
+let before_base_error_to_string = function
+  | Before_base_unreadable error -> checkpoint_load_error_to_string error
+  | Base_chain_unreadable error -> checkpoint_ref_load_error_to_string error
+  | Base_moved ->
+    "the stored head no longer begins with the messages the tail was read after"
+
+(* The whole head is decoded and its first [base_messages] kept: the
+   compaction producers that read it are rare, and a read from the front to
+   a base has no cheaper route. The read's proof stays here, so the turn's
+   proof for its next save is untouched. *)
+let load_agent_core_before_base ~session_dir ~session_id ~(base : Objects.tail_base) =
+  if base.base_messages = 0
+  then Ok []
+  else
+    match load_agent_core_proven ~session_dir ~session_id with
+    | Error error -> Error (Before_base_unreadable error)
+    | Ok (checkpoint, proof) ->
+      (match
+         stored_chain_is ~session_dir proof ~messages:base.base_messages ~chain:base.base_chain
+       with
+       | Error error -> Error (Base_chain_unreadable error)
+       | Ok false -> Error Base_moved
+       | Ok true ->
+         Ok (List.filteri (fun index (_ : Agent_core.Types.message) -> index < base.base_messages)
+               checkpoint.Agent_core.Checkpoint.messages))

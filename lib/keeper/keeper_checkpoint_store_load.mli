@@ -32,6 +32,16 @@ val load_agent_core :
    checkpoint_load_error)
   result
 
+(** {!load_agent_core} with the proof of the head it read. The proof is the
+    caller's alone: no save is given it, so the proof the turn's next save
+    plans from does not change. *)
+val load_agent_core_proven :
+  session_dir:string ->
+  session_id:string ->
+  (Agent_core.Checkpoint.t * Agent_core.Checkpoint_objects.proof,
+   checkpoint_load_error)
+  result
+
 val load_agent_core_for_save :
   keeper_name:string ->
   session_dir:string ->

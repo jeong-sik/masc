@@ -1676,7 +1676,9 @@ let test_shell_fleet_observation () =
           let _, fleet = Info.shell_runtime_resolution config in
           let fleet = Option.get fleet in
           let profiles () = Keeper_types_profile.read_keeper_profile_snapshot ~base_path:config.base_path in
-          let light profile_snapshot () = Info.light_runtime_resolution_json ~profile_snapshot ~fleet config in
+          let light profile_snapshot () =
+            Info.shell_light_runtime_resolution ~profile_snapshot ~fleet:(Some fleet) config
+          in
           let captured = profiles () in
           ignore (during "same membership and epoch" 0. (light captured) : Yojson.Safe.t);
           write_config_root_keeper_toml config_root "another";

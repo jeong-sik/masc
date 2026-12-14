@@ -1955,7 +1955,7 @@ let tools_runtime_resolution_json config =
   fst (runtime_resolution_json_with_fleet_fields fields config)
 ;;
 
-let light_runtime_resolution_json ?profile_snapshot ?fleet (config : Workspace.config) =
+let render_light_runtime ?profile_snapshot ?fleet (config : Workspace.config) =
   let build = Build_identity.current () in
   let base_path_input =
     Env_config_core.base_path_source_opt ()
@@ -2046,6 +2046,14 @@ let light_runtime_resolution_json ?profile_snapshot ?fleet (config : Workspace.c
       ; "build", Build_identity.to_yojson build
       ]
       @ fleet_fields )
+;;
+
+let light_runtime_resolution_json ?profile_snapshot config =
+  render_light_runtime ?profile_snapshot config
+;;
+
+let shell_light_runtime_resolution ~profile_snapshot ~fleet config =
+  render_light_runtime ~profile_snapshot ?fleet config
 ;;
 
 (* A source change invalidates this cache

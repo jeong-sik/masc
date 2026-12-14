@@ -62,12 +62,18 @@ val shell_runtime_resolution : Workspace.config -> Yojson.Safe.t * shell_fleet o
 
 val light_runtime_resolution_json :
   ?profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
-  ?fleet:shell_fleet ->
   Workspace.config -> Yojson.Safe.t
 (** Renders the cheap runtime/fleet subset used by
     [/api/v1/dashboard/shell?light=true].  This keeps the shell health strip
     aligned with [/health] fleet safety without running git probes or other
     heavy runtime-resolution checks on the header hot path. *)
+
+val shell_light_runtime_resolution :
+  profile_snapshot:Keeper_types_profile.keeper_profile_snapshot ->
+  fleet:shell_fleet option ->
+  Workspace.config -> Yojson.Safe.t
+(** Complete the shell pair, reading independently when the full section
+    could not supply a matching observation. *)
 
 val server_workspace_mismatch_for_tests :
   server_repo_path:string -> Workspace.config -> bool

@@ -378,7 +378,7 @@ let shell_resolutions ~light ~fleet ~profile_snapshot ~count_running ~project co
   if light then (
     let (runtime, _), elapsed =
       project "runtime_resolution" (fun () ->
-        Server_dashboard_http_runtime_info.light_runtime_resolution_json ~profile_snapshot ?fleet config,
+        Server_dashboard_http_runtime_info.shell_light_runtime_resolution ~profile_snapshot ~fleet config,
         None)
     in
     let active = Option.value ~default:0 (json_assoc_int_opt "keeper_fibers" runtime) in

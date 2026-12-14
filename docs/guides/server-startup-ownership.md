@@ -55,6 +55,9 @@ after `scripts/install-local-build.sh`:
    take the workspace in between. Only one process waits for a workspace: a
    second replacement started meanwhile exits at once, naming the first.
    When no server was running, restart starts plain `masc start` instead.
+   Either way `masc restart --accept-store-quarantine` hands that flag on to
+   the process it starts
+   ([stored-state refusals](DURABLE-STORE-HARD-CUT.md)).
 4. It waits until `/health/ready` answers 200 and the process it started
    holds the announcement byte of the port, then prints how long it took.
    The account server of a multi-account installation answers 200 only

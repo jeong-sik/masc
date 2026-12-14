@@ -3,6 +3,7 @@ val run :
   port:int ->
   host:string ->
   log_path:string option ->
+  accept_store_quarantine:bool ->
   int
 (** Replaces this workspace's running server with the executable running this
     command. The kernel says which process holds the workspace and announces
@@ -19,6 +20,14 @@ val run :
     ({!Server_account_login.judge_boot}): built from this environment and the
     files they name, and their redirects compared with the base URL those
     settings give. Any of these refusals leaves the server running.
+    A store refusal made only of files this build cannot decode is the
+    operator's to accept: with [accept_store_quarantine] the files are listed,
+    the server is asked to stop, and the replacement gets
+    [--accept-store-quarantine], so its boot moves them aside
+    ({!Masc.Keeper_store_boot_reconcile.quarantine}). The running server still
+    writes its stores, so that boot reads them again and can move other files
+    than the ones listed. A store that cannot be read at all refuses with the
+    flag too.
     The replacement is
     [masc start --wait-for-previous-owner] when a server was asked to stop and
     plain [masc start] when none ran, spawned in a session of its own (no

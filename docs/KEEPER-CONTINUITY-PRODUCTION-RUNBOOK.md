@@ -94,7 +94,10 @@ The files are not touched. Two ways forward:
    above. A `Preflight_only` store or Lane Add-on record this build cannot
    read stays in place, and its readers meet it after the server starts. Run
    `validate-stores` first to find those. The flag is
-   for one start; do not put it in a launcher. Note: if a store is left in an
+   for one start; do not put it in a launcher. While a server runs,
+   `masc restart --accept-store-quarantine` is that one start: it lists the
+   refused files, asks the server to stop and starts the replacement with the
+   flag. Note: if a store is left in an
    unrecoverable publication state, `--accept-store-quarantine` is also refused;
    repair the store and re-verify with `validate-stores --base-path <base>`
    before starting.

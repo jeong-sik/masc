@@ -196,9 +196,9 @@ let host = resolved_host host_argument
 
 (* The spellings of the [masc start] flags a terminal's supervisor hands on
    to the server it starts (RFC-0470 §4.2). *)
-let accept_store_quarantine_flag = "accept-store-quarantine"
+let accept_store_quarantine_flag = Masc_cli_start_flags.accept_store_quarantine
 let record_default_flag = "record-default"
-let wait_for_previous_owner_flag = "wait-for-previous-owner"
+let wait_for_previous_owner_flag = Masc_cli_start_flags.wait_for_previous_owner
 let build_provenance_path_flag = "build-provenance-path"
 let build_provenance_sha256_flag = "build-provenance-sha256"
 let build_provenance_device_flag = "build-provenance-device"
@@ -1001,7 +1001,7 @@ let initialize_served_identity () =
   Installed_dashboard.initialize ~executable_path:identity.executable_path
     ~binary_commit:identity.binary_commit
 
-let long_flag name = "--" ^ name
+let long_flag = Masc_cli_start_flags.argument
 
 (* RFC-0470 §4.2 (#38700). A server that holds the terminal it was started
    from stops whole once any of its children reads that terminal from the
@@ -3224,13 +3224,19 @@ let restart_cmd =
       ~doc:"Append the replacement server's output to $(docv). Defaults to a new \
             masc-start-<UTC time>.log under the workspace's .masc/logs.")
   in
-  let restart base_path port host log_path =
-    Masc_cli_restart.run ~base_path ~port ~host ~log_path
+  let accept_store_quarantine =
+    Arg.(value & flag & info [ accept_store_quarantine_flag ]
+      ~doc:"Start the replacement with this flag: its boot moves aside every file it cannot \
+            decode in the stores boot refuses on, and those keepers start with empty stores. \
+            Without it restart leaves the running server in place while such a file exists.")
+  in
+  let restart base_path port host log_path accept_store_quarantine =
+    Masc_cli_restart.run ~base_path ~port ~host ~log_path ~accept_store_quarantine
   in
   Cmd.v (Cmd.info "restart"
     ~doc:"Ask this workspace's running server to stop gracefully, start the installed build \
           in its place in the background, and wait until it is ready. Nothing is forced down.")
-    Term.(const restart $ base_path $ port $ host $ log_path)
+    Term.(const restart $ base_path $ port $ host $ log_path $ accept_store_quarantine)
 
 let runtime_client_path_cmd =
   let client = Arg.(required & opt (some Masc_cli_client_path.client_arg) None & info ["client"]

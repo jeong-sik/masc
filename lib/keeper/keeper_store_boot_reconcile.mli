@@ -129,6 +129,20 @@ val refusal_to_string : refusal list -> string
     {!Lane_addon_store_preflight.Store.all} it leaves in place for
     [validate-stores] to read. *)
 
+val quarantine_offered : refusal list -> bool
+(** Whether [--accept-store-quarantine] gets past this refusal: every entry
+    is a file this build cannot decode. A file I/O failure, a failed
+    inventory read or a failed move refuses with the flag too.
+    [refusal_to_string] offers the flag exactly when this holds, so a caller
+    that adds its own way to pass the flag offers it for the same refusals. *)
+
+val accepted_quarantine_to_string : examination -> string option
+(** For a caller that holds the operator's acceptance before boot runs: the
+    files boot would move aside as this examination stands, one line each as
+    [refusal_to_string] prints them, then what the flag moves and what it
+    leaves. [None] when nothing is undecodable. Boot examines again under the
+    workspace lease, so what it moves can differ. *)
+
 type quarantined =
   { store : Keeper_durable_store.Refusing.t
   ; keeper : string

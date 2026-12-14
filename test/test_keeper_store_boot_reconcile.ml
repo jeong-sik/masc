@@ -340,6 +340,94 @@ let test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves () 
     Lane_addon_store_preflight.Store.all
 ;;
 
+(* A caller that adds its own way to pass the flag ([masc restart]) asks
+   [quarantine_offered]. It has to agree with the text of the refusal for
+   every kind of entry, alone and next to an undecodable file. *)
+let test_the_flag_is_offered_exactly_when_the_refusal_names_it () =
+  let undecodable =
+    R.Undecodable
+      { R.store = D.Refusing.Keeper_meta
+      ; keeper = "broken"
+      ; path = "/w/.masc/keepers/broken.json"
+      ; rejection = "field set mismatch (missing: trace_id)"
+      ; memory_snapshot_sha256 = None
+      }
+  in
+  let failure : R.failure =
+    { store = D.Refusing.Keeper_meta
+    ; keeper = "blocked"
+    ; path = "/w/.masc/keepers/blocked.json"
+    ; error = "Is a directory"
+    }
+  in
+  let discovery : R.discovery_failure =
+    { store = D.Refusing.Keeper_meta; path = "/w/.masc/keepers"; rejection = "Permission denied" }
+  in
+  List.iter
+    (fun (label, refusals, offered) ->
+       check bool (label ^ ": quarantine_offered") offered (R.quarantine_offered refusals);
+       check bool (label ^ ": the refusal names the flag") offered
+         (String_util.contains_substring (R.refusal_to_string refusals) "--accept-store-quarantine"))
+    [ "an undecodable file", [ undecodable ], true
+    ; "an unavailable store", [ R.Unreadable failure ], false
+    ; "an unread inventory", [ R.Discovery_failed discovery ], false
+    ; "a failed move", [ R.Quarantine_failed failure ], false
+    ; "an unavailable store next to an undecodable file", [ undecodable; R.Unreadable failure ], false
+    ; "an unread inventory next to an undecodable file", [ undecodable; R.Discovery_failed discovery ], false
+    ; "a failed move next to an undecodable file", [ undecodable; R.Quarantine_failed failure ], false
+    ]
+;;
+
+let test_an_accepted_quarantine_lists_what_boot_would_move () =
+  let clean = { R.readable = 3; undecodable = []; unreadable = []; discovery_failures = [] } in
+  check (option string) "nothing to move says nothing" None (R.accepted_quarantine_to_string clean);
+  let rows =
+    [ { R.store = D.Refusing.Keeper_meta
+      ; keeper = "broken"
+      ; path = "/w/.masc/keepers/broken.json"
+      ; rejection = "field set mismatch (missing: trace_id)"
+      ; memory_snapshot_sha256 = None
+      }
+    ; { R.store = D.Refusing.Memory_current
+      ; keeper = "sound"
+      ; path = "/w/config/keepers/sound.memory-current.json"
+      ; rejection = "invalid JSON: Line 1"
+      ; memory_snapshot_sha256 = Some (String.make 64 'a')
+      }
+    ]
+  in
+  let text =
+    match
+      R.accepted_quarantine_to_string
+        { R.readable = 1; undecodable = rows; unreadable = []; discovery_failures = [] }
+    with
+    | Some text -> text
+    | None -> fail "two undecodable stores said nothing"
+  in
+  let lines = String.split_on_char '\n' text in
+  (* The store lines and the two lines about the flag's reach are the
+     refusal's own, so the operator reads the same rows before and after
+     accepting. *)
+  let refusal_lines =
+    String.split_on_char '\n' (R.refusal_to_string (List.map (fun row -> R.Undecodable row) rows))
+  in
+  let tail_of = function
+    | _heading :: rest -> rest
+    | [] -> fail "the text has no heading"
+  in
+  let without_ways_forward = function
+    | first :: second :: _ways_forward :: reach -> first :: second :: reach
+    | _ -> fail "the refusal has fewer than four lines"
+  in
+  check (list string) "the rows and the reach of the flag are the refusal's"
+    (without_ways_forward (tail_of refusal_lines)) (tail_of lines);
+  match lines with
+  | heading :: _ ->
+    check bool "the heading counts the stores" true
+      (String_util.contains_substring heading "moves aside 2 store(s)")
+  | [] -> fail "the text is empty"
+;;
+
 let test_metadata_io_failure_never_accepts_quarantine () =
   with_workspace @@ fun config ->
   let keeper = "blocked" in
@@ -2314,6 +2402,10 @@ let () =
             test_admit_refuses_only_undecodable_without_the_flag
         ; test_case "the refusal names each store, both ways forward and what the flag leaves"
             `Quick test_refusal_names_each_store_both_ways_forward_and_what_the_flag_leaves
+        ; test_case "the flag is offered exactly when the refusal names it" `Quick
+            test_the_flag_is_offered_exactly_when_the_refusal_names_it
+        ; test_case "an accepted quarantine lists what boot would move" `Quick
+            test_an_accepted_quarantine_lists_what_boot_would_move
         ] )
     ; ( "quarantine"
       , [ test_case "queue operational causes refuse recovery" `Quick

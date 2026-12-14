@@ -181,6 +181,13 @@ let refusal_message ~run_dir ~base_path ~port = function
   | Replacement_stores_refused failures ->
     "Restart left the running server in place because the replacement cannot read its stores.\n"
     ^ Store_boot.refusal_to_string failures
+    ^ (if Store_boot.quarantine_offered failures
+       then
+         "\nTo accept the quarantine with this command, run restart again with "
+         ^ Masc_cli_start_flags.(argument accept_store_quarantine)
+         ^ ": the running server is asked to stop, and the replacement moves those files \
+            aside as it starts."
+       else "")
     ^ "\nSee the changelog's Fresh state required entry for the affected store."
   | Replacement_runtime_toml_refused failure ->
     "Restart left the running server in place because the replacement would refuse to \
@@ -327,11 +334,22 @@ let build_summary ~clock ~port =
   | Some version, None -> "masc " ^ version
   | None, (_ : string option) -> "masc"
 
-let check_replacement_stores ~base_path =
+let check_replacement_stores ~base_path ~accept_store_quarantine =
   Store_boot.examine_refusing_stores ~base_path
-  |> Store_boot.admit ~accept_quarantine:false
-  |> Result.map (fun (_ : Store_boot.examination) -> ())
+  |> Store_boot.admit ~accept_quarantine:accept_store_quarantine
   |> Result.map_error (fun refusals -> Replacement_stores_refused refusals)
+
+(* The running server still writes its stores, and the replacement reads them
+   again under the workspace lease, so what it moves can differ from this
+   list. Its log has the list of what it moved. *)
+let announce_accepted_quarantine examination =
+  Option.iter
+    (fun moves ->
+       Printf.printf
+         "%s\nThe replacement reads the stores again as it starts; its log names what it \
+          moved.\n%!"
+         moves)
+    (Store_boot.accepted_quarantine_to_string examination)
 
 (* The replacement is spawned with this process's environment and BasePath, so
    the settings loaded here, runtime.toml and the environment it judges, are
@@ -362,7 +380,7 @@ let check_replacement_login_clients ~base_path ~host ~port =
     ~bind_port:port
   |> Result.map_error (fun refusal -> Replacement_login_refused refusal)
 
-let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
+let replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quarantine =
   let open Result.Syntax in
   let* () = check_host host in
   let* incumbent = observe ~clock ~run_dir ~base_path ~port in
@@ -373,19 +391,26 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
         (Upgrade.owner_sentence ~lease_dir:run_dir ~base_path ~port Upgrade.Unowned) port;
       Ok []
     | This_workspace { version; pid } ->
-      let* () = check_replacement_stores ~base_path in
+      let* examination = check_replacement_stores ~base_path ~accept_store_quarantine in
       let* () = check_replacement_runtime_toml ~base_path in
       let* () = check_replacement_login_clients ~base_path ~host ~port in
+      announce_accepted_quarantine examination;
       let* () =
         Upgrade.stop_account_server ~run_dir ~base_path ~port ~expected_pid:pid ()
         |> Result.map_error (fun error -> Stop_refused { pid; error })
       in
       let named = match version with Some version -> " masc " ^ version | None -> "" in
       Printf.printf "Asked%s (pid %d) on port %d to stop.\n%!" named pid port;
-      Ok [ "--wait-for-previous-owner" ]
+      Ok [ Masc_cli_start_flags.(argument wait_for_previous_owner) ]
+  in
+  let quarantine_flag =
+    if accept_store_quarantine
+    then [ Masc_cli_start_flags.(argument accept_store_quarantine) ]
+    else []
   in
   let argv =
     (Sys.executable_name :: "start" :: wait_flag)
+    @ quarantine_flag
     @ [ "--base-path"; base_path; "--port"; string_of_int port; "--host"; host ]
   in
   let* log_fd = open_log log_path in
@@ -412,7 +437,7 @@ let replace ~clock ~run_dir ~base_path ~port ~host ~log_path =
     List.iter (Printf.eprintf "  %s\n") (log_tail log_path);
     Ok 1
 
-let run ~base_path ~port ~host ~log_path =
+let run ~base_path ~port ~host ~log_path ~accept_store_quarantine =
   match Unix.realpath base_path with
   | exception Unix.Unix_error (error, _, _) ->
     Printf.eprintf "Workspace %s could not be resolved (%s). Nothing was stopped or started.\n"
@@ -431,7 +456,7 @@ let run ~base_path ~port ~host ~log_path =
       let log_path = Option.value log_path ~default:(default_log_path ~base_path) in
       (match
          Masc_cli_owner_upgrade.with_http (fun _sw clock ->
-           replace ~clock ~run_dir ~base_path ~port ~host ~log_path)
+           replace ~clock ~run_dir ~base_path ~port ~host ~log_path ~accept_store_quarantine)
        with
        | Ok code -> code
        | Error refusal ->

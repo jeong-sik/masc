@@ -340,3 +340,29 @@ module TransferOwner =
        | Outgoing -> eqb owner sender
        | Incoming -> eqb owner target)
  end
+
+module Handoff =
+ struct
+  (** val authorize :
+      bool -> (unit -> (unit, 'a1) result) -> (unit, 'a1) result **)
+
+  let authorize bound check =
+    if bound then Ok () else check ()
+
+  type ('t, 's, 'tE, 'sE) delivery =
+  | Target_pending of 'tE
+  | Source_pending of 't * 'sE
+  | Complete of 't * 's
+
+  (** val deliver :
+      (unit -> ('a1, 'a3) result) -> (unit -> ('a2, 'a4) result) -> ('a1,
+      'a2, 'a3, 'a4) delivery **)
+
+  let deliver place project =
+    match place () with
+    | Ok target ->
+      (match project () with
+       | Ok source -> Complete (target, source)
+       | Error reason -> Source_pending (target, reason))
+    | Error reason -> Target_pending reason
+ end

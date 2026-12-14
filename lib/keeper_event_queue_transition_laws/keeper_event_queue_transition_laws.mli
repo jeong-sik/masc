@@ -172,3 +172,17 @@ module TransferOwner :
 
   val accepts : ('a1 -> 'a1 -> bool) -> side -> 'a1 -> 'a1 -> 'a1 -> bool
  end
+
+module Handoff :
+ sig
+  val authorize : bool -> (unit -> (unit, 'a1) result) -> (unit, 'a1) result
+
+  type ('t, 's, 'tE, 'sE) delivery =
+  | Target_pending of 'tE
+  | Source_pending of 't * 'sE
+  | Complete of 't * 's
+
+  val deliver :
+    (unit -> ('a1, 'a3) result) -> (unit -> ('a2, 'a4) result) -> ('a1, 'a2,
+    'a3, 'a4) delivery
+ end

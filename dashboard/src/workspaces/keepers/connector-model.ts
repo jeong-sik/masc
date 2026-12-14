@@ -1,3 +1,4 @@
+import type { Agenda } from './connector-calendar'
 import type { AttachmentRef } from '../../api/attachments'
 import type { WorkspaceRasterMime } from '../../lib/keeper-media'
 import { asRecord, asString } from '../../lib/json-coerce'
@@ -105,6 +106,7 @@ export interface ChangeSet {
 export interface ConnectorItem {
   readonly kind: ResultKind
   readonly changes?: ChangeSet
+  readonly agenda?: Agenda
   readonly title: string
   readonly href: string | null
   readonly metadata: Readonly<Partial<Record<Dimension, string>>>
@@ -141,7 +143,7 @@ export interface SheetResult {
 export interface ListResult {
   readonly kind: 'list'
   readonly items: readonly ConnectorItem[]
-  readonly page?: { readonly more: boolean; readonly incomplete: boolean }
+  readonly page?: { readonly more: boolean; readonly incomplete: boolean; readonly unreadCount?: number }
 }
 export interface DocumentPage {
   readonly format?: 'markdown' | 'code'

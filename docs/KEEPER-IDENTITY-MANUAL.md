@@ -282,6 +282,7 @@ Use **도구 호출** to return to just the tool result cards.
 | Result | In the Dashboard |
 | --- | --- |
 | Jira, GitHub and Asana work, Slack messages, Gmail or Resend mail, Notion pages | Sort multiple items in **표** (table). When a grouping field such as status, assignee or channel is available, choose **차트** (chart). Select a bar to inspect that group in the table. **필터 해제** clears the filter. |
+| Google Calendar | Read timed events in the displayed time zone. All-day cards show the last included date. **일정 상세** preserves the exclusive end, guest replies and the supplied description. Open a returned attachment or follow the Meet link on an active invitation. |
 | Keeper file input and output | In a chat tool card, use **서식 보기** on Markdown and **소스 보기** to return. The **편집 입력** block compares the submitted strings for Edit. It does not establish which lines changed on disk or whether the call succeeded. |
 | GitHub files, descriptions and comments | Switch between **소스 보기** (source) and **서식 보기** (formatted) for a Markdown file. Read tables, quotations, task lists and code blocks. A `diff` block supports side-by-side comparison. External images and workspace embeds do not load automatically. |
 | GitHub code changes | Search either path of a renamed file with **파일 찾기**. Compare old and new lines with **나란히 보기**, wrap with **줄바꿈**, or copy the selected patch with **Diff 복사**. Files without a returned patch stay in the list. |

@@ -174,6 +174,38 @@ describe('Keeper workspace connector timeline', () => {
     expect(activity).toHaveBeenCalledTimes(1)
   })
 
+  it('picks exact scopes together and opens only the result requested from the compact list', async () => {
+    const activity = vi.fn(() => activityPage([
+      { ...incoming, tenant_id: 'T1' },
+      { ...incoming, id: 'c'.repeat(64), tenant_id: 'T10' }, hook,
+    ]))
+    let release!: () => void
+    const hold = new Promise<void>(resolve => { release = resolve })
+    const { originals } = network({ activity, hold })
+    resetRouterForTests('/keepers?view=connectors')
+    const view = render(html`<${route} />`)
+    const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
+    await view.findByText('T10')
+    click('목록')
+    click('Slack · T1 범위만 보기')
+    await waitFor(() => expect(view.queryByText('T10')).toBeNull())
+    fireEvent.click(view.getByRole('button', { name: /^범위/ }))
+    click('builds')
+    click('완료')
+    await view.findByText('HTTP 202')
+    expect(view.getAllByRole('article')).toHaveLength(2)
+    click('필터 초기화')
+    await act(async () => { release() })
+    await view.findByText('현재 꺼짐')
+    expect(originals).toEqual([])
+    fireEvent.click(view.getAllByRole('button', { name: '결과 보기' })[0]!)
+    await view.findByText('#1 · studio revision')
+    expect(originals).toEqual(['studio'])
+    click('결과 닫기')
+    expect(view.queryByText('#1 · studio revision')).toBeNull()
+    expect(activity).toHaveBeenCalledTimes(1)
+  })
+
   it('links only webhook receipts to their own installation, independent of Keeper and binding', async () => {
     const activity = vi.fn(() => activityPage([
       incoming,

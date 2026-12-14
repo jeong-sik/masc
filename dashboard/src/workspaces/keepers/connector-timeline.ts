@@ -3,10 +3,10 @@ import {
   type ChangeEvent, type ReactNode,
 } from 'react'
 import {
-  ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Check, ChevronDown, Clock3, Copy, FileCode2, ListFilter, Search, Users, Webhook, Wrench, X,
+  ArrowDownLeft, ArrowUpRight, ArrowDownWideNarrow, Check, ChevronDown, Clock3, Copy, FileCode2, Layers3, List, ListFilter, PanelsTopLeft, Search, Users, Webhook, Wrench, X,
 } from 'lucide-react'
 import { html } from '../../lib/html'
-import { addonSettingsPath } from '../../routes/paths'
+import { addonSettingsPath, entityPath, ROUTE } from '../../routes/paths'
 import { IdentityMark } from '../../components/common/identity-mark'
 import type { RecordedToolOutcome } from '../../lib/recorded-tool-outcome'
 import {
@@ -15,6 +15,7 @@ import {
   type WebhookReceiptEvidence,
 } from './external-activity'
 import { calendarDay, receiptStatus, timelineOptions, type TimelineCall, type TimelineRow, type TimelineFilters, type TimelineSource } from './connector-timeline-model'
+import { HourPicker, hourLabel, scopeIcons, scopeIndex, scopeName, ScopePicker } from './connector-timeline-facets'
 import './connector-timeline.css'
 
 const outcomes = {
@@ -138,9 +139,20 @@ function toggle(items: readonly string[] = [], id: string) {
   return items.includes(id) ? items.filter(item => item !== id) : [...items, id]
 }
 
-type Panel = 'keepers' | 'services' | 'date'
+type Panel = 'keepers' | 'services' | 'scopes' | 'date'
 const empty: TimelineFilters = {}
 const batch = 12
+
+function useExpandedRows() {
+  const [openRows, setOpenRows] = useState<ReadonlySet<string>>(() => new Set())
+  const toggleRow = (id: string) => setOpenRows(prev => {
+    const next = new Set(prev)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    return next
+  })
+  return [openRows, toggleRow] as const
+}
 
 export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, incomplete, moreReceipts, sourcesReady,
   actions, onKeeper, onService, onSelection, onFilter }: TimelineProps) {
@@ -148,13 +160,9 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
   const [panel, setPanel] = useState<Panel | null>(null)
   const [needle, setNeedle] = useState('')
   const [limit, setLimit] = useState(batch)
-  const [openReceipts, setOpenReceipts] = useState<ReadonlySet<string>>(() => new Set())
-  const toggleReceipt = (id: string) => setOpenReceipts(prev => {
-    const next = new Set(prev)
-    if (next.has(id)) next.delete(id)
-    else next.add(id)
-    return next
-  })
+  const [compact, setCompact] = useState(false)
+  const [openReceipts, toggleReceipt] = useExpandedRows()
+  const [openTools, toggleTool] = useExpandedRows()
   const bar = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLButtonElement | null>(null)
   const panelId = useId()
@@ -243,14 +251,17 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
     onSelection?.({ keepers: filters.keepers, services: filters.services })
   }, [filters.keepers, filters.services, onSelection])
   const later = useDeferredValue(filters)
-  const { results, counts, tools, total, directions } = useMemo(() => timelineOptions(rows, later), [rows, later])
+  const scopes = useMemo(() => scopeIndex(rows), [rows])
+  const { results, counts, tools, total, directions, hours } = useMemo(() => timelineOptions(rows, later), [rows, later])
   const shown = useMemo(() => results.slice(0, limit), [results, limit])
-  const lastFilter = useRef(later)
+  const lastChoice = useRef({ later, compact, openTools })
   useEffect(() => {
-    if (lastFilter.current === later) return
-    lastFilter.current = later
-    onFilter?.(shown.filter((row): row is TimelineCall => row.flow === 'tool'))
-  }, [later, shown, onFilter])
+    const prior = lastChoice.current
+    if (prior.later === later && prior.compact === compact && prior.openTools === openTools) return
+    lastChoice.current = { later, compact, openTools }
+    onFilter?.(shown.filter((row): row is TimelineCall =>
+      row.flow === 'tool' && (!compact || openTools.has(row.id))))
+  }, [later, compact, openTools, shown, onFilter])
   const remaining = results.length - shown.length
   useEffect(() => {
     if (remaining <= 0 || !next.current || typeof IntersectionObserver !== 'function') return
@@ -275,40 +286,52 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
       <${Icon} size=${16} aria-hidden="true" />${label} ${count > 0 && html`<b>${count}</b>`}
       <${ChevronDown} size=${14} aria-hidden="true" />
     </button>`
-  const optionIds = panel === 'keepers' ? keeperNames : Array.from(services.keys())
+  const optionIds = panel === 'keepers' ? keeperNames : panel === 'services' ? Array.from(services.keys()) : []
   const choices = optionIds.filter(id =>
     (id + (panel === 'services' ? services.get(id) : '')).toLowerCase().includes(needle.trim().toLowerCase()))
   const selected = panel === 'keepers' ? filters.keepers : filters.services
   const hasDates = !!(filters.from || filters.to)
+  const hasHour = filters.hour !== undefined
   const reversedDates = filters.from && filters.to && filters.from > filters.to
-  const active = filters.flow || filters.keepers?.length || filters.services?.length || hasDates || !!filters.outcome
+  const active = filters.flow || filters.keepers?.length || filters.services?.length || filters.scopes?.length || hasDates || hasHour || !!filters.outcome
   return html`
-    <div className="ct-view" ref=${start}>
+    <div className="ct-view" data-compact=${compact} ref=${start}>
       <div className="ct-controls" ref=${bar}>
         <div className="ct-title">
           <h2><${Clock3} size=${20} aria-hidden="true" />커넥터 타임라인</h2>
           <span className="ct-count" aria-live="polite">${results.length.toLocaleString()}건</span>
           <div className="ct-actions">${actions}</div>
         </div>
-        <div className="ct-flows" role="group" aria-label="활동 유형">
-          <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
-            전체 <small>${(directions.in + directions.out + directions.tool).toLocaleString()}</small>
-          </button>
-          ${choicesByFlow.map(({ id, label, Icon }) => html`
-            <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
-              onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
-              <${Icon} size=${15} aria-hidden="true" />${label} <small>${directions[id].toLocaleString()}</small>
-            </button>`)}
+        <div className="ct-display">
+          <div className="ct-flows" role="group" aria-label="활동 유형">
+            <button type="button" aria-label="전체 활동" aria-pressed=${!filters.flow} onClick=${() => patch({ flow: undefined })}>
+              전체 <small>${(directions.in + directions.out + directions.tool).toLocaleString()}</small>
+            </button>
+            ${choicesByFlow.map(({ id, label, Icon }) => html`
+              <button type="button" key=${id} aria-label=${label} aria-pressed=${filters.flow === id}
+                onClick=${() => patch({ flow: filters.flow === id ? undefined : id })}>
+                <${Icon} size=${15} aria-hidden="true" />${label} <small>${directions[id].toLocaleString()}</small>
+              </button>`)}
+          </div>
+          <div className="ct-density" role="group" aria-label="타임라인 표시 방식">
+            <button type="button" aria-pressed=${!compact} onClick=${() => setCompact(false)}>
+              <${PanelsTopLeft} size=${14} aria-hidden="true" /> 상세
+            </button>
+            <button type="button" aria-pressed=${compact} onClick=${() => setCompact(true)}>
+              <${List} size=${15} aria-hidden="true" /> 목록
+            </button>
+          </div>
         </div>
         <div className="ct-options">
           <label className="ct-search">
             <${Search} size=${16} aria-hidden="true" />
-            <input type="search" aria-label="Keeper, 서비스, 작업 검색" placeholder="Keeper, 서비스, 채널, 작업 검색"
+            <input type="search" aria-label="Keeper, 서비스, 작업 검색" placeholder="서비스, 채널, 프로젝트, 작업 검색"
               value=${filters.query ?? ''} onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ query: input(e) })} />
           </label>
           ${picker('keepers', 'Keeper', filters.keepers?.length ?? 0, Users)}
           ${picker('services', '서비스', filters.services?.length ?? 0, ListFilter)}
-          ${picker('date', '기간', Number(hasDates), Clock3)}
+          ${picker('scopes', '범위', filters.scopes?.length ?? 0, Layers3)}
+          ${picker('date', '기간', Number(hasDates) + Number(hasHour), Clock3)}
           <select aria-label="활동 상태" value=${filters.outcome ?? ''} onChange=${(e: ChangeEvent<HTMLSelectElement>) =>
             patch({ outcome: (input(e) || undefined) as RecordedToolOutcome | undefined })}>
             <option value="">모든 상태</option>
@@ -327,14 +350,14 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
         ${panel && html`<div className="ct-panel" id=${panelId}>
           <div className="ct-panel-head">
             ${panel === 'date' ? html`<strong>활동일</strong>` : html`
-              <input type="search" aria-label="필터 내 검색" value=${needle} placeholder=${panel === 'keepers' ? 'Keeper 찾기' : '서비스 찾기'}
+              <input type="search" aria-label="필터 내 검색" value=${needle} placeholder=${panel === 'keepers' ? 'Keeper 찾기' : panel === 'scopes' ? '워크스페이스, 프로젝트, 설치, Task 찾기' : '서비스 찾기'}
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => setNeedle(input(e))} />
             `}
             <button type="button" onClick=${() => {
-              if (panel === 'date') patch({ from: '', to: '' })
+              if (panel === 'date') patch({ from: '', to: '', hour: undefined })
               else patch({ [panel]: [] })
             }}>전체</button>
-            <button type="button" onClick=${close}>완료</button>
+            <button type="button" onClick=${() => { close(); returnTo.current?.focus() }}>완료</button>
           </div>
           ${panel === 'date' ? html`
             <div className="ct-dates">
@@ -348,6 +371,10 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
               <label>종료일<input type="date" aria-label="종료일" value=${filters.to ?? ''}
                 onChange=${(e: ChangeEvent<HTMLInputElement>) => patch({ to: input(e) })} /></label>
             </div>
+            <${HourPicker} counts=${hours} selected=${filters.hour} choose=${(hour?: number) => patch({ hour })} />
+          ` : panel === 'scopes' ? html`
+            <${ScopePicker} index=${scopes} services=${services} selected=${filters.scopes ?? []} needle=${needle}
+              toggle=${(key: string) => patch({ scopes: toggle(filters.scopes, key) })} />
           ` : html`
             <div className="ct-choices">
               ${choices.map(id => html`
@@ -366,6 +393,11 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
           <div className="ct-picked">
             ${filters.keepers?.map(name => chip('keeper:' + name, name, () => patch({ keepers: toggle(filters.keepers, name) })))}
             ${filters.services?.map(id => chip('service:' + id, services.get(id) ?? id, () => patch({ services: toggle(filters.services, id) })))}
+            ${filters.scopes?.map(id => {
+              const item = scopes.get(id)
+              return chip('scope:' + id, item ? scopeName(item.scope, services) : '선택한 범위', () => patch({ scopes: toggle(filters.scopes, id) }))
+            })}
+            ${filters.hour !== undefined && chip('hour', hourLabel(filters.hour), () => patch({ hour: undefined }))}
             ${filters.tool && chip('tool', tools.get(filters.tool) ?? filters.tool, () => patch({ tool: undefined }))}
             ${hasDates && chip('date', (filters.from || '처음') + ' – ' + (filters.to || '끝'), () => patch({ from: '', to: '' }))}
             ${filters.outcome && chip('outcome', outcomes[filters.outcome], () => patch({ outcome: undefined }))}
@@ -376,7 +408,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
       ${counts.size > 1 && html`
         <nav className="ct-services" aria-label="서비스별 활동">
           <button type="button" aria-pressed=${!filters.services?.length} onClick=${() => patch({ services: [] })}>
-            전체 <small>${total.toLocaleString()}</small>
+            모든 서비스 <small>${total.toLocaleString()}</small>
           </button>
           ${Array.from(counts, ([id, count]) => html`
             <button type="button" key=${id} data-provider=${id}
@@ -404,7 +436,7 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
           return html`<div key=${row.id}>
             ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}</h3>`}
-            <article className="ct-row" data-flow=${row.flow} aria-label=${(keeper ?? '워크스페이스') + ' · ' + label + ' · ' + row.operation}>
+            <article className="ct-row" data-flow=${row.flow} aria-label=${(keeper ?? '공용') + ' · ' + label + ' · ' + row.operation}>
               <div className="ct-line">
                 <time dateTime=${instant?.toISOString()} title=${instant?.toISOString()}>${instant ? clock.format(instant) : '—'}</time>
                 <button type="button" className="ct-service" data-provider=${connection.providerId} aria-label=${label + '만 보기'}
@@ -413,17 +445,22 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                 </button>
                 <span className="ct-operation" title=${row.flow === 'tool' ? row.entry.tool : undefined}>
                   ${row.flow !== 'tool' && html`<${row.flow === 'in' ? ArrowDownLeft : ArrowUpRight} size=${15} aria-hidden="true" />`}
-                  ${row.operation}
+                  ${row.flow !== 'tool' && row.receipt.service === 'webhook'
+                    ? html`<span className="sr-only">${row.operation}</span>` : row.operation}
                 </span>
-                ${keeper === null ? html`<span className="ct-scope">워크스페이스</span>` : html`
+                ${keeper === null ? html`<span className="ct-scope">공용</span>` : html`
                   <button type="button" className="ct-keeper" aria-label=${keeper + ' Keeper만 보기'}
                     onClick=${() => patch({ keepers: [keeper] })}>@<bdi>${keeper}</bdi></button>`}
                 ${row.flow === 'tool' && state?.kind !== 'on' && html`<small>${state?.kind === 'off' ? '현재 꺼짐' : '연결 상태 미확인'}</small>`}
-                ${row.flow !== 'tool' && row.receipt.service !== 'webhook' && row.receipt.tenantId && html`
-                  <span className="ct-scope">${row.receipt.service === 'slack' ? '워크스페이스' : '서버'} <bdi>${row.receipt.tenantId}</bdi></span>`}
+                ${row.scopes.map(scope => html`
+                  <button className="ct-ref" type="button" key=${scope.key} aria-label=${scopeName(scope, services) + ' 범위만 보기'}
+                    title=${scopeName(scope, services) + ' 범위만 보기'}
+                    onClick=${() => patch({ scopes: [scope.key] })}>
+                    <${scopeIcons[scope.group]} size=${14} aria-hidden="true" /><bdi>${scope.label}</bdi>
+                  </button>`)}
                 ${row.flow !== 'tool' && row.receipt.label && html`
                   <span className="ct-destination">
-                    ${row.receipt.service === 'webhook' ? html`<bdi>${row.receipt.installation}</bdi> / <bdi>${row.receipt.label}</bdi>`
+                    ${row.receipt.service === 'webhook' ? html`<bdi>${row.receipt.label}</bdi>`
                       : html`<bdi>#${row.receipt.label}</bdi>`}
                   </span>`}
                 <span className="ct-outcome" data-state=${outcome}>${status}</span>
@@ -446,10 +483,15 @@ export function ConnectorTimeline({ sources, rows, renderResult, notice, busy, i
                   <a className="ct-webhook-link" href=${'#' + addonSettingsPath(row.receipt.installation)}
                     aria-label=${'Webhook 설정 · ' + row.receipt.installation + ' / ' + row.receipt.label}>Webhook 설정</a>
                 `}
+                ${row.flow === 'tool' && row.scopes.some(s => s.group === 'task') && row.entry.task_id && html`
+                  <a className="ct-webhook-link" href=${'#' + entityPath(ROUTE.workTasks, row.entry.task_id)}>Task 열기</a>`}
+                ${compact && row.flow === 'tool' && html`
+                  <button type="button" className="ct-go" aria-expanded=${openTools.has(row.id)}
+                    onClick=${() => toggleTool(row.id)}>${openTools.has(row.id) ? '결과 닫기' : '결과 보기'}</button>`}
                 ${onKeeper && keeper !== null && html`<button type="button" className="ct-go" onClick=${() => onKeeper(keeper)}>대화 열기</button>`}
                 ${onService && row.flow === 'tool' && html`<button type="button" className="ct-go" onClick=${() => onService(row)}>서비스별 보기</button>`}
               </div>
-              ${row.flow === 'tool' && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
+              ${row.flow === 'tool' && (!compact || openTools.has(row.id)) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
               ${row.flow !== 'tool' && row.receipt.service === 'webhook' && row.receipt.receiptId && openReceipts.has(row.id) && html`
                 <${WebhookReceiptPanel} receiptId=${row.receipt.receiptId} />
               `}

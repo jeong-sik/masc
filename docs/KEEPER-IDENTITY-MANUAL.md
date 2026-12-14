@@ -171,6 +171,16 @@ or some rows were unreadable. The timeline then covers the returned Keepers.
   or service name on a result to narrow to that single choice. After picking
   several items, use **완료** to start at the first matching result. If one service
   has multiple operations, choose an operation to focus on it.
+- Use **범위** to follow selected workspaces, projects, Webhook installations
+  and Tasks together. A row matches any selected scope, then the other
+  filters narrow it further. Click a scope on a row to isolate it. Project
+  labels use explicit GitHub owner/repo, Sentry organization/project or
+  Atlassian cloud/project fields. Free text and result previews are never
+  searched for a project. **Task 열기** follows the recorded Task ID.
+- **목록** keeps results folded until you select **결과 보기**. **상세** brings
+  the cards back. **기간** includes a local hour chart. Selecting 09 shows
+  09:00 through 09:59 on each selected date. The bars cover loaded activity
+  matching the other filters and exclude rows without a timestamp.
 - Dates and ordering use the local time of the recorded tool call. Switch
   **최신순** to read oldest first. A document's edit date or message timestamp
   appears inside its card. A successful lookup can still report a failed
@@ -211,7 +221,7 @@ Use **도구 호출** to return to just the tool result cards.
 - Slack and Discord messages, ambient observations, replies and posts can
   appear even for Keepers without attached tools. Supported Telegram and
   iMessage paths also record activity. Webhooks with no assigned Keeper
-  appear under **워크스페이스** and drop out when you select a Keeper.
+  appear under **공용** and drop out when you select a Keeper.
 - **수신됨** means MASC admitted the event. **전송 확인** means the channel
   reported success or the webhook returned HTTP 2xx. Neither confirms that
   anyone read it or that downstream work finished. Check the destination

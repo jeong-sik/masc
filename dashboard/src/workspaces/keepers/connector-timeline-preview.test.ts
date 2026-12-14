@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests } from '../../core/auth'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { ConnectorTimeline } from './connector-timeline'
+import { connectorCalls, type TimelineCall, type TimelineSource } from './connector-timeline-model'
 import { timelinePageReader } from './connector-timeline-read'
 import { KeeperToolCallInspector } from './keeper-tool-call-inspector'
 
@@ -28,6 +30,47 @@ describe('Timeline output provenance', () => {
     cleanup()
     resetAuthStateForTests()
     vi.unstubAllGlobals()
+  })
+
+  it('releases folded reads to the requested result and keeps other expanded results alive', async () => {
+    vi.stubGlobal('IntersectionObserver', undefined)
+    const source: TimelineSource = { name: 'demo', ownership: { kind: 'operator' },
+      connections: [{ providerId: 'github', providerLabel: 'GitHub', state: { kind: 'on' } }] }
+    const rows = connectorCalls(source, Array.from({ length: 6 }, (_, i) => ({
+      ts: 10 - i, record_kind: 'tool_call', keeper: 'demo', tool: 'github_get_pr_info', execution_id: 'rev' + i,
+      duration_ms: 25, wire_outcome: 'ok', input: null, output: null,
+    })))
+    const scope = new AbortController()
+    const active = new Map<string, AbortSignal>()
+    const reader = timelinePageReader(scope.signal, async (_keeper, executionId, _bytes, signal) => {
+      if (!signal) throw new Error('Missing cancellation signal for a tool result')
+      active.set(executionId, signal)
+      if (executionId === 'rev5') {
+        const content = JSON.stringify({ number: 73, title: 'Selected', state: 'open' })
+        return { ok: true, value: { state: 'page', executionId, content, totalBytes: content.length,
+          recordedBytes: content.length, offset: 0, nextOffset: content.length, eof: true, encoding: 'utf-8', isError: false } }
+      }
+      await new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }))
+      return { ok: false, error: { kind: 'aborted', message: 'cancelled', retryable: false, status: null, code: null } }
+    })
+    const inspector = (row: TimelineCall) => html`<${KeeperToolCallInspector} entry=${row.entry} keeperName="demo"
+      ownership=${source.ownership} timelineRead=${reader.read} />`
+    const view = render(html`<${ConnectorTimeline} sources=${[source]} rows=${rows}
+      renderResult=${inspector} onFilter=${reader.focus} />`)
+    await waitFor(() => expect(active.has('rev0')).toBe(true))
+    const first = active.get('rev0')!
+    fireEvent.click(view.getByRole('button', { name: '목록' }))
+    expect(first.aborted).toBe(true)
+    const open = view.getAllByRole('button', { name: '결과 보기' })
+    fireEvent.click(open.at(-1)!)
+    await view.findByText('#73 · Selected')
+    fireEvent.click(open[0]!)
+    fireEvent.click(open[1]!)
+    await waitFor(() => expect(active.get('rev1')?.aborted).toBe(false))
+    fireEvent.click(view.getAllByRole('button', { name: '결과 닫기' })[0]!)
+    expect(active.get('rev0')?.aborted).toBe(true)
+    expect(active.get('rev1')?.aborted).toBe(false)
+    scope.abort()
   })
 
   it.each(['pending', 'unavailable'])('keeps the masked log preview while %s and replaces it after retry', async state => {

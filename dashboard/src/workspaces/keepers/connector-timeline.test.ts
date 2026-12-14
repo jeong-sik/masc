@@ -80,6 +80,37 @@ describe('Workspace connector activity', () => {
     expect(timelineOptions(rows, { services: ['slack'], query: 'conversations_history' }).results).toHaveLength(1)
   })
 
+  it('indexes task and project coordinates without indexing other arguments or preview text', () => {
+    const both = { ...source, connections: [github, { ...github, providerId: 'sentry', providerLabel: 'Sentry' }] }
+    const rows = connectorCalls(both, [
+      call(1, { input: { owner: 'acme', repo: 'web', query: 'private words' }, task_id: 'task-7' }),
+      call(2, { input: { owner: 'acme', repo: 'web-admin' }, task_id: 'task-7' }),
+      call(3, { tool: 'sentry_search_issues', input: { organizationSlug: 'acme', projectSlug: 'web' } }),
+      call(4, { input: { owner: 'bad/url', repo: 'web' }, output: 'private words' }),
+      call(5, { input: '{"owner":"acme","repo":"web"}' }),
+    ])
+    const project = rows[0]!.scopes[0]!
+    const task = rows[0]!.scopes[1]!
+    expect(project).toMatchObject({ group: 'project', label: 'acme/web' })
+    expect(filterCalls(rows, { scopes: [project.key] })).toEqual([rows[0]])
+    expect(filterCalls(rows, { scopes: [task.key] })).toEqual([rows[1], rows[0]])
+    expect(filterCalls(rows, { scopes: [project.key, rows[2]!.scopes[0]!.key] })).toEqual([rows[2], rows[0]])
+    expect(filterCalls(rows, { query: 'private words' })).toHaveLength(0)
+    expect(rows[3]?.scopes).toEqual([])
+    expect(rows[4]?.scopes).toEqual([])
+  })
+
+  it('filters the local hour including midnight across days and keeps the other hours available', () => {
+    const day = new Date(2026, 11, 10, 0, 0, 0).valueOf() / 1000
+    const rows = connectorCalls(source, [call(day - 1), call(day), call(day + 3600), call(day + 86400), call(0)])
+    const pick = timelineOptions(rows, { hour: 0 })
+    expect(pick.results).toEqual([rows[3], rows[1]])
+    expect(pick.hours[0]).toBe(2)
+    expect(pick.hours[1]).toBe(1)
+    expect(pick.hours[23]).toBe(1)
+    expect(filterCalls(rows, { hour: 0, to: '2026-12-10' })).toEqual([rows[1]])
+  })
+
   it('treats completion as a call outcome and uses the call timestamp in the viewer’s local calendar', () => {
     const day = new Date(2026, 11, 12, 0, 0, 0).getTime() / 1000
     const rows = connectorCalls(source, [

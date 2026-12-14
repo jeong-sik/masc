@@ -243,6 +243,17 @@ let test_person_side_table () =
               "person root absent before first lookup"
               false
               (Sys.file_exists person_root);
+            let config = Masc.Workspace.default_config base_path in
+            List.iter (fun name ->
+              Alcotest.(check bool)
+                "an agent delegation has no personal or unknown target status"
+                true
+                (Option.is_none (Masc.Keeper_tool_surface_ops.delegate_roster config name)))
+              [ "kp-alice"; "kp-unassigned"; "kp-ghost" ];
+            Alcotest.(check bool)
+              "comparing delegation targets did not prepare a personal account"
+              false
+              (Sys.file_exists person_root);
             (* Entrypoint 1: runtime_id_for_keeper ignores operator runtime.toml assignments & defaults. *)
             Alcotest.(check (option string))
               "assigned person keeper resolves authz runtime"

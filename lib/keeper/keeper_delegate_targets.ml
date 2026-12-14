@@ -71,18 +71,29 @@ let presence_fields = function
   | In_turn { age_s } -> [ "turn", `String "in_turn"; "turn_age_s", `Int age_s ]
 ;;
 
-let row_to_json = function
+let row_to_json ?roster = function
   | Available { name; presence; queue } ->
     let oldest =
       match queue.oldest_queued_age_s with
       | None -> []
       | Some age_s -> [ "oldest_queued_age_s", `Int age_s ]
     in
+    let status =
+      match roster with
+      | None -> []
+      | Some read ->
+        let reading =
+          match presence with
+          | Not_registered -> None
+          | Between_turns | In_turn _ -> read name
+        in
+        [ "roster", Option.value reading ~default:`Null ]
+    in
     `Assoc
       ([ "name", `String name ]
        @ presence_fields presence
        @ [ "queued_count", `Int queue.queued_count ]
-       @ oldest)
+       @ oldest @ status)
   | Unavailable { name; reason } ->
     `Assoc [ "name", `String name; "unavailable", `String (unavailable_to_string reason) ]
 ;;
@@ -105,28 +116,39 @@ let name_of_json = function
     Error "names must hold strings"
 ;;
 
-let names_of_args = function
-  | `Assoc [ ("names", `List (_ :: _ as items)) ] ->
-    List.fold_right
-      (fun item names ->
-         match names with
-         | Error _ as failed -> failed
-         | Ok names -> Result.map (fun name -> name :: names) (name_of_json item))
-      items
-      (Ok [])
-  | _ -> Error "keeper delegate targets requires exactly names, a non-empty list of Keeper names"
+(* Apply the tool schema's bounds before doing any lookup, including on
+   the Keeper dispatch path that calls this body directly. *)
+let request_of_args args =
+  let open Result.Syntax in
+  let names items include_roster =
+    let rec loop acc = function
+      | [] -> Ok (List.rev acc, include_roster)
+      | item :: rest ->
+        let* name = name_of_json item in
+        if List.mem name acc then Error "names must be distinct"
+        else loop (name :: acc) rest
+    in
+    if items = [] || List.compare_length_with items 16 > 0 then
+      Error "names must contain 1 to 16 Keeper names"
+    else loop [] items
+  in
+  match args with
+  | `Assoc [ "names", `List items ] -> names items false
+  | `Assoc [ "names", `List items; "include_roster", `Bool flag ]
+  | `Assoc [ "include_roster", `Bool flag; "names", `List items ] -> names items flag
+  | _ -> Error "expected names and optionally a boolean include_roster"
 ;;
 
-let body ~(config : Workspace.config) args =
-  match names_of_args args with
+let body ~(config : Workspace.config) ~read_roster args =
+  match request_of_args args with
   | Error detail -> invalid_input detail
-  | Ok names ->
+  | Ok (names, include_roster) ->
     let now = Time_compat.now () in
-    let rows =
-      List.map
-        (fun keeper_name ->
-           row_to_json (observe ~now ~base_path:config.Workspace.base_path ~keeper_name))
-        names
-    in
+    (* Capture the existing queue and turn facts before the optional reads
+       of persisted metadata can yield or take time. *)
+    let rows = List.map (fun keeper_name ->
+        observe ~now ~base_path:config.Workspace.base_path ~keeper_name) names in
+    let roster = if include_roster then Some read_roster else None in
+    let rows = List.map (row_to_json ?roster) rows in
     Keeper_types_profile.tool_result_ok_data (`Assoc [ "targets", `List rows ])
 ;;

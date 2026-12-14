@@ -320,6 +320,11 @@ val rate_limit_rest_sec : retry_after:float option -> float
 val assignment_walk_order :
   now:float -> walk:walk_start -> string -> (walk_order, assignment_refusal) result
 
+(** The next path or release for this resolved lane, with the same rotation
+    and quota ordering as {!assignment_walk_rest}. An empty lane gives [None]. *)
+val resolved_lane_walk_rest :
+  ?keeper_name:string -> now:float -> Runtime_lane.t -> walk_rest option
+
 (** A fresh walk of an assignment, ordered as a turn without a deferred suffix
     orders it: {!assignment_walk_order}'s head and its rest. When [keeper_name]
     is supplied, a [spread_by_keeper] lane rotates to that Keeper's entry

@@ -596,19 +596,24 @@ let assignment_walk_order ~now ~walk assignment_id =
   | `Missing -> Error Assignment_missing
 ;;
 
-(* An assignment the walk would refuse still names a path whose rest the
-   failure wait reads; it rests as its own single candidate. *)
-let assignment_walk_rest ?keeper_name ~now assignment_id =
+let resolved_lane_walk_rest ?keeper_name ~now lane =
   (* Whose walk it is only moves a failed attempt, and a failed attempt never
      rests (RFC-0458 §3.4), so [Every_mark_demotes] keeps rest semantics intact
      while [ordered_candidates_for] aligns the reported serving head with the
      Keeper's rotated entry candidate on a [spread_by_keeper] lane. *)
+  let starting_order = Runtime_lane.ordered_candidates_for ?keeper_name lane in
+  match quota_ordered_runtime_ids ~now ~walk:Every_mark_demotes starting_order with
+  | head :: later -> Some (walk_rest ~now ~head ~later)
+  | [] -> None
+;;
+
+(* An assignment the walk would refuse still names a path whose rest the
+   failure wait reads; it rests as its own single candidate. *)
+let assignment_walk_rest ?keeper_name ~now assignment_id =
   match Runtime.resolve_assignment assignment_id with
   | `Lane lane ->
-    let starting_order = Runtime_lane.ordered_candidates_for ?keeper_name lane in
-    (match quota_ordered_runtime_ids ~now ~walk:Every_mark_demotes starting_order with
-     | head :: later -> walk_rest ~now ~head ~later
-     | [] -> Walk_head_serving { runtime_id = assignment_id })
+    Option.value (resolved_lane_walk_rest ?keeper_name ~now lane)
+      ~default:(Walk_head_serving { runtime_id = assignment_id })
   | `Unavailable _ | `Missing ->
     Walk_head_serving { runtime_id = assignment_id }
 ;;

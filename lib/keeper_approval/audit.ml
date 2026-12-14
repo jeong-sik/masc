@@ -1443,7 +1443,7 @@ let list_recent_resolved
         Stdlib.Mutex.protect resolved_tail_cache_mu (fun () ->
           Hashtbl.find_opt resolved_tail_cache cache_key)
       in
-      let tail_result =
+      let tail_result : (int * float option * (float * Yojson.Safe.t) list, read_error) result =
         match cached with
         | Some entry when audit_dir_stamp_matches ~now:now_before ~base_dir entry.crt_stamp ->
           (match Eio_guard.execution_context () with
@@ -1456,9 +1456,10 @@ let list_recent_resolved
           (match Dated_jsonl.read_recent_result store scan_rows with
            | Error error ->
              Error
-               { stage = List_recent_resolved
-               ; detail = Dated_jsonl.read_error_to_string error
-               }
+               ({ stage = List_recent_resolved
+                ; detail = Dated_jsonl.read_error_to_string error
+                }
+                 : read_error)
            | Ok entries ->
              (match parsed_rows ~stage:List_recent_resolved entries with
               | Error _ as error -> error

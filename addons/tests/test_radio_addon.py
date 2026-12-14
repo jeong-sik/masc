@@ -2608,14 +2608,27 @@ models = ["runtime", "eleven_flash_v2_5"]
         self.assertEqual(shared.args[3], "cue")
         self.assertEqual(shared.kwargs["context"], {"channel": "main"})
 
-    async def test_prepared_wake_repeated_local_failures_can_still_switch_at_airtime(self):
+    async def _exhaust_local_panel_attempts(self):
         self.store.db.execute("UPDATE tracks SET seconds=3600 WHERE id=?", (self.track["id"],))
-        await self._question_during_music()
+        turn = await self._question_during_music()
         for _ in range(MAX_SIGNAL_ATTEMPTS):
             sid = await self._attempt_prepared_wake(7)
             self.now = self.store.db.execute("SELECT next_attempt_at FROM signals WHERE id=?", (sid,)).fetchone()[0]
         self.assertFalse(self.store.signal_pending(sid))
         self.assertLess(self.now, self.store.current_segment("main")["ends_at"])
+        return turn["panel_ask"]["ask_id"], sid
+
+    async def test_prepared_wake_withdrawal_retires_an_exhausted_local_reservation(self):
+        aid, sid = await self._exhaust_local_panel_attempts()
+        await self.air.panel_withdraw(actor="guest-c", ask_id=aid)
+        reason, = self.store.db.execute("SELECT terminal_error FROM signals WHERE id=?", (sid,)).fetchone()
+        self.assertEqual(reason, "panel_withdrawn")
+        await self._restart_for_panel(connected=False)
+        await self.finish_current()
+        self.assertEqual(await self._pump_invitations(), [])
+
+    async def test_prepared_wake_repeated_local_failures_can_still_switch_at_airtime(self):
+        await self._exhaust_local_panel_attempts()
         await self._restart_for_panel(connected=False)
         self.assertEqual(await self._pump_invitations(), [])
         await self.finish_current()

@@ -469,6 +469,15 @@ CREATE TABLE IF NOT EXISTS signals (
 );
 CREATE INDEX IF NOT EXISTS idx_signals_due ON signals(delivered_at, terminal_error, next_attempt_at, priority);
 CREATE INDEX IF NOT EXISTS idx_signals_coalesce ON signals(coalesce_key, delivered_at, terminal_error);
+-- A reservation can outlive the last preparation retry, so there may be
+-- no subsequent delivery attempt to observe a withdrawal or a decision.
+CREATE TRIGGER IF NOT EXISTS retire_panel_reservation AFTER UPDATE OF state ON panel_asks
+WHEN OLD.state='open' AND NEW.state<>'open'
+BEGIN
+    UPDATE signals SET terminal_error='panel_' || NEW.state
+    WHERE delivered_at IS NULL AND terminal_error IN ('panel_reserved', 'panel_waiting_for_air')
+      AND kind='radio_panel_ask' AND json_extract(payload_json, '$.ask_id')=NEW.id;
+END;
 """
 
 

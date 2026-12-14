@@ -123,7 +123,7 @@ let write_file path contents =
   close_out output
 ;;
 
-let with_direct_attempt ~base_path ~cli_path body =
+let with_direct_attempt ?admission_timeout_s ~base_path ~cli_path body =
   let runtime_path = Filename.concat base_path "runtime.toml" in
   write_file runtime_path (runtime_toml cli_path);
   (* #36066: the posture resolve reads the keeper's declaration before the
@@ -152,6 +152,11 @@ let with_direct_attempt ~base_path ~cli_path body =
                   | Runtime_execution.Codex_app_server config -> config
                   | Agent_core _ | Claude_code _ | Acp _ ->
                     fail "Codex runtime fixture did not resolve"
+                in
+                let config =
+                  match admission_timeout_s with
+                  | None -> config
+                  | Some timeout_s -> { config with Runtime_execution.timeout_s }
                 in
                 let attempt ?on_guidance_prepared ~system_prompt ~on_transmitted_model_input () =
                 Keeper_codex_runtime.run ~read_retained_media:None ~outbox_viewer:Keeper_client_tool_outbox.Unowned_only ?on_guidance_prepared
@@ -444,6 +449,37 @@ let test_core_checkpoint_survives_codex_guidance_failure () =
         Owner.begin_stopping owner |> require |> ignore))
 ;;
 
+(* An app-server that never answers [initialize] was never sent turn/start, so
+   the attempt is rejected before dispatch and a retained review may move to
+   its next slot (#59302). *)
+let test_admission_timeout_before_turn_start_is_pre_dispatch () =
+  let base_path = temp_workspace () in
+  Fun.protect
+    ~finally:(fun () -> cleanup_tree base_path)
+    (fun () ->
+       let cli_path = Filename.concat base_path "codex-silent.sh" in
+       write_file cli_path
+         "#!/bin/sh\ncase \"$1\" in --masc-warmup) exit 0 ;; esac\nIFS= read -r request\nexec sleep 30\n";
+       Unix.chmod cli_path 0o700;
+       let attempt =
+         with_direct_attempt ~admission_timeout_s:2.0 ~base_path ~cli_path
+           (fun ~sw:_ ~attempt ->
+              attempt ~system_prompt:"fixture instructions"
+                ~on_transmitted_model_input:(fun _ -> fail "a silent app-server took input") ())
+       in
+       let outcome = attempt.Keeper_codex_runtime.outcome in
+       (match outcome.result with
+        | Error (Agent_core.Error.Api (Llm_provider.Retry.Timeout _)) -> ()
+        | Error error -> fail (Agent_core.Error.to_string error)
+        | Ok _ -> fail "a silent app-server completed a turn");
+       check string "dispatch" "rejected_before_dispatch"
+         (match
+            Keeper_official_client_attempt.dispatch_evidence outcome ~finalized:outcome.result
+          with
+          | Keeper_attempt_dispatch.Rejected_before_dispatch -> "rejected_before_dispatch"
+          | Dispatched -> "dispatched"))
+;;
+
 let () =
   run
     "keeper_codex_blank_system_prompt"
@@ -460,6 +496,10 @@ let () =
             "non-blank system prompt reaches thread/start unchanged"
             `Quick
             test_non_blank_system_prompt_reaches_thread_start_unchanged
+        ; test_case
+            "admission timeout before turn/start is pre-dispatch"
+            `Quick
+            test_admission_timeout_before_turn_start_is_pre_dispatch
         ] )
     ]
 ;;

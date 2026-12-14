@@ -64,8 +64,9 @@ operator closes the stopped attempt and the server reviews the same submission
 again. This does not mark the Task done and does not write a verdict.
 
 1. If the stop came from a failure the walk now moves past (a Claude Code
-   start-up step that timed out, #59302), deploy that fix first. Otherwise the
-   new attempt can stop on the same slot again.
+   failure before the turn was written, or a Codex start-up time-out before
+   `turn/start`, #59302), deploy that fix first. Otherwise the new attempt can
+   stop on the same slot again.
 2. Read the Task's assignee and `verification_id`, and `backlog_version`, with
    `masc_operator_snapshot`. A stale version is refused as `Version mismatch (expected N, got M)`, where
    `M` is the current one.

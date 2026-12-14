@@ -708,6 +708,32 @@ let test_callback_completion_page_signals_opener_under_csp () =
   check Alcotest.bool "error page emits no script element" false
     (contains_sub ~sub:"<script" err_body)
 
+let test_listings_expose_client_group () =
+  let base_path = base_path () in
+  let find_row key id = function
+    | `List rows ->
+      List.find_opt (fun row -> member row key = Some (`String id)) rows
+    | _ -> None
+  in
+  let decls = Oauth.declarations_json ~base_path () in
+  let attached = Oauth.attached_tools_json ~base_path ~keeper:"alpha" () in
+  List.iter
+    (fun id ->
+      (match find_row "id" id decls with
+       | Some row ->
+         check (Alcotest.option Alcotest.string) (id ^ " declaration client_group")
+           (Some "google")
+           (match member row "client_group" with Some (`String s) -> Some s | _ -> None)
+       | None -> Alcotest.failf "%s missing from declarations_json" id);
+      match find_row "provider" id attached with
+      | Some row ->
+        check (Alcotest.option Alcotest.string) (id ^ " attached_tools client_group")
+          (Some "google")
+          (match member row "client_group" with Some (`String s) -> Some s | _ -> None)
+      | None -> Alcotest.failf "%s missing from attached_tools_json" id)
+    [ "googledrive"; "googledocs"; "googlesheets"; "googleslides"
+    ; "gmail"; "googlecalendar"; "googlecontacts"; "googlechat" ]
+
 let () =
   Alcotest.run "server_keeper_oauth_client"
     [ ( "recording an operator's own app",
@@ -747,5 +773,7 @@ let () =
             `Quick test_request_authority_keeps_local_callbacks_local;
           Alcotest.test_case "callback completion HTML emits CSP-safe opener signal and close"
             `Quick test_callback_completion_page_signals_opener_under_csp;
+          Alcotest.test_case "listings expose client_group for all 8 Google Workspace services"
+            `Quick test_listings_expose_client_group;
         ] );
     ]

@@ -23,9 +23,10 @@ import {
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { focusNavigationControl } from '../../lib/keyboard'
-import { connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath } from '../../routes/paths'
+import { connectorTimelinePath, keeperToolsPath, patchbayTriggersPath, ROUTE, settingsConnectorsPath, sharedStoragePath } from '../../routes/paths'
 import { useStreamRefresh } from '../provider-credentials/stream-refresh'
 import { DiscordConnectorSection, discordConfigInvalidReason, isDiscordDisabled } from './connector-discord-section'
+import { ConnectorOAuthSummary } from './connector-oauth-summary'
 import { isSimpleConnectorDisabled, SimpleConnectorSection } from './connector-simple-section'
 import { isSlackDisabled, slackConfigInvalidReason, SlackConnectorSection } from './connector-slack-section'
 import {
@@ -482,8 +483,12 @@ export function ConnectorsPanel({
           <a href=${'#' + connectorTimelinePath({ kind: 'service', service: activeTile.id, keeper: preselectedKeeper })}>
             ${activeTile.displayName} 활동
           </a>
+          <a href=${'#' + connectorTimelinePath()}>
+            커넥터 타임라인
+          </a>
         `}
         ${canManageWorkspaceContent(session) && html`
+          <a href=${'#' + sharedStoragePath()}>Google Workspace · 스토리지</a>
           <a href=${'#' + patchbayTriggersPath()}>Webhook·기기 연결</a>
         `}
         <a href=${'#' + (preselectedKeeper && keeperNames.includes(preselectedKeeper)
@@ -571,6 +576,13 @@ export function ConnectorsPanel({
                 </div>
               `}
       </div>
+
+      <${ConnectorOAuthSummary}
+        keeperNames=${keeperNames}
+        canAdmin=${canAdmin}
+        canManageStorage=${canManageWorkspaceContent(session)}
+        refreshNonce=${refreshNonce}
+      />
     </section>
   `
 }

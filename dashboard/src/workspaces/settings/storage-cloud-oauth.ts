@@ -22,6 +22,14 @@ import { html } from '../../lib/html'
 import { decodeOAuthClientSetup, type OAuthClientSetup } from '../../lib/oauth-client-setup'
 import { isRecord } from '../../lib/type-guards'
 import { GoogleDriveRoutes, type GoogleDriveFolder } from './storage-google-drive-routes'
+import {
+  decodeGoogleDriveQuota,
+  decodeGoogleWorkspaceSuiteRows,
+  GoogleDriveQuotaMeter,
+  GoogleWorkspaceSuiteStrip,
+  type GoogleDriveQuotaState,
+  type GoogleWorkspaceServiceRow,
+} from './storage-google-drive-quota'
 import { keeperToolsPath } from '../../routes/paths'
 import { DEFAULT_ACCOUNT } from '../../lib/oauth-account'
 
@@ -207,6 +215,9 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   const [keepers, setKeepers] = useState<readonly string[]>([])
   const [selectedKeeper, setSelectedKeeper] = useState<string>('')
   const [rows, setRows] = useState<readonly CloudOAuthRow[] | null>(null)
+  const [googleSuite, setGoogleSuite] = useState<readonly GoogleWorkspaceServiceRow[]>([])
+  const [driveQuota, setDriveQuota] = useState<GoogleDriveQuotaState>({ kind: 'idle' })
+  const [quotaRefreshing, setQuotaRefreshing] = useState(false)
   const [loading, setLoading] = useState(false)
   const [notice, setNotice] = useState<CloudOAuthNotice | null>(null)
 
@@ -220,6 +231,7 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
 
   const flowHandleRef = useRef<KeeperOAuthFlowHandle | null>(null)
   const readAbortRef = useRef<AbortController | null>(null)
+  const quotaAbortRef = useRef<AbortController | null>(null)
   const pendingRef = useRef(false)
   const selectedKeeperRef = useRef(selectedKeeper)
   selectedKeeperRef.current = selectedKeeper
@@ -243,6 +255,8 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
     if (!keepersRes.ok) {
       // Retain the last selection list for navigation only. No cards are usable.
       setRows(null)
+      setGoogleSuite([])
+      setDriveQuota({ kind: 'idle' })
       return
     }
 
@@ -268,16 +282,55 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
           setSelectedKeeper(targetKeeper)
         }
         setRows(decodeAttachedRows(attachedRes.value))
+        setGoogleSuite(decodeGoogleWorkspaceSuiteRows(attachedRes.value))
       } else {
         setRows(null)
+        setGoogleSuite([])
+        setDriveQuota({ kind: 'idle' })
       }
       return
     }
 
     if (declRes.ok) {
       setRows(decodeDeclarationRows(declRes.value))
+      setGoogleSuite([])
+      setDriveQuota({ kind: 'idle' })
     } else {
       setRows(null)
+      setGoogleSuite([])
+      setDriveQuota({ kind: 'idle' })
+    }
+  }, [])
+
+  const loadDriveQuota = useCallback(async (keeperName: string, refresh = false) => {
+    if (!canManageWorkspaceContent(authSession.peek()) || !keeperName) return
+    quotaAbortRef.current?.abort()
+    const ctrl = new AbortController()
+    quotaAbortRef.current = ctrl
+    const startEpoch = currentSessionEpoch()
+    if (refresh) {
+      setQuotaRefreshing(true)
+    } else {
+      setDriveQuota({ kind: 'loading' })
+    }
+    try {
+      const qs = new URLSearchParams({ keeper: keeperName })
+      if (refresh) qs.set('refresh', '1')
+      const res = await apiGet<unknown>(`/api/v1/keepers/oauth/google-drive-quota?${qs.toString()}`, {
+        signal: ctrl.signal,
+        timeoutMs: DEFAULT_GET_TIMEOUT_MS,
+      })
+      if (ctrl.signal.aborted || !isEpochCurrent(startEpoch)) return
+      if (res.ok) {
+        setDriveQuota({ kind: 'loaded', quota: decodeGoogleDriveQuota(res.value) })
+      } else {
+        setDriveQuota({ kind: 'loaded', quota: { kind: 'error', reason: res.error.message } })
+      }
+    } finally {
+      if (quotaAbortRef.current === ctrl) {
+        quotaAbortRef.current = null
+        setQuotaRefreshing(false)
+      }
     }
   }, [])
 
@@ -301,7 +354,13 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   useEffect(() => {
     stopActiveFlow()
     readAbortRef.current?.abort()
+    readAbortRef.current = null
+    quotaAbortRef.current?.abort()
+    quotaAbortRef.current = null
     setRows(null)
+    setGoogleSuite([])
+    setDriveQuota({ kind: 'idle' })
+    setQuotaRefreshing(false)
     setKeepers([])
     setSelectedKeeper('')
     selectedKeeperRef.current = ''
@@ -336,7 +395,28 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
   useEffect(() => () => {
     stopActiveFlow()
     readAbortRef.current?.abort()
+    readAbortRef.current = null
+    quotaAbortRef.current?.abort()
+    quotaAbortRef.current = null
   }, [stopActiveFlow])
+
+  const keeperValidForQuota = selectedKeeper !== '' && keepers.includes(selectedKeeper)
+  const driveAttachedForQuota = rows?.some(r => r.id === 'googledrive' && r.attached) ?? false
+
+  useEffect(() => {
+    if (!allowed || !keeperValidForQuota || !driveAttachedForQuota) {
+      quotaAbortRef.current?.abort()
+      quotaAbortRef.current = null
+      setDriveQuota({ kind: 'idle' })
+      setQuotaRefreshing(false)
+      return
+    }
+    void loadDriveQuota(selectedKeeper)
+    return () => {
+      quotaAbortRef.current?.abort()
+      quotaAbortRef.current = null
+    }
+  }, [allowed, epoch, identitySeq, selectedKeeper, keeperValidForQuota, driveAttachedForQuota, loadDriveQuota])
 
   const recovering = rows === null && selectedKeeper !== ''
   if (!allowed || (!rows?.length && !recovering && !notice && !activeFlow)) return null
@@ -350,26 +430,29 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
 
   const handleKeeperChange = (next: string) => {
     stopActiveFlow()
+    quotaAbortRef.current?.abort()
+    quotaAbortRef.current = null
     setActiveFlow(null)
     setConfirmDisconnectId(null)
     setNotice(null)
     setRows(null)
+    setGoogleSuite([])
+    setDriveQuota({ kind: 'idle' })
     setSelectedKeeper(next)
     selectedKeeperRef.current = next
     if (next) void loadSnapshot(next)
   }
 
-  const startOAuth = (row: CloudOAuthRow) => {
+  const startProviderOAuth = (providerId: string, providerLabel: string) => {
     if (!canManageWorkspaceContent(authSession.peek()) || !keeperValid || busy || pendingRef.current) return
-    if (row.problem || row.callbackProblem || row.appState.kind === 'problem' || row.appState.kind === 'unknown') return
     stopActiveFlow()
     setNotice(null)
     setAppEditorId(null)
     setConfirmDisconnectId(null)
     const handle = startKeeperOAuthPopupFlow({
       keeper: selectedKeeper,
-      provider: row.id,
-      providerLabel: row.label,
+      provider: providerId,
+      providerLabel,
       onUpdate: next => setActiveFlow(next),
       onSettled: succeeded => {
         flowHandleRef.current = null
@@ -379,6 +462,11 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
       },
     })
     flowHandleRef.current = handle
+  }
+
+  const startOAuth = (row: CloudOAuthRow) => {
+    if (row.problem || row.callbackProblem || row.appState.kind === 'problem' || row.appState.kind === 'unknown') return
+    startProviderOAuth(row.id, row.label)
   }
 
   const openAppEditor = (row: CloudOAuthRow) => {
@@ -620,8 +708,28 @@ export function StorageCloudOAuth({ googleDriveFolder }: { readonly googleDriveF
                 ? html`<${GoogleDriveRoutes} folder=${googleDriveFolder} actions=${oauthActions} />`
                 : html`<p className="storage-note">${meta.hint}</p>`}
 
+              ${row.id === 'googledrive' && row.attached && keeperValid && html`
+                <${GoogleDriveQuotaMeter}
+                  state=${driveQuota}
+                  refreshing=${quotaRefreshing}
+                  onRefresh=${() => void loadDriveQuota(selectedKeeper, true)}
+                />
+              `}
+
               ${row.alsoOn.length > 0 && html`
                 <p className="storage-note">다른 연결 Keeper: <code>${row.alsoOn.join(', ')}</code></p>
+              `}
+
+              ${row.id === 'googledrive' && keeperValid
+                && (row.attached || row.appState.kind === 'on_file' || googleSuite.some(s => s.attached || s.otherAccounts.length > 0))
+                && googleSuite.length > 0 && html`
+                <${GoogleWorkspaceSuiteStrip}
+                  keeper=${selectedKeeper}
+                  services=${googleSuite}
+                  driveAttached=${row.attached}
+                  busy=${busy}
+                  onConnect=${startProviderOAuth}
+                />
               `}
 
               ${row.otherAccounts.length > 0 && keeperValid && html`

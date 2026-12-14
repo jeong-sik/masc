@@ -1,9 +1,12 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
+import { IdentityMark } from '../../components/common/identity-mark'
 import { html } from '../../lib/html'
 import { ConnectorOutput } from './connector-result-cards'
 import { connectorResult } from './connector-results'
+import { callScopes } from './connector-timeline-scope'
+import type { KeeperToolCallEntry } from './types'
 
 const read = (tool: string, structuredContent: unknown, input?: unknown) =>
   connectorResult(tool, { resultType: 'complete', content: [], structuredContent }, input)
@@ -190,5 +193,47 @@ describe('Google Workspace reads', () => {
       .toMatchObject({ items: [{ title: 'Room' }] })
     expect(read('googlechat_get_notification_settings', { threadId: 'spaces/a/threads/1', followState: 'FOLLOWING' }))
       .toMatchObject({ items: [{ title: '스레드 알림', metadata: { status: 'FOLLOWING' } }] })
+  })
+
+  it('renders dedicated SVG glyphs for all 8 Google Workspace services and extracts timeline scopes', () => {
+    const allGoogle = [
+      'googledrive', 'googledocs', 'googlesheets', 'googleslides',
+      'gmail', 'googlecalendar', 'googlecontacts', 'googlechat',
+    ] as const
+    for (const id of allGoogle) {
+      const view = render(html`<${IdentityMark} providerId=${id} providerLabel=${id} />`)
+      expect(view.container.querySelector('svg path')).not.toBeNull()
+      view.unmount()
+    }
+
+    const baseEntry: KeeperToolCallEntry = {
+      ts: 1797266400,
+      record_kind: 'tool_call',
+      keeper: 'jeongsik-docs',
+      tool: 'googledrive_get_file_metadata',
+      duration_ms: 42,
+      wire_outcome: 'ok',
+      input: {},
+      output: '',
+    }
+    expect(callScopes('googledrive', baseEntry, { sharedDriveId: 'drv-1', fileId: 'file_9' }))
+      .toEqual(expect.arrayContaining([
+        expect.objectContaining({ group: 'tenant', label: 'drv-1', service: 'googledrive' }),
+        expect.objectContaining({ group: 'project', label: 'file_9', service: 'googledrive' }),
+      ]))
+    expect(callScopes('googledocs', baseEntry, { documentId: 'doc-42' }))
+      .toEqual([expect.objectContaining({ group: 'project', label: 'doc-42', service: 'googledocs' })])
+    expect(callScopes('googlesheets', baseEntry, { spreadsheetId: 'sheet-7' }))
+      .toEqual([expect.objectContaining({ group: 'project', label: 'sheet-7', service: 'googlesheets' })])
+    expect(callScopes('googleslides', baseEntry, { presentationId: 'deck-3' }))
+      .toEqual([expect.objectContaining({ group: 'project', label: 'deck-3', service: 'googleslides' })])
+    expect(callScopes('googlecalendar', baseEntry, { calendarId: 'yousleepwhen@gmail.com' }))
+      .toEqual([expect.objectContaining({ group: 'tenant', label: 'yousleepwhen@gmail.com', service: 'googlecalendar' })])
+    expect(callScopes('googlecalendar', baseEntry, { calendarId: 'en.korean#holiday@group.v.calendar.google.com' }))
+      .toEqual([expect.objectContaining({ group: 'tenant', label: 'en.korean#holiday@group.v.calendar.google.com', service: 'googlecalendar' })])
+    expect(callScopes('googlecalendar', baseEntry, { calendarId: 'alice+work@gmail.com' }))
+      .toEqual([expect.objectContaining({ group: 'tenant', label: 'alice+work@gmail.com', service: 'googlecalendar' })])
+    expect(callScopes('googlechat', baseEntry, { parent: 'spaces/AAAA1234' }))
+      .toEqual([expect.objectContaining({ group: 'tenant', label: 'AAAA1234', service: 'googlechat' })])
   })
 })

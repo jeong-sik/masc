@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { authSession, resetAuthStateForTests, resourceCache } from '../../core'
+import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
 import { html } from '../../lib/html'
 import { ROUTE, settingsConnectorsPath } from '../../routes/paths'
 import {
@@ -149,11 +150,13 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     resetAuthStateForTests()
     resetRouterForTests('/lanes')
     resetShellStateForTests()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
   })
 
   afterEach(() => {
     cleanup()
+    resetRelayEnvironmentForTest()
     resourceCache.clearAll()
     globalThis.fetch = originalFetch
     vi.restoreAllMocks()
@@ -1157,5 +1160,60 @@ describe('settings/connectors shell, routing, RBAC & shared contracts', () => {
     expect(invalidateSpy).toHaveBeenCalledWith(['gate_connector_changed'])
     expect(reads).toBe(previousReads)
     expect(shellToasts.peek()).toEqual(notices)
+  })
+
+  it('displays fleet-wide Google Workspace & OAuth MCP connectors under Settings -> Connectors', async () => {
+    authSession.value = makeSignedInSession({ role: 'admin' })
+    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url === '/api/v1/gate/connectors') {
+        return jsonResponse({ connectors: SAMPLE_CONNECTORS })
+      }
+      if (url === '/api/v1/gate/keepers') {
+        return jsonResponse({ keepers: [{ name: 'jeongsik-docs' }, { name: 'sangsu' }] })
+      }
+      if (url.startsWith('/graphql')) {
+        const parsed = new URL(url, 'http://localhost')
+        const query = parsed.searchParams.get('query') ?? String(init?.body ?? '')
+        if (query.includes('keeperIdentityConnections')) {
+          return jsonResponse({
+            data: {
+              keeperIdentityConnections: [
+                {
+                  keeper: 'jeongsik-docs',
+                  connections: [
+                    { providerId: 'googledrive', providerLabel: 'Google Drive', state: 'ON', detail: null },
+                    { providerId: 'googledocs', providerLabel: 'Google Docs', state: 'ON', detail: null },
+                    { providerId: 'gmail', providerLabel: 'Gmail', state: 'OFF', detail: null },
+                  ],
+                },
+                {
+                  keeper: 'sangsu',
+                  connections: [
+                    { providerId: 'googledrive', providerLabel: 'Google Drive', state: 'ON', detail: null },
+                    { providerId: 'github', providerLabel: 'GitHub', state: 'ON', detail: null },
+                  ],
+                },
+              ],
+            },
+          })
+        }
+        return jsonResponse({ data: {} })
+      }
+      return jsonResponse({ ok: true })
+    }) as typeof fetch
+
+    const view = render(
+      html`<${SettingsWorkspace} subroute="connectors" onNavigate=${vi.fn()} onInspect=${vi.fn()} />`,
+    )
+    const summary = await view.findByTestId('connector-oauth-summary')
+    await waitFor(() => expect(summary.textContent).toContain('Google Workspace 3/8'))
+    expect(summary.textContent).toContain('Google Drive')
+    expect(summary.textContent).toContain('연결 2명')
+    expect(summary.textContent).toContain('Google Docs')
+    expect(summary.textContent).toContain('Gmail')
+    expect(summary.textContent).toContain('일시 중지 1')
+    expect(summary.textContent).toContain('GitHub')
+    expect(within(summary).getByRole('link', { name: '클라우드 용량 보기' }).getAttribute('href')).toContain('/settings/storage')
   })
 })

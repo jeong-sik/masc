@@ -66,6 +66,21 @@ function atlassianScopes(args: Record<string, unknown>): ActivityScope[] {
   return scopes
 }
 
+// Google Calendar IDs may be "primary", plus-addressed emails, or holiday/group
+// addresses (e.g. en.korean#holiday@group.v.calendar.google.com). Reject
+// arbitrary text or secret values.
+function googleCalendarId(raw: unknown): string | null {
+  return typeof raw === 'string' && /^[\p{L}\p{N}_.@+#-]+$/u.test(raw) && raw !== '.' && raw !== '..'
+    && !isSecretJsonValue(raw) ? raw : null
+}
+
+// Google Chat space names take "spaces/<id>" (or bare "<id>").
+function googleChatSpace(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null
+  const trimmed = raw.startsWith('spaces/') ? raw.slice('spaces/'.length) : raw
+  return coordinate(trimmed)
+}
+
 export function callScopes(provider: string, entry: KeeperToolCallEntry, args: unknown = entry.input): ActivityScope[] {
   const scopes: ActivityScope[] = []
   if (isRecord(args)) {
@@ -86,6 +101,38 @@ export function callScopes(provider: string, entry: KeeperToolCallEntry, args: u
       case 'discord': {
         const id = coordinate(provider === 'slack' ? args.team_id : args.guild_id)
         if (id) scopes.push(activityScope('tenant', id, provider))
+        break
+      }
+      case 'googledrive': {
+        const sharedDrive = coordinate(args.sharedDriveId ?? args.driveId)
+        if (sharedDrive) scopes.push(activityScope('tenant', sharedDrive, provider))
+        const fileId = coordinate(args.fileId ?? args.folderId)
+        if (fileId) scopes.push(activityScope('project', fileId, provider))
+        break
+      }
+      case 'googledocs': {
+        const docId = coordinate(args.documentId ?? args.fileId)
+        if (docId) scopes.push(activityScope('project', docId, provider))
+        break
+      }
+      case 'googlesheets': {
+        const sheetId = coordinate(args.spreadsheetId ?? args.fileId)
+        if (sheetId) scopes.push(activityScope('project', sheetId, provider))
+        break
+      }
+      case 'googleslides': {
+        const presId = coordinate(args.presentationId ?? args.fileId)
+        if (presId) scopes.push(activityScope('project', presId, provider))
+        break
+      }
+      case 'googlecalendar': {
+        const calendarId = googleCalendarId(args.calendarId ?? args.calendar_id)
+        if (calendarId) scopes.push(activityScope('tenant', calendarId, provider))
+        break
+      }
+      case 'googlechat': {
+        const space = googleChatSpace(args.spaceName ?? args.space ?? args.parent)
+        if (space) scopes.push(activityScope('tenant', space, provider))
         break
       }
     }

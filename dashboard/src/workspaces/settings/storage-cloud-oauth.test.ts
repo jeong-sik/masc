@@ -71,6 +71,11 @@ function setupCloudOAuthHost() {
     folders: [] as unknown[],
     keepersFails: false,
     googleAppOnFile: false,
+    googleDriveAttached: false,
+    googleDriveQuotaPayload: null as Record<string, unknown> | null,
+    googleDriveQuotaStatus: 200,
+    googleDriveQuotaRequests: [] as string[],
+    googleSuiteRows: [] as MockProviderRow[],
     dropboxAttached: false,
     dropboxEnabled: true as boolean | undefined,
     dropboxOtherAccounts: [] as string[],
@@ -90,11 +95,13 @@ function setupCloudOAuthHost() {
     {
       provider: 'googledrive',
       provider_label: 'Google Drive',
-      attached: false,
+      attached: state.googleDriveAttached,
+      ...(state.googleDriveAttached ? { enabled: true, tools: ['search_files', 'read_file_content'] } : {}),
       also_on: ['composer'],
       app_state: state.googleAppOnFile ? { kind: 'on_file' } : { kind: 'none' },
       client_setup: GOOGLE_SETUP,
     },
+    ...state.googleSuiteRows,
     {
       provider: 'dropbox',
       provider_label: 'Dropbox',
@@ -180,6 +187,13 @@ function setupCloudOAuthHost() {
         providers: buildAttached(),
         callback: { url: CALLBACK_URL },
       })
+    }
+    if (url.pathname === '/api/v1/keepers/oauth/google-drive-quota') {
+      state.googleDriveQuotaRequests.push(url.pathname + url.search)
+      if (state.googleDriveQuotaPayload !== null) {
+        return jsonReply(state.googleDriveQuotaPayload, state.googleDriveQuotaStatus)
+      }
+      return jsonReply({ status: 'not_attached', keeper: url.searchParams.get('keeper'), account: 'default' })
     }
     if (url.pathname === '/api/v1/keepers/oauth/client' && init?.method === 'POST') {
       const body = JSON.parse(String(init.body)) as Record<string, unknown>
@@ -556,5 +570,93 @@ describe('Cloud Drive OAuth inside Settings -> Storage', () => {
     // Failing /api/v1/gate/keepers must fail closed instead of drawing declaration-only rows.
     server.keepersFails = true
     await expectHiddenAfterFailedRead('/api/v1/gate/keepers')
+  })
+
+  it('displays Google Drive 30 TiB cloud quota, refresh, unlimited/error states, and Google Workspace 8-service suite strip', async () => {
+    const server = setupCloudOAuthHost()
+    server.googleAppOnFile = true
+    server.googleDriveAttached = true
+    server.googleDriveQuotaPayload = {
+      status: 'ok',
+      keeper: 'sangsu',
+      account: 'default',
+      email: 'yousleepwhen@gmail.com',
+      display_name: 'You Sleep When',
+      usage_bytes: '177533083345',
+      limit_bytes: '32985348833280',
+      usage_in_drive_bytes: '121591883199',
+      usage_in_trash_bytes: '0',
+      unlimited: false,
+      observed_at: 1797266400,
+    }
+    server.googleSuiteRows = [
+      {
+        provider: 'googledocs',
+        provider_label: 'Google Docs',
+        attached: true,
+        enabled: true,
+        tools: ['read_doc', 'create_doc'],
+        also_on: ['composer'],
+        app_state: { kind: 'on_file' },
+      },
+      {
+        provider: 'gmail',
+        provider_label: 'Gmail',
+        attached: false,
+        also_on: [],
+        app_state: { kind: 'on_file' },
+      },
+    ]
+
+    const view = render(html`<${SharedStoragePanel} />`)
+    const meter = await view.findByTestId('google-drive-quota-meter')
+    expect(meter.textContent).toContain('165.3 GiB 사용 중')
+    expect(meter.textContent).toContain('30.0 TiB 전체')
+    expect(meter.textContent).toContain('사용률 0.5%')
+    expect(meter.textContent).toContain('yousleepwhen@gmail.com')
+    expect(meter.textContent).toContain('드라이브 113.2 GiB')
+
+    // Manual refresh sends refresh=1 and reflects unlimited plan payload cleanly.
+    server.googleDriveQuotaPayload = {
+      status: 'ok',
+      keeper: 'sangsu',
+      account: 'default',
+      email: 'corp@example.com',
+      usage_bytes: '1073741824',
+      limit_bytes: null,
+      unlimited: true,
+      observed_at: 1797266450,
+    }
+    fireEvent.click(within(meter).getByRole('button', { name: 'Google Drive 용량 새로고침' }))
+    await waitFor(() => expect(server.googleDriveQuotaRequests.some(u => u.includes('refresh=1'))).toBe(true))
+    expect(await view.findByText(/무제한 요금제/)).toBeTruthy()
+
+    // Google Workspace suite strip lists sibling services with status, timeline link, and 1-click connect.
+    const suite = view.getByTestId('google-workspace-suite')
+    expect(suite.textContent).toContain('연결됨 · 도구 2개')
+    expect(suite.textContent).toContain('Google Docs')
+    expect(suite.textContent).toContain('Gmail')
+    expect(within(suite).getByRole('button', { name: 'Gmail OAuth로 바로 연결' })).toBeTruthy()
+    expect(within(suite).getByRole('link', { name: '활동' }).getAttribute('href')).toContain('service=googledocs')
+    view.unmount()
+
+    // Quota API error and malformed finite limit both render explicit alert without fabricating 0 B or unlimited.
+    server.googleDriveQuotaPayload = {
+      status: 'ok',
+      keeper: 'sangsu',
+      account: 'default',
+      usage_bytes: '100',
+      limit_bytes: 'not-a-number',
+      unlimited: false,
+    }
+    const badLimitView = render(html`<${SharedStoragePanel} />`)
+    expect(await badLimitView.findByText(/Google Drive 전체 용량 바이트 값을 해석하지 못했습니다/)).toBeTruthy()
+    expect(badLimitView.queryByText(/무제한 요금제/)).toBeNull()
+    badLimitView.unmount()
+
+    server.googleDriveQuotaPayload = { status: 'error', keeper: 'sangsu', account: 'default', reason: 'HTTP 403' }
+    const errView = render(html`<${SharedStoragePanel} />`)
+    expect(await errView.findByText(/클라우드 용량을 불러오지 못했습니다: HTTP 403/)).toBeTruthy()
+    expect(errView.queryByTestId('google-drive-quota-meter')).toBeNull()
   })
 })

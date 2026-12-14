@@ -1027,6 +1027,271 @@ let test_a_login_starts_with_the_app_filed_for_its_account () =
     (authorizing_client "default")
 ;;
 
+let test_google_drive_quota_route_and_cache () =
+  with_disconnect_router
+  @@ fun ~base_path ~clock ~router ~headers ->
+  let config = workspace_config () in
+  let status_missing, _ =
+    dispatch_json ~meth:"GET" ~router ~headers
+      ~path:"/api/v1/keepers/oauth/google-drive-quota" ~body:"" ()
+  in
+  check int "missing keeper returns 400" 400 status_missing;
+  let status_bad_acct, _ =
+    dispatch_json ~meth:"GET" ~router ~headers
+      ~path:(Printf.sprintf "/api/v1/keepers/oauth/google-drive-quota?keeper=%s&account=Bad!" keeper)
+      ~body:"" ()
+  in
+  check int "malformed account returns 400" 400 status_bad_acct;
+  let status_unattached, body_unattached =
+    dispatch_json ~meth:"GET" ~router ~headers
+      ~path:(Printf.sprintf "/api/v1/keepers/oauth/google-drive-quota?keeper=%s" keeper)
+      ~body:"" ()
+  in
+  check int "unattached keeper returns 200" 200 status_unattached;
+  check bool "unattached keeper reports not_attached" true
+    (member body_unattached "status" = Some (`String "not_attached"));
+  let provider = provider_or_fail "googledrive" in
+  seed_attachment base_path provider;
+  let fetch_calls = ref 0 in
+  let seen_token = ref "" in
+  let fetch ~access_token =
+    incr fetch_calls;
+    seen_token := access_token;
+    Ok
+      ( 200
+      , {|{"storageQuota":{"limit":"32985348833280","usage":"177533083345","usageInDrive":"121591883199","usageInDriveTrash":"0"},"user":{"displayName":"You Sleep When","emailAddress":"yousleepwhen@gmail.com"}}|}
+      )
+  in
+  let transports =
+    { Masc.Keeper_identity_tools.mcp_post =
+        { Mcp_client.deadline_s = 60.
+        ; send = (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected mcp send")
+        }
+    ; endpoint_post = (fun _ -> Alcotest.fail "unexpected endpoint call")
+    ; token_post = (fun ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected token_post")
+    ; discover = Fake_provider.discover
+    }
+  in
+  let first =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~fetch ~clock ~config
+      ~keeper ~account:Keeper_oauth_account.default ~now:1000. ()
+  in
+  check int "first read hits fetch once" 1 !fetch_calls;
+  check string "fetch receives the seeded bearer token" "an-access-token" !seen_token;
+  check bool "status is ok" true (member first "status" = Some (`String "ok"));
+  check bool "30 TiB limit preserved as exact decimal string" true
+    (member first "limit_bytes" = Some (`String "32985348833280"));
+  check bool "usage preserved as exact decimal string" true
+    (member first "usage_bytes" = Some (`String "177533083345"));
+  check bool "email surfaced" true
+    (member first "email" = Some (`String "yousleepwhen@gmail.com"));
+  check bool "finite plan is not unlimited" true
+    (member first "unlimited" = Some (`Bool false));
+  let contains_token json =
+    let rendered = Yojson.Safe.to_string json in
+    let needle = "an-access-token" in
+    let rec has i =
+      i + String.length needle <= String.length rendered
+      && (String.equal (String.sub rendered i (String.length needle)) needle || has (i + 1))
+    in
+    has 0
+  in
+  check bool "bearer token never leaks into JSON" false (contains_token first);
+  let cached =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~fetch ~clock ~config
+      ~keeper ~account:Keeper_oauth_account.default ~now:1030. ()
+  in
+  check int "second read within 60s uses cache" 1 !fetch_calls;
+  check bool "cached payload stays ok" true (member cached "status" = Some (`String "ok"));
+  let forced =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~fetch ~refresh:true
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1035. ()
+  in
+  check int "refresh=true bypasses cache" 2 !fetch_calls;
+  check bool "refreshed payload stays ok" true (member forced "status" = Some (`String "ok"));
+  let unlimited =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~refresh:true
+      ~fetch:(fun ~access_token:_ ->
+        Ok (200, {|{"storageQuota":{"usage":"512"},"user":{"emailAddress":"corp@example.com"}}|}))
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1040. ()
+  in
+  check bool "missing limit marks unlimited=true" true
+    (member unlimited "unlimited" = Some (`Bool true));
+  check bool "missing limit emits null limit_bytes" true
+    (member unlimited "limit_bytes" = Some `Null);
+  let api_error =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~refresh:true
+      ~fetch:(fun ~access_token:_ ->
+        Ok (403, {|{"error":{"message":"Insufficient Permission"}}|}))
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1045. ()
+  in
+  check bool "HTTP 403 maps to status=error" true
+    (member api_error "status" = Some (`String "error"));
+  let malformed_limit =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~refresh:true
+      ~fetch:(fun ~access_token:_ ->
+        Ok (200, {|{"storageQuota":{"usage":"10","limit":"not-a-number"}}|}))
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1046. ()
+  in
+  check bool "malformed limit is rejected, never treated as unlimited" true
+    (member malformed_limit "status" = Some (`String "error"));
+  let zero_limit =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~refresh:true
+      ~fetch:(fun ~access_token:_ ->
+        Ok (200, {|{"storageQuota":{"usage":"0","limit":"0"}}|}))
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1047. ()
+  in
+  check bool "zero limit stays finite (unlimited=false)" true
+    (member zero_limit "unlimited" = Some (`Bool false)
+     && member zero_limit "limit_bytes" = Some (`String "0"));
+  (* Concurrent disconnect/retire during in-flight fetch must neither return
+     stale ok data nor poison the cache. *)
+  let superseded =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~refresh:true
+      ~fetch:(fun ~access_token:_ ->
+        (match
+           Keeper_oauth_pending.retire_scope
+             (Keeper_oauth_pending.for_base_path base_path)
+             ~keeper ~provider_id:"googledrive" ~account:Keeper_oauth_account.default
+             ~local_delete:(fun () -> Ok ())
+         with
+         | Ok () -> ()
+         | Error msg -> Alcotest.failf "retire_scope failed: %s" msg);
+        Ok
+          ( 200
+          , {|{"storageQuota":{"limit":"100","usage":"50"},"user":{"emailAddress":"old@example.com"}}|}
+          ))
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1048. ()
+  in
+  check bool "superseded in-flight fetch returns error instead of stale ok" true
+    (member superseded "status" = Some (`String "error"));
+  (* Re-fetch succeeds with current attachment and fills the cache. *)
+  let _ =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~fetch ~clock ~config
+      ~keeper ~account:Keeper_oauth_account.default ~now:1049. ()
+  in
+  let calls_before_disconnect = !fetch_calls in
+  let _ =
+    Server_keeper_oauth.disconnect ~transports ~clock ~config ~keeper
+      ~provider_id:"googledrive" ~account:Keeper_oauth_account.default ~now:1050. ()
+  in
+  let after_disconnect =
+    Server_keeper_oauth.google_drive_quota_json ~transports ~fetch ~clock ~config
+      ~keeper ~account:Keeper_oauth_account.default ~now:1051. ()
+  in
+  check bool "after disconnect quota returns not_attached" true
+    (member after_disconnect "status" = Some (`String "not_attached"));
+  (* Re-attaching within the 60s cache TTL must hit fetch again and serve the
+     new account instead of stale cached Account A data. *)
+  seed_attachment base_path provider;
+  let second_account_calls = ref 0 in
+  let after_reattach =
+    Server_keeper_oauth.google_drive_quota_json ~transports
+      ~fetch:(fun ~access_token:_ ->
+        incr second_account_calls;
+        Ok
+          ( 200
+          , {|{"storageQuota":{"limit":"2048","usage":"256"},"user":{"emailAddress":"fresh@example.com"}}|}
+          ))
+      ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:1052. ()
+  in
+  check int "previous fetch count stayed unchanged across disconnect" calls_before_disconnect !fetch_calls;
+  check int "re-attached account bypasses invalidated cache" 1 !second_account_calls;
+  check bool "re-attached account returns fresh email" true
+    (member after_reattach "email" = Some (`String "fresh@example.com"))
+;;
+
+let test_google_drive_quota_401_refreshes_and_rbac_enforced () =
+  let base_path = base_path () in
+  let previous_state = Server_auth.For_testing.snapshot_server_state () in
+  Fun.protect
+    ~finally:(fun () ->
+      Server_auth.For_testing.restore_server_state previous_state;
+      remove_tree base_path)
+    (fun () ->
+      Eio_main.run
+      @@ fun env ->
+      Fs_compat.set_fs (Eio.Stdenv.fs env);
+      Masc_test_rbac_fixture.with_fixture ~base_path ~operator_keepers:[ keeper ]
+      @@ fun fx ->
+      Eio.Switch.run
+      @@ fun _sw ->
+      let state = Masc.Mcp_server.For_testing.create_state ~base_path in
+      let config = Masc.Mcp_server.workspace_config state in
+      ignore (Masc.Workspace.init config ~agent_name:(Some "test"));
+      Server_auth.For_testing.restore_server_state (Some state);
+      let clock = Eio.Stdenv.clock env in
+      let router =
+        Server_keeper_oauth_http.add_routes ~clock (Http.Router.create ())
+      in
+      let worker_headers = Masc_test_rbac_fixture.worker_headers fx in
+      let worker_status, _ =
+        dispatch_response ~meth:"GET" ~router ~headers:worker_headers
+          ~path:(Printf.sprintf "/api/v1/keepers/oauth/google-drive-quota?keeper=%s" keeper)
+          ~body:"" ()
+      in
+      check int "non-admin worker receives 403" 403 worker_status;
+      (* Verify 401 -> force_refresh -> retry path using a bound operator app. *)
+      let provider = provider_or_fail "googledrive" in
+      let identity_dir = Filename.concat (Filename.concat base_path ".masc") "identity" in
+      (match
+         Keeper_oauth_client_store.save_app ~identity_dir ~provider
+           ~account:Keeper_oauth_account.default
+           { Keeper_oauth_client_store.App.client_id = "google-app-1"
+           ; client_secret = Some "secret-1"
+           ; scopes = []
+           }
+       with
+       | Ok () -> ()
+       | Error msg -> Alcotest.failf "save_app failed: %s" msg);
+      seed_attachment base_path provider;
+      (match
+         Keeper_oauth_client_store.save_binding
+           ~path:
+             (Masc.Keeper_identity_tools.client_binding_path ~base_path
+                ~keeper_name:keeper ~provider_id:"googledrive"
+                ~account:Keeper_oauth_account.default)
+           (Keeper_oauth_client_store.Bound_to_app
+              { client_id = "google-app-1"; app_account = Keeper_oauth_account.default })
+       with
+       | Ok () -> ()
+       | Error msg -> Alcotest.failf "save_binding failed: %s" msg);
+      let token_refresh_calls = ref 0 in
+      let transports =
+        { Masc.Keeper_identity_tools.mcp_post =
+            { Mcp_client.deadline_s = 60.
+            ; send = (fun ~deadline:_ ~url:_ ~headers:_ ~body:_ -> Alcotest.fail "unexpected mcp")
+            }
+        ; endpoint_post = (fun _ -> Alcotest.fail "unexpected endpoint")
+        ; token_post =
+            (fun ~url:_ ~headers:_ ~body:_ ->
+              incr token_refresh_calls;
+              Ok (200, {|{"access_token":"refreshed-access-token","expires_in":3600}|}))
+        ; discover = Fake_provider.discover
+        }
+      in
+      let seen_tokens = ref [] in
+      let answer =
+        Server_keeper_oauth.google_drive_quota_json ~transports ~refresh:true
+          ~fetch:(fun ~access_token ->
+            seen_tokens := !seen_tokens @ [ access_token ];
+            if String.equal access_token "an-access-token"
+            then Ok (401, {|{"error":{"message":"Invalid Credentials"}}|})
+            else
+              Ok
+                ( 200
+                , {|{"storageQuota":{"limit":"4096","usage":"1024"},"user":{"emailAddress":"retry@example.com"}}|}
+                ))
+          ~clock ~config ~keeper ~account:Keeper_oauth_account.default ~now:2000. ()
+      in
+      check int "401 triggers exactly one token refresh" 1 !token_refresh_calls;
+      check (list string) "fetches with stale token then refreshed token"
+        [ "an-access-token"; "refreshed-access-token" ] !seen_tokens;
+      check bool "retried fetch succeeds" true
+        (member answer "status" = Some (`String "ok")
+         && member answer "email" = Some (`String "retry@example.com")))
+;;
+
 let () =
   Alcotest.run "server_keeper_oauth_disconnect"
     [ ( "detaching a Keeper from a provider",
@@ -1059,5 +1324,9 @@ let () =
             test_a_gh_service_refuses_another_account_at_every_door;
           Alcotest.test_case "attempt status refuses a malformed account" `Quick
             test_attempt_status_refuses_a_malformed_account;
+          Alcotest.test_case "google drive quota route, 30 TiB parsing, cache, and invalidation"
+            `Quick test_google_drive_quota_route_and_cache;
+          Alcotest.test_case "google drive quota refreshes on 401 and enforces CanAdmin RBAC"
+            `Quick test_google_drive_quota_401_refreshes_and_rbac_enforced;
         ] );
     ]

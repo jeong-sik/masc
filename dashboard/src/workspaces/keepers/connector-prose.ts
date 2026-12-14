@@ -55,6 +55,13 @@ export function ConnectorCode({ source, language, firstLine }: {
   return html`<${HighlightedCodeBlock} source=${source} rawLang=${language} firstLine=${firstLine} />`
 }
 
+export function codeElement(element: Element, key: number) {
+  const code = element.childNodes.length === 1 ? element.querySelector(':scope > code') : null
+  const text = (code ?? element).textContent ?? ''
+  const lang = code?.className.match(/^language-([a-z0-9_:+.-]+)$/i)?.[1]?.toLowerCase() ?? ''
+  return html`<${ConnectorCode} key=${key} source=${text.replace(/\n$/, '')} language=${lang} />`
+}
+
 function prose(source: string, base: string | null, format: 'markdown' | 'html') {
   const markup = format === 'markdown' ? parser.parse(source, { async: false }) : source
   const fragment = document.createElement('template')
@@ -78,12 +85,7 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
       return html`<span key=${key} className="cp-check" role="img" aria-label=${done ? '완료' : '미완료'}
         data-done=${done}>${element.textContent}</span>`
     }
-    if (tag === 'pre') {
-      const code = element.childNodes.length === 1 ? element.querySelector(':scope > code') : null
-      const text = (code ?? element).textContent ?? ''
-      const lang = code?.className.match(/^language-([a-z0-9_:+.-]+)$/i)?.[1]?.toLowerCase() ?? ''
-      return html`<${ConnectorCode} key=${key} source=${text.replace(/\n$/, '')} language=${lang} />`
-    }
+    if (tag === 'pre') return codeElement(element, key)
     const children = Array.from(node.childNodes, build)
     if (tag === 'a') {
       const href = destination(element.getAttribute('href'), base)

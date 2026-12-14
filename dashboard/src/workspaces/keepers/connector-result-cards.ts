@@ -21,6 +21,7 @@ import { ConnectorReader } from './connector-reader'
 import { ConnectorWideView } from './connector-wide-view'
 import { columnNames, serviceName, type Clip, type Dimension, type Service, type ConnectorItem, type ConnectorResult } from './connector-model'
 import { ConnectorItemViews } from './connector-item-views'
+import { ConnectorProperties } from './connector-properties'
 import { ConnectorLetter } from './connector-letter'
 import { ConnectorAgenda } from './connector-agenda'
 import { ConnectorProse } from './connector-prose'
@@ -151,7 +152,8 @@ function cardMetadata(field: Dimension, value: string | undefined) {
   }
   // Numeric diagnostic levels can use different scales across editors.
   // Keep the source value and label the field only in the card view.
-  const label = field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
+  const label = field === 'parent' || field === 'subtasks' || field === 'approval' || field === 'due'
+    || field === 'endExclusive' || field === 'count' || field === 'users' || field === 'clips'
     || field === 'replies' || field === 'files' || field === 'comments' || field === 'version'
     || field === 'runNumber' || field === 'words' || field === 'sections' || field === 'views' || field === 'messages' || field === 'attachments'
     || ((field === 'level' || field === 'code') && /^\d+$/.test(value))
@@ -221,6 +223,7 @@ function Metadata({ item, fields }: { readonly item: ConnectorItem; readonly fie
           data-value=${field === 'status' || field === 'level' ? value : undefined}>
           ${Symbol && html`<${Symbol} size=${13} aria-hidden="true" />`}
           ${(field === 'firstSeen' || field === 'lastSeen') && html`<small>${columnNames[field]}</small>`}
+          ${item.kind === 'task' && field === 'start' && html`<small>시작</small>`}
           <bdi>${cardMetadata(field, value)}</bdi>
         </span>`
       })}
@@ -256,6 +259,8 @@ function ResultRow({ item, service, index }: {
           <${Metadata} item=${item} fields=${metadata} />
         `}
       </div>
+      ${!!item.properties?.length && html`<${ConnectorProperties} fields=${item.properties} />`}
+      ${item.missingBlocks && html`<small className="ck-missing">일부 블록이 결과에 포함되지 않았습니다.</small>`}
       ${item.preview && item.preview.kind !== 'video' && visual(item)}
       ${item.excerpt && !open && html`<p dir="auto">${item.excerpt}</p>`}
       ${item.bodyFormat && item.bodyText && !item.excerpt && html`<div className="cp-row">

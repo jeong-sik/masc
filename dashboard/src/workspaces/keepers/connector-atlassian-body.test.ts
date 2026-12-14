@@ -27,6 +27,31 @@ afterEach(() => {
 })
 
 describe('Atlassian body', () => {
+  it('preserves Jira code whitespace and shows both sides of an ADF patch', () => {
+    const view = showIssue({ type: 'doc', content: [
+      { type: 'codeBlock', attrs: { language: 'ts' }, content: [
+        { type: 'text', text: '  const value = ' }, { type: 'text', text: '2' },
+      ] },
+      { type: 'codeBlock', attrs: { language: 'diff' }, content: [
+        { type: 'text', text: '@@ -10 +10 @@\n-old\n+new' },
+      ] },
+    ] })
+    expect(view.container.querySelector('.rich-code-line')?.textContent).toBe('  const value = 2')
+    const split = view.getByRole('button', { name: '나란히 보기' })
+    fireEvent.click(split)
+    expect(split.getAttribute('aria-pressed')).toBe('true')
+    expect(view.container.textContent).toContain('old')
+    expect(view.container.textContent).toContain('new')
+  })
+
+  it('uses a Confluence fence as a language hint without reusing response CSS', () => {
+    const body = { format: 'markdown', text: '```diff\n@@ -1 +1 @@\n-a\n+b\n```\n\n<pre class="bad">Code</pre>' }
+    const view = render(html`<${AtlassianBody} body=${body} href=${null} />`)
+    expect(view.getByRole('button', { name: '나란히 보기' })).toBeTruthy()
+    expect(view.container.querySelector('.bad')).toBeNull()
+    expect(view.getByText('Code')).toBeTruthy()
+  })
+
   it('keeps DONE and TODO distinct without inventing a state for unknown ADF tasks', () => {
     const view = showIssue({ type: 'doc', content: [{
       type: 'taskList', content: ['DONE', 'TODO', 'OTHER'].map(state => ({

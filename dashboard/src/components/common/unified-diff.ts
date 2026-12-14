@@ -125,7 +125,10 @@ export function UnifiedDiffView(props: {
   readonly allowSplit?: boolean
 }) {
   const [split, setSplit] = useState(false)
-  const [wrapped, setWrapped] = useState(false)
+  const [wrapChoice, setWrapped] = useState<boolean>()
+  // Both sides should be visible immediately, including inside a narrow
+  // comment. Preserve a reader's explicit preference across mode changes.
+  const wrapped = wrapChoice ?? split
   const [copied, setCopied] = useState(false)
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
@@ -192,7 +195,7 @@ export function UnifiedDiffView(props: {
               className=${`rich-code-btn${wrapped ? ' is-active' : ''}`}
               aria-pressed=${wrapped ? 'true' : 'false'}
               data-testid="udiff-wrap-btn"
-              onClick=${() => setWrapped((cur) => !cur)}
+              onClick=${() => setWrapped(!wrapped)}
             >
               줄바꿈
             </button>

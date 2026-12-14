@@ -105,8 +105,9 @@
   border-radius: var(--radius-sm);
   margin-inline: 0;
 }
-.ca-body pre { padding: 12px; white-space: pre-wrap; background: var(--bg-2); border-radius: var(--radius-md); }
-.ca-body code { font: var(--fs-13) var(--font-mono); }
+.ca-body :is(.udiff-toolbar,.rich-code-toolbar) { flex-wrap: wrap; }
+.ca-body pre:not(.rich-code-pre,.udiff-pre) { padding: 12px; white-space: pre-wrap; background: var(--bg-2); border-radius: var(--radius-md); }
+.ca-body :not(pre) > code { font: var(--fs-13) var(--font-mono); }
 .ca-body table { border-collapse: collapse; min-width: 60%; }
 .ca-body :is(td,th) { border: 1px solid var(--line-1); padding: 5px 9px; text-align: start; }
 .ca-body th { background: var(--bg-2); }

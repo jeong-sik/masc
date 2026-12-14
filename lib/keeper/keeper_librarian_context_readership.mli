@@ -20,12 +20,14 @@ val with_meta :
 type withheld =
   | Board_source_unreadable
   | Event_source_undecodable
+  | Invalid_event_time
   | Invalid_verdict
   | Superseded_rejection
   | Rejection_authority_unavailable
 
 val check : reader -> Keeper_event_queue.stimulus -> (unit, withheld) result
-(** Board sources require effective readership. Verdicts require valid
+(** The entire event must have finite timestamps. Board sources
+    require effective readership. Verdicts require valid
     inputs, and a rejection also needs the current Task relation.
     [Rejection_authority_unavailable] is a failed read, so capture must
     not retire derived context from the incomplete observation. *)

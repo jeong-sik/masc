@@ -28,6 +28,7 @@ let capture ~base_path ~keepers_dir ~keeper_name =
   let note = function
     | Readership.Board_source_unreadable -> withhold board_source_withheld
     | Event_source_undecodable -> withhold undecodable_source_withheld
+    | Invalid_event_time -> withhold "Nonfinite event timestamp"
     | Invalid_verdict -> withhold "Invalid Task verdict"
     | Superseded_rejection -> withhold "Superseded Task rejection"
     | Rejection_authority_unavailable ->

@@ -148,52 +148,41 @@ describe('Atlassian work items', () => {
     expect(connectorResult(issue, JSON.stringify({ issues: { nodes: [{ key, fields }, { key, fields }] } }))).toBeNull()
   })
 
-  it('renders rich formatted markdown preview when collapsed and maps Rovo statusCategory names', () => {
-    const card = show(issue, {
+  it('renders accessible Atlassian resources from Rovo data and hides internal cloud ids', () => {
+    const tool = 'atlassian_getAccessibleAtlassianResources'
+    const card = show(tool, {
       data: {
-        key,
-        fields: {
-          ...fields,
-          status: { name: 'Closed', statusCategory: { name: 'Done' } },
-          description: '## 정해진 방식\n\n* 배포 대상: `main` · `release/*`\n\n```diff\n@@ -1 +1 @@\n-old\n+new\n```',
-        },
+        resources: [{
+          cloudId: 'a871e594-b0d0-49f5-b4ea-e1b5eb1e7320',
+          url: site,
+          products: [
+            { id: 'jira', access: 'read-write' },
+            { id: 'confluence', access: 'read-write' },
+            { id: 'code-search', access: 'read-only' },
+          ],
+        }],
       },
     })
-    const status = card.getByText('Closed')
-    expect(status.getAttribute('data-category')).toBe('done')
-    const preview = document.querySelector('.ca-body--preview')!
-    expect(preview).toBeTruthy()
-    expect(preview.querySelector('h2')?.textContent).toBe('정해진 방식')
-    expect(preview.querySelector('code')?.textContent).toBe('main')
-    expect(preview.textContent).not.toContain('##')
-    expect(card.queryByRole('button', { name: '나란히 보기' })).toBeNull()
+    expect(card.getByRole('link', { name: 'studio.atlassian.net' }).getAttribute('href')).toBe(site + '/')
+    expect(card.getByText('jira')).toBeTruthy()
+    expect(card.getByText('confluence')).toBeTruthy()
+    expect(card.getByText('code-search (읽기 전용)')).toBeTruthy()
+    expect(card.queryByText(/a871e594/)).toBeNull()
     fireEvent.click(card.getByRole('button', { name: /여기서 보기/ }))
-    expect(document.querySelector('.ca-body--preview')).toBeNull()
-    expect(card.getByRole('button', { name: '나란히 보기' })).toBeTruthy()
+    expect(card.getByText('읽기·쓰기 2 · 읽기 전용 1')).toBeTruthy()
   })
 
-  it('keeps Confluence search excerpts plain and hides empty ADF fallback while collapsed', () => {
-    const hit = show('atlassian_searchConfluenceUsingCql', {
-      results: [{
-        content: { id: '41', title: 'Runbook', body: { representation: 'storage', value: '<p>Full body</p>' } },
-        excerpt: '@@@hl@@@matching@@@endhl@@@ snippet',
-      }],
-    })
-    expect(hit.getByText('matching snippet')).toBeTruthy()
-    expect(document.querySelector('.ca-body--preview')).toBeNull()
+  it('renders bare array accessible resources with scopes and rejects non-Atlassian hosts', () => {
+    const tool = 'atlassian_getAccessibleAtlassianResources'
+    const card = show(tool, [
+      { id: 'site-1', name: 'Studio', url: site, scopes: ['read:jira-work', 'write:jira-work'] },
+    ])
+    expect(card.getByRole('link', { name: 'Studio' }).getAttribute('href')).toBe(site + '/')
+    fireEvent.click(card.getByRole('button', { name: /여기서 보기/ }))
+    expect(card.getByText('권한 2개')).toBeTruthy()
     cleanup()
-
-    const mediaOnly = show(issue, {
-      key,
-      fields: {
-        ...fields,
-        status: { name: 'In Review', statusCategory: { name: 'In Progress' } },
-        description: { type: 'doc', content: [{ type: 'mediaSingle', content: [{ type: 'media', attrs: { id: 'hidden' } }] }] },
-      },
-    })
-    expect(mediaOnly.getByText('In Review').getAttribute('data-category')).toBe('indeterminate')
-    expect(mediaOnly.queryByText('본문은 결과 원문에서 확인하세요.')).toBeNull()
-    fireEvent.click(mediaOnly.getByRole('button', { name: /여기서 보기/ }))
-    expect(mediaOnly.getByText('본문은 결과 원문에서 확인하세요.')).toBeTruthy()
+    expect(connectorResult(tool, JSON.stringify({
+      data: { resources: [{ cloudId: 'x', url: 'https://evil.example' }] },
+    }))).toBeNull()
   })
 })

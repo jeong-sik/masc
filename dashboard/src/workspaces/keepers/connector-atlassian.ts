@@ -8,6 +8,7 @@ import {
 } from './connector-model'
 
 const reads = [
+  ...operations('atlassian', ['getAccessibleAtlassianResources'], 'Atlassian 사이트 목록', collection('resources', accessibleResource)),
   ...operations('atlassian', ['searchConfluenceUsingCql', 'searchConfluence'], 'Confluence 검색', pageSearch),
   ...operations('atlassian', ['getConfluencePage'], 'Confluence 페이지', pageDetail),
   ...operations('atlassian', ['getConfluenceContent'], 'Confluence 콘텐츠', pageDetail),
@@ -91,7 +92,7 @@ export function atlassianArgs(input: unknown) {
 // Rovo may send issue coordinates and the selected response format
 // beside data. Only these named companions belong to a nested result.
 export function rovoData(outer: Row, name: string) {
-  if (['results', 'issues', 'id', 'key', 'content', 'comments', 'values'].some(key => Object.hasOwn(outer, key))) return null
+  if (['results', 'issues', 'id', 'key', 'content', 'comments', 'values', 'resources'].some(key => Object.hasOwn(outer, key))) return null
   const data = asRecord(outer.data)
   const companions: Row = {}
   for (const field of ['_links', 'issueKey', 'issueId', 'issue', 'appliedContentFormat']) {
@@ -455,5 +456,54 @@ function reference(row: Row): ConnectorItem | null {
     kind: 'reference', title, href, people,
     metadata: meta({ type: row.type, author: people[0]?.name, updated: date(metadata?.updatedAt) }),
     excerpt: asString(row.text) ?? asString(row.excerpt),
+  }
+}
+
+function resourceProducts(raw: unknown): { readonly tags: string[]; readonly access?: string } {
+  if (!Array.isArray(raw)) return { tags: [] }
+  const seen = new Set<string>()
+  const tags: string[] = []
+  let readWrite = 0
+  let readOnly = 0
+  for (const entry of raw) {
+    const product = asRecord(entry)
+    if (!product || hasError(product)) continue
+    const id = asString(product.id) ?? asString(product.name)
+    if (!id || id === '[REDACTED]' || isSecretJsonValue(id)) continue
+    const access = asString(product.access)
+    if (access === 'read-write') readWrite++
+    else if (access === 'read-only') readOnly++
+    const label = access === 'read-only' ? `${id} (읽기 전용)` : id
+    if (seen.has(label)) continue
+    seen.add(label)
+    tags.push(label)
+  }
+  const parts: string[] = []
+  if (readWrite > 0) parts.push(`읽기·쓰기 ${readWrite}`)
+  if (readOnly > 0) parts.push(`읽기 전용 ${readOnly}`)
+  return { tags, access: parts.length ? parts.join(' · ') : undefined }
+}
+
+function accessibleResource(row: Row): ConnectorItem | null {
+  const href = atlassianLink(row.url)
+  if (!href) return null
+  const name = asString(row.name)
+  const title = (name && name !== '[REDACTED]' && !isSecretJsonValue(name) ? name : undefined)
+    ?? new URL(href).hostname
+  const { tags, access } = resourceProducts(row.products)
+  const scopes = Array.isArray(row.scopes)
+    ? row.scopes.filter(scope => typeof scope === 'string' && scope.trim()
+      && scope !== '[REDACTED]' && !isSecretJsonValue(scope)).length
+    : 0
+  return {
+    kind: 'reference',
+    title,
+    href,
+    tags,
+    metadata: meta({
+      type: '사이트',
+      access: access ?? (scopes > 0 ? `권한 ${scopes}개` : undefined),
+      count: tags.length > 0 ? String(tags.length) : undefined,
+    }),
   }
 }

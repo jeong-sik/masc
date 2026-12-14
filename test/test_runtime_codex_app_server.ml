@@ -245,9 +245,15 @@ let warm_fresh_executable path =
     wait ()
 ;;
 
-let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(close_after_injection = false) ?(inject_items = false) ?(model_pages = []) ?(model_pages_before_thread = false) ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
+let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(stall_before_turn = false) ?stall_read_bytes ?partial_capture_path ?(close_after_injection = false) ?(inject_items = false) ?(model_pages = []) ?(model_pages_before_thread = false) ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
     ?(terminal_line_delay_start_index = 0) ?(line_delays = []) ?before_final_stdin_drain_s
     ?pipe_holder_s lines =
+  (* [stall_read_bytes] and [partial_capture_path] come as a pair: the
+     fixture reads exactly that many stdin bytes into the capture file, then
+     stalls (see [stall_before_turn] below). *)
+  (match stall_read_bytes, partial_capture_path with
+   | Some _, Some _ | None, None -> ()
+   | _ -> invalid_arg "stall_read_bytes and partial_capture_path must be given together");
   let path = Filename.temp_file "masc-codex-app-server-" ".sh" in
   let output = open_out_bin path in
   let read_request ?(expect_version = false) () =
@@ -291,6 +297,20 @@ let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(
   if close_before_turn then output_string output "exec 0<&-\n";
   output_string output ("printf '%s\\n' " ^ shell_quote (List.nth lines 2) ^ "\n");
   if close_before_turn then output_string output "exit 62\n";
+  (* Unlike [close_before_turn] above (stdin closed, so the write fails at
+     once with EPIPE), a stall keeps stdin open but stops reading: a
+     turn/start larger than the pipe buffer blocks inside the client's
+     admission-bounded write. With [stall_read_bytes] the fixture first
+     drains exactly that many bytes to [partial_capture_path] -- proof the
+     client really wrote that far -- and only then stalls. *)
+  (match stall_read_bytes, partial_capture_path with
+   | Some count, Some capture ->
+     output_string output
+       (Printf.sprintf "head -c %d > %s\n" count (shell_quote capture));
+     output_string output "exec sleep 5\n"
+   | None, None ->
+     if stall_before_turn then output_string output "exec sleep 5\n"
+   | _ -> assert false);
   capture_request ();
   if not model_pages_before_thread then List.iter (fun page ->
     output_string output ("printf '%s\\n' " ^ shell_quote page ^ "\n");
@@ -353,12 +373,15 @@ let fixture_script ?(await_dynamic_tools = true) ?(close_before_turn = false) ?(
   path
 ;;
 
-let with_fixture ?await_dynamic_tools ?close_before_turn ?close_after_injection ?inject_items ?model_pages ?model_pages_before_thread ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
+let with_fixture ?await_dynamic_tools ?close_before_turn ?stall_before_turn ?stall_read_bytes ?partial_capture_path ?close_after_injection ?inject_items ?model_pages ?model_pages_before_thread ?capture_path ?initial_line_delay_s ?terminal_line_delay_s
     ?terminal_line_delay_start_index ?line_delays ?before_final_stdin_drain_s ?pipe_holder_s lines f =
   let path =
     fixture_script
       ?await_dynamic_tools
       ?close_before_turn
+      ?stall_before_turn
+      ?stall_read_bytes
+      ?partial_capture_path
       ?close_after_injection
       ?inject_items
       ?model_pages
@@ -1910,6 +1933,86 @@ let test_prompt_transmission_boundary ?(worker_pool = false) () =
     | Error (Runtime_codex_app_server.Protocol_error { stage = "prompt sent callback"; _ }) -> ()
     | Error error -> fail (Runtime_codex_app_server.error_to_string error)
     | Ok _ -> fail "observation failure silently continued")
+;;
+
+(* The stalled-write prompt must dwarf the pipe buffer (64KiB on Linux,
+   less elsewhere) and leave the writer blocked after the fixture's partial
+   read: [partial_read_bytes] went out, the rest did not. 1_100_000 bytes
+   satisfies both on every platform this suite runs on. [0.3s] is this
+   file's admission-timeout convention (see the admission cases below). *)
+let stalled_turn_prompt_bytes = 1_100_000
+
+let partial_read_bytes = 100_000
+
+(* A turn/start larger than the pipe buffer, written to an app-server that
+   answered thread/start, drains only [partial_read_bytes] bytes, then
+   neither reads nor exits: the client's admission-bounded write expires
+   mid-payload. That is an input-write failure, never a pre-turn [Timeout],
+   so the turn is not reported as "never sent" and a retained review does
+   not rotate on it (#59302, #59514). The byte count in the partial capture
+   is what separates this from a failure before any write (an invalid-UTF-8
+   refusal names the same [Turn_input_write_failed] with 0 bytes sent):
+   the fixture could only record [partial_read_bytes] bytes if the client
+   really wrote that far before blocking. *)
+let test_stalled_turn_write_is_not_a_pre_turn_timeout () =
+  let reported = ref [] in
+  let partial_capture_path = Filename.temp_file "masc-codex-partial-" ".bin" in
+  Fun.protect ~finally:(fun () -> Sys.remove partial_capture_path) (fun () ->
+    with_fixture ~stall_read_bytes:partial_read_bytes ~partial_capture_path
+      [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
+      (fun path ->
+        let result =
+          run_fixture ~prompt:(String.make stalled_turn_prompt_bytes 'x')
+            ~admission_timeout_s:0.3
+            ~on_context_submission:(fun method_ -> reported := method_ :: !reported)
+            path
+        in
+        match result with
+        | Error (Runtime_codex_app_server.Turn_input_write_failed _ as error) ->
+          check bool "stalled write keeps the transport-uncertain phase" true
+            (Keeper_codex_runtime.For_testing.recovery_failure_of_client_error error
+             = Keeper_official_client_session_store.Transport_interrupted)
+        | Error (Runtime_codex_app_server.Timeout { seconds; _ } as error) ->
+          fail (Printf.sprintf "stalled write surfaced as a %.3fs timeout: %s" seconds
+                  (Runtime_codex_app_server.error_to_string error))
+        | Error error -> fail (Runtime_codex_app_server.error_to_string error)
+        | Ok _ -> fail "stalled turn input completed");
+    (* [head -c] leaves exactly [partial_read_bytes] bytes iff the client
+       wrote at least that far; a pre-write failure leaves an empty file. *)
+    check int "turn/start was partially written before the stall" partial_read_bytes
+      (Unix.stat partial_capture_path).Unix.st_size;
+    check bool "stalled turn write is never reported as a submission" false
+      (List.mem Runtime_codex_app_server.Turn_start !reported))
+;;
+
+(* The turn/start submission catch re-raises [Eio.Time.Timeout] unchanged:
+   the [.mli] contract of [with_idle_timeout] is that a timeout raised by
+   [f] itself keeps its identity and stays caller-owned, so it must never
+   be wrapped as [Turn_input_write_failed]. Raising it from the
+   [on_context_submission] callback -- which runs inside that catch --
+   pins the re-raise arm: deleting it turns this case's expected exception
+   into a [Turn_input_write_failed] error result. *)
+let test_turn_start_eio_timeout_keeps_its_identity () =
+  with_fixture
+    [ init_result; account_chatgpt; thread_result; turn_result; item_completed; turn_completed ]
+    (fun path ->
+      try
+        let result =
+          run_fixture
+            ~on_context_submission:(fun method_ ->
+              if method_ = Runtime_codex_app_server.Turn_start
+              then raise Eio.Time.Timeout)
+            path
+        in
+        (match result with
+         | Error error ->
+           fail
+             (Printf.sprintf
+                "Eio.Time.Timeout from the submission callback must propagate, \
+                 not surface as an error result: %s"
+                (Runtime_codex_app_server.error_to_string error))
+         | Ok _ -> fail "Eio.Time.Timeout from the submission callback was swallowed")
+      with Eio.Time.Timeout -> ())
 ;;
 
 let test_context_frame_callback () =
@@ -9322,6 +9425,10 @@ let () =
             (fun () -> test_prompt_transmission_boundary ())
         ; test_case "worker encoded prompt transmission boundary" `Quick
             (fun () -> test_prompt_transmission_boundary ~worker_pool:true ())
+        ; test_case "stalled turn write is an input-write failure, not a pre-turn timeout" `Quick
+            test_stalled_turn_write_is_not_a_pre_turn_timeout
+        ; test_case "turn/start Eio timeout keeps its identity through the submission catch" `Quick
+            test_turn_start_eio_timeout_keeps_its_identity
         ; test_case
             "probe stops before thread"
             `Quick

@@ -56,6 +56,22 @@ let test_payment_reset_survives_http_classification () =
        { retry_class = KFR.Hard_quota KFR.Payment_refused; retry_after = Some 7. })
     (Agent_core.Error.Api api)
 
+let test_quota_envelope_keeps_its_http_source () =
+  let body = {|{"error":{"code":"key_limit_exceeded","message":"402"}}|} in
+  List.iter (fun (status, source) ->
+    let error = Agent_core.Error.Api
+        (Llm_provider.Retry.classify_error ~retry_after_header:None ~status ~body) in
+    let label = Printf.sprintf "typed quota on HTTP %d" status in
+    Alcotest.(check bool) label true (KFR.hard_quota_source error = Some source);
+    check_route label
+      (KFR.Retry_after_observed { retry_class = KFR.Hard_quota source; retry_after = None })
+      error)
+    [ 400, KFR.Provider_quota_refused
+    ; 402, KFR.Payment_refused
+    ; 403, KFR.Provider_quota_refused
+    ; 422, KFR.Provider_quota_refused
+    ]
+
 let test_api_overloaded_is_provider_capacity () =
   check_route
     "a 529 overload is the provider's capacity, not MASC's (#38061)"
@@ -1161,6 +1177,8 @@ let () =
     ; ( "api"
       , [ Alcotest.test_case "rate limited hint" `Quick test_api_rate_limited_threads_hint
         ; Alcotest.test_case "payment reset" `Quick test_payment_reset_survives_http_classification
+        ; Alcotest.test_case "structured quotas keep their source" `Quick
+            test_quota_envelope_keeps_its_http_source
         ; Alcotest.test_case
             "quota prose stays rate limited"
             `Quick

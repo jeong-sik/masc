@@ -233,9 +233,8 @@ let observe_http_error ~now ~candidate ~quota_scope error =
      | None ->
        (match Llm_provider.Retry.classify_refusal ~status:code ~body ~retry_after_header with
         | Llm_provider.Retry.RateLimited {retry_after; _} -> note (Rate_limited {retry_after})
-        | Llm_provider.Retry.PaymentRequired _ ->
-          hard_quota Runtime_quota_window.Payment_refused (Llm_provider.Retry.resolve_retry_after
-            ~body:(Llm_provider.Http_client.refusal_body_text body) ~header:retry_after_header)
+        | Llm_provider.Retry.PaymentRequired { status; retry_after; _ } ->
+          hard_quota (Keeper_runtime_failure_route.http_quota_source ~status) retry_after
         | Llm_provider.Retry.Overloaded _ | Llm_provider.Retry.ServerError _
         | Llm_provider.Retry.AuthError _ | Llm_provider.Retry.AuthorizationError _
         | Llm_provider.Retry.InvalidRequest _ | Llm_provider.Retry.NotFound _

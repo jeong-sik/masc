@@ -344,6 +344,9 @@ let test_http_payment_records_account_and_provider_reset env () =
           (Runtime_quota_window.scope_equal scope (runtime_scope secondary));
         check bool "HTTP 402 records the shared account fact" true
           (Runtime_quota_window.is_exhausted ~scope:(runtime_scope secondary) ~now:after);
+        (match Runtime_quota_window.spent ~scope ~now:after with
+         | Some { cause = Refused Payment_refused; _ } -> ()
+         | _ -> fail "HTTP 402 lost its payment source");
         (match retry_after,Runtime_quota_window.active_until ~scope ~now:after with
          | None,None -> ()
          | Some seconds,Some reset ->
@@ -364,6 +367,37 @@ let test_http_payment_records_account_and_provider_reset env () =
            check (list string) "and walks neither" [] (walked ordered));
         check int "one actual HTTP generation refusal" 1 (Atomic.get server.posts)))
     [None;Some 3600.0]
+
+let test_http_structured_403_records_quota env () =
+  let body = {|{"error":{"code":"key_limit_exceeded","message":"402"}}|} in
+  with_http_observation_fixture env
+    (Exact_output_fixture.Reply_with (fun _ _ -> `Forbidden, body))
+    (fun ~server resolved ->
+      let result = execute_first_slot env resolved
+        ~validate:(fun _ -> Agent_core.Exact_output.Accept ()) in
+      let check_quota result =
+        Lane.observe ~resolved result;
+        let scope = runtime_scope secondary in
+        match Runtime_quota_window.spent ~scope ~now:(Unix.gettimeofday ()) with
+        | Some { cause = Refused Provider_quota_refused; rest = Observed_until _ } -> ()
+        | _ -> fail "a structured 403 should record provider quota"
+      in
+      check_quota result;
+      (* The transport promotes structured 403 to a typed Hard_quota.
+         Also exercise a direct refusal with the same dispatch evidence. *)
+      Runtime_quota_window.reset_for_testing ();
+      let module Exact = Agent_core.Exact_output in
+      (match result with
+       | Error (Exact.Flow_execution_terminal
+           { cause = Exact.Flow_exact_execution_failed { candidate; cause; evidence }
+           ; prior_rejections }) ->
+         let cause = { cause with Exact.cause = Exact.Provider_response_refused
+           { refusal = Exact.Payment_required; http_status = 403; retry_after_s = None } } in
+         check_quota (Error (Exact.Flow_execution_terminal
+           { cause = Exact.Flow_exact_execution_failed { candidate; cause; evidence }
+           ; prior_rejections }))
+       | _ -> fail "expected an HTTP failure receipt");
+      check int "one HTTP refusal" 1 (Atomic.get server.posts))
 
 let test_http_answer_clears_undated_account_before_semantic_validation env () =
   List.iter (fun (reject,stated_reset) ->
@@ -483,6 +517,8 @@ let () =
       "HTTP account observations", [
         test_case "actual payment refusal records account and provider reset" `Quick
           (test_http_payment_records_account_and_provider_reset env);
+        test_case "structured HTTP 403 records provider quota" `Quick
+          (test_http_structured_403_records_quota env);
         test_case "actual answer clears undated quota before semantic validation" `Quick
           (test_http_answer_clears_undated_account_before_semantic_validation env);
         test_case "typed quota port respects actual generation dispatch receipts" `Quick

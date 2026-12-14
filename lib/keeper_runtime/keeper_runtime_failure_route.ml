@@ -71,9 +71,13 @@ type route =
       ; waiting_on : string
       }
 
+let http_quota_source ~status =
+  if status = 402 then Payment_refused else Provider_quota_refused
+
 let hard_quota_source (err : Agent_core.Error.t) =
   match err with
-  | Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired _) -> Some Payment_refused
+  | Agent_core.Error.Api (Llm_provider.Retry.PaymentRequired { status; _ }) ->
+    Some (http_quota_source ~status)
   | Agent_core.Error.Provider (Llm_provider.Error.HardQuota _) -> Some Provider_quota_refused
   | Agent_core.Error.Api (Llm_provider.Retry.RateLimited _)
   | Agent_core.Error.Api (Llm_provider.Retry.Overloaded _)
@@ -301,7 +305,11 @@ let route_of_api_error (api : Llm_provider.Retry.api_error) =
   match Llm_provider.Candidate_fault.of_api_error api with
   | Llm_provider.Candidate_fault.Binding Credential -> rotate Auth_failed
   | Llm_provider.Candidate_fault.Binding Account_access -> rotate Authorization_refused
-  | Llm_provider.Candidate_fault.Binding Account -> observe (Hard_quota Payment_refused)
+  | Llm_provider.Candidate_fault.Binding Account ->
+    (* Account ownership alone does not prove an HTTP 402. *)
+    (match hard_quota_source (Agent_core.Error.Api api) with
+     | Some source -> observe (Hard_quota source)
+     | None -> exhaust Contract_violation)
   | Llm_provider.Candidate_fault.Binding Model_absent ->
     rotate Model_unavailable
   | Llm_provider.Candidate_fault.Binding Rate_limit -> observe Rate_limited

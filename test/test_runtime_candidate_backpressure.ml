@@ -324,6 +324,37 @@ let test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota () =
       (Runtime_quota_window.active_until ~scope:quota_scope ~now))
 ;;
 
+let test_http_quota_observations_distinguish_payment () =
+  let module Window = Runtime_quota_window in
+  let candidate =
+    Runtime_candidate_backpressure.create_candidate
+      ~binding:(Runtime_candidate_backpressure.Http_binding_unavailable "quota-fixture")
+  in
+  let scope = Window.scope_of_credential ~provider_id:"quota-fixture" None in
+  let check code expected retry_after_header =
+    Window.reset_for_testing ();
+    let now = Unix.gettimeofday () in
+    let body = Llm_provider.Http_client.Received {|{"error":{"code":"key_limit_exceeded"}}|} in
+    Runtime_candidate_standing.observe_http_error ~now ~candidate ~quota_scope:scope
+      (Llm_provider.Http_client.HttpError { code; body; retry_after_header });
+    match Window.spent ~scope ~now with
+    | Some { cause = Window.Refused source; rest } ->
+      Alcotest.(check bool) "quota source" true (source = expected);
+      (match rest, retry_after_header with
+       | Window.Observed_until _, None -> ()
+       | Window.Reset_stated at, Some delay ->
+         Alcotest.(check (float 0.001)) "provider release" (now +. delay) at
+       | Window.Observed_until _, Some _ | Window.Reset_stated _, None ->
+         Alcotest.fail "changed a stated wait into an observation or vice versa")
+    | Some { cause = Window.Usage_read; _ } | None -> Alcotest.fail "missing HTTP refusal"
+  in
+  Fun.protect ~finally:Window.reset_for_testing (fun () ->
+    List.iter (fun wait ->
+      check 402 Window.Payment_refused wait;
+      List.iter (fun code -> check code Window.Provider_quota_refused wait) [400; 403; 422])
+      [None; Some 60.])
+;;
+
 let () =
   Alcotest.run "runtime_candidate_backpressure"
     [ ( "candidate backpressure"
@@ -361,6 +392,8 @@ let () =
             test_a_zero_second_hint_holds_the_rate_limit_until_success
         ; Alcotest.test_case "HTTP 429 budget-exhausted promotes to account hard quota (#58306)" `Quick
             test_observe_http_error_promotes_429_budget_exhausted_to_hard_quota
+        ; Alcotest.test_case "only HTTP 402 records a payment refusal" `Quick
+            test_http_quota_observations_distinguish_payment
         ] )
     ]
 ;;

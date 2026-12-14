@@ -27,11 +27,15 @@
     [HardQuota] constructors. Rate-limit messages and status prose are never
     reclassified. *)
 
-(** Which typed constructor refused for an account's quota or balance. *)
+(** Which account fact the typed refusal reports. *)
 type hard_quota_source =
-  | Payment_refused  (** the typed [PaymentRequired]: an HTTP 402 *)
+  | Payment_refused  (** an HTTP 402 payment refusal *)
   | Provider_quota_refused
-      (** the provider's typed [HardQuota], e.g. a spent usage window *)
+      (** a structured account quota, e.g. a spent usage window *)
+
+val http_quota_source : status:int -> hard_quota_source
+(** For a refusal already classified as a hard quota, only status 402
+    establishes a payment refusal. This does not classify arbitrary responses. *)
 
 (** Typed class of the observed retryable provider/runtime failure. *)
 type retry_class =
@@ -67,10 +71,9 @@ type retry_class =
           ([Candidate_fault.Local_admission]) *)
 
 val hard_quota_source : Agent_core.Error.t -> hard_quota_source option
-(** Which typed constructor carried a hard quota; [None] for every other
-    error. Free-form messages and numeric status codes are ignored. A
-    payment refusal names no usage window, so the Keeper walk reads usage only
-    after [Provider_quota_refused]. *)
+(** [None] for errors outside the typed hard-quota family. Within it the
+    original HTTP status distinguishes payment from a structured quota.
+    Only [Provider_quota_refused] can call for a usage read. *)
 
 val core_error_is_hard_quota : Agent_core.Error.t -> bool
 (** True only for the typed [PaymentRequired] and provider [HardQuota]

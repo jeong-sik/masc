@@ -29,8 +29,8 @@ type binding_fact =
           constructor that split had to be re-derived from the raw error,
           a second table beside this one (#38975, task-1773). *)
   | Account
-      (** HTTP 402. This account cannot pay. The next candidate may bill a
-          different account; the same quota scope sees this fact together. *)
+      (** HTTP 402 or a structured account quota. The next candidate may bill
+          a different account. The same quota scope sees this fact together. *)
   | Model_absent
       (** HTTP 404. This candidate has no such model. The next candidate may
           have it. *)

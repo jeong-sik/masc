@@ -441,6 +441,51 @@ let test_exact_source_retraction_preserves_and_reconsiders () =
    cannot confirm settled, so the stored references stay different from the
    pending ones. The queue pass compares against what it was shown instead,
    so the same capture makes no second model call. *)
+let test_mixed_pocket_after_restart () = with_store @@ fun base_path ->
+  let module Pass = Keeper_working_context_pass in
+  let module Readership = Keeper_librarian_context_readership in
+  let module Q = Keeper_event_queue in
+  let keepers_dir = Config_dir_resolver.keepers_dir_for_base_path ~base_path in
+  Fs_compat.mkdir_p keepers_dir;
+  let keeper_name = "mixed-verdict" in
+  let row : Q.task_outcome =
+    {to_task_id="task-legacy"; to_verification_id="approval"; to_producer=" " ^ keeper_name;
+     to_authority=Masc_domain.Human_operator {operator_id="judge"}} in
+  let hidden : Context.source = {reference="event:legacy";
+    content=Q.stimulus_to_yojson {post_id=Q.task_outcome_post_id row; payload=Task_outcome row;
+                                  urgency=Low; arrived_at=1.}} in
+  let live = source "chat:revision:1" "first" and other = source "chat:revision:2" "other" in
+  let store = Context.commit ~keepers_dir ~keeper_id:keeper_name in
+  let original = ok (store ~expected_version:None ~sources:[hidden;live;other]
+    [pocket [hidden.reference;live.reference] "obsolete mixed summary" ["stale"];
+     pocket [other.reference] "independent" []]) in
+  let project snapshot =
+    let visible, _ = Readership.shown (Readership.reader ~base_path ~keeper_name) snapshot in
+    input [live;other] (Some visible) in
+  let needed = Pass.needed ~keepers_dir ~keeper_name in
+  let before = project original in
+  check int "independent pocket still visible" 1 (List.length (Option.get before.previous).pockets);
+  check bool "cold pass recovers the uncovered reference" true (needed before);
+  Pass.remember ~keepers_dir ~keeper_name before (Context.version original);
+  check bool "same-version observation cannot hide a missing pocket" true (needed before);
+  (* Retraction removes the old source, but the surviving text may still
+     describe it. Do not expose it as an independent context. *)
+  let partial = match Context.retract_sources ~keepers_dir ~keeper_id:keeper_name
+      ~expected_version:(Context.version original)
+      ~expected_snapshot_sha256:(Context.snapshot_sha256 original)
+      ~source_references:[hidden.reference] with
+    | Ok snapshot -> snapshot | Error _ -> fail "retraction failed" in
+  let after = project partial in
+  check int "partial text cannot be recalled" 1 (List.length (Option.get after.previous).pockets);
+  check bool "survivor still needs a pass" true (needed after);
+  let repaired = ok (store ~observed_sources:after.sources
+    ~expected_version:(Some (Context.version partial)) ~sources:[live]
+    [pocket [live.reference] "independently reviewed" []]) in
+  Pass.remember ~keepers_dir ~keeper_name after (Context.version repaired);
+  let final = project repaired in
+  check int "both independent pockets visible" 2 (List.length (Option.get final.previous).pockets);
+  check bool "repaired coverage needs no repeat" false (needed final)
+
 let test_unchanged_capture_needs_no_second_queue_pass () = with_store @@ fun keepers_dir ->
   let module Pass = Keeper_working_context_pass in
   let keeper_name = "unchanged-capture" in
@@ -703,4 +748,5 @@ let () =
     test_case "partial observation, source settlement and stale CAS" `Quick test_partial_observation_and_cas;
     test_case "partial groups preserve coverage without oscillation" `Quick test_partial_group_keeps_coverage;
     test_case "ambiguous or missing references rejected" `Quick test_duplicate_and_missing_source_rejected;
+    test_case "recover a mixed pocket after restart or partial retraction" `Quick test_mixed_pocket_after_restart;
     test_case "unchanged capture needs no second queue pass" `Quick test_unchanged_capture_needs_no_second_queue_pass]]

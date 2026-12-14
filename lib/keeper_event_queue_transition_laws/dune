@@ -1,7 +1,7 @@
 (include_subdirs no)
 
-;; Pure Rocq-extracted laws for Keeper event queue transition legality
-;; (proofs/event_queue_transition/EventQueueTransitionLaws.v).
+;; Extracted Keeper queue transitions and working-context projection.
+;; The suite registry names the proof sources for both modules.
 
 (library
  (name masc_keeper_event_queue_transition_laws)

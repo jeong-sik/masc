@@ -39,6 +39,7 @@ val shown :
   Keeper_librarian_context.snapshot * withheld list
 (** The snapshot without the event sources that may not be shown and without
     every pocket that names one of them. A pocket is one merged text and can
-    hold any of its sources, so it is shown whole or not at all. The stored
+    hold any prior source, so a partially retracted pocket is withheld
+    until rewritten. Independently readable sources remain available. The stored
     snapshot is not changed. The list has one entry for each withheld source,
     in stored order. *)

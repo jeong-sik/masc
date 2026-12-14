@@ -48,6 +48,23 @@
 - Settings → Storage now offers one-touch connection cards for server-detected iCloud Drive, Dropbox, Google Drive, OneDrive, and local shared folders, an optional custom name/subfolder form, and two-step revision-checked folder disconnection directly in the Dashboard (#59320).
 - Radio operators can run the station separately from MASC. The clock, queue and listeners stay up when MASC restarts, and a replacement controller can reconnect to the same station (#59317).
 - `masc_keeper_delegate_targets` accepts `include_roster=true` to show each registered operator Keeper's short status and runtime wait alongside its turn and queue. The default stays queue-only (#59353).
+- Browse recorded GitHub patches by filename, compare old and new lines side by side, and copy a selected diff (#59291).
+- Read a GitHub README, issue, PR or comment with Markdown formatting, code highlighting and expandable diffs in the dashboard (#59292).
+- Compare the two strings submitted to Keeper Edit side by side, and switch Markdown file previews between source and formatted views in chat (#59295).
+- Read calendar invitations, guest responses, and meeting details on the connector timeline. All-day ranges show the final included date (#59300).
+- Radio can now ask a directly connected panel guest for a reply while a song is playing. A reviewed question stays private until approved, and its answer can air only after that question. The guest still accepts, declines or withdraws each turn (#59305).
+- Listeners can adjust the host, guests, music and station announcements independently in My mixer. The browser remembers these settings and keeps the master mute unchanged (#59306).
+- Read Gmail, Outlook and Resend messages in the timeline, with sender, labels, attachment sizes and optional HTML formatting (#59307).
+- Radio guests can add a short reaction to a specific moment in the host’s question. The receiver checks consent again before mixing the two voices, and a late reaction never holds up the main answer (#59308).
+- Station operators can choose a dialect, delivery notes and an ordered voice model list for each Keeper. Supertonic can run locally, and named routes apply to relief introductions and personal news bulletins as well as dialogue (#59309).
+- A returning panel guest can read their own earlier accepted exchange while preparing a follow-up during a song. Other guests see only their own prepared conversation and what has already aired (#59309).
+- Read Notion database fields, Asana sections and Jira code reviews. Side-by-side comparisons start with wrapping enabled (#59311).
+- Browse recording covers, video statistics and Figma layers with on-demand previews (#59314).
+- Inspect GitHub Actions jobs, deployment contexts, log tags and individual Sentry time buckets in the connector timeline (#59316).
+- Read formatted Slack threads, quotes and lists and compare complete patches inside code blocks (#59322).
+- Switch between embedded Markdown, source and patch documents in supported file readers and open recorded Drive revisions (#59327).
+- Manage Google Drive, Dropbox and Box connections for each Keeper in Settings → Storage. If a change succeeds but the updated status cannot load, the panel keeps the confirmation and lets you retry the read without sending the change twice (#59374).
+- Auto-discover writable owner-owned external drives (`/Volumes/*`, `/media/<user>/*`, `/run/media/<user>/*`) as one-touch `EXTERNAL_DRIVE` presets in Settings → Storage, and fall back safely from `$HOME` to absolute `$XDG_DATA_HOME/masc-shared` or non-git `<base_path>/shared` on headless Linux/container deployments (#59391).
 
 ### Changed
 
@@ -135,6 +152,35 @@
 - Retry a legacy interval by its original post and confirm schedule receipts before retiring their source (#59338).
 - A DJ can finish searching for a song and recording an introduction while the station rotates through announcements and originals. A changed queue, a new controller or the end of a presenter’s opening still requires a fresh decision (#59343).
 - Listeners polling at the instant a recording ends can receive the next live item in the same response without briefly losing the player to a waiting screen (#59343).
+- A Radio DJ can search for a recording and submit its live introduction while the station plays automatic notices and interludes. Changes to scheduled announcements, presenter assignments and queued material still require a fresh decision. (#59342)
+- A Keeper with a pending retry now keeps its checkpoint when another Keeper learns the provider's reset during a short account check. A repeated refusal can omit its own retry time. The original refusal remains visible (#59358).
+- Radio listeners keep the confirmed song at a programme change if the station feed drops. A late schedule response can no longer restart a paused, ended or disabled channel (#59361).
+- Keep transferred work recoverable until the destination queue confirms it (#59362).
+- Keep paused transfers recoverable and distinguish senders that use the same operation ID (#59363).
+- Retain final task verdicts when a transfer returns before the original projection finishes (#59364).
+- Order recurring schedule receipts by queue admission and retry inconsistent reads once (#59365).
+- Check retained cancellations and completions before admitting a transferred event (#59366).
+- Verify paused transfer receipts, source time and destination identity before publishing work (#59367).
+- Require an exact original transfer or a confirmed binding when retrying compacted history (#59368).
+- Prevent paused work and ordinary queue operations from taking each other's pending IDs (#59369).
+- The Radio controller can connect while the independent station scans its music library. Commands wait for startup to finish, and a controller that disconnects during startup releases its place (#59371).
+- Radio rotates approved station instrumentals by channel when a listener needs an alternative to the scheduled recording. Reloading the player keeps the same selection for everyone on that channel during the song (#59372).
+- The optional Radio controller can start just before its independent station. It waits for the private socket within the existing five-second handshake limit and leaves connected sessions alone (#59375).
+- Keep replacement rejections intact when a previous delivery acknowledges the same verification (#59376).
+- Exclude retired Task verdicts from retry counts when another delivery finishes first (#59377).
+- Release Keeper intake on Memory backlog contention and keep cold verdict reads off a blocked worker (#59378).
+- Preserve Task verdicts when older producer names could refer to an existing Keeper (#59380).
+- Prevented stale or revalidated station-interval checks from evicting the active song's pinned station recording when a channel rolls over (#59386).
+- Radio listeners using Station audio hear a short local chime when a song is about to end and there is no time to introduce the station instrumental. Playback continues with the next segment automatically (#59387).
+- Radio keeps a listener request pending if the song can no longer finish before the next show. It skips a delayed introduction with its song and can still fit a shorter request or an immediate sign-off (#59388).
+- Check verdict identity and arrival before publishing or projecting a new transfer (#59392).
+- Keep an ambiguous historical verdict pending while admitting independent work into the turn (#59393).
+- Validate a saved transfer intent before removing its source and verify pending evidence on retry (#59394).
+- Distinguish an ambiguous Task owner from a Keeper record that cannot be read (#59395).
+- Preserve valid sibling acknowledgements and recovery evidence alongside older nonfinite queue timestamps (#59396).
+- Recheck Task verdicts in active tool previews and Librarian context before presenting them to a model (#59397).
+- Rebuild readable working context after withholding a mixed summary and document Task verdict recovery (#59398).
+- Radio substitutes can see the programme and time left in their inbox and cover one break with a short remark. The station checks that the recording fits before accepting it. An hourly ledger update keeps the offer open on an unchanged continuous channel (#59399).
 
 ### Performance
 

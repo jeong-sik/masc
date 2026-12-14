@@ -71,9 +71,9 @@ val list : t -> Authz_browser_request.request -> Login_routes.answer
     optional ["return": "dashboard"]. The return names the screen the browser
     goes back to after the callback: the Slack tab of the dashboard
     ([/dashboard#/account/slack]) for ["dashboard"], and {!page_path} when it
-    is absent. Each is a constant of this module, sealed as a closed choice
-    ({!Oidc_login_transaction.Slack_link.return_to}), so no request names a
-    place to go. The answer is a 200 [{"authorization_url": ...}] with the
+    is absent. It is sealed as a closed choice
+    ({!Oidc_login_transaction.Slack_link.return_to}) that {!Slack_link_page}
+    maps to its constant paths, so no request names a place to go. The answer is a 200 [{"authorization_url": ...}] with the
     transaction cookie, which the caller then opens. A body that does not
     parse, another member, or another return is a 400, a server without a
     Slack client a 404. *)

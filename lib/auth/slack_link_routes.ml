@@ -21,7 +21,7 @@ type t =
   ; slack : slack option
   }
 
-let page_path = "/auth/slack/link"
+let page_path = Page.page_path
 let start_path = page_path ^ "/start"
 let callback_path = page_path ^ "/callback"
 let unlink_path = page_path ^ "/unlink"
@@ -31,18 +31,8 @@ let return_member = "return"
 let dashboard_return = "dashboard"
 let link_id_member = "link_id"
 
-(* The dashboard routes by the fragment, so its Slack tab is a fragment of
-   /dashboard: no path of the host names it. *)
-let dashboard_path = "/dashboard#/account/slack"
-
-let return_path = function
-  | T.Slack_link.Page -> page_path
-  | T.Slack_link.Dashboard -> dashboard_path
-;;
-
 let page_routes =
-  { Page.page = page_path
-  ; start = start_path
+  { Page.start = start_path
   ; unlink = unlink_path
   ; links = links_path
   ; team_member
@@ -242,10 +232,9 @@ let callback t ~transaction_cookie ~session_cookie ~query =
   in
   let answer =
     match opened with
-    | Error failure -> Page.refused ~back:page_path failure
-    | Ok { Flow.return_to; linked = Ok () } -> Page.linked ~next:(return_path return_to)
-    | Ok { Flow.return_to; linked = Error error } ->
-      Page.refused ~back:(return_path return_to) (callback_failure error)
+    | Error failure -> Page.refused ~back:T.Slack_link.Page failure
+    | Ok { Flow.return_to; linked = Ok () } -> Page.linked ~return_to
+    | Ok { Flow.return_to; linked = Error error } -> Page.refused ~back:return_to (callback_failure error)
   in
   { answer with R.headers = answer.R.headers @ [ "set-cookie", Q.clear_transaction_cookie ] }
 ;;

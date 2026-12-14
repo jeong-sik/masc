@@ -229,7 +229,7 @@ let publish_document ~directory ~path ~contents =
   in
   match Fs_compat.execution_context () with
   | Non_eio -> publish ()
-  | Eio_fiber -> Eio_unix.run_in_systhread ~label:"metric-identity-publication" publish
+  | Eio_fiber -> Systhread_host.run ~label:"metric-identity-publication" publish
 
 let bind_document config ~directory ~path ~contents ~validate =
   let read () = read_document_opt config path |> Result.map_error (record_source_error path) in

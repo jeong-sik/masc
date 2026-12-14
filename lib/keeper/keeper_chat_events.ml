@@ -427,7 +427,7 @@ let create ?(first_seq = 0) ?(now = Time_compat.now) ?on_publish () =
    executes sequentially within that fiber and journal order == seq order ==
    bus order with no extra lock. The journal hook's blocking Unix I/O is
    offloaded via Fs_compat.run_blocking_private_file_transaction
-   (Eio_unix.run_in_systhread when called from an Eio fiber), which suspends
+   (a Systhread_host thread when called from an Eio fiber), which suspends
    only the calling fiber — that keeps sibling fibers responsive but is not
    what makes the ordering safe. *)
 let publish_with_sequence t event =

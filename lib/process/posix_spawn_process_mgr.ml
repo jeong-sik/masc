@@ -142,7 +142,7 @@ let rec reap_group t owner set_exit_status =
           | Unix.Unix_error (Unix.EINTR, _, _) -> wait () in
         let wait_error = ref None in
         let settle () =
-          match Eio_unix.run_in_systhread wait with
+          match Systhread_host.run ~label:__FUNCTION__ wait with
           | reaped, status ->
             assert (reaped = t.pid);
             locked t (fun () -> Promise.resolve_ok set_exit_status status)

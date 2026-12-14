@@ -412,7 +412,7 @@ val live : since:change_mark option -> live
     names its pixels. Never runs the guest or writes anything. A run can hold
     the lock for a whole call (up to {!max_steps_per_call} machine steps), so
     an Eio caller uses {!current_publication} first and runs this in
-    [Eio_unix.run_in_systhread] when it sees [Running] or a different mark. *)
+    [Systhread_host.run] when it sees [Running] or a different mark. *)
 
 type sound_clip = {
   origin : int;

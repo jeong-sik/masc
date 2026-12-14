@@ -10,7 +10,7 @@ let publish ~base_path path =
   with Sys_error detail -> Error detail
 
 let publish_descriptor ~store ~socket descriptor =
-  try Eio_unix.run_in_systhread (fun () ->
+  try Systhread_host.run ~label:__FUNCTION__ (fun () ->
     Browser_addon_socket.with_download_snapshot socket descriptor (fun source ->
       let artifact=Tool_blob_store.put_file_descriptor_durable_blocking store ~source
         ~expected_sha256:descriptor.Browser_addon_downloads.sha256 ~mime:"application/octet-stream" in

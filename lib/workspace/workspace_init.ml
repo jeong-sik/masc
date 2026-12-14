@@ -105,7 +105,7 @@ let memory_document_matches_local config path =
           in
           let observed =
             match Eio_guard.execution_context () with
-            | Eio_guard.Eio_fiber -> Eio_unix.run_in_systhread read
+            | Eio_guard.Eio_fiber -> Systhread_host.run ~label:__FUNCTION__ read
             | Eio_guard.Non_eio -> read ()
           in
           match observed with

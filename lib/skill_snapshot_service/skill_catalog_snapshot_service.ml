@@ -100,7 +100,7 @@ let retire ~workspace =
 let run_blocking ~label operation =
   match Fs_compat.execution_context () with
   | Fs_compat.Non_eio -> operation ()
-  | Eio_fiber -> Eio_unix.run_in_systhread ~label operation
+  | Eio_fiber -> Systhread_host.run ~label operation
 ;;
 
 let protect_io ~label operation =

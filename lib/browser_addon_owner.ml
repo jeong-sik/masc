@@ -101,7 +101,7 @@ let admitted_uploads t incarnation = with_admission t incarnation (fun () ->
     | None -> Error (refusal "browser upload broker is unavailable"))
 let cleanup_uploads t = match t.uploads with
   | None -> Ok ()
-  | Some uploads -> Eio_unix.run_in_systhread (fun () -> Browser_addon_uploads.cleanup uploads)
+  | Some uploads -> Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_uploads.cleanup uploads)
 let attach_downloads t downloads =
   Eio.Mutex.use_rw ~protect:true t.gate (fun () -> match t.phase,t.downloads with
     | Retired,_ -> Error "browser owner is retired"
@@ -113,7 +113,7 @@ let publish_download t path = match t.phase,t.downloads with
   | Serving,Some downloads -> Browser_addon_downloads.publish downloads path
 let cleanup_downloads t = match t.downloads with
   | None -> Ok ()
-  | Some downloads -> Eio_unix.run_in_systhread (fun () -> Browser_addon_downloads.cleanup downloads)
+  | Some downloads -> Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_downloads.cleanup downloads)
 let owned_cleanup backend cleanup =
   Eio.Lazy.from_fun ~cancel:`Protect (fun () -> match cleanup () with
     | result -> result
@@ -176,7 +176,7 @@ let cleanup t =
       | Some downloads -> (match live with
           | Ok () -> cleanup_downloads t
           | Error _ ->
-              Eio_unix.run_in_systhread (fun () -> Browser_addon_downloads.abandon downloads)) in
+              Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_downloads.abandon downloads)) in
     let errors=List.filter_map (function Ok () -> None | Error detail -> Some detail)
       [live;uploads;downloads] in
     match errors with [] -> W.Receipt
@@ -189,7 +189,7 @@ let bind_downloads t ~actor ~route ~verb answer = match verb,answer with
   | B.Page_downloads _,Ok (B.Answered (`Assoc fields)) ->
       (match actor,t.downloads,List.assoc_opt "ok" fields,List.assoc_opt "data" fields with
        | Some actor,Some downloads,Some (`Bool true),Some data ->
-           (match Eio_unix.run_in_systhread (fun () -> Browser_addon_downloads.bind downloads ~actor ~route ~verb data) with
+           (match Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_downloads.bind downloads ~actor ~route ~verb data) with
             | Ok data -> Ok (B.Answered (`Assoc (List.map (fun (key,value) -> key,(if key="data" then data else value)) fields)))
             | Error detail -> Ok (B.Refused ("download transfer preparation failed: " ^ detail)))
        | (Some _|None),(Some _|None),(Some _|None),(Some _|None) -> answer)
@@ -307,31 +307,31 @@ let dispatch t (request : W.request) =
     (match admitted_uploads t request.incarnation with
      | Error reply -> reply
      | Ok uploads ->
-       match Eio_unix.run_in_systhread (fun () -> Browser_addon_uploads.stage uploads ~id ~actor ~route ~verb) with
+       match Systhread_host.run ~label:"browser-upload-stage" (fun () -> Browser_addon_uploads.stage uploads ~id ~actor ~route ~verb) with
        | Ok () -> W.Receipt | Error detail -> refusal detail)
   | W.Upload_discard id ->
     (match admitted_uploads t request.incarnation with
      | Error reply -> reply
-     | Ok uploads -> Eio_unix.run_in_systhread (fun () -> Browser_addon_uploads.discard uploads ~id);W.Receipt)
+     | Ok uploads -> Systhread_host.run ~label:"browser-upload-discard" (fun () -> Browser_addon_uploads.discard uploads ~id);W.Receipt)
   | W.Download_claim {id;actor;route;verb} ->
     (match with_admission t request.incarnation (fun () ->
       match t.downloads with Some downloads -> Ok downloads
       | None -> Error (refusal "browser download broker is unavailable")) with
      | Error reply -> reply
-     | Ok downloads -> (match Eio_unix.run_in_systhread (fun () -> Browser_addon_downloads.claim downloads ~id ~actor ~route ~verb) with
+     | Ok downloads -> (match Systhread_host.run ~label:"browser-download-claim" (fun () -> Browser_addon_downloads.claim downloads ~id ~actor ~route ~verb) with
          | Ok claim -> W.Download_reply claim | Error detail -> refusal detail))
   | W.Download_commit {id;actor;route;verb;receipt} ->
     if request.incarnation<>t.incarnation then refusal "wrong browser worker incarnation"
     else (match t.downloads with
       | None -> refusal "browser download broker is unavailable"
-      | Some downloads -> (match Eio_unix.run_in_systhread (fun () ->
+      | Some downloads -> (match Systhread_host.run ~label:"browser-download-commit" (fun () ->
           Browser_addon_downloads.commit downloads ~id ~actor ~route ~verb ~receipt) with
           | Ok () -> W.Receipt | Error detail -> refusal ~disposition:W.Outcome_unknown detail))
   | W.Download_release {id;actor;route;verb} ->
     if request.incarnation<>t.incarnation then refusal "wrong browser worker incarnation"
     else (match t.downloads with
       | None -> refusal "browser download broker is unavailable"
-      | Some downloads -> (match Eio_unix.run_in_systhread (fun () ->
+      | Some downloads -> (match Systhread_host.run ~label:"browser-download-release" (fun () ->
           Browser_addon_downloads.release downloads ~id ~actor ~route ~verb) with
           | Ok () -> W.Receipt | Error detail -> refusal ~disposition:W.Outcome_unknown detail))
   | W.Poll {client;window_sec} ->

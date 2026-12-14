@@ -280,7 +280,7 @@ let version ~env ~command =
     |> Result.map_error (fun failure -> "ego-browser --version: " ^ Peer.run_failure_message failure) in
   Browser_runtime_dependencies.ego_versions output
 
-let capture_directory () = Eio_unix.run_in_systhread (fun () ->
+let capture_directory () = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   match Filename.temp_dir ~perms:0o700 "masc-ego-" "" with
   | directory -> Ok directory
   | exception Sys_error detail -> Error detail)
@@ -288,7 +288,7 @@ let capture_directory () = Eio_unix.run_in_systhread (fun () ->
 (* Only ego writes into this run's directory, and only screenshots, which the
    peer removes once read; a stopped capture leaves its file behind. The
    session's socket is there only until its process connects. *)
-let remove_capture_directory directory = Eio_unix.run_in_systhread (fun () ->
+let remove_capture_directory directory = Systhread_host.run ~label:__FUNCTION__ (fun () ->
   let unix_error path code = Error (path ^ ": " ^ Unix.error_message code) in
   match Sys.readdir directory with
   | exception Sys_error detail -> Error detail
@@ -320,7 +320,7 @@ type connection_end = Connected | User_owned_name of user_owned_name
 let run ?(on_lane_ended=fun () -> ()) ~env ~owner ~downloads (served : Browser_configuration.served_ego) work =
   let command = served.executable and admission = served.admission in
   let downloads = {Peer.root = Filename.concat downloads downloads_folder;
-    publish = (fun path -> Eio_unix.run_in_systhread (fun () -> Browser_addon_owner.publish_download owner path))} in
+    publish = (fun path -> Systhread_host.run ~label:__FUNCTION__ (fun () -> Browser_addon_owner.publish_download owner path))} in
   let startup, started = Eio.Promise.create () in
   (* [work] returning ends this run: the supervisor stops waiting for a
      reclaim that can no longer be served, and a serving cycle closes. *)

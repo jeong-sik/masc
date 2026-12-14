@@ -221,7 +221,7 @@ let resolve ~base_path ~max_artifact_bytes entries =
       loop (index + 1) (Url { kind; url; name } :: acc) rest
     | { kind; source = Artifact_sha256 sha256; name } :: rest ->
       let fetched =
-        Eio_unix.run_in_systhread (fun () ->
+        Systhread_host.run ~label:__FUNCTION__ (fun () ->
           Tool_blob_store.fetch_bounded store ~sha256 ~max_bytes:max_artifact_bytes)
       in
       (match fetched with

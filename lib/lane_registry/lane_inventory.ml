@@ -142,7 +142,7 @@ let read_declarations ~config =
         {declarations=[];paths=[];complete=false;
          issues=[{source_path=directory;id=None;kind=Unreadable;message=String.concat "; " resolution.warnings}]}
     | Ready | Warn | Missing_status ->
-        Eio_unix.run_in_systhread (fun () -> Config.load
+        Systhread_host.run ~label:__FUNCTION__ (fun () -> Config.load
           ~packages:(Config_dir_resolver.packages_dir ~base_path:config.Workspace.base_path)
           ~workspace:config.Workspace.base_path ~directory) in
   directory, declarations

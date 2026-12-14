@@ -8,6 +8,7 @@ import { parseRuntimeResolvedResponse } from '../../api/schemas/runtime-resolved
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { SettingsWorkspace } from '../settings/index'
 import {
   parseRuntimeMediaOverridesFromToml,
@@ -131,8 +132,8 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
 
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input, init) => {
       const url = new URL(String(input), window.location.origin)
-      if (url.pathname === '/api/v1/runtime/resolved') {
-        return new Response(JSON.stringify({
+      if (isRuntimeResolvedGqlUrl(String(input))) {
+        return new Response(JSON.stringify(runtimeResolvedGqlBody({
           config_path: '/cfg/runtime.toml',
           default_route: 'coding',
           default_runtime: {
@@ -184,7 +185,7 @@ describe('Runtime derived Vision / Image Gen capabilities & [runtime.media] over
           ],
           lanes: [{ id: 'coding', declared: true, runtime_ids: ['anthropic.sonnet', 'openai.gpt-4o'] }],
           exact_lanes: { state: 'read', lanes: [] }, assignments: [],
-        }), { headers: { 'Content-Type': 'application/json' } })
+        })), { headers: { 'Content-Type': 'application/json' } })
       }
       if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeProbeQuery') {
         return new Response(JSON.stringify({

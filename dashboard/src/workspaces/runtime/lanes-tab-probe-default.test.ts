@@ -5,6 +5,7 @@ import { html } from '../../lib/html'
 import { authSession, bumpSessionEpoch } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl } from '../../test-support/runtime-resolved-graphql'
 import { LanesTab } from './lanes-tab'
 
 afterEach(() => {
@@ -34,7 +35,7 @@ it('opens the probe list on every runtime when the runtime document cannot be re
     const url = new URL(String(input), window.location.origin)
     const json = (body: unknown, status = 200) =>
       new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-    if (url.pathname === '/api/v1/runtime/resolved') return json({ error: 'down' }, 500)
+    if (isRuntimeResolvedGqlUrl(String(input))) return json({ error: 'down' }, 500)
     if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeProbeQuery') {
       return json({
         data: {

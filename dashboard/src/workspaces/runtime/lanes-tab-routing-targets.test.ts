@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { bumpSessionEpoch, authSession } from '../../core/auth'
 import { resourceCache } from '../../core/resource-cache'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { LanesTab, routingTargetCandidates } from './lanes-tab'
 import { standingOf, UNVERIFIED } from './runtime-standing.test-fixture'
 
@@ -91,8 +92,7 @@ describe('LanesTab routing target candidates', () => {
     bumpSessionEpoch()
     let reads = 0
     const fetchMock = vi.fn<typeof fetch>(async (input) => {
-      const { pathname } = new URL(String(input), window.location.origin)
-      const body = pathname === '/api/v1/runtime/resolved' ? {
+      const body = isRuntimeResolvedGqlUrl(String(input)) ? runtimeResolvedGqlBody({
         generated_at_iso: '2026-12-01T00:00:00Z',
         config_path: null, default_route: null, default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, assignments: [],
         runtimes: [runtime('openai.gpt-4o', false)],
@@ -103,7 +103,7 @@ describe('LanesTab routing target candidates', () => {
             snapshot: { max_slots: 4, active: 4, available: 0, queue_length: reads++ === 0 ? 20 : 3 },
           },
         }],
-      } : {}
+      }) : {}
       return new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
     })
     vi.stubGlobal('fetch', fetchMock)
@@ -126,8 +126,8 @@ describe('LanesTab routing target candidates', () => {
       const url = new URL(String(input), window.location.origin)
       const json = (body: unknown) =>
         new Response(JSON.stringify(body), { headers: { 'Content-Type': 'application/json' } })
-      if (url.pathname === '/api/v1/runtime/resolved') {
-        return json({
+      if (isRuntimeResolvedGqlUrl(String(input))) {
+        return json(runtimeResolvedGqlBody({
           config_path: '/cfg/runtime.toml',
           default_route: 'coding',
           default_runtime: runtime('openai.gpt-4o', true),
@@ -160,7 +160,7 @@ describe('LanesTab routing target candidates', () => {
               resolved: { kind: 'lane', id: 'anthropic.sonnet' },
             },
           ],
-        })
+        }))
       }
       if (url.pathname === '/graphql' && url.searchParams.get('operationName') === 'LanesTabRuntimeProbeQuery') {
         return json({

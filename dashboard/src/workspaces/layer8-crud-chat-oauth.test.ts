@@ -18,6 +18,7 @@ import {
   type ActiveKeeperOAuthFlow,
 } from '../core'
 import { resetRelayEnvironmentForTest } from '../core/relay-environment'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../test-support/runtime-resolved-graphql'
 import {
   buildLaneUnifiedDiff,
   deleteLaneFromToml,
@@ -296,8 +297,8 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
       if (op === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse(emptyProbeGql())
       }
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ config_path: '/fixture/runtime.toml', default_route: 'coding', default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, runtimes: [], assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ config_path: '/fixture/runtime.toml', default_route: 'coding', default_runtime: null, lanes: [], exact_lanes: { state: 'read', lanes: [] }, runtimes: [], assignments: [] }))
       }
       return jsonResponse({})
     }) as typeof fetch
@@ -362,8 +363,8 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
 
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           default_route: 'coding',
           default_runtime: { id: 'ollama_cloud.deepseek-flash' },
           lanes: [{ id: 'coding', runtime_ids: ['ollama_cloud.deepseek-flash', 'deepseek.deepseek-pro'] }],
@@ -372,7 +373,7 @@ describe('Layer 8 — Visual Lane CRUD, Chat 3-Block Toggles & Zero-Manual Web O
             { id: 'deepseek.deepseek-pro', provider: 'deepseek', model: 'deepseek-pro' },
           ],
           assignments: [],
-        })
+        }))
       }
       const op = graphqlOp(url)
       if (op === 'LanesTabRuntimeProbeQuery') {
@@ -532,8 +533,8 @@ candidates = ["safe.model"]
     let rawSaveCalls = 0
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input)
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] }))
       }
       const op = graphqlOp(url)
       if (op === 'LanesTabRuntimeProbeQuery') {
@@ -612,8 +613,8 @@ candidates = ["safe.model"]
         if (delayRead) return new Promise<Response>((resolve) => { pendingReads.push(resolve) })
         return jsonResponse(configRawGql(source.path, source.source_revision, source.source_text))
       }
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] }))
       }
       if (op === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse(emptyProbeGql())
@@ -745,8 +746,8 @@ candidates = ["safe.model"]
         if (outcome === 'response lost') throw new TypeError('connection closed')
         return jsonResponse({ ok: true })
       }
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: 'coding', lanes: [], runtimes: [], assignments: [] }))
       }
       if (op === 'LanesTabRuntimeProbeQuery') {
         return jsonResponse(emptyProbeGql())
@@ -863,10 +864,10 @@ candidates = ["safe.model"]
           assignment_revision: { state: 'runtime_config_present', source_revision, assignment: { state: 'missing' } },
         })
       }
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ default_route: 'coding', lanes: [], runtimes: [],
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: 'coding', lanes: [], runtimes: [],
           assignments: [{ keeper: 'fixture-keeper', assignment_source: 'default', resolved: { kind: 'lane', id: 'coding' } }],
-        })
+        }))
       }
       if (op === 'LanesTabRuntimeProbeQuery') return jsonResponse(emptyProbeGql())
       return jsonResponse({})
@@ -1079,8 +1080,8 @@ candidates = ["safe.model"]
       const url = String(input)
       if (url === '/api/v1/dashboard/provider-usage') return jsonResponse({ scopes: [] })
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) return jsonResponse({ state: 'unavailable', reason: 'none' })
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({
           config_path: null,
           default_route: 'default',
           default_runtime: null,
@@ -1093,7 +1094,7 @@ candidates = ["safe.model"]
           lanes: [],
           exact_lanes: { state: 'read', lanes: [] },
           assignments: [],
-        })
+        }))
       }
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
@@ -1345,8 +1346,8 @@ candidates = ["safe.model"]
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'none' })
       }
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ default_route: 'default', runtimes: [], lanes: [], assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: 'default', runtimes: [], lanes: [], assignments: [] }))
       }
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {
@@ -1429,8 +1430,8 @@ candidates = ["safe.model"]
       if (url.startsWith('/api/v1/dashboard/provider-usage-history')) {
         return jsonResponse({ state: 'unavailable', reason: 'none' })
       }
-      if (url === '/api/v1/runtime/resolved') {
-        return jsonResponse({ default_route: 'default', runtimes: [], lanes: [], assignments: [] })
+      if (isRuntimeResolvedGqlUrl(url)) {
+        return jsonResponse(runtimeResolvedGqlBody({ default_route: 'default', runtimes: [], lanes: [], assignments: [] }))
       }
       const op = graphqlOp(url)
       if (op === 'SetupInventoryReadQuery') {

@@ -6,6 +6,7 @@ import type { ObserverFrame } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { html } from '../../lib/html'
 import { makeSignedInSession } from '../../test-support/auth-session'
+import { isRuntimeResolvedGqlUrl, runtimeResolvedGqlBody } from '../../test-support/runtime-resolved-graphql'
 import { standingOf, UNVERIFIED } from '../runtime/runtime-standing.test-fixture'
 import type { RuntimeResolvedPayload, RuntimeStanding } from '../runtime/types'
 import { KeeperRuntimePicker } from './keeper-runtime-picker'
@@ -115,14 +116,17 @@ describe('KeeperRuntimePicker', () => {
 
   function stubResolved(reply: () => Response | Promise<Response>) {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
-      const { pathname } = new URL(String(input), window.location.origin)
-      if (pathname === '/api/v1/runtime/resolved') return reply()
+      const url = String(input)
+      if (isRuntimeResolvedGqlUrl(url)) return reply()
       return new Response('{}', { headers: { 'Content-Type': 'application/json' } })
     }))
   }
 
   const replyResolved = (doc: RuntimeResolvedPayload = RESOLVED) => () =>
-    new Response(JSON.stringify(doc), { headers: { 'Content-Type': 'application/json' } })
+    new Response(
+      JSON.stringify(runtimeResolvedGqlBody(doc as unknown as Record<string, unknown>)),
+      { headers: { 'Content-Type': 'application/json' } },
+    )
 
   function renderPicker(value: string, saved: string, onPick = vi.fn()) {
     const view = render(html`

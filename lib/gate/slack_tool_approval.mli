@@ -94,9 +94,25 @@ val settled_fallback_text :
     ([operator_keeper_authorized = true]), and a presser that the Slack link
     of their account allows or, where links are not in force, the explicitly
     configured [User_only] Slack operator. *)
+type refusal =
+  | Not_an_operator_keeper
+      (** A Person Keeper, or an authorization zone that could not be read:
+          Slack settles tool approvals of Operator Keepers only. *)
+  | No_clicking_user  (** The payload named no clicking user. *)
+  | Presser_not_allowed of string
+      (** Links are in force and the presser's account does not act for a
+          person who may change the Keeper; the text is a code for the log. *)
+  | No_user_only_operator
+      (** Links are not in force and no [User_only] operator is configured. *)
+  | Blank_user_only_operator  (** The configured [User_only] id is blank. *)
+  | Not_the_user_only_operator of { clicking : string; operator_id : string }
+
 type authorization =
   | Authorized
-  | Unauthorized of string
+  | Unauthorized of refusal
+
+(** The refusal for a log line. *)
+val refusal_to_string : refusal -> string
 
 (** Who pressed the button, as the host judged their Slack account against
     the Slack links of the installation (user decision 2026-12-14). *)
@@ -109,7 +125,7 @@ type presser =
           change this Keeper. *)
   | Not_allowed of string
       (** Links are in force and the presser is not such a person; the text
-          is for the log. *)
+          is a code for the log. *)
 
 val authorize_actor :
   presser:presser ->

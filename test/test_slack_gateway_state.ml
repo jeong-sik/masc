@@ -1700,7 +1700,8 @@ let test_slack_tool_approval_codec_and_blocks () =
      A.authorize_actor ~presser:A.Linked_and_allowed ~only_user_id:None
        ~operator_keeper_authorized:false ~clicking_user_id:"U_ADMIN"
    with
-   | A.Unauthorized _ -> ()
+   | A.Unauthorized A.Not_an_operator_keeper -> ()
+   | A.Unauthorized _ -> fail "a Person Keeper refusal must name the Keeper"
    | A.Authorized -> fail "a linked presser must not approve a Person Keeper")
 
 let test_tool_approval_interactive_decode_and_routing () =

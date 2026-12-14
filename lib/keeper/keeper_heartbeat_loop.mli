@@ -464,6 +464,9 @@ module For_testing : sig
   val pending_stimulus_remains : ctx:'a context -> keeper_name:string -> bool
   (** Check for immediate work after a settled batch. *)
 
+  val pending_at_tick_stimulus_remains : ctx:'a context -> keeper_name:string -> bool
+  (** Check for work that can shorten the adaptive idle period. *)
+
   val checkpoint_source_may_ack : Keeper_event_queue.stimulus_payload -> bool
   (** The same source policy used by post-checkpoint acknowledgement. *)
 

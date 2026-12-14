@@ -7,7 +7,6 @@
 
 open Keeper_meta_contract
 open Keeper_types_profile
-open Keeper_keepalive_signal
 module Cycle = Keeper_heartbeat_loop_cycle
 module Cadence = Keeper_cycle_laws.Cadence
 module Receipt = Keeper_cycle_laws.Receipt
@@ -1064,6 +1063,13 @@ let refresh_failure_reason_after_turn ~registry_entry ~turn_fail_count =
     ())
 ;;
 
+(* Retained rows that fail static input validation must not keep asking
+   for another cycle. Intake rechecks all live authorities separately. *)
+let usable_wake_input stimulus =
+  Keeper_event_queue_time.finite stimulus
+  && Result.is_ok (Keeper_verdict_input.check stimulus)
+;;
+
 (* Whether the event queue still holds a pending entry that warrants an
    immediate follow-up turn ([Steer] or [FollowUp]). [Coalesce] entries
    wait cleanly for the staggered tick or periodic boundary instead of
@@ -1075,7 +1081,8 @@ let pending_stimulus_remains ~ctx ~keeper_name =
       keeper_name
       ~now:(Time_compat.now ())
       ~ready:(fun (stimulus : Keeper_event_queue.stimulus) ->
-        match Keeper_arrived_stimuli.inbound_mode_of_stimulus stimulus with
+        usable_wake_input stimulus
+        && match Keeper_arrived_stimuli.inbound_mode_of_stimulus stimulus with
         | Keeper_arrived_stimuli.Steer | Keeper_arrived_stimuli.FollowUp -> true
         | Keeper_arrived_stimuli.Coalesce -> false)
   with
@@ -1143,7 +1150,8 @@ let pending_at_tick_stimulus_remains ~ctx ~keeper_name =
       keeper_name
       ~now:(Time_compat.now ())
       ~ready:(fun (stimulus : Keeper_event_queue.stimulus) ->
-        match Keeper_stimulus_wake_policy.effective_urgency stimulus with
+        usable_wake_input stimulus
+        && match Keeper_stimulus_wake_policy.effective_urgency stimulus with
         | Keeper_event_queue.Immediate | Keeper_event_queue.Normal -> true
         | Keeper_event_queue.Low -> false)
   with
@@ -2388,6 +2396,7 @@ module For_testing = struct
   ;;
   let settle_checkpoint_batch = settle_checkpoint_batch
   let pending_stimulus_remains = pending_stimulus_remains
+  let pending_at_tick_stimulus_remains = pending_at_tick_stimulus_remains
   let checkpoint_source_may_ack = checkpoint_source_may_ack
   type deferred_lane_slot = Deferred_lane_slot.t
 

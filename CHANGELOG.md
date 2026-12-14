@@ -215,6 +215,7 @@
 - Read short Keeper log windows with smaller buffers and reuse bytes already read under the same file lock (#59323).
 - Reduce repeated Librarian health work by reusing validated turn row kinds only when the current bytes match, while checking the read position and request boundaries each time (#59324).
 - Refresh Librarian health rows in one cancellable worker job while keeping a separate lock for each log window (#59325).
+- Compaction producers given a checkpoint tail commit over the whole history: the store reads the messages before the tail's base and refuses when the head no longer begins with them (`Base_moved`); Agent Core, Codex and Claude Code move the eviction chosen over the tail onto the whole list by message number, and ACP compacts the whole history; a tail's messages before its base count as left out, so the compaction anchor rides as it would over the whole history; nothing passes a tail yet (#59405)
 
 ### Documentation
 

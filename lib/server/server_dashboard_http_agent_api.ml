@@ -246,20 +246,32 @@ let tool_series_http_json ~(config : Workspace.config) request : Yojson.Safe.t =
 ;;
 
 (* The series [Query.toolSeries] reads, as the typed value [tool_series_http_json]
-   writes as JSON. The caller asks for every tool at clock offset 0, so the read
-   takes no filter and no offset. It does not go through the 30 s JSON cache:
+   writes as JSON. An optional [tool_name] is validated and canonicalized through
+   [series_tool_filter], and [utc_offset_min] defaults to 0 before the window is
+   validated by [tool_series_window]. It does not go through the 30 s JSON cache:
    the cache holds a JSON body, and this caller wants the value. *)
-let tool_series_view ~(config : Workspace.config) ~since_hours ~width =
-  let request = { since_hours; width; utc_offset_min = 0; tool_name = None } in
-  Pool_work.submit
-    (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
-       match tool_series_window request ~until:(Time_compat.now ()) with
-       | Error detail -> Error detail
-       | Ok window ->
-         Tool_metrics_store.read_series
-           ~masc_root:(Workspace.masc_dir config)
-           ~window
-           ()))
+let tool_series_view
+    ~(config : Workspace.config)
+    ~since_hours
+    ~width
+    ?(utc_offset_min = 0)
+    ?tool_name
+    ()
+  =
+  match series_tool_filter tool_name with
+  | Error detail -> Error detail
+  | Ok tool_name ->
+    let request = { since_hours; width; utc_offset_min; tool_name } in
+    Pool_work.submit
+      (Pool_work.cpu ~name:__FUNCTION__ (fun () ->
+         match tool_series_window request ~until:(Time_compat.now ()) with
+         | Error detail -> Error detail
+         | Ok window ->
+           Tool_metrics_store.read_series
+             ~masc_root:(Workspace.masc_dir config)
+             ~window
+             ?tool_name:request.tool_name
+             ()))
 ;;
 
 let tool_metrics_generation = Atomic.make 0

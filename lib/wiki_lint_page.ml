@@ -257,16 +257,142 @@ let load_stored ~base_path =
      | Ok pages -> Ok { pages; log })
 ;;
 
+type cached_analysis =
+  { pages : loaded_page list
+  ; log : Wiki_log.t
+  ; media_checks : (Workspace_media.reference * bool) list
+  ; artifact_checks : (string * bool) list
+  ; analysis : analysis
+  ; duplicate_title_candidates : duplicate_title_candidate list option Atomic.t
+  }
+
+let max_cached_analyses = 16
+let analysis_cache_mu = Stdlib.Mutex.create ()
+let analysis_cache : (string, cached_analysis) Hashtbl.t = Hashtbl.create 4
+
+let external_checks_still_match ~base_path cached =
+  List.for_all
+    (fun (ref_, expected) ->
+       match Workspace_media.exists ~base_path ref_ with
+       | Ok actual -> Bool.equal actual expected
+       | Error _ -> false)
+    cached.media_checks
+  && List.for_all
+       (fun (id, expected) ->
+          match artifact_exists_in ~base_path id with
+          | Ok actual -> Bool.equal actual expected
+          | Error _ -> false)
+       cached.artifact_checks
+;;
+
+let compute_duplicate_titles_of_pages pages =
+  pages
+  |> List.filter_map (function
+       | Loaded_readable p -> Some (p.slug, (p.fm.title :> string))
+       | Loaded_unreadable _ -> None)
+  |> detect_duplicate_titles
+;;
+
 let lint_stored ~base_path (stored : stored) : analysis =
-  let graph = graph_of_loaded stored.pages in
-  let all_findings =
-    Wiki_lint.run
-      ~media_exists:(Workspace_media.exists ~base_path)
-      ~artifact_exists:(artifact_exists_in ~base_path)
-      graph
-      ~log:stored.log
+  let cached =
+    Stdlib.Mutex.protect analysis_cache_mu (fun () ->
+      Hashtbl.find_opt analysis_cache base_path)
   in
-  { loaded = stored.pages; graph; log = stored.log; all_findings }
+  match cached with
+  | Some entry
+    when entry.log == stored.log
+         && List.equal ( == ) entry.pages stored.pages
+         && external_checks_still_match ~base_path entry ->
+    entry.analysis
+  | Some _ | None ->
+    let graph = graph_of_loaded stored.pages in
+    let media_seen : (Workspace_media.reference, (bool, string) result) Hashtbl.t =
+      Hashtbl.create 8
+    in
+    let artifact_seen : (string, (bool, string) result) Hashtbl.t = Hashtbl.create 8 in
+    let had_external_error = ref false in
+    let media_exists ref_ =
+      match Hashtbl.find_opt media_seen ref_ with
+      | Some res -> res
+      | None ->
+        let res = Workspace_media.exists ~base_path ref_ in
+        (match res with
+         | Ok _ -> ()
+         | Error _ -> had_external_error := true);
+        Hashtbl.replace media_seen ref_ res;
+        res
+    in
+    let artifact_exists id =
+      match Hashtbl.find_opt artifact_seen id with
+      | Some res -> res
+      | None ->
+        let res = artifact_exists_in ~base_path id in
+        (match res with
+         | Ok _ -> ()
+         | Error _ -> had_external_error := true);
+        Hashtbl.replace artifact_seen id res;
+        res
+    in
+    let all_findings = Wiki_lint.run ~media_exists ~artifact_exists graph ~log:stored.log in
+    let analysis = { loaded = stored.pages; graph; log = stored.log; all_findings } in
+    if not !had_external_error
+    then (
+      let media_checks =
+        Hashtbl.fold
+          (fun ref_ res acc ->
+             match res with
+             | Ok present -> (ref_, present) :: acc
+             | Error _ -> acc)
+          media_seen
+          []
+      in
+      let artifact_checks =
+        Hashtbl.fold
+          (fun id res acc ->
+             match res with
+             | Ok present -> (id, present) :: acc
+             | Error _ -> acc)
+          artifact_seen
+          []
+      in
+      let entry =
+        { pages = stored.pages
+        ; log = stored.log
+        ; media_checks
+        ; artifact_checks
+        ; analysis
+        ; duplicate_title_candidates = Atomic.make None
+        }
+      in
+      Stdlib.Mutex.protect analysis_cache_mu (fun () ->
+        if not (Hashtbl.mem analysis_cache base_path)
+           && Hashtbl.length analysis_cache >= max_cached_analyses
+        then Hashtbl.clear analysis_cache;
+        Hashtbl.replace analysis_cache base_path entry))
+    else
+      Stdlib.Mutex.protect analysis_cache_mu (fun () ->
+        Hashtbl.remove analysis_cache base_path);
+    analysis
+;;
+
+let duplicate_titles_for_analysis ~base_path (analysis : analysis) =
+  let cached =
+    Stdlib.Mutex.protect analysis_cache_mu (fun () ->
+      Hashtbl.find_opt analysis_cache base_path)
+  in
+  match cached with
+  | Some entry when entry.analysis == analysis ->
+    (match Atomic.get entry.duplicate_title_candidates with
+     | Some dups -> dups
+     | None ->
+       let dups = compute_duplicate_titles_of_pages analysis.loaded in
+       if Atomic.compare_and_set entry.duplicate_title_candidates None (Some dups)
+       then dups
+       else
+         (match Atomic.get entry.duplicate_title_candidates with
+          | Some existing -> existing
+          | None -> dups))
+  | Some _ | None -> compute_duplicate_titles_of_pages analysis.loaded
 ;;
 
 let analyse ~base_path =
@@ -303,24 +429,23 @@ let read ?page ~base_path () =
   | Ok page_filter ->
     (match analyse ~base_path with
      | Error msg -> Error (Unavailable msg)
-     | Ok { loaded = pages; log; all_findings; graph = _ } ->
+     | Ok ({ loaded = pages; log; all_findings; graph = _ } as analysis) ->
        let findings =
          match page_filter with
          | None -> all_findings
          | Some slug ->
            List.filter (fun f -> String.equal (Wiki_lint.subject f) slug) all_findings
        in
-       let readable =
-         List.filter_map
-           (function
-             | Loaded_readable p -> Some p
-             | Loaded_unreadable _ -> None)
+       let readable_count =
+         List.fold_left
+           (fun acc -> function
+             | Loaded_readable _ -> acc + 1
+             | Loaded_unreadable _ -> acc)
+           0
            pages
        in
        let duplicates =
-         readable
-         |> List.map (fun (p : readable_page) -> p.slug, (p.fm.title :> string))
-         |> detect_duplicate_titles
+         duplicate_titles_for_analysis ~base_path analysis
          |> List.filter (fun d ->
               match page_filter with
               | None -> true
@@ -329,7 +454,7 @@ let read ?page ~base_path () =
        in
        Ok
          { pages_total = List.length pages
-         ; pages_unreadable = List.length pages - List.length readable
+         ; pages_unreadable = List.length pages - readable_count
          ; log_hole_suppressed = Wiki_lint.log_hole_suppressed log
          ; log_unknown_action = log.unknown_action
          ; log_unreadable_line = log.unreadable_line

@@ -97,15 +97,41 @@ let decode ~scope ~request_id json =
     decode_record ~scope ~request_id json)
 (* The body a record names: present, its bytes named by that digest, and the
    canonical JSON of the request. *)
+(* Content-addressed cache of SHA-256 digests already proven to be canonical
+   [Lane_addon_action] JSON. Consulted ONLY after [check_body_digest] confirms
+   that the newly read on-disk bytes hash to [request_digest]. Strictly bounded
+   so it retains at most ~350 KiB and never caches invalid/error verdicts. *)
+let verified_canonical_max_entries = 4096
+let verified_canonical_lock = Stdlib.Mutex.create ()
+let verified_canonical_digests : (string, unit) Hashtbl.t = Hashtbl.create 256
+
+let is_verified_canonical digest =
+  Stdlib.Mutex.protect verified_canonical_lock (fun () ->
+    Hashtbl.mem verified_canonical_digests digest)
+
+let remember_verified_canonical digest =
+  Stdlib.Mutex.protect verified_canonical_lock (fun () ->
+    if not (Hashtbl.mem verified_canonical_digests digest) then (
+      if Hashtbl.length verified_canonical_digests >= verified_canonical_max_entries then
+        Hashtbl.clear verified_canonical_digests;
+      Hashtbl.replace verified_canonical_digests digest ()))
+
 let check_body_digest ~request_digest bytes =
   if String.equal (Lane_addon_store.digest bytes) request_digest then Ok ()
   else Error "original request body does not match its record's digest"
 let check_body ~request_digest bytes =
   let* () = check_body_digest ~request_digest bytes in
-  let* json = try Ok (Yojson.Safe.from_string bytes) with Yojson.Json_error detail -> Error detail in
-  let* request = Lane_addon_action.canonical json in
-  if String.equal (Yojson.Safe.to_string request) bytes then Ok request
-  else Error "original request body is not canonical"
+  let* json =
+    try Ok (Llm_provider.Compact_json.from_string bytes)
+    with Yojson.Json_error detail -> Error detail
+  in
+  if is_verified_canonical request_digest then Ok json
+  else
+    let* request = Lane_addon_action.canonical json in
+    if String.equal (Llm_provider.Compact_json.to_string request) bytes then (
+      remember_verified_canonical request_digest;
+      Ok request)
+    else Error "original request body is not canonical"
 (* The check hashes the body, parses it and writes it out again: CPU work in
    proportion to its size, and a body can be tens of megabytes. A fiber doing
    that itself keeps every other fiber of its domain waiting until it is done,
@@ -297,14 +323,14 @@ let request_digest_of = function
    records and the bodies they name are read under one hold of the serializer,
    so a settle between them cannot leave a record whose body looks lost. Each
    record is read once: there is no listing to compare a second read with. *)
-let load_scope ~store ~scope =
+let load_scope_matching ~store ~scope ~keep ~verify_skipped =
   let* () = validate_identity ["scope", scope] in
   let* rows =
     Lane_addon_store.tool_request_scope_with_bodies store ~scope ~request_digest_of
     |> unavailable
   in
   let rec restore found = function
-    | [] -> Ok (List.rev found)
+    | [] -> Ok (Ok (List.rev found))
     | (name, json, body) :: rest ->
       let* request_id = (match json with
         | `Assoc fields -> (match List.assoc_opt "request_id" fields with
@@ -314,21 +340,35 @@ let load_scope ~store ~scope =
       let* () = if String.equal name (Lane_addon_store.digest request_id ^ ".json") then Ok ()
         else Error (Store_unavailable "original request filename does not match its ID") in
       let* record = decode_record ~scope ~request_id json |> unavailable in
-      let* request =
+      let* bytes =
         match body with
         | None -> Error (Store_unavailable "original request body named by its record is missing")
-        | Some bytes -> check_body ~request_digest:record.Record.request_digest bytes |> unavailable
+        | Some bytes -> Ok bytes
       in
-      restore (with_request record request :: found) rest
+      if keep record then
+        let* request = check_body ~request_digest:record.Record.request_digest bytes |> unavailable in
+        restore (with_request record request :: found) rest
+      else
+        let* () = check_body_digest ~request_digest:record.Record.request_digest bytes |> unavailable in
+        (match verify_skipped record ~request_digest:record.Record.request_digest bytes with
+         | Ok () -> restore found rest
+         | Error err -> Ok (Error err))
   in
   match rows with
-  | None -> Ok []
+  | None -> Ok (Ok [])
   | Some rows ->
-      (* Decoding every record and checking every body is CPU work in
-         proportion to the scope, so one job of the CPU pool does all of it, as
-         [discover] does for the listing. A fiber that did it itself would keep
-         the other fibers of its domain waiting. *)
       Domain_pool_ref.submit_cpu_or_inline ~name:scope_load_job (fun () -> restore [] rows)
+
+type never = |
+
+let load_scope ~store ~scope =
+  match
+    load_scope_matching ~store ~scope ~keep:(fun _ -> true)
+      ~verify_skipped:(fun _ ~request_digest:_ _ -> (Ok () : (unit, never) result))
+  with
+  | Ok (Ok records) -> Ok records
+  | Ok (Error (_ : never)) -> .
+  | Error _ as error -> error
 let fold_all_records_with ~after_inventory ~store ~init ~f =
   let* records_rev =
     Lane_addon_store.fold_tool_request_owner_inventory_all store ~init:[]

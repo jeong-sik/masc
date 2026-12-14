@@ -670,28 +670,85 @@ let create_error_to_string = function
   | Failed { name; reason } -> "preset " ^ name ^ " could not be saved: " ^ reason
 ;;
 
+type tracked_stat =
+  | Tracked_lstat of string * File_version_cache.Strict.version
+  | Tracked_regular of string * File_version_cache.Strict.version
+
+type cached_listing =
+  { tracked : tracked_stat list
+  ; listing : listing
+  }
+
+let list_cache_max_entries = 16
+let list_cache : (string, cached_listing) Hashtbl.t = Hashtbl.create 8
+let list_cache_mu = Stdlib.Mutex.create ()
+let list_cache_gen = Atomic.make 0
+
+let forget_list_cache ~base_path =
+  let dir = presets_dir ~base_path in
+  Stdlib.Mutex.protect list_cache_mu (fun () ->
+    Atomic.incr list_cache_gen;
+    Hashtbl.remove list_cache dir)
+;;
+
+let drop_list_cache_entry dir =
+  Stdlib.Mutex.protect list_cache_mu (fun () -> Hashtbl.remove list_cache dir)
+;;
+
+let tracked_stat_matches = function
+  | Tracked_lstat (path, expected) ->
+    (match File_version_cache.Strict.lstat_any path with
+     | Some current -> File_version_cache.Strict.same_version expected current
+     | None -> false)
+  | Tracked_regular (path, expected) ->
+    (match File_version_cache.Strict.stat_regular path with
+     | Some current -> File_version_cache.Strict.same_version expected current
+     | None -> false)
+;;
+
+let add_tracked_regular acc path =
+  match acc, File_version_cache.Strict.stat_regular path with
+  | Some entries, Some v -> Some (Tracked_regular (path, v) :: entries)
+  | (Some _ | None), (Some _ | None) -> None
+;;
+
+let add_tracked_lstat acc path =
+  match acc with
+  | None -> None
+  | Some entries ->
+    (match Unix.lstat path with
+     | { Unix.st_kind = Unix.S_LNK; _ } -> None
+     | { Unix.st_kind = Unix.(S_REG | S_DIR | S_CHR | S_BLK | S_FIFO | S_SOCK); _ } as stats ->
+       Some (Tracked_lstat (path, File_version_cache.Strict.version_of_stats stats) :: entries)
+     | exception Unix.Unix_error _ -> None)
+;;
+
 (* Both publication paths prepare the complete tree outside the listing.
    Only the final atomic operation decides whether a name may be replaced. *)
 let with_staged_preset ~base_path (s : snapshot) publish =
   let failed reason = Failed { name = s.name; reason } in
   if not (is_valid_name s.name)
   then Error (Invalid_name s.name)
-  else
-    let write () =
-      let target = preset_dir ~base_path s.name in
-      let* () = mkdir_p (presets_dir ~base_path) |> Result.map_error failed in
-      let* () = mkdir_p (staging_dir ~base_path) |> Result.map_error failed in
-      let holder = Filename.temp_dir ~temp_dir:(staging_dir ~base_path) (s.name ^ "-") "" in
-      let staged = Filename.concat holder s.name in
-      Fun.protect ~finally:(fun () -> remove_quietly holder) (fun () ->
-        let* () = write_preset_files staged s |> Result.map_error failed in
-        publish ~staged ~target)
-    in
-    match write () with
-    | result -> result
-    | exception Sys_error reason -> Error (failed reason)
-    | exception Unix.Unix_error (error, operation, argument) ->
-      Error (failed (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error)))
+  else (
+    forget_list_cache ~base_path;
+    Fun.protect
+      ~finally:(fun () -> forget_list_cache ~base_path)
+      (fun () ->
+        let write () =
+          let target = preset_dir ~base_path s.name in
+          let* () = mkdir_p (presets_dir ~base_path) |> Result.map_error failed in
+          let* () = mkdir_p (staging_dir ~base_path) |> Result.map_error failed in
+          let holder = Filename.temp_dir ~temp_dir:(staging_dir ~base_path) (s.name ^ "-") "" in
+          let staged = Filename.concat holder s.name in
+          Fun.protect ~finally:(fun () -> remove_quietly holder) (fun () ->
+            let* () = write_preset_files staged s |> Result.map_error failed in
+            publish ~staged ~target)
+        in
+        match write () with
+        | result -> result
+        | exception Sys_error reason -> Error (failed reason)
+        | exception Unix.Unix_error (error, operation, argument) ->
+          Error (failed (Printf.sprintf "%s(%s): %s" operation argument (Unix.error_message error)))))
 ;;
 
 (* Replacing saves are used by explicit overwrite and the rotating autosave. *)
@@ -732,15 +789,17 @@ let preset_overrides_error_to_string = function
   | (Override.Invalid_json _ | Override.Read_failed _ | Override.Write_failed _ | Override.Expected_object _ | Override.Expected_list _ | Override.Expected_integer _ | Override.Expected_string _ | Override.Duplicate_field _ | Override.Missing_field _ | Override.Unexpected_field _ | Override.Duplicate_override_key _) as error -> Override.error_to_string error
 ;;
 
-let load ~base_path name =
+let load_tracked ~base_path name =
   if not (is_valid_name name)
   then Error ("invalid preset name: " ^ name)
   else
     guard (fun () ->
     let dir = preset_dir ~base_path name in
-    if not (Sys.file_exists (Filename.concat dir manifest_file))
+    let manifest_path = Filename.concat dir manifest_file in
+    if not (Sys.file_exists manifest_path)
     then Error ("preset not found: " ^ name)
     else
+      let tracked = add_tracked_regular (Some []) manifest_path in
       let* m = read_manifest dir in
       (* Opened, listed and restored by the directory's name, so a manifest
          naming another preset -- a directory copied under a new name --
@@ -753,67 +812,120 @@ let load ~base_path name =
             (Printf.sprintf "manifest names preset %S, but its directory is %S"
                m.stored_name name)
       in
+      let overrides_path = Filename.concat dir Override.filename in
+      let tracked = add_tracked_regular tracked overrides_path in
       let* prompt_overrides =
-        Override.load ~path:(Filename.concat dir Override.filename)
+        Override.load ~path:overrides_path
         |> Result.map_error preset_overrides_error_to_string
       in
+      let runtime_path = Filename.concat dir runtime_file in
+      let tracked = add_tracked_regular tracked runtime_path in
       let* assignments, lanes =
-        match Fs_compat.load_file_opt (Filename.concat dir runtime_file) with
+        match Fs_compat.load_file_opt runtime_path with
         | None -> Error "runtime.json missing"
         | Some text ->
           let* json = json_of_string text in
           runtime_of_json json
       in
-      let* instructions =
+      let* instructions, tracked =
         List.fold_left
           (fun acc keeper ->
-            let* acc = acc in
-            match Fs_compat.load_file_opt (instruction_file dir keeper) with
-            | Some text -> Ok ((keeper, text) :: acc)
+            let* acc_rows, tracked = acc in
+            let path = instruction_file dir keeper in
+            let tracked = add_tracked_regular tracked path in
+            match Fs_compat.load_file_opt path with
+            | Some text -> Ok ((keeper, text) :: acc_rows, tracked)
             | None -> Error ("instructions file missing for keeper " ^ keeper))
-          (Ok [])
+          (Ok ([], tracked))
           m.stored_keepers
-        |> Result.map List.rev
+        |> Result.map (fun (rows, tracked) -> List.rev rows, tracked)
       in
       Ok
-        { name = m.stored_name
-        ; description = m.stored_description
-        ; created_at = m.stored_created_at
-        ; default_revisions = m.stored_default_revisions
-        ; prompt_overrides
-        ; instructions
-        ; assignments
-        ; lanes
-        })
+        ( { name = m.stored_name
+          ; description = m.stored_description
+          ; created_at = m.stored_created_at
+          ; default_revisions = m.stored_default_revisions
+          ; prompt_overrides
+          ; instructions
+          ; assignments
+          ; lanes
+          }
+        , tracked ))
 ;;
+
+let load ~base_path name = Result.map fst (load_tracked ~base_path name)
 
 let list ~base_path =
   let dir = presets_dir ~base_path in
-  if not (Fs_compat.is_directory dir)
-  then { presets = []; unreadable = [] }
-  else (
-    match guard (fun () -> Ok (Fs_compat.read_dir dir)) with
-    | Error message -> { presets = []; unreadable = [ dir, message ] }
-    | Ok names ->
-      names
-      |> List.fold_left
-           (fun acc name ->
-             (* Listed only when it loads: the list and [load] read a
-                preset the same way, so a listed preset always opens and
-                one that does not is listed as unreadable with the reason
-                [load] would give. Reading the manifest alone listed a
-                preset whose overrides file no longer reads. *)
-             match
-               guard (fun () ->
-                 if Sys.is_directory (Filename.concat dir name)
-                 then Result.map (fun s -> Some (manifest_of_snapshot s)) (load ~base_path name)
-                 else Ok None)
-             with
-             | Ok (Some m) -> { acc with presets = m :: acc.presets }
-             | Ok None -> acc
-             | Error message -> { acc with unreadable = (name, message) :: acc.unreadable })
-           { presets = []; unreadable = [] }
-      |> fun acc -> { presets = List.rev acc.presets; unreadable = List.rev acc.unreadable })
+  let cached =
+    Stdlib.Mutex.protect list_cache_mu (fun () -> Hashtbl.find_opt list_cache dir)
+  in
+  match cached with
+  | Some entry when List.for_all tracked_stat_matches entry.tracked ->
+    entry.listing
+  | Some _ | None ->
+    if not (Fs_compat.is_directory dir)
+    then (
+      drop_list_cache_entry dir;
+      { presets = []; unreadable = [] })
+    else (
+      let gen_before = Atomic.get list_cache_gen in
+      let tracked_init = add_tracked_lstat (Some []) dir in
+      match guard (fun () -> Ok (Fs_compat.read_dir dir)) with
+      | Error message ->
+        drop_list_cache_entry dir;
+        { presets = []; unreadable = [ dir, message ] }
+      | Ok names ->
+        let acc, tracked_opt =
+          names
+          |> List.fold_left
+               (fun (acc, tracked_opt) name ->
+                 let entry_path = Filename.concat dir name in
+                 let tracked_opt = add_tracked_lstat tracked_opt entry_path in
+                 (* Listed only when it loads: the list and [load] read a
+                    preset the same way, so a listed preset always opens and
+                    one that does not is listed as unreadable with the reason
+                    [load] would give. Reading the manifest alone listed a
+                    preset whose overrides file no longer reads. *)
+                 match
+                   guard (fun () ->
+                     if Sys.is_directory entry_path
+                     then
+                       Result.map
+                         (fun (s, preset_tracked) ->
+                           Some (manifest_of_snapshot s, preset_tracked))
+                         (load_tracked ~base_path name)
+                     else Ok None)
+                 with
+                 | Ok (Some (m, preset_tracked)) ->
+                   let tracked_opt =
+                     match tracked_opt, preset_tracked with
+                     | Some outer, Some inner -> Some (List.rev_append inner outer)
+                     | (Some _ | None), (Some _ | None) -> None
+                   in
+                   { acc with presets = m :: acc.presets }, tracked_opt
+                 | Ok None -> acc, tracked_opt
+                 | Error message ->
+                   { acc with unreadable = (name, message) :: acc.unreadable }, None)
+               ({ presets = []; unreadable = [] }, tracked_init)
+        in
+        let listing =
+          { presets = List.rev acc.presets; unreadable = List.rev acc.unreadable }
+        in
+        (match listing.unreadable, tracked_opt with
+         | [], Some tracked
+           when Int.equal (Atomic.get list_cache_gen) gen_before
+                && List.for_all tracked_stat_matches tracked ->
+           Stdlib.Mutex.protect list_cache_mu (fun () ->
+             if Int.equal (Atomic.get list_cache_gen) gen_before
+             then (
+               if not (Hashtbl.mem list_cache dir)
+                  && Hashtbl.length list_cache >= list_cache_max_entries
+               then Hashtbl.clear list_cache;
+               Hashtbl.replace list_cache dir { tracked; listing }))
+         | [], (Some _ | None) | _ :: _, (Some _ | None) ->
+           drop_list_cache_entry dir);
+        listing)
 ;;
 
 (* ── Restore ───────────────────────────────────────────────────────── *)
@@ -1200,26 +1312,30 @@ let delete ~base_path name =
   if not (is_valid_name name)
   then Error (Delete_invalid_name name)
   else (
-    let holder =
-      guard (fun () ->
-        let* () = mkdir_p (staging_dir ~base_path) in
-        Ok (Filename.temp_dir ~temp_dir:(staging_dir ~base_path) (name ^ "-") ""))
-    in
-    match holder with
-    | Error reason -> Error (Delete_failed { name; reason })
-    | Ok holder ->
-      let moved =
-        match
-          Fs_compat.rename_noreplace (preset_dir ~base_path name) (Filename.concat holder name)
-        with
-        | () -> Ok ()
-        | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Delete_not_found name)
-        | exception Unix.Unix_error (error, operation, argument) ->
-          Error (Delete_failed { name; reason = unix_error_text error operation argument })
-        | exception Sys_error reason -> Error (Delete_failed { name; reason })
-      in
-      remove_quietly holder;
-      moved)
+    forget_list_cache ~base_path;
+    Fun.protect
+      ~finally:(fun () -> forget_list_cache ~base_path)
+      (fun () ->
+        let holder =
+          guard (fun () ->
+            let* () = mkdir_p (staging_dir ~base_path) in
+            Ok (Filename.temp_dir ~temp_dir:(staging_dir ~base_path) (name ^ "-") ""))
+        in
+        match holder with
+        | Error reason -> Error (Delete_failed { name; reason })
+        | Ok holder ->
+          let moved =
+            match
+              Fs_compat.rename_noreplace (preset_dir ~base_path name) (Filename.concat holder name)
+            with
+            | () -> Ok ()
+            | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Error (Delete_not_found name)
+            | exception Unix.Unix_error (error, operation, argument) ->
+              Error (Delete_failed { name; reason = unix_error_text error operation argument })
+            | exception Sys_error reason -> Error (Delete_failed { name; reason })
+          in
+          remove_quietly holder;
+          moved))
 ;;
 
 let delete_error_to_string = function

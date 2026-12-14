@@ -81,8 +81,8 @@ let series =
 let ask ~bucket ~since_hours =
   with_workspace @@ fun ~config ->
   let saw = ref [] in
-  let reader ~since_hours ~width =
-    saw := (since_hours, width) :: !saw;
+  let reader ~since_hours ~width ?utc_offset_min ?tool_name () =
+    saw := ((since_hours, width), (utc_offset_min, tool_name)) :: !saw;
     Ok series
   in
   let resp =
@@ -103,7 +103,12 @@ let width_pp fmt = function
   | Series.Hour -> Format.pp_print_string fmt "Hour"
   | Series.Day -> Format.pp_print_string fmt "Day"
 
-let saw_t = Alcotest.(list (pair (float 0.0) (testable width_pp ( = ))))
+let saw_t =
+  Alcotest.(
+    list
+      (pair
+         (pair (float 0.0) (testable width_pp ( = )))
+         (pair (option int) (option string))))
 
 let decode_ok ~bucket_width label json =
   match Wire_runtime.decode_tool_series_chart ~bucket_width json with
@@ -134,7 +139,7 @@ let test_query_fits_get_budget () =
 let test_live_roundtrip_via_atdgen () =
   let json, saw = ask ~bucket:"HOUR" ~since_hours:24 in
   Alcotest.check saw_t "the reader is asked for what the TUI wrote"
-    [ (24.0, Series.Hour) ] saw;
+    [ ((24.0, Series.Hour), (None, None)) ] saw;
   let s = decode_ok ~bucket_width:`Hour "hour" json in
   Alcotest.(check (float 0.0)) "generated_at is the end of the window" until
     s.generated_at_unix;
@@ -156,10 +161,67 @@ let test_live_roundtrip_via_atdgen () =
    | _ -> Alcotest.fail "expected active, active and idle buckets");
   let json, saw = ask ~bucket:"DAY" ~since_hours:168 in
   Alcotest.check saw_t "a day and a week reach the reader"
-    [ (168.0, Series.Day) ] saw;
+    [ ((168.0, Series.Day), (None, None)) ] saw;
   let s = decode_ok ~bucket_width:`Day "day" json in
   Alcotest.(check bool) "the width is the one asked for, a day" true
     (s.bucket_width = `Day)
+
+let test_filtered_tool_series_args_and_totals () =
+  with_workspace @@ fun ~config ->
+  let open Yojson.Safe.Util in
+  let saw = ref [] in
+  let reader ~since_hours ~width ?utc_offset_min ?tool_name () =
+    saw := ((since_hours, width), (utc_offset_min, tool_name)) :: !saw;
+    Ok series
+  in
+  let query =
+    "query Filtered($b: ToolSeriesWidth!, $h: Int, $o: Int, $t: String) { \
+     toolSeries(bucket: $b, sinceHours: $h, utcOffsetMin: $o, toolName: $t) { \
+     generatedAt windowSince total { callCount failureCount \
+     failureUnclassifiedCount deferredCount totalMs p50Ms p95Ms maxMs \
+     failureClasses { dependencyUnavailable policyRejection runtimeFailure \
+     workflowRejection operatorCancelled } } topByTime { name usage { \
+     callCount totalMs } } buckets { start callCount failureUnclassifiedCount \
+     totalMs p50Ms maxMs } } }"
+  in
+  let resp =
+    Graphql_api.handle_query ~config
+      ~caller:(Masc_test_deps.operator_caller ())
+      ~tool_series:reader ~allow_mutations:false
+      ~variables_json:
+        (`Assoc
+          [ ("b", `String "HOUR")
+          ; ("h", `Int 24)
+          ; ("o", `Int 540)
+          ; ("t", `String "Execute")
+          ])
+      ~query ()
+  in
+  (match resp.status with
+   | `OK -> ()
+   | `Bad_request ->
+       Alcotest.failf "expected HTTP 200 OK, got 400: %s" resp.body);
+  Alcotest.check saw_t "utcOffsetMin and toolName reach the reader"
+    [ ((24.0, Series.Hour), (Some 540, Some "Execute")) ] (List.rev !saw);
+  let json = Yojson.Safe.from_string resp.body in
+  Alcotest.(check int) "no GraphQL errors" 0
+    (match json |> member "errors" with `Null -> 0 | e -> List.length (to_list e));
+  let data = json |> member "data" |> member "toolSeries" in
+  Alcotest.(check (float 0.0)) "windowSince" since
+    (data |> member "windowSince" |> to_float);
+  let total = data |> member "total" in
+  Alcotest.(check int) "total callCount" 4 (total |> member "callCount" |> to_int);
+  Alcotest.(check int) "total failureCount" 1
+    (total |> member "failureCount" |> to_int);
+  Alcotest.(check int) "total failureUnclassifiedCount" 1
+    (total |> member "failureUnclassifiedCount" |> to_int);
+  Alcotest.(check int) "total deferredCount" 1
+    (total |> member "deferredCount" |> to_int);
+  Alcotest.(check (float 0.0)) "total totalMs" 650.0
+    (total |> member "totalMs" |> to_float);
+  let top = data |> member "topByTime" |> to_list in
+  Alcotest.(check (list string)) "topByTime names" [ "tool_execute" ]
+    (List.map (fun row -> row |> member "name" |> to_string) top)
 
 let answer ~buckets =
   Yojson.Safe.from_string
@@ -230,6 +292,8 @@ let () =
             test_query_fits_get_budget
         ; Alcotest.test_case "the server's answer decodes through atdgen" `Quick
             test_live_roundtrip_via_atdgen
+        ; Alcotest.test_case "filtered args, windowSince, total and topByTime resolve"
+            `Quick test_filtered_tool_series_args_and_totals
         ; Alcotest.test_case "an unreadable answer is an error" `Quick
             test_unreadable_answers_are_errors
         ] )

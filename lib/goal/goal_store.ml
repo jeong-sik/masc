@@ -255,8 +255,12 @@ let prepare_state (state : state) : prepared_state =
 let goals_cache : prepared_state Mirrored_store_cache.Content_cache.t =
   Mirrored_store_cache.Content_cache.create ()
 
+let goals_stat_cache : prepared_state File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:16 ()
+
 let clear_goals_cache_for path =
-  Mirrored_store_cache.Content_cache.clear goals_cache path
+  Mirrored_store_cache.Content_cache.clear goals_cache path;
+  File_version_cache.Strict.forget goals_stat_cache path
 
 let decode_prepared_bytes ~path bytes : (prepared_state, reason) result =
   Mirrored_store_cache.Content_cache.memo goals_cache ~path ~bytes
@@ -284,26 +288,35 @@ let make_unavailable config ~reason ~mirror =
 
 let load_prepared_source config =
   let path = goals_path config in
-  let read_mirror () = mirror_status_of_read (read_file (goals_recovery_path config)) in
-  match read_file path with
-  | File_absent ->
-      clear_goals_cache_for path;
-      (match read_mirror () with
-       | Mirror_absent -> `Uninitialized
-       | (Mirror_unreadable _ | Mirror_nonregular _ | Mirror_decodes _ | Mirror_rejected _) as mirror ->
-           `Unavailable (make_unavailable config ~reason:Missing_after_init ~mirror))
-  | File_unreadable error ->
-      clear_goals_cache_for path;
-      `Unavailable (make_unavailable config ~reason:(Unreadable error) ~mirror:(read_mirror ()))
-  | File_nonregular kind ->
-      clear_goals_cache_for path;
-      `Unavailable (make_unavailable config ~reason:(Nonregular kind) ~mirror:(read_mirror ()))
-  | File_bytes bytes ->
-      (match decode_prepared_bytes ~path bytes with
-       | Ok prepared -> `Available prepared
-       | Error reason ->
-           clear_goals_cache_for path;
-           `Unavailable (make_unavailable config ~reason ~mirror:(read_mirror ())))
+  match File_version_cache.Strict.find_regular goals_stat_cache path with
+  | Some prepared -> `Available prepared
+  | None ->
+      let stamp = File_version_cache.Strict.stamp_regular goals_stat_cache path in
+      let read_mirror () = mirror_status_of_read (read_file (goals_recovery_path config)) in
+      match read_file path with
+      | File_absent ->
+          clear_goals_cache_for path;
+          (match read_mirror () with
+           | Mirror_absent -> `Uninitialized
+           | (Mirror_unreadable _ | Mirror_nonregular _ | Mirror_decodes _ | Mirror_rejected _) as mirror ->
+               `Unavailable (make_unavailable config ~reason:Missing_after_init ~mirror))
+      | File_unreadable error ->
+          clear_goals_cache_for path;
+          `Unavailable (make_unavailable config ~reason:(Unreadable error) ~mirror:(read_mirror ()))
+      | File_nonregular kind ->
+          clear_goals_cache_for path;
+          `Unavailable (make_unavailable config ~reason:(Nonregular kind) ~mirror:(read_mirror ()))
+      | File_bytes bytes ->
+          (match decode_prepared_bytes ~path bytes with
+           | Ok prepared ->
+               Option.iter
+                 (fun stamp ->
+                   File_version_cache.Strict.remember_regular goals_stat_cache path stamp prepared)
+                 stamp;
+               `Available prepared
+           | Error reason ->
+               clear_goals_cache_for path;
+               `Unavailable (make_unavailable config ~reason ~mirror:(read_mirror ())))
 
 (* Only opens and reads: no directory creation, rename, write, delete or log
    line. A primary that decodes is [Available] without the mirror being
@@ -360,7 +373,11 @@ let write_state_with_effect ?(after_primary_commit=Fun.id) ~projection_effect co
   let json = state_to_yojson state in
   (* [load_source] reads the local primary for every workspace backend. Publish
      to that same authority through the shared encoder and atomic writer. *)
-  let* () = Workspace_utils.write_json_local path json in
+  let* () =
+    Fun.protect
+      ~finally:(fun () -> File_version_cache.Strict.forget goals_stat_cache path)
+      (fun () -> Workspace_utils.write_json_local path json)
+  in
   Goal_projection_generation.advance ();
   after_primary_commit ();
   (match projection_effect with

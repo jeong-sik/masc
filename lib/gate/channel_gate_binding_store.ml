@@ -160,7 +160,26 @@ let unix_error_message path fn arg code =
   in
   Printf.sprintf "%s: %s failed: %s" path callsite (Unix.error_message code)
 
-let read_json_file_result path =
+let binding_json_cache : Yojson.Safe.t File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
+
+type cached_audit_rows = {
+  covered_limit : int;
+  rows : Yojson.Safe.t list;
+}
+
+let audit_cache : cached_audit_rows File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:32 ()
+
+let forget_binding_paths store =
+  File_version_cache.Strict.forget binding_json_cache (store.binding_store_path ());
+  File_version_cache.Strict.forget binding_json_cache (store.binding_store_read_path ())
+
+let forget_audit_paths store =
+  File_version_cache.Strict.forget audit_cache (store.binding_audit_path ());
+  File_version_cache.Strict.forget audit_cache (store.binding_audit_read_path ())
+
+let read_json_file_uncached path =
   match
     try Ok (Unix.openfile path [ Unix.O_RDONLY ] 0) with
     | Unix.Unix_error (Unix.ENOENT, _, _) -> Error `Missing
@@ -180,6 +199,23 @@ let read_json_file_result path =
         | Sys_error msg -> Error (Printf.sprintf "%s: %s" path msg)
         | Unix.Unix_error (code, fn, arg) ->
           Error (unix_error_message path fn arg code))
+
+type json_file_cache_miss =
+  | Json_file_missing
+  | Json_file_error of string
+
+let read_json_file_result path =
+  match
+    File_version_cache.Strict.load_regular binding_json_cache path
+      ~decode:(fun () ->
+        match read_json_file_uncached path with
+        | Ok (Some json) -> Ok json
+        | Ok None -> Error Json_file_missing
+        | Error msg -> Error (Json_file_error msg))
+  with
+  | Ok json -> Ok (Some json)
+  | Error Json_file_missing -> Ok None
+  | Error (Json_file_error msg) -> Error msg
 
 module String_set = Set.Make (String)
 
@@ -272,16 +308,20 @@ let channel_map_json (bindings : binding list) =
   |> fun items -> `Assoc items
 
 let save_document_result store (document : Yojson.Safe.t) =
-  let path = store.binding_store_path () in
-  let dir = Filename.dirname path in
-  let content = Yojson.Safe.pretty_to_string document ^ "\n" in
-  try
-    Fs_compat.mkdir_p dir;
-    Fs_compat.save_file_atomic path content
-  with
-  | Sys_error detail -> Error detail
-  | Unix.Unix_error (code, fn, arg) ->
-    Error (unix_error_message path fn arg code)
+  forget_binding_paths store;
+  Fun.protect
+    ~finally:(fun () -> forget_binding_paths store)
+    (fun () ->
+      let path = store.binding_store_path () in
+      let dir = Filename.dirname path in
+      let content = Yojson.Safe.pretty_to_string document ^ "\n" in
+      try
+        Fs_compat.mkdir_p dir;
+        Fs_compat.save_file_atomic path content
+      with
+      | Sys_error detail -> Error detail
+      | Unix.Unix_error (code, fn, arg) ->
+        Error (unix_error_message path fn arg code))
 
 let guild_id_items store =
   match store.guild_id_field with
@@ -304,25 +344,29 @@ let audit_event_json store event =
       ])
 
 let append_audit_row_result store (row : Yojson.Safe.t) =
-  let path = store.binding_audit_path () in
-  let suffix = Yojson.Safe.to_string row ^ "\n" in
-  try
-    match Fs_compat.append_private_jsonl_durable_locked_result path suffix with
-    | Private_file_succeeded () -> Ok ()
-    | Private_file_succeeded_with_cleanup_failure
-        { value = (); cleanup_failure } ->
-      Log.Gate.error
-        "binding audit append succeeded with descriptor settlement failure path=%s: %s"
-        path
-        (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
-      Ok ()
-    | Private_file_failed error -> Error (Audit_append_failed error)
-    | Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
-      Error (Audit_append_failed_with_cleanup { error; cleanup_failure })
-  with
-  | Sys_error detail -> Error (Audit_io_failed detail)
-  | Unix.Unix_error (code, fn, arg) ->
-    Error (Audit_io_failed (unix_error_message path fn arg code))
+  forget_audit_paths store;
+  Fun.protect
+    ~finally:(fun () -> forget_audit_paths store)
+    (fun () ->
+      let path = store.binding_audit_path () in
+      let suffix = Yojson.Safe.to_string row ^ "\n" in
+      try
+        match Fs_compat.append_private_jsonl_durable_locked_result path suffix with
+        | Private_file_succeeded () -> Ok ()
+        | Private_file_succeeded_with_cleanup_failure
+            { value = (); cleanup_failure } ->
+          Log.Gate.error
+            "binding audit append succeeded with descriptor settlement failure path=%s: %s"
+            path
+            (Fs_compat.private_jsonl_operation_failure_to_string cleanup_failure);
+          Ok ()
+        | Private_file_failed error -> Error (Audit_append_failed error)
+        | Private_file_failed_with_cleanup_failure { error; cleanup_failure } ->
+          Error (Audit_append_failed_with_cleanup { error; cleanup_failure })
+      with
+      | Sys_error detail -> Error (Audit_io_failed detail)
+      | Unix.Unix_error (code, fn, arg) ->
+        Error (Audit_io_failed (unix_error_message path fn arg code)))
 
 (* A mutation that reached the write may have replaced the bindings file
    even when it then reports an error, so every such attempt is announced. *)
@@ -440,25 +484,49 @@ let unbind store ?expected_keeper_name ~channel_id ~actor_name () =
         in
         Ok (updated_bindings, event, ()))
 
+let take_rows limit rows =
+  let rec loop remaining acc = function
+    | [] -> List.rev acc
+    | _ when remaining <= 0 -> List.rev acc
+    | row :: rest -> loop (remaining - 1) (row :: acc) rest
+  in
+  loop limit [] rows
+
 let read_recent_audit store ~limit =
   let path = store.binding_audit_read_path () in
-  if limit <= 0 || not (Sys.file_exists path) then
+  if limit <= 0 then
     []
   else
-    let lines = Fs_compat.load_lines_rev_locked path in
-    let rec select remaining rows lines =
-      if remaining = 0 then List.rev rows
-      else match lines with
-      | [] -> List.rev rows
-      | line :: rest ->
-        let trimmed = String.trim line in
-        let parsed =
-          if String.equal trimmed "" then None
-          else
-            try Some (Yojson.Safe.from_string trimmed) with
-            | Yojson.Json_error _ -> None in
-        (match parsed with
-         | None -> select remaining rows rest
-         | Some row -> select (remaining - 1) (row :: rows) rest)
-    in
-    select limit [] lines
+    match File_version_cache.Strict.find_regular audit_cache path with
+    | Some cached when cached.covered_limit >= limit ->
+      take_rows limit cached.rows
+    | Some _ | None ->
+      if not (Sys.file_exists path) then (
+        File_version_cache.Strict.forget audit_cache path;
+        [])
+      else
+        let stamp = File_version_cache.Strict.stamp_regular audit_cache path in
+        let fetch_limit = max 50 limit in
+        let lines = Fs_compat.load_lines_rev_locked path in
+        let rec select remaining rows lines =
+          if remaining = 0 then List.rev rows
+          else match lines with
+          | [] -> List.rev rows
+          | line :: rest ->
+            let trimmed = String.trim line in
+            let parsed =
+              if String.equal trimmed "" then None
+              else
+                try Some (Yojson.Safe.from_string trimmed) with
+                | Yojson.Json_error _ -> None in
+            (match parsed with
+             | None -> select remaining rows rest
+             | Some row -> select (remaining - 1) (row :: rows) rest)
+        in
+        let rows = select fetch_limit [] lines in
+        Option.iter
+          (fun stamp ->
+            File_version_cache.Strict.remember_regular audit_cache path stamp
+              { covered_limit = fetch_limit; rows })
+          stamp;
+        take_rows limit rows

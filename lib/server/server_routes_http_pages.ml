@@ -631,9 +631,10 @@ let read_runtime_probe ~force =
   Server_dashboard_http_runtime_info.dashboard_runtime_probe_view ~force ()
 
 (* The series [Query.toolSeries] reads: the value behind
-   GET /api/v1/tool-metrics/series without a tool filter. *)
-let read_tool_series ~config ~since_hours ~width =
+   GET /api/v1/tool-metrics/series. *)
+let read_tool_series ~config ~since_hours ~width ?utc_offset_min ?tool_name () =
   Server_dashboard_http_agent_api.tool_series_view ~config ~since_hours ~width
+    ?utc_offset_min ?tool_name ()
 
 (* The per-model inference metrics [Query.modelsMetrics] reads: the value behind
    GET /api/v1/models/metrics. *)

@@ -681,6 +681,139 @@ let test_embed_lint_findings_and_report_fields () =
   | Error problem -> fail (Report.problem_to_string problem)
 ;;
 
+let write_text path content =
+  Out_channel.with_open_bin path (fun oc -> output_string oc content)
+;;
+
+let replace_text path content =
+  let tmp = path ^ ".tmp" in
+  write_text tmp content;
+  Unix.rename tmp path
+;;
+
+let rec rm_rf path =
+  match Unix.lstat path with
+  | exception Unix.Unix_error (Unix.ENOENT, _, _) -> ()
+  | { Unix.st_kind = Unix.S_DIR; _ } ->
+    Array.iter (fun name -> rm_rf (Filename.concat path name)) (Sys.readdir path);
+    Unix.rmdir path
+  | { Unix.st_kind = Unix.(S_REG | S_CHR | S_BLK | S_LNK | S_FIFO | S_SOCK); _ } ->
+    Unix.unlink path
+;;
+
+let make_wiki_page ~title ~revision ~body =
+  Printf.sprintf
+    "---\ntitle: %s\nsummary: Summary for %s\nsource: research\nauthor: codex\n\
+     created: 2026-10-13\nupdated: 2026-10-13\nrevision: %d\ntags: [cache]\n---\n%s\n"
+    title
+    title
+    revision
+    body
+;;
+
+let test_wiki_page_log_lint_and_index_caches_stay_fresh () =
+  let base_path = Filename.temp_dir "wiki_cache_test" "" in
+  let masc_dir = Filename.concat base_path ".masc" in
+  let wiki_dir = Masc.Tool_wiki.wiki_root ~base_path in
+  Fun.protect
+    ~finally:(fun () -> rm_rf base_path)
+    (fun () ->
+      Unix.mkdir masc_dir 0o755;
+      Unix.mkdir wiki_dir 0o755;
+      let alpha_path = Filename.concat wiki_dir "alpha.md" in
+      let beta_path = Filename.concat wiki_dir "beta.md" in
+      let log_path = Filename.concat wiki_dir "log.md" in
+      write_text alpha_path
+        (make_wiki_page ~title:"Shared Cache Title" ~revision:1
+           ~body:("See [beta](beta.md).\n" ^ sourced));
+      write_text beta_path
+        (make_wiki_page ~title:"Shared Cache Title" ~revision:1
+           ~body:("See [alpha](alpha.md).\n" ^ sourced));
+      write_text log_path
+        "## [2026-10-13 20:00] create r1 | alpha | codex | initial\n\
+         ## [2026-10-13 20:00] create r1 | beta | codex | initial\n";
+      let raw1 =
+        match Masc.Wiki_log_page.read_raw ~base_path with
+        | Ok pair -> pair
+        | Error msg -> fail msg
+      in
+      let raw2 =
+        match Masc.Wiki_log_page.read_raw ~base_path with
+        | Ok pair -> pair
+        | Error msg -> fail msg
+      in
+      check bool "unchanged log.md reuses parsed Wiki_log.t" true (snd raw1 == snd raw2);
+      let pages1 =
+        match Masc.Wiki_pages.load ~base_path with
+        | Ok pages -> pages
+        | Error msg -> fail msg
+      in
+      let pages2 =
+        match Masc.Wiki_pages.load ~base_path with
+        | Ok pages -> pages
+        | Error msg -> fail msg
+      in
+      check bool "unchanged wiki pages reuse decoded values" true
+        (List.equal ( == ) pages1 pages2);
+      let analysis1 =
+        match Masc.Wiki_lint_page.analyse ~base_path with
+        | Ok a -> a
+        | Error msg -> fail msg
+      in
+      let analysis2 =
+        match Masc.Wiki_lint_page.analyse ~base_path with
+        | Ok a -> a
+        | Error msg -> fail msg
+      in
+      check bool "unchanged wiki lint reuses findings" true
+        (analysis1.all_findings == analysis2.all_findings);
+      let dup1 = Masc.Wiki_lint_page.duplicate_titles_for_analysis ~base_path analysis1 in
+      let dup2 = Masc.Wiki_lint_page.duplicate_titles_for_analysis ~base_path analysis2 in
+      check int "duplicate title detected" 1 (List.length dup1);
+      check bool "duplicate titles memoized on cached analysis" true (dup1 == dup2);
+      let idx1 =
+        match Masc.Wiki_index_page.read ~base_path () with
+        | Ok idx -> idx
+        | Error (Masc.Wiki_index_page.Unavailable msg) -> fail msg
+      in
+      check int "index sees two pages and one duplicate" 2 idx1.pages_total;
+      check int "index sees duplicate title" 1
+        (List.length idx1.lint.duplicate_title_candidates);
+      (* Append to log.md -> immediate reflection *)
+      Out_channel.with_open_gen [ Open_wronly; Open_append; Open_binary ] 0o644 log_path
+        (fun oc ->
+           output_string oc "## [2026-10-13 20:05] update r2 | alpha | codex | appended\n");
+      let log_after =
+        match Masc.Wiki_log_page.read ~limit:1 ~base_path () with
+        | Ok l -> l
+        | Error msg -> fail msg
+      in
+      check int "log total reflects append immediately" 3 log_after.total_lines;
+      check int "limit:1 returns newest entry" 1 (List.length log_after.entries);
+      (match log_after.entries with
+       | first :: _ -> check int "newest entry is r2" 2 first.revision
+       | [] -> fail "expected at least one log entry");
+      (* Replace beta.md with a unique title -> immediate reflection *)
+      replace_text beta_path
+        (make_wiki_page ~title:"Distinct Beta Title" ~revision:1
+           ~body:("See [alpha](alpha.md).\n" ^ sourced));
+      let idx2 =
+        match Masc.Wiki_index_page.read ~base_path () with
+        | Ok idx -> idx
+        | Error (Masc.Wiki_index_page.Unavailable msg) -> fail msg
+      in
+      check int "duplicate title clears immediately after page edit" 0
+        (List.length idx2.lint.duplicate_title_candidates);
+      (* Remove beta.md -> immediate reflection *)
+      Sys.remove beta_path;
+      let idx3 =
+        match Masc.Wiki_index_page.read ~base_path () with
+        | Ok idx -> idx
+        | Error (Masc.Wiki_index_page.Unavailable msg) -> fail msg
+      in
+      check int "deleted page drops from index immediately" 1 idx3.pages_total)
+;;
+
 let () =
   run
     "wiki_lint"
@@ -730,6 +863,8 @@ let () =
             test_revision_log_hole_is_silent_when_a_line_was_dropped
         ; test_case "the column does not start at r1" `Quick
             test_revision_log_hole_does_not_start_at_r1
+        ; test_case "wiki page, log, lint, and index caches stay fresh" `Quick
+            test_wiki_page_log_lint_and_index_caches_stay_fresh
         ] )
     ; ( "report"
       , [ test_case "the report carries the log counts and the gap" `Quick

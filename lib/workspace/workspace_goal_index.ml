@@ -215,11 +215,16 @@ let link_registry_cache : (string, string * prepared_link_registry) Hashtbl.t =
 
 let link_registry_cache_mu = Stdlib.Mutex.create ()
 
+let link_registry_stat_cache : prepared_link_registry File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:16 ()
+;;
+
 let clear_link_registry_cache_for path =
   Stdlib.Mutex.lock link_registry_cache_mu;
   Fun.protect
     ~finally:(fun () -> Stdlib.Mutex.unlock link_registry_cache_mu)
-    (fun () -> Hashtbl.remove link_registry_cache path)
+    (fun () -> Hashtbl.remove link_registry_cache path);
+  File_version_cache.Strict.forget link_registry_stat_cache path
 ;;
 
 type link_registry_read_error =
@@ -237,45 +242,76 @@ let read_link_registry_prepared_typed config path =
       (Read_or_parse_error
          (Printf.sprintf "goal_task_links: path is outside backend root: %s" path))
   | Some key ->
-    (match backend_get config ~key with
-     | Error error ->
-       clear_link_registry_cache_for path;
-       Error (Read_or_parse_error (Backend_types.show_error error))
-     | Ok None ->
-       clear_link_registry_cache_for path;
-       Ok None
-     | Ok (Some content) ->
-       let cached =
-         Stdlib.Mutex.lock link_registry_cache_mu;
-         Fun.protect
-           ~finally:(fun () -> Stdlib.Mutex.unlock link_registry_cache_mu)
-           (fun () ->
-              match Hashtbl.find_opt link_registry_cache path with
-              | Some (cached_content, prepared)
-                when String.equal cached_content content ->
-                Some prepared
-              | Some _ | None -> None)
+    let use_stat_cache =
+      match config.backend with
+      | FileSystem _ -> true
+      | Memory _ -> false
+    in
+    (match
+       if use_stat_cache
+       then File_version_cache.Strict.find_regular link_registry_stat_cache path
+       else None
+     with
+     | Some prepared -> Ok (Some prepared)
+     | None ->
+       let stamp =
+         if use_stat_cache
+         then File_version_cache.Strict.stamp_regular link_registry_stat_cache path
+         else None
        in
-       (match cached with
-        | Some prepared -> Ok (Some prepared)
-        | None ->
-          (match Safe_ops.parse_json_safe ~context:path content with
-           | Error detail ->
-             clear_link_registry_cache_for path;
-             Error (Read_or_parse_error detail)
-           | Ok json ->
-             (match links_of_yojson json with
+       (match backend_get config ~key with
+        | Error error ->
+          clear_link_registry_cache_for path;
+          Error (Read_or_parse_error (Backend_types.show_error error))
+        | Ok None ->
+          clear_link_registry_cache_for path;
+          Ok None
+        | Ok (Some content) ->
+          let cached =
+            Stdlib.Mutex.lock link_registry_cache_mu;
+            Fun.protect
+              ~finally:(fun () -> Stdlib.Mutex.unlock link_registry_cache_mu)
+              (fun () ->
+                 match Hashtbl.find_opt link_registry_cache path with
+                 | Some (cached_content, prepared)
+                   when String.equal cached_content content ->
+                   Some prepared
+                 | Some _ | None -> None)
+          in
+          (match cached with
+           | Some prepared ->
+             Option.iter
+               (fun stamp ->
+                 File_version_cache.Strict.remember_regular
+                   link_registry_stat_cache path stamp prepared)
+               stamp;
+             Ok (Some prepared)
+           | None ->
+             (match Safe_ops.parse_json_safe ~context:path content with
               | Error detail ->
                 clear_link_registry_cache_for path;
-                Error (Schema_decode_error detail)
-              | Ok links ->
-                let prepared = prepare_link_registry links json in
-                Stdlib.Mutex.lock link_registry_cache_mu;
-                Fun.protect
-                  ~finally:(fun () -> Stdlib.Mutex.unlock link_registry_cache_mu)
-                  (fun () ->
-                     Hashtbl.replace link_registry_cache path (content, prepared));
-                Ok (Some prepared)))))
+                Error (Read_or_parse_error detail)
+              | Ok json ->
+                (match links_of_yojson json with
+                 | Error detail ->
+                   clear_link_registry_cache_for path;
+                   Error (Schema_decode_error detail)
+                 | Ok links ->
+                   let prepared = prepare_link_registry links json in
+                   Stdlib.Mutex.lock link_registry_cache_mu;
+                   Fun.protect
+                     ~finally:(fun () -> Stdlib.Mutex.unlock link_registry_cache_mu)
+                     (fun () ->
+                        if not (Hashtbl.mem link_registry_cache path)
+                           && Hashtbl.length link_registry_cache >= 32
+                        then Hashtbl.clear link_registry_cache;
+                        Hashtbl.replace link_registry_cache path (content, prepared));
+                   Option.iter
+                     (fun stamp ->
+                       File_version_cache.Strict.remember_regular
+                         link_registry_stat_cache path stamp prepared)
+                     stamp;
+                   Ok (Some prepared))))))
 ;;
 
 let read_link_registry_typed config path =
@@ -405,7 +441,9 @@ let read_task_goal_map_r config =
 let verify_goal_task_links_write config ~path ~json ~expected_links ~label =
   try
     clear_link_registry_cache_for path;
-    write_json config path json;
+    Fun.protect
+      ~finally:(fun () -> File_version_cache.Strict.forget link_registry_stat_cache path)
+      (fun () -> write_json config path json);
     match read_json_doc config path with
     | Ok (Some written) when links_of_yojson written = Ok expected_links -> Ok ()
     | Ok (Some _) ->

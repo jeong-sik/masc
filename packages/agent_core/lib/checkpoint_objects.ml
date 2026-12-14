@@ -209,62 +209,42 @@ type decoded_encoding = Same_as_held | Unproven
 
 type encoded_source =
   { identity : Types.message Weak.t
-  ; readback : decoded_encoding option Atomic.t
+  ; readback : decoded_encoding
   }
 
 (* What one message is written as: the bytes the checkpoint codec writes for
-   it, their digest, and the message those bytes decode to. *)
+   it, their digest, and (only for entries loaded into a call-local memo) the
+   message those bytes decoded to. Global ephemeron stripes never retain a
+   decoded copy of the message. *)
 type entry =
   { bytes : string
   ; digest : digest
-  ; decoded : Types.message
+  ; decoded : Types.message option
   ; original : encoded_source option
   }
 
-(* The entry of each message this process encoded and still holds. A
-   message's entry is a function of its value, so one table serves every
-   checkpoint, save and digest: whichever caller reaches a message first
-   encodes it, and no caller encodes that message again. Before, a memo
-   passed from call to call held the entries, and a call with a new memo
-   encoded and decoded the whole history again: 335-454 ms and 105 MB for the
-   digest of 5,000 messages (11 MB of text) that the process had already
-   encoded (2026-11-10).
+(* What the global ephemeron table caches per live message:
+   - [Digest_only]: for digest/proof confirmation paths ([digest_over],
+     [content_digest]) that only need the 64-byte digest and must not retain
+     full serialized JSON strings or decoded copies for tens of thousands of
+     already-saved messages.
+   - [Encoded]: for save planning paths ([plan_save], [plan_onto],
+     [plan_after_base]) that need the written bytes and readback verdict,
+     still without retaining a duplicate decoded [Types.message]. *)
+type encoded_cached =
+  { cached_bytes : string
+  ; cached_digest : digest
+  ; cached_readback : decoded_encoding
+  ; cached_identity : Types.message Weak.t
+  }
 
-   A message is found by identity, as in [Checkpoint_codec]'s memo: value
-   equality takes [0.0] and [-0.0] for one key and the bytes are durable. An
-   entry is found under the message it was encoded from.
+type known_encoded =
+  | Digest_only of digest
+  | Encoded of encoded_cached
 
-   A table holds one message per value hash: [equal] answers true, so a
-   second message of that hash takes the cell of the first, and [found]
-   checks which message the cell is for. With [equal = (==)] every physical
-   copy of a value kept a cell on one chain, and stdlib's lookup reads the
-   key of each cell it passes, which marks that key during a major cycle
-   ([caml_ephe_get_key]): one lookup of the live message per cycle kept
-   every dropped copy and its bytes (2026-11-10, 20 dropped copies of 2,000
-   messages stayed through 8 major cycles). Two live messages of one hash
-   (the same text twice in a history, or one history held as two copies and
-   both digested) take the cell from each other and are encoded at each
-   turn, as before this table. In five stored Keeper histories (11,478
-   messages, 2026-11-10) 291 messages shared their hash with another one,
-   0.33-2.53% of each history's bytes, and every one of them with a message
-   of the same value: a tool call or result hashes its call id, so these
-   are repeated messages of text alone.
-
-   Keys are weak: a cell goes when its message does, at the table's next
-   resize. The message a cell is for is reachable from the cell's data,
-   which an ephemeron does not count as a reason to keep the key.
-
-   A load does not fill these tables: its entries are the bytes on disk,
-   which no encoder of this process checked. They stay in the load's memo,
-   and a save through another memo encodes the loaded records once.
-
-   Saves and digests run on pool domains. The tables are split by hash into
-   [stripe_count] stripes with a lock each, so a resize holds its lock for a
-   64th of the cells (one table of 1,000,000 cells held it 270 ms). Under a
-   lock is one lookup or one insert, never an encode. *)
 type known =
   { for_message : Types.message
-  ; entry : entry
+  ; value : known_encoded
   }
 
 module Known = Ephemeron.K1.Make (struct
@@ -299,28 +279,40 @@ let stripe_of message =
 
 let found table message =
   match Known.find_opt table message with
-  | Some { for_message; entry } when for_message == message -> Some entry
+  | Some { for_message; value } when for_message == message -> Some value
   | Some _ | None -> None
 ;;
 
 (* Under the stripe's lock. *)
 let known_in stripe message = found stripe.by_message message
 
-let known_entry message =
+let known_value message =
   let stripe = stripe_of message in
   Stdlib.Mutex.protect stripe.lock (fun () -> known_in stripe message)
 ;;
 
-(* [entry] for [message], unless another domain bound one while this one was
-   encoding: then that one, so a message has one entry. *)
-let keep_encoded message (entry : entry) =
+(* [encoded] for [message], unless another domain bound an [Encoded] entry
+   while this one was encoding: then that one, so a message has one entry.
+   Upgrades [Digest_only] to [Encoded] when a save needs the written bytes. *)
+let keep_encoded message (encoded : encoded_cached) =
   let stripe = stripe_of message in
   Stdlib.Mutex.protect stripe.lock (fun () ->
     match known_in stripe message with
-    | Some kept -> kept
+    | Some (Encoded kept) -> kept
+    | Some (Digest_only _) | None ->
+      Known.replace stripe.by_message message { for_message = message; value = Encoded encoded };
+      encoded)
+;;
+
+(* Cache a digest without downgrading an already-cached [Encoded] entry. *)
+let keep_digest message digest =
+  let stripe = stripe_of message in
+  Stdlib.Mutex.protect stripe.lock (fun () ->
+    match known_in stripe message with
+    | Some (Encoded { cached_digest; _ } | Digest_only cached_digest) -> cached_digest
     | None ->
-      Known.replace stripe.by_message message { for_message = message; entry };
-      entry)
+      Known.replace stripe.by_message message { for_message = message; value = Digest_only digest };
+      digest)
 ;;
 
 (* ── The memo ───────────────────────────────────────────── *)
@@ -339,45 +331,59 @@ type memo = { mutable last : last option }
 
 let create_memo () = { last = None }
 
-(* Only a save needs this comparison with the actual decode. Racing plans
-   can compute the same result. The cache retains no source JSON. *)
-let check_readback entry source_json =
-  match entry.original with
-  | Some source when Option.is_none (Atomic.get source.readback) ->
-    let checked =
-      if Checkpoint_codec.same_printed_json (source_json ()) (Checkpoint_codec.message_to_json entry.decoded)
-      then Same_as_held
-      else Unproven
-    in
-    Atomic.set source.readback (Some checked)
-  | Some _ | None -> ()
+let entry_of_encoded (encoded : encoded_cached) =
+  { bytes = encoded.cached_bytes
+  ; digest = encoded.cached_digest
+  ; decoded = None
+  ; original =
+      Some { identity = encoded.cached_identity; readback = encoded.cached_readback }
+  }
 ;;
 
 let decoded_encoding_of_entry entry =
   match entry.original with
   | None -> Same_as_held
-  | Some source -> Option.value (Atomic.get source.readback) ~default:Unproven
+  | Some source -> source.readback
 ;;
 
-let encoded_entry ?(for_save = false) message =
-  match known_entry message with
-  | Some entry ->
-    if for_save then check_readback entry (fun () -> Checkpoint_codec.message_to_json message);
-    Ok entry
-  | None ->
+let encoded_entry message =
+  match known_value message with
+  | Some (Encoded kept) -> Ok (entry_of_encoded kept)
+  | Some (Digest_only _) | None ->
     let json = Checkpoint_codec.message_to_json message in
     let* { Checkpoint_codec.bytes; decoded } =
       Checkpoint_codec.validated_message_encoding_of_json json
     in
+    let readback =
+      if Checkpoint_codec.same_printed_json json (Checkpoint_codec.message_to_json decoded)
+      then Same_as_held
+      else Unproven
+    in
     let identity = Weak.create 1 in
     Weak.set identity 0 (Some message);
-    let entry =
+    let kept =
       keep_encoded message
-        { bytes; digest = digest_of_bytes bytes; decoded
-        ; original = Some { identity; readback = Atomic.make None } }
+        { cached_bytes = bytes
+        ; cached_digest = digest_of_bytes bytes
+        ; cached_readback = readback
+        ; cached_identity = identity
+        }
     in
-    if for_save then check_readback entry (fun () -> json);
-    Ok entry
+    Ok (entry_of_encoded kept)
+;;
+
+(* Digest a message with the same validation as [encoded_entry], caching only
+   its 64-byte digest in the global ephemeron stripe so proof confirmation
+   and content digesting do not pin serialized bytes or decoded copies. *)
+let digest_of_message message =
+  match known_value message with
+  | Some (Encoded { cached_digest; _ } | Digest_only cached_digest) -> Ok cached_digest
+  | None ->
+    let json = Checkpoint_codec.message_to_json message in
+    let* { Checkpoint_codec.bytes; decoded = _ } =
+      Checkpoint_codec.validated_message_encoding_of_json json
+    in
+    Ok (keep_digest message (digest_of_bytes bytes))
 ;;
 
 (* ── Bundles ────────────────────────────────────────────── *)
@@ -484,7 +490,9 @@ let shared_prefix last (messages : Types.message array) =
     let rec count index =
       if index < limit
          && (let entry = last.last_entries.(index) in
-             (entry.decoded == messages.(index) && decoded_encoding_of_entry entry = Same_as_held)
+             (match entry.decoded with
+              | Some decoded -> decoded == messages.(index) && decoded_encoding_of_entry entry = Same_as_held
+              | None -> false)
              || match entry.original with
                 | None -> false
                 | Some original ->
@@ -500,7 +508,7 @@ let shared_prefix last (messages : Types.message array) =
 (* Every message's entry and the chain over each prefix: the shared prefix
    from [memo.last], the rest from the entries this process holds or encoded,
    and hashed. *)
-let entries_and_chains ?(for_save = false) memo (messages : Types.message array) =
+let entries_and_chains memo (messages : Types.message array) =
   let length = Array.length messages in
   let shared = shared_prefix memo.last messages in
   let chains = Array.make (length + 1) chain_start in
@@ -515,7 +523,7 @@ let entries_and_chains ?(for_save = false) memo (messages : Types.message array)
     if index = length
     then Ok (Array.append entries (Array.of_list (List.rev rev_entries)))
     else
-      let* entry = encoded_entry ~for_save messages.(index) in
+      let* entry = encoded_entry messages.(index) in
       chains.(index + 1) <- chain_step chains.(index) entry.digest;
       encode (entry :: rev_entries) (index + 1)
   in
@@ -661,7 +669,7 @@ let plan_save memo ?previous ?(absent = []) boundary (cp : Checkpoint_types.t) =
     split_header ~before_messages ~after_messages
   in
   let messages = Array.of_list cp.messages in
-  let* entries, chains = entries_and_chains ~for_save:true memo messages in
+  let* entries, chains = entries_and_chains memo messages in
   let absent = Digest_set.of_list absent in
   let present digest = not (Digest_set.mem digest absent) in
   let ((system_prompt, _) as system_prompt_object) = object_of_json system_prompt_json in
@@ -739,14 +747,28 @@ let content_digest memo (cp : Checkpoint_types.t) =
     split_header ~before_messages ~after_messages
   in
   let messages = Array.of_list cp.messages in
-  let* (_ : entry array), chains = entries_and_chains memo messages in
+  let length = Array.length messages in
+  let shared = shared_prefix memo.last messages in
+  let start_chain =
+    match memo.last with
+    | Some last when shared > 0 -> last.last_chains.(shared)
+    | Some _ | None -> chain_start
+  in
+  let rec chain_from chain index =
+    if index = length
+    then Ok chain
+    else
+      let* digest = digest_of_message messages.(index) in
+      chain_from (chain_step chain digest) (index + 1)
+  in
+  let* chain = chain_from start_chain shared in
   let header_objects =
     { system_prompt = fst (object_of_json system_prompt_json); tools = fst (object_of_json tools_json) }
   in
   Ok
     (content_digest_of
        ~header_bytes:(content_header_bytes ~header_json ~header_objects)
-       ~chain:chains.(Array.length messages))
+       ~chain)
 ;;
 
 
@@ -1094,7 +1116,7 @@ let bundle_entries ~bundle bytes =
   bundle_entries_with ~bundle bytes ~decode_slice:(fun ~digest bytes ~off ~len ->
     let bytes = String.sub bytes off len in
     let+ decoded = decode_message ~digest bytes in
-    { bytes; digest; decoded; original = None })
+    { bytes; digest; decoded = Some decoded; original = None }, decoded)
 ;;
 
 let bundle_messages ~bundle bytes =
@@ -1162,7 +1184,7 @@ let find_last ~read_object head find =
     | [] -> Ok None
     | (turn : turn) :: older ->
       let* bytes = read_checked ~read_object turn.bundle in
-      let* entries = bundle_entries ~bundle:turn.bundle bytes in
+      let* entries = bundle_messages ~bundle:turn.bundle bytes in
       let held = List.length entries in
       if held <> turn.messages
       then
@@ -1173,7 +1195,7 @@ let find_last ~read_object head find =
              })
       else
         first_found
-          (List.find_map (fun (entry : entry) -> find entry.decoded) (List.rev entries))
+          (List.find_map (fun ((_ : digest), message) -> find message) (List.rev entries))
           (fun () -> in_turns older)
   in
   let rec in_segments = function
@@ -1268,14 +1290,14 @@ let load memo ~read_object head =
   load_with ~read_object head ~decode_bundle:bundle_entries
     ~decode_open:(fun ~digest bytes ->
       let+ decoded = decode_message ~digest bytes in
-      { bytes; digest; decoded; original = None })
-    ~entry_digest:(fun (entry : entry) -> entry.digest)
+      { bytes; digest; decoded = Some decoded; original = None }, decoded)
+    ~entry_digest:(fun ((entry : entry), (_ : Types.message)) -> entry.digest)
     ~finish_loaded:(fun rev_loaded ->
       let loaded = Array.of_list (List.rev rev_loaded) in
-      let entries = Array.map fst loaded in
+      let entries = Array.map (fun ((entry, _), _) -> entry) loaded in
       let chains = Array.make (Array.length loaded + 1) chain_start in
       Array.iteri (fun index (_, chain) -> chains.(index + 1) <- chain) loaded;
-      let messages = Array.map (fun (entry : entry) -> entry.decoded) entries in
+      let messages = Array.map (fun ((_, message), _) -> message) loaded in
       memo.last <- Some { last_entries = entries; last_chains = chains };
       Array.to_list messages)
 ;;
@@ -1714,8 +1736,8 @@ let digest_over ~chain messages (cp : Checkpoint_types.t) =
   let rec chain_over chain = function
     | [] -> Ok chain
     | message :: rest ->
-      let* entry = encoded_entry message in
-      chain_over (chain_step chain entry.digest) rest
+      let* digest = digest_of_message message in
+      chain_over (chain_step chain digest) rest
   in
   let* chain = chain_over chain messages in
   let header_objects =
@@ -1886,7 +1908,7 @@ let plan_onto ~read_object ~onto ?(absent = []) proof boundary (cp : Checkpoint_
         if index = length
         then Ok (chain, List.rev rev_entries)
         else
-          let* entry = unencodable (encoded_entry ~for_save:true messages.(index)) in
+          let* entry = unencodable (encoded_entry messages.(index)) in
           encode (chain_step chain entry.digest) (entry :: rev_entries) (index + 1)
       in
       let* chain, entries = encode carried_chain [] proven in
@@ -2055,7 +2077,7 @@ let plan_after_base ~read_object ~onto ?(absent = []) ~(base : tail_base) bounda
         if index = length
         then Ok (Array.of_list (List.rev rev_entries))
         else
-          let* entry = unencodable (encoded_entry ~for_save:true messages.(index)) in
+          let* entry = unencodable (encoded_entry messages.(index)) in
           chains.(index + 1) <- chain_step chains.(index) entry.digest;
           encode (entry :: rev_entries) (index + 1)
       in

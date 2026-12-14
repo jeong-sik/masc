@@ -76,6 +76,12 @@ val analyse : base_path:string -> (analysis, string) result
     {!Wiki_index_page.read} start with. {!Wiki_detail_page.read} calls the two
     steps itself, so a page that is not there costs no lint. *)
 
+val duplicate_titles_for_analysis :
+  base_path:string -> analysis -> duplicate_title_candidate list
+(** {!detect_duplicate_titles} over the readable pages of [analysis], reusing
+    the cached result when [analysis] came from the cached {!lint_stored}
+    snapshot for [base_path]. *)
+
 type t =
   { pages_total : int
   ; pages_unreadable : int

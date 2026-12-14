@@ -17,6 +17,7 @@ let messages_of_context = Keeper_context_core.messages_of_context
 let create = Keeper_context_core.create
 let set_system_prompt = Keeper_context_core.set_system_prompt
 let append = Keeper_context_core.append
+let append_many = Keeper_context_core.append_many
 let create_session = Keeper_context_core.create_session
 let persist_message = Keeper_context_core.persist_message
 let persist_tool_observation = Keeper_context_core.persist_tool_observation

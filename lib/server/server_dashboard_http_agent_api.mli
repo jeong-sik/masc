@@ -65,10 +65,15 @@ val tool_series_view :
   config:Masc.Workspace.config ->
   since_hours:float ->
   width:Tool_metrics_series.width ->
+  ?utc_offset_min:int ->
+  ?tool_name:string ->
+  unit ->
   (Tool_metrics_series.t, string) result
-(** The series [Query.toolSeries] reads: every tool, the clock at offset 0, the
-    window validated as [tool_series_window] does. It runs on the executor pool
-    and bypasses the 30 s JSON cache that {!tool_series_cache_key} names. *)
+(** The series [Query.toolSeries] reads: optional viewer clock offset (defaults
+    to 0), optional tool filter validated and canonicalized as
+    {!series_tool_filter} does, and the window validated as
+    {!tool_series_window} does. It runs on the executor pool and bypasses the
+    30 s JSON cache that {!tool_series_cache_key} names. *)
 
 val tool_series_cache_key : Masc.Workspace.config -> tool_series_request -> string
 (** The REST read and native query deadline share this exact filtered key.

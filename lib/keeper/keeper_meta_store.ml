@@ -28,15 +28,51 @@ let settle_durable_remove path = function
          (Keeper_fs.durable_remove_error_to_string error))
 ;;
 
+type parsed_meta_cache_entry =
+  { content : string
+  ; meta : Keeper_meta_contract.keeper_meta
+  }
+
+let parsed_meta_cache_max_entries = 1024
+let parsed_meta_cache : (string, parsed_meta_cache_entry) Hashtbl.t =
+  Hashtbl.create 64
+let parsed_meta_mu = Stdlib.Mutex.create ()
+let parsed_meta_stat_cache : Keeper_meta_contract.keeper_meta File_version_cache.Strict.t =
+  File_version_cache.Strict.create ~max_entries:parsed_meta_cache_max_entries ()
+
+let find_cached_parsed_meta ~path ~content =
+  Stdlib.Mutex.protect parsed_meta_mu (fun () ->
+    match Hashtbl.find_opt parsed_meta_cache path with
+    | Some entry when String.equal entry.content content -> Some entry.meta
+    | Some _ | None -> None)
+;;
+
+let store_cached_parsed_meta ~path ~content meta =
+  Stdlib.Mutex.protect parsed_meta_mu (fun () ->
+    if Hashtbl.length parsed_meta_cache >= parsed_meta_cache_max_entries
+    then Hashtbl.reset parsed_meta_cache;
+    Hashtbl.replace parsed_meta_cache path { content; meta })
+;;
+
+let evict_cached_parsed_meta ~path =
+  Stdlib.Mutex.protect parsed_meta_mu (fun () ->
+    Hashtbl.remove parsed_meta_cache path);
+  File_version_cache.Strict.forget parsed_meta_stat_cache path
+;;
+
 (** The one durable snapshot write: normal serializer plus atomic durable
     commit.  The Owner write path ([replace_snapshot]) is its only caller;
     every reader in this module decodes and never writes. *)
 let snapshot_payload meta = meta |> meta_to_json |> Yojson.Safe.pretty_to_string
 
 let persist_snapshot ?ownership_root path meta =
+  evict_cached_parsed_meta ~path;
   let payload = snapshot_payload meta in
-  Keeper_fs.save_bytes_durable_atomic ?ownership_root path payload
-  |> settle_durable_replace path
+  Fun.protect
+    ~finally:(fun () -> evict_cached_parsed_meta ~path)
+    (fun () ->
+      Keeper_fs.save_bytes_durable_atomic ?ownership_root path payload
+      |> settle_durable_replace path)
 ;;
 
 (** Issue #28844: one corrupt meta file used to produce an identical WARN on
@@ -162,35 +198,6 @@ type meta_presence =
   | Meta_present of Keeper_meta_contract.keeper_meta
   | Meta_not_current of string
 
-type parsed_meta_cache_entry =
-  { content : string
-  ; meta : Keeper_meta_contract.keeper_meta
-  }
-
-let parsed_meta_cache_max_entries = 1024
-let parsed_meta_cache : (string, parsed_meta_cache_entry) Hashtbl.t =
-  Hashtbl.create 64
-let parsed_meta_mu = Stdlib.Mutex.create ()
-
-let find_cached_parsed_meta ~path ~content =
-  Stdlib.Mutex.protect parsed_meta_mu (fun () ->
-    match Hashtbl.find_opt parsed_meta_cache path with
-    | Some entry when String.equal entry.content content -> Some entry.meta
-    | Some _ | None -> None)
-;;
-
-let store_cached_parsed_meta ~path ~content meta =
-  Stdlib.Mutex.protect parsed_meta_mu (fun () ->
-    if Hashtbl.length parsed_meta_cache >= parsed_meta_cache_max_entries
-    then Hashtbl.reset parsed_meta_cache;
-    Hashtbl.replace parsed_meta_cache path { content; meta })
-;;
-
-let evict_cached_parsed_meta ~path =
-  Stdlib.Mutex.protect parsed_meta_mu (fun () ->
-    Hashtbl.remove parsed_meta_cache path)
-;;
-
 (* The bytes-to-meta half of a snapshot read. The file reader and the
    in-memory read-back below share it, so both repair, parse and decode the
    same way. *)
@@ -248,33 +255,48 @@ let read_meta_file_path_presence path : (meta_presence, string) result =
        up in the unreadable-store registry instead of only in a log line. *)
     Ok (Meta_not_current detail)
   in
-  match Safe_ops.read_file_opt_result path with
-  | Error error ->
-    evict_cached_parsed_meta ~path;
-    Error (Safe_ops.read_file_error_to_string error)
-  | Ok None ->
-    evict_cached_parsed_meta ~path;
-    Problem_report_state.clear ~site:Meta_read ~path;
-    Ok Meta_absent
-  | Ok (Some content) ->
-    (match find_cached_parsed_meta ~path ~content with
-     | Some meta ->
-       if Problem_report_state.note_recovered ~site:Meta_read ~path
-       then Log.Keeper.info "keeper meta parse recovered for %s" path;
-       Ok (Meta_present meta)
-     | None ->
-       (match decode_snapshot_content ~context:path content with
-        | Not_json detail ->
-          evict_cached_parsed_meta ~path;
-          Error detail
-        | Decoded meta ->
-          store_cached_parsed_meta ~path ~content meta;
-          if Problem_report_state.note_recovered ~site:Meta_read ~path
-          then Log.Keeper.info "keeper meta parse recovered for %s" path;
-          Ok (Meta_present meta)
-        | Not_current_schema detail ->
-          evict_cached_parsed_meta ~path;
-          fail_open detail))
+  match File_version_cache.Strict.find_regular parsed_meta_stat_cache path with
+  | Some meta ->
+    if Problem_report_state.note_recovered ~site:Meta_read ~path
+    then Log.Keeper.info "keeper meta parse recovered for %s" path;
+    Ok (Meta_present meta)
+  | None ->
+    let stamp = File_version_cache.Strict.stamp_regular parsed_meta_stat_cache path in
+    match Safe_ops.read_file_opt_result path with
+    | Error error ->
+      evict_cached_parsed_meta ~path;
+      Error (Safe_ops.read_file_error_to_string error)
+    | Ok None ->
+      evict_cached_parsed_meta ~path;
+      Problem_report_state.clear ~site:Meta_read ~path;
+      Ok Meta_absent
+    | Ok (Some content) ->
+      (match find_cached_parsed_meta ~path ~content with
+       | Some meta ->
+         Option.iter
+           (fun stamp ->
+             File_version_cache.Strict.remember_regular parsed_meta_stat_cache path stamp meta)
+           stamp;
+         if Problem_report_state.note_recovered ~site:Meta_read ~path
+         then Log.Keeper.info "keeper meta parse recovered for %s" path;
+         Ok (Meta_present meta)
+       | None ->
+         (match decode_snapshot_content ~context:path content with
+          | Not_json detail ->
+            evict_cached_parsed_meta ~path;
+            Error detail
+          | Decoded meta ->
+            store_cached_parsed_meta ~path ~content meta;
+            Option.iter
+              (fun stamp ->
+                File_version_cache.Strict.remember_regular parsed_meta_stat_cache path stamp meta)
+              stamp;
+            if Problem_report_state.note_recovered ~site:Meta_read ~path
+            then Log.Keeper.info "keeper meta parse recovered for %s" path;
+            Ok (Meta_present meta)
+          | Not_current_schema detail ->
+            evict_cached_parsed_meta ~path;
+            fail_open detail))
 ;;
 
 let read_meta_file_path path : (Keeper_meta_contract.keeper_meta option, string) result =
@@ -825,10 +847,14 @@ let replace_snapshot config (persisted : Keeper_meta_contract.keeper_meta) =
 
 let remove_snapshot config ~name =
   let path = keeper_meta_path config name in
-  Keeper_fs.remove_file_durable
-    ~ownership_root:config.Workspace.base_path
-    path
-  |> settle_durable_remove path
+  evict_cached_parsed_meta ~path;
+  Fun.protect
+    ~finally:(fun () -> evict_cached_parsed_meta ~path)
+    (fun () ->
+      Keeper_fs.remove_file_durable
+        ~ownership_root:config.Workspace.base_path
+        path
+      |> settle_durable_remove path)
 ;;
 
 module For_testing = struct

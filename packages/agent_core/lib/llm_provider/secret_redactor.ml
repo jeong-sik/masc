@@ -135,8 +135,12 @@ let rec prefix_matches s pos prefix index =
       && prefix_matches s pos prefix (index + 1))
 ;;
 
-let has_prefix_at s pos prefix =
-  pos >= 0 && pos + String.length prefix <= String.length s && prefix_matches s pos prefix 0
+let rec prefix_matches_lower s pos prefix_lower len index =
+  index = len
+  || (Char.equal
+        (Char.lowercase_ascii (String.unsafe_get s (pos + index)))
+        (String.unsafe_get prefix_lower index)
+      && prefix_matches_lower s pos prefix_lower len (index + 1))
 ;;
 
 let is_ident_char = function
@@ -144,18 +148,57 @@ let is_ident_char = function
   | _ -> false
 ;;
 
-let prefix_boundary_ok s pos prefix =
-  if String.ends_with ~suffix:"=" prefix
-  then pos = 0 || not (is_ident_char s.[pos - 1])
-  else true
+let boundary_ok s pos needs_boundary =
+  (not needs_boundary) || pos = 0 || not (is_ident_char (String.unsafe_get s (pos - 1)))
 ;;
 
-let rec find_prefix s pos prefix =
-  if pos + String.length prefix > String.length s
+let rec find_prefix_memchr s pos limit prefix_lower len first needs_boundary =
+  if pos > limit
   then None
-  else if prefix_boundary_ok s pos prefix && has_prefix_at s pos prefix
+  else (
+    match String.index_from_opt s pos first with
+    | None -> None
+    | Some hit when hit > limit -> None
+    | Some hit ->
+      if boundary_ok s hit needs_boundary
+         && prefix_matches_lower s hit prefix_lower len 1
+      then Some hit
+      else find_prefix_memchr s (hit + 1) limit prefix_lower len first needs_boundary)
+;;
+
+let rec find_prefix_ci s pos limit prefix_lower len first_lower first_upper needs_boundary =
+  if pos > limit
+  then None
+  else (
+    let c = String.unsafe_get s pos in
+    if (Char.equal c first_lower || Char.equal c first_upper)
+       && boundary_ok s pos needs_boundary
+       && prefix_matches_lower s pos prefix_lower len 1
+    then Some pos
+    else find_prefix_ci s (pos + 1) limit prefix_lower len first_lower first_upper needs_boundary)
+;;
+
+let find_prefix_prepared s pos prefix_lower len first_lower first_upper needs_boundary =
+  let limit = String.length s - len in
+  if pos < 0 || pos > limit
+  then None
+  else if len = 0
   then Some pos
-  else find_prefix s (pos + 1) prefix
+  else if Char.equal first_lower first_upper
+  then find_prefix_memchr s pos limit prefix_lower len first_lower needs_boundary
+  else find_prefix_ci s pos limit prefix_lower len first_lower first_upper needs_boundary
+;;
+
+let find_prefix s pos prefix =
+  let len = String.length prefix in
+  if len = 0
+  then if pos >= 0 && pos <= String.length s then Some pos else None
+  else (
+    let prefix_lower = String.lowercase_ascii prefix in
+    let first_lower = String.unsafe_get prefix_lower 0 in
+    let first_upper = Char.uppercase_ascii first_lower in
+    let needs_boundary = Char.equal (String.unsafe_get prefix (len - 1)) '=' in
+    find_prefix_prepared s pos prefix_lower len first_lower first_upper needs_boundary)
 ;;
 
 (* Where a prefix next occurs, as far as one redaction has looked. *)
@@ -166,8 +209,29 @@ type next_occurrence =
 
 type prefix_cursor =
   { prefix : string
+  ; prefix_lower : string
+  ; prefix_len : int
+  ; first_lower : char
+  ; first_upper : char
+  ; needs_boundary : bool
   ; mutable next : next_occurrence
   }
+
+let make_prefix_cursor prefix =
+  let prefix_len = String.length prefix in
+  let prefix_lower = String.lowercase_ascii prefix in
+  let first_lower = if prefix_len > 0 then String.unsafe_get prefix_lower 0 else '\000' in
+  let first_upper = Char.uppercase_ascii first_lower in
+  let needs_boundary = prefix_len > 0 && Char.equal (String.unsafe_get prefix (prefix_len - 1)) '=' in
+  { prefix
+  ; prefix_lower
+  ; prefix_len
+  ; first_lower
+  ; first_upper
+  ; needs_boundary
+  ; next = Not_looked
+  }
+;;
 
 (* The first occurrence of the cursor's prefix at or after [pos]. The positions
    one redaction asks about never decrease, so an occurrence found earlier
@@ -180,7 +244,16 @@ let next_occurrence s cursor ~pos =
   | Occurs_at index when index >= pos -> Some index
   | Occurs_nowhere_after -> None
   | Not_looked | Occurs_at _ ->
-    let found = find_prefix s pos cursor.prefix in
+    let found =
+      find_prefix_prepared
+        s
+        pos
+        cursor.prefix_lower
+        cursor.prefix_len
+        cursor.first_lower
+        cursor.first_upper
+        cursor.needs_boundary
+    in
     cursor.next
     <- (match found with
         | Some index -> Occurs_at index
@@ -336,61 +409,65 @@ let match_auth_scheme_end s ~stop pos =
 ;;
 
 let redact_prefixes s prefixes =
-  let buf = Buffer.create (String.length s) in
-  let cursors = List.map (fun prefix -> { prefix; next = Not_looked }) prefixes in
-  let in_dquote = ref false in
-  let in_squote = ref false in
-  let emit_raw start len =
-    if len > 0
-    then (
-      update_quote_state s ~start ~stop:(start + len) in_dquote in_squote;
-      Buffer.add_substring buf s start len)
-  in
-  let rec redact_range pos stop =
-    match first_listed_occurrence s ~pos ~stop cursors with
-    | None -> emit_raw pos (stop - pos)
-    | Some (index, prefix) ->
-      redact_range pos index;
-      emit_raw index (String.length prefix);
-      let after_prefix = index + String.length prefix in
-      let is_auth = is_auth_scheme_header prefix in
-      let is_cookie = is_cookie_header prefix in
-      let is_bearer_auth = is_bearer_prefix prefix && preceded_by_auth_header s index in
-      let token_pos =
-        if String.ends_with ~suffix:":" prefix
-        then (
-          let ws_end = skip_hspace s ~stop after_prefix in
-          (* For [Authorization:] / [Proxy-Authorization:], preserve known HTTP
-             auth schemes (e.g. [Basic], [Token], [Negotiate], [Digest],
-             [AWS4-HMAC-SHA256]) followed by horizontal whitespace and redact
-             the full credential value that follows; unknown schemes and raw
-             tokens are redacted from [ws_end] to the end of the header value so
-             no credential bytes ever leak. *)
-          let scheme_end =
-            if is_auth
-            then Option.value ~default:ws_end (match_auth_scheme_end s ~stop ws_end)
-            else ws_end
-          in
-          emit_raw after_prefix (scheme_end - after_prefix);
-          scheme_end)
-        else after_prefix
-      in
-      let token_stop =
-        if is_auth || is_cookie || is_bearer_auth
-        then
-          header_value_end
-            s
-            ~stop
-            ~in_dquote:!in_dquote
-            ~in_squote:!in_squote
-            token_pos
-        else token_end s ~stop token_pos
-      in
-      if token_stop > token_pos then Buffer.add_string buf redaction_marker;
-      redact_range token_stop stop
-  in
-  redact_range 0 (String.length s);
-  Buffer.contents buf
+  let len = String.length s in
+  let cursors = List.map make_prefix_cursor prefixes in
+  match first_listed_occurrence s ~pos:0 ~stop:len cursors with
+  | None -> s
+  | Some _ ->
+    let buf = Buffer.create len in
+    let in_dquote = ref false in
+    let in_squote = ref false in
+    let emit_raw start count =
+      if count > 0
+      then (
+        update_quote_state s ~start ~stop:(start + count) in_dquote in_squote;
+        Buffer.add_substring buf s start count)
+    in
+    let rec redact_range pos stop =
+      match first_listed_occurrence s ~pos ~stop cursors with
+      | None -> emit_raw pos (stop - pos)
+      | Some (index, prefix) ->
+        redact_range pos index;
+        emit_raw index (String.length prefix);
+        let after_prefix = index + String.length prefix in
+        let is_auth = is_auth_scheme_header prefix in
+        let is_cookie = is_cookie_header prefix in
+        let is_bearer_auth = is_bearer_prefix prefix && preceded_by_auth_header s index in
+        let token_pos =
+          if String.ends_with ~suffix:":" prefix
+          then (
+            let ws_end = skip_hspace s ~stop after_prefix in
+            (* For [Authorization:] / [Proxy-Authorization:], preserve known HTTP
+               auth schemes (e.g. [Basic], [Token], [Negotiate], [Digest],
+               [AWS4-HMAC-SHA256]) followed by horizontal whitespace and redact
+               the full credential value that follows; unknown schemes and raw
+               tokens are redacted from [ws_end] to the end of the header value so
+               no credential bytes ever leak. *)
+            let scheme_end =
+              if is_auth
+              then Option.value ~default:ws_end (match_auth_scheme_end s ~stop ws_end)
+              else ws_end
+            in
+            emit_raw after_prefix (scheme_end - after_prefix);
+            scheme_end)
+          else after_prefix
+        in
+        let token_stop =
+          if is_auth || is_cookie || is_bearer_auth
+          then
+            header_value_end
+              s
+              ~stop
+              ~in_dquote:!in_dquote
+              ~in_squote:!in_squote
+              token_pos
+          else token_end s ~stop token_pos
+        in
+        if token_stop > token_pos then Buffer.add_string buf redaction_marker;
+        redact_range token_stop stop
+    in
+    redact_range 0 len;
+    Buffer.contents buf
 ;;
 
 let is_authority_delimiter = function

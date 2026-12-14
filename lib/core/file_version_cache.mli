@@ -51,3 +51,59 @@ val keep_written : 'a t -> string -> 'a -> unit
     write until this returns, and must have replaced the file rather than
     written into it: the version read here is then the version of the bytes
     [value] stands for. A path that cannot be stat'ed keeps nothing. *)
+
+module Strict : sig
+  (** Full file-metadata version including [st_kind], [st_ctime], [st_perm],
+      [st_uid], and [st_gid] in addition to device, inode, size, and mtime.
+      Permission changes ([chmod 000]), ownership changes, and kind
+      replacements invalidate cached entries even when size and mtime match. *)
+  type version
+
+  val version_of_stats : Unix.stats -> version
+  val stat_regular : string -> version option
+  val lstat_regular : string -> version option
+  val lstat_any : string -> version option
+  val same_version : version -> version -> bool
+
+  type 'a t
+  type read_stamp
+
+  val create : ?max_entries:int -> unit -> 'a t
+  (** Bounded versioned cache. [max_entries] defaults to [256] and is clamped
+      to at least [1]. *)
+
+  val load_regular :
+    'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
+  (** Like {!load}, following symlinks via [Unix.stat] and caching only regular
+      files ([Unix.S_REG]) whose full {!version} matches before and after
+      [decode]. Errors, missing paths, and non-regular entries are never kept
+      and drop any stale cached entry for [path]. *)
+
+  val load_lstat_regular :
+    'a t -> string -> decode:(unit -> ('a, 'e) result) -> ('a, 'e) result
+  (** Like {!load_regular}, inspecting [path] with [Unix.lstat] so symbolic
+      links are never followed or cached. *)
+
+  val find_regular : 'a t -> string -> 'a option
+  (** Fast-path lookup for a regular file via [Unix.stat]: returns [Some value]
+      only when [path] is currently [Unix.S_REG] and its full {!version}
+      matches a published entry. Does not run a decoder or mutate the table. *)
+
+  val stamp_regular : 'a t -> string -> read_stamp option
+  (** Capture the current invalidation epoch and regular-file {!version} before
+      reading [path] manually. Pair with {!remember_regular} after a successful
+      decode. *)
+
+  val remember_regular : 'a t -> string -> read_stamp -> 'a -> unit
+  (** Publish [value] for [path] only when [stat_regular path] still matches
+      [stamp] and no {!forget} or {!clear} occurred since [stamp] was captured.
+      Detaches any older in-flight slot for [path]. *)
+
+  val forget : 'a t -> string -> unit
+  (** Drop any cached entry for [path], advance the invalidation epoch, and
+      prevent older in-flight decodes from publishing. *)
+
+  val clear : 'a t -> unit
+  (** Drop all cached entries, advance the invalidation epoch, and detach all
+      in-flight slots. *)
+end

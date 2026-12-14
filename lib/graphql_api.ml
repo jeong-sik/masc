@@ -9426,6 +9426,55 @@ let runtime_admission_typ =
           ~resolve:(fun _ (a : Runtime_admission.t) -> a.slots)
       ]
 
+type runtime_quota_rest_cause =
+  | Runtime_quota_payment_refused
+  | Runtime_quota_provider_quota_refused
+  | Runtime_quota_usage_read
+[@@deriving enumerate]
+
+let runtime_quota_rest_cause = function
+  | Runtime_quota_window.Refused Runtime_quota_window.Payment_refused ->
+      Runtime_quota_payment_refused
+  | Runtime_quota_window.Refused Runtime_quota_window.Provider_quota_refused ->
+      Runtime_quota_provider_quota_refused
+  | Runtime_quota_window.Usage_read -> Runtime_quota_usage_read
+
+let runtime_quota_rest_cause_name = function
+  | Runtime_quota_payment_refused -> "PAYMENT_REFUSED"
+  | Runtime_quota_provider_quota_refused -> "PROVIDER_QUOTA_REFUSED"
+  | Runtime_quota_usage_read -> "USAGE_READ"
+
+let runtime_quota_rest_cause_typ =
+  Schema.enum "RuntimeQuotaRestCause"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_quota_rest_cause_name v) ~value:v)
+         all_of_runtime_quota_rest_cause)
+
+let runtime_quota_rest_typ =
+  Schema.obj "RuntimeQuotaRest"
+    ~fields:
+      [ Schema.field "cause"
+          ~typ:(Schema.non_null runtime_quota_rest_cause_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_quota_window.spent) ->
+            runtime_quota_rest_cause s.cause)
+      ; Schema.field "resetStated"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_quota_window.spent) ->
+            match s.rest with
+            | Runtime_quota_window.Reset_stated _ -> true
+            | Runtime_quota_window.Observed_until _ -> false)
+      ; Schema.field "until"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : Runtime_quota_window.spent) ->
+            match s.rest with
+            | Runtime_quota_window.Reset_stated at
+            | Runtime_quota_window.Observed_until at -> at)
+      ]
+
 let runtime_resolved_runtime_typ =
   Schema.obj "RuntimeResolvedRuntime"
     ~fields:
@@ -9482,6 +9531,36 @@ let runtime_resolved_runtime_typ =
           ~typ:runtime_admission_typ
           ~args:Arg.[]
           ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.admission)
+      ; Schema.field "effectiveMaxContext"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.effective_max_context)
+      ; Schema.field "maxContextSource"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            Runtime_instance.max_context_source_to_string r.max_context_source)
+      ; Schema.field "maxOutputTokens"
+          ~typ:Schema.int
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            r.max_output_tokens)
+      ; Schema.field "isDefault"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.is_default)
+      ; Schema.field "lastAnsweredAt"
+          ~typ:Schema.float
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) ->
+            Option.map
+              (fun (a : Runtime_candidate_backpressure.answered) -> a.at)
+              r.last_answered)
+      ; Schema.field "quotaRest"
+          ~typ:runtime_quota_rest_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : Runtime_resolved_view.runtime) -> r.quota_rest)
       ]
 
 let runtime_resolved_lane_typ =
@@ -9502,6 +9581,164 @@ let runtime_resolved_lane_typ =
             match l.origin with
             | Runtime_dispatch_lanes.Declared -> true
             | Runtime_dispatch_lanes.From_assignment -> false)
+      ]
+
+let runtime_exact_lane_typ =
+  Schema.obj "RuntimeExactLane"
+    ~fields:
+      [ Schema.field "laneId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Runtime_resolved_view.exact_lane) ->
+            l.exact_lane_id)
+      ; Schema.field "runtimeIds"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : Runtime_resolved_view.exact_lane) ->
+            l.exact_runtime_ids)
+      ]
+
+let runtime_exact_lanes_read_typ =
+  Schema.obj "RuntimeExactLanesRead"
+    ~fields:
+      [ Schema.field "lanes"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_exact_lane_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (lanes : Runtime_resolved_view.exact_lane list) ->
+            lanes)
+      ]
+
+let runtime_exact_lanes_unavailable_typ =
+  Schema.obj "RuntimeExactLanesUnavailable"
+    ~fields:
+      [ Schema.field "reason"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (reason : string) -> reason)
+      ]
+
+let runtime_exact_lanes_result_typ :
+    (ctx, [ `RuntimeExactLanesResult ]) Schema.abstract_typ =
+  Schema.union "RuntimeExactLanesResult"
+
+let exact_lanes_as_read =
+  Schema.add_type runtime_exact_lanes_result_typ runtime_exact_lanes_read_typ
+
+let exact_lanes_as_unavailable =
+  Schema.add_type runtime_exact_lanes_result_typ
+    runtime_exact_lanes_unavailable_typ
+
+let wrap_runtime_exact_lanes = function
+  | Runtime_resolved_view.Exact_lanes_read lanes -> exact_lanes_as_read lanes
+  | Runtime_resolved_view.Exact_lanes_unavailable reason ->
+      exact_lanes_as_unavailable reason
+
+type runtime_assignment_source =
+  | Runtime_assignment_explicit
+  | Runtime_assignment_default
+[@@deriving enumerate]
+
+let runtime_assignment_source = function
+  | Runtime_dispatch_lanes.Explicit -> Runtime_assignment_explicit
+  | Runtime_dispatch_lanes.Default -> Runtime_assignment_default
+
+let runtime_assignment_source_name = function
+  | Runtime_assignment_explicit -> "EXPLICIT"
+  | Runtime_assignment_default -> "DEFAULT"
+
+let runtime_assignment_source_typ =
+  Schema.enum "RuntimeAssignmentSource"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (runtime_assignment_source_name v) ~value:v)
+         all_of_runtime_assignment_source)
+
+let runtime_assignment_lane_typ =
+  Schema.obj "RuntimeAssignmentLane"
+    ~fields:
+      [ Schema.field "laneId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (lane_id : string) -> lane_id)
+      ]
+
+let runtime_assignment_unavailable_typ =
+  Schema.obj "RuntimeAssignmentUnavailable"
+    ~fields:
+      [ Schema.field "runtimeId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.runtime_id)
+      ; Schema.field "message"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime.missing_catalog_model) ->
+            "Capability catalog entry unavailable: "
+            ^ Runtime.missing_catalog_model_to_string m)
+      ; Schema.field "providerId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.provider_id)
+      ; Schema.field "providerLabel"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime.missing_catalog_model) ->
+            m.provider_label)
+      ; Schema.field "modelId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (m : Runtime.missing_catalog_model) -> m.model_id)
+      ]
+
+let runtime_assignment_missing_typ =
+  Schema.obj "RuntimeAssignmentMissing"
+    ~fields:
+      [ Schema.field "missing"
+          ~typ:(Schema.non_null Schema.bool)
+          ~args:Arg.[]
+          ~resolve:(fun _ () -> true)
+      ]
+
+let runtime_assignment_resolution_typ :
+    (ctx, [ `RuntimeAssignmentResolution ]) Schema.abstract_typ =
+  Schema.union "RuntimeAssignmentResolution"
+
+let assignment_as_lane =
+  Schema.add_type runtime_assignment_resolution_typ runtime_assignment_lane_typ
+
+let assignment_as_unavailable =
+  Schema.add_type runtime_assignment_resolution_typ
+    runtime_assignment_unavailable_typ
+
+let assignment_as_missing =
+  Schema.add_type runtime_assignment_resolution_typ
+    runtime_assignment_missing_typ
+
+let wrap_assignment_resolution = function
+  | Runtime_resolved_view.Assignment_lane lane_id -> assignment_as_lane lane_id
+  | Runtime_resolved_view.Assignment_unavailable missing ->
+      assignment_as_unavailable missing
+  | Runtime_resolved_view.Assignment_missing -> assignment_as_missing ()
+
+let runtime_keeper_assignment_typ =
+  Schema.obj "RuntimeKeeperAssignment"
+    ~fields:
+      [ Schema.field "keeper"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_resolved_view.assignment) -> a.keeper)
+      ; Schema.field "assignmentSource"
+          ~typ:(Schema.non_null runtime_assignment_source_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_resolved_view.assignment) ->
+            runtime_assignment_source a.assignment_source)
+      ; Schema.field "resolved"
+          ~typ:(Schema.non_null runtime_assignment_resolution_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (a : Runtime_resolved_view.assignment) ->
+            wrap_assignment_resolution a.resolved)
       ]
 
 type runtime_resolved_snapshot =
@@ -9545,6 +9782,18 @@ let runtime_resolved_typ =
           ~typ:(Schema.non_null runtime_media_overrides_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (s : runtime_resolved_snapshot) -> s.rr_view.media)
+      ; Schema.field "exactLanes"
+          ~typ:(Schema.non_null runtime_exact_lanes_result_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) ->
+            wrap_runtime_exact_lanes s.rr_view.exact_lanes)
+      ; Schema.field "assignments"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null runtime_keeper_assignment_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (s : runtime_resolved_snapshot) ->
+            s.rr_view.assignments)
       ]
 
 (* ------------------------------------------------------------------------- *)
@@ -14615,6 +14864,20 @@ let world_memory_writers_typ =
           ~resolve:(fun _ (w : world_memory_writers) -> w.wm_keepers)
       ]
 
+let world_memory_proposal_typ =
+  Schema.obj "WorldMemoryProposal"
+    ~fields:
+      [ Schema.field "keeperId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : World_memory_types.proposal) -> p.keeper_id)
+      ; Schema.field "sourceFactIds"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (p : World_memory_types.proposal) ->
+            p.source_fact_ids)
+      ]
+
 let world_memory_claim_typ =
   Schema.obj "WorldMemoryClaim"
     ~fields:
@@ -14651,6 +14914,32 @@ let world_memory_claim_typ =
           ~args:Arg.[]
           ~resolve:(fun _ (f : World_memory_types.world_fact) ->
             World_memory_types.scope_to_string f.scope)
+      ; Schema.field "facets"
+          ~typ:(Schema.non_null (Schema.list (Schema.non_null Schema.string)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.facets)
+      ; Schema.field "revision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.revision)
+      ; Schema.field "createdSeq"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.created_seq)
+      ; Schema.field "updatedSeq"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) -> f.updated_seq)
+      ; Schema.field "proposals"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_proposal_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (f : World_memory_types.world_fact) ->
+            let scrubbed =
+              World_memory_types.scrub_fact_for_workspace_reader f
+            in
+            World_memory_types.proposals_of_provenance scrubbed.provenance)
       ]
 
 let world_memory_edge_typ =
@@ -14673,6 +14962,10 @@ let world_memory_edge_typ =
           ~typ:(Schema.non_null Schema.string)
           ~args:Arg.[]
           ~resolve:(fun _ (e : World_memory_types.world_edge) -> e.reason)
+      ; Schema.field "createdSeq"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (e : World_memory_types.world_edge) -> e.created_seq)
       ]
 
 let world_memory_conflict_typ =
@@ -14713,7 +15006,146 @@ let world_memory_digest_typ =
           ~typ:(Schema.non_null Schema.int)
           ~args:Arg.[]
           ~resolve:(fun _ (d : World_memory_types.world_digest) -> d.fact_count)
+      ; Schema.field "digestRevision"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) ->
+            d.digest_revision)
+      ; Schema.field "canonicalCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) ->
+            d.canonical_count)
+      ; Schema.field "wikiCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) ->
+            d.wiki_count)
+      ; Schema.field "artifactCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) ->
+            d.artifact_count)
+      ; Schema.field "resourceCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (d : World_memory_types.world_digest) ->
+            d.resource_count)
       ]
+
+type world_memory_change_kind =
+  | World_memory_change_fact_upserted
+  | World_memory_change_fact_lifecycle_changed
+  | World_memory_change_edge_added
+  | World_memory_change_index_upserted
+  | World_memory_change_digest_committed
+[@@deriving enumerate]
+
+let world_memory_change_kind = function
+  | World_memory_types.Fact_upserted -> World_memory_change_fact_upserted
+  | World_memory_types.Fact_lifecycle_changed ->
+      World_memory_change_fact_lifecycle_changed
+  | World_memory_types.Edge_added -> World_memory_change_edge_added
+  | World_memory_types.Index_upserted -> World_memory_change_index_upserted
+  | World_memory_types.Digest_committed -> World_memory_change_digest_committed
+
+let world_memory_change_kind_name = function
+  | World_memory_change_fact_upserted -> "FACT_UPSERTED"
+  | World_memory_change_fact_lifecycle_changed -> "FACT_LIFECYCLE_CHANGED"
+  | World_memory_change_edge_added -> "EDGE_ADDED"
+  | World_memory_change_index_upserted -> "INDEX_UPSERTED"
+  | World_memory_change_digest_committed -> "DIGEST_COMMITTED"
+
+let world_memory_change_kind_typ =
+  Schema.enum "WorldMemoryChangeKind"
+    ~values:
+      (List.map
+         (fun v -> Schema.enum_value (world_memory_change_kind_name v) ~value:v)
+         all_of_world_memory_change_kind)
+
+let world_memory_change_typ =
+  Schema.obj "WorldMemoryChange"
+    ~fields:
+      [ Schema.field "seq"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.change) -> c.seq)
+      ; Schema.field "kind"
+          ~typ:(Schema.non_null world_memory_change_kind_typ)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.change) ->
+            world_memory_change_kind c.kind)
+      ; Schema.field "factId"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.change) -> c.fact_id)
+      ; Schema.field "summary"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.change) -> c.summary)
+      ; Schema.field "recordedAt"
+          ~typ:(Schema.non_null Schema.float)
+          ~args:Arg.[]
+          ~resolve:(fun _ (c : World_memory_view.change) -> c.recorded_at)
+      ]
+
+type world_memory_log_available =
+  { wml_last_committed_seq : int
+  ; wml_committed_changes_count : int
+  ; wml_recent : World_memory_view.change list
+  }
+
+let world_memory_log_available_typ =
+  Schema.obj "WorldMemoryLogAvailable"
+    ~fields:
+      [ Schema.field "lastCommittedSeq"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : world_memory_log_available) ->
+            l.wml_last_committed_seq)
+      ; Schema.field "committedChangesCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : world_memory_log_available) ->
+            l.wml_committed_changes_count)
+      ; Schema.field "recent"
+          ~typ:
+            (Schema.non_null
+               (Schema.list (Schema.non_null world_memory_change_typ)))
+          ~args:Arg.[]
+          ~resolve:(fun _ (l : world_memory_log_available) -> l.wml_recent)
+      ]
+
+let world_memory_log_unavailable_typ =
+  Schema.obj "WorldMemoryLogUnavailable"
+    ~fields:
+      [ Schema.field "error"
+          ~typ:(Schema.non_null Schema.string)
+          ~args:Arg.[]
+          ~resolve:(fun _ (err : World_memory_store.store_error) ->
+            World_memory_store.error_to_string err)
+      ]
+
+let world_memory_log_typ :
+    (ctx, [ `WorldMemoryLog ]) Schema.abstract_typ =
+  Schema.union "WorldMemoryLog"
+
+let world_memory_log_as_available =
+  Schema.add_type world_memory_log_typ world_memory_log_available_typ
+
+let world_memory_log_as_unavailable =
+  Schema.add_type world_memory_log_typ world_memory_log_unavailable_typ
+
+let wrap_world_memory_log = function
+  | World_memory_view.Log_available
+      { last_committed_seq; committed_changes_count; recent } ->
+      world_memory_log_as_available
+        { wml_last_committed_seq = last_committed_seq
+        ; wml_committed_changes_count = committed_changes_count
+        ; wml_recent = recent
+        }
+  | World_memory_view.Log_unavailable err ->
+      world_memory_log_as_unavailable err
 
 type world_memory_read =
   { wm_view : World_memory_view.t
@@ -14780,6 +15212,21 @@ let world_memory_typ =
                   ; wm_warn_count = warn_count
                   ; wm_keepers = keepers
                 })
+      ; Schema.field "indexCount"
+          ~typ:(Schema.non_null Schema.int)
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            match world_memory_available r with
+            | None -> 0
+            | Some a -> a.index_count)
+      ; Schema.field "log"
+          ~typ:world_memory_log_typ
+          ~args:Arg.[]
+          ~resolve:(fun _ (r : world_memory_read) ->
+            Option.map
+              (fun (a : World_memory_view.available) ->
+                wrap_world_memory_log a.log)
+              (world_memory_available r))
       ]
 
 (* ------------------------------------------------------------------------- *)

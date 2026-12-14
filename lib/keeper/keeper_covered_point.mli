@@ -98,6 +98,19 @@ val read_unread_lines
   -> within:Librarian_log.within
   -> unread_lines
 
+(** As {!read_unread_lines}, with cooperative cancellation outside the
+    log locks, including when replaying a partial unit. *)
+val read_unread_lines_with_check
+  :  check:(unit -> unit)
+  -> turns_path:string
+  -> turn_log:Keeper_turn_log.Log_id.t
+  -> offset:int
+  -> covered:Keeper_turn_log.mark
+  -> request:int option
+  -> line:int
+  -> within:Librarian_log.within
+  -> unread_lines
+
 (** [of_view] on the view of [keeper_name]'s writer in this workspace, with
     {!read_unread_lines} over the Keeper's turn log. It does not wait for
     the writer. An [Error] is not "nothing was read yet": there is no view,

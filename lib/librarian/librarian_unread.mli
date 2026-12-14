@@ -203,6 +203,10 @@ val has_unread : (reading, read_error) result -> bool
     without fetching its contents. A failed read withholds the view. *)
 val can_resume : Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
 
+(** As {!can_resume}, checking for cancellation during the replay. *)
+val can_resume_with_check :
+  check:(unit -> unit) -> Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
+
 (** Reads [turns_path] from the [turn_log_offset] of [tail], [Started] or
     [Committed] alike, until [until] or a line that stops reading. The
     file's id is checked first, then the stored offset, then the lines
@@ -216,6 +220,15 @@ val can_resume : Keeper_turn_log_store.reader -> Librarian_cursor.t -> bool
     never before it, and their [past_line] is past it. *)
 val read
   :  turns_path:string
+  -> until:until
+  -> Librarian_log.line
+  -> (reading, read_error) result
+
+(** As {!read}, with a caller cancellation check during reading and
+    replay. [check] runs outside the file lock and its exception propagates. *)
+val read_with_check
+  :  check:(unit -> unit)
+  -> turns_path:string
   -> until:until
   -> Librarian_log.line
   -> (reading, read_error) result

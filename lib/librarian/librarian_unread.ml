@@ -397,7 +397,7 @@ type replaying =
    are read again, each as an announced [Reset], which is in order anywhere.
    One of them that does not read now is a file that changed between the
    two reads. *)
-let replay ~reader ~start ~turn ~closed ~past_closed ~expected_row =
+let replay ~check ~reader ~start ~turn ~closed ~past_closed ~expected_row =
   let ended state bytes =
     match state with
     | Before_opened -> No_opened
@@ -416,6 +416,7 @@ let replay ~reader ~start ~turn ~closed ~past_closed ~expected_row =
   let read (state, bytes) ({ at; past; row; line } : Store.scanned)
     : (_, (replayed, read_error) result) Scan.step
     =
+    check ();
     match Laws.replay_boundary at closed (Int.equal at closed && String.equal row expected_row) with
     | Found_close -> Stop (Ok (ended state bytes))
     | Moved -> Stop (read_failed Scan.Moved)
@@ -431,10 +432,12 @@ let replay ~reader ~start ~turn ~closed ~past_closed ~expected_row =
          | Ok (_ : Log.position) -> Continue (Replaying (known_after known ~at line), bytes)
          | Error (_ : Log.order_error) -> not_read state ~at bytes)
   in
+  check ();
   match Store.scan_from reader ~from:turn ~require_row:true ~init:(Before_opened, 0) ~f:read with
   | Ok (Stopped (Ok No_opened)) | Error (Not_a_row_start _) ->
     (* A bad reference is skippable only if the referencing Closed is
        still there. A truncation between the two scans is a failed read. *)
+    check ();
     (match Store.confirm_row reader ~at:closed ~past:past_closed ~matches:(String.equal expected_row) with
      | Ok () -> Ok No_opened
      | Error error -> read_failed error)
@@ -547,7 +550,7 @@ let on_known ~until walk known ~at ~past ~row (line : Log.line) =
           refused walk ~at ~past ~row (Out_of_order Closed_without_open)))
 ;;
 
-let on_line ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
+let on_line ~check ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
   match walk.place, line with
   | Known known, (Log_started _ | Opened _ | Closed _ | Reset _) ->
     on_known ~until walk known ~at ~past ~row line
@@ -558,7 +561,7 @@ let on_line ~reader ~until ~start walk ~at ~past ~row (line : Log.line) =
     if not (Laws.earlier turn start)
     then on_known ~until walk Between_turns ~at ~past ~row line
     else (
-      match replay ~reader ~start ~turn ~closed:at ~past_closed:past ~expected_row:row with
+      match replay ~check ~reader ~start ~turn ~closed:at ~past_closed:past ~expected_row:row with
       | Error error -> Scan.Stop (Error error)
       | Ok No_opened -> refused walk ~at ~past ~row (Out_of_order Closed_without_open)
       | Ok (Replayed { known; bytes }) ->
@@ -580,7 +583,7 @@ let checked_reader (cursor : Cursor.t) first =
   | Error Moved_while_reading -> read_failed Scan.Moved
 ;;
 
-let read_cursor first ~until (cursor : Cursor.t) =
+let read_cursor ~check first ~until (cursor : Cursor.t) =
   let start = cursor.offset in
   match checked_reader cursor first with
   | Error error -> Error error
@@ -596,9 +599,11 @@ let read_cursor first ~until (cursor : Cursor.t) =
       }
     in
     let reading walk stop = Ok { spans = List.rev walk.spans; stop; bytes = walk.bytes } in
+    check ();
     (match
        Store.scan_from reader ~from:start ~require_row:(Laws.needs_row cursor.through) ~init
          ~f:(fun walk ({ at; past; row; line } : Store.scanned) ->
+           check ();
            let walk = { walk with bytes = walk.bytes + (past - at) } in
            match line with
            | Error reason -> refused walk ~at ~past ~row (Undecodable reason)
@@ -610,13 +615,14 @@ let read_cursor first ~until (cursor : Cursor.t) =
              in
              if not unit_line && Option.is_some (resume_at walk ~line:at)
              then lost_position walk
-             else on_line ~reader ~until ~start walk ~at ~past ~row line)
+             else on_line ~check ~reader ~until ~start walk ~at ~past ~row line)
      with
      | Ok (Reached_end walk) -> reading walk Log_end
      | Ok (Stopped (Ok (walk, stop))) -> reading walk stop
      | Ok (Stopped (Error (Fault (Position_lost _) as error))) ->
        (* The partition test can run in a later window. Do not report
           an earlier size if the log changed between the two reads. *)
+       check ();
        (match Store.read_for_scan reader.path with
         | Ok (Some final)
           when String.equal reader.prefix final.prefix && Int.equal reader.length final.length ->
@@ -628,17 +634,22 @@ let read_cursor first ~until (cursor : Cursor.t) =
      | Error (Scan_failed error) -> read_failed error)
 ;;
 
-let read_from first ~until tail = read_cursor first ~until (Cursor.of_tail tail)
+let read_from ~check first ~until tail = read_cursor ~check first ~until (Cursor.of_tail tail)
 
-let can_resume reader cursor =
-  match read_cursor (Ok (Some reader)) ~until:(First_with_items 1) cursor with
+let can_resume_with_check ~check reader cursor =
+  match read_cursor ~check (Ok (Some reader)) ~until:(First_with_items 1) cursor with
   | Ok { spans = { resume = Some _; _ } :: _; _ } -> true
   | Ok _ | Error _ -> false
 ;;
 
-let read ~turns_path ~until tail =
-  read_from (Store.read_for_scan turns_path) ~until tail
+let can_resume = can_resume_with_check ~check:Fun.id
+
+let read_with_check ~check ~turns_path ~until tail =
+  check ();
+  read_from ~check (Store.read_for_scan turns_path) ~until tail
 ;;
+
+let read = read_with_check ~check:Fun.id
 
 module Delivery = Librarian_delivery_laws
 
@@ -654,7 +665,7 @@ type refusal =
 
 let diagnose path first tail =
   let found reason = Ok { path; tail; reason } in
-  match read_from first ~until:(First_with_items 1) tail with
+  match read_from ~check:Fun.id first ~until:(First_with_items 1) tail with
   | Error (Unread _) -> Error Unavailable
   | Error (Fault (Turn_log_replaced { observed = Some id; _ })) -> found (Different id)
   | Error (Fault (Position_lost { offset; length })) -> found (Lost_position (offset, length))

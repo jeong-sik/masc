@@ -109,3 +109,11 @@ val standing
   -> keeper_name:string
   -> Librarian_writer.view option
   -> standing
+
+(** As {!standing}, checking for caller cancellation during the log scan. *)
+val standing_with_check
+  :  check:(unit -> unit)
+  -> config:Workspace.config
+  -> keeper_name:string
+  -> Librarian_writer.view option
+  -> standing

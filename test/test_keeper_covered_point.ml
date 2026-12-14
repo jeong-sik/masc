@@ -321,6 +321,29 @@ let test_partial_unit_requires_the_original_partition () =
   in
   let scan within = scanned ~after:0 ~within path at in
   let against_request () = scanned ~request:past ~after:0 ~within path at in
+  let cursor =
+    Librarian_cursor.of_position ~file:log_id ~offset:at ~covered:(log_mark 0)
+      (Through { line = at; within })
+  in
+  let reader = Option.get (Result.get_ok (Store.read_for_scan path)) in
+  (* Cancel at each checkpoint reached by this replay, independently of
+     the number of checkpoints the reader needs. *)
+  let replay check = Librarian_unread.can_resume_with_check ~check reader cursor in
+  let checkpoints = ref 0 in
+  check bool "the partition replays" true (replay (fun () -> incr checkpoints));
+  if !checkpoints = 0 then fail "no cancellation point during replay";
+  for target = 1 to !checkpoints do
+    let remaining = ref target in
+    let cancel () =
+      decr remaining;
+      if !remaining = 0 then raise (Eio.Cancel.Cancelled Exit)
+    in
+    match replay cancel with
+    | exception Eio.Cancel.Cancelled Exit -> ()
+    | _ -> fail "cancelled replay must not answer with a position"
+  done;
+  check bool "a cancelled replay leaves the reader usable" true
+    (Librarian_unread.can_resume reader cursor);
   check string "the partial is still resumable" "no reset" (scan within);
   check string "the request shares that partition" "no reset" (against_request ());
   check string "a valid legacy single store" "no reset" (scan (Item name));

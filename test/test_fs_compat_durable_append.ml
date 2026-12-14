@@ -623,6 +623,7 @@ let test_window_prefix () =
 
 let test_private_jsonl_window_matches_the_whole_read () =
   test_window_prefix ();
+  compare_window_with_rows ("a\n" ^ String.make 4095 'x' ^ "\n");
   List.iter compare_window_with_rows
     [ ""; "\n"; "{\"torn\":"; "a\n\n \nb\n"; String.make 70_000 'c' ^ "\n" ^ "d\n" ];
   List.iter

@@ -107,7 +107,8 @@ let validate_request request =
 ;;
 
 let read_meta config keeper_name =
-  match Keeper_meta_store.read_meta config keeper_name with
+  match Eio_guard.run_in_systhread ~label:"paused-terminal-meta" (fun () ->
+    Keeper_meta_store.read_meta config keeper_name) with
   | Error detail -> Error (Durable_meta_read_failed detail)
   | Ok None -> Error Durable_meta_missing
   | Ok (Some meta) -> Ok meta
@@ -227,10 +228,8 @@ let project_receipt config receipt =
 
 let run_owned receipt_lock config ~keeper_name request =
   let* existing =
-    Keeper_paused_work_disposition_receipt.load
-      config
-      ~keeper_name
-      ~operator_operation_id:request.operator_operation_id
+    Keeper_paused_work_disposition_receipt.load_confirmed
+      receipt_lock config ~operator_operation_id:request.operator_operation_id
     |> Result.map_error (fun detail -> Receipt_read_failed detail)
   in
   let* receipt, commit_status =

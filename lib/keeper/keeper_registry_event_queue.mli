@@ -329,6 +329,18 @@ val enqueue_stimulus_once_durable_result :
     new delivery. Callers that know the submission time (the durable producer
     path does) should always pass it; omitting it scans the whole ledger. *)
 
+val check_fresh_transfer_result :
+  intake_token:Keeper_shutdown_intake_fence.intake_token ->
+  base_path:string -> transfer:accepted_transfer -> (unit, string) result
+(** Check a proposed transfer before removing the source. The caller holds
+    both intake fences. This check does not replace validation at install. *)
+
+val confirm_bound_transfer_result :
+  intake_token:Keeper_shutdown_intake_fence.intake_token ->
+  base_path:string -> transfer:accepted_transfer -> (unit, string) result
+(** Confirm a binding found at the destination without authorizing a first
+    delivery from a compact source witness alone. *)
+
 val project_accepted_transfer_durable_result :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token
   -> base_path:string

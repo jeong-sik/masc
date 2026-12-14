@@ -30,6 +30,7 @@ type failure =
   | Target_owner_not_active
   | Target_owner_identity_changed
   | Source_queue_validation_failed of string
+  | Target_queue_validation_failed of string
   | Source_transfer_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
   | Target_transfer_shutdown_reserved of Keeper_shutdown_types.Operation_id.t
   | Committed_projection_failed of
@@ -63,9 +64,16 @@ type success =
 
 val error_to_string : error -> string
 
+val confirmed_transfer_result :
+  Workspace.config -> from_keeper:string -> operator_operation_id:string ->
+  ((Keeper_registry_event_queue.accepted_transfer * float) option, string) result
+(** Read the exact paused-work intent and its request time under the
+    receipt lock. Other actions sharing this operation id are conflicts. *)
+
 val project_committed_target_if_receipted :
   ?intake_token:Keeper_shutdown_intake_fence.intake_token ->
   Workspace.config ->
+  applied_at:float ->
   transfer:Keeper_registry_event_queue.accepted_transfer ->
   (target_projection option, failure) result
 (** If [transfer] originated from a durable paused-work receipt, validate that
@@ -79,9 +87,10 @@ val transfer_pending :
   to_keeper:string ->
   request ->
   (success, error) result
-(** Persist a typed [Transfer_owner] receipt before ACKing the exact source
-    event, then enqueue that receipt's original stimulus on the
-    target lane. Replaying the same receipt completes either interrupted
+(** Check the destination under both intake fences, then persist a typed
+    [Transfer_owner] receipt before ACKing the exact source event. Retire
+    the source outbox only after confirming the original stimulus at the
+    destination. Replaying the same receipt completes either interrupted
     projection without duplicating the target event. New transactions hold
     the source lifecycle reservation before both source and target
     durable-intake fences; the two intake fences are acquired in deterministic

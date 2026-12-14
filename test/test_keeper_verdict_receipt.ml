@@ -396,6 +396,75 @@ let prepare_transfer base_path =
     ; target_trace_id = ok (Keeper_id.Trace_id.of_string "target-trace") } in
   transfer
 
+let place base_path (transfer : P.accepted_transfer) =
+  P.project_accepted_transfer_guarded_result
+    ~base_path ~keeper_name:transfer.to_keeper ~transfer
+    ~after_commit:ignore ~authorize_first_projection:(fun () -> Ok ())
+
+let test_reverse_before_ledger_repair () =
+  with_workspace (fun base_path ->
+    let load keeper_name = ok (P.load_state_result ~base_path ~keeper_name) in
+    let outstanding keeper_name = S.transition_outbox (load keeper_name) in
+    let move from_keeper to_keeper operator_operation_id =
+      let selection = match S.pending_selections (load from_keeper) with
+        | [entry] -> entry | _ -> Alcotest.fail "expected one pending entry" in
+      let transfer : P.accepted_transfer =
+        { source = selection.source; source_incarnation = selection.admitted_revision
+        ; operator_operation_id; from_keeper; to_keeper
+        ; target_trace_id = ok (Keeper_id.Trace_id.of_string ("trace-" ^ to_keeper)) } in
+      ignore (ok (P.transfer_pending_accepted_result ~base_path ~keeper_name:from_keeper
+                    ~applied_at:4. ~transfer ()));
+      transfer
+    in
+    let retire keeper_name =
+      ok (P.project_transition_outbox_result ~base_path ~keeper_name
+            ~append_before_retire:(fun _ _ -> Ok ()) ~retain_previous:(fun _ -> false))
+    in
+    let source = unrelated in
+    ignore (ok (P.enqueue_stimulus_if_absent_result ~base_path ~keeper_name source));
+    let there = move keeper_name "receiver" "there" in
+    ignore (ok (place base_path there));
+    let back = move "receiver" keeper_name "back" in
+    Alcotest.(check int) "first source still awaits its ledger" 1
+      (List.length (outstanding keeper_name));
+    ignore (ok (place base_path back));
+    retire "receiver";
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    ignore (ok (place base_path there));
+    retire keeper_name;
+    ignore (ok (place base_path back));
+    Alcotest.(check bool) "both transitions projected" true
+      (outstanding keeper_name = [] && outstanding "receiver" = []);
+    Alcotest.(check bool) "only the returned post is pending" true
+      (Q.to_list (S.pending (load keeper_name)) = [source]
+       && S.pending_selections (load "receiver") = []))
+
+let test_operation_owner () =
+  with_workspace (fun base_path ->
+    let first = prepare_transfer base_path in
+    let second = {first with from_keeper = "another-sender"; source = unrelated} in
+    let load () = ok (P.load_state_result ~base_path ~keeper_name:first.to_keeper) in
+    let install transfer = ignore (ok (place base_path transfer)) in
+    install first;
+    install second;
+    P.For_testing.reset_snapshot_cache_for_testing ();
+    let state = load () in
+    Alcotest.(check bool) "same local id from two owners survives restart" true
+      (S.accepted_transfer_projections state = [first; second]);
+    install first;
+    install second;
+    Alcotest.(check bool) "same owner's conflicting binding fails" true
+      (Result.is_error (place base_path {first with source = unrelated}));
+    Alcotest.(check bool) "no duplicate publications" true (state = load ());
+    match S.to_yojson state with
+    | `Assoc fields ->
+      let key = "accepted_transfer_projections" in
+      let row = List.hd (Yojson.Safe.Util.to_list (List.assoc key fields)) in
+      let repeated = `Assoc ((key, `List [row; row]) :: List.remove_assoc key fields) in
+      Alcotest.(check bool) "same owner and operation twice is invalid" true
+        (Result.is_error (S.of_yojson repeated))
+    | _ -> Alcotest.fail "expected state object")
+
 let test_refuse_wrong_owner () =
   with_workspace (fun base_path ->
     let transfer = { (prepare_transfer base_path) with from_keeper = "different" } in
@@ -582,7 +651,9 @@ let test_damaged_transfer surface () =
 let () =
   Alcotest.run "Task verdict receipts"
     [ "destination",
-      [ Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
+      [ Alcotest.test_case "return while source ledger is blocked" `Quick test_reverse_before_ledger_repair
+      ; Alcotest.test_case "operation ids belong to the sending keeper" `Quick test_operation_owner
+      ; Alcotest.test_case "authorization failure is read-only" `Quick test_target_checks_authority
       ; Alcotest.test_case "invalid outgoing identity" `Quick test_bad_transfer_sender
       ; Alcotest.test_case "target rename needs independent confirmation" `Quick test_transfer_directory_barrier ]
     ; "owner",

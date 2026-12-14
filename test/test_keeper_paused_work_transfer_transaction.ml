@@ -517,6 +517,81 @@ let test_later_identical_source_transfers_as_new_incarnation () =
     (List.length (State.accepted_transfer_projections target))
 ;;
 
+let test_projection_interruption failure () =
+  with_transfer_lane
+  @@ fun config from_keeper to_keeper _source_meta _target_meta request ->
+  let base_path = config.Workspace.base_path in
+  let load keeper_name =
+    Persistence.load_state_result ~base_path ~keeper_name |> require_ok "load queue"
+  in
+  let outbox () = State.transition_outbox (load from_keeper) in
+  let pending () = State.pending_selections (load to_keeper) in
+  let transfer () =
+    Transaction.transfer_pending config ~from_keeper ~to_keeper request
+    |> Result.map_error Transaction.error_to_string
+    |> require_ok "transfer committed"
+  in
+  let ledger = Keeper_reaction_ledger.store_dir ~base_path ~keeper_name:from_keeper in
+  let target_directory =
+    Filename.concat (Common.keepers_runtime_dir_of_base ~base_path) to_keeper
+  in
+  let snapshot = Filename.concat target_directory Persistence.snapshot_filename in
+  let expected_stage =
+    match failure with
+    | `Target ->
+      Fs_compat.mkdir_p target_directory;
+      Unix.mkdir snapshot 0o700;
+      Transaction.Target_enqueue
+    | `Ledger ->
+      Fs_compat.mkdir_p (Filename.dirname ledger);
+      Out_channel.with_open_bin ledger (fun ch -> output_string ch "blocked");
+      Transaction.Source_ack
+  in
+  let blocked () =
+    let result = transfer () in
+    (match result.projection with
+     | Transaction.Committed_followup_failed (Committed_projection_failed { stage; _ }) ->
+       Alcotest.(check bool) "precise incomplete projection" true (stage = expected_stage)
+     | Transaction.Committed_followup_failed cause ->
+       Alcotest.fail (Transaction.error_to_string { cause; reservation_release = None })
+     | Transaction.Applied _ -> Alcotest.fail "projection unexpectedly succeeded");
+    result.receipt
+  in
+  let receipt = blocked () in
+  let retained = outbox () in
+  Alcotest.(check int) "exactly one source operation awaiting repair" 1 (List.length retained);
+  Alcotest.(check bool) "no pending copy at source" true
+    (State.pending_selections (load from_keeper) = []);
+  let expected_target =
+    match failure with
+    | `Target ->
+      Alcotest.(check bool) "no early source ledger" false (Sys.file_exists ledger);
+      Transaction.Enqueued
+    | `Ledger ->
+      let selection = match pending () with
+        | [entry] when entry.source = request.source -> entry
+        | _ -> Alcotest.fail "target was not delivered before the source ledger"
+      in
+      Persistence.ack_pending_result ~base_path ~keeper_name:to_keeper ~selection ()
+      |> require_ok "consume while source projection is blocked";
+      Transaction.Already_present
+  in
+  Persistence.For_testing.reset_snapshot_cache_for_testing ();
+  Alcotest.(check bool) "same paused-work receipt" true (Receipt.equal receipt (blocked ()));
+  Alcotest.(check bool) "same waiting outbox" true (retained = outbox ());
+  (match failure with `Target -> Unix.rmdir snapshot | `Ledger -> Unix.unlink ledger);
+  let replay = transfer () in
+  Alcotest.(check bool) "replay completed original receipt" true
+    (replay.commit_status = Transaction.Already_committed && Receipt.equal receipt replay.receipt);
+  check_applied ~expected_target replay.projection;
+  Alcotest.(check int) "source retired" 0 (List.length (outbox ()));
+  Alcotest.(check int) "one target operation" 1
+    (List.length (State.accepted_transfer_projections (load to_keeper)));
+  match failure with
+  | `Target -> assert_converged config ~from_keeper ~to_keeper request.source
+  | `Ledger -> Alcotest.(check bool) "no duplicate after consumption" true (pending () = [])
+;;
+
 let test_replay_after_source_ack_projects_target () =
   with_transfer_lane (fun config from_keeper to_keeper source_meta target_meta request ->
     let transfer : Receipt.transfer_owner =
@@ -877,6 +952,14 @@ let () =
             "commit exact pending move"
             `Quick
             test_transfer_commits_exact_pending_move
+        ; Alcotest.test_case
+            "preserve source outbox on unavailable target"
+            `Quick
+            (test_projection_interruption `Target)
+        ; Alcotest.test_case
+            "target consumption before source projection repair"
+            `Quick
+            (test_projection_interruption `Ledger)
         ; Alcotest.test_case
             "retired v2 receipt is rejected"
             `Quick

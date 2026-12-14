@@ -292,11 +292,7 @@ let ack_source ?intake_token config
       Committed_projection_failed { stage = Source_ack; detail })
   in
   match prior with
-  | Some prior_receipt ->
-    project_source_outbox_if_pending
-      ~base_path
-      ~keeper_name:transfer.from_keeper
-      prior_receipt
+  | Some prior_receipt -> Ok prior_receipt
   | None ->
     let* current = read_meta config transfer.from_keeper in
     let* () =
@@ -322,10 +318,7 @@ let ack_source ?intake_token config
     (match outcome with
      | Keeper_registry_event_queue.Transition_applied committed_receipt
      | Keeper_registry_event_queue.Transition_already_applied committed_receipt ->
-       project_source_outbox_if_pending
-         ~base_path
-         ~keeper_name:transfer.from_keeper
-         committed_receipt
+       Ok committed_receipt
      | Keeper_registry_event_queue.Transition_committed_followup_failed
          { stage; detail; _ } ->
        let stage =
@@ -437,13 +430,21 @@ let project_receipt
       receipt
   =
   let* transfer = transfer_of_receipt receipt in
-  let* () =
+  let* source_receipt =
     ack_source ~intake_token:source_intake_token config receipt transfer
   in
-  let* target_projection =
+  let place () =
     target_enqueue ~intake_token:target_intake_token config receipt transfer
   in
-  Ok (Applied target_projection)
+  let project () =
+    project_source_outbox_if_pending
+      ~base_path:config.Workspace.base_path
+      ~keeper_name:transfer.from_keeper
+      source_receipt
+  in
+  match Keeper_event_queue_transition_laws.Handoff.deliver place project with
+  | Target_pending failure | Source_pending (_, failure) -> Error failure
+  | Complete (target_projection, ()) -> Ok (Applied target_projection)
 ;;
 
 let run_owned

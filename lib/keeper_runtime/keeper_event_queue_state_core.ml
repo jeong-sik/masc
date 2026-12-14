@@ -443,13 +443,6 @@ let transition_receipt_is_projected receipt state =
     (projected_dispositions state)
 ;;
 
-let accounted_stimuli state =
-  Keeper_event_queue.to_list (pending state)
-  @ List.concat_map
-      (fun (entry : outbox_entry) -> entry.stimuli)
-      state.transition_outbox
-;;
-
 (* A wire snapshot can list different urgencies in any order. Regroup in
    linear time, preserving the order and incarnation of every existing entry
    within its lane. The new arrival goes last in its own lane. *)
@@ -542,39 +535,38 @@ let validate_accepted_transfer (transfer : accepted_transfer) =
 let project_accepted_transfer ?admitted_at (transfer : accepted_transfer) state =
   let open Result.Syntax in
   let* () = validate_accepted_transfer transfer in
+  let module Destination = Keeper_event_queue_transition_laws.Destination in
   let same_operation (candidate : accepted_transfer) =
-    String.equal candidate.operator_operation_id transfer.operator_operation_id
+    Destination.same_key String.equal
+      transfer.from_keeper transfer.operator_operation_id
+      candidate.from_keeper candidate.operator_operation_id
+  in
+  let matches (entry : pending_selection) =
+    Keeper_event_queue.stimulus_identity_equal entry.source transfer.source
+  in
+  let bind next =
+    { next with
+      accepted_transfer_projections = state.accepted_transfer_projections @ [ transfer ]
+    }
   in
   if Option.fold ~none:false ~some:(fun time -> not (Float.is_finite time)) admitted_at
   then Error "event queue admission time must be finite"
-  else match List.find_opt same_operation state.accepted_transfer_projections with
-  | Some existing when existing = transfer -> Ok (state, Transfer_already_projected)
-  | Some _ -> Error "target transfer operation ID conflicts with its durable projection"
-  | None ->
-    let matching =
-      accounted_stimuli state
-      |> List.filter (fun candidate ->
-        Keeper_event_queue.stimulus_identity_equal candidate transfer.source)
-    in
-    (match matching with
-     | [] ->
-       insert_new_source ~first_admitted_at:admitted_at transfer.source state
-       |> Result.map (fun next ->
-         ( { next with
-             accepted_transfer_projections = state.accepted_transfer_projections @ [ transfer ]
-           }
-         , Transfer_projected ))
-     | [ existing ] when existing = transfer.source ->
-       Ok
-         ( { state with
-             accepted_transfer_projections =
-               state.accepted_transfer_projections @ [ transfer ]
-           }
-         , Transfer_already_projected )
-     | [ _ ] ->
-       Error "target transfer source identity has a different durable snapshot"
-     | _ :: _ :: _ ->
-       Error "target transfer source identity is duplicated in durable state")
+  else
+    (* Even before the first sender's ledger has caught up, a return
+       transfer needs a live pending selection at its destination. *)
+    match
+      Destination.decide same_operation (( = ) transfer)
+        matches (fun (entry : pending_selection) -> entry.source = transfer.source)
+        state.accepted_transfer_projections state.pending_entries
+    with
+    | Replay -> Ok (state, Transfer_already_projected)
+    | Operation_conflict -> Error "target transfer operation ID conflicts with its durable projection"
+    | Receive ->
+      let* next = insert_new_source ~first_admitted_at:admitted_at transfer.source state in
+      Ok (bind next, Transfer_projected)
+    | Attach -> Ok (bind state, Transfer_already_projected)
+    | Source_conflict -> Error "target transfer source identity has a different durable snapshot"
+    | Ambiguous -> Error "target transfer source identity is duplicated in durable state"
 ;;
 
 let take_at_most limit xs =

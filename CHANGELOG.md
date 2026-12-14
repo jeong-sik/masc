@@ -99,7 +99,7 @@
 - A login records which account's app it used, and renewal and revocation use exactly that app; an app path that exists but cannot be read stops the login instead of reading as no app (#59471)
 - The attached-tools row's `accounts` is now a list of `{account, tool_count, discovered_at}` or `{account, problem}` objects instead of names, and every declared row carries `apps`, `several_accounts` and, when the apps directory cannot be listed, `apps_problem`. The server and dashboard ship together; stored files are unchanged (#59492).
 - A service held only under an account other than `default` shows as connected with its switch, in Keeper settings, Runtime -> Tools and the connector wizard; the fleet connection list counts it as attached, and an unreadable catalog of any account as unreadable (#59492).
-- Settings -> Storage and Runtime -> Tools act on the `default` account only and point to the Keeper's settings when it has others (#59492).
+- Settings -> Storage and Runtime -> Tools log in and detach the `default` account only and point to the Keeper's settings when it has others; their switch still covers every account, and the Runtime -> Tools app form files an app under any account (#59492).
 
 ### Removed
 

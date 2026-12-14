@@ -98,27 +98,16 @@ let pending_in_backlog backlog ~(item : D.pending_completion_rejection) =
     standing_in_backlog backlog ~task_id:item.task_id ~verification_id:item.verification_id
       ~producer:item.producer ~reason:item.reason ~authority:item.authority
 
-let under_lock config f =
-  match Workspace_utils_ops.with_file_lock_r config
-          (Workspace_backlog.backlog_lock_path config) f with
-  | Ok result -> result
-  | Error error -> Error (D.masc_error_to_string error)
-
 type 'a publication = Published of 'a | Superseded
 
 let deliver_if_pending config ~item ~deliver =
-  under_lock config (fun () ->
-    Workspace_utils_ops.commit_under_held_lease config
-      (Workspace_backlog.backlog_lock_path config) (fun () ->
-        let* backlog = Workspace_backlog.read_backlog_r config in
-        let* current = pending_in_backlog backlog ~item in
-        match current with
-        | Obsolete -> Ok Superseded
-        | Current -> Result.map (fun receipt -> Published receipt) (deliver ()))
-    |> function
-    | Ok result -> result
-    | Error refusal ->
-      Error (Workspace_utils_ops.lease_commit_refusal_to_string refusal))
+  Workspace_verdict_source.publish config
+    ~inspect:(fun () ->
+      let* backlog = Workspace_backlog.read_backlog_r config in
+      pending_in_backlog backlog ~item)
+    ~commit:(function
+      | Obsolete -> Ok Superseded
+      | Current -> Result.map (fun receipt -> Published receipt) (deliver ()))
 
 type acknowledgement = Acknowledged | Already_retired
 type delivery =
@@ -147,7 +136,7 @@ let unused_identity config (backlog : D.backlog) (item : D.pending_completion_re
       |> Result.map Option.is_none
 
 let acknowledge config ~(item : D.pending_completion_rejection) ~delivery =
-  under_lock config (fun () ->
+  Workspace_verdict_source.under_lock config (fun () ->
     let* backlog = Workspace_backlog.read_backlog_r config in
     let* current = inspect backlog item in
     match current with

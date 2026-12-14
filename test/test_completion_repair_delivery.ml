@@ -31,10 +31,10 @@ let with_workspace_runtime f =
       ignore (W.init config ~agent_name:(Some "repair-producer"));
       ignore (W.add_task config ~title:"recover rejected work" ~priority:1
                 ~description:"rejection must reach the producer after restart");
-      f ~sw ~clock:(Eio.Stdenv.clock env) ~process_mgr:(Eio.Stdenv.process_mgr env) config))
+      f ~sw ~domain_mgr:(Eio.Stdenv.domain_mgr env) ~clock:(Eio.Stdenv.clock env) ~process_mgr:(Eio.Stdenv.process_mgr env) config))
 
 let with_workspace f =
-  with_workspace_runtime (fun ~sw:_ ~clock:_ ~process_mgr:_ config -> f config)
+  with_workspace_runtime (fun ~sw:_ ~domain_mgr:_ ~clock:_ ~process_mgr:_ config -> f config)
 
 let producer = "repair-producer"
 let task_id = "task-001"
@@ -956,7 +956,7 @@ let recover_in_fresh_process base_path =
       reconcile config ~delivered:0 ~retained:0))
 
 let test_legacy_verdict approved () =
-  with_workspace_runtime (fun ~sw:_ ~clock ~process_mgr config ->
+  with_workspace_runtime (fun ~sw:_ ~domain_mgr:_ ~clock ~process_mgr config ->
     let _, path = legacy_verdict config approved in
     Eio.Time.with_timeout_exn clock 30. (fun () ->
       Eio.Process.run process_mgr
@@ -1599,7 +1599,7 @@ let test_corrupt_explicit_outbox_is_not_empty () =
       (Yojson.Safe.from_file path = corrupt))
 
 let test_daemon_delivery ?(approve=false) ~start_before_commit () =
-  with_workspace_runtime (fun ~sw ~clock ~process_mgr:_ config ->
+  with_workspace_runtime (fun ~sw ~domain_mgr:_ ~clock ~process_mgr:_ config ->
     persist_producer config;
     let verification_id = "vrf-native-daemon-repair" in
     let verdict = if approve then D.Verdict_approved else D.Verdict_rejected { reason } in
@@ -1661,7 +1661,138 @@ let test_daemon_delivery ?(approve=false) ~start_before_commit () =
     check_pending config 0;
     Alcotest.(check int) "repair delivery uses no model" 0 !reviewer_calls)
 
+module Fresh = Masc_test_deps.Fresh_process
+
+type storage = File_store | Memory_store | Busy_memory
+
+let verdict_worker (approval, storage) =
+  let busy = storage = Busy_memory in
+  let module Intake = Masc.Keeper_shutdown_intake_fence in
+  with_workspace_runtime @@ fun ~sw ~domain_mgr ~clock:_ ~process_mgr:_ filesystem ->
+  Eio_guard.enable ();
+  let config = filesystem in
+  let base_path = config.W.base_path and keeper_name = producer in
+  let verification_id = "blocked-worker" in
+  persist_producer config;
+  prepare_submission config verification_id;
+  commit config ~authority:system ~verification_id
+    (if approval then D.Verdict_approved else D.Verdict_rejected {reason});
+  let config =
+    if storage = File_store then filesystem
+    else (
+      let backend = Backend.Memory.create () in
+      let memory = {filesystem with Workspace_utils.backend = Memory backend} in
+      let path = Workspace_backlog.backlog_path memory in
+      let key = match Workspace_utils.key_of_path memory path with
+        | Some key -> key | None -> Alcotest.fail "backlog outside workspace" in
+      (match Backend.Memory.set backend key (In_channel.with_open_bin path In_channel.input_all) with
+       | Ok () -> () | Error error -> Alcotest.fail (Backend_types.show_error error));
+      memory)
+  in
+  let module Q = Keeper_event_queue in
+  let stimulus, publish, retired =
+    if approval then (
+      let item = List.hd (approvals config) in
+      let outcome : Q.task_outcome =
+        {to_task_id=task_id; to_verification_id=verification_id; to_producer=producer;
+         to_authority=system} in
+      let stimulus : Q.stimulus =
+        {post_id=Q.task_outcome_post_id outcome; payload=Task_outcome outcome;
+         urgency=Low; arrived_at=1.} in
+      stimulus, (fun deliver ->
+        match Approval.deliver_if_pending config ~item ~deliver with
+        | Ok (Published ()) -> Ok ()
+        | Ok Superseded -> Alcotest.fail "approval displaced"
+        | Error _ as error -> error),
+      (fun () -> Approval.is_retired config ~item))
+    else (
+      let item = one_rejection config in
+      let rejected : Q.completion_authority_rejection =
+        {car_task_id=task_id; car_verification_id=verification_id; car_reason=reason;
+         car_authority=system} in
+      let stimulus : Q.stimulus =
+        {post_id=Q.completion_authority_rejection_post_id rejected;
+         payload=Completion_authority_rejected rejected; urgency=Immediate; arrived_at=1.} in
+      stimulus, (fun deliver ->
+        match Outbox.deliver_if_pending config ~item ~deliver with
+        | Ok (Published ()) -> Ok ()
+        | Ok Superseded -> Alcotest.fail "rejection displaced"
+        | Error _ as error -> error),
+      (fun () -> Outbox.is_retired config ~item))
+  in
+  Keeper_event_queue_snapshot_codec.install ~sw domain_mgr;
+  let pool = Domain_pool.create ~sw ~domain_count:1 domain_mgr in
+  let locked, acquired = Eio.Promise.create () in
+  let occupied, started = Eio.Promise.create () in
+  let writer_locked, writing = Eio.Promise.create () in
+  let caller = Domain.self () in
+  let writer () =
+    if busy then (
+      Eio.Promise.await occupied;
+      (* A concurrent writer can already hold the backlog mutex while
+         decoding on the only worker, which is waiting for intake. *)
+      workspace_ok (Workspace_utils_ops.with_file_lock_r config
+        (Workspace_backlog.backlog_lock_path config) (fun () ->
+          Eio.Promise.resolve writing ();
+          ignore (ok (Workspace_backlog.read_backlog_r config)))))
+  in
+  let issue token =
+    publish (fun () ->
+      Alcotest.(check bool) "issuer still owns intake" true
+        (Intake.intake_token_matches token ~base_path ~keeper_name);
+      Masc.Keeper_registry_event_queue.enqueue_verdict_deferred_notifications_result
+        ~intake_token:token ~base_path keeper_name stimulus
+      |> Result.map (fun _ -> ()))
+  in
+  let owner () =
+    let run token =
+      Eio.Promise.resolve acquired ();
+      Eio.Promise.await occupied;
+      if busy then (
+        Eio.Promise.await writer_locked;
+        let refused = publish (fun () -> Alcotest.fail "published while busy") in
+        Alcotest.(check bool) "contention can retry" true (Result.is_error refused))
+      else ok (issue token)
+    in
+    ignore (Intake.run_durable_intake_observing ~base_path ~keeper_name run);
+    if busy then Alcotest.(check bool) "obligation survives" false (retired ())
+  in
+  let waiter () =
+    Eio.Promise.await locked;
+    let worker =
+      Domain_pool.submit_cpu ~name:__FUNCTION__ pool (fun () ->
+        Eio.Promise.resolve started ();
+        fst (Intake.run_durable_intake_observing ~base_path ~keeper_name
+               (fun _ -> Domain.self ())))
+    in
+    Alcotest.(check bool) "one worker on a different domain" true (worker <> caller)
+  in
+  Workspace_backlog.invalidate_backlog_cache config;
+  Domain_pool_ref.set pool;
+  Fun.protect ~finally:Domain_pool_ref.clear_for_tests (fun () ->
+      Executor_pool_ref.For_testing.with_pool (Domain_pool.executor_pool pool)
+        (fun () -> Eio.Fiber.all [owner; waiter; writer]));
+  if busy then (
+    Alcotest.(check bool) "contention did not publish" true (queue config = []);
+    ignore (Intake.run_durable_intake_observing ~base_path ~keeper_name
+              (fun token -> ok (issue token))));
+  Alcotest.(check bool) "one durable verdict" true (queue config = [stimulus])
+
+let progress_cases =
+  { Fresh.all = List.concat_map (fun storage -> [true,storage; false,storage])
+                  [File_store; Memory_store; Busy_memory]
+  ; name = (fun (approval, storage) ->
+      (if approval then "approval-" else "rejection-") ^
+      (match storage with File_store -> "file" | Memory_store -> "memory"
+                        | Busy_memory -> "busy"))
+  ; run = verdict_worker }
+
+let check_progress approval storage () =
+  Fresh.check progress_cases (approval, storage) ~within_s:20.
+    ~contract:"a verdict with intake cannot require the worker waiting for that intake"
+
 let () =
+  Fresh.run_requested_case progress_cases;
   match Array.to_list Sys.argv with
   | [_; "--recover-consumed-verdict"; base_path] -> recover_in_fresh_process base_path
   | _ ->
@@ -1739,6 +1870,18 @@ let () =
       ; Alcotest.test_case "resubmission and stale acknowledgement" `Quick test_resubmit_supersedes_and_stale_ack_preserves_new_rejection
       ; Alcotest.test_case "rejection confirmation rechecks every field and Task"
           `Quick test_rejection_confirmation
+      ; Alcotest.test_case "approval reads with the sole worker waiting for intake"
+          `Quick (check_progress true File_store)
+      ; Alcotest.test_case "rejection reads with the sole worker waiting for intake"
+          `Quick (check_progress false File_store)
+      ; Alcotest.test_case "approval keeps the Memory backend on an Eio fiber"
+          `Quick (check_progress true Memory_store)
+      ; Alcotest.test_case "rejection keeps the Memory backend on an Eio fiber"
+          `Quick (check_progress false Memory_store)
+      ; Alcotest.test_case "approval yields intake to a busy Memory writer"
+          `Quick (check_progress true Busy_memory)
+      ; Alcotest.test_case "rejection yields intake to a busy Memory writer"
+          `Quick (check_progress false Busy_memory)
       ; Alcotest.test_case "do not retry a retired rejection on route failure"
           `Quick (test_retirement_during_delivery false true)
       ; Alcotest.test_case "do not retry a retired approval on route failure"

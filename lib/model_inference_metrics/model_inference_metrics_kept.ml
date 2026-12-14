@@ -22,6 +22,19 @@ type decision_file =
           the log really leaves the window. *)
   }
 
+type reading =
+  { entries : raw_entry list
+  ; cost_read : cost_read_result
+  ; decision_read : (unit, decision_read_error) result
+  }
+
+type cached_reading =
+  { cr_window_minutes : int
+  ; cr_observed_at : float
+  ; cr_next_change_at : float option
+  ; cr_reading : reading
+  }
+
 type t =
   { decisions : decision_file String_map.t
   ; unreadable_written_at : float list
@@ -29,12 +42,14 @@ type t =
           a log stops making the reading unreadable once the window passes
           its write time, with no write. *)
   ; costs : rows Dated_jsonl_kept_days.t
+  ; cached_reading : cached_reading option
   }
 
 let empty =
   { decisions = String_map.empty
   ; unreadable_written_at = []
   ; costs = Dated_jsonl_kept_days.empty
+  ; cached_reading = None
   }
 
 let take_row ~classify ~since_unix ~source rows = function
@@ -92,24 +107,35 @@ let check_eio_cancelled () =
    counts it unreadable. A file no longer listed is dropped, and so is a file
    last written before the window starts: it is not opened, and once written
    again it is read from its start, as the one-pass reader reads it. *)
-let refresh_decisions ~base_path ~since_unix kept =
+let refresh_decisions ~base_path ~since_unix ~can_reuse_pruned kept =
   match decision_log_paths ~base_path with
-  | Error () -> kept, [], Error Decision_directory_unavailable
+  | Error () -> kept, [], Error Decision_directory_unavailable, false
   | Ok paths ->
-    let decisions, unreadable, unreadable_written_at =
+    let decisions, unreadable, unreadable_written_at, changed =
       List.fold_left
-        (fun (decisions, unreadable, unreadable_written_at) path ->
+        (fun (decisions, unreadable, unreadable_written_at, changed) path ->
           check_eio_cancelled ();
           let written_at = decision_log_written_at path in
           if written_before_window ~since_unix written_at
-          then decisions, unreadable, unreadable_written_at
+          then
+            let changed = changed || String_map.mem path kept in
+            decisions, unreadable, unreadable_written_at, changed
           else
           let previous = String_map.find_opt path kept in
           match refresh_decision_file ~since_unix path previous with
           | Ok (cursor, rows) ->
-            ( String_map.add path { cursor; rows = prune ~since_unix rows; written_at } decisions
-            , unreadable
-            , unreadable_written_at )
+            (match previous with
+             | Some prev
+               when can_reuse_pruned
+                    && prev.cursor == cursor
+                    && prev.rows == rows
+                    && Option.equal Float.equal prev.written_at written_at ->
+               String_map.add path prev decisions, unreadable, unreadable_written_at, changed
+             | Some _ | None ->
+               ( String_map.add path { cursor; rows = prune ~since_unix rows; written_at } decisions
+               , unreadable
+               , unreadable_written_at
+               , true ))
           | Error error ->
             Log.Model_inference_metrics.error "decisions.jsonl read failed: path=%s detail=%s" path
               (Dated_jsonl.read_error_to_string error);
@@ -118,13 +144,20 @@ let refresh_decisions ~base_path ~since_unix kept =
                | None -> decisions)
             , unreadable + 1
             , Option.fold written_at ~none:unreadable_written_at ~some:(fun at ->
-                at :: unreadable_written_at) ))
-        (String_map.empty, 0, [])
+                at :: unreadable_written_at)
+            , true ))
+        (String_map.empty, 0, [], false)
         paths
+    in
+    let unchanged =
+      (not changed)
+      && unreadable = 0
+      && Int.equal (String_map.cardinal decisions) (String_map.cardinal kept)
     in
     ( decisions
     , unreadable_written_at
-    , if unreadable > 0 then Error (Decision_files_unreadable unreadable) else Ok () )
+    , (if unreadable > 0 then Error (Decision_files_unreadable unreadable) else Ok ())
+    , unchanged )
 
 let counted ~since_unix rows =
   let readings = List.filter (row_in_window ~since_unix) rows.readings in
@@ -153,67 +186,7 @@ let sum_counted ~since_unix all =
     ([], 0, 0)
     all
 
-type reading =
-  { entries : raw_entry list
-  ; cost_read : cost_read_result
-  ; decision_read : (unit, decision_read_error) result
-  }
-
-let refresh ~base_path ~now ~window_minutes kept =
-  let since_unix = now -. (Float.of_int window_minutes *. 60.0) in
-  let decisions, unreadable_written_at, files_read =
-    refresh_decisions ~base_path ~since_unix kept.decisions
-  in
-  let decision_entries, decision_violations, decision_malformed =
-    sum_counted ~since_unix (String_map.fold (fun _ file acc -> file.rows :: acc) decisions [])
-  in
-  let decision_read =
-    match files_read with
-    | Error _ as error -> error
-    | Ok () when decision_malformed > 0 || decision_violations > 0 ->
-      Error
-        (Decision_rows_invalid
-           { malformed_rows = decision_malformed; schema_violation_rows = decision_violations })
-    | Ok () -> Ok ()
-  in
-  check_eio_cancelled ();
-  let costs_read =
-    Dated_jsonl_kept_days.refresh
-      (Cost_ledger.store_of_base_path ~base_path)
-      ~days:(Dated_jsonl_kept_days.days_between ~since:since_unix ~until:now)
-      ~init:no_rows
-      ~f:(take_row ~classify:cost_row_reading ~since_unix ~source:"cost ledger")
-      kept.costs
-  in
-  match costs_read with
-  | Ok costs ->
-    let cost_entries, cost_violations, cost_malformed =
-      sum_counted ~since_unix (Dated_jsonl_kept_days.fold costs ~init:[] ~f:(fun acc _ rows -> rows :: acc))
-    in
-    let entries, identity_conflict_rows =
-      merge_decision_and_cost_entries decision_entries cost_entries
-    in
-    if identity_conflict_rows > 0
-    then
-      Log.Model_inference_metrics.warn "cost ledger exact identity conflict: rows=%d action=excluded"
-        identity_conflict_rows;
-    ( { decisions; unreadable_written_at; costs }
-    , { entries
-      ; cost_read =
-          Ok
-            { malformed_rows = cost_malformed
-            ; schema_violation_rows = cost_violations
-            ; identity_conflict_rows
-            }
-      ; decision_read
-      } )
-  | Error error ->
-    Log.Model_inference_metrics.error "costs/dated read failed: %s"
-      (Dated_jsonl.read_error_to_string error);
-    ( { decisions; unreadable_written_at; costs = kept.costs }
-    , { entries = decision_entries; cost_read = Error error; decision_read } )
-
-let next_change kept ~window_minutes ~after =
+let next_change_of_parts ~decisions ~unreadable_written_at ~costs ~window_minutes ~after =
   let window_s = Float.of_int window_minutes *. 60.0 in
   let since_unix = after -. window_s in
   let leaves = function
@@ -241,9 +214,9 @@ let next_change kept ~window_minutes ~after =
   (* A day file leaves the date range once the window's start passes its
      day, and its malformed rows and timeless violations stop counting. *)
   let instants =
-    String_map.fold (fun _ file acc -> decision_instants file @ acc) kept.decisions []
-    @ List.map (fun written_at -> Float.succ (written_at +. window_s)) kept.unreadable_written_at
-    @ Dated_jsonl_kept_days.fold kept.costs ~init:[] ~f:(fun acc (day : Dated_jsonl_kept_days.day) rows ->
+    String_map.fold (fun _ file acc -> decision_instants file @ acc) decisions []
+    @ List.map (fun written_at -> Float.succ (written_at +. window_s)) unreadable_written_at
+    @ Dated_jsonl_kept_days.fold costs ~init:[] ~f:(fun acc (day : Dated_jsonl_kept_days.day) rows ->
       let row_deadlines = row_instants rows @ acc in
       if rows.malformed_rows > 0 || List.exists (row_in_window ~since_unix) rows.readings then
         (day.starts_at +. Dated_jsonl_kept_days.seconds_per_day +. window_s) :: row_deadlines
@@ -259,6 +232,118 @@ let next_change kept ~window_minutes ~after =
         | Some _ | None -> Some instant)
     None
     instants
+
+let next_change kept ~window_minutes ~after =
+  next_change_of_parts
+    ~decisions:kept.decisions
+    ~unreadable_written_at:kept.unreadable_written_at
+    ~costs:kept.costs
+    ~window_minutes
+    ~after
+
+let refresh ~base_path ~now ~window_minutes kept =
+  let since_unix = now -. (Float.of_int window_minutes *. 60.0) in
+  let reusable_cached =
+    match kept.cached_reading with
+    | Some cr
+      when Int.equal cr.cr_window_minutes window_minutes
+           && now >= cr.cr_observed_at
+           && (match cr.cr_next_change_at with
+               | None -> true
+               | Some at -> now < at) ->
+      Some cr
+    | Some _ | None -> None
+  in
+  let decisions, unreadable_written_at, files_read, decisions_unchanged =
+    refresh_decisions
+      ~base_path
+      ~since_unix
+      ~can_reuse_pruned:(Option.is_some reusable_cached)
+      kept.decisions
+  in
+  check_eio_cancelled ();
+  let costs_read =
+    Dated_jsonl_kept_days.refresh
+      (Cost_ledger.store_of_base_path ~base_path)
+      ~days:(Dated_jsonl_kept_days.days_between ~since:since_unix ~until:now)
+      ~init:no_rows
+      ~f:(take_row ~classify:cost_row_reading ~since_unix ~source:"cost ledger")
+      kept.costs
+  in
+  match reusable_cached, decisions_unchanged, costs_read with
+  | Some cr, true, Ok costs when costs == kept.costs ->
+    kept, cr.cr_reading
+  | (Some _ | None), (true | false), Ok costs ->
+    let decision_entries, decision_violations, decision_malformed =
+      sum_counted ~since_unix (String_map.fold (fun _ file acc -> file.rows :: acc) decisions [])
+    in
+    let decision_read =
+      match files_read with
+      | Error _ as error -> error
+      | Ok () when decision_malformed > 0 || decision_violations > 0 ->
+        Error
+          (Decision_rows_invalid
+             { malformed_rows = decision_malformed; schema_violation_rows = decision_violations })
+      | Ok () -> Ok ()
+    in
+    let cost_entries, cost_violations, cost_malformed =
+      sum_counted ~since_unix (Dated_jsonl_kept_days.fold costs ~init:[] ~f:(fun acc _ rows -> rows :: acc))
+    in
+    let entries, identity_conflict_rows =
+      merge_decision_and_cost_entries decision_entries cost_entries
+    in
+    if identity_conflict_rows > 0
+    then
+      Log.Model_inference_metrics.warn "cost ledger exact identity conflict: rows=%d action=excluded"
+        identity_conflict_rows;
+    let reading =
+      { entries
+      ; cost_read =
+          Ok
+            { malformed_rows = cost_malformed
+            ; schema_violation_rows = cost_violations
+            ; identity_conflict_rows
+            }
+      ; decision_read
+      }
+    in
+    let cached_reading =
+      match decision_read with
+      | Ok () ->
+        let cr_next_change_at =
+          next_change_of_parts
+            ~decisions
+            ~unreadable_written_at
+            ~costs
+            ~window_minutes
+            ~after:now
+        in
+        Some
+          { cr_window_minutes = window_minutes
+          ; cr_observed_at = now
+          ; cr_next_change_at
+          ; cr_reading = reading
+          }
+      | Error _ -> None
+    in
+    { decisions; unreadable_written_at; costs; cached_reading }, reading
+  | (Some _ | None), (true | false), Error error ->
+    let decision_entries, decision_violations, decision_malformed =
+      sum_counted ~since_unix (String_map.fold (fun _ file acc -> file.rows :: acc) decisions [])
+    in
+    let decision_read =
+      match files_read with
+      | Error _ as error -> error
+      | Ok () when decision_malformed > 0 || decision_violations > 0 ->
+        Error
+          (Decision_rows_invalid
+             { malformed_rows = decision_malformed; schema_violation_rows = decision_violations })
+      | Ok () -> Ok ()
+    in
+    Log.Model_inference_metrics.error "costs/dated read failed: %s"
+      (Dated_jsonl.read_error_to_string error);
+    ( { decisions; unreadable_written_at; costs = kept.costs; cached_reading = None }
+    , { entries = decision_entries; cost_read = Error error; decision_read } )
 
 let max_cached_windows = 8
 let max_cached_staleness_s = 900.0

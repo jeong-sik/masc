@@ -777,10 +777,19 @@ let project_group ~base_path ~member_names (group : Keeper_group_config.t) :
         (Patchbay_first_class.Mod_group group.id);
   }
 
+type cached_layout = {
+  doc : Patchbay_toml.patch_doc;
+  layout : rack_layout_view;
+}
+
+let layout_cache_max_entries = 256
+let layout_cache_mu = Stdlib.Mutex.create ()
+let layout_cache : (string, cached_layout) Hashtbl.t = Hashtbl.create 16
+
 (* Where each card of a patch stands and how each cable runs between cards.
    The layout engine places every cable end, so a cable whose end has no card
    is an error and not a cable drawn from nowhere. *)
-let project_layout (doc : Patchbay_toml.patch_doc) :
+let project_layout_uncached (doc : Patchbay_toml.patch_doc) :
     (rack_layout_view, string) result =
   let cables =
     List.map
@@ -870,6 +879,28 @@ let project_layout (doc : Patchbay_toml.patch_doc) :
       Result.map
         (fun routed_cables -> { stage_bays; routed_cables })
         (route [] layout.cables)
+
+let project_layout (doc : Patchbay_toml.patch_doc) :
+    (rack_layout_view, string) result =
+  let cached =
+    Stdlib.Mutex.protect layout_cache_mu (fun () ->
+        match Hashtbl.find_opt layout_cache doc.id with
+        | Some entry when entry.doc == doc -> Some entry.layout
+        | Some _ | None -> None)
+  in
+  match cached with
+  | Some layout -> Ok layout
+  | None -> (
+      match project_layout_uncached doc with
+      | Ok layout ->
+          Stdlib.Mutex.protect layout_cache_mu (fun () ->
+              if
+                (not (Hashtbl.mem layout_cache doc.id))
+                && Hashtbl.length layout_cache >= layout_cache_max_entries
+              then Hashtbl.clear layout_cache;
+              Hashtbl.replace layout_cache doc.id { doc; layout });
+          Ok layout
+      | Error _ as err -> err)
 
 (* What the passage record and the Keepers' queues say about every cable,
    read once for an answer. *)
@@ -1343,44 +1374,99 @@ let offered_in_jack target port =
   | Ok () -> Some (Patchbay_first_class.in_jack_to_string jack)
   | Error _ -> None
 
+(* [load_available_tools] reads tool names from [Tool_dispatch.all_registered_names]
+   and categories from [Tool_dispatch.lookup_tag], both backed by the tag registry
+   (counted by [Tool_dispatch.tag_registry_count], initialized via
+   [Tool_dispatch.is_tag_registry_initialized]). It is called only with
+   [rings_outside_patch], where [Patchbay_jack_rings.can_ring] classifies every
+   [Mod_tool _] jack as an [Observer] independent of installed add-ons. Cache only
+   once the tag registry is initialized so mutable pre-init test registrations are
+   never pinned. *)
+type cached_available_tools = {
+  tag_count : int;
+  addon_names : string list;
+  tools : tool_port_view list;
+}
+
+let available_tools_cache_max_entries = 16
+let available_tools_cache_mu = Stdlib.Mutex.create ()
+let available_tools_cache :
+    (int * string list, cached_available_tools) Hashtbl.t =
+  Hashtbl.create 4
+
 let load_available_tools ~rings ~addon_names : tool_port_view list =
-  let names =
-    List.fold_left
-      (fun acc name ->
-        if String.equal (String.trim name) "" then acc
-        else StringSet.add name acc)
-      StringSet.empty
-      (Config.all_tool_names () @ Tool_dispatch.all_registered_names () @ addon_names)
-    |> StringSet.elements
+  let initialized = Tool_dispatch.is_tag_registry_initialized () in
+  let tag_count = Tool_dispatch.tag_registry_count () in
+  let key = (tag_count, addon_names) in
+  let cached =
+    if not initialized then None
+    else
+      Stdlib.Mutex.protect available_tools_cache_mu (fun () ->
+          match Hashtbl.find_opt available_tools_cache key with
+          | Some entry
+            when Int.equal entry.tag_count tag_count
+                 && List.equal String.equal entry.addon_names addon_names ->
+              Some entry.tools
+          | Some _ | None -> None)
   in
-  List.filter_map
-    (fun tool_name ->
-      let owner = Patchbay_first_class.Mod_tool tool_name in
-      match
-        List.filter_map (offered_out_jack_view ~rings owner)
-          [
-            Patchbay_first_class.Out_tool_called;
-            Patchbay_first_class.Out_tool_succeeded;
-            Patchbay_first_class.Out_tool_failed;
-            Patchbay_first_class.Out_all;
-          ]
-      with
-      | [] -> None
-      | tool_out_jacks ->
-          let tool_out_ports =
-            List.map
-              (fun (v : out_jack_view) ->
-                Patchbay_first_class.out_jack_to_string v.jack)
-              tool_out_jacks
-          in
-          Some
-            {
-              tool_name;
-              category = category_of_tool_name tool_name;
-              tool_out_ports;
-              tool_out_jacks;
-            })
-    names
+  match cached with
+  | Some tools -> tools
+  | None ->
+      let names =
+        List.fold_left
+          (fun acc name ->
+            if String.equal (String.trim name) "" then acc
+            else StringSet.add name acc)
+          StringSet.empty
+          (Config.all_tool_names ()
+          @ Tool_dispatch.all_registered_names ()
+          @ addon_names)
+        |> StringSet.elements
+      in
+      let tools =
+        List.filter_map
+          (fun tool_name ->
+            let owner = Patchbay_first_class.Mod_tool tool_name in
+            match
+              List.filter_map (offered_out_jack_view ~rings owner)
+                [
+                  Patchbay_first_class.Out_tool_called;
+                  Patchbay_first_class.Out_tool_succeeded;
+                  Patchbay_first_class.Out_tool_failed;
+                  Patchbay_first_class.Out_all;
+                ]
+            with
+            | [] -> None
+            | tool_out_jacks ->
+                let tool_out_ports =
+                  List.map
+                    (fun (v : out_jack_view) ->
+                      Patchbay_first_class.out_jack_to_string v.jack)
+                    tool_out_jacks
+                in
+                Some
+                  {
+                    tool_name;
+                    category = category_of_tool_name tool_name;
+                    tool_out_ports;
+                    tool_out_jacks;
+                  })
+          names
+      in
+      if
+        initialized
+        && Tool_dispatch.is_tag_registry_initialized ()
+        && Int.equal (Tool_dispatch.tag_registry_count ()) tag_count
+      then
+        Stdlib.Mutex.protect available_tools_cache_mu (fun () ->
+            if
+              (not (Hashtbl.mem available_tools_cache key))
+              && Hashtbl.length available_tools_cache
+                 >= available_tools_cache_max_entries
+            then Hashtbl.clear available_tools_cache;
+            Hashtbl.replace available_tools_cache key
+              { tag_count; addon_names; tools });
+      tools
 
 (* The declaration directory as the runtime reads it. A load with an
    [Unreadable] issue is incomplete ([Lane_addon_config.load]): an add-on it

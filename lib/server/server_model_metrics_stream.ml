@@ -51,28 +51,126 @@ let cost_usd_of_aggregate (agg : Model_inference_metrics.aggregate) : float opti
     if count > 0 then Some sum else None
 ;;
 
-let snapshot_of_reading ~(request : request) ~now ~kept reading =
-  let result = Model_inference_metrics.aggregate_reading
-      ~window_minutes:request.window_minutes ~bucket_minutes:request.bucket_minutes reading in
-  let cost_opt =
-    match result with
-    | Ok agg -> cost_usd_of_aggregate agg
-    | Error _ -> None
+type cached_aggregate =
+  { reading : Model_inference_metrics_kept.reading
+  ; kept : Model_inference_metrics_kept.t
+  ; observed_at : float
+  ; aggregate : Model_inference_metrics.aggregate
+  ; cost_opt : float option
+  ; next_change_at : float option
+  ; json : Yojson.Safe.t option Atomic.t
+  }
+
+let aggregate_cache_max_entries = 16
+let aggregate_cache_mu = Stdlib.Mutex.create ()
+let aggregate_cache : (string * int * int, cached_aggregate) Hashtbl.t =
+  Hashtbl.create 8
+
+let aggregate_of_reading ~base_path ~(request : request) ~now ~kept reading =
+  let key = base_path, request.window_minutes, request.bucket_minutes in
+  let cached =
+    Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
+      match Hashtbl.find_opt aggregate_cache key with
+      | Some entry
+        when entry.reading == reading
+             && entry.kept == kept
+             && now >= entry.observed_at
+             && (match entry.next_change_at with
+                 | None -> true
+                 | Some at -> now < at) ->
+        Some entry
+      | Some _ | None -> None)
   in
-  let snapshot = Result.map (fun aggregate ->
-    { json = Model_inference_metrics.to_json aggregate
-    ; aggregate
-    ; next_change_at = Model_inference_metrics_kept.next_change kept
-        ~window_minutes:request.window_minutes ~after:now
-    ; retry_read = (match reading.cost_read with Ok _ -> false | Error _ -> true)
-    }) result in
-  cost_opt, Result.map_error Model_inference_metrics.read_error_to_string snapshot
+  match cached with
+  | Some entry ->
+    entry.cost_opt, Ok (entry.aggregate, entry.next_change_at, false, Some entry.json)
+  | None ->
+    let result =
+      Model_inference_metrics.aggregate_reading
+        ~window_minutes:request.window_minutes
+        ~bucket_minutes:request.bucket_minutes
+        reading
+    in
+    let cost_opt =
+      match result with
+      | Ok agg -> cost_usd_of_aggregate agg
+      | Error _ -> None
+    in
+    let retry_read =
+      match reading.cost_read with
+      | Ok _ -> false
+      | Error _ -> true
+    in
+    let mapped =
+      Result.map
+        (fun aggregate ->
+           let next_change_at =
+             Model_inference_metrics_kept.next_change kept
+               ~window_minutes:request.window_minutes ~after:now
+           in
+           let json_slot =
+             if not retry_read
+             then (
+               let slot = Atomic.make None in
+               let entry =
+                 { reading
+                 ; kept
+                 ; observed_at = now
+                 ; aggregate
+                 ; cost_opt
+                 ; next_change_at
+                 ; json = slot
+                 }
+               in
+               Stdlib.Mutex.protect aggregate_cache_mu (fun () ->
+                 if not (Hashtbl.mem aggregate_cache key)
+                    && Hashtbl.length aggregate_cache >= aggregate_cache_max_entries
+                 then Hashtbl.clear aggregate_cache;
+                 Hashtbl.replace aggregate_cache key entry);
+               Some slot)
+             else None
+           in
+           aggregate, next_change_at, retry_read, json_slot)
+        result
+    in
+    cost_opt, Result.map_error Model_inference_metrics.read_error_to_string mapped
+;;
+
+let json_of_aggregate aggregate json_slot =
+  match json_slot with
+  | None -> Model_inference_metrics.to_json aggregate
+  | Some slot ->
+    (match Atomic.get slot with
+     | Some json -> json
+     | None ->
+       let json = Model_inference_metrics.to_json aggregate in
+       if Atomic.compare_and_set slot None (Some json)
+       then json
+       else
+         (match Atomic.get slot with
+          | Some existing -> existing
+          | None -> json))
+;;
+
+let snapshot_of_reading ~base_path ~(request : request) ~now ~kept reading =
+  let cost_opt, result = aggregate_of_reading ~base_path ~request ~now ~kept reading in
+  let snapshot =
+    Result.map
+      (fun (aggregate, next_change_at, retry_read, json_slot) ->
+         { json = json_of_aggregate aggregate json_slot
+         ; aggregate
+         ; next_change_at
+         ; retry_read
+         })
+      result
+  in
+  cost_opt, snapshot
 ;;
 
 let read_snapshot_with_cost ~base_path ~(request : request) ~now kept =
   let next, reading = Model_inference_metrics_kept.refresh ~base_path ~now
       ~window_minutes:request.window_minutes kept in
-  let cost_opt, snapshot = snapshot_of_reading ~request ~now ~kept:next reading in
+  let cost_opt, snapshot = snapshot_of_reading ~base_path ~request ~now ~kept:next reading in
   next, cost_opt, snapshot
 ;;
 
@@ -176,7 +274,7 @@ let read_cached_snapshot ~base_path ~(request : request) ~now =
   in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let cost_usd, result =
-    snapshot_of_reading ~request ~now:observed_at
+    snapshot_of_reading ~base_path ~request ~now:observed_at
       ~kept:shared.Model_inference_metrics_kept.kept
       shared.Model_inference_metrics_kept.reading
   in
@@ -193,7 +291,7 @@ let read_cached_snapshot_now ~name ?fallback ~base_path ~(request : request) () 
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let kept = shared.Model_inference_metrics_kept.kept in
   let cost_usd, result =
-    snapshot_of_reading ~request ~now:observed_at ~kept
+    snapshot_of_reading ~base_path ~request ~now:observed_at ~kept
       shared.Model_inference_metrics_kept.reading
   in
   maybe_store_cost_24h ~base_path ~window_minutes:request.window_minutes
@@ -210,10 +308,24 @@ let models_metrics_view ~base_path ~window_minutes ~bucket_minutes =
   match request_of_ints ~window_minutes ~bucket_minutes with
   | Error detail -> Error detail
   | Ok request ->
-    let _observed_at, _kept, result =
-      read_cached_snapshot_now ~name:__FUNCTION__ ~base_path ~request ()
+    let shared =
+      Model_inference_metrics_kept.refresh_shared_now
+        ~name:__FUNCTION__ ~base_path ~window_minutes:request.window_minutes ()
     in
-    Result.map (fun (snapshot : snapshot) -> snapshot.aggregate) result
+    let observed_at = shared.Model_inference_metrics_kept.observed_at in
+    let kept = shared.Model_inference_metrics_kept.kept in
+    let cost_usd, result =
+      aggregate_of_reading ~base_path ~request ~now:observed_at ~kept
+        shared.Model_inference_metrics_kept.reading
+    in
+    let succeeded =
+      match result with
+      | Ok (_, _, false, _) -> true
+      | Ok (_, _, true, _) | Error _ -> false
+    in
+    if request.window_minutes = cost_24h_window_minutes && succeeded
+    then store_cached_cost_24h ~base_path ~now:observed_at cost_usd;
+    Result.map (fun (aggregate, _, _, _) -> aggregate) result
 ;;
 
 type rest_snapshot =
@@ -276,7 +388,7 @@ let finish_cost_24h_observation ~base_path ~cache_was_absent shared =
   let request = { window_minutes = cost_24h_window_minutes; bucket_minutes = 0 } in
   let observed_at = shared.Model_inference_metrics_kept.observed_at in
   let cost_usd, result =
-    snapshot_of_reading ~request ~now:observed_at
+    snapshot_of_reading ~base_path ~request ~now:observed_at
       ~kept:shared.Model_inference_metrics_kept.kept
       shared.Model_inference_metrics_kept.reading
   in

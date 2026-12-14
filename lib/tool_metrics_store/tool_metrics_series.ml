@@ -106,6 +106,15 @@ let window ~since ~until ~width ~utc_offset_min =
 
 let window_bounds window = window.since, window.until
 
+let window_shape window =
+  ( window.since
+  , window.until
+  , window.width
+  , window.utc_offset_s
+  , window.first_index
+  , window.bucket_count )
+;;
+
 let sliding_window ~span_s ~until ~width ~utc_offset_min =
   Result.map (fun window -> { window with span_s })
     (window ~since:(until -. span_s) ~until ~width ~utc_offset_min)

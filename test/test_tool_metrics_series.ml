@@ -976,6 +976,38 @@ let test_missing_store_observation_has_only_bucket_deadline () =
           (Sys.file_exists (Tool_metrics_store.database_path ~masc_root)))
 ;;
 
+let test_read_series_caches_within_deadline_and_invalidates_on_insert () =
+  with_masc_root (fun ~masc_root ->
+    let now = utc_midnight +. 1800.0 in
+    insert_exn ~masc_root ~record_id:"cache-1" ~ts:(now -. 60.0) ~tool_name:"read"
+      ~disposition:"completed" 5.0;
+    let w1 = sliding_exn ~span_s:hour ~until:now ~width:S.Hour ~offset:0 in
+    let w2 = sliding_exn ~span_s:hour ~until:(now +. 1.0) ~width:S.Hour ~offset:0 in
+    let s1 =
+      match Tool_metrics_store.read_series ~masc_root ~window:w1 () with
+      | Ok s -> s
+      | Error err -> Alcotest.failf "read_series w1: %s" err
+    in
+    let s2 =
+      match Tool_metrics_store.read_series ~masc_root ~window:w2 () with
+      | Ok s -> s
+      | Error err -> Alcotest.failf "read_series w2: %s" err
+    in
+    Alcotest.(check int) "initial call count" 1 s1.total.call_count;
+    Alcotest.(check bool) "advancing window within deadline reuses cached buckets" true
+      (s1.buckets == s2.buckets);
+    Alcotest.(check (float 0.0)) "cached series updates window until bound" (now +. 1.0)
+      (snd (S.window_bounds s2.window));
+    insert_exn ~masc_root ~record_id:"cache-2" ~ts:(now +. 0.5) ~tool_name:"read"
+      ~disposition:"completed" 7.0;
+    let s3 =
+      match Tool_metrics_store.read_series ~masc_root ~window:w2 () with
+      | Ok s -> s
+      | Error err -> Alcotest.failf "read_series after insert: %s" err
+    in
+    Alcotest.(check int) "insert invalidates series cache immediately" 2 s3.total.call_count)
+;;
+
 let () =
   Alcotest.run
     "Tool_metrics_series"
@@ -1069,6 +1101,8 @@ let () =
             test_snapshot_deadlines_follow_actual_filtered_rows
         ; Alcotest.test_case "missing store has only a bucket deadline" `Quick
             test_missing_store_observation_has_only_bucket_deadline
+        ; Alcotest.test_case "read_series caches within deadline and invalidates on insert" `Quick
+            test_read_series_caches_within_deadline_and_invalidates_on_insert
         ] )
     ; ( "quiet deadlines"
       , [ Alcotest.test_case "empty hour/day windows change emitted bucket labels" `Quick

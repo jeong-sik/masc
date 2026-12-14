@@ -695,6 +695,32 @@ let cache_and_window_tests =
         check bool "current month window_end uses generated_at, not end-of-month" true
           (not (String.ends_with ~suffix:"-30T23:59:59Z"
                   (current_json |> member "window_end" |> to_string))) )
+  ; ( "in-memory month cache hits warm reads and invalidates on append or cache edit"
+    , `Quick
+    , fun () ->
+        with_masc_root (fun root ->
+          let costs = costs_store root in
+          let month = today_month () in
+          Dated_jsonl.append costs
+            (CL.to_json
+               (cost_row ~agent:"warm-keeper" ~turn:1 ~input_tokens:100
+                  ~output_tokens:25 ~cost_usd:0.05 Resolved));
+          let view1 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          let view2 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          check bool "unchanged month reuses cached keepers" true
+            (view1.KE.keepers == view2.KE.keepers);
+          Dated_jsonl.append costs
+            (CL.to_json
+               (cost_row ~agent:"warm-keeper" ~turn:2 ~input_tokens:200
+                  ~output_tokens:50 ~cost_usd:0.10 Resolved));
+          let view3 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          check int "appended turn is reflected immediately" 2 view3.KE.fleet.KE.turns_total;
+          let cache_file =
+            Filename.concat root (Filename.concat "keeper-efficiency" (month ^ ".json"))
+          in
+          Out_channel.with_open_bin cache_file (fun oc -> output_string oc "{corrupt");
+          let view4 = KE.read_month ~masc_root:root ~month |> Result.get_ok in
+          check int "corrupted cache file triggers rebuild" 2 view4.KE.fleet.KE.turns_total) )
   ]
 
 let () =

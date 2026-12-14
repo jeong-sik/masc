@@ -233,6 +233,20 @@ let test_enum_exhaustiveness () =
       , [ "SYSTEM_LLM_AGENT"; "HUMAN_OPERATOR" ] )
     ; ( "DashboardCacheReadyState"
       , [ "FRESH"; "STALE"; "EXPIRED" ] )
+    ; ( "DashboardShellConfigSource"
+      , [ "ENV"; "LOCAL_MASC"; "INVALID_ENV"; "MISSING" ] )
+    ; ( "DashboardShellConfigStatus"
+      , [ "READY"; "WARN"; "INVALID_ENV"; "MISSING" ] )
+    ; ( "DashboardShellDiskHealthStatus"
+      , [ "HEALTHY"; "LOW_SPACE"; "CRITICAL_SPACE"; "EXHAUSTED_ENOSPC"
+        ; "PROBE_UNAVAILABLE" ] )
+    ; ( "DashboardShellDiskStatus"
+      , [ "OK"; "WARNING"; "CRITICAL"; "ERROR"; "UNAVAILABLE" ] )
+    ; ( "DashboardShellDiskStatusReason"
+      , [ "LOW_DISK_SPACE"; "CRITICAL_DISK_SPACE"; "DISK_PROBE_UNAVAILABLE"
+        ; "STORAGE_SPACE_EXHAUSTED_ENOSPC" ] )
+    ; ( "DashboardShellSource"
+      , [ "SNAPSHOT"; "LIVE_FALLBACK" ] )
     ; ( "GoalActivitySource"
       , [ "TASK"; "APPROVAL"; "RUNTIME"; "GOAL_METADATA"; "MULTIPLE" ] )
     ; ( "GoalEvaluatedVerdictDecision"
@@ -671,6 +685,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
     ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
     ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+    ; ("dashboardShell", "{ dashboardShell { source } }")
     ; ("tuiPreferences", "{ tuiPreferences { theme } }")
     ; ("wikiIndex", "{ wikiIndex { pagesTotal } }")
     ; ("wikiLog", "{ wikiLog { totalLines } }")
@@ -766,6 +781,7 @@ let test_permission_set_narrowing_denies_reads () =
     ; "verificationTlcResults"
     ; "goalVerificationRuns"
     ; "runtimeObservables"
+    ; "dashboardShell"
     ; "mcpClients"
     ; "repositories"
     ; "workspaceMemoryLedger"
@@ -1848,6 +1864,7 @@ let test_runtime_observables_query_and_coverage () =
         ; ("verificationTlcResults", "{ verificationTlcResults { generatedAt } }")
         ; ("goalVerificationRuns", "{ goalVerificationRuns { generatedAt } }")
         ; ("runtimeObservables", "{ runtimeObservables { lastWriteUnixtime } }")
+        ; ("dashboardShell", "{ dashboardShell { source } }")
         ])
 
 (* 12. mcpClients sorts by name, preserves timestamp provenance (Agent_record vs

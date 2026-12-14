@@ -50,6 +50,7 @@
 - Stripped unused `body._blob.preview` payloads from `/api/v1/published-artifacts` listings, added credential-scoped `Cache-Control` and `Vary: Cookie, Authorization` headers on unbound Keeper portraits, and cached unchanged `runtime.toml` parses in `Fusion_config_loader` and `Server_repository_pulls` (#59519).
 - Reused cached `Dated_jsonl.recent_view` timestamps, added fast-top cutoff pruning for execution receipts and mtime-ordered early cutoff for trajectory files, and pre-encoded `/api/v1/dashboard/telemetry` cache entries (#59521).
 - Added compact `/api/v1/dashboard/execution?light=true&view=tasks_summary` for shell notification task diffs (>90% smaller payload), cached settled full-store verification sorting by snapshot identity, and offloaded `/api/v1/verification/requests` JSON serialization to the CPU pool (#59521).
+- Cache validated GraphQL documents and workspace-memory snapshots, offload GraphQL goal/planning/task reads and HTTP response serialization/compression to the read and CPU domain pools, expand the read domain pool from 2 to 4 on 12+ core hosts, and deduplicate `GoalsTabGoalsQuery` with `@inline` Relay fragments so it fits within the `GET /graphql` ETag/304 URL budget (#59529).
 
 ## [0.83.65] - 2026-12-14
 

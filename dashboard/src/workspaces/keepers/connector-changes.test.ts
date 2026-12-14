@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { html } from '../../lib/html'
 import * as tokens from '../../components/common/use-code-tokens'
@@ -19,6 +19,62 @@ function show(tool: string, value: unknown) {
 
 describe('Reviewing a recorded GitHub change', () => {
   afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+  it.each(['pull_request_read', 'get_pr_info'])('keeps untitled pr_number patches in %s', tool => {
+    const diff = '@@ -1 +1 @@\n-a\n+b'
+    const pr = { pr_number: 78, display_url: href }
+    const anonymous = show(tool, { ...pr, diff })
+    expect(anonymous.getByRole('link', { name: '#78' }).getAttribute('href')).toBe(href)
+    expect(anonymous.getByText('+b')).toBeTruthy()
+    anonymous.unmount()
+    const files = [{ filename: 'app.ts', patch: diff }]
+    const named = show(tool, { ...pr, files, changed_files: 2, display_url: href + '9' })
+    expect(named.getByText('app.ts')).toBeTruthy()
+    expect(named.getByText('+b')).toBeTruthy()
+    expect(named.getByText('일부 변경만 받았습니다.')).toBeTruthy()
+    expect(named.queryByRole('link')).toBeNull()
+    expect(decode(tool, { ...pr, display_title: 'Launch', diff })).toMatchObject({
+      kind: 'list', items: [{ title: '#78 · Launch', changes: { files: [{ patch: diff }] } }],
+    })
+    expect(decode(tool, { ...pr, diff: '@@ -1 +1 @@\n-a' })).toBeNull()
+    expect(decode(tool, { ...pr, diff, files: [{ filename: 'app.ts', error: 'bad' }] })).toBeNull()
+    expect(decode(tool, { pr_number: -1, diff })).toBeNull()
+    const fileLink = JSON.stringify({ ...pr, files, display_url: href + '/files' })
+    expect(connectorResult('github_' + tool, fileLink, { pullNumber: 78 })).toMatchObject({ href: href + '/files' })
+    for (const input of [{ pullNumber: 79 }, '{"pr_number":79}', { repository_full_name: 'other/studio' }]) {
+      expect(connectorResult('github_' + tool, fileLink, input)).toMatchObject({ kind: 'changes', href: undefined })
+    }
+  })
+
+  it('reads the GitHub MCP get_diff text and its structured projection without duplicating the patch', () => {
+    const text = 'diff --git a/show.ts b/show.ts\r\n--- a/show.ts\r\n+++ b/show.ts\r\n@@ -1 +1 @@\r\n-a\r\n+b\r\n'
+    const request = { method: 'get_diff', owner: 'team', repo: 'studio', pullNumber: 78 }
+    const block = { type: 'text', text, annotations: { audience: ['user'] } }
+    const sdk = { content: [block], resultType: 'complete' }
+    const check = (body: string | Record<string, unknown>) => {
+      const result = connectorResult('github_pull_request_read', body, request)
+      expect(result).toMatchObject({ kind: 'changes', files: [{ filename: 'show.ts', patch: text }] })
+      expect(result?.kind === 'changes' && result.files).toHaveLength(1)
+    }
+    expect(connectorResult('github_pull_request_read', text, request)).toBeNull()
+    const payload = { jsonrpc: '2.0', id: 1, result: sdk }
+    check(payload)
+    expect(connectorResult('github_pull_request_read', JSON.stringify(payload), request)).toBeNull()
+    check(JSON.stringify({ ...sdk, structuredContent: { diff: text } }))
+    check(text + '\nstructuredContent: ' + JSON.stringify({ diff: text }))
+    expect(connectorResult('github_get_pr_diff', text)).toBeNull()
+    expect(connectorResult('github_get_pr_diff', payload)).toMatchObject({ kind: 'changes' })
+    expect(connectorResult('github_pull_request_read', payload, '{"method":"get_reviews"}')).toBeNull()
+    expect(connectorResult('github_get_pr_info', payload)).toBeNull()
+    expect(connectorResult('github_pull_request_read', '@@ -1 +1 @@\n-a', request)).toBeNull()
+    expect(connectorResult('github_pull_request_read', text + '\nstructuredContent: {}', request)).toBeNull()
+    expect(connectorResult('github_pull_request_read', 'MCP resource reference: {"uri":"note:a"}\n' + text, request)).toBeNull()
+    for (const body of [
+      { ...sdk, isError: true }, { ...sdk, resultType: 'input_required' }, { ...sdk, structuredContent: {} },
+      { content: [block, block] }, { content: [block, { type: 'text', text: JSON.stringify({ diff: change }) }] },
+      { content: [{ ...block, annotations: { audience: ['assistant'] } }] },
+    ]) expect(connectorResult('github_pull_request_read', body, request)).toBeNull()
+  })
 
   it('matches returned files, switches sides, and preserves the active file in wide view', () => {
     vi.stubGlobal('fetch', vi.fn())
@@ -132,6 +188,31 @@ describe('Reviewing a recorded GitHub change', () => {
       .toMatchObject({ kind: 'changes', files: [{ patch: change }] })
   })
 
+  it('retains the partial marker on a file even when its line totals match', () => {
+    const file = { filename: 'alpha', patch: change, additions: 2, deletions: 1, truncated: true }
+    expect(decode('fetch_pr_file_patch', { patch: file })).toMatchObject({ incomplete: true })
+    expect(decode('fetch_commit', {
+      files: [{ filename: 'alpha', too_large: true }], diff: 'diff --git a/alpha b/alpha\n' + change,
+    })).toMatchObject({ incomplete: true, files: [{ added: 2, deleted: 1 }] })
+  })
+
+  it.each(['compare/main...feat/calendar/view', 'pull/78/files'])('links %s when display_url is empty', part => {
+    const html_url = 'https://github.com/team/studio/' + part
+    const result = decode('compare_commits', { files: [{ filename: 'one', patch: change }], display_url: '', html_url })
+    expect(result).toMatchObject({ kind: 'changes', href: html_url })
+  })
+
+  it('keeps additional named files from a raw diff and does not hide an error in the file list', () => {
+    const diff = 'diff --git a/extra b/extra\n' + change + '\n'
+    for (const patch of [undefined, change]) {
+      const files = [{ filename: 'listed', patch }]
+      expect(decode('fetch_commit', { files, diff })).toMatchObject({
+        files: [{ filename: 'listed' }, { filename: 'extra', patch: diff }],
+      })
+    }
+    expect(decode('fetch_commit', { files: [{ filename: 'listed', error: 'failed' }], diff })).toBeNull()
+  })
+
   it('keeps reported file totals and marks a shorter patch as partial', () => {
     const files = [{ filename: 'alpha', patch: change, additions: 9, deletions: 4 }]
     expect(decode('compare_commits', { files })).toMatchObject({
@@ -171,13 +252,39 @@ describe('Reviewing a recorded GitHub change', () => {
     } finally { line.mockRestore() }
   })
 
+  it('keeps each mail header and Git signature out of the copied file patch', async () => {
+    const mail = (id: string) => [
+      'From ' + id.repeat(40) + ' Mon Sep 17 00:00:00 2001',
+      'From: Contributor <author@example.org>', 'Subject: [PATCH] ' + id, '', '---', '',
+      'diff --git a/' + id + ' b/' + id, '--- a/' + id, '+++ b/' + id,
+      '@@ -1 +1 @@', '-- ', '+after', '',
+    ].join('\r\n')
+    const first = mail('a')
+    const second = mail('b')
+    const diff = first + '\r\n' + second + '-- \r\n2.50.0\r\n\r\n'
+    const sdk = { content: [{ type: 'text', text: diff }] }
+    expect(connectorResult('github_get_pr_diff', sdk)).toMatchObject({
+      files: [{ patch: first.slice(first.indexOf('diff --git')) }, { patch: second.slice(second.indexOf('diff --git')) }],
+    })
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+    try {
+      const view = show('get_pr_diff', { diff })
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Diff 복사' })) })
+      expect(writeText).toHaveBeenLastCalledWith(first.slice(first.indexOf('diff --git')))
+      fireEvent.click(view.getByRole('button', { name: /^b\b/ }))
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Diff 복사' })) })
+      expect(writeText).toHaveBeenLastCalledWith(second.slice(second.indexOf('diff --git')))
+    } finally { Reflect.deleteProperty(navigator, 'clipboard') }
+  })
+
   it('shares the original patch with the copy action without normalizing newlines', async () => {
     const writeText = vi.fn(async () => undefined)
     Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
     try {
       const patch = change.replaceAll('\n', '\r\n') + '\r\n'
       const view = show('fetch_pr_file_patch', { patch: { filename: 'foo.ts', patch } })
-      fireEvent.click(view.getByRole('button', { name: 'Diff 복사' }))
+      await act(async () => { fireEvent.click(view.getByRole('button', { name: 'Diff 복사' })) })
       expect(writeText).toHaveBeenCalledWith(patch)
     } finally { Reflect.deleteProperty(navigator, 'clipboard') }
   })

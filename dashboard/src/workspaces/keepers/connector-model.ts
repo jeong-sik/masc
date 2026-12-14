@@ -124,7 +124,11 @@ export interface ActionStep {
   readonly elapsed?: string
 }
 
+// Private chart identity, excluded from visible metadata and JSON output.
+export const assigneeIdentity = Symbol('assigneeIdentity')
+
 export interface ConnectorItem {
+  readonly [assigneeIdentity]?: string
   readonly durationMs?: number
   readonly steps?: readonly ActionStep[]
   readonly message?: readonly MessageBlock[]
@@ -212,6 +216,7 @@ export interface AttachmentResult {
 export type Presentation = ChangeSet | SheetResult | ListResult | DocumentResult | MetricsResult | ImageResult | AttachmentResult
 
 export interface Template {
+  readonly documentSource?: 'embedded' | 'drive'
   readonly service: Service
   readonly operation: string
   readonly decode: (value: unknown, envelope: Row | null, input?: unknown, images?: readonly InlineImage[]) => Presentation | null

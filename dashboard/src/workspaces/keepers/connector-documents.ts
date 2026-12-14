@@ -1,6 +1,7 @@
+import { textPage, textReaders } from './connector-text-documents'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, meta, operations, serviceLink, single,
+  collection, date, hasError, markdownBody, meta, operations, serviceLink, single,
   type ConnectorItem, type DocumentPage, type DocumentResult, type Registration, type Row, type Service,
 } from './connector-model'
 
@@ -81,6 +82,15 @@ function documentLink(service: Service, doc: Row) {
   return null
 }
 
+function formatted(title: string, doc: Row) {
+  const markdown = markdownBody(doc.markdown)
+  if (markdown) return { title, text: markdown, format: 'markdown' as const }
+  const mime = asString(doc.mimeType ?? doc.mime_type)
+  const text = markdownBody(doc.text)
+  if (mime && text) return textPage(title, text, mime)
+  return undefined
+}
+
 function readDocument(service: Service, envelope: Row | null): DocumentResult | null {
   // Google MCP wraps the JSON representation in content. Other readers
   // may supply extracted pages directly. Never interpret HTML or file paths.
@@ -100,24 +110,29 @@ function readDocument(service: Service, envelope: Row | null): DocumentResult | 
       if (!slides && page.childTabs !== undefined && !pushAll(pending, page.childTabs)) return null
       const body = asRecord(asRecord(page.documentTab)?.body ?? page.body)
       const elements = slides ? page.pageElements : body?.content
-      const text = elements === undefined ? asString(page.text) : pageText(elements, slides)
-      if (text === null) return null
       const heading = asString(page.title) ?? asString(page.heading)
-      if (!text && !heading && !Array.isArray(page.pageElements)) return null
-      pages.push({ title: heading ?? `${slides ? '슬라이드' : '페이지'} ${pages.length + 1}`, text: text ?? '' })
+      const label = heading ?? `${slides ? '슬라이드' : '페이지'} ${pages.length + 1}`
+      const rich = !slides && elements === undefined ? formatted(label, page) : undefined
+      if (rich) { pages.push(rich); continue }
+      const text = elements === undefined ? asString(page.text) : pageText(elements, slides)
+      if (text === null || (!text && !heading && !Array.isArray(page.pageElements))) return null
+      pages.push({ title: label, text: text ?? '' })
     }
   } else if (!slides && entries === undefined) {
-    const raw = doc.markdown ?? (doc.mimeType === 'text/markdown' ? doc.text : undefined)
-    const markdown = typeof raw === 'string' && raw.trim() ? raw : undefined
-    const text = markdown ?? asString(doc.text) ?? pageText(asRecord(doc.body)?.content, false)
-    if (text) pages.push({ title, text, ...(markdown && { format: 'markdown' as const }) })
+    const rich = formatted(title, doc)
+    if (rich) pages.push(rich)
+    else {
+      const text = asString(doc.text) ?? pageText(asRecord(doc.body)?.content, false)
+      if (text) pages.push({ title, text })
+    }
   }
   if (!pages.length) return null
   return { kind: 'document', layout: slides ? 'slides' : 'document', title, pages, href: documentLink(service, doc) }
 }
 
 function reader(service: Service, names: string[], title: string) {
-  return operations(service, names, title, (_, envelope) => readDocument(service, envelope))
+  const read = service === 'docs' || service === 'googledocs' ? textReaders : operations
+  return read(service, names, title, (_, envelope) => readDocument(service, envelope))
 }
 
 export const documentTemplates: Registration[] = [

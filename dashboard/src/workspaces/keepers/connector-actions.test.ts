@@ -122,6 +122,58 @@ describe('Recorded workflow results', () => {
     expect(view.container.innerHTML).not.toContain('internal-')
   })
 
+  it('keeps a selected Sentry owner across reordering and distinct from an actual same-label team', () => {
+    const issue = (id: string, type: string, name: string) =>
+      ({ id, title: 'Delay', assignedTo: { type, name, id: 'internal-' + id } })
+    const first = issue('A', 'user', 'Studio')
+    const second = issue('B', 'user', 'Studio')
+    const team = issue('C', 'team', 'Studio · 개인 1')
+    const card = (issues: typeof first[]) => {
+      const result = connectorResult('sentry_search_issues', JSON.stringify({ issues }))
+      return html`<${ConnectorOutput} result=${result} />`
+    }
+    const view = render(card([first, second, team]))
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.change(view.getByRole('combobox'), { target: { value: 'assignee' } })
+    const groups = within(view.getByRole('group', { name: '담당자별 건수' }))
+    expect.soft(groups.getAllByRole('button')).toHaveLength(3)
+    fireEvent.click(groups.getByRole('button', { name: /Studio · 개인 2.*1건/ }))
+    expect(within(view.getByRole('table')).getByText('B · Delay')).toBeTruthy()
+    view.rerender(card([second, first, team]))
+    const table = within(view.getByRole('table'))
+    expect(table.queryByText('B · Delay')).toBeTruthy()
+    expect(table.queryByText('A · Delay')).toBeNull()
+    expect(view.container.innerHTML).not.toContain('internal-')
+  })
+
+  it('follows the same Sentry owner after a new namesake renumbers the chart labels', () => {
+    const card = (ids: string[]) => {
+      const issues = ids.map(id => ({ id, title: 'Delay', assignedTo: { type: 'user', name: 'Studio', id: 'internal-' + id } }))
+      const result = connectorResult('sentry_search_issues', JSON.stringify({ issues }))
+      expect(JSON.stringify(result)).not.toContain('internal-')
+      return html`<${ConnectorOutput} result=${result} />`
+    }
+    const view = render(card(['A', 'B']))
+    fireEvent.click(view.getByRole('radio', { name: '차트' }))
+    fireEvent.click(view.getByRole('button', { name: /Studio · 개인 2.*1건/ }))
+    view.rerender(card(['A', 'B', '0']))
+    const table = within(view.getByRole('table'))
+    expect(table.getByText('B · Delay')).toBeTruthy()
+    expect(table.queryByText('A · Delay')).toBeNull()
+    expect(table.getByText('Studio · 개인 3')).toBeTruthy()
+    expect(view.getByText('“Studio · 개인 3”')).toBeTruthy()
+    expect(view.container.innerHTML).not.toContain('internal-')
+    view.rerender(card(['A', 'C', '0']))
+    expect(view.queryByText(/· Delay/)).toBeNull()
+    view.rerender(card([]))
+    expect(view.getByText('검색 결과가 없습니다.')).toBeTruthy()
+    view.rerender(card(['C']))
+    expect(view.queryByText('C · Delay')).toBeNull()
+    expect(view.container.innerHTML).not.toContain('internal-')
+    fireEvent.click(view.getByRole('button', { name: '필터 해제' }))
+    expect(view.getByText('C · Delay')).toBeTruthy()
+  })
+
   it('moves through Sentry samples without conflating a zero point with a lifetime or affected user count', () => {
     const view = read('sentry_get_issue_details', {
       id: 'e', title: 'Slow', assignedTo: { name: 'Studio', type: 'team' }, count: '78', userCount: 21,

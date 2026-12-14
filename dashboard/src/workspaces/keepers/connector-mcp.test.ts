@@ -16,10 +16,10 @@ const text = { type: 'text', text: JSON.stringify({ data: issue }) }
 const photo = { type: 'image', data: png, mimeType: 'image/png' }
 const lookup = (output: unknown) => connectorResult(tool, JSON.stringify(output), { cloudId: site })
 
-function inspect(output: unknown) {
+function inspect(output: unknown, fields: Partial<KeeperToolCallEntry> = {}) {
   const entry: KeeperToolCallEntry = {
     keeper: 'studio', ts: 1, record_kind: 'tool_call', tool, duration_ms: 20,
-    wire_outcome: 'ok', disposition: 'completed', input: { cloudId: site }, output,
+    wire_outcome: 'ok', disposition: 'completed', input: { cloudId: site }, output, ...fields,
   }
   return render(html`<${KeeperToolCallInspector} keeperName="studio" ownership=${{ kind: 'operator' }} entry=${entry} />`)
 }
@@ -33,6 +33,31 @@ describe('Recorded MCP tool results', () => {
     cleanup()
     vi.unstubAllGlobals()
     resetAuthStateForTests()
+  })
+
+  it('compares a completed SDK text diff without promoting an unmarked Keeper projection', () => {
+    const patch = 'diff --git a/guide.md b/guide.md\n--- a/guide.md\n+++ b/guide.md\n@@ -1 +1 @@\n-Old\n+New\n'
+    const call = { tool: 'github_pull_request_read', input: { method: 'get_diff', pullNumber: 78 } }
+    const block = { type: 'text', text: patch, annotations: { audience: ['user'] } }
+    const result = { content: [block] }
+    const view = inspect(result, call)
+    fireEvent.click(view.getByRole('button', { name: '나란히 보기' }))
+    expect(view.getByText('변경 전')).toBeTruthy()
+    expect(view.getByText('변경 후')).toBeTruthy()
+    expect(view.getByText('guide.md')).toBeTruthy()
+    view.unmount()
+    for (const [output, fields] of [
+      [patch, {}],
+      [JSON.stringify(result), {}],
+      [{ content: [{ ...block, annotations: { audience: ['assistant'] } }] }, {}],
+      [result, { truncated_to: 12 }],
+      [result, { disposition: 'failed' }],
+    ] as const) {
+      const skipped = inspect(output, { ...call, ...fields })
+      expect(skipped.queryByRole('button', { name: '나란히 보기' })).toBeNull()
+      expect(skipped.queryByRole('button', { name: 'Diff 복사' })).toBeNull()
+      skipped.unmount()
+    }
   })
 
   it('shows the structured Jira issue once with its public images and keeps the original accessible', () => {

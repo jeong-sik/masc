@@ -40,7 +40,10 @@ function relativeDocumentLink(target: string, base: string | null) {
   const origin = parseUrl(base)
   if (!origin) return
   const blob = origin.hostname === 'github.com' && origin.pathname.match(/^\/([\w.-]+\/[\w.-]+)\/blob\/([^/]+)\//)
-  if (!blob) return target.startsWith('/') ? parseUrl(target, base)?.href : undefined
+  if (!blob) {
+    const link = target.startsWith('/') ? parseUrl(target, base) : null
+    return link?.origin === origin.origin ? link.href : undefined
+  }
   const root = blob[0]
   const link = parseUrl(target.startsWith('/') ? root + target.slice(1) : target, base)
   return link?.origin === origin.origin && link.pathname.startsWith(root) ? link.href : undefined
@@ -48,6 +51,7 @@ function relativeDocumentLink(target: string, base: string | null) {
 
 function destination(target: string | null, base: string | null) {
   if (!target) return
+  for (const char of target) if (char < ' ' || char === '\u007f') return
   const resolved = parseUrl(target)?.href ?? relativeDocumentLink(target, base)
   return serviceLink(resolved, 'github.com', 'docs.google.com', 'drive.google.com', 'www.notion.so',
     'notion.so', '.notion.site', 'app.asana.com', '.atlassian.net', 'developer.apple.com', 'www.figma.com')
@@ -90,6 +94,7 @@ function prose(source: string, base: string | null, format: 'markdown' | 'html')
     const element = node as Element
     const tag = element.localName
     if (!tags.includes(tag)) return null
+    if (tag === 'hr' || tag === 'br') return createElement(tag, { key })
     if (tag === 'span' && element.className === 'task-mark' && ['☑', '☐'].includes(element.textContent ?? '')) {
       const done = element.textContent === '☑'
       return html`<span key=${key} className="cp-check" role="img" aria-label=${done ? '완료' : '미완료'}

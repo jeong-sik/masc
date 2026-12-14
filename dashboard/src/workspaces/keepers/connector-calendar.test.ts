@@ -179,4 +179,42 @@ describe('Calendar batches and shared calendar copies', () => {
     const matching = show('googlecalendar_get_event', { ...main, hangoutLink: meet, conferenceData: video(meet + '?authuser=1') })
     expect(matching.getByRole('link', { name: 'Google Meet 참여' }).getAttribute('href')).toBe(meet)
   })
+  it('identifies a meeting entirely within one copy of a repeated local hour', () => {
+    const cutoff = Date.parse('2026-11-01T06:00:00Z')
+    const offset = vi.spyOn(Date.prototype, 'getTimezoneOffset').mockImplementation(function (this: Date) {
+      return this.valueOf() < cutoff ? 240 : 300
+    })
+    try {
+      const view = show('google_calendar_search_events', { events: ['-04:00', '-05:00'].map((zone, i) => ({
+        ...main, id: String(i), start: '2026-11-01T01:15:00' + zone, end: '2026-11-01T01:45:00' + zone,
+      })) })
+      const times = [...view.container.querySelectorAll('.cg-time')].map(row => row.textContent)
+      expect(times).toHaveLength(2)
+      for (const time of times) expect(time).toContain('GMT')
+      expect(times[0]).not.toBe(times[1])
+    } finally { offset.mockRestore() }
+  })
+
+  it('keeps a malformed end distinct from an omitted or placeholder end', () => {
+    const read = (end: unknown, unset = false) => connectorResult('googlecalendar_get_event',
+      JSON.stringify({ ...main, start: { date: '2026-07-14' }, end, endTimeUnspecified: unset }))
+    expect(read({ date: 27 })).toBeNull()
+    expect(read(undefined)).toBeTruthy()
+    expect(read({ date: 27 }, true)).toBeTruthy()
+  })
+
+  it('does not treat an empty truncated page as a complete calendar', () => {
+    const view = show('google_calendar_search_events', { events: [], truncated: true })
+    expect(view.queryByText('검색 결과가 없습니다.')).toBeNull()
+    expect(view.getByText('검색이 완료되지 않았습니다.')).toBeTruthy()
+  })
+
+  it('counts an anonymous reply and marks any discarded guests as missing', () => {
+    const view = show('google_calendar_read_event', {
+      ...main, attendees: [{ displayName: 'Kim', responseStatus: 'accepted' }, { responseStatus: 'declined' }, null],
+    })
+    expect(view.getByText('참석 1')).toBeTruthy()
+    expect(view.getByText('불참 1')).toBeTruthy()
+    expect(view.getByText('일부 참석자만 표시')).toBeTruthy()
+  })
 })

@@ -2,7 +2,7 @@ import { resultImage } from './connector-media'
 import { actionTemplates } from './connector-actions'
 import { asRecord, asString } from '../../lib/json-coerce'
 import {
-  collection, date, hasError, list, meta, operations, serviceLink, single,
+  assigneeIdentity, collection, date, hasError, list, meta, operations, serviceLink, single,
   type ConnectorItem, type Registration, type Row, type Template,
 } from './connector-model'
 
@@ -145,7 +145,7 @@ function occurrences(raw: unknown): ConnectorItem['preview'] {
 function issues(rows: unknown) {
   if (!Array.isArray(rows)) return null
   const roles = new Map<string, Set<string>>()
-  const peers = new Map<string, Map<string | undefined, number>>()
+  const peers = new Map<string, Map<string | undefined, string>>()
   const owners = rows.map(raw => {
     const owner = asRecord(asRecord(raw)?.assignedTo)
     const name = asString(owner?.name)
@@ -154,23 +154,36 @@ function issues(rows: unknown) {
     const label = name + ' · ' + role
     const kinds = roles.get(name) ?? new Set<string>()
     roles.set(name, kinds.add(role))
-    const ids = peers.get(label) ?? new Map<string | undefined, number>()
+    const ids = peers.get(label) ?? new Map<string | undefined, string>()
     const rawId = asString(owner.id) ?? count(owner.id)
     const id = rawId === '[REDACTED]' ? undefined : rawId
-    if (!ids.has(id)) ids.set(id, ids.size + 1)
+    ids.set(id, label)
     peers.set(label, ids)
-    return { name, label, kinds, ids, id }
+    const identity = JSON.stringify([role, id, id === undefined ? name : undefined])
+    return { name, kinds, ids, id, identity }
   })
+  // Reserve real names before adding labels. Ordinals can change as new
+  // assignees arrive, so they are presentation only.
+  const used = new Set(roles.keys())
+  for (const [label, ids] of peers) {
+    const ordered = [...ids.keys()].sort()
+    ordered.forEach((id, index) => {
+      const base = ids.size === 1 ? label : label + ' ' + (id ? index + 1 : '(식별 정보 없음)')
+      let text = base
+      for (let n = 2; used.has(text); n++) text = base + ' (' + n + ')'
+      used.add(text)
+      ids.set(id, text)
+    })
+  }
   return list(rows, (row, _, index) => {
     const owner = owners[index]
     if (!owner) return alert(row)
-    const { name, label, kinds, ids, id } = owner
-    if (ids.size > 1) return alert(row, label + ' ' + (id ? ids.get(id) : '(식별 정보 없음)'))
-    return alert(row, kinds.size > 1 ? label : name)
+    const { name, kinds, ids, id } = owner
+    return alert(row, ids.size > 1 || kinds.size > 1 ? ids.get(id) : name, owner.identity)
   })
 }
 
-function alert(row: Row, assignee?: string): ConnectorItem | null {
+function alert(row: Row, assignee?: string, identity?: string): ConnectorItem | null {
   const title = asString(row.title)
   const key = asString(row.shortId) ?? asString(row.id)
   if (!title || !key) return null
@@ -181,6 +194,7 @@ function alert(row: Row, assignee?: string): ConnectorItem | null {
   const path = asString(detail?.filename)
   const culprit = asString(row.culprit)
   return {
+    [assigneeIdentity]: identity,
     people: assignee ? [{ field: 'assignee', name: assignee, avatar }] : [],
     kind: 'alert', title: `${key} · ${title}`, href: serviceLink(row.permalink, 'sentry.io', '.sentry.io'),
     metadata: meta({

@@ -25,7 +25,7 @@ export function ConnectorReader({ doc }: { readonly doc: DocumentResult }) {
           : html`<strong dir="auto">${doc.title}</strong>`}
         ${page.format === 'markdown' ? html`<button type="button" className="btn-ghost"
           aria-pressed=${raw} onClick=${() => setRaw(!raw)}>${raw ? '서식 보기' : '소스 보기'}</button>`
-          : html`<span>${page.format === 'code' ? '코드' : '텍스트 미리보기'}</span>`}
+          : html`<span>${page.language === 'diff' ? '코드 변경' : page.format === 'code' ? '코드' : '텍스트 미리보기'}</span>`}
       </header>
       <div key=${index} className=${page.format ? 'cp-paper' : 'connector-paper'} tabIndex=${0}>
         ${page.title !== doc.title && html`<strong dir="auto">${page.title}</strong>`}

@@ -5,14 +5,14 @@ import { SegmentedControl } from '../../components/primitives/segmented-control'
 import { tCommon } from '../../lib/copy'
 import { html } from '../../lib/html'
 import { bylines, ConnectorPortrait, CurrentPhotos, useResultPhotos } from './connector-people'
-import { columnNames, type ConnectorItem, type Dimension } from './connector-model'
+import { assigneeIdentity, columnNames, type ConnectorItem, type Dimension } from './connector-model'
 
 export const tableChoice = { value: 'table', label: '표', icon: html`<${Table2} size=${14} aria-hidden="true" />` }
 export const chartChoice = { value: 'chart', label: '차트', icon: html`<${ChartBar} size=${14} aria-hidden="true" />` }
 const cardsChoice = { value: 'cards', label: '카드', icon: html`<${LayoutList} size=${14} aria-hidden="true" />` }
 const dimensions = Object.keys(columnNames) as Dimension[]
 
-type Group = { readonly field: Dimension; readonly value: string | undefined }
+type Group = { readonly field: Dimension; readonly value: string | undefined; readonly identity?: string }
 type View = { readonly kind: 'cards' | 'chart' } | { readonly kind: 'table'; readonly filter?: Group }
 
 function groupName(value: string | undefined): string {
@@ -22,12 +22,16 @@ function groupName(value: string | undefined): string {
 function counts(items: readonly ConnectorItem[], field: Dimension) {
   // Group on the named field, including missing values. An actual category
   // called "값 없음" must remain distinct from a missing category.
-  const totals = new Map<string | undefined, number>()
+  const totals = new Map<string | undefined, { group: Group; count: number }>()
   for (const item of items) {
-    const key = item.metadata[field]
-    totals.set(key, (totals.get(key) ?? 0) + 1)
+    const value = item.metadata[field]
+    const identity = field === 'assignee' ? item[assigneeIdentity] : undefined
+    const key = identity ?? value
+    const bucket = totals.get(key)
+    if (bucket) bucket.count++
+    else totals.set(key, { group: { field, value, identity }, count: 1 })
   }
-  return [...totals].sort((a, b) => b[1] - a[1])
+  return [...totals.values()].sort((a, b) => b.count - a.count)
 }
 
 function tableText(item: ConnectorItem) {
@@ -126,12 +130,16 @@ function ResultTable({ items, fields, filter, clear }: {
   readonly filter?: Group
   readonly clear: () => void
 }) {
-  const data = filter ? items.filter(item => item.metadata[filter.field] === filter.value) : items
+  const data = filter ? items.filter(item => filter.identity !== undefined
+    ? item[assigneeIdentity] === filter.identity
+    : item.metadata[filter.field] === filter.value) : items
+  const label = filter?.identity && !data.length ? '목록에 없음'
+    : filter && groupName(data[0]?.metadata[filter.field] ?? filter.value)
   const cols = useMemo(() => columns(fields, items), [fields, items])
   return html`
     ${filter && html`
       <div className="connector-controls">
-        <span>${columnNames[filter.field]} · <bdi>${groupName(filter.value)}</bdi> · ${data.length}건</span>
+        <span>${columnNames[filter.field]} · <bdi>${label}</bdi> · ${data.length}건</span>
         <button type="button" className="btn-ghost" onClick=${clear}>필터 해제</button>
       </div>
     `}
@@ -140,16 +148,24 @@ function ResultTable({ items, fields, filter, clear }: {
   `
 }
 
-export function ConnectorItemViews({ items, children }: {
+export function useConnectorItemView() {
+  return useState<View>({ kind: 'cards' })
+}
+
+export function ConnectorItemViews({ items, children, selection }: {
+  readonly selection: ReturnType<typeof useConnectorItemView>
   readonly items: readonly ConnectorItem[]
   readonly children: ReactNode
 }) {
   const fields = useMemo(() => dimensions.filter(field => items.some(item => item.metadata[field] !== undefined)), [items])
-  const [view, setView] = useState<View>({ kind: 'cards' })
+  const [view, setView] = selection
   const [picked, setPicked] = useState<Dimension | null>(null)
   const field = picked && fields.includes(picked) ? picked : fields[0]
   const photos = useResultPhotos(items)
   const multiple = items.length > 1
+  // A refresh can leave just one unrelated result. Keep an active
+  // filter visible and removable even when the view picker disappears.
+  const table = view.kind === 'table' && (multiple || !!view.filter)
   const mode = !multiple || (view.kind === 'chart' && !field) ? 'cards' : view.kind
   const controls = multiple || !!photos.button
   return html`<${CurrentPhotos.Provider} value=${photos.value}>
@@ -160,8 +176,8 @@ export function ConnectorItemViews({ items, children }: {
         options=${field ? [cardsChoice, tableChoice, chartChoice] : [cardsChoice, tableChoice]}
         onChange=${(kind: View['kind']) => setView({ kind })} />`}
     </div>`}
-    ${mode === 'cards' && children}
-    ${multiple && view.kind === 'table' && html`
+    ${!table && mode === 'cards' && children}
+    ${table && html`
       <${ResultTable} items=${items} fields=${fields} filter=${view.filter} clear=${() => setView({ kind: 'table' })} />
     `}
     ${mode === 'chart' && field && html`
@@ -178,11 +194,11 @@ export function ConnectorItemViews({ items, children }: {
           <small>막대를 누르면 해당 결과를 표로 봅니다.</small>
         </div>
         <div role="group" aria-label=${`${columnNames[field]}별 건수`} className="connector-bars">
-          ${counts(items, field).map(([value, count], i) => html`
+          ${counts(items, field).map(({ group, count }, i) => html`
             <button key=${i} type="button" className="connector-bar"
-              aria-label=${`${groupName(value)} ${count}건 표로 보기`}
-              onClick=${() => setView({ kind: 'table', filter: { field, value } })}>
-              <bdi>${value === undefined ? html`<em>값 없음</em>` : groupName(value)}</bdi>
+              aria-label=${`${groupName(group.value)} ${count}건 표로 보기`}
+              onClick=${() => setView({ kind: 'table', filter: group })}>
+              <bdi>${group.value === undefined ? html`<em>값 없음</em>` : groupName(group.value)}</bdi>
               <span aria-hidden="true"><i style=${{ width: `${count / items.length * 100}%` }} /></span>
               <strong className="tnum">${count}건</strong>
             </button>

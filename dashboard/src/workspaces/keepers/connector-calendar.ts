@@ -19,7 +19,19 @@ export interface Agenda {
 }
 
 const dayKey = new Intl.DateTimeFormat('sv-SE', { year: 'numeric', month: '2-digit', day: '2-digit' })
-const clock = new Intl.DateTimeFormat('ko-KR', { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' })
+const hours = { hourCycle: 'h23', hour: '2-digit', minute: '2-digit' } as const
+const clock = new Intl.DateTimeFormat('ko-KR', hours)
+const withOffset = new Intl.DateTimeFormat('ko-KR', { ...hours, timeZoneName: 'shortOffset' })
+
+// A whole meeting can fit inside either copy of the repeated hour. Only
+// add the offset when a second instant really maps to this local time.
+function repeatedTime(date: Date) {
+  const offset = date.getTimezoneOffset()
+  return [-1, 1].some(direction => {
+    const other = new Date(date.valueOf() + direction * 86_400_000).getTimezoneOffset()
+    return other !== offset && new Date(date.valueOf() + (other - offset) * 60_000).getTimezoneOffset() === other
+  })
+}
 
 function day(value: string) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return
@@ -50,7 +62,8 @@ function moment(raw: string, zone?: string) {
   }
   const date = new Date(raw)
   if (!Number.isFinite(date.valueOf())) return
-  return { day: dayKey.format(date), time: clock.format(date), zone: clock.resolvedOptions().timeZone, ms: date.valueOf() }
+  const time = (repeatedTime(date) ? withOffset : clock).format(date)
+  return { day: dayKey.format(date), time, zone: clock.resolvedOptions().timeZone, ms: date.valueOf() }
 }
 
 function times(start: string, end?: string, startZone?: string, endZone?: string) {
@@ -72,10 +85,7 @@ function times(start: string, end?: string, startZone?: string, endZone?: string
   if (first.ms !== null && last.ms !== null
     && new Date(first.ms).getTimezoneOffset() !== new Date(last.ms).getTimezoneOffset()) {
     // The clock can move backwards mid-event. Name both offsets.
-    const local = new Intl.DateTimeFormat('ko-KR', {
-      hourCycle: 'h23', hour: '2-digit', minute: '2-digit', timeZoneName: 'shortOffset',
-    })
-    return { day: first.day, time: `${local.format(first.ms)} – ${other}${local.format(last.ms)}`, zone: first.zone }
+    return { day: first.day, time: `${withOffset.format(first.ms)} – ${other}${withOffset.format(last.ms)}`, zone: first.zone }
   }
   const time = last.zone === first.zone ? `${first.time} – ${other}${last.time}`
     : `${first.time} ${first.zone} – ${other}${last.time}`
@@ -133,6 +143,7 @@ function event(row: Row): ConnectorItem | null {
   const start = first ?? asString(begin?.dateTime ?? row.start)
   const end = unset ? undefined : last ?? asString(finish?.dateTime ?? row.end)
   if (!start || (begin?.date && begin.dateTime) || (finish?.date && finish.dateTime)) return null
+  if (!unset && !end && (row.end != null || row.end_date != null)) return null
   const when = first ? dates(start, end) : times(start, end, asString(begin?.timeZone), asString(finish?.timeZone))
   if (!when) return null
 
@@ -146,7 +157,7 @@ function event(row: Row): ConnectorItem | null {
     const reply = responses.get(asString(guest.responseStatus ?? guest.response_status) ?? '')
     if (reply && (guest.self === true || guest.is_self === true)
       && guest.self !== false && guest.is_self !== false) calendarReplies.add(reply)
-    const name = human(guest)
+    const name = human(guest) ?? (reply && '이름 미제공')
     if (!name) return []
     return [{ name, reply, optional: guest.optional === true, resource: guest.resource === true }]
   }) : []
@@ -158,6 +169,7 @@ function event(row: Row): ConnectorItem | null {
     }] : []
   }) : []
   const omitted = row.attendeesOmitted === true || row.attendees_omitted === true
+    || (row.attendees != null && (!Array.isArray(row.attendees) || row.attendees.length !== guests.length))
   return {
     kind: 'event', title,
     href: eventLink(row),

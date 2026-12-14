@@ -14,11 +14,12 @@ function count(value: unknown) {
 
 type RecordedFile = FileChange & { readonly partial?: boolean }
 
-function withTotals(file: FileChange, reported: FileChange): RecordedFile {
+function withTotals(file: FileChange, reported: RecordedFile): RecordedFile {
   const { added, deleted } = reported
   return {
     ...file, added: added ?? file.added, deleted: deleted ?? file.deleted,
-    partial: (added !== undefined && added !== file.added) || (deleted !== undefined && deleted !== file.deleted),
+    partial: reported.partial || (added !== undefined && added !== file.added)
+      || (deleted !== undefined && deleted !== file.deleted),
   }
 }
 
@@ -61,7 +62,33 @@ function filePatch(text: string, source?: Row): RecordedFile | null {
   }
 }
 
+// A git format-patch series includes a mail envelope and may have a Git
+// version footer. Neither belongs to the preceding file's copy action.
+const mailEnvelope = /^From (?:[0-9a-f]{40}|[0-9a-f]{64}) Mon Sep 17 00:00:00 2001\r?$/m
+
+// GitHub MCP get_diff returns the patch verbatim as text and as { diff }
+// in structuredContent. Only the recorded diff readers may opt in.
+export function githubDiffText(text: string) {
+  const unified = /^(?:diff --git |@@ -|--- [^\r\n]+\r?\n\+\+\+ )/.test(text)
+  return unified || (text.startsWith('From ') && text.search(mailEnvelope) === 0) ? { diff: text } : undefined
+}
+
 function diffs(text: string): RecordedFile[] | null {
+  if (!text.startsWith('From ') || text.search(mailEnvelope) !== 0) return patchFiles(text)
+  const messages = text.split(mailEnvelope).slice(1)
+  const files: RecordedFile[] = []
+  for (const [index, message] of messages.entries()) {
+    // Git inserts one blank line between emails. Keep the patch's own EOL.
+    const body = index === messages.length - 1 ? message : message.replace(/\r?\n$/, '')
+    const patch = body.replace(/(\r?\n)-- \r?\n\d+\.\d+[^\r\n]*(?:\r?\n){0,2}$/, '$1')
+    const changes = patchFiles(patch)
+    if (!changes) return null
+    files.push(...changes)
+  }
+  return files
+}
+
+function patchFiles(text: string): RecordedFile[] | null {
   const first = text.search(/^diff --git /m)
   const startsWithPatch = /^(?:@@ |--- )/.test(text)
   if (first < 0 && !startsWithPatch) return null
@@ -84,7 +111,7 @@ function namedFiles(raw: unknown, allowAnonymous = false) {
       || (row.patch != null && typeof row.patch !== 'string')) return null
     const file = filePatch(typeof row.patch === 'string' ? row.patch : '', row)
     if (!file) return null
-    files.push(file)
+    files.push(truncated(row) ? { ...file, partial: true } : file)
   }
   return files
 }
@@ -95,13 +122,17 @@ function truncated(row: Row | null) {
 
 function changes(files: RecordedFile[] | null, row: Row | null): ChangeSet | null {
   if (!files?.length || hasError(row)) return null
-  const url = serviceLink(row?.display_url ?? row?.html_url ?? row?.url, 'github.com')
-  const href = url && /^\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+|commit\/[a-f\d]{7,64}|compare\/[^/]+)\/?$/i.test(new URL(url).pathname)
+  const url = serviceLink(asString(row?.display_url) ?? asString(row?.html_url) ?? row?.url, 'github.com')
+  const href = url && /^\/[\w.-]+\/[\w.-]+\/(?:pull\/\d+(?:\/files)?|commit\/[a-f\d]{7,64}|compare\/[^/]+(?:\/[^/]+)*)\/?$/i.test(new URL(url).pathname)
     ? url : undefined
+  const total = count(row?.changed_files)
+  // Anonymous hunks may represent several files, so only compare named paths.
+  const missing = total !== undefined && files.every(file => file.filename)
+    && new Set(files.map(file => file.filename)).size < total
   return {
     kind: 'changes', files: files.map(({ partial: _partial, ...file }) => file),
     href, title: asString(row?.display_title) ?? asString(row?.title),
-    incomplete: truncated(row) || files.some(file => file.partial),
+    incomplete: truncated(row) || missing || files.some(file => file.partial),
   }
 }
 
@@ -110,7 +141,7 @@ function changes(files: RecordedFile[] | null, row: Row | null): ChangeSet | nul
 export function recordedChanges(row: Row): ChangeSet | null {
   if (hasError(row)) return null
   const files = namedFiles(row.files)
-  if (files?.length && files.every(file => file.patch)) return changes(files, row)
+  if (row.files != null && !files) return null
   const raw = typeof row.diff === 'string' ? diffs(row.diff) : null
   if (!files?.length || !raw) return changes(raw ?? files, row)
 
@@ -130,7 +161,10 @@ export function recordedChanges(row: Row): ChangeSet | null {
     if (file.patch || !match || !match.patch || (file.previous && match.previous && file.previous !== match.previous)) return file
     return withTotals({ ...match, previous: file.previous ?? match.previous, status: file.status ?? match.status }, file)
   })
-  if (!files.some(file => file.patch)) merged.push(...raw.filter(file => !file.filename))
+  const includeAnonymous = !files.some(file => file.patch)
+  for (const file of raw) {
+    if (file.filename ? !names.has(file.filename) : includeAnonymous) merged.push(file)
+  }
   return changes(merged, row)
 }
 

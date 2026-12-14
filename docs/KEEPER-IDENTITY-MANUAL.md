@@ -287,11 +287,11 @@ Use **도구 호출** to return to just the tool result cards.
 | Google Calendar | Read timed events in the displayed time zone. All-day cards show the last included date. **일정 상세** preserves the exclusive end, guest replies and the supplied description. Open a returned attachment or follow the Meet link on an active invitation. |
 | Keeper file input and output | In a chat tool card, use **서식 보기** on Markdown and **소스 보기** to return. The **편집 입력** block compares the submitted strings for Edit. It does not establish which lines changed on disk or whether the call succeeded. |
 | GitHub files, descriptions and comments | Switch between **소스 보기** (source) and **서식 보기** (formatted) for a Markdown file. Read tables, quotations, task lists and code blocks. A `diff` block supports side-by-side comparison. External images and workspace embeds do not load automatically. |
-| GitHub code changes | Search either path of a renamed file with **파일 찾기**. Compare old and new lines with **나란히 보기**, wrap with **줄바꿈**, or copy the selected patch with **Diff 복사**. Files without a returned patch stay in the list. |
+| GitHub code changes | Search either path of a renamed file with **파일 찾기**. Compare old and new lines with **나란히 보기**, wrap with **줄바꿈**, or copy the selected patch with **Diff 복사**. Files without a returned patch stay in the list. GitHub MCP `get_diff` supports structured patches and user-visible MCP text blocks. Failed calls, truncated previews and bare text without audience information stay in the original viewer. |
 | Google Sheets ranges and Supabase SQL rows | For Sheets, select **첫 행을 열 이름으로** if row one contains headers. Choose category and numeric columns, then a bar or line chart. Page across wide ranges. |
 | Datadog metrics and logs, Amplitude series | Choose a series and switch between table, bars and lines. Missing observations leave gaps in the line. Log rows include the message and level. |
 | GitHub Actions | Review workflow and job outcomes. Open the step list to see the returned steps in order. Durations require both start and completion timestamps. |
-| Railway, Cloudflare, Sentry and Datadog logs | Compare service, branch, environment and status. Choose a Sentry interval with the slider or arrow keys. Its UTC count is separate from the issue total and affected users. |
+| Railway, Cloudflare, Sentry and Datadog logs | Compare service, branch, environment and status. Choose a Sentry interval with the slider or arrow keys. Its UTC count is separate from the issue total and affected users. When Sentry provides an owner ID, the table keeps the selected owner even if someone with the same name joins the list. |
 | Google Docs, Slides, Drive, Dropbox, Figma | Page through extracted text, browse file lists or inspect frame dimensions and solid fills. |
 | Images and Keeper attachments | Open a thumbnail. Use the arrow keys to navigate, `+` and `-` to zoom, `R` and `Shift+R` to rotate, `0` to reset and fit, and `Esc` to close. The original stays unchanged. |
 
@@ -316,6 +316,13 @@ Click initials marked with a camera for one remote photo or choose
 returns to initials. Your choice follows the result between cards and tables
 and does not carry over to other results. Use **이미지 불러오기** separately
 for remote attachments. Initials or file names remain if an image is unavailable.
+
+**File readers** for Docs, Google Docs and GitHub can also display
+public text embedded in an MCP result when no structured record is present.
+Use the page controls for multiple text resources. Markdown, supported code
+types and complete patches use the same readers as repository files.
+Drive readers use the returned file record and keep a revision separate from the current file.
+A resource link, binary handle or flattened reference alone cannot load a document.
 
 **Slack** messages show the sender, channel, local time and reactions.
 Read supported rich text blocks, lists, quotes and inline code directly.

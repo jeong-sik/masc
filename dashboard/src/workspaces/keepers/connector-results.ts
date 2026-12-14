@@ -8,11 +8,12 @@ import {
 } from './connector-model'
 import { mediaTemplates, resultImage } from './connector-media'
 import { studioTemplates } from './connector-studio'
-import { recordedChanges } from './connector-changes'
+import { githubDiffText, recordedChanges } from './connector-changes'
 import { githubPerson, repositoryTemplates } from './connector-repository'
 import { developmentTemplates } from './connector-development'
 import { operationsTemplates } from './connector-operations'
 import { metricTemplates } from './connector-metrics'
+import { driveFetchProjection, driveTextTemplates, embeddedDocument } from './connector-text-documents'
 import { documentTemplates } from './connector-documents'
 import { workspaceTemplates } from './connector-workspace'
 
@@ -27,14 +28,13 @@ const templates = new Map<string, Template>([
   ...operations('github', ['fetch_issue'], '이슈 조회', githubFetch('issue')),
   ...operations('github', ['search_pull_requests', 'search_prs'], 'PR 검색', githubSearch(githubPull)),
   ...operations('github', ['list_pull_requests'], 'PR 목록', collection('items', githubPull)),
-  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', (value, row) =>
-    Array.isArray(value) ? recordedChanges({ files: value })
-      : row && row.number == null && row.issue_number == null ? recordedChanges(row) : single(githubPull)(value, row)),
+  ...operations('github', ['pull_request_read', 'get_pr_info'], 'PR 조회', githubRead),
   ...operations('github', ['fetch_pr'], 'PR 조회', githubFetch('pull_request')),
   ...operations('googledrive', ['search_files', 'list_recent_files'], '파일 검색', collection('files', driveFile)),
   ...operations('googledrive', ['get_file_metadata'], '파일 정보', single(driveFile)),
   ...workspaceTemplates,
   ...documentTemplates,
+  ...driveTextTemplates,
   ...operationsTemplates,
   ...metricTemplates,
   ...studioTemplates,
@@ -78,13 +78,30 @@ function githubLogins(people: ConnectorPerson[]) {
   return [...new Set(people.map(githubLogin))].sort().join(', ')
 }
 
+function githubArgs(input: unknown) {
+  if (typeof input !== 'string') return asRecord(input)
+  try { return asRecord(JSON.parse(input)) } catch { return null }
+}
+
+function githubRead(value: unknown, row: Row | null, input?: unknown) {
+  if (Array.isArray(value)) return recordedChanges({ files: value })
+  if (!row) return null
+  const number = row.number ?? row.issue_number ?? row.pr_number
+  if (number == null) return recordedChanges(row)
+  if (!githubNumber(number)) return null
+  const href = githubFetchLink(row, {}, githubArgs(input), 'pull_request')
+  if (asString(row.title) || asString(row.display_title)) {
+    return list([row], item => githubItem(item, 'pull_request', {}, href))
+  }
+  // A compact PR response may contain only its number and the patch.
+  const changes = recordedChanges(row)
+  return changes && { ...changes, title: '#' + number, href: href ?? undefined }
+}
+
 function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
   return (_, wrapper, input) => {
     if (!wrapper) return null
-    let args = asRecord(input)
-    if (typeof input === 'string') {
-      try { args = asRecord(JSON.parse(input)) } catch { /* No recorded coordinates. */ }
-    }
+    const args = githubArgs(input)
     return list([wrapper[field]], row => {
       const kind = asRecord(row.pull_request) ? 'pull_request' : field
       return githubItem(row, kind, wrapper, githubFetchLink(row, wrapper, args, field))
@@ -96,8 +113,8 @@ function githubFetch(field: 'issue' | 'pull_request'): Template['decode'] {
 // the identity but only an observed browser URL can become the destination.
 function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue' | 'pull_request') {
   const number = row.number ?? row.issue_number ?? row.pr_number ?? wrapper.number ?? wrapper.issue_number ?? wrapper.pr_number
-  const requested = field === 'issue' ? args?.issue_number : args?.pr_number
-  if ([requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
+  const requested = field === 'issue' ? [args?.issue_number] : [args?.pr_number, args?.pullNumber]
+  if ([...requested, row.issue_number, row.pr_number, wrapper.number, wrapper.issue_number, wrapper.pr_number].some(value =>
     value != null && value !== number && value !== String(number))) return null
   const base = asRecord(asRecord(row.base)?.repo) ?? asRecord(row.repository)
   const repos = [args?.repo_full_name, args?.repository_full_name, row.repo_full_name, row.repository_full_name,
@@ -120,10 +137,10 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
     if (!url) continue
     const { hostname, pathname } = new URL(url)
     const browser = hostname === 'github.com'
-    const match = browser ? pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)\/?$/)
+    const match = browser ? pathname.match(/^\/([\w.-]+\/[\w.-]+)\/(pull|issues)\/(\d+)(\/files)?\/?$/)
       : pathname.match(/^\/repos\/([\w.-]+\/[\w.-]+)\/(pulls|issues)\/(\d+)\/?$/)
     if (!match) continue
-    if (match[3] !== String(number)) return null
+    if (match[3] !== String(number) || (match[4] && match[2] !== 'pull')) return null
     repos.push(match[1])
     const compatible = match[2] === 'issues' ? field === 'issue' : field === 'pull_request' || !!asRecord(row.pull_request)
     if (browser && compatible) href ??= url
@@ -131,12 +148,16 @@ function githubFetchLink(row: Row, wrapper: Row, args: Row | null, field: 'issue
   return new Set(repos.flatMap(value => asString(value)?.toLowerCase() ?? [])).size === 1 ? href : null
 }
 
+function githubNumber(value: unknown) {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0
+}
+
 function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, verifiedHref?: string | null): ConnectorItem | null {
   const displayTitle = asString(row.display_title) ?? asString(wrapper?.display_title)
   const title = asString(row.title) ?? asString(wrapper?.title) ?? displayTitle
   const number = row.number ?? row.issue_number ?? row.pr_number
     ?? wrapper?.number ?? wrapper?.issue_number ?? wrapper?.pr_number
-  if (!title || typeof number !== 'number' || !Number.isSafeInteger(number) || number <= 0) return null
+  if (!title || !githubNumber(number)) return null
   const ref = (value: unknown) => asString(asRecord(value)?.ref) ?? asString(value)
   const added = nonnegativeInt(row.additions)
   const deleted = nonnegativeInt(row.deletions)
@@ -166,6 +187,7 @@ function githubItem(row: Row, kind: 'issue' | 'pull_request', wrapper?: Row, ver
     bodyFormat: 'markdown', bodyText: markdownBody(row.body),
     changes: pull ? recordedChanges({
       diff: row.diff ?? wrapper?.diff, files: row.files ?? wrapper?.files,
+      changed_files: row.changed_files ?? wrapper?.changed_files,
       display_title: displayTitle, display_url: href,
       truncated: row.truncated === true || wrapper?.truncated === true,
       too_large: row.too_large === true || wrapper?.too_large === true,
@@ -267,13 +289,24 @@ function pageInfo(service: Template['service'], row: Row | null) {
       asRecord(row.response_metadata)?.next_cursor, asRecord(row.next_page)?.offset,
       asRecord(row._links)?.next].some(value => !!asString(value))
   const incomplete = row.incompleteSearch === true || row.incomplete_results === true
+    || (row.truncated === true && ['googlecalendar', 'gmail', 'microsoft', 'resend'].includes(service))
   return more || incomplete ? { more, incomplete } : undefined
 }
 
-export function connectorResult(name: string, content: string, input?: unknown): ConnectorResult | null {
+export function connectorResult(name: string, content: string | Row, input?: unknown): ConnectorResult | null {
   const template = connectorTemplate(name)
   if (!template) return null
-  const output = publicToolOutput(content)
+  const read = name === 'github_pull_request_read'
+  const method = read ? githubArgs(input)?.method : undefined
+  const readsDiff = name === 'github_get_pr_diff' || (read && (method === undefined || method === 'get_diff'))
+  // Flattened resource bodies no longer carry the audience. Do not
+  // reinterpret their contents as a new document or a patch.
+  if (typeof content === 'string' && (template.documentSource || readsDiff)
+    && /^[ \t]*MCP resource reference: /m.test(content)) return null
+  const output = publicToolOutput(content, {
+    providerContent: name === 'googledrive_fetch' ? driveFetchProjection : undefined,
+    plainText: readsDiff ? githubDiffText : undefined,
+  })
   if (!output) return null
   let value = output.value
   const outer = asRecord(value)
@@ -295,7 +328,9 @@ export function connectorResult(name: string, content: string, input?: unknown):
   } catch {
     return null
   }
-  const view = template.decode(masked, asRecord(masked), input, output.images)
+  const view = template.documentSource === 'embedded' && output.documents
+    ? embeddedDocument(output.documents)
+    : template.decode(masked, asRecord(masked), input, output.images)
   if (!view) return null
   // Rovo can return the continuation beside data. Prefer the nested page's
   // fields when present, without copying the wrapper into the card.

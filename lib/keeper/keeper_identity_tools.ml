@@ -157,18 +157,45 @@ let attached_accounts ~base_path ~keeper_name ~provider_id =
   accounts_in ~dir:(keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname) ~provider_id
 ;;
 
-(* One directory read per Keeper. A fleet screen asks this of every Keeper it
-   lists, and asking [load] of every declared provider instead would be a
-   failed open per (Keeper, provider) pair. *)
+(* One directory read per Keeper, and one per account folder in it. A fleet
+   screen asks this of every Keeper it lists, and asking [load] of every
+   declared provider instead would be a failed open per (Keeper, provider)
+   pair. An entry named like an account that is not a folder is not one masc
+   wrote, as in [accounts_in]. *)
 let attached_provider_ids ~base_path ~keeper_name =
-  directory_entries (keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname)
-  |> Result.map (fun entries ->
-       entries
-       |> List.filter_map (fun entry ->
-            if Filename.check_suffix entry provider_file_suffix
-            then Some (Filename.chop_suffix entry provider_file_suffix)
-            else None)
-       |> List.sort String.compare)
+  let dir = keeper_dir ~base_path ~keeper_name ~under:catalogs_dirname in
+  let provider_ids entries =
+    List.filter_map
+      (fun entry ->
+        if Filename.check_suffix entry provider_file_suffix
+        then Some (Filename.chop_suffix entry provider_file_suffix)
+        else None)
+      entries
+  in
+  let* entries = directory_entries dir in
+  let* in_account_folders =
+    List.fold_left
+      (fun found entry ->
+        let* found = found in
+        match Keeper_oauth_account.of_string entry with
+        | Error _ -> Ok found
+        | Ok account when Keeper_oauth_account.is_default account -> Ok found
+        | Ok _ ->
+          let folder = Filename.concat dir entry in
+          (match Unix.stat folder with
+           | { Unix.st_kind = Unix.S_DIR; _ } ->
+             Result.map (fun inner -> provider_ids inner @ found) (directory_entries folder)
+           | { Unix.st_kind =
+                 ( Unix.S_REG | Unix.S_CHR | Unix.S_BLK | Unix.S_LNK | Unix.S_FIFO
+                 | Unix.S_SOCK )
+             ; _
+             } -> Ok found
+           (* Removed between the listing and this look. *)
+           | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok found
+           | exception Unix.Unix_error (error, _, _) -> Error (Unix.error_message error)))
+      (Ok []) entries
+  in
+  Ok (List.sort_uniq String.compare (provider_ids entries @ in_account_folders))
 ;;
 
 (* Which Keepers have a catalog for this provider.

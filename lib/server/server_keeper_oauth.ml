@@ -483,8 +483,9 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
            `Assoc [ "provider", `String id; "problem", `String problem ]
          | Declarations.Declared provider ->
            (* The row's tools and state are the default account's. [accounts]
-              names every account holding a catalog, so a login made under
-              another name is not invisible. *)
+              has every account holding a catalog, each with its tool count
+              or why its catalog does not read, so a login made under another
+              name is not invisible and can be detached by name. *)
            let accounts =
              match
                Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper
@@ -493,8 +494,23 @@ let attached_tools_json ?request_authority ~base_path ~keeper () =
              | Ok accounts ->
                ( "accounts"
                , `List
-                   (List.map
-                      (fun account -> `String (Keeper_oauth_account.to_string account))
+                   (List.filter_map
+                      (fun account ->
+                        let name = "account", `String (Keeper_oauth_account.to_string account) in
+                        match
+                          Keeper_identity_tools.load ~base_path ~keeper_name:keeper
+                            ~provider_id:provider.Provider.id ~account
+                        with
+                        | Ok (Some catalog) ->
+                          Some
+                            (`Assoc
+                              [ name
+                              ; "tool_count", `Int (List.length catalog.Keeper_identity_tools.tools)
+                              ; "discovered_at", `Float catalog.Keeper_identity_tools.discovered_at
+                              ])
+                        (* Detached between the listing and this read. *)
+                        | Ok None -> None
+                        | Error problem -> Some (`Assoc [ name; "problem", `String problem ]))
                       accounts) )
              | Error problem -> "accounts_problem", `String problem
            in

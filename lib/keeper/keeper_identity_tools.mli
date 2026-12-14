@@ -35,12 +35,13 @@ val keepers_with :
 
 val attached_provider_ids :
   base_path:string -> keeper_name:string -> (string list, string) result
-(** The ids of the providers this Keeper's default account holds a catalog
-    file for, sorted. Other accounts are {!attached_accounts}.
+(** The ids of the providers any of this Keeper's accounts holds a catalog
+    file for, sorted and each once. Which accounts is {!attached_accounts}.
     [Ok []] for a Keeper that has never attached to anything, which is a
-    catalog directory that does not exist. An [Error] when the directory is
-    there and cannot be listed, is not a directory, or cannot be reached
-    (a parent that denies the search). The reason names no path.
+    catalog directory that does not exist. An [Error] when the directory or
+    an account folder in it is there and cannot be listed, is not a
+    directory, or cannot be reached (a parent that denies the search). The
+    reason names no path.
 
     A file is named here whether or not it reads: {!load} says which. *)
 

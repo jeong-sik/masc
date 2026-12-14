@@ -1,3 +1,4 @@
+open Result.Syntax
 module Schema = Graphql.Schema
 module Arg = Schema.Arg
 module Declarations = Keeper_oauth_declarations
@@ -19,18 +20,36 @@ type keeper_connections =
   ; connections : connection list
   }
 
-(* The catalog decides "attached" before the switch is asked, as in
+(* The catalogs decide "attached" before the switch is asked, as in
    [Server_keeper_oauth.attached_tools_json]: a catalog that does not read is
-   a problem row there, not an attached one. [Ok None] is a file removed
-   between the directory read and this one, so it is not an attachment. *)
+   a problem row there, not an attached one. Any account's catalog attaches
+   the service, since a turn offers every account's tools. [Ok None] is a
+   file removed between the directory read and this one, so it is not an
+   attachment. *)
 let state_of_declared ~base_path ~keeper ~switched_off (provider : Provider.t) =
-  match
-    Keeper_identity_tools.load ~base_path ~keeper_name:keeper
-      ~provider_id:provider.Provider.id ~account:Keeper_oauth_account.default
-  with
-  | Error problem -> Some (Unreadable ("catalog: " ^ problem))
-  | Ok None -> None
-  | Ok (Some _) ->
+  let provider_id = provider.Provider.id in
+  let read account =
+    match Keeper_identity_tools.load ~base_path ~keeper_name:keeper ~provider_id ~account with
+    | Ok held -> Ok (Option.is_some held)
+    | Error problem when Keeper_oauth_account.is_default account -> Error ("catalog: " ^ problem)
+    | Error problem ->
+      Error
+        (Printf.sprintf "catalog of %s: %s" (Keeper_oauth_account.to_string account) problem)
+  in
+  let held =
+    match Keeper_identity_tools.attached_accounts ~base_path ~keeper_name:keeper ~provider_id with
+    | Error problem -> Error ("catalogs: " ^ problem)
+    | Ok accounts ->
+      List.fold_left
+        (fun held account ->
+          let* held = held in
+          Result.map (fun present -> held || present) (read account))
+        (Ok false) accounts
+  in
+  match held with
+  | Error problem -> Some (Unreadable problem)
+  | Ok false -> None
+  | Ok true ->
     (match switched_off with
      | Error problem -> Some (Unreadable ("switch list: " ^ problem))
      | Ok rows ->

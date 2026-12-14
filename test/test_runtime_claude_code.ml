@@ -5126,6 +5126,32 @@ let test_command_loads_no_settings_layer () =
   | Error error -> fail (Runtime_claude_code.error_to_string error)
 ;;
 
+(* The MCP server set masc names is the launch's whole set. Without
+   [--strict-mcp-config] the client also loads the servers and claude.ai
+   connectors of its account, so a launch with no masc tool (a person's
+   Keeper turn) still passes the set, empty. *)
+let test_toolless_launch_passes_a_strict_empty_mcp_set () =
+  let servers argv =
+    match flag_value argv "--mcp-config" with
+    | None -> fail "argv carries no --mcp-config"
+    | Some value -> Yojson.Safe.Util.member "mcpServers" (Yojson.Safe.from_string value)
+  in
+  let toolless = native_argv ~native:Runtime_native_tools.Native_none ~dynamic_tools:[] in
+  check bool "a launch with no tool is strict" true
+    (List.mem "--strict-mcp-config" toolless);
+  check bool "a launch with no tool names no server" true
+    (Yojson.Safe.equal (`Assoc []) (servers toolless));
+  let with_tool =
+    native_argv ~native:Runtime_native_tools.Native_none ~dynamic_tools:[ stub_dynamic_tool ]
+  in
+  check bool "a launch with a tool is strict" true
+    (List.mem "--strict-mcp-config" with_tool);
+  check bool "a launch with a tool names only the masc server" true
+    (Yojson.Safe.equal
+       (`Assoc [ "masc", `Assoc [ "type", `String "sdk"; "name", `String "masc" ] ])
+       (servers with_tool))
+;;
+
 (* A Resume leaves out carried context the session already holds, which
    holds only while the session keeps the system prompt it recorded at its
    first launch; the argv pins that instead of relying on the client default. *)
@@ -5405,6 +5431,8 @@ let () =
             "command loads no settings layer"
             `Quick
             test_command_loads_no_settings_layer
+        ; test_case "a tool-less launch passes a strict empty MCP set" `Quick
+            test_toolless_launch_passes_a_strict_empty_mcp_set
         ; test_case "system prompt snapshot is pinned on" `Quick
             test_system_prompt_snapshot_is_pinned_on
         ; test_case "declared window sets autocompact on every launch" `Quick

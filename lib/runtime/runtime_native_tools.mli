@@ -182,4 +182,6 @@ val claude_code_tools_arg : posture -> string
 val claude_setting_sources_arg : string
 (** The [--setting-sources=] argv token naming no settings layer: the CLI
     loads no skills, hooks, subagents, or CLAUDE.md from disk. A loaded layer
-    could carry code that runs outside the MASC approval gate. *)
+    could carry code that runs outside the MASC approval gate. It does not
+    close the MCP servers and connectors of the account; [--strict-mcp-config],
+    which [Runtime_claude_code.command] passes on every launch, does. *)

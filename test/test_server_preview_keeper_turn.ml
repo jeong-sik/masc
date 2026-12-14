@@ -1122,11 +1122,21 @@ let test_turn () =
         (* The sweep of tool blobs does not read the files of the persons
            (Server_tool_blob_scope). That is safe while the turn has no tool
            of masc, which could store an output and leave its reference
-           there. *)
-        Alcotest.(check (option string))
-          "with no tool of masc"
-          None
-          (after "--mcp-config" (args_of first));
+           there. The set is passed empty and strict, so the MCP servers and
+           connectors of the Keeper owner's own account do not load either. *)
+        Alcotest.(check bool)
+          "with no tool of masc and no server of the account"
+          true
+          (match after "--mcp-config" (args_of first) with
+           | None -> false
+           | Some value ->
+             Yojson.Safe.equal
+               (`Assoc [])
+               (Yojson.Safe.Util.member "mcpServers" (Yojson.Safe.from_string value)));
+        Alcotest.(check bool)
+          "with the MCP set strict"
+          true
+          (List.mem "--strict-mcp-config" (args_of first));
         let alice_records = records_of ~base_path alice in
         let alice_turns = List.fold_left Filename.concat alice_records [ conversation; "turns.jsonl" ] in
         Alcotest.(check string)

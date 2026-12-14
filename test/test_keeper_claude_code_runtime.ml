@@ -168,7 +168,7 @@ type fixture_step =
   | Close_transport
   | Pause of float
 
-let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_auth = false) ?(forbid_mcp = false)
+let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_auth = false)
     ?(exit_before_turn_admitted = false) ?(block_user_write = false)
     ?(before_initialize_response = [])
     ?(auth_body = auth_subscription) ?(auth_exit = 0) ?auth_stderr ?auth_first_body
@@ -205,10 +205,6 @@ let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_aut
   output_string output "  case \"$arg\" in\n";
   output_string output "    --session-id=*) session=${arg#--session-id=} ;;\n";
   output_string output "    --resume=*) session=${arg#--resume=} ;;\n";
-  if forbid_mcp
-  then
-    output_string output
-      "    --mcp-config|--strict-mcp-config|--allowedTools) exit 98 ;;\n";
   output_string output "  esac\n";
   output_string output "done\n";
   output_string output "[ -n \"$session\" ] || exit 94\n";
@@ -269,10 +265,10 @@ let fixture_script ?system_marker ?prompt_marker ?argv_marker ?(remove_after_aut
   path
 ;;
 
-let with_fixture ?system_marker ?prompt_marker ?argv_marker ?remove_after_auth ?forbid_mcp ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
+let with_fixture ?system_marker ?prompt_marker ?argv_marker ?remove_after_auth ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
     ?auth_stderr ?auth_first_body lines f =
   let path =
-    fixture_script ?system_marker ?prompt_marker ?argv_marker ?remove_after_auth ?forbid_mcp ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
+    fixture_script ?system_marker ?prompt_marker ?argv_marker ?remove_after_auth ?exit_before_turn_admitted ?block_user_write ?before_initialize_response ?auth_body ?auth_exit
       ?auth_stderr ?auth_first_body lines
   in
   Fun.protect
@@ -2037,8 +2033,12 @@ let test_keeper_adds_no_break_across_a_masc_tool_row () =
              check string "Keeper response" "완료" (keeper_response_text turn)))
 ;;
 
-let test_tools_support_false_omits_mcp_bridge () =
+(* A runtime without tool support gets no masc tool, and still an empty,
+   strict MCP set: otherwise the client loads the servers and claude.ai
+   connectors of its account into the turn. *)
+let test_tools_support_false_passes_an_empty_strict_mcp_set () =
   let base_path = temp_workspace () in
+  let argv_marker = Filename.concat base_path "no-mcp-argv.jsonl" in
   let called = ref false in
   let tool =
     Agent_core.Tool.create
@@ -2053,7 +2053,7 @@ let test_tools_support_false_omits_mcp_bridge () =
     ~finally:(fun () -> cleanup_tree base_path)
     (fun () ->
        with_fixture
-         ~forbid_mcp:true
+         ~argv_marker
          [ Emit (assistant ~turn_id:"turn-no-mcp" "MASC_CLAUDE_NO_MCP")
          ; Emit (result ~turn_id:"turn-no-mcp" "MASC_CLAUDE_NO_MCP")
          ]
@@ -2073,7 +2073,29 @@ let test_tools_support_false_omits_mcp_bridge () =
              check string
                "response"
                "MASC_CLAUDE_NO_MCP"
-               (keeper_response_text turn)))
+               (keeper_response_text turn);
+             let argv =
+               match In_channel.with_open_bin argv_marker In_channel.input_lines with
+               | [ line ] ->
+                 Yojson.Safe.from_string line
+                 |> Yojson.Safe.Util.to_list
+                 |> List.map Yojson.Safe.Util.to_string
+               | lines -> failf "expected one turn launch, saw %d" (List.length lines)
+             in
+             let rec flag key = function
+               | name :: value :: _ when String.equal name key -> Some value
+               | _ :: rest -> flag key rest
+               | [] -> None
+             in
+             check bool "no tool is pre-approved" false (List.mem "--allowedTools" argv);
+             check bool "the MCP set is strict" true (List.mem "--strict-mcp-config" argv);
+             check bool "the MCP set names no server" true
+               (match flag "--mcp-config" argv with
+                | None -> false
+                | Some value ->
+                  Yojson.Safe.equal
+                    (`Assoc [])
+                    (Yojson.Safe.Util.member "mcpServers" (Yojson.Safe.from_string value)))))
 ;;
 
 (* The suite drives two runners under different keeper names, and the session
@@ -7901,9 +7923,9 @@ let () =
             `Quick
             test_keeper_adds_no_break_across_a_masc_tool_row
         ; test_case
-            "tools-support false omits MCP bridge"
+            "tools-support false passes an empty strict MCP set"
             `Quick
-            test_tools_support_false_omits_mcp_bridge
+            test_tools_support_false_passes_an_empty_strict_mcp_set
         ; test_case
             "post-effect transport enters recovery"
             `Quick

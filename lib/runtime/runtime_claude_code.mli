@@ -673,6 +673,10 @@ val command :
     Exposed because the flag set is a
     contract with the installed client — tests pin how [config.native]
     selects [--tools] and what [--allowedTools] pre-approves.
+    Every launch passes [--mcp-config] with [--strict-mcp-config], so the
+    MCP servers of the launch are exactly those masc names: the masc server
+    when [dynamic_tools] is non-empty, none when it is empty. Servers and
+    connectors registered on the client's account never load.
     [Plain_text] adds [--disable-slash-commands]; the mention switch of
     [prompt_notations] is an environment variable, set at the spawn. *)
 

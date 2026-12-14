@@ -350,6 +350,87 @@ test("a voice already being decoded hands off to another voice, and then to idle
   assert.equal(radio.isTuned(), true);
 });
 
+test("a brief standby held behind speech still witnesses the next opening", async () => {
+  for (const kind of ["voice", "spot"]) {
+    const { radio, decodes, starts, advance } = receiver();
+    radio.sync(station(9, null));
+    radio.sync(station(12, voice(4, 2)));
+    await flush();
+    decodes.shift()(speech(4));
+    await flush();
+    advance(2);
+    // The next item starts 40 ms into the first speaker's remaining tail.
+    assert.equal(radio.sync(station(14, null, "intro")), "deferred");
+    advance(0.2);
+    starts[0].source.onended();
+    advance(2.24);
+    const line = { ...voice(8, 2.4), id: "next", kind };
+    if (kind === "spot") line.music_after = 4;
+    radio.sync(station(16.44, line, "intro"));
+    await flush();
+    decodes.shift()(speech(8));
+    await flush();
+    assert.ok(starts[1].offset <= 1, kind);
+    radio.stop();
+  }
+});
+
+test("tuning in from an old standby card joins music at the live position", async () => {
+  const { radio, decodes, starts } = receiver();
+  radio.sync(station(14, null), 2);
+  radio.sync(station(16.44, { ...voice(8, 2.4), kind: "spot", music_after: 4 }));
+  await flush();
+  decodes.shift()(speech(8));
+  await flush();
+  assert.equal(starts[0].offset, 2.4);
+});
+
+test("a fresh idle poll after tab return witnesses a later intro, a cached poll does not", async () => {
+  for (const event of ["waiting", "off_schedule", "cached", "first live"]) {
+    const { radio, decodes, starts, advance } = receiver();
+    const idle = station(9, null);
+    radio.sync(idle);
+    radio.onVisible();
+    if (event === "cached") radio.sync(idle);
+    else if (event !== "first live") radio.sync({ ...station(14, null), state: event });
+    advance(2.44);
+    radio.sync(station(16.44, { ...voice(8, 2.4), kind: "spot", music_after: 4 }));
+    await flush();
+    decodes.shift()(speech(8));
+    await flush();
+    if (event === "waiting" || event === "off_schedule") assert.ok(starts[0].offset <= 1, event);
+    else assert.equal(starts[0].offset, 2.4, event);
+    radio.stop();
+  }
+});
+
+test("standby observed behind both the host and a buffered reply preserves the next opening", async () => {
+  const { radio, decodes, starts, advance } = receiver();
+  async function decode(duration) {
+    await flush();
+    decodes.shift()(speech(duration));
+    await flush();
+  }
+  radio.sync(station(10, null));
+  radio.sync(station(14, voice(5, 4)));
+  await decode(5);
+  advance(1);
+  const reply = { ...voice(2, 0), id: "reply", is_panel: true, audio_url: "/voice/voice_reply002.mp3" };
+  assert.equal(radio.sync(station(15, reply, "intro")), "deferred");
+  advance(2);
+  assert.equal(radio.sync(station(17, null, ["reply", "intro"])), "deferred");
+  advance(0.2);
+  starts[0].source.onended();
+  await decode(2);
+  advance(0.4);
+  starts[1].source.onended();
+  advance(1.84);
+  radio.sync(station(19.44, { ...voice(8, 2.4), id: "next", kind: "spot", music_after: 4 }, "reply"));
+  await decode(8);
+  assert.ok(starts[2].offset <= 1);
+  radio.stop();
+});
+
 test("an interrupted voice cannot resurrect a skipped song or bleed into a different station", async () => {
   for (const interrupt of ["skip", "withdraw", "station", "stop"]) {
     const { radio, decodes, starts, audio } = receiver();

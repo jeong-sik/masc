@@ -257,7 +257,7 @@
     // Stop also hands the receiver the newest snapshot for the next Tune In.
     if (typeof onPendingFlushedCb === "function") onPendingFlushedCb(p.onAir, extra);
     if (!tuned) return true;
-    window.RadioPlayer.sync(p.onAir, extra, { force: true });
+    window.RadioPlayer.sync(p.onAir, extra, { force: true, observedDrift: p.observedDrift });
     return true;
   }
 
@@ -311,7 +311,7 @@
       return false;
     }
     if (!turn.next || !tuned || turn.seq !== seq) return false;
-    const { data, received, drift, download, after } = turn.next;
+    const { data, received, drift, observedDrift, download, after } = turn.next;
     const extra = drift + (performance.now() - received) / 1000;
     stopVoice();
     if (!download && data.playing && extra >= data.playing.remaining) {
@@ -319,8 +319,11 @@
       return true;
     }
     if (onHandoffCb) onHandoffCb(data, extra);
-    window.RadioPlayer.sync(data, extra, { force: true, download });
-    if (after) window.RadioPlayer.sync(after.data, after.drift + (performance.now() - after.received) / 1000);
+    window.RadioPlayer.sync(data, extra, { force: true, download, observedDrift });
+    if (after) {
+      const elapsed = (performance.now() - after.received) / 1000;
+      window.RadioPlayer.sync(after.data, after.drift + elapsed, { observedDrift: after.observedDrift });
+    }
     return true;
   }
 
@@ -332,12 +335,12 @@
     turn.timer = window.setTimeout(() => finishHandoff(turn), Math.ceil(remaining) + 100);
   }
 
-  function holdForVoice(data, extra) {
+  function holdForVoice(data, drift, observedDrift) {
     const turn = continuousVoice;
     if (!turn || !data || data.channel?.id !== turn.channel
         || !["live", "waiting", "off_schedule"].includes(data.state)
         || audioCtx?.state !== "running" || outputSilent()) return false;
-    const snapshot = { data, received: performance.now(), drift: Math.max(0, Number(extra) || 0) };
+    const snapshot = { data, received: performance.now(), drift, observedDrift };
     const previous = turn.next;
     const [last, before] = Array.isArray(data.finished_voice_ids) ? data.finished_voice_ids : [];
     if (previous?.download && last === previous.data.playing.id) {
@@ -2276,7 +2279,7 @@
     rememberListening,
     onVisible() {
       if (!tuned) return;
-      if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir;
+      if (!awaitingFirstSnapshot) snapshotBeforeReturn = lastSyncOnAir ?? observation?.idle ?? null;
       awaitingFirstSnapshot = true;
       // An outro timer belongs to the poll that queued it. Only a fresh
       // snapshot can authorize a handover after the tab returns.
@@ -2391,7 +2394,11 @@
     },
     sync(onAir, extraDriftSec, opts) {
       if (awaitingFirstSnapshot && onAir && snapshotBeforeReturn === onAir) return;
-      if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDriftSec)) {
+      const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
+      // Finishing the previous voice ages the playback clock, but the listener
+      // already witnessed this poll, even if it showed a brief standby.
+      const observedDrift = opts?.observedDrift ?? extraDrift;
+      if (tuned && (!awaitingFirstSnapshot || voiceSource) && holdForVoice(onAir, extraDrift, observedDrift)) {
         if (awaitingFirstSnapshot) {
           restoredItem = onAir.playing?.id ?? null;
           awaitingFirstSnapshot = false;
@@ -2401,12 +2408,11 @@
       }
       const previous = observation;
       const receivedAt = performance.now();
-      const extraDrift = Math.max(0, Number(extraDriftSec) || 0);
       const remSpeech = remainingVoiceTailSec(onAir);
       if (remSpeech !== null) {
         // Keep the current stage and audio together. New polls can refresh the
         // next song, but cannot extend the timeout when Web Audio is suspended.
-        pendingAfterVoice = { onAir, receivedAt, extraDrift };
+        pendingAfterVoice = { onAir, receivedAt, extraDrift, observedDrift };
         if (!voiceTailTimer) {
           const deferSeq = seq;
           voiceTailTimer = window.setTimeout(() => {
@@ -2428,11 +2434,22 @@
         : activeChannelId;
       if (!tuned) return;
       const stamp = onAir?.channel?.id && Number.isFinite(onAir.now)
-        ? { channel: onAir.channel.id, now: onAir.now + lastSyncExtraDrift, id: onAir.playing?.id }
+        ? { channel: onAir.channel.id, now: onAir.now + observedDrift, id: onAir.playing?.id }
         : null;
       if (!onAir || onAir.state !== "live") {
         stopAll(awaitingHandoff(onAir));
-        if (["waiting", "off_schedule"].includes(onAir?.state)) observation = stamp;
+        if (stamp && !onAir.playing && ["waiting", "off_schedule"].includes(onAir.state)) {
+          // stopAll clears the active deck. Keep the idle poll so a cached
+          // card cannot stand in for the first fresh response on tab return.
+          observation = { ...stamp, idle: onAir };
+          if (awaitingFirstSnapshot && observedDrift === 0
+              && (!snapshotBeforeReturn || snapshotBeforeReturn.channel?.id === stamp.channel)) {
+            awaitingFirstSnapshot = false;
+            snapshotBeforeReturn = null;
+            restoredItem = null;
+            restoredVoice = null;
+          }
+        }
         return;
       }
       const seg = listening?.slot(onAir) || onAir.playing || null;

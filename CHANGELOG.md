@@ -184,6 +184,10 @@
 - Recheck Task verdicts in active tool previews and Librarian context before presenting them to a model (#59397).
 - Rebuild readable working context after withholding a mixed summary and document Task verdict recovery (#59398).
 - Radio substitutes can see the programme and time left in their inbox and cover one break with a short remark. The station checks that the recording fits before accepting it. An hourly ledger update keeps the offer open on an unchanged continuous channel (#59399).
+- Keep missing track lengths and workflow durations last in either sort direction, while preserving zero durations and the source order of ties (#59408).
+- Keep nonfinite event timestamps out of Keeper tools and working context while showing unaffected sources (#59429).
+- Check event timestamps before assigning heartbeat slots or promoting a schedule (#59430).
+- Avoid follow-up cycles and shortened idle periods triggered only by invalid event times or malformed Task verdicts (#59431).
 
 ### Performance
 

@@ -230,6 +230,50 @@ describe('GateConnectorStatus', () => {
     expect(onMutated).not.toHaveBeenCalled()
   })
 
+  it('says which token Slack refused and keeps both typed tokens for another try', async () => {
+    const fetchMock = vi.fn(async () =>
+      jsonResponse(
+        {
+          ok: false,
+          error: 'Slack did not accept the bot token (invalid_auth); nothing was changed',
+          token_check: { token: 'bot', outcome: 'refused', detail: 'invalid_auth' },
+        },
+        400,
+      ),
+    )
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    const onMutated = vi.fn()
+    const view = render(
+      html`
+        <${GateConnectorStatus}
+          gateway=${sampleSlackGateway()}
+          canAdmin=${true}
+          keeperNames=${['luna']}
+          onMutated=${onMutated}
+        />
+      `,
+    )
+
+    const typedBotToken = ['xoxb', 'mistyped-secret'].join('-')
+    fireEvent.change(view.getByTestId('slack-app-keeper-select'), { target: { value: 'luna' } })
+    fireEvent.change(view.getByTestId('slack-app-token-input'), { target: { value: 'xapp-valid-secret' } })
+    fireEvent.change(view.getByTestId('slack-bot-token-input'), { target: { value: typedBotToken } })
+    fireEvent.submit(view.getByTestId('slack-app-upsert-form'))
+
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+    await waitFor(() => {
+      const alert = view.getByTestId('slack-app-mutation-feedback')
+      expect(alert.getAttribute('role')).toBe('alert')
+      expect(alert.textContent).toContain('봇 토큰')
+      expect(alert.textContent).toContain('invalid_auth')
+      expect(alert.textContent).not.toContain(typedBotToken)
+    })
+    expect((view.getByTestId('slack-app-token-input') as HTMLInputElement).value).toBe('xapp-valid-secret')
+    expect((view.getByTestId('slack-bot-token-input') as HTMLInputElement).value).toBe(typedBotToken)
+    expect(onMutated).not.toHaveBeenCalled()
+  })
+
   it('requires confirmation before calling DELETE /api/v1/gate/connector/slack/apps and refreshes on success', async () => {
     const deletes: unknown[] = []
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

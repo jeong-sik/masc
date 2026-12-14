@@ -13,6 +13,7 @@ import type {
   SlackAppRow,
   SlackAppsStatus,
 } from '../../api/schemas/gate-connectors'
+import { slackTokenCheckMessage } from './gate-slack-token-check'
 import { formatIsoTime } from './types'
 
 const GATEWAY_STATE_DISPLAY: Record<GatewayState, { readonly label: string; readonly color: string }> = {
@@ -249,7 +250,10 @@ function SlackAppsList({
       )
       if (!mountedRef.current || !isEpochCurrent(startEpoch)) return
       if (!res.ok) {
-        setFeedback({ kind: 'err', text: `전용 앱 적용 실패: ${res.error.message}` })
+        setFeedback({
+          kind: 'err',
+          text: slackTokenCheckMessage(res.error.body) ?? `전용 앱 적용 실패: ${res.error.message}`,
+        })
         return
       }
       setAppToken('')

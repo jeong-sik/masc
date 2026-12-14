@@ -30,6 +30,7 @@ import { pushShellToast } from '../../shell/shell-state'
 import { bindRequestBody, unbindRequestBody } from '../runtime/connector-bindings'
 import { formatIsoTime } from '../runtime/types'
 import { ConnectorPolicyEditor } from './connector-policy-editor'
+import { slackTokenCheckMessage } from '../runtime/gate-slack-token-check'
 import {
   useConnectorAudit,
   useConnectorNameDirectory,
@@ -672,16 +673,19 @@ export function SlackConnectorSection({
       if (res.ok) onMutated()
       if (!mountedRef.current || mutationSeqRef.current !== reqSeq) return
       if (!res.ok) {
-        setAppFeedback({ kind: 'err', text: `전용 봇 적용 실패: ${res.error.message}` })
+        setAppFeedback({
+          kind: 'err',
+          text: slackTokenCheckMessage(res.error.body) ?? `전용 봇 적용 실패: ${res.error.message}`,
+        })
         return
       }
       setAppToken('')
       setBotToken('')
       setAppFeedback({
         kind: 'ok',
-        text: `${targetKeeper} 전용 Slack 봇을 저장하고 바로 연결했습니다.`,
+        text: `${targetKeeper} 전용 Slack 봇을 저장했습니다. Slack 이 두 토큰을 확인했고 연결을 시작했습니다.`,
       })
-      pushShellToast(`${targetKeeper} 전용 Slack 봇을 등록하고 바로 연결했습니다.`, 'success')
+      pushShellToast(`${targetKeeper} 전용 Slack 봇을 저장하고 연결을 시작했습니다.`, 'success')
     } finally {
       if (mountedRef.current && isEpochCurrent(startEpoch) && mutationSeqRef.current === reqSeq) {
         inFlightRef.current = false
@@ -934,6 +938,13 @@ export function SlackConnectorSection({
       if (!isEpochCurrent(startEpoch)) return
       const active = mountedRef.current && sharedCredFlightRef.current === flightId
       if (!res.ok) {
+        // Slack stopped the save before anything was written: the typed
+        // tokens stay so the same save can be tried again.
+        const tokenCheck = slackTokenCheckMessage(res.error.body)
+        if (tokenCheck !== null) {
+          if (active) setSharedCredFeedback({ kind: 'err', text: tokenCheck })
+          return
+        }
         if (res.error.status === 503) {
           onMutated()
         }

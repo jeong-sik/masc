@@ -119,6 +119,14 @@ val admit_after_recovery :
 (** Preserve recovery failures as mandatory refusals even if a later read sees
     a readable snapshot or a receipt disappeared after an uncertain unlink. *)
 
+val accept_quarantine_flag : string
+(** The name of the flag by which an operator accepts quarantine, without its
+    dashes, as [masc start] and [masc restart] declare it. *)
+
+val accept_quarantine_argument : string
+(** {!accept_quarantine_flag} as it stands on a command line and in the
+    refusal that offers it. *)
+
 val validate_stores_command : string
 (** The store audit as an operator types it on an installation: the helper's
     installed name and its [validate-stores] subcommand. *)
@@ -134,18 +142,21 @@ val refusal_to_string : refusal list -> string
     [validate-stores] to read. *)
 
 val quarantine_offered : refusal list -> bool
-(** Whether [--accept-store-quarantine] gets past this refusal: every entry
+(** Whether {!accept_quarantine_argument} gets past this refusal: every entry
     is a file this build cannot decode. A file I/O failure, a failed
     inventory read or a failed move refuses with the flag too.
-    [refusal_to_string] offers the flag exactly when this holds, so a caller
-    that adds its own way to pass the flag offers it for the same refusals. *)
+    [refusal_to_string] takes its guidance from the same judgment, so a
+    caller that adds its own way to pass the flag offers it for the refusals
+    that name it. *)
 
-val accepted_quarantine_to_string : examination -> string option
-(** For a caller that holds the operator's acceptance before boot runs: the
-    files boot would move aside as this examination stands, one line each as
-    [refusal_to_string] prints them, then what the flag moves and what it
-    leaves. [None] when nothing is undecodable. Boot examines again under the
-    workspace lease, so what it moves can differ. *)
+val accepted_quarantine : examination -> (string option, refusal list) result
+(** For a caller that holds the operator's acceptance before boot runs:
+    [admit ~accept_quarantine:true], and what an admitted boot then moves.
+    [Error] is the refusal that stands with the flag too. [Ok None] when
+    every store reads. [Ok (Some text)] names the files boot moves aside as
+    this examination stands, one line each as [refusal_to_string] prints
+    them, then what the flag moves and what it leaves. Boot examines again
+    under the workspace lease, so what it moves can differ. *)
 
 type quarantined =
   { store : Keeper_durable_store.Refusing.t

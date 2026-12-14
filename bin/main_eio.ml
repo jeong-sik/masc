@@ -196,9 +196,9 @@ let host = resolved_host host_argument
 
 (* The spellings of the [masc start] flags a terminal's supervisor hands on
    to the server it starts (RFC-0470 §4.2). *)
-let accept_store_quarantine_flag = Masc_cli_start_flags.accept_store_quarantine
+let accept_store_quarantine_flag = Masc.Keeper_store_boot_reconcile.accept_quarantine_flag
 let record_default_flag = "record-default"
-let wait_for_previous_owner_flag = Masc_cli_start_flags.wait_for_previous_owner
+let wait_for_previous_owner_flag = "wait-for-previous-owner"
 let build_provenance_path_flag = "build-provenance-path"
 let build_provenance_sha256_flag = "build-provenance-sha256"
 let build_provenance_device_flag = "build-provenance-device"
@@ -1003,7 +1003,7 @@ let initialize_served_identity () =
   Installed_dashboard.initialize ~executable_path:identity.executable_path
     ~binary_commit:identity.binary_commit
 
-let long_flag = Masc_cli_start_flags.argument
+let long_flag name = "--" ^ name
 
 (* RFC-0470 §4.2 (#38700). A server that holds the terminal it was started
    from stops whole once any of its children reads that terminal from the
@@ -1374,8 +1374,9 @@ let mcp_config_cmd =
      neither;
    - the default loopback host — `--host 0.0.0.0` is a deployment asking for a
      server, and the TUI carries no --host to hand it;
-   - no server-deployment flag — build provenance and the store-quarantine
-     override are passed by the deploy path and by nothing else;
+   - no server-deployment flag — build provenance is passed by the deploy
+     path, and the store-quarantine override by an operator who accepts it
+     or by `masc restart` for one; each asks for a server;
    - a `masc-tui` beside this binary or on PATH — the layout install.sh creates.
      A source checkout builds `masc_tui.exe` under a different name and the
      container image ships no TUI at all, so both keep the server they had.

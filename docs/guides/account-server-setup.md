@@ -186,6 +186,12 @@ chmod 600 /<absolute path>/github-client-secret
   JSON document. Blanks and line breaks around the secret are taken off.
 - `google` takes the same members, with the redirect
   `https://<host>/auth/oidc/callback`.
+- `slack` takes the same members, with the redirect
+  `https://<host>/auth/slack/link/callback`. It signs no one in: a
+  signed-in person links their Slack account with it, and a Keeper's
+  Slack app answers only linked people
+  ([slack-keeper-app.ko.md](slack-keeper-app.ko.md)). A build before
+  Slack links refuses the member, so add it after the upgrade.
 - The server does not start when `client_id` is empty, when the variable
   that `client_secret_env` names is unset or empty, when the file that
   `client_secret_file` names is missing, empty, a link, owned by another

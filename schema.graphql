@@ -1496,6 +1496,8 @@ type Mutation {
   generateLaneCover(archetype: PatchbayLaneArchetype, title: String!, topic: String): GenerateLaneCoverResult!
   changeSharedStorageGrant(action: SharedStorageGrantAction!, expectedRevision: String!, keeperName: String!, keeperRevision: String, storage: String!): SharedStorageGrantOutcome!
   changeSharedStorageAddonGrant(action: SharedStorageGrantAction!, expectedRevision: String!, installationId: String!, storage: String!, workerRevision: String): SharedStorageGrantOutcome!
+  registerSharedStoragePreset(name: String, presetId: String!, subfolder: String): SharedStorageRegistrationOutcome!
+  removeSharedStorage(expectedRevision: String!, storage: String!): SharedStorageRemoveOutcome!
 }
 
 interface Node {
@@ -2606,6 +2608,7 @@ type Query {
   sharedStorage: [SharedStorageFolder!]!
   sharedStorageCandidates: [SharedStorageCandidate!]!
   sharedStorageAddons: [SharedStorageAddon!]!
+  sharedStoragePresets: [SharedStoragePreset!]!
   patchbayQueuedWakes: PatchbayQueuedWakesResult!
 }
 
@@ -3226,6 +3229,41 @@ enum SharedStorageIdentity {
   CURRENT
   REPLACED
   UNVERIFIED
+}
+
+type SharedStoragePreset {
+  id: String!
+  provider: SharedStorageProvider!
+  accountLabel: String
+  defaultName: String!
+  targetPath: String!
+  directoryExists: Boolean!
+  registeredName: String
+  defaultNameTaken: Boolean!
+}
+
+enum SharedStorageProvider {
+  LOCAL
+  ICLOUD
+  DROPBOX
+  GOOGLE_DRIVE
+  ONEDRIVE
+}
+
+enum SharedStorageRegistrationOutcome {
+  REGISTERED
+  ALREADY_REGISTERED
+  PRESET_UNAVAILABLE
+  INVALID_NAME
+  INVALID_SUBFOLDER
+  DIRECTORY_UNAVAILABLE
+  UNCONFIRMED
+}
+
+enum SharedStorageRemoveOutcome {
+  REMOVED
+  REGISTRATION_CHANGED
+  UNCONFIRMED
 }
 
 union SkillCatalog = SkillCatalogReady | SkillCatalogUnready

@@ -14,7 +14,8 @@
     [harnessHealth(since: String, until: String) : HarnessHealthSnapshot!],
     [tasks : TasksResult!], and [patchbay : PatchbaySnapshot!]) and [Mutation]
     ([savePatch], [deletePatch], [saveKeeperGroup], [deleteKeeperGroup],
-    [setKeeperGroup], [changeSharedStorageGrant]), built with closed-sum enums and unions (no
+    [setKeeperGroup], [changeSharedStorageGrant], [changeSharedStorageAddonGrant],
+    [registerSharedStoragePreset], [removeSharedStorage]), built with closed-sum enums and unions (no
     payload-carrying enum types, no flat status strings). Mutations are
     rejected whenever [~allow_mutations:false] (GET requests).
 
@@ -229,8 +230,11 @@ val handle_query :
     [Mutation.changeSharedStorageGrant] or a [KeeperToolApproval] node fail
     closed with a GraphQL error. [Query.sharedStorage] still answers saved
     grants to an administrator, with every Keeper identity unverified.
-    [Query.sharedStorageAddons] and [Mutation.changeSharedStorageAddonGrant]
-    use operator installations from this workspace independently of Keepers.
+    [Query.sharedStorageAddons], [Query.sharedStoragePresets],
+    [Mutation.changeSharedStorageAddonGrant],
+    [Mutation.registerSharedStoragePreset] and [Mutation.removeSharedStorage]
+    operate on workspace installations and server-approved host presets
+    independently of Keepers.
     [board_reader] is the caller's Board reader;
     when it is omitted, queries selecting [Query.boardHearths] fail closed with
     a GraphQL error.

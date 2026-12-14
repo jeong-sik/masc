@@ -54,7 +54,49 @@ val set :
   (unit, error) result
 
 val remove : base_path:string -> name:string -> (unit, error) result
+val remove_checked :
+  base_path:string -> name:string -> expected_revision:string ->
+  (unit, error) result
 val list : base_path:string -> (folder list, error) result
+
+type provider =
+  | Local
+  | Icloud
+  | Dropbox
+  | Google_drive
+  | Onedrive
+
+type preset = private
+  { id : string
+  ; provider : provider
+  ; account_label : string option
+  ; default_name : string
+  ; target_path : string
+  ; directory_exists : bool
+  ; registered_name : string option
+  ; default_name_taken : bool
+  }
+
+type register_error =
+  | Already_registered
+  | Preset_unavailable
+  | Invalid_subfolder
+  | Storage of error
+
+(** Discover operator-owned local and cloud-sync preset locations without
+    creating any directory or registry state. Only roots owned by the server
+    user without group/other write access or symlink indirection are returned. *)
+val presets :
+  ?home_dir:string -> base_path:string -> unit -> (preset list, error) result
+
+(** Register a server-approved preset folder (or one verified single-segment
+    subfolder inside it) as an unassigned shared folder. Creates the dedicated
+    MASC folder with mode [0700] when absent and refuses to overwrite an
+    existing registration name. *)
+val register_preset :
+  ?home_dir:string -> ?name:string -> ?subfolder:string ->
+  base_path:string -> preset_id:string -> unit ->
+  (unit, register_error) result
 
 (** Read the persisted Keeper identity without creating or repairing it. *)
 val current_uid : base_path:string -> Keeper_id.Keeper_name.t -> Keeper_id.Uid.t option

@@ -108,6 +108,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "sharedStorage", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageCandidates", Holds Masc_domain.CanAdmin)
   ; ("Query", "sharedStorageAddons", Holds Masc_domain.CanAdmin)
+  ; ("Query", "sharedStoragePresets", Holds Masc_domain.CanAdmin)
   ; ("Query", "toolQuality", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperEfficiency", Holds Masc_domain.CanReadState)
   ; ("Query", "keeperCosts", Holds Masc_domain.CanReadState)
@@ -156,6 +157,8 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Mutation", "generateLaneCover", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "changeSharedStorageGrant", Holds Masc_domain.CanAdmin)
   ; ("Mutation", "changeSharedStorageAddonGrant", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "registerSharedStoragePreset", Holds Masc_domain.CanAdmin)
+  ; ("Mutation", "removeSharedStorage", Holds Masc_domain.CanAdmin)
   ]
 
 (* ------------------------------------------------------------------------- *)

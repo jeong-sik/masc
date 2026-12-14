@@ -4,10 +4,17 @@ module References = Set.Make (String)
 type reader =
   { base_path : string
   ; keeper_name : string
+  ; backlog : (Masc_domain.backlog, string) result Lazy.t
   ; mutable meta : (Keeper_meta_contract.keeper_meta option, string) result option
   }
 
-let reader ~base_path ~keeper_name = { base_path; keeper_name; meta = None }
+let reader ~base_path ~keeper_name =
+  let backlog = lazy (Workspace_backlog.read_backlog_r (Workspace.default_config base_path)) in
+  { base_path; keeper_name; backlog; meta = None }
+
+let with_meta ~(config : Workspace.config) ~keeper_name meta =
+  let backlog = lazy (Workspace_backlog.read_backlog_r config) in
+  { base_path=config.base_path; keeper_name; backlog; meta=Some (Ok (Some meta)) }
 
 (* Queue observers do not run through the Owner's profile refresh. Resolve
    the effective TOML aliases here rather than using its cached projection. *)
@@ -23,22 +30,42 @@ let effective_meta reader =
     reader.meta <- Some result;
     result
 
-let can_project reader (stimulus : Keeper_event_queue.stimulus) =
-  match stimulus.payload with
-  | Keeper_event_queue.Board_routing_pending _ -> false
-  | Keeper_event_queue.Board_signal _ | Board_attention _ ->
-    (match effective_meta reader with
-     | Ok (Some meta) -> Keeper_board_audience.can_project_queued_stimulus ~meta stimulus
-     | Ok None | Error _ -> false)
-  | Keeper_event_queue.Bootstrap | Fusion_completed _ | Schedule_due _
-  | Connector_attention _ | Hitl_resolved _ | Ask_answered _
-  | Completion_authority_rejected _ | Task_outcome _ | Task_cancelled _
-  | Workspace_message _ | Delegate_completed _ | Composition_completed _
-  | Tool_result_ready _ | Owned_job_completed _ -> true
-
 type withheld =
   | Board_source_unreadable
   | Event_source_undecodable
+  | Invalid_verdict
+  | Superseded_rejection
+  | Rejection_authority_unavailable
+
+let rejection reader (row : Keeper_event_queue.completion_authority_rejection) =
+  let module Outbox = Workspace_task_rejection_outbox in
+  match Result.bind (Lazy.force reader.backlog) (fun backlog ->
+    Outbox.standing_in_backlog backlog
+      ~task_id:row.car_task_id ~verification_id:row.car_verification_id
+      ~producer:reader.keeper_name ~reason:row.car_reason ~authority:row.car_authority)
+  with
+  | Ok Current -> Ok ()
+  | Ok Obsolete -> Error Superseded_rejection
+  | Error _ -> Error Rejection_authority_unavailable
+
+let check reader (stimulus : Keeper_event_queue.stimulus) =
+  let open Result.Syntax in
+  let* () = Keeper_verdict_input.check stimulus |> Result.map_error (fun _ -> Invalid_verdict) in
+  match stimulus.payload with
+  | Keeper_event_queue.Completion_authority_rejected row -> rejection reader row
+  | Board_routing_pending _ -> Error Board_source_unreadable
+  | Board_signal _ | Board_attention _ ->
+    (match effective_meta reader with
+     | Ok (Some meta) when Keeper_board_audience.can_project_queued_stimulus ~meta stimulus ->
+       Ok ()
+     | Ok (Some _) | Ok None | Error _ -> Error Board_source_unreadable)
+  | Bootstrap | Fusion_completed _ | Schedule_due _
+  | Connector_attention _ | Hitl_resolved _ | Ask_answered _
+  | Task_outcome _ | Task_cancelled _
+  | Workspace_message _ | Delegate_completed _ | Composition_completed _
+  | Tool_result_ready _ | Owned_job_completed _ -> Ok ()
+
+let can_project reader stimulus = Result.is_ok (check reader stimulus)
 
 let shown reader (snapshot : Context.snapshot) =
   let sources, withheld =
@@ -48,9 +75,9 @@ let shown reader (snapshot : Context.snapshot) =
          | None -> source :: sources, withheld
          | Some (Error _) -> sources, Event_source_undecodable :: withheld
          | Some (Ok stimulus) ->
-           if can_project reader stimulus
-           then source :: sources, withheld
-           else sources, Board_source_unreadable :: withheld)
+           (match check reader stimulus with
+            | Ok () -> source :: sources, withheld
+            | Error reason -> sources, reason :: withheld))
       ([], [])
       snapshot.sources
   in

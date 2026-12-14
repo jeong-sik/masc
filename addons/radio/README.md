@@ -1041,16 +1041,10 @@ This includes a local connection refusal. The payload contains the kind and
 channel. Connect a recipient to this output in Patchbay.
 
 A timeout or missing receipt leaves the result uncertain, even if the next
-connection fails. Older pending invitations also lack proof of non-delivery.
-In these cases the station waits for the original output.
+connection fails. In this case the station waits for the original output.
 Reconnect it before the reply deadline to retry the same delivery. An assigned
 `return-<keeper>` output can still reach the guest at airtime if it remains
 connected. The guest can also check `radio_inbox` for the live question.
-
-The station reserves a new private invitation before its first delivery.
-Older workers leave reservations untouched. If you roll back while one is
-waiting, restart an updated worker before the guest's deadline so it can
-resume the invitation, even when the question has already started.
 A prepared answer can be retracted, and it cannot play after a failed,
 cancelled or skipped question. If a question is skipped or a guest retracts
 an unplayed answer, the station drops queued follow-ups that depended on
@@ -1152,6 +1146,8 @@ cable and the same ID across worker replacement. If only the assigned
 outputs disappear, a prepared invitation that has never left the station
 can be replaced by a new shared cue at airtime. See `signals.return_binding`
 for a selected return cable. A null value uses `signals.binding`.
+`signals.reserved` is 1 for a prepared invitation that no attempt has handed
+to the transport. Only such a row can move to the shared cue.
 
 While Patchbay is slow the station can wait for receipts on up to eight
 different destinations. Each destination has only one outstanding delivery.

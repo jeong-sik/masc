@@ -65,21 +65,10 @@ let commit_pending commit = function
   | None -> Ok Superseded
   | Some backlog -> Result.map (fun receipt -> Published receipt) (commit backlog)
 
-let under_lock config f =
-  Workspace_utils_ops.with_file_lock_r config
-    (Workspace_backlog.backlog_lock_path config) f
-  |> function
-  | Ok result -> result
-  | Error error -> Error (D.masc_error_to_string error)
-
 let deliver_if_pending config ~item ~deliver =
-  under_lock config (fun () ->
-    Workspace_utils_ops.commit_under_held_lease config
-      (Workspace_backlog.backlog_lock_path config) (fun () ->
-        Result.bind (read_pending config item) (commit_pending (fun _ -> deliver ())))
-    |> function
-    | Ok result -> result
-    | Error refusal -> Error (Workspace_utils_ops.lease_commit_refusal_to_string refusal))
+  Workspace_verdict_source.publish config
+    ~inspect:(fun () -> read_pending config item)
+    ~commit:(commit_pending (fun _ -> deliver ()))
 
 type delivery =
   | Queued
@@ -90,7 +79,7 @@ type acknowledgement = Acknowledged | Already_retired
 let acknowledge config ~item ~delivery =
   let module Confirm = Workspace_task_lifecycle_laws.VerdictConfirmation in
   let open Result.Syntax in
-  let* result = under_lock config (fun () ->
+  let* result = Workspace_verdict_source.under_lock config (fun () ->
     let* source = read_pending config item in
     commit_pending (fun (backlog : D.backlog) ->
       let* evidence =

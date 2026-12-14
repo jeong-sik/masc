@@ -26,7 +26,6 @@ import {
   decodeKeeperLinkedTasks,
   decodeKeeperMemoryFacts,
   decodeKeeperRoster,
-  decodeKeeperToolStats,
   decodeToolApprovalModes,
   enqueueKeeperChat,
   fetchKeeperChatHistoryPageApi,
@@ -4098,19 +4097,8 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       if (url.includes('/tool-calls')) {
         return json({ keeper: 'code-reviewer-sister', count: 1, health: 'ok', entries: [{ ts: 100, record_kind: 'tool_call', keeper: 'code-reviewer-sister', tool: 'rg', duration_ms: 18, wire_outcome: 'ok', disposition: 'completed', input: {}, output: {} }] })
       }
-      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) {
-        return json({
-          data: {
-            keeperToolStats: {
-              keeper: 'code-reviewer-sister',
-              windowHours: 24,
-              totalEntries: 1,
-              health: 'ok',
-              staleReason: null,
-              tools: [{ name: 'rg', callCount: 1, successCount: 1, failureCount: 0, avgDurationMs: 18, p95DurationMs: 18 }],
-            },
-          },
-        })
+      if (url.includes('/tool-stats')) {
+        return json({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [{ name: 'rg', call_count: 1, success_count: 1, failure_count: 0, avg_duration_ms: 18, p95_duration_ms: 18 }] })
       }
       if (url.includes('/operator-note')) {
         if (init?.method === 'POST') {
@@ -4187,13 +4175,6 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
                 lifecycle: { __typename: 'TaskInProgress', assignee: keeper },
               }],
             },
-          },
-        })
-      }
-      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) {
-        return json({
-          data: {
-            keeperToolStats: { keeper, windowHours: 24, totalEntries: 0, health: 'ok', staleReason: null, tools: [] },
           },
         })
       }
@@ -4487,19 +4468,10 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const gap = { stale_reason: 'trajectory append failed' }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) return Response.json({
-        data: {
-          keeperToolStats: {
-            keeper: 'hermes',
-            windowHours: 24,
-            health: 'coverage_gap',
-            staleReason: gap.stale_reason,
-            totalEntries: Number(withRows),
-            tools: withRows
-              ? [{ name: 'retained-stat', callCount: 1, successCount: 1, failureCount: 0, avgDurationMs: 10, p95DurationMs: 10 }]
-              : [],
-          },
-        },
+      if (url.includes('/tool-stats')) return Response.json({
+        health: 'coverage_gap', stale_reason: gap.stale_reason, coverage_gaps: [gap],
+        total_entries: Number(withRows), tools: withRows ? [{ name: 'retained-stat', call_count: 1 }] : [],
+        projection_diagnostics: { cache_state: 'stale', stale_reason: 'cached observation' },
       })
       if (url.includes('/tool-calls')) return Response.json({
         health: 'coverage_gap', stale_reason: 'IO row was dropped', coverage_gaps: [{ stale_reason: 'IO row was dropped' }],
@@ -4511,6 +4483,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const stats = view.getByRole('region', { name: '도구 호출 통계' })
     const calls = view.getByRole('region', { name: '도구 호출 내역' })
     await waitFor(() => expect(stats.textContent).toContain(gap.stale_reason))
+    expect(stats.textContent).toContain('cached observation')
     expect(calls.textContent).toContain('IO row was dropped')
     if (withRows) {
       expect(stats.textContent).toContain('retained-stat')
@@ -4523,21 +4496,12 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     }
   })
 
-  it('distinguishes a stale empty stats read from a fresh empty calls source', async () => {
+  it('distinguishes a retained empty stats projection from a fresh empty calls source', async () => {
     const empty = { health: 'empty', stale_reason: 'no_entries', coverage_gaps: [] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) return Response.json({
-        data: {
-          keeperToolStats: {
-            keeper: 'hermes',
-            windowHours: 24,
-            health: 'stale',
-            staleReason: 'refresh interrupted',
-            totalEntries: 0,
-            tools: [],
-          },
-        },
+      if (url.includes('/tool-stats')) return Response.json({
+        ...empty, total_entries: 0, tools: [], projection_diagnostics: { cache_state: 'stale', stale_reason: 'refresh interrupted' },
       })
       if (url.includes('/tool-calls')) return Response.json({ ...empty, count: 0, entries: [] })
       return Response.json({}, { status: 404 })
@@ -4554,18 +4518,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
     const history = { health: 'ok', stale_reason: null, coverage_gaps: [{ stale_reason: 'recovered append error' }] }
     vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
       const url = String(input)
-      if (url.includes('/graphql') && url.includes('KeepersApiToolStatsQuery')) return Response.json({
-        data: {
-          keeperToolStats: {
-            keeper: 'hermes',
-            windowHours: 24,
-            health: 'ok',
-            staleReason: null,
-            totalEntries: 1,
-            tools: [{ name: 'rg', callCount: 1, successCount: 1, failureCount: 0, avgDurationMs: 10, p95DurationMs: 10 }],
-          },
-        },
-      })
+      if (url.includes('/tool-stats')) return Response.json({ ...history, total_entries: 1, tools: [{ name: 'rg', call_count: 1 }] })
       if (url.includes('/tool-calls')) return Response.json({ ...history, count: 1, entries: [{ ts: 1, tool: 'rg' }] })
       return Response.json({}, { status: 404 })
     })
@@ -7718,17 +7671,7 @@ describe('Keepers Workspace — Interactive DOM & API Flows', () => {
       restoreError: null,
     }).ok).toBe(false)
 
-    // 2. decodeKeeperToolStats
-    expect(decodeKeeperToolStats({
-      keeper: 'other-keeper',
-      windowHours: 24,
-      totalEntries: 0,
-      health: 'healthy',
-      staleReason: null,
-      tools: [],
-    }, 'luna', 24).ok).toBe(false)
-
-    // 3. decodeKeeperLinkedTasks
+    // 2. decodeKeeperLinkedTasks
     const unknownUnion = decodeKeeperLinkedTasks({ __typename: '%other' }, 'luna')
     expect(unknownUnion.ok).toBe(false)
     if (!unknownUnion.ok) expect(unknownUnion.error.kind).toBe('decode')

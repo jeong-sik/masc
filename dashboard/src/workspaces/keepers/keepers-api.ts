@@ -8,10 +8,6 @@ import type {
   KeepersApiToolApprovalModesQuery,
   KeepersApiToolApprovalModesQuery$data,
 } from '../../__generated__/KeepersApiToolApprovalModesQuery.graphql'
-import type {
-  KeepersApiToolStatsQuery,
-  KeepersApiToolStatsQuery$data,
-} from '../../__generated__/KeepersApiToolStatsQuery.graphql'
 import { DEFAULT_GET_TIMEOUT_MS } from '../../config/constants'
 import type { KeeperActivationMode } from '../../lib/keeper-activation-mode'
 import { keeperGroupName } from '../../lib/keeper-group'
@@ -2999,70 +2995,32 @@ export function fetchKeeperToolCallsApi(
   )
 }
 
-const keepersApiToolStatsQuery = graphql`
-  query KeepersApiToolStatsQuery($keeper: String!, $windowHours: Int) {
-    keeperToolStats(keeper: $keeper, windowHours: $windowHours) {
-      keeper
-      windowHours
-      totalEntries
-      health
-      staleReason
-      tools {
-        name
-        callCount
-        successCount
-        failureCount
-        avgDurationMs
-        p95DurationMs
-      }
-    }
-  }
-`
-
-export function decodeKeeperToolStats(
-  raw: KeepersApiToolStatsQuery$data['keeperToolStats'],
-  keeper: string,
-  windowHours: number,
-): Result<KeeperToolStatsData, string> {
-  if (!isRecord(raw) || !Array.isArray(raw.tools)) {
-    return err('도구 통계 응답에 tools가 없습니다.')
-  }
-  const reportedKeeper = asStr(raw.keeper)
-  if (reportedKeeper !== null && reportedKeeper !== keeper) {
-    return err('요청한 키퍼와 도구 통계의 소유자가 다릅니다.')
-  }
-  const tools = raw.tools.filter(isRecord).map((t) => ({
-    name: asStr(t.name) ?? 'unknown',
-    call_count: asNum(t.callCount) ?? 0,
-    success_count: asNum(t.successCount) ?? 0,
-    failure_count: asNum(t.failureCount) ?? 0,
-    avg_duration_ms: asNum(t.avgDurationMs) ?? 0,
-    p95_duration_ms: asNum(t.p95DurationMs) ?? 0,
-  }))
-  return ok({
-    keeper: reportedKeeper ?? keeper,
-    window_hours: asNum(raw.windowHours) ?? windowHours,
-    total_entries: asNum(raw.totalEntries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
-    health: asStr(raw.health) ?? 'unknown',
-    stale_reason: asStr(raw.staleReason),
-    retained: null,
-    tools,
-  })
-}
-
-export async function fetchKeeperToolStatsApi(
-  keeper: string,
-  windowHours = 24,
-  signal?: AbortSignal,
-): Promise<Result<KeeperToolStatsData, ApiError>> {
-  const res = await fetchRelayQuery<KeepersApiToolStatsQuery>(
-    keepersApiToolStatsQuery,
-    { keeper, windowHours },
-    { signal },
+export function fetchKeeperToolStatsApi(keeper: string, windowHours = 24, signal?: AbortSignal): Promise<Result<KeeperToolStatsData, ApiError>> {
+  return apiGet<KeeperToolStatsData>(
+    `/api/v1/keepers/${encodeURIComponent(keeper)}/tool-stats?window_hours=${windowHours}`,
+    {
+      signal,
+      decode: (raw) => {
+        if (!isRecord(raw) || !Array.isArray(raw.tools)) throw new Error('도구 통계 응답에 tools가 없습니다.')
+        const rec = raw
+        const tools = raw.tools.filter(isRecord).map((t) => ({
+          name: asStr(t.name) ?? 'unknown',
+          call_count: asNum(t.call_count) ?? 0,
+          success_count: asNum(t.success_count) ?? 0,
+          failure_count: asNum(t.failure_count) ?? 0,
+          avg_duration_ms: asNum(t.avg_duration_ms) ?? 0,
+          p95_duration_ms: asNum(t.p95_duration_ms) ?? 0,
+        }))
+        return {
+          keeper: asStr(rec.keeper) ?? keeper,
+          window_hours: asNum(rec.window_hours) ?? windowHours,
+          total_entries: asNum(rec.total_entries) ?? tools.reduce((total, tool) => total + tool.call_count, 0),
+          ...decodeToolSource(rec),
+          tools,
+        }
+      },
+    },
   )
-  if (!res.ok) return res
-  const decoded = decodeKeeperToolStats(res.value.keeperToolStats, keeper, windowHours)
-  return decoded.ok ? decoded : err(relayDecodeFailed(decoded.error))
 }
 
 export function fetchKeeperProviderInputApi(

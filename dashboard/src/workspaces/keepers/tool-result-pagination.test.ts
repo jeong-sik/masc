@@ -1319,19 +1319,8 @@ describe('KeeperToolCallInspector & Work/Debug Companion QuickPeekDrawer Wiring'
       }
       const parsed = new URL(url, 'http://localhost')
       const op = parsed.pathname === '/graphql' ? parsed.searchParams.get('operationName') : null
-      if (op === 'KeepersApiToolStatsQuery') {
-        return jsonResponse({
-          data: {
-            keeperToolStats: {
-              keeper: 'code-reviewer-sister',
-              windowHours: 24,
-              totalEntries: 1,
-              health: 'ok',
-              staleReason: null,
-              tools: [],
-            },
-          },
-        })
+      if (url.includes('/tool-stats')) {
+        return jsonResponse({ keeper: 'code-reviewer-sister', window_hours: 24, total_entries: 1, tools: [] })
       }
       if (url.includes('/operator-note')) {
         return jsonResponse({ keeper: 'code-reviewer-sister', pending: false, note: { text: '' } })

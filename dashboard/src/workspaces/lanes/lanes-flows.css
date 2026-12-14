@@ -181,14 +181,17 @@
 }
 
 .ln-flow-hop[data-state="standby"],
+.ln-flow-hop[data-state="unknown"],
 .ln-flow-hop[data-state="off"] { color: var(--fg-3); }
 .ln-flow-hop[data-state="live"] { color: var(--info-fg, var(--fg-1)); }
 .ln-flow-hop[data-state="silent"],
-.ln-flow-hop[data-state="stalled"] { color: var(--warn-fg); }
+.ln-flow-hop[data-state="undelivered"] { color: var(--warn-fg); }
 .ln-flow-hop[data-state="blocked"] { color: var(--err-fg, var(--warn-fg)); }
 
 .ln-flow-hop[data-state="standby"] .ln-flow-hop-shaft,
+.ln-flow-hop[data-state="unknown"] .ln-flow-hop-shaft,
 .ln-flow-hop[data-state="silent"] .ln-flow-hop-shaft,
+.ln-flow-hop[data-state="undelivered"] .ln-flow-hop-shaft,
 .ln-flow-hop[data-state="blocked"] .ln-flow-hop-shaft { border-top-style: dashed; }
 
 /* Two stages no cable joins: a divider, so the next stage does not read as part of this one. */
@@ -260,7 +263,7 @@ button.ln-flow-station:hover .ln-flow-station-name { text-decoration: underline;
 .ln-flow-side[data-state="warm"] { color: var(--fg-2); }
 .ln-flow-side[data-state="live"] { color: var(--info-fg, var(--fg-1)); }
 .ln-flow-side[data-state="silent"],
-.ln-flow-side[data-state="stalled"],
+.ln-flow-side[data-state="undelivered"],
 .ln-flow-side[data-kind="unplaced"] { color: var(--warn-fg); }
 .ln-flow-side[data-state="blocked"] { color: var(--err-fg, var(--warn-fg)); }
 

@@ -7,7 +7,7 @@ import { PULSE_HOP_DURATION_MS, traceCablePulse, type SignalWave } from './patch
 
 const direct: PatchbayCable = {
   id: 'work.git', fromJack: 'addon:ops/source.out.git_watch', toJack: 'keeper:a.in.inbox',
-  wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null, lastFiredAt: null,
+  wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastFiredAt: null,
 }
 const wildcard = { ...direct, id: 'work_git', fromJack: 'addon:ops/source.out.all', toJack: 'keeper:b.in.inbox' }
 const next = { ...direct, id: 'reply', fromJack: 'keeper:a.out.turn_closed', toJack: 'keeper:c.in.inbox' }
@@ -67,20 +67,25 @@ describe('observed Patchbay activity', () => {
     expect(activity().byCable.size).toBe(0)
   })
 
-  it('observes tied and delayed dispatches, without replaying holds or applying a quiet period', () => {
+  it('observes tied dispatches, without painting a missed delivery, a newest delivery that moved back or a quiet period', () => {
     const { read, activity, unmount } = watch(saved(direct))
-    const hold = { ...direct, lastDigest: 'armed' }
-    read({ patch: saved(hold) })
+    const missed = { ...direct, undelivered: [{ reason: 'keeper_absent' as const, lastAt: 11 }] }
+    read({ patch: saved(missed) })
     expect(activity().byCable.size).toBe(0)
     const keys = new Set<string>()
-    for (const [at, digest, subject] of [[12, 'a', 'k'], [12, 'b', 'k'], [12, 'b', 'q'], [10, 'b', 'q']] as const) {
-      const patch = saved({ ...direct, lastFiredAt: at, lastDigest: digest, lastSubjectKey: subject })
+    for (const [at, subject] of [[12, 'k'], [12, 'q']] as const) {
+      const patch = saved({ ...direct, lastFiredAt: at, lastSubjectKey: subject })
       read({ patch })
       const pulse = activity().byCable.get(direct.id)?.[0]
       expect(pulse?.kind).toBe('observed')
       keys.add(pulse!.key)
     }
-    expect(keys.size).toBe(4)
+    expect(keys.size).toBe(2)
+    act(() => { vi.advanceTimersByTime(PULSE_HOP_DURATION_MS) })
+    for (const [at, subject] of [[12, 'k'], [10, 'q']] as const) {
+      read({ patch: saved({ ...direct, lastFiredAt: at, lastSubjectKey: subject }) })
+      expect(activity().byCable.size).toBe(0)
+    }
     unmount()
     expect(vi.getTimerCount()).toBe(0)
   })
@@ -111,8 +116,10 @@ describe('observed Patchbay activity', () => {
   })
 
   it('preserves a newer snapshot through a late save, without mutating the draft or carrying history onto a new target', () => {
-    const stale = { ...direct, lastFiredAt: 1, lastDigest: 'before' }
-    const latest = { ...direct, lastFiredAt: 2, lastDigest: 'after', lastSubjectKey: 'key' }
+    const stale = { ...direct, lastFiredAt: 1, undelivered: null }
+    const latest = {
+      ...direct, lastFiredAt: 2, lastSubjectKey: 'key', undelivered: [], waiting: { rowCount: 1, oldestAt: 2 },
+    }
     const draft = saved(stale)
     const stored = saved(latest)
     expect(cablesWithActivity(draft.cables, stored.cables)).toEqual([latest])
@@ -128,7 +135,7 @@ describe('observed Patchbay activity', () => {
     expect(activity().byCable.size).toBe(0)
     const changed = { ...stale, toJack: 'keeper:b.in.inbox' }
     const rewire = recordSavedPatch([stored], saved(changed))[0]!
-    expect(rewire.cables[0]).toMatchObject({ lastFiredAt: null, lastDigest: null, lastSubjectKey: null })
+    expect(rewire.cables[0]).toMatchObject({ lastFiredAt: null, lastSubjectKey: null, undelivered: undefined })
     read({ patch: rewire })
     expect(activity().byCable.size).toBe(0)
   })

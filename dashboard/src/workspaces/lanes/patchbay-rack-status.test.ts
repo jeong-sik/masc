@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   cableFlowStateLabel,
+  newestUndelivered,
   type CableFlowState,
   type PatchbayCable,
   type PatchbayGroup,
+  type PatchbayUndelivered,
   type PatchbayUtility,
 } from './patchbay-model'
 import {
@@ -12,6 +14,7 @@ import {
   drawnCableState,
   drawnCableStates,
   jackRingsFor,
+  LAST_PASS_UNKNOWN,
   patchListLine,
   patchStatusSentence,
   readPatchStatus,
@@ -30,13 +33,12 @@ function cable(id: string, fromJack: string, toJack: string, extra: Partial<Patc
     whenFilter: 'any',
     excludeActor: false,
     gate: null,
-    lastDigest: null,
     ...extra,
   }
 }
 
 function gateUtility(id: string, gate: string): PatchbayUtility {
-  return { id, kind: 'GATE', slots: [], gate, branches: [], joinProgress: [] }
+  return { id, kind: 'GATE', gate, branches: [] }
 }
 
 function group(id: string, name: string, statuses: readonly ('IDLE' | 'BUSY')[]): PatchbayGroup {
@@ -47,8 +49,6 @@ function group(id: string, name: string, statuses: readonly ('IDLE' | 'BUSY')[])
     instructions: '',
     goals: [],
     members: statuses.map((status, i) => ({ name: `${id}-${i}`, status })),
-    inboxDepth: 0,
-    inboxItems: [],
     outJacks: [],
   }
 }
@@ -56,7 +56,7 @@ function group(id: string, name: string, statuses: readonly ('IDLE' | 'BUSY')[])
 const REVIEWERS_BUSY = [group('reviewers', '리뷰어', ['BUSY'])]
 
 function drawContext(utilities: readonly PatchbayUtility[] = []): CableDrawContext {
-  return { utilities, gateContext: { groups: REVIEWERS_BUSY }, groups: REVIEWERS_BUSY, nowSec: NOW, producedByJack: new Map() }
+  return { utilities, gateContext: { groups: REVIEWERS_BUSY }, nowSec: NOW, producedByJack: new Map() }
 }
 
 function statusOf(
@@ -78,11 +78,10 @@ function statusOf(
 // The shape of 「WKBL 넘겨주기」: one domain port wired to three Keepers.
 const HANDOFF = [
   cable('c1', 'domain:verifier.out.verdict_approved', 'keeper:wkbl-data.in.inbox', { lastFiredAt: NOW - 30, lastSubjectKey: 'task-1' }),
-  cable('c2', 'domain:verifier.out.verdict_approved', 'keeper:wkbl-front.in.inbox', { lastFiredAt: NOW - 600, lastDigest: 'd2' }),
+  cable('c2', 'domain:verifier.out.verdict_approved', 'keeper:wkbl-front.in.inbox', { lastFiredAt: NOW - 600 }),
   cable('c3', 'domain:verifier.out.verdict_approved', 'keeper:wkbl-web-leader.in.inbox'),
 ]
 const GATED = cable('gated', 'utility:g.out.fire', 'keeper:a.in.inbox', { lastSubjectKey: 'task-4' })
-const STALL = cable('stall', 'keeper:a.out.stalled', 'group:reviewers.in.dispatch_one', { lastDigest: 's' })
 const CLOSED_GATE = [gateUtility('g', 'group_has_idle:reviewers')]
 
 describe('cableGateExpr', () => {
@@ -105,9 +104,8 @@ describe('drawnCableState', () => {
       .toEqual([['c1', 'live'], ['c2', 'warm'], ['c3', 'standby']])
   })
 
-  it('draws a cable leaving a closed GATE as blocked and a stall alert with a record as stalled', () => {
+  it('draws a cable leaving a closed GATE as blocked', () => {
     expect(drawnCableState(GATED, drawContext(CLOSED_GATE), false)).toMatchObject({ kind: 'gate', gateState: 'closed', flowState: 'blocked' })
-    expect(drawnCableState(STALL, drawContext(), false).flowState).toBe('stalled')
   })
 
   it('draws a cable with a new dispatch as live', () => {
@@ -121,12 +119,10 @@ describe('chipFlowState', () => {
     ['warm', 'warm'],
     ['standby', 'standby'],
     ['blocked', 'blocked'],
-    ['stalled', 'stalled'],
   ])
 
   it('lets a stop speak before a signal, and a signal before history', () => {
     expect(chipFlowState(['live', 'blocked'], states)).toBe('blocked')
-    expect(chipFlowState(['live', 'stalled'], states)).toBe('stalled')
     expect(chipFlowState(['warm', 'live'], states)).toBe('live')
     expect(chipFlowState(['standby', 'warm'], states)).toBe('warm')
   })
@@ -137,8 +133,8 @@ describe('chipFlowState', () => {
   })
 
   it('names each state with the overlay label', () => {
-    expect((['live', 'warm', 'standby', 'blocked', 'stalled'] as const).map(cableFlowStateLabel))
-      .toEqual(['최근 활동', '통과 이력', '첫 신호 대기', '차단됨', '정체'])
+    expect((['live', 'warm', 'standby', 'blocked'] as const).map(cableFlowStateLabel))
+      .toEqual(['최근 활동', '통과 이력', '첫 신호 대기', '차단됨'])
   })
 })
 
@@ -155,18 +151,66 @@ describe('readPatchStatus', () => {
     expect(parts.enabled).toBe(false)
   })
 
-  it('says the time is unknown when cables passed but none kept a time', () => {
-    expect(readPatchStatus(statusOf([STALL])).lastPass).toBe('마지막 통과 시각 모름')
-  })
-
-  it('counts a closed gate as 차단 with its cable and condition, and not a stall alert', () => {
-    const parts = readPatchStatus(statusOf([STALL, GATED], { utilities: CLOSED_GATE }))
+  it('counts a closed gate as 차단 with its cable and condition', () => {
+    const parts = readPatchStatus(statusOf([GATED], { utilities: CLOSED_GATE }))
     expect(parts.blockedCount).toBe(1)
     expect(parts.blocked).toMatch(/^차단 1 \(.+ → .+: 통과 조건 닫힘: 리뷰어에 쉬는 Keeper 있을 때\)$/)
   })
 
   it('counts a newly observed dispatch as recent activity', () => {
     expect(readPatchStatus(statusOf(HANDOFF, { observed: new Set(['c3']) })).flowing).toBe('최근 활동 2')
+  })
+})
+
+describe('a cable whose newest event was not delivered', () => {
+  // The passage record says the group had no member to take an event a minute ago.
+  const NO_MEMBER: readonly PatchbayUndelivered[] = [{ reason: 'no_group_member', lastAt: NOW - 60 }]
+  const HELD = cable('held', 'domain:tasks.out.task_submitted', 'group:g.in.dispatch_one', {
+    lastFiredAt: NOW - 600,
+    undelivered: NO_MEMBER,
+  })
+  // The same line on a cable that has delivered since.
+  const SINCE = cable('since', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox', {
+    lastFiredAt: NOW - 30,
+    undelivered: NO_MEMBER,
+  })
+
+  it('is drawn 전하지 않음 and counted in the 상태 sentence, until a delivery is newer', () => {
+    const cables = [HELD, SINCE]
+    const states = drawnCableStates(cables, drawContext(), new Set())
+    expect([...states.entries()]).toEqual([['held', 'undelivered'], ['since', 'live']])
+    expect(patchStatusSentence(readPatchStatus({ ...statusOf(cables), states })))
+      .toBe('켜짐 · 마지막 통과 30초 전 · 최근 활동 1 · 전하지 않음 1')
+    expect(chipFlowState(['held', 'since'], states)).toBe('undelivered')
+  })
+
+  it('keeps the newest event’s reasons until a delivery is newer', () => {
+    expect(newestUndelivered(HELD)).toEqual(NO_MEMBER)
+    expect(newestUndelivered(SINCE)).toEqual([])
+  })
+})
+
+describe('a cable a closed condition held', () => {
+  const SHUT_LINES: readonly PatchbayUndelivered[] = [{ reason: 'gate_shut', lastAt: NOW - 60 }]
+  const SHUT = cable('shut', 'domain:tasks.out.task_submitted', 'utility:g.in.trigger', { undelivered: SHUT_LINES })
+
+  it('is neither drawn nor counted as 전하지 않음, and its record still names the condition', () => {
+    const states = drawnCableStates([SHUT], drawContext(), new Set())
+    expect(states.get('shut')).toBe('standby')
+    expect(readPatchStatus({ ...statusOf([SHUT]), states }).undelivered).toBeNull()
+    expect(newestUndelivered(SHUT)).toEqual(SHUT_LINES)
+  })
+})
+
+describe('a cable whose passage record the server could not read', () => {
+  // The server sends no passage for a saved cable only when it could not read the record.
+  const UNREAD = cable('unread', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox', { lastFiredAt: null, undelivered: null })
+
+  it('is drawn unknown, not waiting for a first signal, and leaves the last pass unknown', () => {
+    const states = drawnCableStates([UNREAD], drawContext(), new Set())
+    expect(states.get('unread')).toBe('unknown')
+    expect(newestUndelivered(UNREAD)).toBeNull()
+    expect(readPatchStatus({ ...statusOf([UNREAD]), states }).lastPass).toBe(LAST_PASS_UNKNOWN)
   })
 })
 
@@ -209,11 +253,6 @@ describe('a cable from a jack nothing rings', () => {
     ])
   })
 
-  it('keeps its history when a signal did pass it once', () => {
-    const passed = cable('s2', 'group:reviewers.out.artifact_published', 'keeper:a.in.inbox', { lastDigest: 'd1' })
-    expect(drawnCableState(passed, silentContext(), false).flowState).toBe('warm')
-  })
-
   it('is counted in the 상태 sentence, and a chip with it says so before a signal now', () => {
     const cables = [SILENT, cable('r1', 'domain:tasks.out.task_submitted', 'keeper:a.in.inbox', { lastFiredAt: NOW - 10 })]
     const states = drawnCableStates(cables, silentContext(), new Set())
@@ -230,13 +269,17 @@ describe('a patch in the patch list', () => {
       power: '켜짐',
       lastPass: '마지막 통과 3분 전',
       flowing: '최근 활동 1',
+      undelivered: '전하지 않음 1',
       blocked: '차단 2 (작업 제출 → reviewers: 승인 대기 없을 때)',
       silent: '울리지 않음 1',
       flowingCount: 1,
       blockedCount: 2,
     }
-    expect(patchListLine(parts)).toBe('켜짐 · 마지막 통과 3분 전 · 최근 활동 1 · 차단 2 · 울리지 않음 1')
-    expect(patchListLine({ ...parts, enabled: false, power: '꺼짐', flowing: null, blocked: null, blockedCount: 0, silent: null }))
+    expect(patchListLine(parts))
+      .toBe('켜짐 · 마지막 통과 3분 전 · 최근 활동 1 · 전하지 않음 1 · 차단 2 · 울리지 않음 1')
+    expect(patchListLine({
+      ...parts, enabled: false, power: '꺼짐', flowing: null, undelivered: null, blocked: null, blockedCount: 0, silent: null,
+    }))
       .toBe('꺼짐 · 마지막 통과 3분 전')
   })
 })

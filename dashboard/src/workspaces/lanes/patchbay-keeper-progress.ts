@@ -17,7 +17,7 @@ import type { PatchbayMemberStatus } from './patchbay-model'
 import './patchbay-keeper-progress.css'
 
 /** What a chip's dot says. `unknown` draws the dot without a colour. */
-export type KeeperDot = 'busy' | 'idle' | 'warn' | 'unknown'
+export type KeeperDot = 'busy' | 'idle' | 'stopped' | 'warn' | 'unknown'
 
 export function keeperDot(facts: KeeperCardFacts, turn: PatchbayMemberStatus | null): KeeperDot {
   switch (facts.kind) {
@@ -28,8 +28,16 @@ export function keeperDot(facts: KeeperCardFacts, turn: PatchbayMemberStatus | n
       return 'idle'
     case 'unread':
     case 'untold':
-      if (turn === null) return 'unknown'
-      return turn === 'BUSY' ? 'busy' : 'idle'
+      switch (turn) {
+        case null:
+          return 'unknown'
+        case 'BUSY':
+          return 'busy'
+        case 'IDLE':
+          return 'idle'
+        case 'STOPPED':
+          return 'stopped'
+      }
   }
 }
 

@@ -3,13 +3,13 @@
  *
  * `drawnCableState` is the only place a cable's state comes from: the overlay draws it, each chip
  * of 「이 패치가 하는 일」 names it with the overlay's own label, and the 상태 sentence counts it.
- * The server fields behind that state are read by `classifyCableTemporalState` and
- * `cableHasPassed` in the model; when the server's patchbay state changes, those change, and
- * the drawing, the chips and the sentence follow together.
+ * The server fields behind that state are read by `classifyCableTemporalState` in the model;
+ * when the server's patchbay state changes, that changes, and the drawing, the chips and the
+ * sentence follow together.
  */
 
 import {
-  cableHasPassed,
+  cableRecordOf,
   classifyCableSignal,
   classifyCableTemporalState,
   describeCableFlow,
@@ -21,11 +21,11 @@ import {
   type GateEvalContext,
   type PatchbayCable,
   type PatchbayGateState,
-  type PatchbayGroup,
   type PatchbayOutJack,
   type PatchbaySignalKind,
   type PatchbayUtility,
   SILENT_JACK_WORD,
+  UNDELIVERED_WORD,
 } from './patchbay-model'
 
 /** The gate a cable passes: its own, or that of the GATE utility it leaves. Null when nothing gates it. */
@@ -52,7 +52,6 @@ export function cableGateState(
 export interface CableDrawContext {
   readonly utilities: readonly PatchbayUtility[]
   readonly gateContext: GateEvalContext
-  readonly groups: readonly PatchbayGroup[]
   readonly nowSec: number
   /** Whether something rings each out jack the server offers. A jack it does not offer is not in the map. */
   readonly producedByJack: ReadonlyMap<string, boolean>
@@ -71,18 +70,15 @@ export function drawnCableState(cable: PatchbayCable, ctx: CableDrawContext, has
   const flowState = classifyCableTemporalState(cable, kind, gateState, {
     nowSec: ctx.nowSec,
     hasNewDispatch,
-    groups: ctx.groups,
     fromJackSilent: ctx.producedByJack.get(cable.fromJack) === false,
   })
   return { kind, gateState, flowState }
 }
 
-/** The file format includes observers the runtime cannot yet produce.
- * A positive answer from the server takes precedence over these defaults. */
+/** The file format keeps a tool's call port, which the runtime does not produce.
+ * A positive answer from the server takes precedence over this default. */
 export function inactiveOutput(jack: string, produced: ReadonlyMap<string, boolean>): boolean {
-  const parsed = parseOutJack(jack)
-  return (parsed?.port.kind === 'tool_called' || (parsed?.owner.kind === 'domain' && parsed.owner.source === 'board'))
-    && produced.get(jack) !== true
+  return parseOutJack(jack)?.port.kind === 'tool_called' && produced.get(jack) !== true
 }
 
 /**
@@ -111,9 +107,9 @@ export function drawnCableStates(
   return new Map(cables.map((cable) => [cable.id, drawnCableState(cable, ctx, observedIds.has(cable.id)).flowState]))
 }
 
-/** A chip stands for one or more cables. A closed gate speaks first, then a stall alert, then a jack nothing
- *  rings, then a signal now, then history, then waiting. */
-const CHIP_STATE_ORDER: readonly CableFlowState[] = ['blocked', 'stalled', 'silent', 'live', 'warm', 'standby']
+/** A chip stands for one or more cables. A delivery not made speaks first, then a closed gate, then a jack
+ *  nothing rings, then a signal now, then a record the server could not read, then history, then waiting. */
+const CHIP_STATE_ORDER: readonly CableFlowState[] = ['undelivered', 'blocked', 'silent', 'live', 'unknown', 'warm', 'standby']
 
 /** Several cables' states read as one, by the chip's order. No state at all reads as waiting. */
 export function combinedFlowState(states: readonly CableFlowState[]): CableFlowState {
@@ -138,6 +134,8 @@ export interface PatchStatusParts {
   readonly lastPass: string
   /** Null when nothing passes now: a count of zero says nothing the reader needs. */
   readonly flowing: string | null
+  /** Null when no cable is drawn 전하지 않음. */
+  readonly undelivered: string | null
   /** Null when no cable is held. */
   readonly blocked: string | null
   /** Null when every cable's sending jack can ring, or the server does not say. */
@@ -157,9 +155,12 @@ export interface PatchStatusInput {
 
 export const PATCH_STATUS_SEPARATOR = ' · '
 
+/** The last pass when the server could not read the passage record. */
+export const LAST_PASS_UNKNOWN = '마지막 통과 시각 모름'
+
 /** The sentence after 켜짐 or 꺼짐: the rack prints the power word on its own so it can colour it. */
 export function patchStatusTail(parts: PatchStatusParts): string {
-  return [parts.lastPass, parts.flowing, parts.blocked, parts.silent]
+  return [parts.lastPass, parts.flowing, parts.undelivered, parts.blocked, parts.silent]
     .filter((part): part is string => part !== null)
     .join(PATCH_STATUS_SEPARATOR)
 }
@@ -182,32 +183,34 @@ export function chipBlockedReasons(cableIds: readonly string[], input: PatchStat
 }
 
 /** Which count of the sentence a drawn state adds to. */
-function sentenceShareOf(state: CableFlowState): 'flowing' | 'blocked' | 'silent' | 'none' {
+function sentenceShareOf(state: CableFlowState): 'flowing' | 'undelivered' | 'blocked' | 'silent' | 'none' {
   switch (state) {
     case 'live':
       return 'flowing'
+    case 'undelivered':
+      return 'undelivered'
     case 'blocked':
       return 'blocked'
-    case 'stalled':
-      // A stall alert is drawn as its own state. It is not a closed gate, so 차단 does not count it.
-      return 'none'
     case 'silent':
       return 'silent'
     case 'warm':
     case 'standby':
+    case 'unknown':
       return 'none'
   }
 }
 
 /**
- * One patch's line in the patch list: on or off, the last pass, and the cables passing, blocked or
- * from a silent jack. It leaves out why a cable is blocked; the 상태 row says that for the open patch.
+ * One patch's line in the patch list: on or off, the last pass, and the cables passing, not delivering,
+ * blocked or from a silent jack. It leaves out why a cable is blocked; the 상태 row says that for the
+ * open patch.
  */
 export function patchListLine(parts: PatchStatusParts): string {
   return [
     parts.power,
     parts.lastPass,
     parts.flowing,
+    parts.undelivered,
     parts.blockedCount > 0 ? `차단 ${parts.blockedCount}` : null,
     parts.silent,
   ]
@@ -218,27 +221,27 @@ export function patchListLine(parts: PatchStatusParts): string {
 /** The parts of the 상태 sentence, in the order they are read. */
 export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
   let newest: number | null = null
-  let passed = false
+  // A cable whose record the server could not read may have passed later than any time read here.
+  let unread = false
   let flowing = 0
+  let undelivered = 0
   let silent = 0
   const blocked: PatchbayCable[] = []
   for (const cable of input.cables) {
+    if (cableRecordOf(cable).kind === 'unread') unread = true
     if (typeof cable.lastFiredAt === 'number' && Number.isFinite(cable.lastFiredAt)) {
       newest = newest === null ? cable.lastFiredAt : Math.max(newest, cable.lastFiredAt)
     }
-    if (cableHasPassed(cable)) passed = true
     const state = input.states.get(cable.id)
     if (state === undefined) continue
     const share = sentenceShareOf(state)
     if (share === 'flowing') flowing += 1
+    if (share === 'undelivered') undelivered += 1
     if (share === 'blocked') blocked.push(cable)
     if (share === 'silent') silent += 1
   }
 
   const passedAgo = formatRelativeTimeKo(newest, input.nowSec)
-  const lastPass = passedAgo !== null
-    ? `마지막 통과 ${passedAgo}`
-    : passed ? '마지막 통과 시각 모름' : '마지막 통과 아직 없음'
 
   const first = blocked[0]
   const utilById = new Map(input.utilities.map((u) => [u.id, u]))
@@ -249,8 +252,11 @@ export function readPatchStatus(input: PatchStatusInput): PatchStatusParts {
   return {
     enabled: input.enabled,
     power: input.enabled ? '켜짐' : '꺼짐',
-    lastPass,
+    lastPass: unread
+      ? LAST_PASS_UNKNOWN
+      : passedAgo !== null ? `마지막 통과 ${passedAgo}` : '마지막 통과 아직 없음',
     flowing: flowing === 0 ? null : `최근 활동 ${flowing}`,
+    undelivered: undelivered === 0 ? null : `${UNDELIVERED_WORD} ${undelivered}`,
     blocked: blockedText,
     silent: silent === 0 ? null : `${SILENT_JACK_WORD} ${silent}`,
     flowingCount: flowing,

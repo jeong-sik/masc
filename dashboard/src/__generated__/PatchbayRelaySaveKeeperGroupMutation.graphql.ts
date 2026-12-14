@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<d806caffc6dcb87c9b8f3b42b805616e>>
+ * @generated SignedSource<<2b28c4c0c51b855459b6d8266f7cd054>>
  * @lightSyntaxTransform
  */
 
@@ -166,87 +166,6 @@ v9 = [
   {
     "alias": null,
     "args": null,
-    "kind": "ScalarField",
-    "name": "inboxDepth",
-    "storageKey": null
-  },
-  {
-    "alias": null,
-    "args": null,
-    "concreteType": "PatchbayInboxItem",
-    "kind": "LinkedField",
-    "name": "inboxItems",
-    "plural": true,
-    "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "itemId",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "eventId",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "source",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "subjectKey",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "fact",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "wake",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "excludeActor",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "cableId",
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "kind": "ScalarField",
-        "name": "patchId",
-        "storageKey": null
-      }
-    ],
-    "storageKey": null
-  },
-  {
-    "alias": null,
-    "args": null,
     "concreteType": "PatchbayOutJack",
     "kind": "LinkedField",
     "name": "outJacks",
@@ -386,12 +305,12 @@ return {
     ]
   },
   "params": {
-    "cacheID": "fd5922ecf340cd277d2bc68121d86a04",
+    "cacheID": "d0cc5e6c2d7e05cafe5eeb979630ae09",
     "id": null,
     "metadata": {},
     "name": "PatchbayRelaySaveKeeperGroupMutation",
     "operationKind": "mutation",
-    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  inboxDepth\n  inboxItems {\n    itemId\n    eventId\n    source\n    subjectKey\n    fact\n    wake\n    excludeActor\n    cableId\n    patchId\n  }\n  outJacks {\n    jack\n    produced\n  }\n}\n"
+    "text": "mutation PatchbayRelaySaveKeeperGroupMutation(\n  $id: String!\n  $createOnly: Boolean!\n  $name: String!\n  $description: String!\n  $instructions: String!\n  $goals: [String!]!\n) {\n  saveKeeperGroup(id: $id, createOnly: $createOnly, name: $name, description: $description, instructions: $instructions, goals: $goals) {\n    __typename\n    ... on SaveKeeperGroupSuccess {\n      group {\n        ...PatchbayRelayGroup_group\n      }\n    }\n    ... on KeeperGroupValidationFailure {\n      reason\n    }\n  }\n}\n\nfragment PatchbayRelayGroup_group on PatchbayGroup {\n  id\n  name\n  description\n  instructions\n  goals\n  members {\n    name\n    status\n  }\n  outJacks {\n    jack\n    produced\n  }\n}\n"
   }
 };
 })();

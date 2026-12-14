@@ -132,14 +132,15 @@ function placeOf(from: number, to: number): CablePlace {
 
 function signalWord(state: CableFlowState, lastFiredAt: number | null, nowSec: number): string {
   switch (state) {
-    // A cable can have passed a signal the server kept no time for; then the rack's word stands.
+    // How long ago the newest delivery was. A cable is drawn warm only when the record holds one.
     case 'warm':
       return formatRelativeTimeKo(lastFiredAt, nowSec) ?? cableFlowStateLabel(state)
     case 'live':
     case 'standby':
     case 'silent':
+    case 'undelivered':
     case 'blocked':
-    case 'stalled':
+    case 'unknown':
       return cableFlowStateLabel(state)
   }
 }

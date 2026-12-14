@@ -1,0 +1,61 @@
+/* A cable's passage log. It sits in the cable strip as the strip's last line, under the strip's controls,
+   wherever the button is in the strip. */
+.pb-cable-passages {
+  order: 1;
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 6px 12px;
+  padding-top: 6px;
+  border-top: 1px solid var(--pb-hairline);
+}
+
+.pb-cable-passages-note {
+  margin: 0;
+  font-size: 12px;
+  color: var(--pb-muted);
+}
+
+/* As wide as a subject, a name, an outcome and a time need, so they read as one line however wide the
+   strip is. */
+.pb-cable-passages-list {
+  flex: 0 1 640px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.pb-cable-passage {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: baseline;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--pb-ink);
+}
+
+.pb-cable-passage-subject {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pb-cable-passage-outcome { color: var(--pb-muted); }
+.pb-cable-passage-outcome[data-tone="ok"] { color: var(--pb-green); }
+.pb-cable-passage-outcome[data-tone="info"] { color: var(--pb-blue); }
+.pb-cable-passage-outcome[data-tone="warn"] { color: var(--pb-ochre); }
+.pb-cable-passage-outcome[data-tone="err"] { color: var(--pb-orange); }
+
+.pb-cable-passage-at {
+  color: var(--pb-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.pb-cable-passages-reread {
+  margin-left: auto;
+}

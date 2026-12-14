@@ -12,11 +12,12 @@ import type { ObserverFrame, ObserverListener } from '../../core/observer'
 import { resourceCache } from '../../core/resource-cache'
 import { shellToasts } from '../../shell/shell-state'
 import {
-  CABLE_WAKES_SHOWN,
-  CABLE_WAKES_TEXT,
-  cableWakesCountText,
-  cableWakesFailedText,
-} from './patchbay-cable-wakes'
+  CABLE_PASSAGES_SHOWN,
+  CABLE_PASSAGES_TEXT,
+  cablePassagesCountText,
+  cablePassagesFailedText,
+  passageOutcomeLabel,
+} from './patchbay-cable-passages'
 import {
   BAUHAUS_POSTER_PALETTES,
   computePosterVariation,
@@ -45,27 +46,22 @@ import {
 } from './lane-identity'
 import { computeCableGeometry } from './patchbay-cables-svg'
 import {
-  HOOK_POINT_OPTIONS,
   buildFlowSummaryChips,
   canConnectJacks,
   classifyCableSignal,
   classifyCableTemporalState,
   encodeFilterExpr,
   encodeGateExpr,
-  encodeHookPoint,
   evaluateGateState,
   filterPatchByGoal,
   formatLastActivityKo,
   formatRelativeTimeKo,
   GOAL_PHASE_OPTIONS,
   humanGateLabel,
-  humanHookPointLabel,
-  humanHookScopeLabel,
   LIVE_SIGNAL_WINDOW_SEC,
   moduleAddrKey,
   parseFilterExpr,
   parseGateExpr,
-  parseHookPoint,
   parseModuleAddr,
   parseOutJack,
   patchRequiresOperatorAuthority,
@@ -77,7 +73,6 @@ import {
   wakeOptionsFor,
   type PatchbayCable,
   type PatchbayGroup,
-  type PatchbayInsert,
   type PatchbayPatch,
   type PatchbaySnapshot,
   type PatchbayTemplate,
@@ -96,11 +91,7 @@ import { JACK_DRAG_START_DISTANCE_PX } from './patchbay-jack-drag'
 import { forgetUnsavedPatch, keepUnsavedPatch } from './patchbay-drafts'
 import { hiddenModulesByPatch } from './patchbay-hidden-modules'
 import {
-  HOOKS_BLOCK_SAVE_MESSAGE,
-  HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE,
-  HOOKS_BLOCK_SAVE_VIEW_MESSAGE,
   PatchbayRack,
-  hookScopeOptionsFor,
   storageFailureMessage,
 } from './patchbay-rack'
 import {
@@ -113,7 +104,7 @@ import { PATCHBAY_PRESETS, findPatchbayPreset, shippedPresetTemplates } from './
 import { defaultPatchbayTransport, type PatchbayTransport } from './patchbay-relay'
 import { SUMMARY_LINES_SHOWN } from './patchbay-module-summary'
 import { resetRelayEnvironmentForTest } from '../../core/relay-environment'
-import { KEEPER_CARD_TEXT, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
+import { KEEPER_CARD_TEXT, patchbayMemberLabel, wakeModeText, type KeeperNowIndex } from './patchbay-keeper-card'
 import { traceCablePulse, traceSignalFlow } from './patchbay-signal-flow'
 
 // A patch left unsaved outlives the rack for the signed-in session. Each test starts a new one.
@@ -123,38 +114,9 @@ beforeEach(() => {
 
 function makeUtilities(): readonly PatchbayUtility[] {
   return [
-    {
-      id: 'release-join',
-      kind: 'JOIN',
-      slots: ['build', 'qa', 'docs'],
-      gate: null,
-      branches: [],
-      joinProgress: [
-        {
-          subjectKey: 'task-42',
-          arrivedSlots: ['build', 'qa'],
-          requiredSlots: ['build', 'qa', 'docs'],
-          arrivedCount: 2,
-          requiredCount: 3,
-        },
-      ],
-    },
-    {
-      id: 'review-gate',
-      kind: 'GATE',
-      slots: [],
-      gate: 'group_has_idle:reviewers',
-      branches: [],
-      joinProgress: [],
-    },
-    {
-      id: 'verdict-switch',
-      kind: 'SWITCH',
-      slots: [],
-      gate: null,
-      branches: ['ok=verdict:approved', 'fix=verdict:rejected'],
-      joinProgress: [],
-    },
+    { id: 'release-gate', kind: 'GATE', gate: 'true', branches: [] },
+    { id: 'review-gate', kind: 'GATE', gate: 'group_has_idle:reviewers', branches: [] },
+    { id: 'verdict-switch', kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved', 'fix=verdict:rejected'] },
   ]
 }
 
@@ -176,7 +138,6 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         whenFilter: 'has_ref:task',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-a1',
       },
       {
         id: 'gate-to-review',
@@ -186,7 +147,6 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: 'rev-a1',
       },
       {
         id: 'reject-to-builders',
@@ -196,17 +156,6 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         whenFilter: 'verdict:rejected',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
-      },
-      {
-        id: 'stalled-escalate',
-        fromJack: 'group:builders.out.stalled',
-        toJack: 'group:reviewers.in.quorum:2',
-        wake: 'AT_TICK',
-        whenFilter: 'any',
-        excludeActor: false,
-        gate: null,
-        lastDigest: 'rev-stall',
       },
       {
         id: 'tool-to-refresh',
@@ -216,28 +165,17 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: 'rev-t9',
       },
       {
-        id: 'addon-to-join',
+        id: 'addon-to-gate',
         fromJack: 'addon:run1/wkbl.out.summary',
-        toJack: 'utility:release-join.in.slot:qa',
+        toJack: 'utility:release-gate.in.trigger',
         wake: 'CARRY',
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ],
-    inserts: overrides?.operatorAuthority
-      ? [{
-          id: 'schema-guard',
-          scope: 'group:builders',
-          point: 'before_tool:masc_transition',
-          addon: 'run1/policy:check',
-          gate: 'approval_clear',
-        }]
-      : [],
   }
   return {
     groups: [
@@ -251,8 +189,6 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
           { name: 'b-1', status: 'BUSY' },
           { name: 'b-2', status: 'IDLE' },
         ],
-        inboxDepth: 0,
-        inboxItems: [],
         outJacks: [],
       },
       {
@@ -264,11 +200,6 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
         members: [
           { name: 'r-1', status: 'IDLE' },
           { name: 'r-2', status: 'BUSY' },
-        ],
-        inboxDepth: 2,
-        inboxItems: [
-          { eventId: 'ev-1', subjectKey: 'task-42', cableId: 'gate-to-review', actor: 'b-1' },
-          { eventId: 'ev-2', subjectKey: 'task-43', cableId: 'gate-to-review', actor: 'b-2' },
         ],
         outJacks: [],
       },
@@ -302,8 +233,10 @@ function makeFixtureSnapshot(overrides?: { readonly operatorAuthority?: boolean 
     goalThroughput: {
       linkedGoalIds: ['g-alpha', 'g-beta'],
     },
-    stateError: null,
-    pendingDeliveries: null,
+    passageReadError: null,
+    passageUnreadQueues: [],
+    passageOldestAt: null,
+    passageUnreadableLines: 0,
   }
 }
 
@@ -384,7 +317,7 @@ describe('patchbay-model', () => {
     const otherInputs = [
       'group:crew.in.broadcast', 'group:crew.in.dispatch_one', 'group:crew.in.route_owner', 'group:crew.in.quorum:2',
       'addon:run1/player.in.refresh', 'addon:run1/player.in.act:play', 'fusion:show.in.deliberate',
-      'utility:review-gate.in.trigger', 'utility:release-join.in.slot:build',
+      'utility:review-gate.in.trigger',
     ]
     for (const port of ['tick', 'all']) {
       const source = `schedule:radio-clock.out.${port}`
@@ -410,6 +343,25 @@ describe('patchbay-model', () => {
     expect(validatePatchSlug('a'.repeat(65))).toBe(false)
   })
 
+  it('lets a cable start at each moment of an approval, from a Keeper or a group', () => {
+    expect(canConnectJacks('keeper:dev-1.out.approval_requested', 'keeper:lead.in.inbox', utils)).toEqual({ ok: true })
+    expect(canConnectJacks('group:builders.out.approval_approved', 'keeper:lead.in.inbox', utils)).toEqual({ ok: true })
+    expect(canConnectJacks('keeper:dev-1.out.approval_rejected', 'group:reviewers.in.dispatch_one', utils)).toEqual({ ok: true })
+    // An approval names the Task its call is for, so a Goal filter can read it.
+    expect(
+      canConnectJacks('keeper:dev-1.out.approval_requested', 'keeper:lead.in.inbox', utils, [], 'goal:goal-1'),
+    ).toEqual({ ok: true })
+    // No other kind of module has the ports.
+    expect(canConnectJacks('domain:tasks.out.approval_requested', 'keeper:lead.in.inbox', utils)).toEqual({
+      ok: false,
+      reason: 'invalid_from_jack',
+    })
+    expect(canConnectJacks('tool:Bash.out.approval_requested', 'keeper:lead.in.inbox', utils)).toEqual({
+      ok: false,
+      reason: 'invalid_from_jack',
+    })
+  })
+
   it('enforces closed-sum jack compatibility including tools, bidirectional addons, payload refs, and cycle rules', () => {
     // Valid tool -> addon refresh & act (in.act requires admin authority when specified)
     expect(canConnectJacks('tool:masc_transition.out.succeeded', 'addon:run1/wkbl.in.refresh', utils)).toEqual({ ok: true })
@@ -425,7 +377,7 @@ describe('patchbay-model', () => {
       ok: false,
       reason: 'output_only_target',
     })
-    expect(canConnectJacks('group:builders.out.stalled', 'domain:tasks.in.trigger', utils)).toEqual({
+    expect(canConnectJacks('group:builders.out.task_submitted', 'domain:tasks.in.trigger', utils)).toEqual({
       ok: false,
       reason: 'output_only_target',
     })
@@ -439,10 +391,6 @@ describe('patchbay-model', () => {
       ok: false,
       reason: 'undeclared_utility',
     })
-    expect(canConnectJacks('domain:tasks.out.all', 'utility:release-join.in.slot:nope', utils)).toEqual({
-      ok: false,
-      reason: 'undeclared_join_slot',
-    })
     expect(canConnectJacks('utility:verdict-switch.out.branch:missing', 'keeper:a.in.inbox', utils)).toEqual({
       ok: false,
       reason: 'undeclared_switch_branch',
@@ -453,26 +401,24 @@ describe('patchbay-model', () => {
       {
         id: 'c1',
         fromJack: 'utility:review-gate.out.fire',
-        toJack: 'utility:release-join.in.slot:build',
+        toJack: 'utility:release-gate.in.trigger',
         wake: 'NOW',
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'c2',
-        fromJack: 'utility:release-join.out.fire',
+        fromJack: 'utility:release-gate.out.fire',
         toJack: 'utility:verdict-switch.in.trigger',
         wake: 'NOW',
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ]
     expect(
-      canConnectJacks('utility:review-gate.out.fire', 'utility:release-join.in.slot:build', utils, existing),
+      canConnectJacks('utility:review-gate.out.fire', 'utility:release-gate.in.trigger', utils, existing),
     ).toEqual({ ok: false, reason: 'duplicate_cable' })
 
     // 0-delay combinational utility cycle rejected (self & 3-node)
@@ -493,7 +439,6 @@ describe('patchbay-model', () => {
         whenFilter: 'any',
         excludeActor: true,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'k1',
@@ -503,7 +448,6 @@ describe('patchbay-model', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
       {
         id: 'a1',
@@ -513,7 +457,6 @@ describe('patchbay-model', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       },
     ]
     expect(
@@ -544,7 +487,7 @@ describe('patchbay-model', () => {
       enabled: true,
       operatorAuthority: false,
       toml: '',
-      utilities: [{ id: 'review-gate', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] }],
+      utilities: [{ id: 'review-gate', kind: 'GATE', gate: 'true', branches: [] }],
       cables: [
         {
           id: 'p1',
@@ -554,7 +497,6 @@ describe('patchbay-model', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: null,
-          lastDigest: null,
         },
         {
           id: 'p2',
@@ -564,10 +506,8 @@ describe('patchbay-model', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: null,
-          lastDigest: null,
         },
       ],
-      inserts: [],
     }
     expect(
       canConnectJacks('addon:run1/a.out.summary', 'addon:run1/b.in.refresh', utils, [], 'any', {
@@ -618,18 +558,17 @@ describe('patchbay-model', () => {
     ).toEqual({ ok: false, reason: 'invalid_from_jack' })
   })
 
-  it('renders canonical TOML supporting tool:, addon in.refresh/in.act:, escaping, and forcing operator_authority = true on inserts', () => {
+  it('renders canonical TOML supporting tool:, addon in.refresh/in.act:, escaping, and forcing operator_authority = true on in.act', () => {
     const patch: PatchbayPatch = {
       id: 'tool-addon-patch',
       name: 'Tool "Quote" \\ Loop',
       description: 'line1\nline2',
       enabled: true,
-      operatorAuthority: false, // Must be promoted to true because inserts is non-empty!
+      operatorAuthority: false, // Promoted to true: a cable targets in.act.
       toml: '',
       utilities: [
-        { id: 'j1', kind: 'JOIN', slots: ['a', 'b'], gate: null, branches: [], joinProgress: [] },
-        { id: 'g1', kind: 'GATE', slots: [], gate: 'approval_clear', branches: [], joinProgress: [] },
-        { id: 's1', kind: 'SWITCH', slots: [], gate: null, branches: ['ok=verdict:approved'], joinProgress: [] },
+        { id: 'g1', kind: 'GATE', gate: 'approval_clear', branches: [] },
+        { id: 's1', kind: 'SWITCH', gate: null, branches: ['ok=verdict:approved'] },
       ],
       cables: [
         {
@@ -640,7 +579,6 @@ describe('patchbay-model', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: null,
-          lastDigest: null,
         },
         {
           id: 'c-act',
@@ -650,23 +588,13 @@ describe('patchbay-model', () => {
           whenFilter: 'has_ref:addon_output',
           excludeActor: true,
           gate: 'group_has_idle:reviewers',
-          lastDigest: null,
-        },
-      ],
-      inserts: [
-        {
-          id: 'ins-1',
-          scope: 'group:builders',
-          point: 'before_tool:masc_transition',
-          addon: 'run1/policy:check',
-          gate: 'approval_clear',
         },
       ],
     }
 
     const toml = renderPatchToml(patch)
     expect(toml).toContain('[patch]')
-    // Never emit `id =` inside [patch] header (id lives only in [[utilities]]/[[cables]]/[[inserts]]).
+    // Never emit `id =` inside [patch] header (id lives only in [[utilities]]/[[cables]]).
     const patchHeader = toml.split('[[utilities]]')[0] ?? ''
     expect(patchHeader).not.toMatch(/^id = /m)
     expect(toml).toContain('name = "Tool \\"Quote\\" \\\\ Loop"')
@@ -678,16 +606,10 @@ describe('patchbay-model', () => {
     expect(toml).toContain('to = "addon:run1/pub.in.act:notify"')
     expect(toml).toContain('wake = "at_tick"')
     expect(toml).toContain('gate = "group_has_idle:reviewers"')
-    expect(toml).toContain('[[inserts]]')
-    expect(toml).toContain('addon = "run1/policy:check"')
+    expect(patchRequiresOperatorAuthority(patch)).toBe(true)
 
-    // A patch with zero inserts that targets `addon:...in.act:` also promotes operator_authority = true.
-    const actOnly: PatchbayPatch = { ...patch, operatorAuthority: false, inserts: [] }
-    expect(patchRequiresOperatorAuthority(actOnly)).toBe(true)
-    expect(renderPatchToml(actOnly)).toContain('operator_authority = true')
-
-    // Removing in.act & inserts keeps operator_authority = false.
-    const refreshOnly: PatchbayPatch = { ...actOnly, cables: [patch.cables[0]!] }
+    // Without the in.act cable, operator_authority stays false.
+    const refreshOnly: PatchbayPatch = { ...patch, cables: [patch.cables[0]!] }
     expect(patchRequiresOperatorAuthority(refreshOnly)).toBe(false)
     expect(renderPatchToml(refreshOnly)).toContain('operator_authority = false')
   })
@@ -700,11 +622,11 @@ describe('patchbay-model', () => {
     const gateChain = chips.find((c) => c.cableIds.includes('submit-to-gate'))
     expect(gateChain?.cableIds).toEqual(['submit-to-gate', 'gate-to-review'])
     expect(gateChain?.label).toContain('작업 제출')
-    expect(gateChain?.label).toContain('쉬는 Keeper 1명')
+    expect(gateChain?.label).toContain('구성원 1명')
     expect(chips.every((c) => c.cableIds.length >= 1)).toBe(true)
   })
 
-  it('round-trips structured Korean Gate, Filter, and Hook dropdown DSL codecs cleanly', () => {
+  it('round-trips structured Korean Gate and Filter dropdown DSL codecs cleanly', () => {
     // Gate codecs (including not(...) inversion and custom fallback)
     expect(encodeGateExpr(parseGateExpr('group_has_idle:reviewers'))).toBe('group_has_idle:reviewers')
     expect(parseGateExpr('not(group_has_idle:reviewers)')).toMatchObject({
@@ -747,22 +669,9 @@ describe('patchbay-model', () => {
     expect(parseFilterExpr('tool:masc_transition')).toMatchObject({ kind: 'tool', value: 'masc_transition' })
     expect(encodeFilterExpr(parseFilterExpr('goal:g-alpha'))).toBe('goal:g-alpha')
     expect(parseFilterExpr('custom_expr').kind).toBe('custom')
-
-    // Hook point & scope helpers (server-canonical before_tool/after_tool without :*)
-    expect(encodeHookPoint(parseHookPoint('before_tool:masc_transition'))).toBe('before_tool:masc_transition')
-    expect(parseHookPoint('before_tool')).toMatchObject({ kind: 'before_tool', toolName: '*' })
-    expect(encodeHookPoint(parseHookPoint('before_tool'))).toBe('before_tool')
-    expect(encodeHookPoint(parseHookPoint('before_tool:*'))).toBe('before_tool')
-    expect(encodeHookPoint(parseHookPoint('after_tool:*'))).toBe('after_tool')
-    expect(humanHookPointLabel('before_tool')).toBe('도구 실행 전 · 모든 도구')
-    expect(encodeHookPoint(parseHookPoint('after_turn'))).toBe('after_turn')
-    expect(humanHookPointLabel('before_tool:masc_transition')).toBe('도구 실행 전 · transition')
-    expect(humanHookScopeLabel('all')).toBe('전체 워크스페이스')
-    expect(humanHookScopeLabel('group:builders', new Map([['builders', '개발 그룹']]))).toBe('개발 그룹')
   })
 
-  it('classifies honest 4-state temporal flow (live / warm / standby / blocked / stalled) without 24/7 fake beads', () => {
-    const snap = makeFixtureSnapshot()
+  it('classifies honest 4-state temporal flow (live / warm / standby / blocked) without 24/7 fake beads', () => {
     const nowSec = 1_700_000_000
     const baseCable: PatchbayCable = {
       id: 'c',
@@ -772,74 +681,46 @@ describe('patchbay-model', () => {
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
-      lastDigest: null,
       lastSubjectKey: null,
       lastFiredAt: null,
     }
 
     // Never fired -> standby
-    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false })).toBe('standby')
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, hasNewDispatch: false, fromJackSilent: false })).toBe('standby')
     // Fired within 45s window -> live
     expect(
       classifyCableTemporalState(
-        { ...baseCable, lastFiredAt: nowSec - LIVE_SIGNAL_WINDOW_SEC, lastSubjectKey: 'task-1' },
+        { ...baseCable, lastFiredAt: nowSec - LIVE_SIGNAL_WINDOW_SEC },
         'trigger',
         'open',
-        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, fromJackSilent: false },
       ),
     ).toBe('live')
     // Fired 46s ago -> warm (static colored curve, NO moving beads!)
     expect(
       classifyCableTemporalState(
-        { ...baseCable, lastFiredAt: nowSec - (LIVE_SIGNAL_WINDOW_SEC + 1), lastSubjectKey: 'task-1' },
+        { ...baseCable, lastFiredAt: nowSec - (LIVE_SIGNAL_WINDOW_SEC + 1) },
         'trigger',
         'open',
-        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: false, fromJackSilent: false },
       ),
     ).toBe('warm')
-    // Historical lastDigest without recent timestamp -> warm
-    expect(
-      classifyCableTemporalState(
-        { ...baseCable, lastDigest: 'rev-old' },
-        'trigger',
-        'open',
-        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
-      ),
-    ).toBe('warm')
-    // Target group BUSY with matching in-flight subjectKey -> live
-    expect(
-      classifyCableTemporalState(
-        { ...baseCable, toJack: 'group:reviewers.in.dispatch_one', lastSubjectKey: 'task-42', lastFiredAt: nowSec - 120 },
-        'trigger',
-        'open',
-        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
-      ),
-    ).toBe('live')
     // A newly observed dispatch can be active even when the timestamp is old
-    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, hasNewDispatch: true, groups: snap.groups, fromJackSilent: false })).toBe('live')
+    expect(classifyCableTemporalState(baseCable, 'trigger', 'open', { nowSec, hasNewDispatch: true, fromJackSilent: false })).toBe('live')
     // Closed gate -> blocked even with pulse/recent fire
     expect(
       classifyCableTemporalState(
         { ...baseCable, lastFiredAt: nowSec - 2 },
         'gate',
         'closed',
-        { nowSec, hasNewDispatch: true, groups: snap.groups, fromJackSilent: false },
+        { nowSec, hasNewDispatch: true, fromJackSilent: false },
       ),
     ).toBe('blocked')
-    // Stalled port with history -> stalled
-    expect(
-      classifyCableTemporalState(
-        { ...baseCable, lastDigest: 'rev-stall' },
-        'stalled',
-        'open',
-        { nowSec, hasNewDispatch: false, groups: snap.groups, fromJackSilent: false },
-      ),
-    ).toBe('stalled')
 
     expect(formatRelativeTimeKo(nowSec - 2, nowSec)).toBe('방금 전')
     expect(formatRelativeTimeKo(nowSec - 18, nowSec)).toBe('18초 전')
     expect(formatRelativeTimeKo(nowSec - 180, nowSec)).toBe('3분 전')
-    expect(formatLastActivityKo({ lastDigest: 'r1', lastSubjectKey: 'task-42', lastFiredAt: nowSec - 18 }, nowSec)).toBe(
+    expect(formatLastActivityKo({ lastSubjectKey: 'task-42', lastFiredAt: nowSec - 18 }, nowSec)).toBe(
       '마지막 통과: task-42 · 18초 전',
     )
   })
@@ -848,9 +729,8 @@ describe('patchbay-model', () => {
     const snap = makeFixtureSnapshot()
     const patch = snap.patches[0]!
     expect(classifyCableSignal(patch.cables[0]!, patch.utilities)).toBe('gate')
-    expect(classifyCableSignal(patch.cables[3]!, patch.utilities)).toBe('stalled')
-    expect(classifyCableSignal(patch.cables[4]!, patch.utilities)).toBe('tool')
-    expect(classifyCableSignal(patch.cables[5]!, patch.utilities)).toBe('join')
+    expect(classifyCableSignal(patch.cables[3]!, patch.utilities)).toBe('tool')
+    expect(classifyCableSignal(patch.cables[4]!, patch.utilities)).toBe('gate')
 
     expect(evaluateGateState('group_has_idle:reviewers', { groups: snap.groups })).toBe('open')
     expect(evaluateGateState('not(group_has_idle:reviewers)', { groups: snap.groups })).toBe('closed')
@@ -881,7 +761,6 @@ describe('patchbay-signal-flow & catenary geometry', () => {
       ['submit-to-gate', 0],
       ['gate-to-review', 1],
       ['reject-to-builders', 2],
-      ['stalled-escalate', 3],
     ])
     // Feedback cycle back into submit-to-gate is caught without looping infinitely.
     expect(wave.cycleEdgesDetected).toContain('submit-to-gate')
@@ -917,10 +796,10 @@ describe('patchbay-signal-flow & catenary geometry', () => {
   it('traces Switch fan-out branches and direct cable pulse', () => {
     const utils = makeUtilities()
     const cables: PatchbayCable[] = [
-      { id: 'in', fromJack: 'domain:verifier.out.verdict_approved', toJack: 'utility:verdict-switch.in.trigger', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
-      { id: 'b-ok', fromJack: 'utility:verdict-switch.out.branch:ok', toJack: 'utility:release-join.in.slot:build', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
-      { id: 'b-fix', fromJack: 'utility:verdict-switch.out.branch:fix', toJack: 'keeper:fixer.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
-      { id: 'j-out', fromJack: 'utility:release-join.out.fire', toJack: 'keeper:lead.in.inbox', wake: 'CARRY', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+      { id: 'in', fromJack: 'domain:verifier.out.verdict_approved', toJack: 'utility:verdict-switch.in.trigger', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
+      { id: 'b-ok', fromJack: 'utility:verdict-switch.out.branch:ok', toJack: 'utility:release-gate.in.trigger', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
+      { id: 'b-fix', fromJack: 'utility:verdict-switch.out.branch:fix', toJack: 'keeper:fixer.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
+      { id: 'j-out', fromJack: 'utility:release-gate.out.fire', toJack: 'keeper:lead.in.inbox', wake: 'CARRY', whenFilter: 'any', excludeActor: false, gate: null },
     ]
     const wave = traceCablePulse('in', cables, utils)
     expect(wave.hops.map((h) => [h.cableId, h.hopIndex])).toEqual([
@@ -1004,7 +883,7 @@ describe('PatchbayRack DOM integration', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+        group: { ...input, members: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) => {
@@ -1118,12 +997,6 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-jack-tool:masc_lane_act.out.failed"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-jack-addon:run1/wkbl.in.act:publish_card"]')).toBeNull()
 
-    // Stepped JOIN LED meter shows 2 lit segments out of 3.
-    const meter = container.querySelector('[data-testid="pb-join-meter-release-join"]')!
-    expect(meter.querySelectorAll('.pb-led-seg[data-lit="true"]')).toHaveLength(2)
-    expect(meter.querySelectorAll('.pb-led-seg')).toHaveLength(3)
-    expect(meter.textContent).toContain('2/3')
-
     // Honest 4-state temporal flow assertions:
     // 1. `submit-to-gate` fired 12s ago -> recent, with no animated replay on entry
     expect(container.querySelector('[data-testid="patchbay-cable-submit-to-gate"]')?.getAttribute('data-flow-state')).toBe('live')
@@ -1134,27 +1007,22 @@ describe('PatchbayRack DOM integration', () => {
     // 3. `reject-to-builders` never fired -> `standby`
     expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"]')?.getAttribute('data-flow-state')).toBe('standby')
     expect(container.querySelector('[data-testid="patchbay-cable-reject-to-builders"] .pb-pulse-packet')).toBeNull()
-    // 4. `stalled-escalate` -> `stalled` with alert mark
-    expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"]')?.getAttribute('data-flow-state')).toBe('stalled')
-    expect(container.querySelector('[data-testid="patchbay-cable-stalled-escalate"] .pb-stall-mark')).not.toBeNull()
     // The 상태 row says the same in words, and each chip names its state.
     expect(container.querySelector('[data-testid="pb-flow-legend"]')).toBeNull()
     expect(container.querySelector('[data-testid="pb-status-line"]')?.textContent?.replace(/\s+/g, ' ').trim()).toBe(
       '켜짐 · 마지막 통과 12초 전 · 최근 활동 1',
     )
     // ① submit → gate → review holds the cable that fired 12s ago, so its chip reads 최근 활동.
-    // ③ holds `stalled-escalate`, drawn 정체, so the chip says 정체 too, and 차단 does not count it.
     expect([...container.querySelectorAll('.pb-flow-state')].map((el) => el.textContent?.trim())).toEqual([
       '최근 활동',
       '첫 신호 대기',
-      '정체',
       '통과 이력',
+      '첫 신호 대기',
     ])
     const chipState = (n: number) => container.querySelector(`[data-testid="pb-flow-chip-${n}"]`)?.getAttribute('data-state')
     const drawnState = (id: string) => container.querySelector(`[data-testid="patchbay-cable-${id}"]`)?.getAttribute('data-flow-state')
     expect(chipState(1)).toBe(drawnState('submit-to-gate'))
-    expect(chipState(3)).toBe(drawnState('stalled-escalate'))
-    expect(chipState(4)).toBe(drawnState('tool-to-refresh'))
+    expect(chipState(3)).toBe(drawnState('tool-to-refresh'))
     expect(container.querySelectorAll('.pb-cable[data-flow-state="live"]')).toHaveLength(1)
 
     // Flow summary chip highlights its chain, swaps Bar 2 in-place to Cable Inspector (still 1 `.pb-bar2`!).
@@ -1271,9 +1139,6 @@ describe('PatchbayRack DOM integration', () => {
     await startEditing(container)
 
     expect(container.querySelector('[data-testid="patchbay-lock-badge"]')?.textContent?.trim()).toBe('운영자 전용')
-    // Attached [[inserts]] hook pill renders inline directly on the owning Group card!
-    const buildersCard = container.querySelector('[data-testid="pb-mod-group-builders"]')!
-    expect(buildersCard.querySelector('[data-testid="pb-hook-pill-schema-guard"]')).not.toBeNull()
     expect((container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement).disabled).toBe(true)
 
     const outJack = container.querySelector('[data-testid="pb-jack-tool:masc_transition.out.succeeded"]') as HTMLButtonElement
@@ -1290,9 +1155,10 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.doubleClick(outJack)
     })
     expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-pulsing')).toBe('true')
-    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('warm')
+    // A preview draws a packet only; the cable keeps the state its passage record gives, here no delivery yet.
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('standby')
 
-    // A patch with `operatorAuthority: false` and zero inserts that includes an `in.act:` cable is ALSO locked for non-admins.
+    // A patch with `operatorAuthority: false` that includes an `in.act:` cable is ALSO locked for non-admins.
     const base = makeFixtureSnapshot({ operatorAuthority: false })
     const actSnap: PatchbaySnapshot = {
       ...base,
@@ -1308,7 +1174,6 @@ describe('PatchbayRack DOM integration', () => {
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
           },
         ],
       }],
@@ -1404,7 +1269,6 @@ describe('PatchbayRack DOM integration', () => {
         toml: '',
         utilities: [],
         cables: [],
-        inserts: [],
       }],
     }
 
@@ -1427,20 +1291,20 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="pb-util-blank"]')).not.toBeNull()
 
-    // Open `+ 추가 ▾` popover, add JOIN, and wire domain:tasks.out.task_submitted -> utility:join-1.in.slot:a.
+    // Open `+ 추가 ▾` popover, add a gate, and wire domain:tasks.out.task_submitted -> utility:gate-1.in.trigger.
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-add-menu-btn"]') as HTMLButtonElement)
     })
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-add-join"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-add-gate"]') as HTMLButtonElement)
     })
-    expect(container.querySelector('[data-testid="pb-mod-util-join-1"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="pb-mod-util-gate-1"]')).not.toBeNull()
 
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-jack-domain:tasks.out.task_submitted"]') as HTMLButtonElement)
     })
     await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-jack-utility:join-1.in.slot:a"]') as HTMLButtonElement)
+      fireEvent.click(container.querySelector('[data-testid="pb-jack-utility:gate-1.in.trigger"]') as HTMLButtonElement)
     })
     expect(container.querySelector('[data-testid="patchbay-cable-strip"]')).not.toBeNull()
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(1)
@@ -1450,13 +1314,6 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-cable-unplug"]') as HTMLButtonElement)
     })
     expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(0)
-
-    // The server refuses to save [[inserts]] until RFC-a-patch-cable Stage 3 runs them (#58026),
-    // so the add menu offers no hook at all.
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-add-menu-btn"]') as HTMLButtonElement)
-    })
-    expect(container.querySelector('[data-testid="pb-add-hook"]')).toBeNull()
   })
 
   it('renders wired secondary .out.all / group / keeper ports without dropping cables and says no signal has passed yet', async () => {
@@ -1476,7 +1333,6 @@ describe('PatchbayRack DOM integration', () => {
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
           },
           {
             id: 'c-addon-all',
@@ -1486,7 +1342,6 @@ describe('PatchbayRack DOM integration', () => {
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
           },
           {
             id: 'c-dom-ver-all',
@@ -1496,7 +1351,6 @@ describe('PatchbayRack DOM integration', () => {
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
           },
           {
             id: 'c-grp-closed',
@@ -1506,17 +1360,15 @@ describe('PatchbayRack DOM integration', () => {
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
           },
           {
-            id: 'c-kpr-stall',
-            fromJack: 'keeper:b-1.out.stalled',
+            id: 'c-kpr-submitted',
+            fromJack: 'keeper:b-1.out.task_submitted',
             toJack: 'group:reviewers.in.dispatch_one',
             wake: 'NOW',
             whenFilter: 'any',
             excludeActor: false,
             gate: null,
-            lastDigest: null,
           },
         ],
       }],
@@ -1544,7 +1396,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-cable-c-addon-all"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="patchbay-cable-c-dom-ver-all"]')).not.toBeNull()
     expect(container.querySelector('[data-testid="patchbay-cable-c-grp-closed"]')).not.toBeNull()
-    expect(container.querySelector('[data-testid="patchbay-cable-c-kpr-stall"]')).not.toBeNull()
+    expect(container.querySelector('[data-testid="patchbay-cable-c-kpr-submitted"]')).not.toBeNull()
     // Zero audio-gear skeuomorphism props survive in DOM; A2 sockets rendered cleanly.
     expect(container.querySelectorAll('.pb-bolt, .pb-screw-svg, .pb-rail, .pb-jack-nut, .pb-out-pad, .pb-pulse-btn, .pb-cable-braid, .pb-plug-knurl')).toHaveLength(0)
     expect(container.querySelectorAll('.pb-sock').length).toBeGreaterThan(0)
@@ -1636,8 +1488,8 @@ describe('PatchbayRack DOM integration', () => {
       )
     })
 
-    // Open `프리셋 ▾` popover and stage 출판·교열 (publishing house: 4 Korean groups, 8 cables).
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
+    // Open `프리셋 ▾` popover and stage 출판·교열 (publishing house: 4 Korean groups, 5 cables).
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-menu-btn"]') as HTMLButtonElement)
     })
@@ -1652,14 +1504,14 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="pb-mod-group-chief-press"]')?.textContent).toContain('편집장')
 
     const roles = [...container.querySelectorAll('.pb-role-sub')].map((el) => el.textContent?.trim())
-    expect(roles).toEqual(expect.arrayContaining(['원고 집필·개정', '팩트체크·교정', '표지·본문 조판', '인쇄 승인·중재']))
+    expect(roles).toEqual(expect.arrayContaining(['원고 집필·개정', '팩트체크·교정', '표지·본문 조판', '인쇄 승인']))
     // The server has none of these groups, so the preview draws them empty: no member chip, no 예시 tag, and
     // no 그룹 삭제 button for a group that is not stored.
     expect(container.querySelector('[data-testid="pb-mod-group-writers-desk"]')?.textContent).toContain('배정된 Keeper 없음')
     expect(container.querySelectorAll('.pb-tpl-note')).toHaveLength(0)
     expect(container.querySelectorAll('[data-testid^="pb-mod-group-"] .pb-member')).toHaveLength(0)
     expect(container.querySelectorAll('button[title="그룹 삭제"]')).toHaveLength(0)
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(8)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
     expect(container.querySelectorAll('button button')).toHaveLength(0)
 
     // Shift+click PULSE fires cascading signal waves on staged preset cables.
@@ -1674,7 +1526,7 @@ describe('PatchbayRack DOM integration', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-exit"]') as HTMLButtonElement)
     })
     expect(savedCalls).toHaveLength(0)
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
 
     // Stage 음악 제작 via popover and dismiss via Escape key.
@@ -1684,15 +1536,14 @@ describe('PatchbayRack DOM integration', () => {
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-preset-preset-music-studio"]') as HTMLButtonElement)
     })
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(7)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
     expect(container.querySelector('[data-testid="pb-mod-group-stem-synths"]')?.textContent).toContain('작곡·신스')
-    expect(container.querySelector('[data-testid="pb-mod-group-studio-leads"]')?.textContent).toContain('제작 책임자')
 
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
     })
     expect(container.querySelector('[data-testid="pb-mod-group-builders"]')).not.toBeNull()
-    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(6)
+    expect(container.querySelectorAll('[data-cable-id]')).toHaveLength(5)
   })
 
   it('opens 1-step preset Keeper role sheet, runs saveGroup -> setKeeperGroup -> savePatch sequentially, preserves errors, and skips admin steps for writers', async () => {
@@ -1728,8 +1579,6 @@ describe('PatchbayRack DOM integration', () => {
           instructions: 'live',
           goals: ['g-alpha'],
           members: [{ name: 'real-dev-1', status: 'IDLE' }],
-          inboxDepth: 0,
-          inboxItems: [],
           outJacks: [],
         },
       ],
@@ -1861,7 +1710,6 @@ describe('PatchbayRack DOM integration', () => {
       toml: '',
       utilities: [],
       cables: [],
-      inserts: [],
     }],
   })
   const OUT_JACK = 'domain:tasks.out.task_submitted'
@@ -2019,6 +1867,28 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-error"]')?.textContent).toContain('→')
   })
 
+  it('names the loop the server found on the patch, step by step', async () => {
+    const base = makeFixtureSnapshot()
+    const first = base.patches[0]!
+    await mountRack({
+      ...base,
+      patches: [{
+        ...first,
+        selfRunningLoop: [
+          { patchId: first.id, cableId: first.cables[0]!.id, keeperName: 'lead' },
+          { patchId: 'night-watch', cableId: 'c9', keeperName: null },
+        ],
+      }],
+    })
+    const steps = [...container.querySelectorAll('[data-testid="patchbay-loop-notice"] li')]
+      .map((step) => step.textContent?.trim() ?? '')
+    expect(steps).toHaveLength(2)
+    // A cable of the patch on the rack is named as the rack names it, with the Keeper whose turn it opens.
+    expect(steps[0]).toMatch(/ → .+lead/)
+    // A cable of another patch is named by its ids.
+    expect(steps[1]).toBe('패치 night-watch 의 케이블 c9')
+  })
+
   it('says a disk failure on save is the server disk, unlike a validation failure', async () => {
     for (const outcome of [
       { kind: 'storage_failure', reason: 'disk_full' },
@@ -2041,83 +1911,6 @@ describe('PatchbayRack DOM integration', () => {
       })
       const shown = container.querySelector('[data-testid="patchbay-error"]')?.textContent ?? ''
       expect(shown.includes(storageFailureMessage(outcome.reason))).toBe(outcome.kind === 'storage_failure')
-      await act(async () => {
-        render(null, { container })
-      })
-    }
-  })
-
-  it('keeps a patch with [[inserts]] from saving until its hook is removed', async () => {
-    // #58026: the server refuses to save [[inserts]] until RFC-a-patch-cable Stage 3 runs them.
-    const savedCalls: Array<{ id: string; toml: string }> = []
-    const blank = blankRackSnapshot()
-    const hookedSnapshot: PatchbaySnapshot = {
-      ...blank,
-      patches: [{
-        ...blank.patches[0]!,
-        id: 'hooked',
-        name: 'hooked',
-        operatorAuthority: true,
-        inserts: [{ id: 'ins-1', scope: 'all', point: 'before_turn', addon: null, gate: 'approval_clear' }],
-      }],
-    }
-    await mountRack(hookedSnapshot, { savedCalls })
-    const save = () => container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
-    expect(save().disabled).toBe(true)
-    expect(container.querySelector('[data-testid="patchbay-save-blocked"]')?.textContent).toContain('훅 제거')
-    expect(save().title).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
-
-    // The loaded hook says it does not run, and its editors only show its values.
-    const pill = container.querySelector('[data-testid="pb-hook-pill-ins-1"]') as HTMLButtonElement
-    expect(pill.textContent).toContain('실행 안 됨')
-    await act(async () => {
-      fireEvent.click(pill)
-    })
-    expect(container.querySelector('[data-testid="pb-hook-not-running"]')?.textContent).toContain('아직 실행 안 됨')
-    for (const label of ['훅 대상', '훅 시점', '훅 Add-on']) {
-      expect((container.querySelector(`select[aria-label="${label}"]`) as HTMLSelectElement).disabled).toBe(true)
-    }
-
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-hook-remove"]') as HTMLButtonElement)
-    })
-    expect(container.querySelector('[data-testid="patchbay-save-blocked"]')).toBeNull()
-    expect(save().disabled).toBe(false)
-    await act(async () => {
-      fireEvent.click(save())
-    })
-    await waitFor(() => {
-      expect(savedCalls).toHaveLength(1)
-    })
-    expect(savedCalls[0]!.id).toBe('hooked')
-    expect(savedCalls[0]!.toml).not.toContain('[[inserts]]')
-  })
-
-  it('tells a user without 「훅 제거」 that an operator must remove the hook', async () => {
-    const blank = blankRackSnapshot()
-    const hookedSnapshot: PatchbaySnapshot = {
-      ...blank,
-      patches: [{
-        ...blank.patches[0]!,
-        id: 'hooked',
-        name: 'hooked',
-        operatorAuthority: true,
-        inserts: [{ id: 'ins-1', scope: 'all', point: 'before_turn', addon: null, gate: 'approval_clear' }],
-      }],
-    }
-    for (const options of [{ isAdmin: false }, { isAdmin: true, canWrite: false }] as const) {
-      await mountRack(hookedSnapshot, options)
-      const save = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
-      expect(save.disabled).toBe(true)
-      expect(save.title).toBe(HOOKS_BLOCK_SAVE_OPERATOR_MESSAGE)
-      const note = container.querySelector('[data-testid="patchbay-save-blocked"]')?.textContent ?? ''
-      expect(note).toContain('운영자가 훅을 지운 뒤에')
-      expect(note).not.toContain('훅 제거')
-      await act(async () => {
-        fireEvent.click(container.querySelector('[data-testid="pb-hook-pill-ins-1"]') as HTMLButtonElement)
-      })
-      expect(container.querySelector('[data-testid="pb-hook-not-running"]')).not.toBeNull()
-      expect(container.querySelector('[data-testid="pb-hook-remove"]')).toBeNull()
       await act(async () => {
         render(null, { container })
       })
@@ -2541,8 +2334,6 @@ describe('PatchbayRack DOM integration', () => {
         instructions: '',
         goals: [],
         members: [],
-        inboxDepth: 0,
-        inboxItems: [],
         outJacks: [],
       }],
     })
@@ -2578,7 +2369,7 @@ describe('PatchbayRack DOM integration', () => {
       ...base,
       patches: [{
         ...base.patches[0]!,
-        cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+        cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
         layout: {
           bays: [
             { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
@@ -2655,7 +2446,7 @@ describe('PatchbayRack DOM integration', () => {
     const stored: PatchbayPatch = { ...base.patches[0]!, mounted: ['domain:tasks', 'group:builders'], layout: stages(false) }
     const afterDrop: PatchbayPatch = {
       ...stored,
-      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
       layout: stages(true),
     }
     const laidOutAgain: Array<{ id: string }> = []
@@ -2716,7 +2507,7 @@ describe('PatchbayRack DOM integration', () => {
     })
     const seated = (keeper: string): PatchbayPatch => ({
       ...base.patches[0]!,
-      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: `keeper:${keeper}.in.inbox`, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: `keeper:${keeper}.in.inbox`, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
       layout: stages(keeper),
     })
     const reseats: Array<{ id: string; seat: string; occupant: string }> = []
@@ -2777,7 +2568,7 @@ describe('PatchbayRack DOM integration', () => {
     const base = blankRackSnapshot()
     const patch: PatchbayPatch = {
       ...base.patches[0]!,
-      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: 'keeper:coordinator.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: 'keeper:coordinator.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
       layout: {
         bays: [
           { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
@@ -2807,7 +2598,7 @@ describe('PatchbayRack DOM integration', () => {
     const twin = { ...base.groups[0]!, id: 'builders-2', members: [] }
     const patch: PatchbayPatch = {
       ...base.patches[0]!,
-      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: 'keeper:coordinator.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null }],
+      cables: [{ id: 'c1', fromJack: OUT_JACK, toJack: 'keeper:coordinator.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null }],
       layout: {
         bays: [
           { index: 0, bayId: 'stage-1', title: '1단', pinned: false, modules: [{ address: 'domain:tasks', kind: 'TASKS', slotIndex: 0 }] },
@@ -2845,8 +2636,8 @@ describe('PatchbayRack DOM integration', () => {
         ...base.patches[0]!,
         id: 'crew',
         cables: [
-          { id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null },
-          { id: 'c2', fromJack: OUT_JACK, toJack: 'keeper:b-2.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null, lastDigest: null },
+          { id: 'c1', fromJack: OUT_JACK, toJack: IN_JACK, wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null },
+          { id: 'c2', fromJack: OUT_JACK, toJack: 'keeper:b-2.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: true, gate: null },
         ],
         layout: {
           bays: [
@@ -2885,7 +2676,7 @@ describe('PatchbayRack DOM integration', () => {
     expect(onRack('pb-keeper-card-b-1')).not.toBeNull()
     expect(onRack('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')
     // The cables it lists are the ones the shelf's card lists: those that end at the group.
-    expect(onRack('pb-keeper-card-b-1')?.textContent).toContain('쉬는 Keeper 1명')
+    expect(onRack('pb-keeper-card-b-1')?.textContent).toContain('구성원 1명')
 
     // The shelf shows the same card open, and closing it there closes it on the stages.
     await press('pb-view-shelf')
@@ -2929,7 +2720,7 @@ describe('PatchbayRack DOM integration', () => {
         ...base.patches[0]!,
         id: 'solo-crew',
         cables: [
-          { id: 'to-solo', fromJack: OUT_JACK, toJack: 'keeper:solo.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+          { id: 'to-solo', fromJack: OUT_JACK, toJack: 'keeper:solo.in.inbox', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
         ],
         layout: {
           bays: [
@@ -2976,9 +2767,7 @@ describe('PatchbayRack DOM integration', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       }],
-      inserts: [],
       layout: { bays: [], cables: [] },
     }
     return { templateId: 'make-and-review', patch }
@@ -3019,7 +2808,7 @@ describe('PatchbayRack DOM integration', () => {
     const savedCalls: Array<{ id: string; toml: string }> = []
     const snapshot = blankRackSnapshot()
     const ordinary = makeAndReview().patch
-    const fields = { slots: [], branches: [], joinProgress: [], gate: null, fusionPreset: 'workshop' }
+    const fields = { branches: [], gate: null, fusionPreset: 'workshop' }
     const utilities: PatchbayUtility[] = [
       { ...fields, kind: 'FUSION_INPUT', id: 'input' },
       { ...fields, kind: 'FUSION_PANEL', id: 'panel-1', fusionMember: 'review-one' },
@@ -3348,7 +3137,6 @@ describe('PatchbayRack DOM integration', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: null,
-          lastDigest: 'rev-1',
         }],
       }],
     }
@@ -3409,32 +3197,13 @@ describe('PatchbayRack DOM integration', () => {
     return { transport, send, reconnect, resync, synced }
   }
 
-  const refusedDelivery = (): PatchbaySnapshot => ({
-    ...storedWithCable(),
-    pendingDeliveries: [{
-      deliveryId: '12', patchId: 'review', cableId: 'notify', eventId: 'submit-42',
-      fromJack: null, toJack: null, plannedAt: 1_700_000_000,
-      target: 'keeper:reader', status: 'RECEIVER_REFUSED', detail: 'Check access',
-    }],
-  })
-
-  it('keeps receiver identities out of the rack without operator access', async () => {
-    await act(async () => {
-      render(h(PatchbayRack, {
-        isAdmin: false, canWrite: false, initialSnapshot: refusedDelivery(), transport: makeMockTransport([]),
-      }), { container })
-    })
-    expect(container.querySelector('.pb-deliveries')).toBeNull()
-    expect(container.textContent).not.toContain('keeper:reader')
-  })
-
-  it.each(['mount', 'refresh'])('rereads an ACK received during the %s request', async (phase) => {
+  it.each(['mount', 'refresh'])('rereads a change received during the %s request', async (phase) => {
     const listeners = new Set<ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     })
-    const first = refusedDelivery()
+    const first = storedWithCable()
     let release: () => void = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
     // A concurrent Relay subscriber shares the in-flight response, even after a change.
@@ -3442,7 +3211,7 @@ describe('PatchbayRack DOM integration', () => {
     const transport: PatchbayTransport = {
       ...makeMockTransport([]),
       loadSnapshot: vi.fn(async () => {
-        if (settled) return ok({ ...first, pendingDeliveries: [] })
+        if (settled) return ok(first)
         await held
         settled = true
         return ok(first)
@@ -3461,10 +3230,9 @@ describe('PatchbayRack DOM integration', () => {
     })
     await waitFor(() => expect(chassisEl().getAttribute('data-loading')).toBe('false'))
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
-    expect(container.querySelector('.pb-deliveries')).toBeNull()
   })
 
-  it('rereads an ACK during the lookup for a free patch id without losing edits', async () => {
+  it('rereads a change during the lookup for a free patch id without losing edits', async () => {
     const listeners = new Set<ObserverListener>()
     vi.spyOn(observer, 'subscribeObserverFrames').mockImplementation((listener) => {
       listeners.add(listener)
@@ -3472,12 +3240,12 @@ describe('PatchbayRack DOM integration', () => {
     })
     let release: () => void = () => {}
     const held = new Promise<void>((resolve) => { release = resolve })
-    const listed = { ...refusedDelivery(), patches: [] }
+    const listed = { ...storedWithCable(), patches: [] }
     const transport: PatchbayTransport = {
       ...makeRecordingTransport([], { refusals: 1 }),
       loadSnapshot: vi.fn()
         .mockImplementationOnce(async () => { await held; return ok(listed) })
-        .mockImplementation(async () => ok({ ...listed, pendingDeliveries: [] })),
+        .mockImplementation(async () => ok(listed)),
     }
     await mountRack(listed, { transport })
     await connectByDrag()
@@ -3489,126 +3257,19 @@ describe('PatchbayRack DOM integration', () => {
     })
     await waitFor(() => expect(patchSelect().value).toBe('patch-2'))
     expect(transport.loadSnapshot).toHaveBeenCalledTimes(2)
-    expect(container.querySelector('.pb-deliveries')).toBeNull()
     expect(cableCount()).toBe(1)
     expect(saveButton().disabled).toBe(false)
   })
 
-  const pendingGroup = (): PatchbaySnapshot => {
+  // The blank rack and a second stored patch with one cable.
+  const twoPatches = (): PatchbaySnapshot => {
     const first = blankRackSnapshot()
     const patch = { ...storedWithCable().patches[0]!, id: 'triage', name: '검토 팀' }
-    const delivery = {
-      ...refusedDelivery().pendingDeliveries![0]!,
-      patchId: patch.id, cableId: 'stored-cable', fromJack: OUT_JACK, toJack: IN_JACK,
-    }
-    return { ...first, patches: [first.patches[0]!, patch], pendingDeliveries: [
-      { ...delivery, status: 'AWAITING_RECEIPT', deliveryId: '13', eventId: 'submit-43', target: 'keeper:sol', detail: null },
-      delivery,
-    ] }
+    return { ...first, patches: [first.patches[0]!, patch] }
   }
-
-  async function openDeliveryList() {
-    await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries summary')!) })
-    await waitFor(() => expect(container.querySelector('.pb-deliveries li')).not.toBeNull())
-  }
-
-  const inspectFirst = async () => {
-    if (!container.querySelector('.pb-deliveries[open]')) await openDeliveryList()
-    await act(async () => { fireEvent.click(container.querySelector('.pb-deliveries li button')!) })
-  }
-
-  it('opens the original group cable for its selected recipient and clears the receipt after ACK', async () => {
-    const input = pendingGroup()
-    const next = { current: input }
-    const { send } = await mountListening(input, next)
-    await openDeliveryList()
-    const list = container.querySelector('.pb-deliveries')!
-    expect(list.querySelector('li')?.textContent).toContain('submit-42')
-    await act(async () => { fireEvent.click(within(list as HTMLElement).getByRole('button', { name: /확인 필요/ })) })
-    expect(list.querySelectorAll('li')).toHaveLength(1)
-    await inspectFirst()
-    expect(patchSelect().value).toBe('triage')
-    expect(document.activeElement).toBe(q('patchbay-cable-strip'))
-    expect(q('patchbay-cable-strip')?.textContent).toContain('Check access')
-    expect(q('pb-wake-AT_TICK')).not.toBeNull()
-    expect(leavePage()).toBe(false)
-    next.current = { ...input, pendingDeliveries: [] }
-    await send(patchbayChanged())
-    await waitFor(() => expect(container.querySelector('.pb-delivery-note')).toBeNull())
-    expect(q('patchbay-cable-strip')).not.toBeNull()
-  })
-
-  it('tracks the chosen recipient through sibling ACKs and closes the inspector on a live rewire', async () => {
-    const input = pendingGroup()
-    const next = { current: input }
-    const { send } = await mountListening(input, next)
-    await openDeliveryList()
-    await act(async () => { fireEvent.click(container.querySelector('[aria-label$="전달 #13"]')!) })
-    const note = () => container.querySelector('.pb-delivery-note')?.textContent
-    expect(note()).toContain('keeper:sol')
-    expect(note()).not.toContain('Check access')
-    await waitFor(() => expect(container.querySelector('.pb-deliveries[open]')).toBeNull())
-    next.current = { ...input, pendingDeliveries: input.pendingDeliveries!.filter((row) => row.deliveryId !== '13') }
-    await send(patchbayChanged())
-    await waitFor(() => expect(note()).not.toContain('keeper:sol'))
-    expect(note()).not.toContain('keeper:reader')
-    expect(q('patchbay-cable-strip')).not.toBeNull()
-    next.current = { ...next.current, patches: input.patches.map((patch) => ({ ...patch,
-      cables: patch.cables.map((c) => ({ ...c, toJack: 'keeper:reader.in.inbox' })),
-    })) }
-    await send(patchbayChanged())
-    await waitFor(() => expect(q('patchbay-cable-strip')).toBeNull())
-    expect(q('patchbay-error')).not.toBeNull()
-  })
-
-  it('preserves edits while inspecting another patch and when reselecting a changed wake', async () => {
-    await mountRack(pendingGroup())
-    await connectByDrag()
-    await openDeliveryList()
-    await inspectFirst()
-    expect(q('patchbay-unsaved-ask')).not.toBeNull()
-    await act(async () => { fireEvent.click(q('patchbay-unsaved-cancel')!) })
-    expect(patchSelect().value).toBe('blank-rack')
-    expect(leavePage()).toBe(true)
-    await inspectFirst()
-    await act(async () => { fireEvent.click(q('patchbay-unsaved-discard')!) })
-    expect(patchSelect().value).toBe('triage')
-    await startEditing(container)
-    await inspectFirst()
-    await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
-    await inspectFirst()
-    expect(q('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
-    expect(saveButton().disabled).toBe(false)
-    expect(leavePage()).toBe(true)
-  })
-
-  it.each(['blank-rack', 'triage'])('keeps unapplied metadata on %s when opening a delivery', async (id) => {
-    const snapshot = pendingGroup()
-    const { send } = await mountListening(snapshot, { current: snapshot })
-    if (id === 'triage') await choosePatch(id)
-    await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
-    const name = () => q('patchbay-rename-name') as HTMLInputElement
-    const description = () => q('patchbay-rename-description') as HTMLInputElement
-    await act(async () => {
-      fireEvent.input(name(), { target: { value: 'edited title' } })
-      fireEvent.input(description(), { target: { value: 'unsaved context' } })
-    })
-    await send(patchbayChanged())
-    await inspectFirst()
-    expect(patchSelect().value).toBe(id)
-    expect(name().value).toBe('edited title')
-    expect(description().value).toBe('unsaved context')
-    expect(document.activeElement).toBe(name())
-    expect(q('patchbay-cable-strip')).toBeNull()
-    await act(async () => { fireEvent.submit(q('patchbay-rename-form')!) })
-    await inspectFirst()
-    if (id === 'triage') expect(q('patchbay-cable-strip')).not.toBeNull()
-    else expect(q('patchbay-unsaved-ask')).not.toBeNull()
-    expect(leavePage()).toBe(true)
-  })
 
   it('applies a typed name to the newly announced wiring and keeps the server description', async () => {
-    const snapshot = pendingGroup()
+    const snapshot = twoPatches()
     const other = snapshot.patches[1]!
     const updated = { ...other, description: 'remote description',
       cables: other.cables.map((c) => ({ ...c, toJack: 'keeper:updated.in.inbox' })) }
@@ -3629,7 +3290,7 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('does not rename a replacement patch when the original disappears', async () => {
-    const { send, transport } = await mountListening(pendingGroup(), { current: blankRackSnapshot() })
+    const { send, transport } = await mountListening(twoPatches(), { current: blankRackSnapshot() })
     await choosePatch('triage')
     await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
     await act(async () => { fireEvent.input(q('patchbay-rename-name')!, { target: { value: 'keep for me' } }) })
@@ -3645,7 +3306,7 @@ describe('PatchbayRack DOM integration', () => {
   it.each(['create', 'cancel'] as const)(
     'keeps a typed new patch ID after the server withdraws a preset until %s',
     async (choice) => {
-      const initial = { ...pendingGroup(), templates: [...shippedPresetTemplates] }
+      const initial = { ...twoPatches(), templates: [...shippedPresetTemplates] }
       const { send, transport } = await mountListening(initial, { current: { ...initial, templates: [] } })
       await previewPreset()
       await act(async () => { fireEvent.click(q('patchbay-new-patch-btn')!) })
@@ -3667,24 +3328,24 @@ describe('PatchbayRack DOM integration', () => {
   )
 
   it('keeps a typed new patch ID until its form is submitted or cancelled', async () => {
-    await mountRack(pendingGroup())
+    await mountRack(twoPatches())
     await act(async () => { fireEvent.click(q('patchbay-new-patch-btn')!) })
     await act(async () => {
       fireEvent.input(q('patchbay-new-patch-input')!, { target: { value: 'release-flow' } })
     })
-    await inspectFirst()
+    await choosePatch('triage')
     const field = q('patchbay-new-patch-input') as HTMLInputElement
     expect(field.value).toBe('release-flow')
     expect(document.activeElement).toBe(field)
     await act(async () => { fireEvent.submit(field.closest('form')!) })
     expect(patchSelect().value).toBe('release-flow')
-    await inspectFirst()
+    await choosePatch('triage')
     expect(q('patchbay-unsaved-ask')).not.toBeNull()
   })
 
   it('keeps a held menu Enter from submitting the group it refocused', async () => {
     const transport = makeMockTransport([])
-    await mountRack(pendingGroup(), { transport })
+    await mountRack(blankRackSnapshot(), { transport })
     const openGroup = async () => {
       await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
       await act(async () => { fireEvent.click(q('pb-add-group')!) })
@@ -3706,7 +3367,7 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('dismisses only the menu while Escape is held over a group draft', async () => {
-    await mountRack(pendingGroup())
+    await mountRack(blankRackSnapshot())
     const add = q('pb-add-menu-btn')!
     await act(async () => { fireEvent.click(add) })
     await act(async () => { fireEvent.click(q('pb-add-group')!) })
@@ -3723,14 +3384,14 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it('protects typed group fields and releases that form on loss of admin access', async () => {
-    const input = pendingGroup()
+    const input = twoPatches()
     const transport = makeMockTransport([])
     await mountRack(input, { transport })
     await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
     await act(async () => { fireEvent.click(q('pb-add-group')!) })
     const controls = () => within(q('pb-group-form')!).getAllByRole('textbox') as HTMLInputElement[]
     await act(async () => { fireEvent.input(controls()[1]!, { target: { value: 'release team' } }) })
-    await inspectFirst()
+    await choosePatch('triage')
     expect(controls()[1]!.value).toBe('release team')
     expect(document.activeElement).toBe(controls()[0])
     expect(patchSelect().value).toBe('blank-rack')
@@ -3752,7 +3413,7 @@ describe('PatchbayRack DOM integration', () => {
         ...base,
         deletePatch: async (id) => { await held; return base.deletePatch(id) },
       }
-      await mountRack(pendingGroup(), { transport })
+      await mountRack(twoPatches(), { transport })
       const click = async (id: string) => { await act(async () => { fireEvent.click(q(id)!) }) }
       const open = async () => {
         await click('pb-add-menu-btn')
@@ -3789,7 +3450,7 @@ describe('PatchbayRack DOM integration', () => {
   )
 
   it('drops a hidden group draft when admin access is lost', async () => {
-    const input = pendingGroup()
+    const input = twoPatches()
     const transport = makeMockTransport([])
     await mountRack(input, { transport })
     await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
@@ -3814,7 +3475,7 @@ describe('PatchbayRack DOM integration', () => {
       ...base,
       saveGroup: async (row) => { await held; return base.saveGroup(row) },
     }
-    await mountRack(pendingGroup(), { transport })
+    await mountRack(twoPatches(), { transport })
     const click = async (id: string) => { await act(async () => { fireEvent.click(q(id)!) }) }
     await click('pb-add-menu-btn')
     await click('pb-add-group')
@@ -3840,7 +3501,7 @@ describe('PatchbayRack DOM integration', () => {
       ...base,
       saveGroup: async (row) => { await held; return base.saveGroup(row) },
     }
-    await mountRack(pendingGroup(), { transport })
+    await mountRack(twoPatches(), { transport })
     await act(async () => { fireEvent.click(q('pb-add-menu-btn')!) })
     await act(async () => { fireEvent.click(q('pb-add-group')!) })
     const field = (label: string) => within(q('pb-group-form')!).getByLabelText(label) as HTMLInputElement
@@ -3865,23 +3526,8 @@ describe('PatchbayRack DOM integration', () => {
     ])
   })
 
-  it('restores the edited delivery cable from a preset without asking to discard that same patch', async () => {
-    await mountRack({ ...pendingGroup(), templates: [...shippedPresetTemplates] })
-    await inspectFirst()
-    await startEditing(container)
-    await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
-    await previewPreset()
-    await inspectFirst()
-    expect(q('pb-preset-exit')).toBeNull()
-    expect(q('patchbay-unsaved-ask')).toBeNull()
-    expect(patchSelect().value).toBe('triage')
-    expect(q('pb-wake-AT_TICK')?.getAttribute('aria-pressed')).toBe('true')
-    expect(q('patchbay-cable-strip')?.textContent).toContain('Check access')
-    expect(leavePage()).toBe(true)
-  })
-
   it.each(['edit', 'cancel', 'continue'] as const)(
-    'honours %s while the save before delivery inspection is in flight',
+    'honours %s while the save before opening another patch is in flight',
     async (choice) => {
       let release!: () => void
       const held = new Promise<void>((resolve) => { release = resolve })
@@ -3894,9 +3540,9 @@ describe('PatchbayRack DOM integration', () => {
           return base.savePatch(id, toml, createOnly)
         },
       }
-      await mountRack(pendingGroup(), { transport })
+      await mountRack(twoPatches(), { transport })
       await connectByDrag()
-      await inspectFirst()
+      await choosePatch('triage')
       await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
       if (choice === 'edit') await act(async () => { fireEvent.click(q('pb-wake-AT_TICK')!) })
       if (choice === 'cancel') await act(async () => { fireEvent.click(q('patchbay-unsaved-cancel')!) })
@@ -3923,10 +3569,10 @@ describe('PatchbayRack DOM integration', () => {
       await held
       return base.savePatch(...args)
     } }
-    await mountRack(pendingGroup(), { transport })
+    await mountRack(twoPatches(), { transport })
     await connectByDrag()
     await act(async () => { fireEvent.click(q('patchbay-rename-btn')!) })
-    await inspectFirst()
+    await choosePatch('triage')
     await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
     await act(async () => { fireEvent.input(q('patchbay-rename-name')!, { target: { value: 'after save' } }) })
     expect(q('patchbay-unsaved-ask')).toBeNull()
@@ -3936,7 +3582,7 @@ describe('PatchbayRack DOM integration', () => {
   })
 
   it.each(['removed', 'rewired'])('uses the latest patch list after the destination was %s during save', async (change) => {
-    const snapshot = pendingGroup()
+    const snapshot = twoPatches()
     const destination = snapshot.patches[1]!
     const next = { current: change === 'removed' ? blankRackSnapshot() : {
       ...snapshot, patches: [snapshot.patches[0]!, { ...destination, cables: [] }],
@@ -3974,10 +3620,10 @@ describe('PatchbayRack DOM integration', () => {
         return ok({ kind: 'saved', patch: { ...storedWithCable().patches[0]!, id, toml } })
       },
     }
-    await mountRack(pendingGroup(), { transport })
+    await mountRack(twoPatches(), { transport })
     await makeNewPatch()
     await connectByDrag()
-    await inspectFirst()
+    await choosePatch('triage')
     await act(async () => { fireEvent.click(q('patchbay-unsaved-save')!) })
     expect((q('pb-preset-menu-btn') as HTMLButtonElement).disabled).toBe(true)
     expect((q('pb-walkthrough-menu-btn') as HTMLButtonElement).disabled).toBe(true)
@@ -3991,78 +3637,6 @@ describe('PatchbayRack DOM integration', () => {
     ])
     expect(requests[1]!.toml).toContain('wake = "at_tick"')
   })
-
-  it('does not attach an old receipt to a reused cable ID, a missing patch or an unknown jack pair', async () => {
-    const input = pendingGroup()
-    const row = input.pendingDeliveries![0]!
-    await mountRack({ ...input, pendingDeliveries: [
-      { ...row, fromJack: 'domain:tasks.out.task_created' },
-      { ...row, deliveryId: '15', toJack: 'keeper:reader.in.inbox' },
-      { ...row, deliveryId: '16', patchId: 'removed' },
-      { ...row, deliveryId: '17', fromJack: null, toJack: null },
-    ] })
-    await openDeliveryList()
-    expect(container.querySelectorAll('.pb-deliveries li button')).toHaveLength(0)
-    const originals = Array.from(container.querySelectorAll('.pb-delivery-original .mono'), (node) => node.textContent)
-    expect(originals).toEqual([
-      `domain:tasks.out.task_created → ${IN_JACK}`,
-      `${OUT_JACK} → keeper:reader.in.inbox`,
-      `${OUT_JACK} → ${IN_JACK}`,
-    ])
-  })
-
-  it('keeps edits if a receipt disappears before confirming the move', async () => {
-    const input = pendingGroup()
-    const next = { current: input }
-    const { send } = await mountListening(input, next)
-    await connectByDrag()
-    await openDeliveryList()
-    await inspectFirst()
-    expect(q('patchbay-unsaved-ask')).not.toBeNull()
-    next.current = { ...input, pendingDeliveries: null }
-    await send(patchbayChanged())
-    await waitFor(() => expect(q('patchbay-unsaved-ask')).toBeNull())
-    expect(patchSelect().value).toBe('blank-rack')
-    expect(leavePage()).toBe(true)
-  })
-
-  it('distinguishes an unadmitted worker from holds requiring operator attention', async () => {
-    const input = pendingGroup()
-    const selected = input.pendingDeliveries![0]!
-    const statuses = ['WORKER_NOT_READY', 'AUTHORITY_UNAVAILABLE', 'AUTHORITY_UNVERIFIED',
-      'AUTHORITY_CHANGED', 'REQUEST_TARGET_CONFLICT'] as const
-    await mountRack({ ...input, pendingDeliveries: statuses.map((status, i) => ({
-      ...selected, deliveryId: String(i), status, detail: null,
-    })) })
-    await openDeliveryList()
-    const queue = container.querySelector<HTMLElement>('.pb-deliveries')!
-    expect(queue.querySelector('[data-status="WORKER_NOT_READY"]')).not.toBeNull()
-    await act(async () => { fireEvent.click(within(queue).getByRole('button', { name: /확인 필요/ })) })
-    expect(queue.querySelector('[data-status="WORKER_NOT_READY"]')).toBeNull()
-    for (const status of statuses.slice(1)) expect(queue.querySelector(`[data-status="${status}"]`)).not.toBeNull()
-  })
-
-  it('retires receiver details after an acknowledgement or loss of visibility', async () => {
-    const first = refusedDelivery()
-    const next = { current: first }
-    const { send } = await mountListening(first, next)
-    const deliveries = () => container.querySelector<HTMLDetailsElement>('.pb-deliveries')
-    expect(deliveries()?.querySelector('ul')).toBeNull()
-    await act(async () => { fireEvent.click(deliveries()!.querySelector('summary')!) })
-    await waitFor(() => expect(deliveries()?.textContent).toContain('submit-42'))
-    expect(deliveries()?.textContent).toContain('keeper:reader')
-    expect(deliveries()?.textContent).toContain('Check access')
-    next.current = { ...first, pendingDeliveries: [] }
-    await send(patchbayChanged())
-    await waitFor(() => expect(deliveries()).toBeNull())
-    next.current = first
-    await send(patchbayChanged())
-    await waitFor(() => expect(deliveries()).not.toBeNull())
-    next.current = { ...first, pendingDeliveries: null }
-    await send(patchbayChanged())
-    await waitFor(() => expect(deliveries()).toBeNull())
-  })
-
   it('reads the patches again when the server says the patchbay changed, and on no other dataset', async () => {
     const next = { current: storedWithCable() }
     const { transport, send } = await mountListening(blankRackSnapshot(), next)
@@ -4096,7 +3670,6 @@ describe('PatchbayRack DOM integration', () => {
         },
       }
       const { send } = await mountListening(storedWithCable(), next)
-      expect(container.querySelector('[data-testid="patchbay-cable-stored-cable"]')?.getAttribute('data-flow-state')).toBe('warm')
       // 5.5 s after the last tick the cable rings and the server says so; the next tick is 4.5 s away.
       vi.setSystemTime((tick + 5.5) * 1000)
       await send(patchbayChanged())
@@ -5001,7 +4574,6 @@ describe('PatchbayRack DOM integration', () => {
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
-      lastDigest: null,
     }
     await mountRack({ ...snap, patches: [{ ...snap.patches[0]!, cables: [cable] }] })
     const socket = jackEl('keeper:b-1.out.turn_closed')!
@@ -5023,8 +4595,8 @@ describe('PatchbayRack DOM integration', () => {
       })
     }
     const names = [...container.querySelectorAll('.pb-sock')].map((el) => el.getAttribute('aria-label') ?? '')
-    expect(names).toContain('받음 builders 쉬는 Keeper 1명')
-    expect(names).toContain('받음 reviewers 쉬는 Keeper 1명')
+    expect(names).toContain('받음 builders 구성원 1명')
+    expect(names).toContain('받음 reviewers 구성원 1명')
     expect(names.filter((name, i) => names.indexOf(name) !== i)).toEqual([])
   })
 
@@ -5038,39 +4610,28 @@ describe('PatchbayRack DOM integration', () => {
     expect(jackEl('tool:masc_transition.out.succeeded')).not.toBeNull()
     expect(jackEl('tool:masc_transition.out.failed')).not.toBeNull()
     expect(jackEl(live)).not.toBeNull()
-    await act(async () => { fireEvent.click(container.querySelector('[data-testid="pb-expand-domain"]')!) })
-    expect(jackEl('domain:board.out.all')).toBeNull()
   })
 
-  it.each([
-    'tool:masc_transition.out.called',
-    ...['domain:board', 'board:rfc'].flatMap(address =>
-      ['all', 'post_published', 'comment_published', 'upvoted'].map(event => `${address}.out.${event}`)),
-  ])(
-    'preserves %s without offering a second silent wire', async (fromJack) => {
-      const snap = makeFixtureSnapshot()
-      const patch = snap.patches[0]!
-      const cable = { ...patch.cables.find((wire) => wire.id === 'tool-to-refresh')!, fromJack, lastDigest: null }
-      await mountRack({
-        ...snap, outJacks: [{ jack: fromJack, produced: false }],
-        patches: [{ ...patch, cables: [cable] }],
-      })
-      expect(jackEl(fromJack)?.getAttribute('data-silent')).toBe('true')
-      expect(moduleAddrKey(parseOutJack(fromJack)!.owner)).toBe(fromJack.split('.out.')[0])
-      if (fromJack.startsWith('board:rfc.')) {
-        expect(jackEl(fromJack)?.getAttribute('aria-label')).toContain('rfc')
-        expect(jackEl('domain:board.out.all')).toBeNull()
-      }
-      expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('silent')
-      await startEditing(container)
-      const jack = jackEl(fromJack)!
-      expect(jack.getAttribute('aria-disabled')).toBe('true')
-      await act(async () => { fireEvent.click(jack) })
-      expect(armedStrip()).toBeNull()
-      await dragCableOutOf(fromJack)
-      expect(armedStrip()).toBeNull()
-    },
-  )
+  it('preserves a saved tool call wire without offering a second silent wire', async () => {
+    const fromJack = 'tool:masc_transition.out.called'
+    const snap = makeFixtureSnapshot()
+    const patch = snap.patches[0]!
+    const cable = { ...patch.cables.find((wire) => wire.id === 'tool-to-refresh')!, fromJack }
+    await mountRack({
+      ...snap, outJacks: [{ jack: fromJack, produced: false }],
+      patches: [{ ...patch, cables: [cable] }],
+    })
+    expect(jackEl(fromJack)?.getAttribute('data-silent')).toBe('true')
+    expect(moduleAddrKey(parseOutJack(fromJack)!.owner)).toBe(fromJack.split('.out.')[0])
+    expect(container.querySelector('[data-testid="patchbay-cable-tool-to-refresh"]')?.getAttribute('data-flow-state')).toBe('silent')
+    await startEditing(container)
+    const jack = jackEl(fromJack)!
+    expect(jack.getAttribute('aria-disabled')).toBe('true')
+    await act(async () => { fireEvent.click(jack) })
+    expect(armedStrip()).toBeNull()
+    await dragCableOutOf(fromJack)
+    expect(armedStrip()).toBeNull()
+  })
 
   it('marks a jack the server says nothing rings, and draws its cable 울리지 않음 instead of waiting for a first signal', async () => {
     const snap = blankRackSnapshot()
@@ -5082,7 +4643,6 @@ describe('PatchbayRack DOM integration', () => {
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
-      lastDigest: null,
     }
     await mountRack({
       ...snap,
@@ -5117,7 +4677,6 @@ describe('PatchbayRack DOM integration', () => {
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
-      lastDigest: null,
       fromJackProduced: false,
     }
     await mountRack({
@@ -5128,41 +4687,45 @@ describe('PatchbayRack DOM integration', () => {
     expect(container.querySelector('[data-testid="patchbay-cable-done-to-r1"]')?.getAttribute('data-flow-state')).toBe('silent')
   })
 
-  it('reads a saved cable’s wakes only when its log is opened, and says why the log is empty', async () => {
-    const asked: Array<{ readonly patchId: string; readonly cableId: string; readonly limit: number }> = []
+  it('reads a saved cable’s passage lines only when its log is opened, and says why the log is empty', async () => {
+    const asked: Array<{
+      readonly patchId: string
+      readonly cableId: string
+      readonly fromJack: string
+      readonly toJack: string
+      readonly limit: number
+    }> = []
     const nowSec = Date.now() / 1000
-    type Answer = Awaited<ReturnType<NonNullable<PatchbayTransport['cableWakes']>>>
+    type Answer = Awaited<ReturnType<NonNullable<PatchbayTransport['cablePassages']>>>
     let answer: Answer = ok({
-      kind: 'wakes',
+      kind: 'lines',
       total: 12,
       newest: [
-        { scheduleId: 's-2', keeperName: 'reviewer-1', requestedAt: nowSec - 125, dueAt: nowSec - 125, status: 'succeeded' },
-        { scheduleId: 's-1', keeperName: null, requestedAt: nowSec - 3700, dueAt: nowSec - 3700, status: 'failed' },
+        { at: nowSec - 125, subjectKey: 'task-7', keeperName: 'reviewer-1', outcome: { kind: 'delivered' }, inQueue: false },
+        {
+          at: nowSec - 3700,
+          subjectKey: 'task-6',
+          keeperName: null,
+          outcome: { kind: 'undelivered', reason: 'keeper_absent', detail: null },
+          inQueue: null,
+        },
       ],
+      waiting: { rowCount: 0, oldestAt: null },
+      unreadQueues: [],
     })
     let held: ((value: Answer) => void) | null = null
     const transport: PatchbayTransport = {
       ...makeMockTransport([]),
-      cableWakes: vi.fn((patchId: string, cableId: string, limit: number) => {
-        asked.push({ patchId, cableId, limit })
+      cablePassages: vi.fn((patchId: string, cableId: string, fromJack: string, toJack: string, limit: number) => {
+        asked.push({ patchId, cableId, fromJack, toJack, limit })
         if (held === null) return Promise.resolve(answer)
         return new Promise<Answer>((resolve) => {
           held = resolve
         })
       }),
     }
-    const base = makeFixtureSnapshot()
-    const patch = base.patches[0]!
-    const snapshot: PatchbaySnapshot = {
-      ...base,
-      patches: [{
-        ...patch,
-        cables: [
-          ...patch.cables,
-          { id: 'carry-to-b1', fromJack: 'group:reviewers.out.verdict_rejected', toJack: 'keeper:b-1.in.inbox', wake: 'CARRY', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
-        ],
-      }],
-    }
+    const snapshot = makeFixtureSnapshot()
+    const patch = snapshot.patches[0]!
     await mountRack(snapshot, { transport })
     const onRack = (testId: string) => container.querySelector(`[data-testid="${testId}"]`)
     const press = async (testId: string) => {
@@ -5176,109 +4739,73 @@ describe('PatchbayRack DOM integration', () => {
       })
       expect(onRack('patchbay-cable-strip')).not.toBeNull()
     }
-    const logText = () => onRack('pb-cable-wakes')?.textContent ?? ''
+    const logText = () => onRack('pb-cable-passages')?.textContent ?? ''
 
-    // A cable into a utility never wakes a Keeper, so it has no log.
+    // Every saved cable has the log: the record holds a line for a cable into a utility too.
     await pickCable('submit-to-gate')
-    expect(onRack('pb-cable-wakes-btn')).toBeNull()
+    expect(onRack('pb-cable-passages-btn')).not.toBeNull()
 
     await pickCable('gate-to-review')
-    expect(onRack('pb-cable-wakes')).toBeNull()
+    expect(onRack('pb-cable-passages')).toBeNull()
     expect(asked).toEqual([])
-    await press('pb-cable-wakes-btn')
+    await press('pb-cable-passages-btn')
     await waitFor(() => {
-      expect(container.querySelectorAll('[data-testid="pb-cable-wake"]')).toHaveLength(2)
+      expect(container.querySelectorAll('[data-testid="pb-cable-passage"]')).toHaveLength(2)
     })
-    expect(asked).toEqual([{ patchId: patch.id, cableId: 'gate-to-review', limit: CABLE_WAKES_SHOWN }])
-    const rows = [...container.querySelectorAll('[data-testid="pb-cable-wake"]')].map((row) => row.textContent ?? '')
+    const gateToReview = patch.cables.find((c) => c.id === 'gate-to-review')!
+    expect(asked).toEqual([{
+      patchId: patch.id,
+      cableId: 'gate-to-review',
+      fromJack: gateToReview.fromJack,
+      toJack: gateToReview.toJack,
+      limit: CABLE_PASSAGES_SHOWN,
+    }])
+    const rows = [...container.querySelectorAll('[data-testid="pb-cable-passage"]')].map((row) => row.textContent ?? '')
+    expect(rows[0]).toContain('task-7')
     expect(rows[0]).toContain('reviewer-1')
-    expect(rows[0]).toContain('전달 성공')
+    expect(rows[0]).toContain(passageOutcomeLabel({ kind: 'delivered' }, 'receiver')[0])
     expect(rows[0]).toContain('2분 전')
-    expect(rows[1]).toContain(CABLE_WAKES_TEXT.unnamedKeeper)
-    expect(rows[1]).toContain('전달 실패')
-    expect(logText()).toContain(cableWakesCountText(2, 12))
+    expect(rows[1]).toContain(passageOutcomeLabel({ kind: 'undelivered', reason: 'keeper_absent', detail: null }, 'receiver')[0])
+    expect(logText()).toContain(cablePassagesCountText(2, 12))
 
-    answer = ok({ kind: 'wakes', total: 0, newest: [] })
-    await press('pb-cable-wakes-reread')
+    answer = ok({ kind: 'lines', total: 0, newest: [], waiting: { rowCount: 0, oldestAt: null }, unreadQueues: [] })
+    await press('pb-cable-passages-reread')
     await waitFor(() => {
-      expect(logText()).toContain(CABLE_WAKES_TEXT.none)
+      expect(logText()).toContain(CABLE_PASSAGES_TEXT.none)
     })
 
-    answer = ok({ kind: 'unreadable', detail: 'schedules.json: bad json' })
-    await press('pb-cable-wakes-reread')
+    answer = ok({ kind: 'unreadable', detail: '2026-12/11.jsonl: bad json' })
+    await press('pb-cable-passages-reread')
     await waitFor(() => {
-      expect(logText()).toContain(cableWakesFailedText('schedules.json: bad json'))
+      expect(logText()).toContain(cablePassagesFailedText('2026-12/11.jsonl: bad json'))
     })
 
     answer = err({ kind: 'network', status: 0, code: 'network', message: 'offline', retryable: true })
-    await press('pb-cable-wakes-reread')
+    await press('pb-cable-passages-reread')
     await waitFor(() => {
-      expect(logText()).toContain(cableWakesFailedText('offline'))
+      expect(logText()).toContain(cablePassagesFailedText('offline'))
     })
 
     // An answer that comes after the log was closed does not open it again.
     held = () => undefined
-    await press('pb-cable-wakes-reread')
-    expect(logText()).toContain(CABLE_WAKES_TEXT.reading)
+    await press('pb-cable-passages-reread')
+    expect(logText()).toContain(CABLE_PASSAGES_TEXT.reading)
     const late = held
-    await press('pb-cable-wakes-btn')
-    expect(onRack('pb-cable-wakes')).toBeNull()
+    await press('pb-cable-passages-btn')
+    expect(onRack('pb-cable-passages')).toBeNull()
     await act(async () => {
-      late(ok({ kind: 'wakes', total: 1, newest: [{ scheduleId: 's-9', keeperName: 'late', requestedAt: nowSec, dueAt: nowSec, status: 'succeeded' }] }))
+      late(ok({
+        kind: 'lines',
+        total: 1,
+        newest: [{ at: nowSec, subjectKey: 'task-9', keeperName: 'late', outcome: { kind: 'delivered' }, inQueue: false }],
+        waiting: { rowCount: 0, oldestAt: null },
+        unreadQueues: [],
+      }))
       await Promise.resolve()
     })
-    expect(onRack('pb-cable-wakes')).toBeNull()
-    expect(container.querySelector('[data-testid="pb-cable-wake"]')).toBeNull()
+    expect(onRack('pb-cable-passages')).toBeNull()
+    expect(container.querySelector('[data-testid="pb-cable-passage"]')).toBeNull()
     held = null
-
-    // A carry cable makes no wake, and the log says so. It keeps saying so while the draft changes the
-    // cable's wake mode, because the log is the saved cable's.
-    answer = ok({ kind: 'wakes', total: 0, newest: [] })
-    await pickCable('carry-to-b1')
-    await press('pb-cable-wakes-btn')
-    await waitFor(() => {
-      expect(logText()).toContain(CABLE_WAKES_TEXT.carry)
-    })
-    await startEditing(container)
-    await press('pb-wake-NOW')
-    await press('pb-cable-wakes-reread')
-    await waitFor(() => {
-      expect(logText()).toContain(CABLE_WAKES_TEXT.carry)
-    })
-    expect(asked.map((a) => a.cableId).slice(-2)).toEqual(['carry-to-b1', 'carry-to-b1'])
-  })
-
-  it('asks, when a cable’s log is read, which of its wakes a Keeper has not taken yet', async () => {
-    const nowSec = Date.now() / 1000
-    const base = makeFixtureSnapshot()
-    const patchId = base.patches[0]!.id
-    const wakeOf = (scheduleId: string) =>
-      ({ scheduleId, keeperName: 'reviewer-1', requestedAt: nowSec - 125, dueAt: nowSec - 125, status: 'succeeded' } as const)
-    const queuedWakes = vi.fn(async () => ok({
-      kind: 'queued' as const,
-      wakes: [{ patchId, cableId: 'gate-to-review', scheduleId: 's-waiting', keeperName: 'reviewer-1', queuedAt: nowSec - 120 }],
-      unreadQueues: [],
-    }))
-    const transport: PatchbayTransport = {
-      ...makeMockTransport([]),
-      cableWakes: async () => ok({ kind: 'wakes', total: 2, newest: [wakeOf('s-waiting'), wakeOf('s-taken')] }),
-      queuedWakes,
-    }
-    await mountRack(base, { transport })
-    // Reading the rack asks nothing about queues: the rack re-reads only when a patch changes.
-    expect(queuedWakes).not.toHaveBeenCalled()
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="patchbay-cable-gate-to-review"] .pb-cable-hit')!)
-    })
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-cable-wakes-btn"]')!)
-    })
-    await waitFor(() => {
-      expect(container.querySelectorAll('[data-testid="pb-cable-wake"]')).toHaveLength(2)
-    })
-    expect(queuedWakes).toHaveBeenCalledTimes(1)
-    expect([...container.querySelectorAll('[data-testid="pb-cable-wake"]')].map((row) => row.getAttribute('data-queued')))
-      .toEqual(['true', 'false'])
   })
 
   describe('보기 and 편집', () => {
@@ -5294,7 +4821,6 @@ describe('PatchbayRack DOM integration', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       })
       return {
         ...base,
@@ -5308,7 +4834,6 @@ describe('PatchbayRack DOM integration', () => {
             operatorAuthority: false,
             toml: '',
             utilities: [],
-            inserts: [],
             cables: [toKeeper('c1', 'wkbl-data'), toKeeper('c2', 'wkbl-front'), toKeeper('c3', 'wkbl-web-leader')],
           },
           blankRackSnapshot().patches[0]!,
@@ -5503,7 +5028,6 @@ describe('PatchbayRack DOM integration', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: 'group_has_idle:reviewers',
-          lastDigest: null,
         }],
       }
       await mountRack({ ...snap, groups, patches: [...snap.patches, gated] })
@@ -5543,7 +5067,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(onRack('pb-mod-addon-run1-wkbl')?.dataset.unused).toBe('true')
       expect(onRack('pb-mod-group-builders')?.dataset.unused).toBe('true')
       expect(onRack('pb-mod-tools')?.dataset.unused).toBe('true')
-      expect(onRack('pb-mod-util-release-join')).toBeNull()
+      expect(onRack('pb-mod-util-release-gate')).toBeNull()
       expect(onRack('pb-jack-keeper:music-keeper.in.inbox')).not.toBeNull()
       expect(onRack('pb-add-menu-btn')).not.toBeNull()
       expect(onRack('patchbay-delete-btn')).not.toBeNull()
@@ -5594,7 +5118,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(mode()).toBe('edit')
     })
 
-    // The handoff with a tool cable into the builders group, a hook on that group, and an empty group it reaches.
+    // The handoff with a tool cable into the builders group and an empty group it reaches.
     const handoffWithGroups = (): PatchbaySnapshot => {
       const snap = handoffSnapshot()
       const handoff = snap.patches[0]!
@@ -5606,9 +5130,8 @@ describe('PatchbayRack DOM integration', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       })
-      const emptyCrew: PatchbayGroup = { ...snap.groups[0]!, id: 'empty-crew', name: 'empty-crew', members: [], inboxDepth: 0, inboxItems: [] }
+      const emptyCrew: PatchbayGroup = { ...snap.groups[0]!, id: 'empty-crew', name: 'empty-crew', members: [] }
       return {
         ...snap,
         groups: [...snap.groups, emptyCrew],
@@ -5621,40 +5144,28 @@ describe('PatchbayRack DOM integration', () => {
               extra('c4', 'tool:masc_transition.out.succeeded', 'group:builders.in.dispatch_one'),
               extra('c5', 'domain:verifier.out.verdict_rejected', 'group:empty-crew.in.dispatch_one'),
             ],
-            inserts: [{ id: 'h1', scope: 'group:builders', point: 'before_tool:masc_transition', addon: null, gate: null }],
           },
           snap.patches[1]!,
         ],
       }
     }
 
-    it('changes neither the patch nor the server\'s groups in 보기: no hook removal, no member moves, no group delete', async () => {
+    it('changes neither the patch nor the server\'s groups in 보기: no member moves, no group delete', async () => {
       const assigned: Array<{ keeperName: string; groupId: string | null }> = []
       await mountRack(handoffWithGroups(), { transport: makeMockTransport([], assigned) })
       expect(mode()).toBe('view')
       expect(onRack('pb-mod-group-builders')).not.toBeNull()
       expect(onRack('pb-mod-group-empty-crew')).not.toBeNull()
 
-      // The hook can be read, not removed, and the save note says where removing it is.
-      await press('pb-hook-pill-h1')
-      expect(onRack('patchbay-hook-strip')).not.toBeNull()
-      expect(onRack('pb-hook-remove')).toBeNull()
-      await press('patchbay-toggle-enabled')
-      expect(onRack('patchbay-save-blocked')?.textContent?.trim()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
       // Members stay where they are, and an empty group stays.
       expect(onRack('pb-group-keepers-builders')).toBeNull()
       expect(onRack('pb-mod-group-empty-crew')?.querySelector('button[title="그룹 삭제"]')).toBeNull()
 
       await startEditing(container)
-      expect(onRack('patchbay-save-blocked')?.textContent?.trim()).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
       expect(onRack('pb-group-keepers-builders')).not.toBeNull()
       expect(onRack('pb-mod-group-empty-crew')?.querySelector('button[title="그룹 삭제"]')).not.toBeNull()
-      // A hook opened in 편집 closes when the rack goes back to 보기.
-      expect(onRack('patchbay-hook-strip')).not.toBeNull()
-      expect(onRack('pb-hook-remove')).not.toBeNull()
       await press('pb-mode-toggle')
       expect(mode()).toBe('view')
-      expect(onRack('patchbay-hook-strip')).toBeNull()
       expect(assigned).toEqual([])
     })
 
@@ -5686,7 +5197,7 @@ describe('PatchbayRack DOM integration', () => {
     it('draws the wired tool when a delete leaves the rack in 보기 on the next patch', async () => {
       const snap = handoffWithGroups()
       const handoff = snap.patches[0]!
-      const oldRoute: PatchbayPatch = { ...handoff, id: 'old-route', name: '옛 길', inserts: [], cables: handoff.cables.slice(0, 1) }
+      const oldRoute: PatchbayPatch = { ...handoff, id: 'old-route', name: '옛 길', cables: handoff.cables.slice(0, 1) }
       await mountRack({ ...snap, patches: [oldRoute, handoff] })
       expect((onRack('patchbay-patch-select') as HTMLSelectElement).value).toBe('old-route')
 
@@ -5740,21 +5251,6 @@ describe('PatchbayRack DOM integration', () => {
       await press('pb-mode-toggle')
       expect(mode()).toBe('edit')
       expect(onRack('patchbay-error')?.textContent).toContain('write failed')
-    })
-
-    it('words a hook that blocks saving for the mode the rack is in', async () => {
-      const noticeLine = () => onRack('patchbay-error')?.querySelector('span')?.textContent?.trim()
-      await mountRack(handoffWithGroups())
-      expect(mode()).toBe('view')
-      await press('patchbay-toggle-enabled')
-      await choosePatch('blank-rack')
-      await press('patchbay-unsaved-save')
-      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
-      await press('pb-mode-toggle')
-      expect(mode()).toBe('edit')
-      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_MESSAGE)
-      await press('pb-mode-toggle')
-      expect(noticeLine()).toBe(HOOKS_BLOCK_SAVE_VIEW_MESSAGE)
     })
 
     it('opens the 분류 menu from its button\'s right edge, since the 보기 group sits at the right end', async () => {
@@ -5824,7 +5320,7 @@ describe('PatchbayRack DOM integration', () => {
       const handoff = snap.patches[0]!
       const fired = {
         c1: { lastFiredAt: nowSec - 30, lastSubjectKey: 'task-7' },
-        c2: { lastFiredAt: nowSec - 600, lastDigest: 'd2' },
+        c2: { lastFiredAt: nowSec - 600 },
       } as const
       const withActivity: PatchbaySnapshot = {
         ...snap,
@@ -6385,7 +5881,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(memberEl('builders:b-1').dataset.status).toBe('busy')
       const text = cardText('b-1') ?? ''
       expect(text).toContain(KEEPER_CARD_TEXT.untold)
-      expect(text).toContain('패치베이 표시 · 처리 중')
+      expect(text).toContain(patchbayMemberLabel('BUSY'))
     })
 
     it('says on the chip what the list row says, and leaves the patchbay’s older read of the turn out of the card', async () => {
@@ -6415,7 +5911,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(cardText('r-1')).not.toContain('패치베이 표시')
       // b-1 is BUSY and the list does not hold it: the card shows the patchbay's read, and says the list does not hold it.
       await click(memberEl('builders:b-1'))
-      expect(cardText('b-1')).toContain('패치베이 표시 · 처리 중')
+      expect(cardText('b-1')).toContain(patchbayMemberLabel('BUSY'))
       expect(cardText('b-1')).toContain(KEEPER_CARD_TEXT.untold)
     })
 
@@ -6463,7 +5959,6 @@ describe('PatchbayRack DOM integration', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       }
       await act(async () => {
         render(
@@ -6502,7 +5997,6 @@ describe('PatchbayRack DOM integration', () => {
         whenFilter: 'any',
         excludeActor: false,
         gate: null,
-        lastDigest: null,
       }
       await act(async () => {
         render(
@@ -6598,59 +6092,7 @@ describe('PatchbayRack DOM integration', () => {
       expect(lines[0]?.textContent).toContain(KEEPER_CARD_TEXT.neverPassed)
       expect(lines[0]?.textContent).toContain('즉시 깨움')
 
-      await click(memberEl('reviewers:r-1'))
-      const reviewerLines = container.querySelectorAll('[data-testid="pb-keeper-card-r-1"] .pb-keeper-card-inbound li')
-      // `gate-to-review` and `stalled-escalate` end at group:reviewers; both have fired before.
-      expect(reviewerLines).toHaveLength(2)
-      for (const line of reviewerLines) expect(line.textContent).toContain('통과 이력 있음')
     })
-  })
-})
-
-// The rack's 중간 훅 menu stays off until RFC-a-patch-cable Stage 3 runs [[inserts]] (#58026).
-// The builder it opens is kept for Stage 3, so its rules stay under test here.
-describe('patchbay hook scope and point options', () => {
-  const groups = [
-    { id: 'builders', name: 'Builders' },
-    { id: 'reviewers', name: 'Reviewers' },
-  ]
-
-  it('offers no tool: scope and no after_turn point', () => {
-    // The server reads an insert scope as all | group:<id> | keeper:<name> and refuses `tool:<name>`;
-    // a tool is chosen through the point (`before_tool:<tool>`).
-    expect(hookScopeOptionsFor(groups).map((option) => option.value)).toEqual([
-      'all',
-      'group:builders',
-      'group:reviewers',
-    ])
-    // `after_turn` is not an insert point the server accepts.
-    expect(HOOK_POINT_OPTIONS.map((option) => option.kind)).toEqual([
-      'before_tool',
-      'after_tool',
-      'before_turn',
-      'before_transition',
-    ])
-  })
-
-  it('writes a saved hook as an operator-only insert', () => {
-    const hook = { id: 'hook-1', scope: 'group:reviewers', point: 'before_tool', addon: null, gate: 'approval_clear' }
-    const toml = renderPatchToml({
-      id: 'hooked',
-      name: 'hooked',
-      description: '',
-      enabled: true,
-      operatorAuthority: false,
-      toml: '',
-      utilities: [],
-      cables: [],
-      inserts: [hook],
-    })
-    expect(toml).toContain('operator_authority = true')
-    expect(toml).toContain('[[inserts]]')
-    expect(toml).toContain('scope = "group:reviewers"')
-    expect(toml).toContain('point = "before_tool"')
-    expect(toml).not.toContain('before_tool:*')
-    expect(toml).toContain('gate = "approval_clear"')
   })
 })
 
@@ -6671,7 +6113,7 @@ describe('patchbay-presets cartridge invariants', () => {
       ['03', 'preset-tool-tapout-rescue', 'tools_addons', '도구 감지 · 실패 구조'],
       ['04', 'preset-tool-safety-audit', 'tools_addons', '도구 감사 · 승인 게이트'],
       ['05', 'preset-addon-bidirectional', 'tools_addons', 'Add-on · 양방향 관측'],
-      ['06', 'preset-goal-campaign', 'operations', '합류 보고 · 제출+검증'],
+      ['06', 'preset-goal-campaign', 'operations', '검증 보고 · 승인 알림'],
       ['07', 'preset-watch-radar', 'operations', '보드 순찰 · 유휴 갱신'],
       ['08', 'preset-it-studio', 'pipeline', 'IT 개발·배포'],
       ['09', 'preset-publishing-house', 'pipeline', '출판·교열'],
@@ -6689,7 +6131,6 @@ describe('patchbay-presets cartridge invariants', () => {
       expect(findPatchbayPreset(preset.id)?.id).toBe(preset.id)
       expect(validatePatchSlug(preset.patch.id)).toBe(true)
       expect(preset.patch.operatorAuthority).toBe(false)
-      expect(preset.patch.inserts).toHaveLength(0)
       expect(preset.patch.cables.length).toBeGreaterThanOrEqual(2)
 
       const prior: PatchbayCable[] = []
@@ -6737,15 +6178,12 @@ describe('preset previews', () => {
       instructions: '',
       goals: [],
       members: [{ name: 'real-dev-1', status: 'BUSY' }],
-      inboxDepth: 2,
-      inboxItems: [],
       outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [stored])
     const builders = preview.groups.find((g) => g.id === 'builders')!
     const reviewers = preview.groups.find((g) => g.id === 'reviewers')!
     expect(builders.members).toEqual([{ name: 'real-dev-1', status: 'BUSY' }])
-    expect(builders.inboxDepth).toBe(2)
     expect(reviewers.members).toEqual([])
     expect([...preview.previewOnlyGroupIds]).toEqual(['reviewers'])
   })
@@ -6759,8 +6197,6 @@ describe('preset previews', () => {
       instructions: 'stored instructions',
       goals: [],
       members: [],
-      inboxDepth: 0,
-      inboxItems: [],
       outJacks: [],
     }
     const preview = buildPresetPreviewGroups(preset, [empty])
@@ -6785,8 +6221,6 @@ describe('walkthrough sandbox groups', () => {
         instructions: '',
         goals: [],
         members: [{ name: 'real-dev-1', status: 'BUSY' }],
-        inboxDepth: 0,
-        inboxItems: [],
         outJacks: [],
       }
       const some = buildWalkthroughSandboxGroups(track, [stored])
@@ -6806,8 +6240,6 @@ describe('walkthrough sandbox groups', () => {
       instructions: '',
       goals: [],
       members: [],
-      inboxDepth: 0,
-      inboxItems: [],
       outJacks: [],
     }
     const built = buildWalkthroughSandboxGroups(track, [empty])
@@ -6846,20 +6278,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   instructions: '',
                   goals: ['g-1'],
                   members: [{ name: 'b-1', status: 'IDLE' }],
-                  inboxDepth: 1,
-                  inboxItems: [
-                    {
-                      itemId: 'it-1',
-                      eventId: 'ev-1',
-                      source: 'domain:tasks',
-                      subjectKey: 'task-1',
-                      fact: 'task_submitted',
-                      wake: 'NOW',
-                      excludeActor: 'b-2',
-                      cableId: 'shared-c',
-                      patchId: 'patch-a',
-                    },
-                  ],
                   outJacks: [],
                 },
               ],
@@ -6904,10 +6322,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                     {
                       id: 'shared-u',
                       kind: 'SWITCH',
-                      slots: [],
                       gate: null,
                       branches: [{ branch: 'ok', whenFilter: 'verdict:approved' }],
-                      joinProgress: [],
                     },
                   ],
                   cables: [
@@ -6919,12 +6335,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       whenFilter: 'any',
                       excludeActor: false,
                       gate: null,
-                      lastDigest: 'rev-1',
                       lastSubjectKey: 'task-42',
                       lastFiredAt: 1700000123.5,
                     },
                   ],
-                  inserts: [],
                 },
                 {
                   id: 'patch-b',
@@ -6941,11 +6355,9 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   utilities: [
                     {
                       id: 'shared-u',
-                      kind: 'JOIN',
-                      slots: ['a', 'b'],
-                      gate: null,
+                      kind: 'GATE',
+                      gate: 'approval_clear',
                       branches: [],
-                      joinProgress: [{ subjectKey: 'task-1', arrived: 1, total: 2, arrivedSlots: ['a'] }],
                     },
                   ],
                   cables: [
@@ -6957,18 +6369,8 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                       whenFilter: 'has_ref:task',
                       excludeActor: true,
                       gate: null,
-                      lastDigest: null,
                       lastSubjectKey: null,
                       lastFiredAt: null,
-                    },
-                  ],
-                  inserts: [
-                    {
-                      id: 'ins-1',
-                      targetScope: 'group:builders',
-                      point: 'before_tool:masc_transition',
-                      handlerAddon: 'run1/policy:check',
-                      gate: 'approval_clear',
                     },
                   ],
                 },
@@ -6999,12 +6401,10 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                         whenFilter: 'any',
                         excludeActor: false,
                         gate: null,
-                        lastDigest: null,
                         lastSubjectKey: null,
                         lastFiredAt: null,
                       },
                     ],
-                    inserts: [],
                   },
                 },
               ],
@@ -7044,12 +6444,7 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
               goalThroughput: {
                 linkedGoalIds: ['g-1'],
               },
-              state: { __typename: 'PatchbayStateLoaded', loaded: true },
-              pendingDeliveries: [{
-                deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
-                fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:b-1.in.inbox', plannedAt: 1_700_000_090,
-                eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
-              }],
+              passageRecord: { readError: null, unreadQueues: [], oldestAt: null, unreadableLineCount: 0 },
               configuredKeeperNames: ['b-1', 'b-2', 'stray'],
               aiCoverAvailable: true,
             },
@@ -7064,11 +6459,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     if (!res.ok) return
     expect(calls[0]?.method).toBe('GET')
     expect(calls[0]?.url).toContain('operationName=PatchbayRelayQuery')
-    expect(res.value.pendingDeliveries).toEqual([{
-      deliveryId: '342', patchId: 'patch-b', cableId: 'shared-c',
-      fromJack: 'domain:tasks.out.task_submitted', toJack: 'keeper:b-1.in.inbox', plannedAt: 1_700_000_090,
-      eventId: 'submit-42', target: 'keeper:b-1', status: 'RECEIVER_REFUSED', detail: 'Check access',
-    }])
     // The editor draws neither yet; it must still read them to write them back on save.
     expect(res.value.patches.map((p) => [p.mounted, p.bays])).toEqual([
       [['keeper:b-1'], [{ bayId: 'intake', title: 'Intake', modules: ['keeper:b-1'] }]],
@@ -7110,7 +6500,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.patches[0]?.utilities[0]?.branches).toEqual(['ok=verdict:approved'])
     expect(res.value.patches[0]?.archetype).toBe('pipeline')
     expect(res.value.patches[0]?.cover).toBe('it-studio')
-    expect(res.value.groups[0]?.inboxItems[0]?.patchId).toBe('patch-a')
     expect(res.value.patches[1]?.archetype).toBeNull()
     expect(res.value.patches[1]?.cover).toBeNull()
     expect(res.value.patches[0]?.cables[0]?.fromJack).toBe('tool:masc_transition.out.succeeded')
@@ -7126,20 +6515,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
     expect(res.value.refusedTemplates).toEqual([{ idOrFile: 'broken.toml', reason: 'invalid_toml', detail: null }])
     expect(res.value.aiCoverAvailable).toBe(true)
     expect(res.value.patches[1]?.cables[0]?.fromJack).toBe('domain:tasks.out.task_submitted')
-    expect(res.value.patches[1]?.utilities[0]?.joinProgress[0]).toEqual({
-      subjectKey: 'task-1',
-      arrivedSlots: ['a'],
-      requiredSlots: ['a', 'b'],
-      arrivedCount: 1,
-      requiredCount: 2,
-    })
-    expect(res.value.patches[1]?.inserts[0]).toEqual({
-      id: 'ins-1',
-      scope: 'group:builders',
-      point: 'before_tool:masc_transition',
-      addon: 'run1/policy:check',
-      gate: 'approval_clear',
-    })
   })
 
   it('sends Mutation.savePatch via POST /graphql and decodes closed-sum authority union', async () => {
@@ -7280,7 +6655,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
                   toml: '[patch]\nname = "Draft 1"\n',
                   utilities: [],
                   cables: [],
-                  inserts: [],
                 },
               },
             },
@@ -7371,7 +6745,6 @@ describe('defaultPatchbayTransport (Relay artifacts + schema.graphql contract)',
           toml: '[patch]\nname = "Draft 1"\n',
           utilities: [],
           cables: [],
-          inserts: [],
         },
       },
       { __typename: 'PatchValidationFailure', reason: 'keeper:alice cannot be put where this patch names group:workers: the gate of cable c1' },
@@ -7477,7 +6850,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       toml: '',
       utilities: [],
       cables: [],
-      inserts: [],
     }
     const toml = renderPatchToml(patch)
     expect(toml).toContain('operator_authority = false')
@@ -7521,9 +6893,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         { bayId: 'review', title: 'Review', modules: ['utility:hold'] },
       ],
       toml: '',
-      utilities: [{ id: 'hold', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] }],
+      utilities: [{ id: 'hold', kind: 'GATE', gate: 'true', branches: [] }],
       cables: [],
-      inserts: [],
     }
     const toml = renderPatchToml(patch)
     // `mounted` is a key of [patch], so it sits before the first table header.
@@ -7557,8 +6928,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       ],
       toml: '',
       utilities: [
-        { id: 'hold', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] },
-        { id: 'holder', kind: 'GATE', slots: [], gate: 'true', branches: [], joinProgress: [] },
+        { id: 'hold', kind: 'GATE', gate: 'true', branches: [] },
+        { id: 'holder', kind: 'GATE', gate: 'true', branches: [] },
       ],
       cables: [
         {
@@ -7569,7 +6940,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: null,
-          lastDigest: null,
         },
         {
           id: 'into-holder',
@@ -7579,10 +6949,8 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
           whenFilter: 'any',
           excludeActor: false,
           gate: null,
-          lastDigest: null,
         },
       ],
-      inserts: [],
     }
     const next = removeUtilityFromPatch(patch, 'hold')
     expect(next.utilities.map((u) => u.id)).toEqual(['holder'])
@@ -7612,12 +6980,11 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       enabled: true,
       operatorAuthority: false,
       toml: '',
-      utilities: [{ id: 'hold', kind: 'GATE', slots: [], gate: 'goal_phase:g-9=executing', branches: [], joinProgress: [] }],
+      utilities: [{ id: 'hold', kind: 'GATE', gate: 'goal_phase:g-9=executing', branches: [] }],
       cables: [
-        { id: 'a', fromJack: 'addon:run1/wkbl.out.summary', toJack: 'group:builders.in.dispatch_one', wake: 'NOW', whenFilter: 'goal:g-9', excludeActor: false, gate: null, lastDigest: null },
-        { id: 'b', fromJack: 'tool:masc_transition.out.failed', toJack: 'group:reviewers.in.dispatch_one', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null },
+        { id: 'a', fromJack: 'addon:run1/wkbl.out.summary', toJack: 'group:builders.in.dispatch_one', wake: 'NOW', whenFilter: 'goal:g-9', excludeActor: false, gate: null },
+        { id: 'b', fromJack: 'tool:masc_transition.out.failed', toJack: 'group:reviewers.in.dispatch_one', wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null },
       ],
-      inserts: [],
     }
     expect(resolvePatchIdentity(cabled, []).archetype).toBeNull()
     expect(resolvePatchIdentity(cabled, []).hasOverride).toBe(false)
@@ -7640,7 +7007,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(snap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...snap.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
     const lastToastId = () => Math.max(0, ...shellToasts.peek().map((t) => t.id))
@@ -7784,7 +7151,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+        group: { ...input, members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7885,7 +7252,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+        group: { ...input, members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
     }
@@ -7988,7 +7355,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+        group: { ...input, members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -8081,7 +7448,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
       saveGroup: async (input) => ok({
         kind: 'saved',
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+        group: { ...input, members: [], outJacks: [] },
       }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       setKeeperGroup: async (keeperName, groupId) => ok({ kind: 'updated', keeperName, groupId }),
@@ -8188,7 +7555,6 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       toml: '',
       utilities: [],
       cables: [],
-      inserts: [],
     })
     expect(toml).toContain('operator_authority = false')
     expect(toml).toContain('cover = "poster-a1f3c2"')
@@ -8227,7 +7593,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
         createdGroupIds.push(input.id)
         return ok({
           kind: 'saved',
-          group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+          group: { ...input, members: [], outJacks: [] },
         })
       },
       setKeeperGroup: async (keeperName, groupId) => {
@@ -8324,7 +7690,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
       loadSnapshot: async () => ok(quietSnap),
       savePatch: async (id, toml) => ok({ kind: 'saved', patch: { ...base.patches[0]!, id, toml } }),
       deletePatch: async (id) => ok({ kind: 'deleted', id }),
-      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] } }),
+      saveGroup: async (input) => ok({ kind: 'saved', group: { ...input, members: [], outJacks: [] } }),
       deleteGroup: async (id) => ok({ kind: 'deleted', id }),
       generateLaneCover: async () => ok({ kind: 'generated', coverUrl: attUrl, runtimeId: 'gemini-image' }),
     }
@@ -8581,246 +7947,7 @@ describe('v6 lane identity, hybrid covers & TOML metadata', () => {
   })
 })
 
-function parseTomlStringLiteral(raw: string, ctx: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) {
-    throw new Error(`${ctx}: expected quoted string, got ${raw}`)
-  }
-  return JSON.parse(trimmed) as string
-}
-
-function parseTomlBoolLiteral(raw: string, ctx: string): boolean {
-  const trimmed = raw.trim()
-  if (trimmed === 'true') return true
-  if (trimmed === 'false') return false
-  throw new Error(`${ctx}: expected bool, got ${raw}`)
-}
-
-function parseTomlStringArrayLiteral(raw: string, ctx: string): readonly string[] {
-  const trimmed = raw.trim()
-  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
-    throw new Error(`${ctx}: expected string array, got ${raw}`)
-  }
-  const parsed: unknown = JSON.parse(trimmed)
-  if (!Array.isArray(parsed) || !parsed.every((v) => typeof v === 'string')) {
-    throw new Error(`${ctx}: expected string[] elements, got ${raw}`)
-  }
-  return parsed
-}
-
-function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch {
-  type SectionKind = 'patch' | 'utilities' | 'cables' | 'inserts'
-  let section: SectionKind | null = null
-  const patchFields: Record<string, string> = {}
-  const rawUtilities: Array<Record<string, string>> = []
-  const rawCables: Array<Record<string, string>> = []
-  const rawInserts: Array<Record<string, string>> = []
-  let current: Record<string, string> | null = null
-
-  const lines = raw.split(/\r?\n/)
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i]!.trim()
-    if (line.length === 0) continue
-    if (line.startsWith('#')) {
-      throw new Error(`${id}:${i + 1}: canonical example TOML must not contain comment lines`)
-    }
-    if (line === '[patch]') {
-      if (Object.keys(patchFields).length > 0 || section === 'patch') {
-        throw new Error(`${id}:${i + 1}: duplicate [patch] table`)
-      }
-      section = 'patch'
-      current = patchFields
-      continue
-    }
-    if (line === '[[utilities]]') {
-      section = 'utilities'
-      current = {}
-      rawUtilities.push(current)
-      continue
-    }
-    if (line === '[[cables]]') {
-      section = 'cables'
-      current = {}
-      rawCables.push(current)
-      continue
-    }
-    if (line === '[[inserts]]') {
-      section = 'inserts'
-      current = {}
-      rawInserts.push(current)
-      continue
-    }
-    if (line.startsWith('[')) {
-      throw new Error(`${id}:${i + 1}: unknown top-level table ${line}`)
-    }
-    if (current === null || section === null) {
-      throw new Error(`${id}:${i + 1}: key outside table: ${line}`)
-    }
-    const eq = line.indexOf('=')
-    if (eq === -1) {
-      throw new Error(`${id}:${i + 1}: expected key = value, got ${line}`)
-    }
-    const key = line.slice(0, eq).trim()
-    const val = line.slice(eq + 1).trim()
-    if (Object.prototype.hasOwnProperty.call(current, key)) {
-      throw new Error(`${id}:${i + 1}: duplicate key '${key}' in ${section}`)
-    }
-    current[key] = val
-  }
-
-  const allowedPatchKeys = new Set([
-    'name',
-    'description',
-    'enabled',
-    'operator_authority',
-    'archetype',
-    'cover',
-  ])
-  for (const key of Object.keys(patchFields)) {
-    if (!allowedPatchKeys.has(key)) {
-      throw new Error(`${id}: disallowed [patch] key '${key}'`)
-    }
-  }
-  const name = parseTomlStringLiteral(patchFields.name ?? '', `${id}.patch.name`)
-  const description = parseTomlStringLiteral(patchFields.description ?? '', `${id}.patch.description`)
-  const enabled = parseTomlBoolLiteral(patchFields.enabled ?? '', `${id}.patch.enabled`)
-  const operatorAuthority = parseTomlBoolLiteral(
-    patchFields.operator_authority ?? '',
-    `${id}.patch.operator_authority`,
-  )
-  const archetypeRaw =
-    patchFields.archetype !== undefined
-      ? parseTomlStringLiteral(patchFields.archetype, `${id}.patch.archetype`)
-      : null
-  const archetype = archetypeRaw !== null ? parseLaneArchetype(archetypeRaw) : null
-  if (archetypeRaw !== null && archetype === null) {
-    throw new Error(`${id}: invalid archetype '${archetypeRaw}'`)
-  }
-  const coverRaw =
-    patchFields.cover !== undefined
-      ? parseTomlStringLiteral(patchFields.cover, `${id}.patch.cover`)
-      : null
-  const cover = coverRaw !== null ? normalizeLaneCover(coverRaw) : null
-  if (coverRaw !== null && cover === null) {
-    throw new Error(`${id}: invalid cover '${coverRaw}'`)
-  }
-
-  const utilities: PatchbayUtility[] = rawUtilities.map((entry, idx) => {
-    const ctx = `${id}.utilities[${idx}]`
-    const uid = parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`)
-    const kind = parseTomlStringLiteral(entry.kind ?? '', `${ctx}.kind`)
-    if (kind === 'join') {
-      const allowed = new Set(['id', 'kind', 'slots'])
-      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-      return {
-        id: uid,
-        kind: 'JOIN',
-        slots: parseTomlStringArrayLiteral(entry.slots ?? '', `${ctx}.slots`),
-        gate: null,
-        branches: [],
-        joinProgress: [],
-      }
-    }
-    if (kind === 'gate') {
-      const allowed = new Set(['id', 'kind', 'gate'])
-      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-      return {
-        id: uid,
-        kind: 'GATE',
-        slots: [],
-        gate: parseTomlStringLiteral(entry.gate ?? '', `${ctx}.gate`),
-        branches: [],
-        joinProgress: [],
-      }
-    }
-    if (kind === 'switch') {
-      const allowed = new Set(['id', 'kind', 'branches'])
-      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-      return {
-        id: uid,
-        kind: 'SWITCH',
-        slots: [],
-        gate: null,
-        branches: parseTomlStringArrayLiteral(entry.branches ?? '', `${ctx}.branches`),
-        joinProgress: [],
-      }
-    }
-    throw new Error(`${ctx}: unknown utility kind '${kind}'`)
-  })
-
-  const cables: PatchbayCable[] = rawCables.map((entry, idx) => {
-    const ctx = `${id}.cables[${idx}]`
-    const allowed = new Set(['id', 'from', 'to', 'wake', 'when', 'exclude_actor', 'gate'])
-    for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-    const wakeRaw = parseTomlStringLiteral(entry.wake ?? '', `${ctx}.wake`)
-    const wake = wakeModeFromToml(wakeRaw)
-    if (wake === null) throw new Error(`${ctx}: invalid wake '${wakeRaw}'`)
-    return {
-      id: parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`),
-      fromJack: parseTomlStringLiteral(entry.from ?? '', `${ctx}.from`),
-      toJack: parseTomlStringLiteral(entry.to ?? '', `${ctx}.to`),
-      wake,
-      whenFilter: parseTomlStringLiteral(entry.when ?? '', `${ctx}.when`),
-      excludeActor: parseTomlBoolLiteral(entry.exclude_actor ?? '', `${ctx}.exclude_actor`),
-      gate: entry.gate !== undefined ? parseTomlStringLiteral(entry.gate, `${ctx}.gate`) : null,
-      lastDigest: null,
-      lastSubjectKey: null,
-      lastFiredAt: null,
-    }
-  })
-
-  const inserts: PatchbayInsert[] = rawInserts.map((entry, idx) => {
-    const ctx = `${id}.inserts[${idx}]`
-    const allowed = new Set(['id', 'scope', 'point', 'addon', 'gate'])
-    for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
-    const insId = parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`)
-    const scope = parseTomlStringLiteral(entry.scope ?? '', `${ctx}.scope`)
-    const point = parseTomlStringLiteral(entry.point ?? '', `${ctx}.point`)
-    const addon = entry.addon !== undefined ? parseTomlStringLiteral(entry.addon, `${ctx}.addon`) : null
-    const gate = entry.gate !== undefined ? parseTomlStringLiteral(entry.gate, `${ctx}.gate`) : null
-
-    const validScope =
-      scope === 'all'
-      || (scope.startsWith('group:') && validatePatchSlug(scope.slice('group:'.length)))
-      || (scope.startsWith('keeper:') && scope.slice('keeper:'.length).trim().length > 0)
-    if (!validScope) throw new Error(`${ctx}: invalid server insert scope '${scope}'`)
-
-    const barePoints = new Set(['before_turn', 'before_transition', 'before_tool', 'after_tool'])
-    const validToolPoint = (prefix: string): boolean => {
-      if (!point.startsWith(prefix)) return false
-      const tool = point.slice(prefix.length)
-      return tool.trim().length > 0 && tool !== '*'
-    }
-    if (!barePoints.has(point) && !validToolPoint('before_tool:') && !validToolPoint('after_tool:')) {
-      throw new Error(`${ctx}: invalid server insert point '${point}'`)
-    }
-
-    if (addon !== null && !/^[^/\s]+\/[^/:\s]+:[^:\s]+$/.test(addon)) {
-      throw new Error(`${ctx}: invalid insert addon ref '${addon}'`)
-    }
-    if (addon === null && (gate === null || gate.trim().length === 0)) {
-      throw new Error(`${ctx}: insert must specify at least addon or gate`)
-    }
-
-    return { id: insId, scope, point, addon, gate }
-  })
-
-  return {
-    id,
-    name,
-    description,
-    enabled,
-    operatorAuthority,
-    archetype,
-    cover,
-    toml: raw,
-    utilities,
-    cables,
-    inserts,
-  }
-}
-
-describe('patchbay interactive walkthrough & canonical TOML examples', () => {
+describe('patchbay interactive walkthrough', () => {
   function makeWalkthroughTransport(
     saved: Array<{ id: string; toml: string }>,
     snapshot: PatchbaySnapshot = makeFixtureSnapshot(),
@@ -8835,7 +7962,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       deletePatch: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       saveGroup: vi.fn(async (input) => ok({
         kind: 'saved' as const,
-        group: { ...input, members: [], inboxDepth: 0, inboxItems: [], outJacks: [] },
+        group: { ...input, members: [], outJacks: [] },
       })),
       deleteGroup: vi.fn(async (id: string) => ok({ kind: 'deleted' as const, id })),
       setKeeperGroup: vi.fn(async (keeperName: string, groupId: string | null) =>
@@ -8855,8 +7982,6 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
         instructions: '',
         goals: [],
         members: [{ name: `${id}-voice`, status: 'IDLE' as const }],
-        inboxDepth: 0,
-        inboxItems: [],
         outJacks: [],
       })),
     }
@@ -8895,7 +8020,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
     })
     expect(container.querySelector('[data-testid="pb-walkthrough-deck"]')).not.toBeNull()
-    expect(PATCHBAY_WALKTHROUGH_TRACKS).toHaveLength(3)
+    expect(PATCHBAY_WALKTHROUGH_TRACKS).toHaveLength(2)
     await act(async () => {
       fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-basic-handoff"]') as HTMLButtonElement)
     })
@@ -9072,72 +8197,6 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(saved).toHaveLength(0)
   })
 
-  it('completes track-logic-join via autofill in 3 clicks and keeps disabled unsaved draft on pb-walkthrough-keep', async () => {
-    const saved: Array<{ id: string; toml: string }> = []
-    // The course wires `builders` and `release-group`; the workspace has both.
-    const snapshot = withGroups(makeFixtureSnapshot(), ['builders', 'release-group'])
-    const transport = makeWalkthroughTransport(saved, snapshot)
-    const { container } = render(
-      h(PatchbayRack, {
-        isAdmin: false,
-        canWrite: true,
-        initialSnapshot: snapshot,
-        transport,
-      }),
-    )
-
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-menu-btn"]') as HTMLButtonElement)
-    })
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-track-logic-join"]') as HTMLButtonElement)
-    })
-
-    const coach = () => container.querySelector('[data-testid="pb-walkthrough-coach"]') as HTMLElement | null
-    expect(coach()?.textContent).toContain('0/3')
-
-    const enabledToggle = () => container.querySelector('[data-testid="patchbay-toggle-enabled"]') as HTMLButtonElement
-    // Click `이 단계 자동 실행` 3 times. Before the last one, press 활성: the sandbox lets it be pressed,
-    // yet the coach promises a switched-off draft.
-    for (let step = 1; step <= 3; step += 1) {
-      if (step === 3) {
-        await act(async () => {
-          fireEvent.click(enabledToggle())
-        })
-      }
-      await act(async () => {
-        fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-autofill"]') as HTMLButtonElement)
-      })
-      expect(coach()?.textContent).toContain(`${step}/3`)
-    }
-    expect(coach()?.getAttribute('data-done')).toBe('true')
-    expect(enabledToggle().getAttribute('aria-checked')).toBe('true')
-
-    // Click `연습 패치 남기기` -> exits coach while preserving disabled unsaved draft.
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement)
-    })
-    expect(coach()).toBeNull()
-    expect(container.querySelector('[data-testid="patchbay-power-state"]')?.textContent?.trim()).toBe('꺼짐')
-    const saveBtn = container.querySelector('[data-testid="patchbay-save-btn"]') as HTMLButtonElement
-    expect(saveBtn.disabled).toBe(false)
-    expect(saveBtn.textContent?.trim()).toBe('저장 *')
-    expect(saved).toHaveLength(0)
-
-    // Verify rendered TOML preview contains 1 JOIN utility (`["impl", "verify"]`) and 3 cables.
-    await act(async () => {
-      fireEvent.click(container.querySelector('[data-testid="patchbay-toml-btn"]') as HTMLButtonElement)
-    })
-    const tomlText = container.querySelector('[data-testid="patchbay-toml-preview"]')?.textContent ?? ''
-    expect(tomlText).toContain('enabled = false')
-    expect(tomlText).toContain('kind = "join"')
-    expect(tomlText).toContain('slots = ["impl", "verify"]')
-    expect(tomlText.match(/\[\[cables\]\]/g)).toHaveLength(3)
-    // Both slots hear the builders' Tasks: their submission and the approval of it.
-    expect(tomlText).toContain('from = "group:builders.out.task_submitted"')
-    expect(tomlText).toContain('from = "group:builders.out.verdict_approved"')
-  })
-
   it('names the groups a practice patch wires that the workspace does not have, once each, in the order the cables name them', () => {
     const base = makeFixtureSnapshot().patches[0]!
     const cable = (id: string, fromJack: string, toJack: string): PatchbayCable => ({
@@ -9148,14 +8207,13 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       whenFilter: 'any',
       excludeActor: false,
       gate: null,
-      lastDigest: null,
     })
     const wired: PatchbayPatch = {
       ...base,
       // `builders` is first named as a target, `reviewers` only as a source, and `builders` is named again.
       cables: [
         cable('c1', 'domain:tasks.out.task_submitted', 'group:builders.in.dispatch_one'),
-        cable('c2', 'group:reviewers.out.stalled', 'utility:review-gate.in.trigger'),
+        cable('c2', 'group:reviewers.out.verdict_rejected', 'utility:review-gate.in.trigger'),
         cable('c3', 'tool:masc_lane_act.out.failed', 'utility:review-gate.in.trigger'),
         cable('c4', 'group:builders.out.task_submitted', 'utility:review-gate.in.trigger'),
       ],
@@ -9227,8 +8285,8 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
 
   it('names only the missing group when the workspace has some of the course groups', async () => {
     const saved: Array<{ id: string; toml: string }> = []
-    // The fixture has `builders` and `reviewers`; the course wires `builders` and `release-group`.
-    const snapshot = makeFixtureSnapshot()
+    // The workspace has `builders`; the course wires `builders` and `reviewers`.
+    const snapshot = withGroups(makeFixtureSnapshot(), ['builders'])
     const { container } = render(
       h(PatchbayRack, {
         isAdmin: true,
@@ -9237,11 +8295,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
         transport: makeWalkthroughTransport(saved, snapshot),
       }),
     )
-    await finishWalkthrough(container, 'pb-walkthrough-track-logic-join', 3)
+    await finishWalkthrough(container, 'pb-walkthrough-track-basic-handoff', 4)
 
     expect((container.querySelector('[data-testid="pb-walkthrough-keep"]') as HTMLButtonElement).disabled).toBe(true)
     const why = container.querySelector('[data-testid="pb-walkthrough-keep-blocked"]')?.textContent ?? ''
-    expect(why).toBe(walkthroughKeepBlockedCopy(['release-group'], true))
+    expect(why).toBe(walkthroughKeepBlockedCopy(['reviewers'], true))
     expect(why).not.toContain('builders')
     expect(saved).toHaveLength(0)
   })
@@ -9289,7 +8347,7 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     expect(aiButton()).not.toBeNull()
   })
 
-  it('validates all 6 canonical docs/examples/patches/*.toml files against server schema rules, canConnectJacks, and byte-exact renderPatchToml parity', () => {
+  it('validates all 7 canonical docs/examples/patches/*.toml files against server schema rules, canConnectJacks, and byte-exact renderPatchToml parity', () => {
     const dir = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../docs/examples/patches')
     const files = readdirSync(dir)
       .filter((name) => name.endsWith('.toml'))
@@ -9299,8 +8357,9 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       '02-tool-failure-tapout-and-carry.toml',
       '03-webhook-receipt.toml',
       '04-addon-bidirectional-loop.toml',
-      '05-goal-campaign-join-and-gate.toml',
-      '06-watch-radar-idle-and-stall.toml',
+      '05-goal-completion-release.toml',
+      '06-watch-radar-idle-refresh.toml',
+      '07-operator-approval-audit.toml',
     ])
 
     for (const file of files) {
@@ -9313,8 +8372,11 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
       // The reader chooses the installed recipients before enabling an example.
       expect(parsed.enabled).toBe(false)
       expect(parsed.operatorAuthority).toBe(patchRequiresOperatorAuthority(parsed))
-      // The server refuses to save intermediate hooks.
-      expect(parsed.inserts).toHaveLength(0)
+      if (file === '07-operator-approval-audit.toml') {
+        expect(parsed.operatorAuthority).toBe(true)
+      } else {
+        expect(parsed.operatorAuthority).toBe(false)
+      }
 
       const prior: PatchbayCable[] = []
       for (const cable of parsed.cables) {
@@ -9333,3 +8395,181 @@ describe('patchbay interactive walkthrough & canonical TOML examples', () => {
     }
   })
 })
+
+function parseTomlStringLiteral(raw: string, ctx: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('"') || !trimmed.endsWith('"')) {
+    throw new Error(`${ctx}: expected quoted string, got ${raw}`)
+  }
+  return JSON.parse(trimmed) as string
+}
+
+function parseTomlBoolLiteral(raw: string, ctx: string): boolean {
+  const trimmed = raw.trim()
+  if (trimmed === 'true') return true
+  if (trimmed === 'false') return false
+  throw new Error(`${ctx}: expected bool, got ${raw}`)
+}
+
+function parseTomlStringArrayLiteral(raw: string, ctx: string): readonly string[] {
+  const trimmed = raw.trim()
+  if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) {
+    throw new Error(`${ctx}: expected string array, got ${raw}`)
+  }
+  const parsed: unknown = JSON.parse(trimmed)
+  if (!Array.isArray(parsed) || !parsed.every((v) => typeof v === 'string')) {
+    throw new Error(`${ctx}: expected string[] elements, got ${raw}`)
+  }
+  return parsed
+}
+
+function parseCanonicalExamplePatchToml(id: string, raw: string): PatchbayPatch {
+  type SectionKind = 'patch' | 'utilities' | 'cables'
+  let section: SectionKind | null = null
+  const patchFields: Record<string, string> = {}
+  const rawUtilities: Array<Record<string, string>> = []
+  const rawCables: Array<Record<string, string>> = []
+  let current: Record<string, string> | null = null
+
+  const lines = raw.split(/\r?\n/)
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!.trim()
+    if (line.length === 0) continue
+    if (line.startsWith('#')) {
+      throw new Error(`${id}:${i + 1}: canonical example TOML must not contain comment lines`)
+    }
+    if (line === '[patch]') {
+      if (Object.keys(patchFields).length > 0 || section === 'patch') {
+        throw new Error(`${id}:${i + 1}: duplicate [patch] table`)
+      }
+      section = 'patch'
+      current = patchFields
+      continue
+    }
+    if (line === '[[utilities]]') {
+      section = 'utilities'
+      current = {}
+      rawUtilities.push(current)
+      continue
+    }
+    if (line === '[[cables]]') {
+      section = 'cables'
+      current = {}
+      rawCables.push(current)
+      continue
+    }
+    if (line.startsWith('[')) {
+      throw new Error(`${id}:${i + 1}: unknown top-level table ${line}`)
+    }
+    if (current === null || section === null) {
+      throw new Error(`${id}:${i + 1}: key outside table: ${line}`)
+    }
+    const eq = line.indexOf('=')
+    if (eq === -1) {
+      throw new Error(`${id}:${i + 1}: expected key = value, got ${line}`)
+    }
+    const key = line.slice(0, eq).trim()
+    const val = line.slice(eq + 1).trim()
+    if (Object.prototype.hasOwnProperty.call(current, key)) {
+      throw new Error(`${id}:${i + 1}: duplicate key '${key}' in ${section}`)
+    }
+    current[key] = val
+  }
+
+  const allowedPatchKeys = new Set([
+    'name',
+    'description',
+    'enabled',
+    'operator_authority',
+    'archetype',
+    'cover',
+  ])
+  for (const key of Object.keys(patchFields)) {
+    if (!allowedPatchKeys.has(key)) {
+      throw new Error(`${id}: disallowed [patch] key '${key}'`)
+    }
+  }
+  const name = parseTomlStringLiteral(patchFields.name ?? '', `${id}.patch.name`)
+  const description = parseTomlStringLiteral(patchFields.description ?? '', `${id}.patch.description`)
+  const enabled = parseTomlBoolLiteral(patchFields.enabled ?? '', `${id}.patch.enabled`)
+  const operatorAuthority = parseTomlBoolLiteral(
+    patchFields.operator_authority ?? '',
+    `${id}.patch.operator_authority`,
+  )
+  const archetypeRaw =
+    patchFields.archetype !== undefined
+      ? parseTomlStringLiteral(patchFields.archetype, `${id}.patch.archetype`)
+      : null
+  const archetype = archetypeRaw !== null ? parseLaneArchetype(archetypeRaw) : null
+  if (archetypeRaw !== null && archetype === null) {
+    throw new Error(`${id}: invalid archetype '${archetypeRaw}'`)
+  }
+  const coverRaw =
+    patchFields.cover !== undefined
+      ? parseTomlStringLiteral(patchFields.cover, `${id}.patch.cover`)
+      : null
+  const cover = coverRaw !== null ? normalizeLaneCover(coverRaw) : null
+  if (coverRaw !== null && cover === null) {
+    throw new Error(`${id}: invalid cover '${coverRaw}'`)
+  }
+
+  const utilities: PatchbayUtility[] = rawUtilities.map((entry, idx) => {
+    const ctx = `${id}.utilities[${idx}]`
+    const uid = parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`)
+    const kind = parseTomlStringLiteral(entry.kind ?? '', `${ctx}.kind`)
+    if (kind === 'gate') {
+      const allowed = new Set(['id', 'kind', 'gate'])
+      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
+      return {
+        id: uid,
+        kind: 'GATE',
+        gate: parseTomlStringLiteral(entry.gate ?? '', `${ctx}.gate`),
+        branches: [],
+      }
+    }
+    if (kind === 'switch') {
+      const allowed = new Set(['id', 'kind', 'branches'])
+      for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
+      return {
+        id: uid,
+        kind: 'SWITCH',
+        gate: null,
+        branches: parseTomlStringArrayLiteral(entry.branches ?? '', `${ctx}.branches`),
+      }
+    }
+    throw new Error(`${ctx}: unknown utility kind '${kind}'`)
+  })
+
+  const cables: PatchbayCable[] = rawCables.map((entry, idx) => {
+    const ctx = `${id}.cables[${idx}]`
+    const allowed = new Set(['id', 'from', 'to', 'wake', 'when', 'exclude_actor', 'gate'])
+    for (const k of Object.keys(entry)) if (!allowed.has(k)) throw new Error(`${ctx}: unknown key '${k}'`)
+    const wakeRaw = parseTomlStringLiteral(entry.wake ?? '', `${ctx}.wake`)
+    const wake = wakeModeFromToml(wakeRaw)
+    if (wake === null) throw new Error(`${ctx}: invalid wake '${wakeRaw}'`)
+    return {
+      id: parseTomlStringLiteral(entry.id ?? '', `${ctx}.id`),
+      fromJack: parseTomlStringLiteral(entry.from ?? '', `${ctx}.from`),
+      toJack: parseTomlStringLiteral(entry.to ?? '', `${ctx}.to`),
+      wake,
+      whenFilter: parseTomlStringLiteral(entry.when ?? '', `${ctx}.when`),
+      excludeActor: parseTomlBoolLiteral(entry.exclude_actor ?? '', `${ctx}.exclude_actor`),
+      gate: entry.gate !== undefined ? parseTomlStringLiteral(entry.gate, `${ctx}.gate`) : null,
+      lastSubjectKey: null,
+      lastFiredAt: null,
+    }
+  })
+
+  return {
+    id,
+    name,
+    description,
+    enabled,
+    operatorAuthority,
+    archetype,
+    cover,
+    toml: raw,
+    utilities,
+    cables,
+  }
+}

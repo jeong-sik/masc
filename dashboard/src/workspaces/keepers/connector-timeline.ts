@@ -22,7 +22,7 @@ import './connector-timeline.css'
 
 const outcomes = {
   succeeded: '완료', failed: '실패', deferred: '보류', unsettled: '미확정', malformed: '상태 확인 불가',
-  signal: '마지막 신호', pending: '전달 처리 중', attention: '전달 확인 필요',
+  signal: '마지막 신호', pending: 'Keeper 큐에 남음', attention: '전하지 않음',
 } satisfies Record<TimelineOutcome, string>
 
 const choicesByFlow = [
@@ -698,8 +698,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
             ? switches.get(row.entry.keeper)?.find(c => c.providerId === connection.providerId)?.state : null
           const status = receipt ? receiptStatus[receipt.state] : row.flow === 'patch' ? row.status : '호출 ' + outcomes[outcome]
           const day = instant ? dateLabel.format(instant) : '시각 미기록'
-          const operation = row.flow === 'patch' && row.deliveryId !== null
-            ? row.operation + ' #' + row.deliveryId : row.operation
+          const operation = row.operation
           return html`<div key=${row.id}>
             ${(i === 0 || shown[i - 1]?.day !== row.day) && html`<h3 className="ct-day">${day}
               ${instant && html`<small>${displayZone}</small>`}
@@ -717,7 +716,7 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
                     ? html`<span className="sr-only">${operation}</span>` : operation}
                 </span>
                 ${row.flow === 'patch' ? html`
-                  ${row.patch.kind === 'stored' && row.patch.name !== row.patchId && html`<strong className="ct-patch-name"><bdi>${row.patch.name}</bdi></strong>`}
+                  ${row.patchName !== row.patchId && html`<strong className="ct-patch-name"><bdi>${row.patchName}</bdi></strong>`}
                 ` : keeper === null ? html`<span className="ct-scope">공용</span>` : html`
                   <button type="button" className="ct-keeper" aria-label=${keeper + ' Keeper만 보기'}
                     onClick=${() => patch({ keepers: [keeper] })}>@<bdi>${keeper}</bdi></button>`}
@@ -733,10 +732,8 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
                   <span className="ct-destination"><bdi>#${receipt.label}</bdi></span>`}
                 ${row.flow === 'patch' && html`<bdi className="ct-destination">${row.cableId}</bdi>`}
                 ${outcome !== 'signal' && html`<span className="ct-outcome" data-state=${outcome}>${status}</span>`}
-                ${row.flow === 'patch' && (row.patch.kind === 'stored'
-                  ? html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
-                      aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`
-                  : html`<span className="ct-scope">${row.patch.kind === 'missing' ? '저장된 패치 없음' : '패치 저장 여부 미확인'}</span>`)}
+                ${row.flow === 'patch' && html`<a className="ct-webhook-link ct-patch-open" href=${'#' + patchbayPath(row.patchId)}
+                  aria-label=${row.patchId + ' 패치 열기'}>패치 열기</a>`}
                 ${receipt?.service === 'webhook' && receipt.detail && html`
                   <span className="ct-detail" data-state=${outcome}>${ACTIVITY_DETAIL_LABELS[receipt.detail]}</span>
                 `}
@@ -771,10 +768,8 @@ function TimelineView({ target, sources, rows: received, renderResult, notice, b
               </div>
               ${row.flow === 'patch' && !compact && html`
                 <div className="ct-content ct-jacks">
-                  <small>${row.outcome === 'signal' ? '현재 배선' : '전달 계획 당시'}</small>
-                  ${row.from !== null && row.to !== null ? html`
-                    <code><bdi>${row.from}</bdi></code> → <code><bdi>${row.to}</bdi></code>`
-                    : html`<span>배선 기록 없음</span>`}
+                  <small>현재 배선</small>
+                  <code><bdi>${row.from}</bdi></code> → <code><bdi>${row.to}</bdi></code>
                 </div>`}
               ${row.flow === 'tool' && (!compact || openTools.has(row.id)) && html`<${TimelineBody} row=${row} renderResult=${renderResult} />`}
               ${receipt?.service === 'webhook' && receipt.receiptId && openReceipts.has(row.id) && html`

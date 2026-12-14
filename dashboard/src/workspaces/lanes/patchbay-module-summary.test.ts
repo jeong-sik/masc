@@ -9,7 +9,7 @@ import {
 } from './patchbay-module-summary'
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {
-  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null }
+  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null }
 }
 
 const SUMMARY = 'addon:run1/wkbl.out.summary'

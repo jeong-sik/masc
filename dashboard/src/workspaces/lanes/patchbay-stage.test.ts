@@ -18,10 +18,10 @@ import { cablePlaces, dockSubjectOf, dropPlace, modulePlaces } from './patchbay-
 import { buildStageModel, stageCardName, stageWirePath } from './patchbay-stage-model'
 import type { SeatedKeeper, StageRoster } from './patchbay-stage-keepers'
 import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
-import type { KeeperNowIndex } from './patchbay-keeper-card'
+import { patchbayMemberLabel, type KeeperNowIndex } from './patchbay-keeper-card'
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {
-  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null }
+  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null }
 }
 
 /** One source fans out to two keepers that stand one above the other, both
@@ -73,7 +73,6 @@ function patchOf(id: string, cables: readonly PatchbayCable[], layout?: Patchbay
     toml: '',
     utilities: [],
     cables,
-    inserts: [],
     ...(layout === undefined ? {} : { layout }),
   }
   return { ...base, toml: renderPatchToml(base) }
@@ -131,7 +130,7 @@ describe('buildStageModel', () => {
 
 describe('stageCardName', () => {
   const utilities: readonly PatchbayUtility[] = [
-    { id: 'wait-both', kind: 'JOIN', slots: ['a', 'b'], gate: null, branches: [], joinProgress: [] },
+    { id: 'when-idle', kind: 'GATE', gate: 'group_has_idle:builders', branches: [] },
   ]
   const groups = new Map([['builders', 'App Builders']])
 
@@ -145,7 +144,7 @@ describe('stageCardName', () => {
   it('keeps the id beside a name that is not the id', () => {
     expect(stageCardName({ address: 'group:builders', kind: 'GROUP' }, groups, utilities)).toEqual({ title: 'App Builders', sub: 'builders' })
     expect(stageCardName({ address: 'group:unnamed', kind: 'GROUP' }, groups, utilities)).toEqual({ title: 'unnamed', sub: null })
-    expect(stageCardName({ address: 'utility:wait-both', kind: 'UTILITY' }, groups, utilities)).toEqual({ title: '합류 대기', sub: 'wait-both' })
+    expect(stageCardName({ address: 'utility:when-idle', kind: 'UTILITY' }, groups, utilities)).toEqual({ title: '통과 조건', sub: 'when-idle' })
     expect(stageCardName({ address: 'addon:run1/policy', kind: 'ADDON' }, groups, utilities)).toEqual({ title: 'policy', sub: 'run1' })
   })
 })
@@ -517,18 +516,6 @@ describe('PatchbayStageView', () => {
     expect(container.querySelector('[data-testid^="pb-stage-link-"]')).toBeNull()
   })
 
-  it('keeps a stored Board card movable without offering an unproduced event', async () => {
-    const { dock, dockTargets } = deferredDocking()
-    const layout: PatchbayRackLayout = {
-      bays: [{ index: 0, bayId: 'old', title: '1단', pinned: true,
-        modules: [{ address: 'domain:board', kind: 'BOARD', slotIndex: 0 }] }],
-      cables: [],
-    }
-    await mount({ patch: patchOf('old', [], layout), dock, dockTargets, onDocked: () => {} })
-    expect(q('pb-stage-move-domain:board')).not.toBeNull()
-    expect(q('pb-stage-link-domain:board')).toBeNull()
-  })
-
   it('asks which cards take a cable drawn from a card, and marks them', async () => {
     const { targetCalls, dockCalls, dock, dockTargets } = deferredDocking()
     const patch = patchOf('diamond', DIAMOND_CABLES, DIAMOND_LAYOUT)
@@ -780,7 +767,7 @@ describe('PatchbayStageView', () => {
     expect(q('pb-stage-templates')).toBeNull()
     await click('pb-stage-add')
     expect([...q('pb-stage-templates')!.querySelectorAll('.pb-stage-drawer-label')].map((el) => el.textContent)).toEqual([
-      'Keeper', '그룹', '도구', 'Add-on', '예약', '합류', '조건', '분기',
+      'Keeper', '그룹', '도구', 'Add-on', '예약', '조건', '분기',
     ])
 
     await click('pb-stage-template-GROUP')
@@ -1079,8 +1066,6 @@ describe('PatchbayStageView', () => {
       { name: 'b-1', status: 'BUSY' },
       { name: 'b-2', status: 'IDLE' },
     ],
-    inboxDepth: 0,
-    inboxItems: [],
     outJacks: [],
   }
   /** Tasks go to the builders; one builder, b-1, also has a card of its own, and so does a Keeper in no group. */
@@ -1241,7 +1226,7 @@ describe('PatchbayStageView', () => {
     const ownCard = q('pb-stage-card-keeper:b-1')!.querySelector('[data-testid="pb-keeper-card-b-1"]')
     // The cables it lists end at the Keeper's group, as on the group card.
     expect(ownCard?.textContent).toContain('작업 제출 → group:builders')
-    expect(ownCard?.textContent).toContain('패치베이 표시 · 처리 중')
+    expect(ownCard?.textContent).toContain(patchbayMemberLabel('BUSY'))
     // The status card is in one place: the group's card marks the member and does not repeat it.
     expect(container.querySelectorAll('[data-testid="pb-keeper-card-b-1"]')).toHaveLength(1)
     expect(q('pb-stage-member-builders:b-1')?.getAttribute('aria-expanded')).toBe('true')

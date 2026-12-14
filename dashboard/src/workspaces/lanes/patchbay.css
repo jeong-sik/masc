@@ -3,7 +3,7 @@
  * header bars, plain Korean typography (>= 11px everywhere), zero audio-gear
  * cosplay, distinct A2 concave receptor (↓ 받음) vs filled circular emitter
  * (↑ 내보냄) sockets, honest 4-state temporal signal curves inside one open
- * central corridor, inline hook pills, and 1-step preset role assignment sheet.
+ * central corridor, and 1-step preset role assignment sheet.
  */
 
 .pb-root {
@@ -35,7 +35,6 @@
   --pb-shadow-cord: oklch(0 0 0 / 0.34);
   --pb-bead-fill: #ffffff;
   --pb-tag-bg: #181b20;
-  --pb-seg-off: oklch(1 0 0 / 0.12);
   --pb-popover-shadow: 0 10px 28px oklch(0 0 0 / 0.45);
 
   display: flex;
@@ -74,7 +73,6 @@
   --pb-shadow-cord: oklch(0 0 0 / 0.12);
   --pb-bead-fill: #ffffff;
   --pb-tag-bg: #ffffff;
-  --pb-seg-off: oklch(0 0 0 / 0.10);
   --pb-popover-shadow: 0 10px 28px oklch(0 0 0 / 0.14);
 }
 
@@ -100,7 +98,8 @@
 .pb-dot[data-state="idle"] { background: var(--pb-green); }
 .pb-dot[data-state="busy"] { background: var(--pb-orange); }
 .pb-dot[data-state="warn"] { background: var(--pb-ochre); }
-.pb-dot[data-state="off"] {
+.pb-dot[data-state="off"],
+.pb-dot[data-state="stopped"] {
   background: transparent;
   border: 1.5px solid var(--pb-muted);
   box-sizing: border-box;
@@ -653,15 +652,6 @@
   padding: 0 6px;
 }
 
-/* A whole sentence beside the save button: it wraps instead of running past the bar. */
-.pb-lock-tag--note {
-  height: auto;
-  max-width: 320px;
-  padding: 3px 7px;
-  line-height: 1.35;
-  white-space: normal;
-}
-
 .pb-icon-x {
   display: inline-flex;
   align-items: center;
@@ -692,7 +682,6 @@
 .pb-more-btn:focus-visible,
 .pb-sock:focus-visible,
 .pb-goal-tag:focus-visible,
-.pb-hook-pill:focus-visible,
 .pb-select:focus-visible,
 .pb-dsl-select:focus-visible,
 .pb-neg-btn:focus-visible,
@@ -810,10 +799,8 @@
 }
 
 .pb-flow-chip[data-signal="gate"] { --chip-color: var(--pb-green); }
-.pb-flow-chip[data-signal="join"],
 .pb-flow-chip[data-signal="tool"] { --chip-color: var(--pb-ochre); }
 .pb-flow-chip[data-signal="addon"] { --chip-color: var(--pb-blue); }
-.pb-flow-chip[data-signal="stalled"],
 .pb-flow-chip[data-signal="trigger"] { --chip-color: var(--pb-orange); }
 
 /* Keep the state word readable on both themes, including when the chip is dim. */
@@ -828,7 +815,7 @@
 .pb-flow-chip[data-state="warm"] .pb-flow-state {
   color: color-mix(in srgb, var(--pb-blue) 71%, var(--pb-ink));
 }
-.pb-flow-chip[data-state="stalled"] .pb-flow-state {
+.pb-flow-chip[data-state="undelivered"] .pb-flow-state {
   color: color-mix(in srgb, var(--pb-ochre) 55%, var(--pb-ink));
 }
 
@@ -1080,6 +1067,16 @@
   color: var(--pb-orange);
   font-size: 12px;
   font-weight: 500;
+}
+
+/* A self-running loop, step by step: a block of lines where the other alerts are one line. */
+.pb-loop-notice p {
+  margin: 0;
+}
+
+.pb-loop-notice ol {
+  margin: 4px 0;
+  padding-left: 20px;
 }
 
 .pb-toml-drawer {
@@ -1640,112 +1637,13 @@
   color: var(--pb-ink);
 }
 
-.pb-queue-tag {
-  font-size: 11px;
-  font-weight: 600;
-  color: var(--pb-ochre);
-  white-space: nowrap;
-}
-
 .pb-subtle-note,
 .pb-empty-note {
   font-size: 11.5px;
   color: var(--pb-muted);
 }
 
-/* ── Inline Intermediate Hook Pills on Owning Cards ─────────────────── */
-
-.pb-hook-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 5px;
-}
-
-.pb-hook-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  max-width: 100%;
-  height: 24px;
-  padding: 0 8px;
-  border: 1px solid color-mix(in srgb, var(--pb-ochre) 38%, var(--pb-hairline));
-  border-radius: 4px;
-  background: color-mix(in srgb, var(--pb-ochre) 9%, var(--pb-surface-subtle));
-  color: var(--pb-ink-soft);
-  font-family: var(--font-sans);
-  font-size: 11px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pb-hook-pill:hover,
-.pb-hook-pill[aria-pressed="true"] {
-  border-color: var(--pb-ochre);
-  background: color-mix(in srgb, var(--pb-ochre) 16%, var(--pb-surface));
-  color: var(--pb-ink);
-}
-
-.pb-hook-pill-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.pb-hook-pill-addon {
-  color: var(--pb-muted);
-  font-size: 11px;
-}
-
 /* ── Utility Focal Readouts ─────────────────────────────────────────── */
-
-.pb-join-readout {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  margin-top: 6px;
-}
-
-.pb-join-row {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 11.5px;
-}
-
-.pb-seg-bar {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  flex: none;
-}
-
-.pb-led-seg {
-  width: 12px;
-  height: 8px;
-  border-radius: 1.5px;
-  background: var(--pb-seg-off);
-}
-
-.pb-led-seg[data-lit="true"] { background: var(--pb-ochre); }
-
-.pb-join-ratio {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--pb-ink);
-  flex: none;
-}
-
-.pb-join-subj {
-  font-size: 11.5px;
-  color: var(--pb-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
 
 .pb-gate-status {
   display: inline-flex;
@@ -2140,8 +2038,7 @@
   transition: border-color 120ms ease, transform 120ms ease, box-shadow 120ms ease, background 120ms ease;
 }
 
-.pb-sock[data-tone="orange"],
-.pb-sock[data-tone="stalled"] { --sock-accent: var(--pb-orange); }
+.pb-sock[data-tone="orange"] { --sock-accent: var(--pb-orange); }
 .pb-sock[data-tone="blue"] { --sock-accent: var(--pb-blue); }
 .pb-sock[data-tone="ochre"] { --sock-accent: var(--pb-ochre); }
 .pb-sock[data-tone="green"] { --sock-accent: var(--pb-green); }
@@ -2280,8 +2177,7 @@
   transition: opacity 150ms ease;
 }
 
-.pb-cable--orange,
-.pb-cable--stalled { --cord-color: var(--pb-orange); }
+.pb-cable--orange { --cord-color: var(--pb-orange); }
 .pb-cable--blue { --cord-color: var(--pb-blue); }
 .pb-cable--ochre { --cord-color: var(--pb-ochre); }
 .pb-cable--green { --cord-color: var(--pb-green); }
@@ -2394,31 +2290,38 @@
   opacity: 0.72;
 }
 
-/* State 3: `standby` (첫 신호 대기) — unmistakably visible calm silicone curve */
-.pb-cable--standby .pb-cable-glow {
+/* State 3: `standby` (첫 신호 대기) — unmistakably visible calm silicone curve. `unknown` (통과 기록 모름) is
+   drawn the same: the record says nothing of the cord, and its word says why. */
+.pb-cable--standby .pb-cable-glow,
+.pb-cable--unknown .pb-cable-glow {
   stroke-width: 6.5;
   opacity: 0.14;
 }
 
-.pb-cable--standby .pb-cable-core {
+.pb-cable--standby .pb-cable-core,
+.pb-cable--unknown .pb-cable-core {
   stroke-width: 2.35;
   opacity: 0.74;
 }
 
-.pb-cable--standby .pb-cable-sheen {
+.pb-cable--standby .pb-cable-sheen,
+.pb-cable--unknown .pb-cable-sheen {
   opacity: 0.2;
 }
 
-.pb-cable--standby .pb-cable-shadow {
+.pb-cable--standby .pb-cable-shadow,
+.pb-cable--unknown .pb-cable-shadow {
   stroke-width: 4;
   opacity: 0.45;
 }
 
-.pb-cable--standby .pb-plug-dot {
+.pb-cable--standby .pb-plug-dot,
+.pb-cable--unknown .pb-plug-dot {
   opacity: 0.88;
 }
 
-.pb-cable--standby .pb-plug-ring {
+.pb-cable--standby .pb-plug-ring,
+.pb-cable--unknown .pb-plug-ring {
   opacity: 0.48;
 }
 
@@ -2438,7 +2341,14 @@
   opacity: 0.45;
 }
 
-/* State 4a: `blocked` (차단됨) — muted dashed line + circular (×) */
+/* `undelivered` (전하지 않음): the cord did not make a delivery and has made none since, so it is drawn cut. */
+.pb-cable--undelivered .pb-cable-core {
+  stroke-width: 2.2;
+  stroke-dasharray: 12 7;
+  opacity: 0.88;
+}
+
+/* State 4: `blocked` (차단됨) — muted dashed line + circular (×) */
 .pb-cable--closed .pb-cable-core {
   stroke: var(--pb-closed);
   stroke-width: 1.65;
@@ -2447,13 +2357,6 @@
 
 .pb-cable--closed .pb-cable-shadow {
   opacity: 0;
-}
-
-/* State 4b: `stalled` (정체) — dashed amber/orange alert curve + (!) */
-.pb-cable--state-stalled .pb-cable-core {
-  stroke: var(--pb-ochre);
-  stroke-width: 2.8;
-  stroke-dasharray: 7 3.5;
 }
 
 /* Unsaved draft long-dash */
@@ -2505,8 +2408,6 @@
 
 .pb-cable--closed .pb-plug-dot { fill: var(--pb-closed); }
 .pb-cable--closed .pb-plug-ring { stroke: var(--pb-closed); opacity: 0.35; }
-.pb-cable--state-stalled .pb-plug-dot { fill: var(--pb-ochre); }
-.pb-cable--state-stalled .pb-plug-ring { stroke: var(--pb-ochre); }
 
 .pb-comet-tail {
   fill: var(--pb-bead-fill);
@@ -2534,8 +2435,10 @@
 }
 
 .pb-dir-arrow--warm polygon { opacity: 0.95; }
-.pb-dir-arrow--standby polygon { opacity: 0.82; }
+.pb-dir-arrow--standby polygon,
+.pb-dir-arrow--unknown polygon { opacity: 0.82; }
 .pb-dir-arrow--silent polygon { opacity: 0.48; }
+.pb-dir-arrow--undelivered polygon { opacity: 0.95; }
 
 .pb-stop-mark circle {
   fill: var(--pb-chassis-bg);
@@ -2547,23 +2450,6 @@
   stroke: var(--pb-closed);
   stroke-width: 1.5;
   stroke-linecap: round;
-}
-
-.pb-stall-mark circle {
-  fill: var(--pb-ochre);
-  stroke: var(--pb-chassis-bg);
-  stroke-width: 1.4;
-}
-
-.pb-stall-mark line {
-  stroke: #ffffff;
-  stroke-width: 1.6;
-  stroke-linecap: round;
-}
-
-.pb-stall-mark .pb-stall-dot {
-  fill: #ffffff;
-  stroke: none;
 }
 
 .pb-cable-tag { pointer-events: none; }
@@ -2829,154 +2715,18 @@
   .pb-cable-core,
   .pb-btn,
   .pb-seg-item,
-  .pb-flow-chip,
-  .pb-hook-pill {
+  .pb-flow-chip {
     transition: none;
   }
 }
 
-/* Receiver outcomes live separately from the signal that passed a cable. */
-.pb-deliveries,
-.pb-delivery-note {
-  --pb-delivery-accent: var(--pb-blue);
-  --pb-delivery-tint: color-mix(in srgb, var(--pb-delivery-accent) 9%, var(--pb-surface));
-  background: var(--pb-surface);
-  border: 1px solid var(--pb-hairline-strong);
-  border-radius: 8px;
-  font-size: 12px;
-  line-height: 1.5;
-  min-width: 0;
-}
-
-.pb-deliveries[data-attention="true"],
-.pb-delivery-note[data-attention="true"] {
-  --pb-delivery-accent: var(--pb-ochre);
-}
-
-.pb-deliveries summary,
-.pb-delivery-summary,
-.pb-delivery-count,
-.pb-delivery-filter,
-.pb-delivery-path,
-.pb-delivery-ids,
-.pb-delivery-note {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-}
-
-.pb-deliveries summary {
-  list-style: none;
-  cursor: pointer;
-  min-height: 40px;
-  padding: 6px 14px;
-  background: var(--pb-delivery-tint);
-  border-radius: inherit;
-  color: var(--pb-ink);
-}
-.pb-deliveries[open] summary { border-radius: 8px 8px 0 0; }
-.pb-deliveries summary::-webkit-details-marker { display: none; }
-.pb-deliveries summary::before {
-  content: '';
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--pb-delivery-accent);
-}
-.pb-deliveries summary::after {
-  content: '';
-  margin-left: auto;
-  width: 7px;
-  height: 7px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: translateY(-2px) rotate(45deg);
-}
-.pb-deliveries[open] summary::after { transform: translateY(1px) rotate(225deg); }
-.pb-deliveries summary:hover { background: var(--pb-surface-hover); }
-.pb-delivery-count { font-weight: 600; }
-.pb-delivery-count b { font-size: 14px; }
-.pb-delivery-summary { color: var(--pb-ink-soft); }
-.pb-delivery-summary strong,
-.pb-delivery-state strong {
-  color: var(--pb-ink);
-  border: 1px solid color-mix(in srgb, var(--pb-delivery-accent) 48%, transparent);
-  background: color-mix(in srgb, var(--pb-delivery-accent) 12%, var(--pb-surface));
-  border-radius: 5px;
-  padding: 2px 7px;
-  font-size: 11px;
-  font-weight: 600;
-  width: fit-content;
-}
-
-.pb-delivery-filter {
-  justify-content: space-between;
-  color: var(--pb-ink-soft);
-  padding: 8px 12px;
-  border-top: 1px solid var(--pb-hairline);
-}
-.pb-delivery-filter .pb-seg-item,
 .pb-cable-strip .pb-seg-item {
   min-height: 30px;
 }
-.pb-delivery-filter .pb-seg-item[aria-pressed="false"],
 .pb-cable-strip .pb-seg-item[aria-pressed="false"] {
   color: var(--pb-ink-soft);
 }
-.pb-deliveries ul {
-  margin: 0;
-  padding: 0;
-  max-height: min(40vh, 360px);
-  overflow: auto;
-  border-radius: 0 0 8px 8px;
-  scrollbar-width: thin;
-}
-.pb-deliveries li {
-  display: grid;
-  grid-template-columns: minmax(7.5em, max-content) minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 8px 14px;
-  padding: 12px 14px;
-  border-top: 1px solid var(--pb-hairline);
-  overflow-wrap: anywhere;
-  color: var(--pb-ink-soft);
-  background: var(--pb-surface-subtle);
-}
-.pb-deliveries li[data-attention="false"] { --pb-delivery-accent: var(--pb-blue); }
-.pb-deliveries li:hover { background: var(--pb-surface-hover); }
-.pb-deliveries li[aria-current="true"] { box-shadow: inset 3px 0 var(--pb-blue); }
 .pb-cable-strip .pb-route-text { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.pb-delivery-state {
-  display: flex;
-  flex-direction: column;
-  align-self: start;
-  align-items: flex-start;
-  gap: 5px;
-  font-size: 11px;
-}
-.pb-delivery-state span { padding-left: 2px; }
-.pb-delivery-path { color: var(--pb-ink); }
-.pb-delivery-path b { font-size: 13px; }
-.pb-delivery-body { display: grid; min-width: 0; gap: 4px; }
-.pb-delivery-ids, .pb-delivery-original, .pb-delivery-unavailable { font-size: 11px; }
-.pb-delivery-ids { color: color-mix(in srgb, var(--pb-ink-soft) 80%, var(--pb-muted)); }
-.pb-deliveries li .pb-btn { gap: 6px; min-height: 32px; }
-.pb-deliveries summary:focus-visible, .pb-cable-strip:focus-visible {
-  outline: 2px solid var(--pb-blue);
-  outline-offset: 2px;
-}
-.pb-delivery-note {
-  flex-basis: 100%;
-  overflow-wrap: anywhere;
-  background: var(--pb-delivery-tint);
-  color: var(--pb-ink-soft);
-  border: none;
-  border-left: 3px solid var(--pb-delivery-accent);
-  border-radius: 3px;
-  padding: 7px 10px;
-}
-.pb-delivery-note strong { color: var(--pb-ink); }
 
 @media (max-width: 650px) {
   .pb-bar2--flows { flex-wrap: wrap; padding: 8px 10px; }
@@ -2994,18 +2744,7 @@
   .pb-flow-chip { min-height: 36px; height: auto; padding-block: 6px; }
   .pb-flow-text { flex: 1 1 auto; text-align: start; white-space: normal; }
   .pb-flow-end { overflow-wrap: anywhere; word-break: keep-all; }
-  .pb-deliveries summary { padding: 8px 10px; gap: 6px; }
-  .pb-delivery-summary { gap: 5px; }
-  .pb-delivery-filter { padding: 8px 10px; }
-  .pb-delivery-filter .pb-seg-item, .pb-cable-strip .pb-seg-item { min-height: 36px; }
-  .pb-deliveries li {
-    grid-template-columns: minmax(0, 1fr) auto;
-    padding: 10px;
-  }
-  .pb-delivery-state { flex-direction: row; align-self: center; align-items: center; flex-wrap: wrap; }
-  .pb-delivery-body { grid-area: 2 / 1 / 3 / 3; }
-  .pb-deliveries li .pb-btn { min-height: 38px; }
-  .pb-delivery-unavailable { max-width: 11em; }
+  .pb-cable-strip .pb-seg-item { min-height: 36px; }
 }
 
 /* First-class Webhook cards & inline Patchbay Webhook drawer */

@@ -63,21 +63,21 @@ export interface TimelineReceipt {
   readonly search: string
 }
 
-// These are two distinct observations. A signal is the last recorded
-// firing of a cable id. A pending delivery owns its original jack pair.
+// A saved cable with the ends it has now, seen three ways: its last firing,
+// the rows it put in Keeper queues that are still there, and the
+// deliveries its passage record says it did not make for a fault.
 export interface TimelinePatch {
   readonly flow: 'patch'
   readonly id: string
   readonly ts: number
   readonly patchId: string
-  readonly patch: { readonly kind: 'stored'; readonly name: string } | { readonly kind: 'missing' | 'unverified' }
-  readonly deliveryId: string | null
+  readonly patchName: string
   readonly cableId: string
-  readonly from: string | null
-  readonly to: string | null
+  readonly from: string
+  readonly to: string
   readonly status: string
   readonly connection: { providerId: 'patchbay'; providerLabel: 'Patchbay' }
-  readonly operation: '마지막 신호' | '전달 대기'
+  readonly operation: '마지막 신호' | 'Keeper 큐에 남음' | '전하지 않음'
   readonly outcome: 'signal' | 'pending' | 'attention'
   readonly instant: Date | null
   readonly day: string

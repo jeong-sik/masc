@@ -449,9 +449,6 @@ function collectPatchGroupIds(patch: PatchbayPatch): ReadonlySet<string> {
     extract(c.fromJack)
     extract(c.toJack)
   }
-  for (const ins of patch.inserts) {
-    extract(ins.scope)
-  }
   return ids
 }
 

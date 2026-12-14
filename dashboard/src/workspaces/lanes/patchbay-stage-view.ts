@@ -21,6 +21,7 @@ import {
 } from '../runtime/addon-webhooks'
 import type { DockAnswer, DockTemplate } from './patchbay-dock'
 import { PatchbayDockQuestions } from './patchbay-dock-questions'
+import { loopOf, LoopNotice } from './patchbay-loop-notice'
 import {
   cablePlaces,
   dropPlace,
@@ -101,12 +102,11 @@ export interface PatchbayStageViewProps {
  *  rings its jacks: a reader could not tell that it does nothing. */
 const MODULE_TEMPLATES: readonly { readonly template: DockTemplate; readonly note: string }[] = [
   { template: 'KEEPER', note: 'Keeper 한 명. 받은함으로 깨우고, 턴이 끝나면 알려요.' },
-  { template: 'GROUP', note: '여러 Keeper 의 묶음. 쉬는 한 명이나 전체에게 보내요.' },
+  { template: 'GROUP', note: '여러 Keeper 의 묶음. 구성원 한 명이나 전체에게 보냅니다.' },
   { template: 'TOOL', note: '도구 호출이 성공하거나 실패했을 때 알려요.' },
   { template: 'FUSION', note: '정책에 등록된 프리셋으로 심의를 요청하고 결과를 받습니다.' },
   { template: 'ADDON', note: '설치한 Add-on · Webhook 의 수신 이벤트를 받고, 외부 발신·실행을 맡겨요.' },
   { template: 'SCHEDULE', note: '회차가 도래하면 예약에 지정한 Keeper의 받은함으로 보내요.' },
-  { template: 'UTILITY_JOIN', note: '여러 신호가 다 모이면 통과시켜요.' },
   { template: 'UTILITY_GATE', note: '조건이 맞을 때만 통과시켜요.' },
   { template: 'UTILITY_SWITCH', note: '조건에 따라 갈라 보내요.' },
 ]
@@ -120,7 +120,6 @@ const TEMPLATE_LABEL: Readonly<Record<DockTemplate, string>> = {
   TOOL: '도구',
   ADDON: 'Add-on',
   SCHEDULE: '예약',
-  UTILITY_JOIN: '합류',
   UTILITY_GATE: '조건',
   UTILITY_SWITCH: '분기',
 }
@@ -132,6 +131,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
   const drawn = reading.kind === 'drawn' ? reading : null
   // During a draft read the diagram can still show the previous endpoints.
   const activity = drawn?.behind ? undefined : props.activity
+  // The patch drawn is the document the server answered for, an edited one included, so its loop is that
+  // document's.
+  const drawnLoop = loopOf(drawn?.patch ?? null)
   const built = useMemo(
     () => (drawn === null ? null : buildStageModel(drawn.patch.cables, drawn.layout)),
     [drawn?.patch, drawn?.layout],
@@ -440,7 +442,7 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
         ${asked === null && (canConnect || (held === null && isWebhookCard && webhookDecl !== null && (props.onOpenWebhookDrawer !== undefined || props.onPokeWebhook !== undefined))) && html`
           <div className="pb-stage-card-actions">
             ${held === null && html`
-              ${canConnect && card.kind !== 'BOARD' && html`
+              ${canConnect && html`
                 <button
                   type="button"
                   className="pb-stage-link"
@@ -610,6 +612,9 @@ export function PatchbayStageView(props: PatchbayStageViewProps) {
       `}
       ${docking.notice !== null && html`
         <p className="pb-stage-note" role="alert" data-testid="pb-stage-drop-notice">${docking.notice}</p>
+      `}
+      ${drawn !== null && drawnLoop !== null && html`
+        <${LoopNotice} patch=${drawn.patch} steps=${drawnLoop} groupNameById=${props.groupNameById} />
       `}
       ${(canConnect || props.onOpenTriggerWizard !== undefined) && held === null && asked === null && html`
         <div className="pb-stage-tools">

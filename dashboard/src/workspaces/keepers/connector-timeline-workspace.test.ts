@@ -68,7 +68,7 @@ function network(options: {
     if (options.beforeRead) await options.beforeRead(pathname, init?.signal ?? (input instanceof Request ? input.signal : null))
     if (pathname === '/graphql' && url.searchParams.get('operationName') === 'ConnectorPatchActivityQuery') {
       return options.patchbay?.() ?? Response.json({ data: { patchbay: {
-        state: { __typename: 'PatchbayStateAbsent' }, patches: [], pendingDeliveries: null, refusedPatches: [],
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] }, patches: [],
       } } })
     }
     if (pathname === '/api/v1/external-activity') return options.activity?.(url) ?? activityPage([])
@@ -402,7 +402,7 @@ describe('Keeper workspace connector timeline', () => {
       compact: false, webhooks: 'all', filters: { keepers: ['studio', 'art'], flow, scopes },
     }))
     const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
-      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
       patches: ['audio', 'site'].map(id => ({
         id, name: id, cables: [{ id: 'send', lastFiredAt: 375,
           fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
@@ -436,7 +436,7 @@ describe('Keeper workspace connector timeline', () => {
       roster: [{ name: 'unattached', ownership: operator }],
       activity: () => activityPage([incoming]),
       patchbay: () => Response.json({ data: { patchbay: {
-        state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
         patches: [{ id: 'audio', name: '방송', cables: [{ id: 'send', lastFiredAt: 375,
           fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }] }],
       } } }),
@@ -457,9 +457,9 @@ describe('Keeper workspace connector timeline', () => {
     network({
       activity: () => activityPage([incoming]),
       patchbay: () => Response.json({ data: { patchbay: {
-        state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
         patches: [{ id: 'audio', name: '방송', cables: [{ id: 'send', lastFiredAt: 375,
-          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }] }],
+          fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox', passage: null }] }],
       } } }),
     })
     resetRouterForTests('/keepers?view=connectors')
@@ -536,34 +536,35 @@ describe('Keeper workspace connector timeline', () => {
     expect(JSON.parse(window.localStorage.getItem(key)!)).toEqual(saved)
   })
 
-  it('interleaves the latest signal per patch and the original pending route without reusing local cable IDs', async () => {
-    const cable = (lastFiredAt: number | null, toJack: string) => ({
-      id: 'send', lastFiredAt, fromJack: 'domain:tasks.out.task_done', toJack,
+  it('interleaves the latest signal and the undelivered events per patch without reusing local cable IDs', async () => {
+    const cable = (lastFiredAt: number | null, toJack: string, passage: unknown = null) => ({
+      id: 'send', lastFiredAt, fromJack: 'domain:tasks.out.task_done', toJack, passage,
     })
+    const refused = { undelivered: [{ reason: 'RECEIVER_REFUSED', count: 2, lastAt: 335 }], waiting: null }
     const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
-      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [],
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
       patches: [
-        { id: 'site', name: '전시 안내', cables: [cable(375, 'keeper:art.in.inbox')] },
+        { id: 'site', name: '전시 안내', cables: [cable(375, 'keeper:art.in.inbox', refused)] },
         { id: 'audio', name: '방송', cables: [cable(245, 'keeper:studio.in.inbox')] },
         { id: 'silent', name: '아직 없음', cables: [cable(null, 'keeper:studio.in.inbox')] },
       ],
-      pendingDeliveries: [{ deliveryId: 'd1', patchId: 'site', cableId: 'send', plannedAt: 335,
-        status: 'RECEIVER_REFUSED', fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:previous.in.inbox' }],
     } } }))
     network({ activity: () => activityPage([incoming, hook]), patchbay })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
     const article = (text: string) => view.getByText(text).closest('article')
-    await view.findByText('keeper:previous.in.inbox')
+    await view.findByText('받는 쪽이 거절함 · 2건')
     await view.findByText('#1 · studio revision')
-    expect(article('keeper:previous.in.inbox')?.textContent).toContain('수신 거절')
-    expect(article('keeper:art.in.inbox')?.textContent).toContain('전시 안내')
+    const refusedRow = article('받는 쪽이 거절함 · 2건')
+    expect(refusedRow?.textContent).toContain('전시 안내')
+    expect(refusedRow?.textContent).toContain('keeper:art.in.inbox')
     expect(article('keeper:studio.in.inbox')?.textContent).toContain('방송')
     expect(view.queryByText('아직 없음')).toBeNull()
     const list = () => view.getAllByRole('article')
-    expect(list()[0]).toBe(article('keeper:art.in.inbox'))
+    expect(list()[0]?.textContent).toContain('마지막 신호')
+    expect(list()[0]?.textContent).toContain('keeper:art.in.inbox')
     expect(list()[1]).toBe(article('#product-reviews'))
-    expect(list()[2]).toBe(article('keeper:previous.in.inbox'))
+    expect(list()[2]).toBe(refusedRow)
     fireEvent.click(view.getByRole('button', { name: '패치' }))
     await waitFor(() => expect(list()).toHaveLength(3))
     expect(view.getByRole('link', { name: 'audio 패치 열기' }).getAttribute('href')).toBe('#/lanes?view=patchbay&patch=audio')
@@ -572,42 +573,22 @@ describe('Keeper workspace connector timeline', () => {
     expect(patchbay).toHaveBeenCalledTimes(1)
   })
 
-  it.each([
-    { refusedPatches: [{ idOrFile: 'builds' }], expected: '패치 저장 여부 미확인' },
-    { refusedPatches: [{ idOrFile: 'patches' }], expected: '패치 저장 여부 미확인' },
-    { refusedPatches: [], expected: '저장된 패치 없음' },
-  ])('keeps the original delivery without implying deletion after a partial patch read ($refusedPatches)', async ({ refusedPatches, expected }) => {
-    network({ roster: [], patchbay: () => Response.json({ data: { patchbay: {
-      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches, patches: [],
-      pendingDeliveries: [{ deliveryId: '87', patchId: 'builds', cableId: 'send', plannedAt: 335,
-        status: 'RECEIVER_REFUSED', fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:previous.in.inbox' }],
-    } } }) })
-    resetRouterForTests('/keepers?view=connectors')
-    const view = render(html`<${route} />`)
-    const row = (await view.findByText('keeper:previous.in.inbox')).closest('article')
-    expect(row?.textContent).toContain(expected)
-    expect(row?.textContent).toContain('수신 거절')
-    expect(row?.querySelector('a')).toBeNull()
-  })
-
-  it('can remove one of two identically named scopes and filter simultaneous deliveries by state and ID', async () => {
-    const delivery = { patchId: 'builds', cableId: 'send', plannedAt: 335,
-      fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }
+  it('can remove one of two identically named scopes and filter a cable\'s rows by state and text', async () => {
     const patchbay = vi.fn(() => Response.json({ data: { patchbay: {
-      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [],
-      patches: [{ id: 'builds', name: '배포', cables: [
-        { id: 'send', lastFiredAt: 335, fromJack: delivery.fromJack, toJack: delivery.toJack },
-      ] }],
-      pendingDeliveries: [
-        { ...delivery, deliveryId: '91', status: 'AWAITING_RECEIPT' },
-        { ...delivery, deliveryId: '92', status: 'RECEIVER_REFUSED' },
-      ],
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+      patches: [{ id: 'builds', name: '배포', cables: [{
+        id: 'send', lastFiredAt: 335, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox',
+        passage: {
+          undelivered: [{ reason: 'RECEIVER_REFUSED', count: 1, lastAt: 335 }],
+          waiting: { rowCount: 2, oldestAt: 335 },
+        },
+      }] }],
     } } }))
     network({ roster: [], activity: () => activityPage([hook]), patchbay })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
     await view.findByText('HTTP 202')
-    await view.findByText('수신 거절')
+    await view.findByText('받는 쪽이 거절함 · 1건')
     const click = (name: string) => fireEvent.click(view.getByRole('button', { name }))
     click('범위')
     click('패치 · builds')
@@ -622,19 +603,19 @@ describe('Keeper workspace connector timeline', () => {
     fireEvent.change(status, { target: { value: 'pending' } })
     await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(1))
     expect(view.queryByRole('combobox', { name: '작업' })).toBeNull()
-    expect(view.getByText('접수 확인 중').closest('article')?.textContent).toContain('#91')
+    expect(view.getByText('큐에 남은 사건 2건').closest('article')?.textContent).toContain('Keeper 큐에 남음')
     fireEvent.change(status, { target: { value: '' } })
-    fireEvent.change(view.getByRole('searchbox', { name: /Keeper, 서비스/ }), { target: { value: '#92' } })
-    const refused = await view.findByText('수신 거절')
+    fireEvent.change(view.getByRole('searchbox', { name: /Keeper, 서비스/ }), { target: { value: '거절' } })
+    const refused = await view.findByText('받는 쪽이 거절함 · 1건')
     await waitFor(() => expect(view.getAllByRole('article')).toHaveLength(1))
-    expect(refused.closest('article')?.textContent).toContain('#92')
+    expect(refused.closest('article')?.textContent).toContain('전하지 않음')
     expect(patchbay).toHaveBeenCalledTimes(1)
   })
 
   it('finds patch scopes beyond the first group and does not suggest paging messages for a missing patch status', async () => {
     network({ roster: [], activity: () => activityPage([hook], hook.id),
       patchbay: () => Response.json({ data: { patchbay: {
-        state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [], pendingDeliveries: [],
+        refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
         patches: Array.from({ length: 80 }, (_, i) => ({
           id: 'show-' + i, name: 'show-' + i,
           cables: [{ id: 'red', lastFiredAt: i + 5, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }],
@@ -654,22 +635,20 @@ describe('Keeper workspace connector timeline', () => {
     expect(view.container.querySelector('.ct-empty')?.textContent).not.toContain('이전 수발신')
   })
 
-  it('keeps valid cable activity beside a Unix epoch delivery and a time outside the Date range', async () => {
-    const delivery = { patchId: 'show', cableId: 'send', status: 'AWAITING_RECEIPT',
-      fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox' }
+  it('keeps valid cable activity beside a Unix epoch record and a time outside the Date range', async () => {
     network({ roster: [], patchbay: () => Response.json({ data: { patchbay: {
-      state: { __typename: 'PatchbayStateLoaded' }, refusedPatches: [],
-      patches: [{ id: 'show', name: '진행', cables: [
-        { id: 'send', lastFiredAt: 10, fromJack: delivery.fromJack, toJack: delivery.toJack },
-      ] }],
-      pendingDeliveries: [
-        { ...delivery, deliveryId: '54', plannedAt: 0 },
-        { ...delivery, deliveryId: '55', plannedAt: 1e30 },
-      ],
+      refusedPatches: [], passageRecord: { readError: null, unreadQueues: [] },
+      patches: [{ id: 'show', name: '진행', cables: [{
+        id: 'send', lastFiredAt: 10, fromJack: 'domain:tasks.out.task_done', toJack: 'keeper:studio.in.inbox',
+        passage: {
+          undelivered: [{ reason: 'RECEIVER_REFUSED', count: 1, lastAt: 0 }],
+          waiting: { rowCount: 1, oldestAt: 1e30 },
+        },
+      }] }],
     } } }) })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
-    await view.findByText('현재 배선')
+    await view.findByText('받는 쪽이 거절함 · 1건')
     const times = view.getAllByRole('article').map(row => row.querySelector('time')?.getAttribute('datetime'))
     expect(times).toEqual([new Date(10000).toISOString(), new Date(0).toISOString(), null])
     expect(view.getByRole('alert').textContent).toContain('시각')
@@ -679,14 +658,14 @@ describe('Keeper workspace connector timeline', () => {
     const activity = vi.fn(() => activityPage([incoming]))
     const patchbay = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
       .mockResolvedValueOnce(Response.json({ data: { patchbay: {
-        state: { __typename: 'PatchbayStateLoaded' }, patches: [], pendingDeliveries: null, refusedPatches: [],
+        refusedPatches: [], passageRecord: { readError: 'unreadable', unreadQueues: [] }, patches: [],
       } } }))
     network({ activity, patchbay })
     resetRouterForTests('/keepers?view=connectors')
     const view = render(html`<${route} />`)
     await view.findByText('#product-reviews')
     fireEvent.click(await view.findByRole('button', { name: '패치 다시 읽기' }))
-    await view.findByText(/패치 전달 대기를 확인할 수 없습니다/)
+    await view.findByText(/패치 통과 기록을 읽지 못했습니다/)
     expect(view.getByText('#product-reviews')).toBeTruthy()
     expect(activity).toHaveBeenCalledTimes(1)
     expect(patchbay).toHaveBeenCalledTimes(2)

@@ -33,7 +33,6 @@ export type DockTemplate =
   | 'ADDON'
   | 'SCHEDULE'
   | 'TOOL'
-  | 'UTILITY_JOIN'
   | 'UTILITY_GATE'
   | 'UTILITY_SWITCH'
 

@@ -1,12 +1,15 @@
-/** A Poke receipt says the webhook was retained. Only a change to a saved
- * cable's last activity says the engine dispatched on that cable. A read
- * can cover many events, so we cannot infer counts or downstream edges. */
+/** A Poke receipt says the webhook was retained. Only a saved cable's
+ * newest delivery moving forward says the engine dispatched on that cable. A
+ * read can cover many events, so we cannot infer counts or downstream edges. */
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { cableSignature, extractJackModuleKey, type PatchbayCable, type PatchbayPatch } from './patchbay-model'
 import { PULSE_HOP_DURATION_MS, type SignalWave } from './patchbay-signal-flow'
 
 // Projection only. Keep the editor's immutable draft and its in-flight save
-// identity intact, including when a different route reuses a cable ID.
+// identity intact, including when a different route reuses a cable ID. Every
+// field the passage record fills is taken from the same read, so a cable is
+// never drawn with a newer delivery beside an older list of missed ones. A
+// route the read does not hold has no line in the record yet.
 export function cablesWithActivity(
   cables: readonly PatchbayCable[],
   latest: readonly PatchbayCable[],
@@ -18,8 +21,9 @@ export function cablesWithActivity(
     return {
       ...cable,
       lastFiredAt: read?.lastFiredAt ?? null,
-      lastDigest: read?.lastDigest ?? null,
       lastSubjectKey: read?.lastSubjectKey ?? null,
+      waiting: read?.waiting,
+      undelivered: read?.undelivered,
     }
   })
 }
@@ -51,19 +55,23 @@ function readVisibleRoutes(
   const byRoute = new Map<string, PatchbayCable>()
   for (const cable of saved.cables) {
     const route = cableSignature(cable)
-    if (routes.has(route)) byRoute.set(route, cable)
+    // A record the server could not read observes nothing, so the next read
+    // that can read it starts a new baseline for the route.
+    if (routes.has(route) && cable.undelivered !== null) byRoute.set(route, cable)
   }
   return { patchId: saved.id, epoch, byRoute }
 }
 
-function changed(before: PatchbayCable, after: PatchbayCable): boolean {
-  // Delayed deliveries can carry an earlier observation time. A digest
-  // alone can be a hold with no dispatch, so require a timestamp.
-  return Number.isFinite(after.lastFiredAt) && (
-    before.lastFiredAt !== after.lastFiredAt
-    || before.lastDigest !== after.lastDigest
-    || (before.lastSubjectKey ?? null) !== (after.lastSubjectKey ?? null)
-  )
+function deliveredSince(before: PatchbayCable, after: PatchbayCable): boolean {
+  // The server keeps a cable's newest delivery by its time, then its subject,
+  // so only a delivery moves it forward. A row a queue already held does not
+  // move it, and a newest delivery that moved back is no new one, so neither
+  // paints a dispatch.
+  const at = after.lastFiredAt
+  if (typeof at !== 'number' || !Number.isFinite(at)) return false
+  const was = before.lastFiredAt
+  if (typeof was !== 'number' || !Number.isFinite(was) || at > was) return true
+  return at === was && (after.lastSubjectKey ?? '') > (before.lastSubjectKey ?? '')
 }
 
 interface Dispatch {
@@ -96,7 +104,7 @@ function useObservedDispatches(reading: Reading | null) {
     const updates = new Map<string, PatchbayCable>()
     for (const [route, cable] of reading.byRoute) {
       const before = previous.byRoute.get(route)
-      if (before && changed(before, cable)) updates.set(route, cable)
+      if (before && deliveredSince(before, cable)) updates.set(route, cable)
     }
     const batch = ++sequence.current
     setActive((current) => {

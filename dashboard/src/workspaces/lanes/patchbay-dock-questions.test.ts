@@ -13,13 +13,13 @@ const QUESTIONS: readonly DockQuestion[] = [
     prompt: '받음 잭 선택',
     required: true,
     options: [
-      { key: 'dispatch_one', label: '쉬는 Keeper 1명' },
+      { key: 'dispatch_one', label: '구성원 1명' },
       { key: 'broadcast', label: '그룹 전체' },
     ],
     defaultKey: 'dispatch_one',
   },
   { kind: 'number', fieldId: 'quorum', prompt: '합동 인원', required: true, minNumber: 1, defaultNumber: 2 },
-  { kind: 'list', fieldId: 'slots', prompt: '합류 슬롯', required: true, minItems: 2, defaultItems: ['a', 'b'] },
+  { kind: 'list', fieldId: 'branches', prompt: '분기 이름', required: true, minItems: 2, defaultItems: ['a', 'b'] },
   { kind: 'flag', fieldId: 'exclude_actor', prompt: '보낸 쪽은 빼기', required: false, defaultFlag: true },
   { kind: 'authority', fieldId: 'operator_authority', prompt: '운영자 보호 패치로 바꾸기', required: true, detail: 'in.act 는 운영자 보호 패치에서만 돕니다' },
 ]
@@ -84,7 +84,7 @@ describe('PatchbayDockQuestions', () => {
       fieldId: 'pick',
       prompt: '받음 잭 선택',
       required: true,
-      options: [{ key: 'dispatch_one', label: '쉬는 Keeper 1명' }],
+      options: [{ key: 'dispatch_one', label: '구성원 1명' }],
       defaultKey: 'dispatch_one',
     }
     await show({ questions: [select], onSubmit })
@@ -116,7 +116,7 @@ describe('PatchbayDockQuestions', () => {
       { kind: 'text', fieldId: 'name', text: '' },
       { kind: 'text', fieldId: 'in_port', text: 'dispatch_one' },
       { kind: 'number', fieldId: 'quorum', number: 2 },
-      { kind: 'items', fieldId: 'slots', items: ['a', 'b'] },
+      { kind: 'items', fieldId: 'branches', items: ['a', 'b'] },
       { kind: 'flag', fieldId: 'exclude_actor', flag: true },
       // Agreeing to operator protection is never the default.
       { kind: 'flag', fieldId: 'operator_authority', flag: false },
@@ -131,7 +131,7 @@ describe('PatchbayDockQuestions', () => {
       fireEvent.change(input('in_port'), { target: { value: 'broadcast' } })
     })
     await type('quorum', '3')
-    await type('slots', 'x, y ,,z')
+    await type('branches', 'x, y ,,z')
     await act(async () => {
       fireEvent.click(input('exclude_actor'))
       fireEvent.click(input('operator_authority'))
@@ -142,7 +142,7 @@ describe('PatchbayDockQuestions', () => {
       { kind: 'text', fieldId: 'name', text: 'scout' },
       { kind: 'text', fieldId: 'in_port', text: 'broadcast' },
       { kind: 'number', fieldId: 'quorum', number: 3 },
-      { kind: 'items', fieldId: 'slots', items: ['x', 'y', 'z'] },
+      { kind: 'items', fieldId: 'branches', items: ['x', 'y', 'z'] },
       { kind: 'flag', fieldId: 'exclude_actor', flag: false },
       { kind: 'flag', fieldId: 'operator_authority', flag: true },
     ])

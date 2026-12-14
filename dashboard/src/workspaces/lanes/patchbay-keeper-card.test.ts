@@ -208,10 +208,6 @@ describe('KeeperNowCard', () => {
     }
   })
 
-  it('has a word for every member status', () => {
-    expect([patchbayMemberLabel('BUSY'), patchbayMemberLabel('IDLE')]).toEqual(['패치베이 표시 · 처리 중', '패치베이 표시 · 유휴'])
-  })
-
   it('has a word for every wake mode', () => {
     expect([wakeModeText('STEER'), wakeModeText('NOW'), wakeModeText('AT_TICK'), wakeModeText('CARRY')]).toEqual([
       '진행 중인 턴에 알림',

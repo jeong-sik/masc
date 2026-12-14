@@ -10,7 +10,7 @@ import type { SeatOccupant } from './patchbay-stage-reseat'
 import { PatchbayStageView, type PatchbayStageViewProps } from './patchbay-stage-view'
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {
-  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null }
+  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null }
 }
 
 function patchOf(id: string, cables: readonly PatchbayCable[], layout: PatchbayRackLayout): PatchbayPatch {
@@ -25,7 +25,6 @@ function patchOf(id: string, cables: readonly PatchbayCable[], layout: PatchbayR
     toml: '',
     utilities: [],
     cables,
-    inserts: [],
     layout,
   }
   return { ...base, toml: renderPatchToml(base) }

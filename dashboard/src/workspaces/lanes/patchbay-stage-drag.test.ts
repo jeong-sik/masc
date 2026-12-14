@@ -58,7 +58,7 @@ describe('visiblePart', () => {
 })
 
 function cable(id: string, fromJack: string, toJack: string): PatchbayCable {
-  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null, lastDigest: null }
+  return { id, fromJack, toJack, wake: 'NOW', whenFilter: 'any', excludeActor: false, gate: null }
 }
 
 /** Tasks go to a; b stands under a with no cable. */
@@ -97,7 +97,6 @@ const PATCH: PatchbayPatch = (() => {
     toml: '',
     utilities: [],
     cables: CABLES,
-    inserts: [],
     layout: LAYOUT,
   }
   return { ...base, toml: renderPatchToml(base) }

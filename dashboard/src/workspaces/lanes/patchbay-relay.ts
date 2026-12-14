@@ -14,8 +14,7 @@ import {
   type GraphQLTaggedNode,
   type MutationParameters,
 } from 'relay-runtime'
-import type { PatchbayCableWakesQuery } from '../../__generated__/PatchbayCableWakesQuery.graphql'
-import type { PatchbayQueuedWakesQuery } from '../../__generated__/PatchbayQueuedWakesQuery.graphql'
+import type { PatchbayCablePassagesQuery } from '../../__generated__/PatchbayCablePassagesQuery.graphql'
 import type { PatchbayDockQuery } from '../../__generated__/PatchbayDockQuery.graphql'
 import type { PatchbayDockTargetsQuery } from '../../__generated__/PatchbayDockTargetsQuery.graphql'
 import type { PatchbayRelayDeleteKeeperGroupMutation } from '../../__generated__/PatchbayRelayDeleteKeeperGroupMutation.graphql'
@@ -46,8 +45,7 @@ import {
 import type { ApiError } from '../../core/transport'
 import { err, ok, type Result } from '../../lib/result'
 import { getPatchbayEnvironment } from './patchbay-environment'
-import { decodeCableWakes, patchbayCableWakesQuery, type ReadCableWakes } from './patchbay-cable-wakes'
-import { decodeQueuedWakes, patchbayQueuedWakesQuery, type ReadQueuedWakes } from './patchbay-queued-wakes'
+import { decodeCablePassages, patchbayCablePassagesQuery, type ReadCablePassages } from './patchbay-cable-passages'
 import {
   decodeDockOutcome,
   decodeDockTargetsOutcome,
@@ -67,26 +65,25 @@ import type {
   PatchbayAddonPort,
   PatchbayCable,
   PatchbayCableGeometry,
+  PatchbayCableWaiting,
   PatchbayGroup,
   PatchbayGroupMember,
-  PatchbayInboxItem,
-  PatchbayInsert,
-  PatchbayJoinProgress,
   PatchbayMemberStatus,
   PatchbayModuleKind,
   PatchbayOutJack,
   PatchbayPatch,
-  PatchbayPendingDelivery,
   PatchbayRackLayout,
   PatchbayRefusedFile,
   PatchbaySnapshot,
   PatchbayToolPort,
+  PatchbayUndelivered,
   PatchbayUnresolvedKeeper,
   PatchbayUnresolvedStatus,
   PatchbayUtility,
   PatchbayUtilityKind,
   PatchbayWakeMode,
 } from './patchbay-model'
+import { decodeUndeliveredReason } from './patchbay-undelivered'
 
 export type SavePatchOutcome =
   | { readonly kind: 'saved'; readonly patch: PatchbayPatch }
@@ -193,10 +190,8 @@ export interface PatchbayTransport {
     targets: readonly DockTarget[],
     signal: AbortSignal,
   ) => Promise<Result<DockTargetsOutcome, ApiError>>
-  /** The newest Keeper wakes a saved patch's cable asked for. A transport without it shows no wake log. */
-  readonly cableWakes?: ReadCableWakes
-  /** The saved cables' wakes still in a Keeper's queue. A transport without it marks no wake as waiting. */
-  readonly queuedWakes?: ReadQueuedWakes
+  /** The newest lines the passage record holds for a saved patch's cable. A transport without it shows no log. */
+  readonly cablePassages?: ReadCablePassages
 }
 
 const patchbayRelayGroupFragment = graphql`
@@ -209,18 +204,6 @@ const patchbayRelayGroupFragment = graphql`
     members {
       name
       status
-    }
-    inboxDepth
-    inboxItems {
-      itemId
-      eventId
-      source
-      subjectKey
-      fact
-      wake
-      excludeActor
-      cableId
-      patchId
     }
     outJacks {
       jack
@@ -271,17 +254,10 @@ const patchbayRelayPatchFragment = graphql`
       kind
       fusionPreset
       fusionMember
-      slots
       gate
       branches {
         branch
         whenFilter
-      }
-      joinProgress {
-        subjectKey
-        arrived
-        total
-        arrivedSlots
       }
     }
     cables {
@@ -293,16 +269,23 @@ const patchbayRelayPatchFragment = graphql`
       whenFilter
       excludeActor
       gate
-      lastDigest
       lastSubjectKey
       lastFiredAt
+      passage {
+        undelivered {
+          reason
+          lastAt
+        }
+        waiting {
+          rowCount
+          oldestAt
+        }
+      }
     }
-    inserts {
-      id
-      targetScope
-      point
-      handlerAddon
-      gate
+    selfRunningLoop {
+      patchId
+      cableId
+      keeperName
     }
   }
 `
@@ -427,32 +410,11 @@ const patchbayRelayQuery = graphql`
       goalThroughput {
         linkedGoalIds
       }
-      state {
-        __typename
-        ... on PatchbayStateAbsent {
-          absent
-        }
-        ... on PatchbayStateLoaded {
-          loaded
-        }
-        ... on PatchbayStateMalformed {
-          detail
-        }
-        ... on PatchbayStateUnreadable {
-          detail
-        }
-      }
-      pendingDeliveries {
-        deliveryId
-        patchId
-        cableId
-        fromJack
-        toJack
-        plannedAt
-        eventId
-        target
-        status
-        detail
+      passageRecord {
+        readError
+        unreadQueues
+        oldestAt
+        unreadableLineCount
       }
       configuredKeeperNames
       aiCoverAvailable
@@ -619,7 +581,7 @@ function failClosedDecode(message: string, cause?: unknown): ApiError {
 }
 
 function mapMemberStatus(raw: string): PatchbayMemberStatus {
-  if (raw === 'IDLE' || raw === 'BUSY') return raw
+  if (raw === 'IDLE' || raw === 'BUSY' || raw === 'STOPPED') return raw
   throw new Error(`Unknown PatchbayMemberStatus: ${raw}`)
 }
 
@@ -632,7 +594,7 @@ function mapUnresolvedStatus(raw: string): PatchbayUnresolvedStatus {
 
 function mapUtilityKind(raw: string): PatchbayUtilityKind {
   switch (raw) {
-    case 'JOIN': case 'GATE': case 'SWITCH':
+    case 'GATE': case 'SWITCH':
     case 'FUSION_INPUT': case 'FUSION_PANEL': case 'FUSION_JUDGE': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
       return raw
   }
@@ -745,13 +707,6 @@ function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
     name: m.name,
     status: mapMemberStatus(m.status),
   }))
-  const inboxItems: PatchbayInboxItem[] = g.inboxItems.map((it) => ({
-    eventId: it.eventId,
-    patchId: it.patchId,
-    subjectKey: it.subjectKey,
-    cableId: it.cableId,
-    actor: it.excludeActor ?? null,
-  }))
   return {
     id: g.id,
     name: g.name,
@@ -759,32 +714,41 @@ function mapGroup(g: PatchbayRelayGroup_group$data): PatchbayGroup {
     instructions: g.instructions,
     goals: [...g.goals],
     members,
-    inboxDepth: g.inboxDepth,
-    inboxItems,
     outJacks: g.outJacks.map(mapOutJack),
   }
 }
 
+/** Null when the server did not read the passage record, or a queue the cable added a row to. */
+function mapCableWaiting(
+  passage: PatchbayRelayPatch_patch$data['cables'][number]['passage'],
+): PatchbayCableWaiting | null {
+  const waiting = passage?.waiting
+  if (waiting === null || waiting === undefined) return null
+  return { rowCount: waiting.rowCount, oldestAt: waiting.oldestAt ?? null }
+}
+
+/** Null when the server did not read the passage record. */
+function mapCableUndelivered(
+  passage: PatchbayRelayPatch_patch$data['cables'][number]['passage'],
+): readonly PatchbayUndelivered[] | null {
+  if (passage === null || passage === undefined) return null
+  return passage.undelivered.map((one) => {
+    const reason = decodeUndeliveredReason(one.reason)
+    if (!reason.ok) throw new Error(reason.error)
+    return { reason: reason.value, lastAt: one.lastAt }
+  })
+}
+
 function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
   const utilities: PatchbayUtility[] = p.utilities.map((u) => {
-    const slots = [...u.slots]
-    const joinProgress: PatchbayJoinProgress[] = u.joinProgress.map((jp) => ({
-      subjectKey: jp.subjectKey,
-      arrivedSlots: [...jp.arrivedSlots],
-      requiredSlots: slots,
-      arrivedCount: jp.arrived,
-      requiredCount: jp.total,
-    }))
     const fields = {
       id: u.id,
-      slots,
       gate: u.gate ?? null,
       branches: u.branches.map((b) => `${b.branch}=${b.whenFilter}`),
-      joinProgress,
     }
     const kind = mapUtilityKind(u.kind)
     switch (kind) {
-      case 'JOIN': case 'GATE': case 'SWITCH': return { ...fields, kind }
+      case 'GATE': case 'SWITCH': return { ...fields, kind }
       case 'FUSION_INPUT': case 'FUSION_FINAL': case 'FUSION_OUTPUT':
         if (!u.fusionPreset || u.fusionMember != null) throw new Error(`Invalid Fusion binding for ${u.id}`)
         return { ...fields, kind, fusionPreset: u.fusionPreset }
@@ -801,17 +765,11 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     whenFilter: c.whenFilter,
     excludeActor: c.excludeActor,
     gate: c.gate ?? null,
-    lastDigest: c.lastDigest ?? null,
     lastSubjectKey: c.lastSubjectKey ?? null,
     lastFiredAt: c.lastFiredAt ?? null,
     fromJackProduced: c.fromJackProduced,
-  }))
-  const inserts: PatchbayInsert[] = p.inserts.map((ins) => ({
-    id: ins.id,
-    scope: ins.targetScope,
-    point: ins.point,
-    addon: ins.handlerAddon ?? null,
-    gate: ins.gate ?? null,
+    waiting: mapCableWaiting(c.passage),
+    undelivered: mapCableUndelivered(c.passage),
   }))
   return {
     id: p.id,
@@ -824,10 +782,17 @@ function mapPatch(p: PatchbayRelayPatch_patch$data): PatchbayPatch {
     mounted: [...p.mounted],
     bays: p.bays.map((bay) => ({ bayId: bay.bayId, title: bay.title, modules: [...bay.modules] })),
     ...(p.layout !== null && p.layout !== undefined ? { layout: mapLayout(p.layout) } : {}),
+    selfRunningLoop:
+      p.selfRunningLoop === null || p.selfRunningLoop === undefined
+        ? null
+        : p.selfRunningLoop.map((step) => ({
+            patchId: step.patchId,
+            cableId: step.cableId,
+            keeperName: step.keeperName ?? null,
+          })),
     toml: p.toml,
     utilities,
     cables,
-    inserts,
   }
 }
 
@@ -836,40 +801,6 @@ function mapRefused(f: { readonly idOrFile: string; readonly reason: string; rea
     idOrFile: f.idOrFile,
     reason: f.reason,
     detail: f.detail.length > 0 ? f.detail : null,
-  }
-}
-
-/** The snapshot's error banner text: the load failure detail, or null when the state loaded or was absent. */
-function patchbayStateErrorOf(state: PatchbayRelayQuery['response']['patchbay']['state']): string | null {
-  switch (state.__typename) {
-    case 'PatchbayStateMalformed':
-    case 'PatchbayStateUnreadable':
-      return state.detail
-    case 'PatchbayStateAbsent':
-    case 'PatchbayStateLoaded':
-      return null
-    default:
-      return `Unknown patchbay state (${state.__typename})`
-  }
-}
-
-function mapPendingDelivery(
-  row: NonNullable<PatchbayRelayQuery['response']['patchbay']['pendingDeliveries']>[number],
-): PatchbayPendingDelivery {
-  const { status } = row
-  switch (status) {
-    case 'READY':
-    case 'RECEIVER_REFUSED':
-    case 'AWAITING_RECEIPT':
-    case 'OUTCOME_UNKNOWN':
-    case 'AUTHORITY_UNVERIFIED':
-    case 'AUTHORITY_UNAVAILABLE':
-    case 'AUTHORITY_CHANGED':
-    case 'WORKER_NOT_READY':
-    case 'REQUEST_TARGET_CONFLICT':
-      return { ...row, status, fromJack: row.fromJack ?? null, toJack: row.toJack ?? null, detail: row.detail ?? null }
-    default:
-      throw new Error(`Unknown PatchbayDeliveryStatus: ${status}`)
   }
 }
 
@@ -919,8 +850,10 @@ function mapRelaySnapshot(data: PatchbayRelayQuery['response']['patchbay']): Pat
     goalThroughput: {
       linkedGoalIds: [...data.goalThroughput.linkedGoalIds],
     },
-    stateError: patchbayStateErrorOf(data.state),
-    pendingDeliveries: data.pendingDeliveries?.map(mapPendingDelivery) ?? null,
+    passageReadError: data.passageRecord.readError ?? null,
+    passageUnreadQueues: [...data.passageRecord.unreadQueues],
+    passageOldestAt: data.passageRecord.oldestAt ?? null,
+    passageUnreadableLines: data.passageRecord.unreadableLineCount ?? null,
   }
 }
 
@@ -1203,31 +1136,14 @@ export const defaultPatchbayTransport: PatchbayTransport = {
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
   },
 
-  async cableWakes(patchId, cableId, limit, signal) {
-    const res = await fetchRelayQuery<PatchbayCableWakesQuery>(
-      patchbayCableWakesQuery,
-      { patchId, cableId, limit },
+  async cablePassages(patchId, cableId, fromJack, toJack, limit, signal) {
+    const res = await fetchRelayQuery<PatchbayCablePassagesQuery>(
+      patchbayCablePassagesQuery,
+      { patchId, cableId, fromJack, toJack, limit },
       { signal, environment: getPatchbayEnvironment() },
     )
     if (!res.ok) return res
-    const outcome = decodeCableWakes(res.value.patchbayCableWakes)
+    const outcome = decodeCablePassages(res.value.patchbayCablePassages)
     return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
-  },
-
-  async queuedWakes(signal) {
-    const res = await fetchRelayQuery<PatchbayQueuedWakesQuery>(
-      patchbayQueuedWakesQuery,
-      {},
-      { signal, environment: getPatchbayEnvironment() },
-    )
-    if (!res.ok) return res
-    // The flow rows' snapshot read waits on this one, so an answer of another shape must come back as a
-    // failed read. Thrown, it would take the snapshot down with it.
-    try {
-      const outcome = decodeQueuedWakes(res.value.patchbayQueuedWakes)
-      return outcome.ok ? outcome : err(failClosedDecode(outcome.error))
-    } catch (cause) {
-      return err(failClosedDecode(cause instanceof Error ? cause.message : 'Invalid queued wakes payload', cause))
-    }
   },
 }

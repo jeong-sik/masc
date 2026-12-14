@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { KeeperNow } from './patchbay-keeper-card'
+import { type KeeperNow } from './patchbay-keeper-card'
 import { keeperChipTitle, keeperDot } from './patchbay-keeper-progress'
 
 const row = (overrides: Partial<KeeperNow>): KeeperNow => ({

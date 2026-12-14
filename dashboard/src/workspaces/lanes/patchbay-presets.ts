@@ -31,7 +31,7 @@ export interface PatchbayPresetCategoryMeta {
 export const PATCHBAY_PRESET_CATEGORIES: readonly PatchbayPresetCategoryMeta[] = [
   { id: 'starter', label: '입문 · 1~2선 기본 패치' },
   { id: 'tools_addons', label: '도구 감지 · Add-on 패치' },
-  { id: 'operations', label: '운영 · 합류 보고 · 보드 순찰' },
+  { id: 'operations', label: '운영 · 검증 보고 · 보드 순찰' },
   // A category named after a kind uses that kind's one name.
   { id: 'pipeline', label: `${LANE_ARCHETYPE_META.pipeline.label} (심화)` },
 ] as const
@@ -177,25 +177,25 @@ const GOAL_CAMPAIGN_PRESET: PatchbayPresetMetadata = {
   id: 'preset-goal-campaign',
   code: '06',
   category: 'operations',
-  shortLabel: '합류 보고 · 제출+검증',
-  name: '합류 보고 · 작업 제출+검증 합류 뒤 리더 알림',
-  summary: 'Goal에 연결된 작업 생성을 팀에 알리고, 같은 작업의 제출과 검증 통과가 합류하면 리더에게 알립니다.',
+  shortLabel: '검증 보고 · 승인 알림',
+  name: '검증 보고 · 작업 검증 승인 뒤 리더 알림',
+  summary: 'Goal에 연결된 작업 생성을 팀에 알리고, 팀의 작업이 검증을 통과하면 리더에게 알립니다.',
   archetype: 'pipeline',
   cover: 'schedule-chronos',
   groups: [
     {
       id: 'campaign-squad',
-      name: '합류 실행 그룹',
+      name: '목표 실행 그룹',
       role: '목표 작업 수행',
       description: '목표 작업 수행',
       instructions: '목표 참조가 붙은 작업을 실행하고 산출물을 발행',
     },
     {
       id: 'campaign-leads',
-      name: '합류 리더 그룹',
+      name: '목표 리더 그룹',
       role: '마일스톤 확인',
       description: '마일스톤 확인',
-      instructions: '구현+검증 합류 및 승인 통과 시 최종 목표 진행 확인',
+      instructions: '작업이 검증을 통과하면 최종 목표 진행 확인',
     },
   ],
 }
@@ -205,7 +205,7 @@ const WATCH_RADAR_PRESET: PatchbayPresetMetadata = {
   code: '07',
   category: 'operations',
   shortLabel: '보드 순찰 · 유휴 갱신',
-  name: '보드 순찰 · 유휴 갱신 + 정체 에스컬레이션',
+  name: '보드 순찰 · 유휴 갱신',
   summary: 'Board 게시 도구가 성공하면 순찰 그룹에 알립니다. 순찰 그룹이 유휴가 되면 Add-on 피드를 갱신합니다. 모든 Board 사건을 구독하는 패치는 아닙니다.',
   archetype: 'pipeline',
   cover: 'radar-telemetry',
@@ -217,13 +217,6 @@ const WATCH_RADAR_PRESET: PatchbayPresetMetadata = {
       description: '주기 보드 순찰',
       instructions: '새 보드 글을 주기마다 묶어 확인하고 이상 여부 판단',
     },
-    {
-      id: 'duty-leads',
-      name: '당직 리더',
-      role: '정체 즉시 중재',
-      description: '정체 즉시 중재',
-      instructions: 'Sample & Hold 정체(stalled) 신호 수신 시 즉시 개입',
-    },
   ],
 }
 
@@ -233,7 +226,7 @@ export const IT_DEV_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: 'IT 개발·배포',
   name: 'IT 제품 개발·리뷰·배포',
-  summary: '같은 작업의 승인과 완료가 모두 오고 배포 그룹에 쉬는 Keeper가 있으면 배포를 요청합니다. 같은 제출이 반복돼 리뷰가 막혀도 배포 그룹에 알립니다.',
+  summary: '작업 제출을 리뷰 그룹에 전달합니다. 작업이 승인되고 배포 그룹에 쉬는 Keeper가 있으면 배포를 요청합니다.',
   archetype: 'pipeline',
   cover: 'it-studio',
   groups: [
@@ -254,9 +247,9 @@ export const IT_DEV_PRESET: PatchbayPresetMetadata = {
     {
       id: 'sre-release',
       name: '배포 그룹',
-      role: '릴리스·정체 대응',
-      description: '릴리스·정체 대응',
-      instructions: '릴리스 게이트 통과 후 배포 및 정체 에스컬레이션',
+      role: '릴리스 대응',
+      description: '릴리스 대응',
+      instructions: '릴리스 게이트 통과 후 배포',
     },
   ],
 }
@@ -267,7 +260,7 @@ const PRESS_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: '출판·교열',
   name: '출판 원고·교열·조판·인쇄',
-  summary: '원고를 교열·조판 팀에 알립니다. 편집장은 제출과 승인이 모였을 때, 또는 같은 원고가 교열 팀에 반복 제출됐을 때 알림을 받습니다.',
+  summary: '원고 작업 제출을 교열·레이아웃 팀에 알리고, 원고가 검증을 통과하면 편집장에게 전달합니다. 레이아웃 완료는 기다리지 않습니다.',
   archetype: 'pipeline',
   cover: 'publishing-house',
   groups: [
@@ -295,9 +288,9 @@ const PRESS_PRESET: PatchbayPresetMetadata = {
     {
       id: 'chief-press',
       name: '편집장',
-      role: '인쇄 승인·중재',
-      description: '인쇄 승인·중재',
-      instructions: '최종 인쇄 승인 및 원고 정체 중재',
+      role: '인쇄 승인',
+      description: '인쇄 승인',
+      instructions: '최종 인쇄 승인',
     },
   ],
 }
@@ -308,7 +301,7 @@ const AUDIO_PRESET: PatchbayPresetMetadata = {
   category: 'pipeline',
   shortLabel: '음악 제작',
   name: '음악 스템·믹싱·마스터링',
-  summary: '구절 추가와 오디오 편집이 성공하면 믹스 팀에 알립니다. 제출은 마스터링 팀이 받고 같은 제출이 반복되면 제작 책임자에게 알립니다. 판정에 따라 재작업이나 바운스로 이어집니다.',
+  summary: '구절 추가와 오디오 편집이 성공하면 믹스 팀에 알립니다. 제출은 마스터링 팀이 받습니다. 판정에 따라 재작업이나 바운스로 이어집니다.',
   archetype: 'pipeline',
   cover: 'music-studio',
   groups: [
@@ -332,13 +325,6 @@ const AUDIO_PRESET: PatchbayPresetMetadata = {
       role: '2인 합동 검수',
       description: '2인 합동 검수',
       instructions: 'LUFS/헤드룸 2인 합동 마스터링 검수',
-    },
-    {
-      id: 'studio-leads',
-      name: '제작 책임자',
-      role: '마스터링 정체 대응',
-      description: '같은 믹스가 다시 제출돼 검수가 보류된 경우의 담당 그룹',
-      instructions: '마스터링 검수 정체 대응',
     },
   ],
 }
@@ -447,8 +433,6 @@ export function buildPresetPreviewGroups(
       instructions: spec?.instructions ?? '',
       goals: [],
       members: [],
-      inboxDepth: 0,
-      inboxItems: [],
       outJacks: [],
     }
   })

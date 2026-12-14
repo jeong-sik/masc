@@ -1,5 +1,5 @@
 /**
- * @generated SignedSource<<5d3a92c3bbae7d58017efd0cf2fb7b76>>
+ * @generated SignedSource<<fb46947390494bbca376aa728373535d>>
  * @lightSyntaxTransform
  */
 
@@ -8,35 +8,38 @@
 // @ts-nocheck
 
 import { ConcreteRequest } from 'relay-runtime';
-export type PatchbayDeliveryStatus = "AUTHORITY_CHANGED" | "AUTHORITY_UNAVAILABLE" | "AUTHORITY_UNVERIFIED" | "AWAITING_RECEIPT" | "OUTCOME_UNKNOWN" | "READY" | "RECEIVER_REFUSED" | "REQUEST_TARGET_CONFLICT" | "WORKER_NOT_READY" | "%future added value";
+export type PatchbayUndeliveredReason = "ADDON_AMBIGUOUS" | "ADDON_NOT_LIVE" | "GATE_SHUT" | "GATE_UNREAD" | "GOAL_LINKS_UNREAD" | "GROUP_MEMBERS_UNREAD" | "KEEPER_ABSENT" | "KEEPER_OWNER_UNREAD" | "NO_GROUP_MEMBER" | "NO_POINTER" | "OPERATOR_PATCH_REQUIRED" | "QUORUM_SHORT" | "RECEIVER_REFUSED" | "SELF_RUNNING_LOOP" | "%future added value";
 export type ConnectorPatchActivityQuery$variables = Record<PropertyKey, never>;
 export type ConnectorPatchActivityQuery$data = {
   readonly patchbay: {
+    readonly passageRecord: {
+      readonly readError: string | null | undefined;
+      readonly unreadQueues: ReadonlyArray<string>;
+    };
     readonly patches: ReadonlyArray<{
       readonly cables: ReadonlyArray<{
         readonly fromJack: string;
         readonly id: string;
         readonly lastFiredAt: number | null | undefined;
+        readonly passage: {
+          readonly undelivered: ReadonlyArray<{
+            readonly count: number;
+            readonly lastAt: number;
+            readonly reason: PatchbayUndeliveredReason;
+          }>;
+          readonly waiting: {
+            readonly oldestAt: number | null | undefined;
+            readonly rowCount: number;
+          } | null | undefined;
+        } | null | undefined;
         readonly toJack: string;
       }>;
       readonly id: string;
       readonly name: string;
     }>;
-    readonly pendingDeliveries: ReadonlyArray<{
-      readonly cableId: string;
-      readonly deliveryId: string;
-      readonly fromJack: string | null | undefined;
-      readonly patchId: string;
-      readonly plannedAt: number;
-      readonly status: PatchbayDeliveryStatus;
-      readonly toJack: string | null | undefined;
-    }> | null | undefined;
     readonly refusedPatches: ReadonlyArray<{
       readonly idOrFile: string;
     }>;
-    readonly state: {
-      readonly __typename: string;
-    };
   };
 };
 export type ConnectorPatchActivityQuery = {
@@ -52,21 +55,7 @@ var v0 = {
   "name": "id",
   "storageKey": null
 },
-v1 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "fromJack",
-  "storageKey": null
-},
-v2 = {
-  "alias": null,
-  "args": null,
-  "kind": "ScalarField",
-  "name": "toJack",
-  "storageKey": null
-},
-v3 = [
+v1 = [
   {
     "alias": null,
     "args": null,
@@ -75,24 +64,6 @@ v3 = [
     "name": "patchbay",
     "plural": false,
     "selections": [
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": null,
-        "kind": "LinkedField",
-        "name": "state",
-        "plural": false,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "__typename",
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      },
       {
         "alias": null,
         "args": null,
@@ -106,6 +77,31 @@ v3 = [
             "args": null,
             "kind": "ScalarField",
             "name": "idOrFile",
+            "storageKey": null
+          }
+        ],
+        "storageKey": null
+      },
+      {
+        "alias": null,
+        "args": null,
+        "concreteType": "PatchbayPassageRecord",
+        "kind": "LinkedField",
+        "name": "passageRecord",
+        "plural": false,
+        "selections": [
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "readError",
+            "storageKey": null
+          },
+          {
+            "alias": null,
+            "args": null,
+            "kind": "ScalarField",
+            "name": "unreadQueues",
             "storageKey": null
           }
         ],
@@ -136,64 +132,96 @@ v3 = [
             "plural": true,
             "selections": [
               (v0/*:: as any*/),
-              (v1/*:: as any*/),
-              (v2/*:: as any*/),
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "fromJack",
+                "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "kind": "ScalarField",
+                "name": "toJack",
+                "storageKey": null
+              },
               {
                 "alias": null,
                 "args": null,
                 "kind": "ScalarField",
                 "name": "lastFiredAt",
                 "storageKey": null
+              },
+              {
+                "alias": null,
+                "args": null,
+                "concreteType": "PatchbayCablePassage",
+                "kind": "LinkedField",
+                "name": "passage",
+                "plural": false,
+                "selections": [
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "PatchbayUndelivered",
+                    "kind": "LinkedField",
+                    "name": "undelivered",
+                    "plural": true,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "reason",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "count",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "lastAt",
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  },
+                  {
+                    "alias": null,
+                    "args": null,
+                    "concreteType": "PatchbayCableWaiting",
+                    "kind": "LinkedField",
+                    "name": "waiting",
+                    "plural": false,
+                    "selections": [
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "rowCount",
+                        "storageKey": null
+                      },
+                      {
+                        "alias": null,
+                        "args": null,
+                        "kind": "ScalarField",
+                        "name": "oldestAt",
+                        "storageKey": null
+                      }
+                    ],
+                    "storageKey": null
+                  }
+                ],
+                "storageKey": null
               }
             ],
-            "storageKey": null
-          }
-        ],
-        "storageKey": null
-      },
-      {
-        "alias": null,
-        "args": null,
-        "concreteType": "PatchbayPendingDelivery",
-        "kind": "LinkedField",
-        "name": "pendingDeliveries",
-        "plural": true,
-        "selections": [
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "deliveryId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "patchId",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "cableId",
-            "storageKey": null
-          },
-          (v1/*:: as any*/),
-          (v2/*:: as any*/),
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "plannedAt",
-            "storageKey": null
-          },
-          {
-            "alias": null,
-            "args": null,
-            "kind": "ScalarField",
-            "name": "status",
             "storageKey": null
           }
         ],
@@ -209,7 +237,7 @@ return {
     "kind": "Fragment",
     "metadata": null,
     "name": "ConnectorPatchActivityQuery",
-    "selections": (v3/*:: as any*/),
+    "selections": (v1/*:: as any*/),
     "type": "Query",
     "abstractKey": null
   },
@@ -218,19 +246,19 @@ return {
     "argumentDefinitions": [],
     "kind": "Operation",
     "name": "ConnectorPatchActivityQuery",
-    "selections": (v3/*:: as any*/)
+    "selections": (v1/*:: as any*/)
   },
   "params": {
-    "cacheID": "29160c9ad6ef83b53532929bf29b17cb",
+    "cacheID": "dddaa1b2b2c93b3405da3b4540db0974",
     "id": null,
     "metadata": {},
     "name": "ConnectorPatchActivityQuery",
     "operationKind": "query",
-    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    state {\n      __typename\n    }\n    refusedPatches {\n      idOrFile\n    }\n    patches {\n      id\n      name\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n      }\n    }\n    pendingDeliveries {\n      deliveryId\n      patchId\n      cableId\n      fromJack\n      toJack\n      plannedAt\n      status\n    }\n  }\n}\n"
+    "text": "query ConnectorPatchActivityQuery {\n  patchbay {\n    refusedPatches {\n      idOrFile\n    }\n    passageRecord {\n      readError\n      unreadQueues\n    }\n    patches {\n      id\n      name\n      cables {\n        id\n        fromJack\n        toJack\n        lastFiredAt\n        passage {\n          undelivered {\n            reason\n            count\n            lastAt\n          }\n          waiting {\n            rowCount\n            oldestAt\n          }\n        }\n      }\n    }\n  }\n}\n"
   }
 };
 })();
 
-(node as any).hash = "6835254bff46d2c509092a253598ece0";
+(node as any).hash = "dad9442508ba0953e1c054ce327d4017";
 
 export default node;

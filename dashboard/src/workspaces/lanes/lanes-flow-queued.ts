@@ -1,27 +1,23 @@
 /**
- * Where the cable wakes a Keeper has not taken yet belong on a flow row of `Lanes → 목록`.
+ * Where the rows a patch's cables added to Keeper queues, and a queue still holds, belong on a flow row of
+ * `Lanes → 목록`.
  *
- * A queued wake names its patch and its cable (`Query.patchbayQueuedWakes`), and the cable's receiving jack
- * names a module: a Keeper, or the group whose member was woken. A station of the row and a queued wake meet
- * on that module. A wake whose cable or jack names no such module is kept apart, so the row can still say it.
+ * The server counts the rows for each saved cable (`PatchbayCable.waiting`), and the cable's receiving jack
+ * names a module: a Keeper, or the group whose member took the row. A station of the flow row and a cable's
+ * rows meet on that module. Rows of a cable whose jack names no such module are kept apart, so the flow row
+ * can still say them.
  */
 
-import {
-  parseInJack,
-  type ParsedModuleAddr,
-  type PatchbayPatch,
-  type PatchbayQueuedWake,
-  type PatchbayQueuedWakesRead,
-} from './patchbay-model'
-import { queuedWakesText, summarizeQueuedWakes, type QueuedWakeSummary } from './patchbay-queued-wakes'
+import { parseInJack, type ParsedModuleAddr, type PatchbayCableWaiting, type PatchbayPatch } from './patchbay-model'
+import { queuedRowsText, summarizeQueuedRows, type QueuedRowsSummary } from './patchbay-queued-rows'
 
-/** Wakes the patch's cables sent that the receiving Keeper has not taken yet, read as one. */
-export interface FlowQueued extends QueuedWakeSummary {
-  /** `큐에 남은 깨움 2건 · 3시간 전부터`. */
+/** Rows the patch's cables added that a Keeper's queue still holds, read as one. */
+export interface FlowQueued extends QueuedRowsSummary {
+  /** `큐에 남은 사건 2건 · 3시간 전부터`. */
   readonly word: string
 }
 
-/** The module a wake cable ends at is a Keeper or a group. A queued wake and a station meet on this key. */
+/** The module a cable's row ends at is a Keeper or a group. A cable's rows and a station meet on this key. */
 export function receiverKey(addr: ParsedModuleAddr): string | null {
   switch (addr.kind) {
     case 'keeper':
@@ -39,67 +35,32 @@ export function receiverKey(addr: ParsedModuleAddr): string | null {
   }
 }
 
-function queuedWakesOfPatch(read: PatchbayQueuedWakesRead | undefined, patchId: string): readonly PatchbayQueuedWake[] {
-  if (read === undefined) return []
-  switch (read.kind) {
-    case 'queued':
-      return read.wakes.filter((wake) => wake.patchId === patchId)
-    case 'unreadable':
-    case 'failed':
-      return []
-  }
-}
-
-export function flowQueued(wakes: readonly PatchbayQueuedWake[], nowSec: number): FlowQueued | null {
-  const summary = summarizeQueuedWakes(wakes)
-  return summary === null ? null : { ...summary, word: queuedWakesText(summary, nowSec) }
+export function flowQueued(waiting: readonly PatchbayCableWaiting[], nowSec: number): FlowQueued | null {
+  const summary = summarizeQueuedRows(waiting)
+  return summary === null ? null : { ...summary, word: queuedRowsText(summary, nowSec) }
 }
 
 /**
- * The patch's queued wakes by the module that receives them. A wake names its cable, and the cable's
- * receiving jack names the module. A wake whose cable or jack does not say one is `unplaced`.
+ * The patch's waiting rows by the module that receives them. Rows of a cable whose receiving jack does not
+ * name a Keeper or a group are `unplaced`. A cable the server gave no count for adds nothing: the list says
+ * apart why a count is missing (`FlowList.passageReadError`, `FlowList.unreadQueues`).
  */
-export function queuedByReceiver(patch: PatchbayPatch, read: PatchbayQueuedWakesRead | undefined): {
-  readonly byReceiver: ReadonlyMap<string, readonly PatchbayQueuedWake[]>
-  readonly unplaced: readonly PatchbayQueuedWake[]
+export function queuedByReceiver(patch: PatchbayPatch): {
+  readonly byReceiver: ReadonlyMap<string, readonly PatchbayCableWaiting[]>
+  readonly unplaced: readonly PatchbayCableWaiting[]
 } {
-  const cableById = new Map(patch.cables.map((cable) => [cable.id, cable]))
-  const byReceiver = new Map<string, PatchbayQueuedWake[]>()
-  const unplaced: PatchbayQueuedWake[] = []
-  for (const wake of queuedWakesOfPatch(read, patch.id)) {
-    const cable = cableById.get(wake.cableId)
-    const target = cable === undefined ? null : parseInJack(cable.toJack)
+  const byReceiver = new Map<string, PatchbayCableWaiting[]>()
+  const unplaced: PatchbayCableWaiting[] = []
+  for (const cable of patch.cables) {
+    const waiting = cable.waiting
+    if (waiting === undefined || waiting === null || waiting.rowCount === 0) continue
+    const target = parseInJack(cable.toJack)
     const key = target === null ? null : receiverKey(target.target)
     if (key === null) {
-      unplaced.push(wake)
+      unplaced.push(waiting)
       continue
     }
-    byReceiver.set(key, [...(byReceiver.get(key) ?? []), wake])
+    byReceiver.set(key, [...(byReceiver.get(key) ?? []), waiting])
   }
   return { byReceiver, unplaced }
-}
-
-/** Why the queued wakes could not be read; null when they were read or the reader did not ask. */
-export function queuedErrorOf(read: PatchbayQueuedWakesRead | undefined): string | null {
-  if (read === undefined) return null
-  switch (read.kind) {
-    case 'queued':
-      return null
-    case 'unreadable':
-      return read.detail
-    case 'failed':
-      return read.message
-  }
-}
-
-/** The Keepers whose queue the server could not read. */
-export function unreadQueuesOf(read: PatchbayQueuedWakesRead | undefined): readonly string[] {
-  if (read === undefined) return []
-  switch (read.kind) {
-    case 'queued':
-      return read.unreadQueues.map((queue) => queue.keeperName)
-    case 'unreadable':
-    case 'failed':
-      return []
-  }
 }

@@ -7974,7 +7974,7 @@ let gate_connector_gateway_typ =
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
             g.app_token_present)
       ; Schema.field "configState"
-          ~typ:gate_connector_config_state_typ
+          ~typ:(Schema.non_null gate_connector_config_state_typ)
           ~args:Arg.[]
           ~resolve:(fun _ (g : Channel_gate_connector.gateway) ->
             g.config_state)

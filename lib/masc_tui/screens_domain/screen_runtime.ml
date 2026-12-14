@@ -6122,15 +6122,15 @@ let connector_status_lines ~lang ~(theme : Theme.t)
   in
   let tone, state, detail =
     match gateway.config_state with
-    | Some Wire_runtime.Config_disabled ->
+    | Wire_runtime.Config_disabled ->
         ( Theme.Status_historical
         , Say.resolve lang (Say.make ~ko:"꺼짐" ~en:"off")
         , Say.resolve lang (Say.make ~ko:"커넥터 꺼짐" ~en:"connector disabled") )
-    | Some (Wire_runtime.Config_invalid reason) ->
+    | Wire_runtime.Config_invalid reason ->
         ( Theme.Status_critical
         , Say.resolve lang (Say.make ~ko:"설정 오류" ~en:"config error")
         , reason )
-    | Some Wire_runtime.Config_enabled | None ->
+    | Wire_runtime.Config_enabled ->
         let state_tone, state =
           gateway_state_display ~lang gateway.gateway_state
         in

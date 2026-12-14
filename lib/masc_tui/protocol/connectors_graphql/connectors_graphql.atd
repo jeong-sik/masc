@@ -71,7 +71,7 @@ type gateway = {
   state : gateway_state;
   bot_token_present <json name="botTokenPresent"> : bool;
   app_token_present <json name="appTokenPresent"> : bool nullable;
-  config_state <json name="configState"> : config_state nullable;
+  config_state <json name="configState"> : config_state;
   trigger_policy <json name="triggerPolicy"> : string;
   last_ready_at <json name="lastReadyAt"> : string nullable;
   directory : directory nullable;

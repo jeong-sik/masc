@@ -3637,7 +3637,7 @@ type connector_gateway = {
   gateway_state : gateway_state;
   bot_token_present : bool;
   app_token_present : bool option;
-  config_state : connector_config_state option;
+  config_state : connector_config_state;
   trigger_policy : string;
   last_ready_at : string option;
   server_directory : server_directory option;
@@ -3858,13 +3858,7 @@ let decode_connector_config_state (c : Connectors_graphql_t.config_state) =
 
 let decode_connector_gateway (g : Connectors_graphql_t.gateway) =
   let* trigger_policy = required_text ~what:"gateConnectors triggerPolicy" g.trigger_policy in
-  let* config_state =
-    match g.config_state with
-    | None -> Ok None
-    | Some c ->
-        let* decoded = decode_connector_config_state c in
-        Ok (Some decoded)
-  in
+  let* config_state = decode_connector_config_state g.config_state in
   Ok
     {
       gateway_state = gateway_state_of_wire g.state;

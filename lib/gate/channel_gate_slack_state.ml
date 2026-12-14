@@ -473,8 +473,8 @@ let snapshot_of_status (status : status) : Channel_gate_connector.snapshot =
         { state = gateway_state_of status.gateway_state
         ; bot_token_present = status.bot_token_present
         ; app_token_present = Some status.app_token_present
-        ; enabled = Some status.enabled
-        ; config_state = Some status.config_state
+        ; enabled = status.enabled
+        ; config_state = status.config_state
         ; trigger_policy =
             Slack_gateway_state.trigger_policy_to_string status.trigger_policy
         ; last_ready_at =

@@ -962,7 +962,7 @@ type connector_gateway = {
   bot_token_present : bool;
   app_token_present : bool option;
       (** Slack only: its Socket Mode connection also needs an app token. *)
-  config_state : connector_config_state option;
+  config_state : connector_config_state;
   trigger_policy : string;  (** As configured, e.g. [mention_only]. *)
   last_ready_at : string option;
   server_directory : server_directory option;  (** Discord only. *)

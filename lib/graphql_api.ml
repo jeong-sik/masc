@@ -176,7 +176,7 @@ let field_permissions : (string * string * field_gate) list =
   ; ("Query", "scheduledAutomation", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifacts", Holds Masc_domain.CanReadState)
   ; ("Query", "publishedArtifact", Holds Masc_domain.CanReadState)
-  ; ("Query", "keepers", Holds Masc_domain.CanReadState)
+  ; ("Query", "keepers", Holds Masc_domain.CanBroadcast)
   ; ("Query", "keeperTurns", Holds Masc_domain.CanReadState)
   ; ("Node", "Goal", Holds Masc_domain.CanReadState)
   ; ("Node", "McpClient", Holds Masc_domain.CanReadState)
@@ -8834,32 +8834,6 @@ let keeper_tool_hourly_bucket_typ =
           ~resolve:(fun _ (b : Trajectory.hourly_bucket) -> b.error_count)
       ]
 
-type keeper_tool_stats_projection_diagnostics =
-  { ktsd_cache_state : string
-  ; ktsd_last_success_at : string option
-  ; ktsd_stale_reason : string option
-  }
-
-let keeper_tool_stats_projection_diagnostics_typ =
-  Schema.obj "KeeperToolStatsProjectionDiagnostics"
-    ~fields:
-      [ Schema.field "cacheState"
-          ~typ:(Schema.non_null Schema.string)
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : keeper_tool_stats_projection_diagnostics) ->
-            d.ktsd_cache_state)
-      ; Schema.field "lastSuccessAt"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : keeper_tool_stats_projection_diagnostics) ->
-            d.ktsd_last_success_at)
-      ; Schema.field "staleReason"
-          ~typ:Schema.string
-          ~args:Arg.[]
-          ~resolve:(fun _ (d : keeper_tool_stats_projection_diagnostics) ->
-            d.ktsd_stale_reason)
-      ]
-
 let keeper_tool_stats_typ =
   Schema.obj "KeeperToolStats"
     ~fields:
@@ -8897,15 +8871,6 @@ let keeper_tool_stats_typ =
                (Schema.list (Schema.non_null keeper_tool_hourly_bucket_typ)))
           ~args:Arg.[]
           ~resolve:(fun _ (s : Keeper_tool_stats.t) -> s.timeline)
-      ; Schema.field "projectionDiagnostics"
-          ~typ:(Schema.non_null keeper_tool_stats_projection_diagnostics_typ)
-          ~args:Arg.[]
-          ~resolve:(fun _ (_ : Keeper_tool_stats.t) ->
-            { ktsd_cache_state = "fresh"
-            ; ktsd_last_success_at =
-                Some (Masc_domain.iso8601_of_unix_seconds (Time_compat.now ()))
-            ; ktsd_stale_reason = None
-            })
       ]
 
 (* The recent turn records of one Keeper, as far as the fleet screen needs

@@ -976,11 +976,19 @@ let test_permission_set_narrowing_denies_reads () =
     ; "scheduledAutomation"
     ; "publishedArtifacts"
     ; "publishedArtifact"
-    ; "keepers"
     ; "keeperTurns"
     ; "tuiPreferences"
     ; "node"
     ];
+  Alcotest.(check bool)
+    "field_permissions declares Query.keepers with CanBroadcast"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query"
+         && field = "keepers"
+         && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
+       Graphql_api.field_permissions);
   List.iter
     (fun type_name ->
       Alcotest.(check bool)

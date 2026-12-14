@@ -1853,6 +1853,7 @@ enum KeeperAttentionState {
   RETRYING
   BLOCKED
 }
+
 type KeeperBoardAttention {
   keepers: [KeeperBoardAttentionKeeper!]!
   errors: [KeeperBoardAttentionReadError!]!
@@ -2451,13 +2452,6 @@ type KeeperToolStats {
   staleReason: String
   tools: [KeeperToolStat!]!
   timeline: [KeeperToolHourlyBucket!]!
-  projectionDiagnostics: KeeperToolStatsProjectionDiagnostics!
-}
-
-type KeeperToolStatsProjectionDiagnostics {
-  cacheState: String!
-  lastSuccessAt: String
-  staleReason: String
 }
 
 enum KeeperTurnActivity {

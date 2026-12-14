@@ -335,7 +335,8 @@ type turns_snapshot =
 (* Strict JSON extraction helpers for Keeper_tool_surface.observer_list      *)
 (* ------------------------------------------------------------------------- *)
 
-let assoc_opt key fields = List.assoc_opt key fields
+let assoc_opt key (fields : (string * Yojson.Safe.t) list) =
+  List.assoc_opt key fields
 
 let string_opt key fields =
   match assoc_opt key fields with
@@ -347,9 +348,7 @@ let string_opt key fields =
       | `Intlit _
       | `Float _
       | `Assoc _
-      | `List _
-      | `Tuple _
-      | `Variant _ )
+      | `List _ )
   | None ->
       None
 
@@ -366,9 +365,7 @@ let bool_or ~default key fields =
       | `Float _
       | `String _
       | `Assoc _
-      | `List _
-      | `Tuple _
-      | `Variant _ )
+      | `List _ )
   | None ->
       default
 
@@ -382,9 +379,7 @@ let int_opt key fields =
       | `Float _
       | `String _
       | `Assoc _
-      | `List _
-      | `Tuple _
-      | `Variant _ )
+      | `List _ )
   | None ->
       None
 
@@ -401,9 +396,7 @@ let float_opt key fields =
       | `Float _
       | `String _
       | `Assoc _
-      | `List _
-      | `Tuple _
-      | `Variant _ )
+      | `List _ )
   | None ->
       None
 
@@ -417,9 +410,7 @@ let obj_opt key fields =
       | `Intlit _
       | `Float _
       | `String _
-      | `List _
-      | `Tuple _
-      | `Variant _ )
+      | `List _ )
   | None ->
       None
 
@@ -433,9 +424,7 @@ let list_or_empty key fields =
       | `Intlit _
       | `Float _
       | `String _
-      | `Assoc _
-      | `Tuple _
-      | `Variant _ )
+      | `Assoc _ )
   | None ->
       []
 
@@ -528,7 +517,8 @@ let turn_failure_streak_of_fields fields =
         { tfs_count = count; tfs_since = float_opt "since" sub })
       (int_opt "count" sub))
 
-let recent_turn_slot_of_json = function
+let recent_turn_slot_of_json (json : Yojson.Safe.t) =
+  match json with
   | `Assoc sub ->
       Option.map
         (fun starts_at ->
@@ -549,9 +539,7 @@ let recent_turn_slot_of_json = function
   | `Intlit _
   | `Float _
   | `String _
-  | `List _
-  | `Tuple _
-  | `Variant _ ->
+  | `List _ ->
       None
 
 let recent_turns_of_fields fields =
@@ -581,7 +569,8 @@ let context_observation_of_fields fields =
       string_opt "context_metrics_unavailable_reason" fields
   }
 
-let requirement_of_json = function
+let requirement_of_json (json : Yojson.Safe.t) =
+  match json with
   | `String "runtime_check_required" ->
       Some Keeper_declared_roster.Runtime_check_required
   | `String "sandbox_check_required" ->
@@ -595,9 +584,7 @@ let requirement_of_json = function
   | `Intlit _
   | `Float _
   | `Assoc _
-  | `List _
-  | `Tuple _
-  | `Variant _ ->
+  | `List _ ->
       None
 
 let candle_decay_of_observation candle =
@@ -722,9 +709,7 @@ let roster_row_of_json ~authz_state ~candle_balance ~candle_revision = function
                       | `Int _
                       | `Intlit _
                       | `List _
-                      | `String _
-                      | `Tuple _
-                      | `Variant _ ) as v) ->
+                      | `String _ ) as v) ->
                      Some (Yojson.Safe.to_string v)
                in
                Some
@@ -772,9 +757,7 @@ let roster_row_of_json ~authz_state ~candle_balance ~candle_revision = function
   | `Intlit _
   | `Float _
   | `String _
-  | `List _
-  | `Tuple _
-  | `Variant _ ->
+  | `List _ ->
       None
 
 let current_authz_head authz_state =
@@ -887,9 +870,7 @@ let read_keepers_page ~(auth : authorized) ~fresh ~limit ~name ~offset =
       | `Intlit _
       | `Float _
       | `String _
-      | `List _
-      | `Tuple _
-      | `Variant _ ->
+      | `List _ ->
           Error "keeper roster returned non-object payload")
 
 (* ------------------------------------------------------------------------- *)
@@ -921,7 +902,10 @@ let preparation_view_of (p : Preview.preparation) : preparation_view =
 let preparation_span_view_of (span : Preview.preparation_span) :
     preparation_span_view =
   { psv_scope_id = (span.scope_id :> int)
-  ; psv_parent_scope_id = Option.map (fun id -> (id :> int)) span.parent_scope_id
+  ; psv_parent_scope_id =
+      Option.map
+        (fun (id : Preview.preparation_scope_id) -> (id :> int))
+        span.parent_scope_id
   ; psv_preparation = preparation_view_of span.preparation
   }
 

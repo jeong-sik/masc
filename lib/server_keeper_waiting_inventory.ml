@@ -1825,14 +1825,14 @@ type turns_waiting_typed =
       ; errors : waiting_row list
       }
 
-let keeper_turn_waiting_of_rows keeper_name ~busy rows =
+let keeper_turn_waiting_of_rows keeper_name ~busy (rows : waiting_row list) =
   { keeper_name
   ; state = keeper_state ~busy rows
   ; waiting_count = List.length rows
   ; state_holding_count = List.length (List.filter holds_state rows)
   ; sources = source_count_pairs rows
-  ; since = earliest (fun row -> row.since) rows
-  ; due_at = earliest (fun row -> row.due_at) rows
+  ; since = earliest (fun (row : waiting_row) -> row.since) rows
+  ; due_at = earliest (fun (row : waiting_row) -> row.due_at) rows
   ; waiting_heads = waiting_heads rows
   }
 ;;
@@ -2124,7 +2124,7 @@ let health_json_of_snapshot snapshot =
     ; "read_errors",
       `List
         (List.map
-           (fun row ->
+           (fun (row : waiting_row) ->
              `Assoc
                [ "keeper_name", Json_util.string_opt_to_json row.keeper_name
                ; "waiting_on", `String row.waiting_on

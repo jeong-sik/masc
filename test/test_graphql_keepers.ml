@@ -1,5 +1,4 @@
-(** Tests for standalone [Graphql_keepers] ([Query.keepers], [Query.keeperTurns])
-    and [KeeperToolStats.projectionDiagnostics]. *)
+(** Tests for standalone [Graphql_keepers] ([Query.keepers], [Query.keeperTurns]). *)
 
 open Masc
 
@@ -155,27 +154,49 @@ let seed_persisted_keeper ~base_path ~config ?group name =
 
 let test_field_permissions_and_denied_callers () =
   with_workspace @@ fun ~base_path:_ ~config ->
-  List.iter
-    (fun field_name ->
-      Alcotest.(check bool)
-        ("field_permissions declares Query." ^ field_name)
-        true
-        (List.exists
-           (fun (parent, field, perm) ->
-             parent = "Query" && field = field_name
-             && perm = Graphql_api.Holds Masc_domain.CanReadState)
-           Graphql_api.field_permissions))
-    [ "keepers"; "keeperTurns" ];
-  let ps_id =
-    id_or_fail "ps_id"
-      (Authz_types.Permission_set_id.of_string "ps-keepers-no-read")
+  Alcotest.(check bool)
+    "field_permissions declares Query.keepers with CanBroadcast"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "keepers"
+         && perm = Graphql_api.Holds Masc_domain.CanBroadcast)
+       Graphql_api.field_permissions);
+  Alcotest.(check bool)
+    "field_permissions declares Query.keeperTurns with CanReadState"
+    true
+    (List.exists
+       (fun (parent, field, perm) ->
+         parent = "Query" && field = "keeperTurns"
+         && perm = Graphql_api.Holds Masc_domain.CanReadState)
+       Graphql_api.field_permissions);
+  let ps_read_only =
+    id_or_fail "ps_read_only"
+      (Authz_types.Permission_set_id.of_string "ps-keepers-read-only")
   in
-  let narrowed =
+  let read_only_worker =
     { (Masc_test_deps.operator_caller ()) with
       Auth_gate.role = Masc_domain.Worker
     ; narrowing =
         Auth.Narrowed_by
-          { permission_set_id = ps_id
+          { permission_set_id = ps_read_only
+          ; name = "read-only"
+          ; permissions =
+              Authz_permission_set_event.Permissions.of_list
+                [ Masc_domain.CanReadState ]
+          }
+    }
+  in
+  let ps_broadcast_only =
+    id_or_fail "ps_broadcast_only"
+      (Authz_types.Permission_set_id.of_string "ps-keepers-broadcast-only")
+  in
+  let broadcast_only_worker =
+    { (Masc_test_deps.operator_caller ()) with
+      Auth_gate.role = Masc_domain.Worker
+    ; narrowing =
+        Auth.Narrowed_by
+          { permission_set_id = ps_broadcast_only
           ; name = "broadcast-only"
           ; permissions =
               Authz_permission_set_event.Permissions.of_list
@@ -189,19 +210,38 @@ let test_field_permissions_and_denied_callers () =
     ; narrowing = Auth.Unnarrowed
     }
   in
+  (* Query.keepers requires CanBroadcast (matching REST /api/v1/gate/keepers):
+     read-only narrowed workers and Players are refused; broadcast-holding
+     callers are admitted. *)
   List.iter
     (fun (label, caller) ->
       Alcotest.(check bool) (label ^ " denied Query.keepers") true
         (List.length
            (error_messages (exec_ok ~config ~caller "{ keepers { total } }"))
-         >= 1);
+         >= 1))
+    [ ("read-only worker", read_only_worker); ("player", player) ];
+  Alcotest.(check (list string))
+    "broadcast-only worker allowed Query.keepers" []
+    (error_messages
+       (exec_ok ~config ~caller:broadcast_only_worker "{ keepers { total } }"));
+  (* Query.keeperTurns requires CanReadState (matching REST /api/v1/keepers/turns):
+     broadcast-only narrowed workers and Players are refused; read-only callers
+     are admitted when reads_keeper is supplied. *)
+  List.iter
+    (fun (label, caller) ->
       Alcotest.(check bool) (label ^ " denied Query.keeperTurns") true
         (List.length
            (error_messages
               (exec_ok ~config ~caller ~reads_keeper:(fun _ -> true)
                  "{ keeperTurns { observerInstanceId } }"))
          >= 1))
-    [ ("narrowed worker", narrowed); ("player", player) ];
+    [ ("broadcast-only worker", broadcast_only_worker); ("player", player) ];
+  with_pending_confirm_read_result (Ok []) (fun () ->
+    Alcotest.(check (list string))
+      "read-only worker allowed Query.keeperTurns" []
+      (error_messages
+         (exec_ok ~config ~caller:read_only_worker ~reads_keeper:(fun _ -> true)
+            "{ keeperTurns { observerInstanceId } }")));
   let no_policy =
     exec_ok ~config "{ keeperTurns { observerInstanceId } }"
   in
@@ -209,44 +249,6 @@ let test_field_permissions_and_denied_callers () =
     "Query.keeperTurns fails closed when reads_keeper is absent"
     [ "Keeper read policy is not configured" ]
     (error_messages no_policy)
-
-let test_keeper_tool_stats_projection_diagnostics () =
-  with_workspace @@ fun ~base_path ~config ->
-  seed_persisted_keeper ~base_path ~config "alpha";
-  let open Yojson.Safe.Util in
-  let query =
-    {|{
-        keeperToolStats(keeper: "alpha", windowHours: 24) {
-          keeper
-          windowHours
-          totalEntries
-          health
-          staleReason
-          projectionDiagnostics {
-            cacheState
-            lastSuccessAt
-            staleReason
-          }
-        }
-      }|}
-  in
-  let json =
-    exec_ok ~config ~reads_keeper:(fun k -> String.equal k "alpha") query
-  in
-  Alcotest.(check (list string)) "no GraphQL errors" [] (error_messages json);
-  let stats = json |> member "data" |> member "keeperToolStats" in
-  Alcotest.(check string) "keeper" "alpha" (stats |> member "keeper" |> to_string);
-  Alcotest.(check int) "windowHours" 24
-    (stats |> member "windowHours" |> to_int);
-  let diag = stats |> member "projectionDiagnostics" in
-  Alcotest.(check string) "projectionDiagnostics.cacheState" "fresh"
-    (diag |> member "cacheState" |> to_string);
-  let last_success = diag |> member "lastSuccessAt" |> to_string in
-  Alcotest.(check bool) "projectionDiagnostics.lastSuccessAt is non-empty ISO"
-    true
-    (String.length last_success >= 20 && String.ends_with ~suffix:"Z" last_success);
-  Alcotest.(check bool) "projectionDiagnostics.staleReason is null" true
-    (diag |> member "staleReason" = `Null)
 
 let test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate () =
   with_workspace @@ fun ~base_path ~config ->
@@ -696,8 +698,6 @@ let () =
     [ ( "keepers"
       , [ Alcotest.test_case "field_permissions, narrowing, and missing reads_keeper"
             `Quick test_field_permissions_and_denied_callers
-        ; Alcotest.test_case "KeeperToolStats.projectionDiagnostics" `Quick
-            test_keeper_tool_stats_projection_diagnostics
         ; Alcotest.test_case
             "Query.keepers roster rows, ownership, pagination, and admin Candle gate"
             `Quick test_keepers_roster_rows_ownership_pagination_and_admin_candle_gate

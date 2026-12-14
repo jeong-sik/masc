@@ -287,7 +287,12 @@
         // Keep an equivalent local master ahead of the signal. Never start
         // a provider or skip the spoken credit to fill these last seconds.
         const signal = { key: key + ":signal", provider: "station", signal: true, track: {} };
-        return [...favorites, signal].filter(item => !unavailable.has(item.key));
+        // Joining late is different from listening through the end of a
+        // working fallback. A deliberate player change still takes effect.
+        const playing = !pendingSelection && originals.find(c =>
+          c.key === ready.playingRoute || c.key === ready.pausedRoute);
+        const local = playing ? [playing, ...favorites.filter(c => c !== playing)] : favorites;
+        return [...local, signal].filter(item => !unavailable.has(item.key));
       }
     }
     // An equivalent track can turn up on a later poll. Never interrupt

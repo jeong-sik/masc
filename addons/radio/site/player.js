@@ -2661,6 +2661,7 @@
       lastSyncOnAir = onAir || null;
       lastSyncAt = receivedAt;
       lastSyncExtraDrift = extraDrift;
+      const previousChannel = activeChannelId;
       activeChannelId = (onAir && onAir.channel && typeof onAir.channel.id === "string")
         ? onAir.channel.id
         : activeChannelId;
@@ -2728,11 +2729,14 @@
       );
       const position = pausedInterval || intervalPosition();
       pausedInterval = null;
+      const sameSong = seg?.id === activeSegId && activeChannelId === previousChannel;
+      const playing = ytPlaying || spPlaying || mkPlaying || scPlaying || directAudioPlaying;
       const route = listening?.choose(seg, {
         drift: lastSyncExtraDrift,
         announced: position && position.id === seg?.id && position.channel === activeChannelId ? position : null,
         failedFallbackVideos,
-        pausedRoute: ytBufferPause?.seq === seq && seg?.id === activeSegId ? activeRoute : null,
+        playingRoute: sameSong && playing && !force ? activeRoute : null,
+        pausedRoute: sameSong && ytBufferPause?.seq === seq ? activeRoute : null,
         apple: Boolean(capabilities.apple_music && mkInstance?.isAuthorized),
         soloist: canUseDesktop(),
       });

@@ -4334,6 +4334,47 @@ test("a station signal yields to an extended slot and cannot outlive Stop or a n
   }
 });
 
+test("a short station signal never interrupts an already playing fallback on a fresh poll", async t => {
+  for (const initial of ["failed", "missing"]) {
+    const r = videoReceiver();
+    t.after(() => r.radio.stop());
+    r.listening.select("station");
+    const track = { video: "B".repeat(11) };
+    const first = announcedSong(10, { track });
+    if (initial === "missing") delete first.playing.announced_interval;
+    r.radio.sync(first);
+    await flush();
+    if (initial === "failed") {
+      assert.equal(r.audio.src, original.audio_url);
+      r.audio.onerror();
+      await flush();
+    }
+    assert.deepEqual(r.loads, [110], initial);
+    r.playing(110);
+    r.advance(5);
+    r.position(115);
+    r.radio.sync(announcedSong(5, { track }));
+    await flush();
+    assert.equal(r.radio.youtubePlayback(), "playing", initial);
+    assert.deepEqual(r.stops, []);
+    assert.equal(r.signals.length, 0);
+  }
+});
+
+test("an explicit station choice still replaces an already playing provider near the cut", async t => {
+  const r = videoReceiver();
+  t.after(() => r.radio.stop());
+  r.radio.sync(announcedSong(5, { track: { video: "B".repeat(11) } }));
+  await flush();
+  r.playing(115);
+  assert.equal(r.radio.youtubePlayback(), "playing");
+  r.listening.select("station");
+  await flush();
+  assert.equal(r.radio.youtubePlayback(), null);
+  assert.deepEqual(r.stops, [115]);
+  assert.ok(r.signals.some(s => !s.disconnected && s.until === 5));
+});
+
 test("a matching station master still plays near the cut", async t => {
   const r = timedReceiver();
   t.after(() => r.radio.stop());
